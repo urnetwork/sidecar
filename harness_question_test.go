@@ -408,6 +408,45 @@ func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 	}
 }
 
+func TestHarnessAskPersonWordsSkipUnverifiedPreviousPrompt(t *testing.T) {
+	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+		return inputs, nil
+	}})
+	world.journal.gate = func(node *HarnessJournalNode) error {
+		message := node.Entry.Message()
+		if message != nil && message.Role() == HarnessPiRoleUser && message.Text() == "An older unqualified prompt." {
+			node.untrustedAccounting = true
+		}
+		return nil
+	}
+	agent := world.agent(t, nil).(*harnessAgent)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.run.Id()))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessTextCall("Done with that prompt."),
+		harnessToolsCall([3]string{"ask-for-qualified-words", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "An older unqualified prompt.")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil || agent.questionPrompt.Entry.valid() {
+		t.Fatalf("the earlier prompt needed an unverified entry: %v", err)
+	}
+	harnessPromptIdle(t, agent, "Now prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil {
+		t.Fatal("missing question after the qualified prompt")
+	}
+	words := "An exact response from this prompt."
+	if err := world.harness.AnswerQuestion(agent.id, agent.run.Id(), &HarnessQuestionResponse{Id: request.Id,
+		Answers: []HarnessQuestionAnswer{{Question: 0, Other: &words}}}); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if got := inputs.RunInputs(agent.run.Id()).PersonWords; !slices.Equal(got, []string{words}) {
+		t.Fatalf("qualified words after an unverifiable historical prompt: %q", got)
+	}
+}
+
 func testHarnessAskPrivateBranch(t *testing.T, world *harnessTestWorld, agent *harnessAgent) {
 	t.Helper()
 	now, runId := world.clock.Now(), agent.run.Id()

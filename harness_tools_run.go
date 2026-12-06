@@ -154,14 +154,15 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		self.emit(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
 			result.durationMs))
 	}
-	_, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
+	turn, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
 	if questionBatch || self.batchSequential(toolCalls) {
 		for i, toolCall := range toolCalls {
 			if questionBatch && ctx.Err() != nil {
+				self.harness.questions.stopCall(ctx, turn, toolCall, nil)
 				return nil, ctx.Err()
 			}
 			if !self.foreground() {
-				self.pause(message, toolCalls[i:], done, turnCount)
+				self.pause(message, toolCalls[i:], done, turnCount, turn.recovered)
 				return nil, errHarnessBackgrounded
 			}
 			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
@@ -169,6 +170,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			var err error
 			tool, _, _ := self.toolSet.tool(toolCall.Name)
 			if questionBatch && ctx.Err() != nil {
+				self.harness.questions.stopCall(ctx, turn, toolCall, nil)
 				return nil, ctx.Err()
 			}
 			if work, ok := tool.(*harnessWorkTool); ok {
@@ -177,13 +179,19 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				result := self.runCall(ctx, self.run, toolCall)
 				_, question := tool.(*harnessAskPersonTool)
 				if question && ctx.Err() != nil {
-					self.harness.questions.stopReturned(ctx, result)
+					self.harness.questions.stopCall(ctx, turn, toolCall, result)
 					return nil, ctx.Err()
 				}
 				emitEnd(result)
+				if question && ctx.Err() != nil {
+					self.harness.questions.stopCall(ctx, turn, toolCall, result)
+					return nil, ctx.Err()
+				}
 				resultMessage, err = self.persistResult(ctx, result, meterFor(i))
 				if question && ctx.Err() != nil {
-					self.harness.questions.stopReturned(ctx, result)
+					if err != nil {
+						self.harness.questions.stopCall(ctx, turn, toolCall, result)
+					}
 					return nil, ctx.Err()
 				}
 			}
@@ -195,7 +203,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return done, nil
 	}
 	if !self.foreground() {
-		self.pause(message, toolCalls, done, turnCount)
+		self.pause(message, toolCalls, done, turnCount, nil)
 		return nil, errHarnessBackgrounded
 	}
 	for _, toolCall := range toolCalls {
@@ -310,8 +318,9 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 }
 
 // Keeps the prompt's turn count and any unfinished tool calls together for Resume.
-func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int) {
+func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int,
+	recoveredQuestion *harnessQuestionRecord) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done}
+	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
 }

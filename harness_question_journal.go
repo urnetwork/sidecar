@@ -12,6 +12,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -21,7 +22,6 @@ import (
 const (
 	harnessQuestionTurnIdMember   = "sidecarQuestionTurnId"
 	harnessQuestionPromptIdMember = "sidecarQuestionPromptId"
-	harnessQuestionReopenedMember = "sidecarQuestionReopened"
 	harnessQuestionStopType       = "sidecar-question-stop"
 )
 
@@ -165,34 +165,40 @@ type harnessQuestionContinuationJournal interface {
 	questionContinuationClear(ctx context.Context, tail *HarnessJournalNode, stop *harnessQuestionStopProof) (bool, error)
 }
 
+func (self *harnessSessionJournal) questionSession() (*SessionJournal, *SidecarRecord, error) {
+	store, err := self.store()
+	if err != nil {
+		return nil, nil, err
+	}
+	native, ok := store.(*SessionJournal)
+	if !ok {
+		return nil, nil, ErrHarnessQuestionInvalid
+	}
+	record, ok := native.record.(*SidecarRecord)
+	if !ok || record == nil || record.writer == nil {
+		return nil, nil, ErrHarnessQuestionInvalid
+	}
+	return native, record, nil
+}
+
 // A result has to be durable before a later sequential call can start. Require
 // a stable, complete view proving there is no later local session entry.
 func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context, tail *HarnessJournalNode, stop *harnessQuestionStopProof) (bool, error) {
 	if tail.recordSequence == 0 || tail.recorded == nil || tail.untrustedAccounting {
 		return false, nil
 	}
-	store, err := self.store()
+	_, record, err := self.questionSession()
 	if err != nil {
 		return false, err
 	}
-	native, ok := store.(*SessionJournal)
-	if !ok {
-		return false, nil
-	}
-	record, ok := native.record.(*SidecarRecord)
-	if !ok || record == nil || record.writer == nil {
-		return false, nil
-	}
-	later := func(body *protocol.SessionEntryBody) bool {
-		entry := sessionContinueEntryOf(body.GetItem())
-		if stop == nil || !harnessQuestionStoppedEntry(entry) {
-			return true
-		}
-		return stop.matchesBody(entry, body)
-	}
 	found, err := record.findRecordedSessionNode(ctx, tail.RunId,
 		func(header *protocol.RecordHeader, body *protocol.SessionEntryBody) (bool, error) {
-			return header.GetSeq() > tail.recordSequence && later(body), nil
+			if header.GetSeq() <= tail.recordSequence {
+				return false, nil
+			}
+			entry := sessionContinueEntryOf(body.GetItem())
+			return stop == nil || !harnessQuestionStopControl(entry) ||
+				stop.matchesControl(header, record.writer.sidecarId, entry, body), nil
 		}, func(view *SessionRunView, writerId Id) (bool, error) {
 			if view == nil {
 				return false, ErrHarnessWorkHistory
@@ -206,10 +212,18 @@ func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context
 					if node.Invalid != nil || node.Body == nil {
 						return false, ErrHarnessWorkHistory
 					}
-					if node.untrustedAccounting && harnessQuestionStoppedEntry(sessionContinueEntryOf(node.Body.GetItem())) {
+					entry := sessionContinueEntryOf(node.Body.GetItem())
+					if stop == nil || !harnessQuestionStopControl(entry) {
+						return true, nil
+					}
+					if node.untrustedAccounting {
 						continue
 					}
-					if later(node.Body) {
+					header, err := questionVaultHeader(record, view, node)
+					if err != nil {
+						return false, err
+					}
+					if stop.matchesControl(header, writerId, entry, node.Body) {
 						return true, nil
 					}
 				}
@@ -223,6 +237,64 @@ func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context
 			return false, nil
 		}, "")
 	return !found && err == nil, err
+}
+
+// A vault projection omits the signed agent identity. Retrieve the exact
+// verified record header of the entry used in this view.
+func questionVaultHeader(record *SidecarRecord, view *SessionRunView, node *SessionReadNode) (*protocol.RecordHeader, error) {
+	verified, ok := record.reader.Entry(view.LogId, node.EntryId)
+	if !ok || verified.Header == nil || verified.Header.Header.GetSeq() != node.Seq {
+		return nil, ErrHarnessWorkHistory
+	}
+	return verified.Header.Header, nil
+}
+
+// Finds a prior successful stop despite an index write failure or a collision.
+// An uncertain prior append is never repeated until the reader proves absence.
+func (self *harnessSessionJournal) questionStopAt(ctx context.Context, runId Id, key string, stop *harnessQuestionStopProof,
+	attempted bool) (occupied bool, committed bool, err error) {
+	session, record, err := self.questionSession()
+	if err != nil {
+		return false, false, err
+	}
+	_, _, occupied = session.Node(runId, key)
+	if !occupied && !attempted {
+		return false, false, nil
+	}
+	committed, err = record.findRecordedSessionNode(ctx, runId,
+		func(header *protocol.RecordHeader, body *protocol.SessionEntryBody) (bool, error) {
+			entry := sessionContinueEntryOf(body.GetItem())
+			return harnessQuestionStoppedEntry(entry) && entry.Id() == key &&
+				stop.matchesControl(header, record.writer.sidecarId, entry, body), nil
+		}, func(view *SessionRunView, writerId Id) (bool, error) {
+			if view == nil {
+				return false, nil
+			}
+			for _, node := range view.Nodes {
+				if node.Source != RecordSourceObserved || node.WriterSidecarId != writerId || node.untrustedAccounting {
+					continue
+				}
+				entry := sessionContinueEntryOf(node.Body.GetItem())
+				if !harnessQuestionStoppedEntry(entry) || entry.Id() != key {
+					continue
+				}
+				if node.Invalid != nil {
+					return false, ErrHarnessWorkHistory
+				}
+				header, err := questionVaultHeader(record, view, node)
+				if err != nil {
+					return false, err
+				}
+				if stop.matchesControl(header, writerId, entry, node.Body) {
+					return true, nil
+				}
+			}
+			if view.unheld {
+				return false, ErrHarnessWorkHistory
+			}
+			return false, nil
+		}, "")
+	return occupied, committed, err
 }
 
 // The device's sealed store keeps questions between the call and its ordinary
@@ -405,7 +477,9 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	for i := range prompt.Records {
 		prior := &prompt.Records[i]
 		if prior.Turn.Key == turn.id && prior.CallId == call.ToolCallId() {
-			if !turn.reopened || prior.Turn != identity || prior.Request.AgentId != call.AgentId() || !reflect.DeepEqual(prior.Request.Questions, questions) {
+			recovered := turn.recovered
+			if recovered == nil || recovered.Request.Id != prior.Request.Id || prior.Turn != identity ||
+				prior.Request.AgentId != call.AgentId() || !reflect.DeepEqual(prior.Request.Questions, questions) {
 				return nil, nil, ErrHarnessQuestionInvalid
 			}
 			record = prior
@@ -440,7 +514,7 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	if call.Run().Tainted() {
 		record.Request.Tainted = true
 	}
-	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, done: make(chan struct{})}
+	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, callId: record.CallId, done: make(chan struct{})}
 	self.stateLock.Lock()
 	self.active[runId] = wait
 	self.stateLock.Unlock()
@@ -472,14 +546,37 @@ func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQ
 	} else {
 		answer = wait.request.recommend(now, source)
 	}
+	answer, settled, err := self.commitResolution(wait, answer)
+	if err != nil {
+		return err
+	}
+	if answer.Source == HarnessQuestionPerson {
+		self.replayPersonWords(answer)
+	}
+	self.stateLock.Lock()
+	wait.answer = answer
+	close(wait.done)
+	self.stateLock.Unlock()
+	if settled || late {
+		return ErrHarnessQuestionNotPending
+	}
+	return nil
+}
+
+// The per-run operation lock covers reading and writing the first resolution.
+func (self *harnessQuestions) commitResolution(wait *harnessQuestionWait, answer *HarnessQuestionResolution) (*HarnessQuestionResolution, bool, error) {
+	runId := wait.request.RunId
 	document, err := self.journal.load(runId, wait.prompt)
 	if err != nil {
-		return fmt.Errorf("the question did not read: %w", err)
+		return nil, false, fmt.Errorf("the question did not read: %w", err)
 	}
 	for i := range document.Records {
 		record := &document.Records[i]
 		if record.Request.Id != wait.request.Id {
 			continue
+		}
+		if record.Turn != wait.turn || record.CallId != wait.callId || record.Request.AgentId != wait.request.AgentId {
+			return nil, false, ErrHarnessQuestionInvalid
 		}
 		settled := record.Resolution != nil
 		if !settled {
@@ -487,25 +584,28 @@ func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQ
 			record.Resolution = answer
 		}
 		if err := self.journal.save(runId, document); err != nil {
-			return fmt.Errorf("the answer did not persist: %w", err)
+			return nil, false, fmt.Errorf("the answer did not persist: %w", err)
 		}
-		if record.Resolution.Source == HarnessQuestionPerson {
-			self.replayPersonWords(record.Resolution)
-		}
-		self.stateLock.Lock()
-		wait.answer = record.Resolution
-		close(wait.done)
-		self.stateLock.Unlock()
-		if settled || late {
-			return ErrHarnessQuestionNotPending
-		}
-		return nil
+		return record.Resolution, settled, nil
 	}
-	return ErrHarnessQuestionNotPending
+	return nil, false, ErrHarnessQuestionNotPending
 }
 
 func harnessQuestionStoppedEntry(entry *HarnessPiEntry) bool {
 	return entry != nil && entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessQuestionStopType
+}
+
+func harnessQuestionTerminalEntry(entry *HarnessPiEntry) bool {
+	if entry == nil {
+		return false
+	}
+	message := entry.Message()
+	return message != nil && message.Role() == HarnessPiRoleAssistant &&
+		(message.StopReason() == HarnessPiStopError || message.StopReason() == HarnessPiStopAborted)
+}
+
+func harnessQuestionStopControl(entry *HarnessPiEntry) bool {
+	return harnessQuestionStoppedEntry(entry) || harnessQuestionTerminalEntry(entry)
 }
 
 // A local stop names the exact admitted question and both signed entries it belongs to.
@@ -515,6 +615,7 @@ type harnessQuestionStopWitness struct {
 	Question Id                           `json:"question"`
 	Prompt   harnessQuestionEntryIdentity `json:"prompt"`
 	Turn     harnessQuestionEntryIdentity `json:"turn"`
+	Slot     uint64                       `json:"slot,omitempty"`
 }
 
 // The only possible parents are the verified entries in the interrupted batch.
@@ -523,29 +624,49 @@ type harnessQuestionStopProof struct {
 	parents map[string]harnessQuestionEntryIdentity
 }
 
-func harnessQuestionStopKey(id Id) string {
-	return "question-stop-" + id.String()
+func harnessQuestionStopKey(id Id, slot uint64) string {
+	key := "question-stop-" + id.String()
+	if slot != 0 {
+		key += "-" + strconv.FormatUint(slot, 10)
+	}
+	return key
 }
 
-func (self harnessQuestionStopProof) matches(entry *HarnessPiEntry, identity harnessQuestionEntryIdentity, recordedParent []byte) bool {
-	if !harnessQuestionStoppedEntry(entry) || entry.Id() != harnessQuestionStopKey(self.witness.Question) ||
-		identity.Key != entry.Id() || !identity.valid() || !self.witness.Prompt.valid() || !self.witness.Turn.valid() {
+func (self harnessQuestionStopProof) matchesParent(entry *HarnessPiEntry, identity harnessQuestionEntryIdentity, recordedParent []byte) bool {
+	if entry == nil || identity.Key != entry.Id() || !identity.valid() {
 		return false
 	}
 	parentKey, _ := entry.ParentId()
 	parent := self.parents[parentKey]
-	if !parent.valid() || recordedParent != nil && !bytes.Equal(recordedParent, parent.NodeId[:]) ||
-		sessionChainSha256(parent.ChainSha256[:], identity.ItemSha256[:]) != identity.ChainSha256 {
+	return parent.valid() && (recordedParent == nil || bytes.Equal(recordedParent, parent.NodeId[:])) &&
+		sessionChainSha256(parent.ChainSha256[:], identity.ItemSha256[:]) == identity.ChainSha256
+}
+
+func (self harnessQuestionStopProof) matches(entry *HarnessPiEntry, identity harnessQuestionEntryIdentity, recordedParent []byte) bool {
+	if !harnessQuestionStoppedEntry(entry) || !self.witness.Prompt.valid() || !self.witness.Turn.valid() ||
+		!self.matchesParent(entry, identity, recordedParent) {
 		return false
 	}
 	var witness harnessQuestionStopWitness
 	decoder := json.NewDecoder(bytes.NewReader(entry.Field("data")))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(&witness) == nil && witness == self.witness
+	if decoder.Decode(&witness) != nil || entry.Id() != harnessQuestionStopKey(self.witness.Question, witness.Slot) {
+		return false
+	}
+	expected := self.witness
+	expected.Slot = witness.Slot
+	return witness == expected
+}
+
+// Only the local observed record binds a stop to the admitted run and agent.
+func (self harnessQuestionStopProof) matchesControl(header *protocol.RecordHeader, writerId Id, entry *HarnessPiEntry, body *protocol.SessionEntryBody) bool {
+	return RecordKind(header.GetKind()) == RecordKindSessionEntry && RecordSource(header.GetSource()) == RecordSourceObserved &&
+		bytes.Equal(header.GetWriterSidecarId(), writerId[:]) && bytes.Equal(header.GetRunId(), self.witness.RunId[:]) &&
+		bytes.Equal(header.GetAgentId(), self.witness.AgentId[:]) && self.matchesBody(entry, body)
 }
 
 func (self harnessQuestionStopProof) matchesBody(entry *HarnessPiEntry, body *protocol.SessionEntryBody) bool {
-	if entry == nil || body.GetType() != uint32(SessionNodeCustom) {
+	if !harnessQuestionStopControl(entry) || body.GetType() != uint32(SessionNodeTypeOfPi(entry.Type())) {
 		return false
 	}
 	if untrusted, _ := sessionHarnessEntryTrust(entry); untrusted {
@@ -557,6 +678,15 @@ func (self harnessQuestionStopProof) matchesBody(entry *HarnessPiEntry, body *pr
 	}
 	identity := harnessQuestionEntryIdentity{Key: entry.Id(), NodeId: Id(body.GetNodeId()),
 		ItemSha256: [sha256.Size]byte(body.GetItemSha256()), ChainSha256: [sha256.Size]byte(body.GetChainSha256())}
+	parentKey, _ := entry.ParentId()
+	parent := self.parents[parentKey]
+	if !self.matchesParent(entry, identity, body.GetParentNodeId()) ||
+		SessionNodeCheck(body, &SessionNodeCheckArgs{ParentChainSha256: parent.ChainSha256[:]}) != nil {
+		return false
+	}
+	if harnessQuestionTerminalEntry(entry) {
+		return true
+	}
 	return self.matches(entry, identity, body.GetParentNodeId())
 }
 
@@ -591,13 +721,28 @@ func (self *harnessQuestions) journalQuestionStop(ctx context.Context, native *h
 	}
 	witness := harnessQuestionStopWitness{RunId: runId, AgentId: agentId, Question: wait.request.Id, Prompt: prompt, Turn: turn}
 	proof := harnessQuestionStopProof{witness: witness, parents: map[string]harnessQuestionEntryIdentity{leaf: parent}}
-	key := harnessQuestionStopKey(wait.request.Id)
-	if path, err := paths.questionPath(runId, key); err == nil && len(path) > 0 {
-		held := path[len(path)-1]
-		if held.RunId == runId && !held.Untrusted && !held.untrustedAccounting && proof.matches(held.Entry, identify(key), nil) {
-			return nil
+	stopAt := func(key string, attempted bool) (occupied bool, committed bool, err error) {
+		if journal, ok := self.harness.journal.(*harnessSessionJournal); ok {
+			return journal.questionStopAt(ctx, runId, key, &proof, attempted)
 		}
-		return ErrHarnessQuestionInvalid
+		if path, err := paths.questionPath(runId, key); err == nil && len(path) > 0 && path[len(path)-1].RunId == runId {
+			held := path[len(path)-1]
+			return true, !held.Untrusted && !held.untrustedAccounting && held.AgentId == agentId &&
+				proof.matches(held.Entry, identify(key), nil), nil
+		}
+		return false, false, nil
+	}
+	var key string
+	for slot := uint64(0); ; slot++ {
+		key = harnessQuestionStopKey(wait.request.Id, slot)
+		occupied, committed, err := stopAt(key, wait.stopAttemptedKey == key)
+		if err != nil || committed {
+			return err
+		}
+		if !occupied {
+			witness.Slot = slot
+			break
+		}
 	}
 	data, err := json.Marshal(witness)
 	if err != nil {
@@ -610,12 +755,17 @@ func (self *harnessQuestions) journalQuestionStop(ctx context.Context, native *h
 	// A stop ends this branch without putting a synthetic tool result or
 	// the stop note on the path the model reads next.
 	entry := NewHarnessPiCustomEntry(key, leaf, at, harnessQuestionStopType, data)
+	wait.stopAttemptedKey = key
 	if err := self.harness.journal.Journal(ctx, &HarnessJournalNode{
 		RunId: runId, AgentId: agentId, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 	}); err != nil {
 		return err
 	}
-	if !proof.matches(entry, identify(key), nil) {
+	_, committed, err := stopAt(key, true)
+	if err != nil {
+		return err
+	}
+	if !committed {
 		return ErrHarnessQuestionInvalid
 	}
 	return nil
@@ -653,6 +803,9 @@ func (self *harnessQuestions) replayPersonWords(answer *HarnessQuestionResolutio
 	}
 	prompts, turns := harnessQuestionLineage(answer.RunId, path, identify)
 	for _, position := range prompts {
+		if !position.Entry.valid() {
+			continue
+		}
 		prompt, err := self.journal.load(answer.RunId, position)
 		if err != nil {
 			return
@@ -862,7 +1015,7 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 		}
 	}
 	seenTail := map[string]bool{}
-	afterTurn, stopped := false, false
+	afterTurn := false
 	for _, aside := range nodes {
 		if aside == nil || aside.RunId != agent.run.Id() || aside.Entry == nil {
 			continue
@@ -885,13 +1038,9 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 			if output.Role() == HarnessPiRoleToolResult && (tailKeys[parent] != nil || later && records[output.ToolCallId()] != nil) {
 				return ErrHarnessQuestionInvalid
 			}
-			if tailKeys[parent] != nil && output.Role() == HarnessPiRoleAssistant &&
-				(output.StopReason() == HarnessPiStopError || output.StopReason() == HarnessPiStopAborted) {
-				stopped = true
-			}
 		}
 	}
-	if stopped || record == nil || record.Resolution != nil && record.Resolution.Source == HarnessQuestionCanceled {
+	if record == nil || record.Resolution != nil && record.Resolution.Source == HarnessQuestionCanceled {
 		return nil
 	}
 	proof, ok := self.harness.journal.(harnessQuestionContinuationJournal)
@@ -904,20 +1053,18 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 		return nil
 	}
 	message.object.set(harnessQuestionTurnIdMember, record.Turn.Key)
-	message.object.set(harnessQuestionReopenedMember, true)
-	agent.paused = &harnessPause{turnCount: record.TurnCount, message: message, remaining: remaining, results: finished}
+	agent.paused = &harnessPause{turnCount: record.TurnCount, message: message, remaining: remaining, results: finished, recoveredQuestion: record}
 	return nil
 }
 
 func harnessQuestionBatchTurn(ctx context.Context, message *HarnessPiMessage, prompt harnessQuestionPromptPosition,
-	mode HarnessMode, turnCount int) (context.Context, bool) {
+	mode HarnessMode, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
 	id := message.object.str(harnessQuestionTurnIdMember)
 	if id == "" || prompt.Entry.Key == "" || message.object.str(harnessQuestionPromptIdMember) != prompt.Entry.Key {
 		return ctx, false
 	}
-	turn := harnessQuestionTurn{id: id, prompt: prompt, mode: mode, turnCount: turnCount}
-	message.object.decode(harnessQuestionReopenedMember, &turn.reopened)
-	return context.WithValue(ctx, harnessQuestionTurnKey{}, turn), turn.reopened
+	turn := harnessQuestionTurn{id: id, prompt: prompt, mode: mode, turnCount: turnCount, recovered: recovered}
+	return context.WithValue(ctx, harnessQuestionTurnKey{}, turn), recovered != nil
 }
 
 // The absolute deadline belongs to the first durable request, including downtime.

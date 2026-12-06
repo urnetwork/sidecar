@@ -95,10 +95,14 @@ func (self *harnessTestJournal) questionContinuationClear(ctx context.Context, t
 		if latest.Entry.Id() == tail.Entry.Id() {
 			return true, nil
 		}
-		if stop != nil && harnessQuestionStoppedEntry(latest.Entry) &&
-			(latest.Untrusted || latest.AgentId != stop.witness.AgentId ||
-				!stop.matches(latest.Entry, self.questionEntryIdentityWithLock(tail.RunId, latest.Entry.Id()), nil)) {
-			continue
+		if stop != nil && harnessQuestionStopControl(latest.Entry) {
+			identity := self.questionEntryIdentityWithLock(tail.RunId, latest.Entry.Id())
+			if latest.Untrusted || latest.AgentId != stop.witness.AgentId || !stop.matchesParent(latest.Entry, identity, nil) {
+				continue
+			}
+			if harnessQuestionStoppedEntry(latest.Entry) && !stop.matches(latest.Entry, identity, nil) {
+				continue
+			}
 		}
 		return false, nil
 	}

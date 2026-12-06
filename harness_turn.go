@@ -124,6 +124,9 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 		defer self.endRun()
 		self.workActivityChanged()
 		if err := self.takeWorkSlot(runCtx); err != nil {
+			if runCtx.Err() != nil {
+				self.harness.questions.stopPaused(runCtx, self.questionPrompt, paused)
+			}
 			self.settle(nil, self.slotEnd(runCtx, err))
 			return
 		}
@@ -214,6 +217,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		hasMoreToolCalls := true
 		for hasMoreToolCalls || 0 < len(pending) {
 			if err := ctx.Err(); err != nil {
+				self.harness.questions.stopPaused(ctx, self.questionPrompt, paused)
 				return self.aborted()
 			}
 			if paused != nil && paused.message == nil {
@@ -239,14 +243,16 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			var message *HarnessPiMessage
 			var toolCalls []*HarnessPiToolCall
 			var results []*HarnessPiMessage
+			var recoveredQuestion *harnessQuestionRecord
 			if resuming {
 				message, toolCalls, results = paused.message, paused.remaining, paused.results
+				recoveredQuestion = paused.recoveredQuestion
 				paused = nil
 			} else {
 				self.hooks(func(hook HarnessTurnHook) { hook.TurnStart(self) })
 				if !self.foreground() {
 					// the item boundary before the model call: Resume starts the turn again from here
-					self.pause(nil, nil, nil, turnCount)
+					self.pause(nil, nil, nil, turnCount, nil)
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
@@ -260,7 +266,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				toolCalls = message.ToolCalls()
 			}
 
-			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, HarnessModeGuided, turnCount)
+			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, HarnessModeGuided, turnCount, recoveredQuestion)
 			if 0 < len(toolCalls) {
 				response := harnessResponseUsageOf(message)
 				var meter *HarnessTurnMeter

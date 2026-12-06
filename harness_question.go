@@ -330,7 +330,7 @@ type harnessQuestionTurn struct {
 	prompt    harnessQuestionPromptPosition
 	mode      HarnessMode
 	turnCount int
-	reopened  bool
+	recovered *harnessQuestionRecord
 }
 
 func (self harnessQuestionTurn) limit() int {
@@ -341,13 +341,15 @@ func (self harnessQuestionTurn) limit() int {
 }
 
 type harnessQuestionWait struct {
-	request  HarnessQuestionRequest
-	prompt   harnessQuestionPromptPosition
-	turn     harnessQuestionEntryIdentity
-	done     chan struct{}
-	ready    bool                       // protected by the broker lock
-	stopping bool                       // protected by the broker lock
-	answer   *HarnessQuestionResolution // written before closing done
+	request          HarnessQuestionRequest
+	prompt           harnessQuestionPromptPosition
+	turn             harnessQuestionEntryIdentity
+	callId           string
+	stopAttemptedKey string
+	done             chan struct{}
+	ready            bool                       // protected by the broker lock
+	stopping         bool                       // protected by the broker lock
+	answer           *HarnessQuestionResolution // written before closing done
 }
 
 type harnessQuestions struct {
@@ -494,6 +496,32 @@ func (self *harnessQuestions) stopWaiting(ctx context.Context, wait *harnessQues
 	self.stateLock.Lock()
 	wait.stopping = true
 	self.stateLock.Unlock()
+	return self.stopQuestion(ctx, wait, func() (*HarnessQuestionResolution, error) {
+		err := self.resolve(wait, HarnessQuestionCanceled, nil)
+		select {
+		case <-wait.done:
+			return wait.answer, err
+		default:
+			return nil, err
+		}
+	})
+}
+
+// A recovered call can be stopped before there is an active question to answer.
+func (self *harnessQuestions) stopRecovered(ctx context.Context, prompt harnessQuestionPromptPosition, record *harnessQuestionRecord) {
+	wait := &harnessQuestionWait{request: record.Request, prompt: prompt, turn: record.Turn, callId: record.CallId}
+	_, _ = self.stopQuestion(ctx, wait, func() (*HarnessQuestionResolution, error) {
+		unlock := lockHarnessQuestionRun(wait.request.RunId)
+		defer unlock()
+		answer, _, err := self.commitResolution(wait, wait.request.recommend(self.harness.clock.Now().UTC(), HarnessQuestionCanceled))
+		return answer, err
+	})
+}
+
+// A stop commits a pending cancellation or keeps an existing winner and
+// independently records that its turn must not continue.
+func (self *harnessQuestions) stopQuestion(ctx context.Context, wait *harnessQuestionWait,
+	cancel func() (*HarnessQuestionResolution, error)) (*HarnessQuestionResolution, error) {
 	native := harnessWorkContextOf(ctx, wait.request.RunId, wait.request.AgentId)
 	var closing <-chan struct{}
 	if native != nil {
@@ -501,13 +529,7 @@ func (self *harnessQuestions) stopWaiting(ctx context.Context, wait *harnessQues
 	}
 	logged := false
 	for {
-		cancelErr := self.resolve(wait, HarnessQuestionCanceled, nil)
-		var saved *HarnessQuestionResolution
-		select {
-		case <-wait.done:
-			saved = wait.answer
-		default:
-		}
+		saved, cancelErr := cancel()
 		if saved != nil && saved.Source == HarnessQuestionCanceled {
 			return saved, nil
 		}
@@ -531,12 +553,15 @@ func (self *harnessQuestions) stopWaiting(ctx context.Context, wait *harnessQues
 	}
 }
 
-// The answer may have returned to the sequential executor just before the
-// abort. Keep its selection and record the stop before any sibling can run.
-func (self *harnessQuestions) stopReturned(ctx context.Context, result *harnessCallResult) {
+// An abort can reach a recovered question before Execute or an ordinary
+// question just after it returned. Both already have a durable admission.
+func (self *harnessQuestions) stopCall(ctx context.Context, turn harnessQuestionTurn, call *HarnessPiToolCall, result *harnessCallResult) {
+	if record := turn.recovered; record != nil && record.CallId == call.Id && call.Name == HarnessToolAskPerson {
+		self.stopRecovered(ctx, turn.prompt, record)
+		return
+	}
 	var answer HarnessQuestionResolution
-	turn, ok := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
-	if !ok || result.isError || json.Unmarshal(result.details, &answer) != nil || answer.Id == (Id{}) {
+	if result == nil || result.isError || json.Unmarshal(result.details, &answer) != nil || answer.Id == (Id{}) {
 		return
 	}
 	wait := &harnessQuestionWait{
@@ -552,6 +577,13 @@ func (self *harnessQuestions) stopReturned(ctx context.Context, result *harnessC
 	}
 	close(wait.done)
 	_, _ = self.stopWaiting(ctx, wait)
+}
+
+// Handles cancellation before the recovered call can reach the executor.
+func (self *harnessQuestions) stopPaused(ctx context.Context, prompt harnessQuestionPromptPosition, paused *harnessPause) {
+	if paused != nil && paused.recoveredQuestion != nil && len(paused.remaining) > 0 {
+		self.stopCall(ctx, harnessQuestionTurn{prompt: prompt, recovered: paused.recoveredQuestion}, paused.remaining[0], nil)
+	}
 }
 
 func (self *harnessQuestions) emit(agentId Id, event *HarnessEvent) {
