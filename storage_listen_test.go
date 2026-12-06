@@ -1,0 +1,225 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// The holder's evs/store listener (storage_listen.go) on its socket component, with the scripted registrations service,
+// the pipe seam and a scripted store: the registration carries the mark, store_genesis, evs-store and max_streams
+// Storage.ListenStreamCount, with no Authorize and no grant; a restricted Hello is admitted at the store's word alone,
+// any classifier error denied; each admitted stream reaches the service with the caller its Hello verified; StoreChanged
+// resets with RST_REVOKED the streams whose caller the store now refuses every route; Handle takes only the Sidecar's
+// own routes; and Listen refuses evs/store.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A store whose word on each caller a test sets, recording every stream it serves.
+type testStorageListenService struct {
+	stateLock sync.Mutex
+	refuse    error
+	asked     int
+	served    chan *testStorageServed
+	mounted   map[string]StorageRouteAccess
+}
+
+// One stream the store served: its kind and the caller.
+type testStorageServed struct {
+	kind protocol.StoreOpenKind
+	peer *StoragePeer
+	conn net.Conn
+}
+
+func newTestStorageListenService() *testStorageListenService {
+	return &testStorageListenService{served: make(chan *testStorageServed, 16), mounted: map[string]StorageRouteAccess{}}
+}
+
+func (self *testStorageListenService) ServeStream(ctx context.Context, conn net.Conn, peer *StoragePeer) error {
+	kind, err := ReadStoreOpen(conn)
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	self.served <- &testStorageServed{kind: kind, peer: peer, conn: conn}
+	return nil
+}
+
+func (self *testStorageListenService) ClassifyCaller(peer *StoragePeer) (*StoragePeer, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked += 1
+	if self.refuse != nil {
+		return nil, self.refuse
+	}
+	classified := peer.clone()
+	classified.Class = StoragePeerAdmitted
+	return classified, nil
+}
+
+func (self *testStorageListenService) Mount(pattern string, access StorageRouteAccess, handler http.Handler) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.mounted[pattern] = access
+	return nil
+}
+
+func (self *testStorageListenService) setRefuse(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refuse = err
+}
+
+var testStoreGenesis = bytes.Repeat([]byte{0x5a}, 32)
+
+// A store ticket for listener: no position and no grant (owner decision 816).
+func testStorageTicket(t testing.TB, fixture *testListenFixture, listener *SocketListener) []byte {
+	return fixture.ticket(t, listener, func(ticket *protocol.SocketTicket) {
+		ticket.PolicyVersion = 0
+	})
+}
+
+func TestStorageListenRegistersAndJudgesEachCaller(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	service := newTestStorageListenService()
+	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	socketListener := listener.SocketListener()
+	if socketListener.namespace != SocketNamespaceStore || socketListener.target != "abcdefghij:"+SocketStoreName ||
+		socketListener.admission.maxStreams != 1024 {
+		t.Fatalf("listener %v %q %d", socketListener.namespace, socketListener.target, socketListener.admission.maxStreams)
+	}
+	// the registration: evs/store in the clear, its mark and store_genesis, evs-store, max_streams 1024, no grant asked
+	var registration *SocketRegistration
+	for registration == nil {
+		page := testSocketAwait(t, fixture.service.pages, "a registrations page")
+		for _, candidate := range page.Registrations {
+			if candidate.Name == SocketStoreName {
+				registration = candidate
+			}
+		}
+	}
+	if registration.AppMode != SocketStoreAppModeIsland || !bytes.Equal(registration.StoreGenesis, testStoreGenesis) ||
+		registration.Protocol != SocketStoreProtocol || registration.Version != SocketStoreProtocolVersion ||
+		registration.MaxStreams != 1024 || registration.NameToken != nil || len(registration.Claim) == 0 {
+		t.Fatalf("registration %+v", registration)
+	}
+	if len(fixture.authorized) != 0 {
+		t.Errorf("a store listen called Authorize: %d", len(fixture.authorized))
+	}
+
+	// a restricted Hello, admitted at the store's word, with no grant in this device's policy
+	fixture.policy.inbound = map[Id]bool{}
+	fixture.dialer.Restricted = true
+	fixture.dialer.IdentityPublicKey = bytes.Repeat([]byte{0x22}, 32)
+	dialerEnd, err := fixture.open(socketListener, fixture.request(testStorageTicket(t, fixture, socketListener)))
+	if err != nil {
+		t.Fatalf("a restricted caller: %v", err)
+	}
+	header := StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HTTP)
+	if _, err := dialerEnd.Write(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	served := testSocketAwait(t, service.served, "a served stream")
+	if served.kind != protocol.StoreOpenKind_STORE_OPEN_HTTP || served.peer.SidecarId != fixture.dialer.SidecarId ||
+		served.peer.ClientId != fixture.dialerId || served.peer.NetworkId != testRegistrarNetworkId ||
+		!bytes.Equal(served.peer.IdentityPublicKey, fixture.dialer.IdentityPublicKey) || served.peer.InProcess {
+		t.Fatalf("served %+v", served.peer)
+	}
+	if listener.StreamCount() != 1 {
+		t.Fatalf("%d streams", listener.StreamCount())
+	}
+
+	// a state that still admits it keeps it; one that refuses it every route resets it revoked
+	listener.StoreChanged()
+	if listener.StreamCount() != 1 {
+		t.Fatalf("a standing caller lost its stream")
+	}
+	service.setRefuse(ErrStoragePeerUnknown)
+	listener.StoreChanged()
+	if listener.StreamCount() != 1 {
+		t.Fatalf("an unloaded state reset a stream")
+	}
+	service.setRefuse(ErrStoragePeerRefused)
+	listener.StoreChanged()
+	var readBuffer [1]byte
+	_, readErr := dialerEnd.Read(readBuffer[:])
+	var resetErr *socketStreamResetError
+	if !errors.As(readErr, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED {
+		t.Fatalf("a revoked caller's stream: %v", readErr)
+	}
+	if listener.StreamCount() != 0 {
+		t.Fatalf("%d streams after a revocation", listener.StreamCount())
+	}
+
+	// a refused caller is denied at admission, a revoked, parked or suspended one alike
+	for _, refusal := range []error{ErrStoragePeerRefused, ErrStoragePeerUnknown} {
+		service.setRefuse(refusal)
+		if _, err := fixture.open(socketListener, fixture.request(testStorageTicket(t, fixture, socketListener))); testRejectCode(err) != protocol.StreamRejectCode_SR_DENIED {
+			t.Errorf("%v: %v", refusal, err)
+		}
+	}
+	service.setRefuse(nil)
+
+	// Listen and a second store listen of the name are refused
+	if _, err := fixture.component.listen(t.Context(), &SocketAddress{Name: SocketStoreName}, nil, false); err == nil {
+		t.Errorf("Listen took evs/store")
+	}
+	if _, err := fixture.component.listenStore(t.Context(), &socketStoreListen{mark: SocketStoreAppModeIsland, storeGenesis: testStoreGenesis, maxStreams: 1}); err == nil {
+		t.Errorf("a store listen with no classifier")
+	}
+}
+
+// A restricted peer reaches no other namespace's listener (D-PROTO-25).
+func TestStorageListenRestrictedPeerReachesNoOtherName(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	listener := fixture.listen(t, "db/primary", nil)
+	defer listener.Close()
+	fixture.dialer.Restricted = true
+	if _, err := fixture.open(listener, fixture.request(fixture.ticket(t, listener, nil))); testRejectCode(err) != protocol.StreamRejectCode_SR_DENIED {
+		t.Fatalf("a restricted caller on an application name: %v", err)
+	}
+}
+
+// Handle takes the pairing route, remote mail and the Sidecar's other paths, never the keyless service's.
+func TestStorageListenHandleTakesOnlyTheSidecarsRoutes(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	service := newTestStorageListenService()
+	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeNetwork, testStoreGenesis, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	handler := http.NotFoundHandler()
+	for _, c := range []struct {
+		pattern string
+		access  StorageRouteAccess
+		ok      bool
+	}{
+		{StorageStorePairRoute, StorageRoutePairing, true},
+		{StorageStorePairRoute, StorageRouteScoped, false},
+		{StorageRemoteMailPrefix, StorageRoutePairedMail, true},
+		{StorageRemoteMailPrefix + "send", StorageRoutePairing, false},
+		{"/evs/v1/objects/", StorageRouteScoped, false},
+		{"/gkm/wraps", StorageRouteScoped, false},
+		{"/network/config/statement", StorageRoutePreAdmission, false},
+		{"/evs/v1", StorageRouteScoped, false},
+	} {
+		err := listener.Handle(c.pattern, c.access, handler)
+		if (err == nil) != c.ok {
+			t.Errorf("%s %v: %v", c.pattern, c.access, err)
+		}
+	}
+	if service.mounted[StorageStorePairRoute] != StorageRoutePairing || service.mounted[StorageRemoteMailPrefix] != StorageRoutePairedMail || len(service.mounted) != 2 {
+		t.Errorf("mounted %v", service.mounted)
+	}
+}
