@@ -670,6 +670,87 @@ func (self *Sidecar) CalendarLinks(ctx context.Context) ([]*CalendarLinkView, er
 	return saves.Links(ctx)
 }
 
+// Lists the expected member's links on this device's live, committed generation. A new binding can keep the same
+// sidecar ID and admission. Discard the whole result if the original generation no longer owns the read.
+func (self *Sidecar) CalendarLinksForMember(ctx context.Context, expectedMemberId Id) ([]*CalendarLinkView, error) {
+	if expectedMemberId == (Id{}) {
+		return nil, ErrCalendarLinkInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	store, err := self.CalendarLinkStore()
+	if err != nil {
+		return nil, ErrCalendarLinkRefused
+	}
+	scope := self.calendarLinkReadScope(store, expectedMemberId)
+	if scope.generation == nil {
+		return nil, ErrCalendarLinkRefused
+	}
+	entries, err := store.list(ctx, scope.memberId)
+	var views []*CalendarLinkView
+	if err == nil {
+		views = calendarLinkViews(entries)
+	}
+	// Even a storage failure must prove that the caller still owns the list before it can keep its previous rows.
+	if self.calendarLinkReadScope(store, expectedMemberId) != scope {
+		return nil, ErrCalendarLinkRefused
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return views, err
+}
+
+// The generation and verified admission member that own a link read. A zero scope is a refusal.
+type calendarLinkReadScope struct {
+	generation *sidecarGeneration
+	memberId   Id
+}
+
+// Checks the running identity against the keychain and committed network record, then reads its verified admission
+// and consent. A pairing or logout in progress refuses without waiting. The scan holds none of these locks.
+func (self *Sidecar) calendarLinkReadScope(store *CalendarLinkStore, expectedMemberId Id) calendarLinkReadScope {
+	if self.instance == nil || !self.enrollLock.TryLock() {
+		return calendarLinkReadScope{}
+	}
+	defer self.enrollLock.Unlock()
+	state, changed := self.instance.State()
+	if state != SidecarInstanceOpen {
+		return calendarLinkReadScope{}
+	}
+	generation := self.runningGeneration()
+	if generation == nil || generation.identity == nil {
+		return calendarLinkReadScope{}
+	}
+	identity := generation.identity
+	row, known := self.networkRecordOf(identity.NetworkId)
+	if !known || row.ReplaceRequired || row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId ||
+		(row.Generation != 0 && row.Generation != generation.generation) || self.BoundGeneration() != generation.generation {
+		return calendarLinkReadScope{}
+	}
+	me, memberId, err := store.member(false)
+	if err != nil || memberId != expectedMemberId || me.SidecarId != identity.SidecarId {
+		return calendarLinkReadScope{}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.generation != generation || generation.ctx.Err() != nil || generation.generation <= self.endedGeneration {
+		return calendarLinkReadScope{}
+	}
+	current := self.identity
+	if current == nil || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId ||
+		current.ClientId != identity.ClientId || current.Generation != generation.generation {
+		return calendarLinkReadScope{}
+	}
+	select {
+	case <-changed:
+		return calendarLinkReadScope{}
+	default:
+		return calendarLinkReadScope{generation: generation, memberId: memberId}
+	}
+}
+
 // The member's links as their views, sorted by label, the default marked where one stands (CalendarLinkDefault),
 // and only the newest of two under one label.
 func (self *CalendarLinkSaves) Links(ctx context.Context) ([]*CalendarLinkView, error) {
@@ -677,6 +758,11 @@ func (self *CalendarLinkSaves) Links(ctx context.Context) ([]*CalendarLinkView, 
 	if err != nil {
 		return nil, err
 	}
+	return calendarLinkViews(entries), nil
+}
+
+// The client view exposes only the newest record for each label, with the effective default.
+func calendarLinkViews(entries []*CalendarLinkEntry) []*CalendarLinkView {
 	chosen := CalendarLinkDefault(entries)
 	views := []*CalendarLinkView{}
 	for _, entry := range entries {
@@ -687,7 +773,7 @@ func (self *CalendarLinkSaves) Links(ctx context.Context) ([]*CalendarLinkView, 
 		view.Default = entry == chosen
 		views = append(views, view)
 	}
-	return views, nil
+	return views
 }
 
 // What a removal answers: the label removed and where its provider revokes the credential it held.

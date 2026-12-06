@@ -140,7 +140,7 @@ func testRecordSealedFixture() *testRecordSealedInputs {
 				TimeMillis:    1762387201000,
 				Tainted:       true,
 				PolicyVersion: 7,
-				Body:          &protocol.Coverage{RunId: runId.Bytes(), Harness: "claude-code", FirstSeq: 1, LastSeq: 1},
+				Body:          &protocol.Coverage{RunId: runId.Bytes(), Harness: "claude", FirstSeq: 1, LastSeq: 1},
 			},
 		},
 	}

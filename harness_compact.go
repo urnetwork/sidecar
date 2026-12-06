@@ -29,12 +29,13 @@ const harnessCompactionInstruction = "Summarize the conversation above for your 
 // The customType of the node holding a compaction call's instruction.
 const harnessCompactionCustomType = "ur-harness-compaction"
 
-// Identifies a detached summary request or the salt patch it parents.
+// Identifies the detached summary request, its salt patch or its usage.
 func harnessIsCompactionBranch(entry *HarnessPiEntry, parent func() *HarnessPiEntry) bool {
 	isRequest := func(entry *HarnessPiEntry) bool {
 		return entry != nil && entry.Type() == HarnessPiEntryCustomMessage && entry.object.str("customType") == harnessCompactionCustomType
 	}
-	return isRequest(entry) || (sessionHarnessIsSystem(entry) && isRequest(parent()))
+	return isRequest(entry) || (sessionHarnessIsSystem(entry) && isRequest(parent())) ||
+		(entry.Type() == HarnessPiEntryUsage && entry.object.str("kind") == harnessCompactionUsageKind)
 }
 
 // No message can be compacted: the context is all kept.
@@ -103,7 +104,7 @@ func harnessCompactionCut(nodes []*harnessContextNode, keep int64) int {
 		// the newest message alone passes what is kept: it is kept whole
 		cut -= 1
 	}
-	for 0 < cut {
+	for 0 < cut && cut < len(nodes) {
 		message := nodes[cut].entry.Message()
 		if message == nil || message.Role() != HarnessPiRoleToolResult {
 			break
@@ -223,21 +224,30 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 	if self.spec.Budget != nil {
 		rendered.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
-	events, err := self.harness.router.Infer(ctx, rendered)
-	if err != nil {
-		return "", err
-	}
 	text := strings.Builder{}
 	var failure *InferError
-	for event := range events {
+	var usage *InferUsage
+	err = self.inferWithWork(ctx, rendered, "compacting context", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventText:
 			text.WriteString(event.Text)
 		case InferEventUsage:
-			self.addCharge(event.Usage.ChargeNanoUsd)
+			usage = event.Usage
 		case InferEventError:
 			failure = event.Error
 		}
+	})
+	if usage != nil {
+		self.countUsage(usage, false)
+		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
+			harnessCompactionUsageKind, "", model, harnessPiUsageOf(usage))
+		ent.object.set(harnessResponseUsageMember, usage)
+		if journalErr := journal(ent); journalErr != nil {
+			self.harness.log.Warningf("[harness]a compaction's usage did not journal: %v", journalErr)
+		}
+	}
+	if err != nil {
+		return "", err
 	}
 	if failure != nil {
 		return "", failure

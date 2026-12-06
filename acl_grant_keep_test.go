@@ -43,7 +43,7 @@ func installTestGrantGate(t *testing.T, world *testBridgeFileWorld) *testGrantGa
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude-code"}); err != nil {
+	if err := runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	counter, err := NewApprovalPresenceCounts(localStore)

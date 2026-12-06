@@ -539,8 +539,10 @@ type fakeQuotaLeaseEntry struct {
 	draws           []*fakeQuotaDraw
 	drawnByteCount  int64
 	carvedByteCount int64
-	handleCount     int
-	closed          bool
+	// Bytes admitted for writes whose outcome is still pending.
+	writeReservedByteCount int64
+	handleCount            int
+	closed                 bool
 	// what was spent when the last handle closed: the bytes still owed a carve
 	closedSpentByteCount int64
 	// closed, and the settle that gives the unused rest back has not applied: the rest stays reserved while
@@ -558,9 +560,9 @@ func (self *fakeQuotaLeaseEntry) reservedEndWithLock() int64 {
 
 func (self *fakeQuotaLeaseEntry) spentWithLock() int64 {
 	if self.closed {
-		return self.closedSpentByteCount
+		return self.closedSpentByteCount - self.writeReservedByteCount
 	}
-	return self.drawnByteCount - self.available.Load()
+	return self.drawnByteCount - self.available.Load() - self.writeReservedByteCount
 }
 
 // Keeps the lease's live reservations from lapsing, as a real lease extends its tokens.
@@ -928,6 +930,63 @@ func (self *fakeQuotaLease) Spend(byteCount int64) bool {
 		entry.renew()
 	}
 	return true
+}
+
+// Admits a write from local capacity, with the fake's renewal performed inline.
+func (self *fakeQuotaLease) ReserveWrite(byteCount int64) bool {
+	entry := self.entry
+	quota := entry.quota
+	quota.stateLock.Lock()
+	defer quota.stateLock.Unlock()
+	if byteCount <= 0 || self.closed.Load() || entry.closed {
+		return false
+	}
+	now := quota.clock.Now()
+	for {
+		available := entry.available.Load()
+		if available < byteCount {
+			if quota.redisFailing {
+				return false
+			}
+			if 0 < quota.drawWithLock(entry, now) {
+				entry.rollWithLock(now)
+				continue
+			}
+			if entry.writeReservedByteCount == 0 {
+				quota.networkWithLock(entry.networkId).spentRefusal = fakeQuotaSpentRefusal(entry.meter)
+			}
+			return false
+		}
+		if entry.available.CompareAndSwap(available, available-byteCount) {
+			break
+		}
+	}
+	entry.writeReservedByteCount += byteCount
+	renewAt := (1 - quota.settings.LeaseRenewFraction) * float64(entry.drawByteCount)
+	if !quota.redisFailing && float64(entry.available.Load()) <= renewAt {
+		quota.drawWithLock(entry, now)
+		entry.rollWithLock(now)
+	}
+	return true
+}
+
+// Makes only carried bytes available to accounting and gives back the rest even after Close.
+func (self *fakeQuotaLease) CompleteWrite(reservedByteCount int64, carriedByteCount int64) {
+	entry := self.entry
+	quota := entry.quota
+	quota.stateLock.Lock()
+	defer quota.stateLock.Unlock()
+	if carriedByteCount < 0 || reservedByteCount < carriedByteCount || entry.writeReservedByteCount < reservedByteCount {
+		panic("invalid quota write completion")
+	}
+	entry.writeReservedByteCount -= reservedByteCount
+	unusedByteCount := reservedByteCount - carriedByteCount
+	if entry.closed {
+		entry.closedSpentByteCount -= unusedByteCount
+		quota.forgetSettledLeasesWithLock(quota.clock.Now())
+	} else {
+		entry.available.Add(unusedByteCount)
+	}
 }
 
 // Reserves one more draw, unless the lease closed or Redis fails.

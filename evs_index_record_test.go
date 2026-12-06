@@ -173,7 +173,7 @@ func testRecordErasureSet(erasureIds ...Id) *protocol.IndexErasureSet {
 func TestRecordDocumentsByLog(t *testing.T) {
 	runId := evsTestId("run")
 	entries := []*indexRecordEntry{
-		testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude-code", AgentLabel: "planner"}),
+		testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude", AgentLabel: "planner"}),
 		testRecordEntry(t, "claim", RecordKindClaim, runId, 2, &protocol.CoordinationBody{Text: "the release notes", ClaimState: 1}),
 		testRecordEntry(t, "note", RecordKindNote, Id{}, 3, &protocol.CoordinationBody{Text: "deploys pause friday"}),
 		testRecordEntry(t, "change", RecordKindChange, runId, 4, &protocol.ChangeBody{Project: "atlas", Commits: []string{"a1b2c3"}}),
@@ -261,8 +261,8 @@ func TestRecordEntryTitleAndText(t *testing.T) {
 			title: "closed app.example.com", text: "app.example.com\n3"},
 		{kind: RecordKindReach, body: &protocol.ReachReceipt{Kind: 3, Relays: []string{"edge-1"}, StreamCount: 4, ByteCount: 4096},
 			title: "forward", text: "edge-1\n4\n4096"},
-		{kind: RecordKindCoverage, body: &protocol.Coverage{Harness: "claude-code", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}},
-			title: "coverage", text: "claude-code\n2.1\nhooks\ndowntime:2"},
+		{kind: RecordKindCoverage, body: &protocol.Coverage{Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}},
+			title: "coverage", text: "claude\n2.1\nhooks\ndowntime:2"},
 		{kind: RecordKindRead, body: &protocol.ReadBody{Purpose: 2}, title: "read", text: "search"},
 		{kind: RecordKindErasure, body: &protocol.ErasureBody{ErasureId: []byte{0x0e}, Reason: 3}, title: "erasure", text: "0e\nmoderation"},
 		{kind: RecordKind(900), body: &protocol.CoordinationBody{Text: "unknown"}, title: "", text: ""},
@@ -544,7 +544,7 @@ func TestRecordCardsRideTheBackfill(t *testing.T) {
 	stream := &RecordReadStream{StreamSidecarId: writer, RefId: world.content.refId}
 	reader := &testRecordLogReader{streams: []*RecordReadStream{stream}}
 	bodies := []proto.Message{
-		&protocol.ContextBody{Harness: "claude-code", Title: "Ship the changelog", AgentLabel: "writer"},
+		&protocol.ContextBody{Harness: "claude", Title: "Ship the changelog", AgentLabel: "writer"},
 		&protocol.ToolCallBody{ToolName: "Bash"},
 		&protocol.ToolCallBody{ToolName: "Edit"},
 	}

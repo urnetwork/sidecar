@@ -167,6 +167,7 @@ func (self *sidecarConnectGeneration) reconcileComponents() {
 func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 	name := component.Name()
 	networkId := self.generation.networkId
+	boundary := self.leg.sidecar.workBoundaryOf()
 	store, err := self.leg.sidecar.instance.Store(&networkId).Directory(name, name)
 	if err != nil {
 		// a name checkSidecarComponentName took is a store name and a class, so this does not happen
@@ -187,6 +188,7 @@ func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 			int64(self.leg.sidecar.settings.ComponentQueueByteCount),
 			self.leg.sidecar.stats.componentQueueCounters(name),
 			self.leg.sidecar.log,
+			boundary,
 		)
 		self.attachments[name] = &sidecarComponentAttachment{component: component, cancel: cancel, queue: queue}
 		env = &SidecarEnv{
