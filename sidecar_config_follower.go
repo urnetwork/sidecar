@@ -67,6 +67,15 @@ const (
 	sidecarAuthlogClass         = "authlog"
 )
 
+// The authlog/ directory of a store: hosted keeps today's authlog/, and a store a device holds keeps its own per
+// genesis, so a log of another store (a new island, a store rebuilt on another genesis) never lands on the kept one.
+func sidecarAuthlogDirectoryFor(mode StorageMode, genesisChain [sha256.Size]byte) string {
+	if mode == StorageModeHosted || mode == "" {
+		return sidecarAuthlogDirectoryName
+	}
+	return fmt.Sprintf("%s-%s-%x", sidecarAuthlogDirectoryName, mode, genesisChain[:8])
+}
+
 var (
 	// A config follower runs on this Sidecar already: a network has one judge of its log.
 	ErrSidecarConfigFollowing = errors.New("a config follower runs for this network already")
@@ -749,9 +758,15 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.
 func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha256.Size]byte) (*ConfigClient, error) {
-	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryName, sidecarAuthlogClass)
+	// the log of the store this device's clients use, and that store's own authlog/ (sidecar_store_handle.go)
+	handle := self.sidecar.CurrentStore()
+	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryFor(handle.Ref().Mode, genesisChain), sidecarAuthlogClass)
 	if err != nil {
 		return nil, err
+	}
+	if handle.Ref().Mode != StorageModeHosted && handle.Ref().Mode != "" {
+		// a genesis other than the one recorded is a new store, which the store's listeners hear
+		self.sidecar.SetCurrentStoreGenesis(genesisChain[:])
 	}
 	settings := DefaultConfigClientSettings()
 	if self.settings.ConfigClient != nil {
@@ -764,7 +779,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 	// the client's first read waits until the follower holds it, so VerifiedState answers for every base it checks
 	kept := make(chan struct{})
 	defer close(kept)
-	logClient, err := self.sidecar.storeLogClient()
+	logClient, err := handle.LogClient()
 	if err != nil {
 		return nil, err
 	}
