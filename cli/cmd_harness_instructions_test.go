@@ -99,68 +99,68 @@ func TestUrHarnessInstructionsShowRoutes(t *testing.T) {
 // An edit preloads the exact bytes, asks the terminal, and only then sends the
 // confirmed replacement together with the vault and original text.
 func TestUrHarnessInstructionsEditConfirmation(t *testing.T) {
-	for _, row := range []struct {
-		name         string
-		terminalLine string
-		saves        bool
-	}{
-		{name: "yes", terminalLine: "yes", saves: true},
-		{name: "decline", terminalLine: "no"},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			live := &sidecar.HarnessInstructions{Text: "  Old\r\n", VaultId: sidecar.NewId(), MaxByteCount: 8192}
-			calls := &testUrHarnessInstructionsCalls{}
-			cli := testUrHarnessInstructionsDaemon(t, live, calls)
-			tty := &testTty{lines: []string{row.terminalLine}}
-			cli.openTty = func() (urTty, error) { return tty, nil }
-			cli.getenv = func(name string) string {
-				if name == "EDITOR" {
-					return "a-local-editor --terminal"
-				}
-				return ""
-			}
-			var editPath string
-			const edited = "Keep the café results.\n\tInclude the appendix.\n"
-			editor := func(ctx context.Context, name, path string) error {
-				editPath = path
-				text, err := os.ReadFile(path)
-				if err != nil || string(text) != live.Text || name != "a-local-editor --terminal" {
-					t.Fatalf("the editor opened %q, %q, %v", text, name, err)
-				}
-				info, err := os.Stat(path)
-				if err != nil || info.Mode().Perm()&0o077 != 0 {
-					t.Fatalf("the editor's file is not private: %v, %v", info, err)
-				}
-				if err := os.WriteFile(path+"~", text, 0o600); err != nil {
-					return err
-				}
-				return os.WriteFile(path, []byte(edited), 0o600)
-			}
-			if err := runUrHarnessInstructionsOn(t.Context(), cli,
-				docopt.Opts{"<show_or_edit>": "edit", "--network": "personal"}, editor); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(filepath.Dir(editPath)); !os.IsNotExist(err) {
-				t.Fatalf("editor directory and backups were kept: %v", err)
-			}
-			if shown := tty.written.String(); !strings.Contains(shown, "Keep the café results.") || !strings.Contains(shown, "Save these instructions for new runs?") {
-				t.Fatalf("terminal output: %q", shown)
-			}
-			calls.stateLock.Lock()
-			defer calls.stateLock.Unlock()
-			if !row.saves {
-				if len(calls.names) != 1 {
-					t.Fatalf("a declined edit wrote to the vault: %v", calls.names)
-				}
-				return
-			}
-			if !slices.Equal(calls.names, []string{sidecar.HarnessDaemonMethodInstructionsShow, sidecar.HarnessDaemonMethodInstructionsSet}) ||
-				!slices.Equal(calls.confirmed, []bool{false, true}) || calls.set.Network != "personal" ||
-				calls.set.VaultId != live.VaultId || calls.set.Before == nil || *calls.set.Before != live.Text ||
-				calls.set.Text == nil || *calls.set.Text != edited {
-				t.Fatalf("the edit was sent as %v, %v, %+v", calls.names, calls.confirmed, calls.set)
-			}
-		})
+	testUrHarnessInstructionsEdit(t, "yes", true)
+}
+
+// Declining on the controlling terminal leaves the vault untouched.
+func TestUrHarnessInstructionsEditDecline(t *testing.T) {
+	testUrHarnessInstructionsEdit(t, "no", false)
+}
+
+// Exercises an edit through its terminal confirmation and the daemon client.
+func testUrHarnessInstructionsEdit(t *testing.T, terminalLine string, saves bool) {
+	t.Helper()
+	live := &sidecar.HarnessInstructions{Text: "  Old\r\n", VaultId: sidecar.NewId(), MaxByteCount: 8192}
+	calls := &testUrHarnessInstructionsCalls{}
+	cli := testUrHarnessInstructionsDaemon(t, live, calls)
+	tty := &testTty{lines: []string{terminalLine}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	cli.getenv = func(name string) string {
+		if name == "EDITOR" {
+			return "a-local-editor --terminal"
+		}
+		return ""
+	}
+	var editPath string
+	const edited = "Keep the café results.\n\tInclude the appendix.\n"
+	editor := func(ctx context.Context, name, path string) error {
+		editPath = path
+		text, err := os.ReadFile(path)
+		if err != nil || string(text) != live.Text || name != "a-local-editor --terminal" {
+			t.Fatalf("the editor opened %q, %q, %v", text, name, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("the editor's file is not private: %v, %v", info, err)
+		}
+		if err := os.WriteFile(path+"~", text, 0o600); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte(edited), 0o600)
+	}
+	if err := runUrHarnessInstructionsOn(t.Context(), cli,
+		docopt.Opts{"<show_or_edit>": "edit", "--network": "personal"}, editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(editPath)); !os.IsNotExist(err) {
+		t.Fatalf("editor directory and backups were kept: %v", err)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "Keep the café results.") || !strings.Contains(shown, "Save these instructions for new runs?") {
+		t.Fatalf("terminal output: %q", shown)
+	}
+	calls.stateLock.Lock()
+	defer calls.stateLock.Unlock()
+	if !saves {
+		if len(calls.names) != 1 {
+			t.Fatalf("a declined edit wrote to the vault: %v", calls.names)
+		}
+		return
+	}
+	if !slices.Equal(calls.names, []string{sidecar.HarnessDaemonMethodInstructionsShow, sidecar.HarnessDaemonMethodInstructionsSet}) ||
+		!slices.Equal(calls.confirmed, []bool{false, true}) || calls.set.Network != "personal" ||
+		calls.set.VaultId != live.VaultId || calls.set.Before == nil || *calls.set.Before != live.Text ||
+		calls.set.Text == nil || *calls.set.Text != edited {
+		t.Fatalf("the edit was sent as %v, %v, %+v", calls.names, calls.confirmed, calls.set)
 	}
 }
 
@@ -183,22 +183,21 @@ func TestUrHarnessInstructionsEditFailures(t *testing.T) {
 		{name: "too large", text: "abcde", err: sidecar.ErrHarnessInstructionsInvalid},
 		{name: "invalid utf-8", text: "\xff", err: sidecar.ErrHarnessInstructionsInvalid},
 	} {
-		t.Run(row.name, func(t *testing.T) {
-			var editPath string
-			_, err := editUrHarnessInstructions(t.Context(), "test-editor", &sidecar.HarnessInstructions{MaxByteCount: 4},
-				func(ctx context.Context, _ string, path string) error {
-					editPath = path
-					if row.err == failed {
-						return failed
-					}
-					return os.WriteFile(path, []byte(row.text), 0o600)
-				})
-			if !errors.Is(err, row.err) {
-				t.Fatalf("edit returned %v", err)
-			}
-			if _, err := os.Stat(filepath.Dir(editPath)); !os.IsNotExist(err) {
-				t.Fatalf("failed edit was kept: %v", err)
-			}
-		})
+		var editPath string
+		_, err := editUrHarnessInstructions(t.Context(), "test-editor", &sidecar.HarnessInstructions{MaxByteCount: 4},
+			func(ctx context.Context, _ string, path string) error {
+				editPath = path
+				if row.err == failed {
+					return failed
+				}
+				return os.WriteFile(path, []byte(row.text), 0o600)
+
+				if !errors.Is(err, row.err) {
+					t.Fatalf("edit returned %v", err)
+				}
+				if _, err := os.Stat(filepath.Dir(editPath)); !os.IsNotExist(err) {
+					t.Fatalf("failed edit was kept: %v", err)
+				}
+			})
 	}
 }

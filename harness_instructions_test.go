@@ -209,18 +209,16 @@ func TestHarnessStandingInstructionsDaemonBoundary(t *testing.T) {
 		{name: "under harness", mode: DaemonModeControl, pid: 42, confirmed: true, under: true},
 		{name: "no confirmation", mode: DaemonModeControl, pid: 42, writeOnly: true},
 	} {
-		t.Run(row.name, func(t *testing.T) {
-			methods := HarnessInstructionsDaemonMethods(func(context.Context, *DaemonCall) bool { return row.under })
-			for _, method := range methods {
-				if row.writeOnly && !method.Confirm {
-					continue
-				}
-				call := &DaemonCall{Sidecar: &Sidecar{}, Hello: &DaemonHello{Mode: row.mode, PeerPid: row.pid}, Confirmed: row.confirmed}
-				if _, err := method.Handler(t.Context(), call); !errors.Is(err, ErrHarnessPersonOnly) {
-					t.Fatalf("%s: %v", method.Name, err)
-				}
+		methods := HarnessInstructionsDaemonMethods(func(context.Context, *DaemonCall) bool { return row.under })
+		for _, method := range methods {
+			if row.writeOnly && !method.Confirm {
+				continue
 			}
-		})
+			call := &DaemonCall{Sidecar: &Sidecar{}, Hello: &DaemonHello{Mode: row.mode, PeerPid: row.pid}, Confirmed: row.confirmed}
+			if _, err := method.Handler(t.Context(), call); !errors.Is(err, ErrHarnessPersonOnly) {
+				t.Fatalf("%s, %s: %v", row.name, method.Name, err)
+			}
+		}
 	}
 	methods := HarnessInstructionsDaemonMethods(func(context.Context, *DaemonCall) bool { return false })
 	for _, method := range methods {
