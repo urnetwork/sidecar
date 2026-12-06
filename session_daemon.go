@@ -101,7 +101,11 @@ func HarnessRunsSearchDaemonMethod(underHarness func(context.Context, *DaemonCal
 			if err := harnessDaemonParams(call, params); err != nil {
 				return nil, errHarnessDaemonParams
 			}
-			return call.Sidecar.searchSessions(ctx, &params.SessionSearchFilter, &call.NetworkId)
+			result, err := call.Sidecar.searchSessions(ctx, &params.SessionSearchFilter, &call.NetworkId)
+			if err != nil {
+				return nil, err
+			}
+			return result, nil
 		},
 	}
 }
