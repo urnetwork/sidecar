@@ -505,6 +505,7 @@ func TestHarnessDaemonWorkClearKeepsMeasuredActivity(t *testing.T) {
 		}
 	}})
 	agent := world.agent(t, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	t.Cleanup(releaseRead)
 	harnessWorkPrompt(t, world, agent,
 		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[]}`},
