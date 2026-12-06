@@ -12,12 +12,10 @@ import (
 	"strconv"
 )
 
-// The invocation decides whether to print paths. Multiline is the effective
-// search strategy, which requires both -U and a matcher that can consume LF.
+// The invocation supplies the display path and decides whether to print it.
 type rgPrintLineOptions struct {
 	Path       string
 	PrefixPath bool
-	Multiline  bool
 }
 
 // Distinguishes output records for counting and context grouping.
@@ -91,12 +89,8 @@ func rgPrintLines(
 	options rgPrintLineOptions,
 	visit func(rgPrintLineRecord) rgPrintLineDecision,
 ) (rgPrintLineCounts, error) {
-	// The held compiler stores the requested -U flag. Use the caller's
-	// effective strategy for this scan while leaving the compiled set immutable.
-	scanner := *compiled
-	scanner.multiline = options.Multiline
 	output := rgPrintLineOutput{
-		ctx: ctx, args: args, compiled: &scanner, text: text, options: options, visit: visit,
+		ctx: ctx, args: args, compiled: compiled, text: text, visit: visit,
 	}
 	if options.PrefixPath {
 		output.pathPrefixByteCount = len(options.Path) + 1
@@ -112,7 +106,6 @@ type rgPrintLineOutput struct {
 	args     *rgArgs
 	compiled *rgCompiledPatterns
 	text     []byte
-	options  rgPrintLineOptions
 	visit    func(rgPrintLineRecord) rgPrintLineDecision
 
 	prefix              []byte
@@ -129,7 +122,7 @@ type rgPrintLineOutput struct {
 // the context still owed by the last selection.
 func (self *rgPrintLineOutput) run() (rgPrintLineCounts, error) {
 	var unselectedLine func(rgPatternLine) bool
-	if 0 < self.args.AfterContextLineCount || self.options.Multiline && self.args.OnlyMatching {
+	if 0 < self.args.AfterContextLineCount || self.compiled.multiline && self.args.OnlyMatching {
 		unselectedLine = self.unselectedLine
 	}
 	limited, err := self.compiled.scanWithProgress(self.ctx, self.text, self.hit, unselectedLine)
@@ -170,7 +163,7 @@ func (self *rgPrintLineOutput) hit(hit rgPatternHit) bool {
 	if self.lastLine.text.End < hit.Text.Start && !self.gap(hit.Text.Start, hit.LineNumber) {
 		return false
 	}
-	if self.options.Multiline && self.args.OnlyMatching {
+	if self.compiled.multiline && self.args.OnlyMatching {
 		self.multilineSelection = rgPatternLine{number: hit.LineNumber, text: hit.Text}
 		// The positive multiline searcher groups adjacent selections. The
 		// inverted searcher sends its selected lines individually.
@@ -302,7 +295,7 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 
 	content := self.text[line.text.Start:line.text.End]
 	matchText := content
-	if (!self.options.Multiline || limited) && content[len(content)-1] == '\n' {
+	if (!self.compiled.multiline || limited) && content[len(content)-1] == '\n' {
 		matchText = content[:len(content)-1]
 	}
 	matches := rgPatternMatches{machine: self.machine(), text: matchText, prevEnd: -1}
@@ -320,7 +313,7 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 		return self.line(kind, line.number, line.text)
 	}
 	if kind == rgPrintLineMatch {
-		if self.options.Multiline {
+		if self.compiled.multiline {
 			_, keepGoing := self.printMultilineSelection(line)
 			return keepGoing
 		}
@@ -328,7 +321,7 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 			return self.line(kind, line.number, line.text)
 		}
 	}
-	if self.options.Multiline && limited && invertedOnlyMatching && len(matchText) < len(content) {
+	if self.compiled.multiline && limited && invertedOnlyMatching && len(matchText) < len(content) {
 		// The multiline printer can see the LF on a context line
 		// even though classification excludes it.
 		matches = rgPatternMatches{machine: self.machine(), text: content, prevEnd: -1}
@@ -422,7 +415,7 @@ func (self *rgPrintLineOutput) line(kind rgPrintLineKind, number uint64, span rg
 		separator = '-'
 	}
 	prefix := self.prefix[:self.pathPrefixByteCount]
-	if self.options.PrefixPath {
+	if self.pathPrefixByteCount != 0 {
 		prefix[len(prefix)-1] = separator
 	}
 	if self.args.LineNumber {

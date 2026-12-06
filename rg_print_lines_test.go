@@ -45,7 +45,6 @@ func TestRgPrintLinesPipeOracle(t *testing.T) {
 	cases := []struct {
 		argv         []string
 		text         string
-		multiline    bool
 		stdout       string
 		matchCount   uint64
 		contextCount uint64
@@ -75,11 +74,11 @@ func TestRgPrintLinesPipeOracle(t *testing.T) {
 		},
 		{argv: []string{"-n", "end", "context"}, text: contextText, stdout: "7:end\n", matchCount: 1},
 		{
-			argv: []string{"-UnoC1", "aa\naa", "multi"}, text: multi, multiline: true,
+			argv: []string{"-UnoC1", "aa\naa", "multi"}, text: multi,
 			stdout: "1-before\n2:aa\n3:aa\n4-after\n", matchCount: 2, contextCount: 2,
 		},
 		{
-			argv: []string{"-UnC1", "aa\naa", "multi"}, text: multi, multiline: true,
+			argv: []string{"-UnC1", "aa\naa", "multi"}, text: multi,
 			stdout: "1-before\n2:aa\n3:aa\n4-after\n", matchCount: 2, contextCount: 2,
 		},
 	}
@@ -87,7 +86,7 @@ func TestRgPrintLinesPipeOracle(t *testing.T) {
 		args, compiled := rgTestCompileLinePrinter(t, c.argv)
 		var stdout []byte
 		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(c.text),
-			rgPrintLineOptions{Multiline: c.multiline}, func(record rgPrintLineRecord) rgPrintLineDecision {
+			rgPrintLineOptions{}, func(record rgPrintLineRecord) rgPrintLineDecision {
 				stdout = rgTestAppendLineRecord(t, stdout, record)
 				return rgPrintLineAccept
 			})
@@ -163,7 +162,7 @@ func TestRgPrintLinesMultilineLimitedRange(t *testing.T) {
 	for _, c := range cases {
 		args, compiled := rgTestCompileLinePrinter(t, []string{c.flag, "x|a\nb", "input"})
 		var stdout []byte
-		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{Multiline: true},
+		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{},
 			func(record rgPrintLineRecord) rgPrintLineDecision {
 				stdout = rgTestAppendLineRecord(t, stdout, record)
 				return rgPrintLineAccept
@@ -198,7 +197,7 @@ func TestRgPrintLinesPathAndBytes(t *testing.T) {
 func TestRgPrintLinesMultilineNewlineOnly(t *testing.T) {
 	args, compiled := rgTestCompileLinePrinter(t, []string{"-Uno", "\\n"})
 	counts, err := rgPrintLines(t.Context(), args, compiled, []byte("one\ntwo\n"),
-		rgPrintLineOptions{Multiline: true}, func(rgPrintLineRecord) rgPrintLineDecision {
+		rgPrintLineOptions{}, func(rgPrintLineRecord) rgPrintLineDecision {
 			t.Error("newline-only multiline match emitted a record")
 			return rgPrintLineReject
 		})
@@ -305,14 +304,13 @@ func (self *rgPrintLineTestScanContext) Err() error {
 func TestRgPrintLinesAfterContextBeforeTail(t *testing.T) {
 	cases := []struct {
 		argv         []string
-		multiline    bool
 		stdout       string
 		contextCount uint64
 	}{
 		{argv: []string{"-nA1", "hit"}, stdout: "1:hit\n2-context\n", contextCount: 1},
-		{argv: []string{"-UnA1", "hit|\nq"}, multiline: true, stdout: "1:hit\n2-context\n", contextCount: 1},
-		{argv: []string{"-UnoA1", "hit|\nq"}, multiline: true, stdout: "1:hit\n2-context\n", contextCount: 1},
-		{argv: []string{"-Uno", "hit|\nq"}, multiline: true, stdout: "1:hit\n"},
+		{argv: []string{"-UnA1", "hit|\nq"}, stdout: "1:hit\n2-context\n", contextCount: 1},
+		{argv: []string{"-UnoA1", "hit|\nq"}, stdout: "1:hit\n2-context\n", contextCount: 1},
+		{argv: []string{"-Uno", "hit|\nq"}, stdout: "1:hit\n"},
 	}
 	text := []byte("hit\ncontext\n" + strings.Repeat("x", 16*1024))
 	for _, c := range cases {
@@ -321,7 +319,7 @@ func TestRgPrintLinesAfterContextBeforeTail(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			scanCtx := &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
 			var stdout []byte
-			counts, err := rgPrintLines(scanCtx, args, compiled, text, rgPrintLineOptions{Multiline: c.multiline},
+			counts, err := rgPrintLines(scanCtx, args, compiled, text, rgPrintLineOptions{},
 				func(record rgPrintLineRecord) rgPrintLineDecision {
 					if useExactCap && uint64(len(c.stdout))-uint64(len(stdout)) < record.byteCount() {
 						return rgPrintLineReject
@@ -368,7 +366,7 @@ func TestRgPrintLinesMultilineQuotaFromProducer(t *testing.T) {
 	for _, c := range cases {
 		args, compiled := rgTestCompileLinePrinter(t, []string{c.flag, "-A1", "a|\nq", "input"})
 		var stdout []byte
-		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{Multiline: true},
+		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{},
 			func(record rgPrintLineRecord) rgPrintLineDecision {
 				stdout = rgTestAppendLineRecord(t, stdout, record)
 				return rgPrintLineAccept
@@ -390,7 +388,7 @@ func TestRgPrintLinesMultilineLookahead(t *testing.T) {
 	for _, repeat := range []int{126, 127, 128, 129} {
 		text := []byte("x a\n" + strings.Repeat("q", repeat) + "Y!\n")
 		var stdout []byte
-		counts, err := rgPrintLines(t.Context(), args, compiled, text, rgPrintLineOptions{Multiline: true},
+		counts, err := rgPrintLines(t.Context(), args, compiled, text, rgPrintLineOptions{},
 			func(record rgPrintLineRecord) rgPrintLineDecision {
 				stdout = rgTestAppendLineRecord(t, stdout, record)
 				return rgPrintLineAccept
@@ -425,7 +423,7 @@ func TestRgPrintLinesInvertedMultilineLookahead(t *testing.T) {
 	for _, c := range cases {
 		args, compiled := rgTestCompileLinePrinter(t, []string{c.flag, "x|a\nb", "input"})
 		var stdout []byte
-		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{Multiline: true},
+		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{},
 			func(record rgPrintLineRecord) rgPrintLineDecision {
 				stdout = rgTestAppendLineRecord(t, stdout, record)
 				return rgPrintLineAccept
