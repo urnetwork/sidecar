@@ -82,6 +82,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.emit(NewHarnessTurnStartEvent())
 	newMessages := []*HarnessPiMessage{}
 	message := self.userMessage(input)
+	message.object.set(harnessQuestionStartsPrompt, true)
 	// text from an origin that is not trusted tainted the run before it started, and the model reads it fenced
 	untrusted, sender := !input.origin.Trusted(), ""
 	if untrusted {
@@ -92,6 +93,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
+	self.startQuestionPrompt(entry)
 	self.startMeter(entry.Timestamp())
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
@@ -152,9 +154,11 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 	self.workActivityChanged()
 	ended := NewHarnessAgentEndEvent(newMessages, false)
 	if decisions := harnessQuestionDecisions(newMessages); len(decisions) != 0 {
-		ended.fields.set("decided_for_you", decisions)
+		ended.fields.set(harnessQuestionDecisionsMember, decisions)
+		self.harness.questions.emit(self.id, ended)
+	} else {
+		self.emit(ended)
 	}
-	self.emit(ended)
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)
 	if end.errorMessage != "" {
 		settled.SetField("errorMessage", end.errorMessage)
@@ -167,15 +171,23 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 
 // Delivers queued text as user messages before the next request, text from an origin that is not trusted fenced (its
 // run was tainted when it was queued).
-func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage) error {
-	for _, item := range queued {
+func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
+	for i, item := range queued {
 		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		startsPrompt := followUp && i == 0
+		if startsPrompt {
+			message.object.set(harnessQuestionStartsPrompt, true)
+		}
 		untrusted, sender := !item.origin.Trusted(), ""
 		if untrusted {
 			sender = item.origin.SenderLabel()
 		}
-		if _, err := self.journalMessage(ctx, message, untrusted, sender); err != nil {
+		entry, err := self.journalMessage(ctx, message, untrusted, sender)
+		if err != nil {
 			return err
+		}
+		if startsPrompt {
+			self.startQuestionPrompt(entry)
 		}
 		self.emitDeliveredMessage(message, newMessages)
 	}
@@ -197,6 +209,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	}
 	first := paused == nil
 	pending := []*harnessQueued{}
+	followUp := false
 	for {
 		hasMoreToolCalls := true
 		for hasMoreToolCalls || 0 < len(pending) {
@@ -217,10 +230,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 			}
 			first = false
-			if err := self.deliver(ctx, pending, newMessages); err != nil {
+			if err := self.deliver(ctx, pending, newMessages, followUp); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 			}
 			pending = nil
+			followUp = false
 
 			var message *HarnessPiMessage
 			var toolCalls []*HarnessPiToolCall
@@ -246,8 +260,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				toolCalls = message.ToolCalls()
 			}
 
-			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.run.PromptCount(), turnCount)
-			if 0 < len(toolCalls) || reopenedQuestion {
+			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, HarnessModeGuided, turnCount)
+			if 0 < len(toolCalls) {
 				response := harnessResponseUsageOf(message)
 				var meter *HarnessTurnMeter
 				settleMeter := func() *HarnessTurnMeter {
@@ -257,7 +271,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				var batch []*HarnessPiMessage
 				var err error
 				if reopenedQuestion {
-					batch, err = self.runReopenedQuestionBatch(toolCtx, message, toolCalls, results, turnCount)
+					batch, err = self.runTools(toolCtx, message, toolCalls, results, turnCount, nil)
 				} else {
 					batch, err = self.runTools(toolCtx, message, toolCalls, results, turnCount, settleMeter)
 				}
@@ -285,7 +299,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if err := self.harness.journal.TurnEnd(ctx, self.run.Id()); err != nil {
 				self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 			}
-			hasMoreToolCalls = 0 < len(toolCalls) || reopenedQuestion
+			hasMoreToolCalls = 0 < len(toolCalls)
 			pending = self.takeSteering()
 		}
 		pending = self.takeFollowUps()
@@ -293,6 +307,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
 		self.run.startPrompt()
+		followUp = true
 		turnCount = 0
 	}
 }
@@ -644,11 +659,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	message.object.set(harnessResponseUsageMember, response)
 	asksPerson := slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return call.Name == HarnessToolAskPerson })
 	if asksPerson {
-		mode := resolution.Entry.HarnessMode
-		if observed != nil && observed.entry != nil {
-			mode = observed.entry.HarnessMode
-		}
-		message.object.set(harnessQuestionModeMember, mode.effective())
+		message.object.set(harnessQuestionPromptIdMember, self.questionPrompt.Entry.Key)
 	}
 	journalCtx := ctx
 	if receipt != nil {

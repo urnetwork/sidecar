@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,23 @@ const testHarnessAskArguments = `{"questions":[{"question":"How should the repor
 
 func testHarnessAskTools() map[string]*HarnessToolSpec {
 	return map[string]*HarnessToolSpec{HarnessToolAskPerson: harnessToolSpecs[HarnessToolAskPerson]}
+}
+
+// Supplies checked identities for the fsynced test journal used by the scripted loop.
+func (self *harnessTestJournal) questionEntryIdentity(runId Id, key string) harnessQuestionEntryIdentity {
+	node := self.node(runId, key)
+	if node == nil {
+		return harnessQuestionEntryIdentity{}
+	}
+	encoded, err := node.Entry.Json()
+	if err != nil {
+		return harnessQuestionEntryIdentity{}
+	}
+	item := sha256.Sum256(encoded)
+	chain := sha256.Sum256(append([]byte(runId.String()+key), encoded...))
+	var id Id
+	copy(id[:], item[:])
+	return harnessQuestionEntryIdentity{Key: key, NodeId: id, ItemSha256: item, ChainSha256: chain}
 }
 
 func TestHarnessAskPersonValidation(t *testing.T) {
@@ -33,13 +51,14 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 		"extra field": []byte(strings.Replace(testHarnessAskArguments, `"header":`, `"authorization":true,"header":`, 1)),
 		"range":       []byte(strings.Replace(testHarnessAskArguments, `"recommended":0`, `"recommended":2`, 1)),
 		"other":       []byte(strings.Replace(testHarnessAskArguments, `"label":"Text"`, `"label":"other"`, 1)),
+		"approve":     []byte(strings.Replace(testHarnessAskArguments, `"label":"Text"`, `"label":"Approve"`, 1)),
+		"fullwidth":   []byte(strings.Replace(testHarnessAskArguments, `"label":"Text"`, `"label":"【Ａｐｐｒｏｖｅ】"`, 1)),
+		"zero width":  []byte(strings.Replace(testHarnessAskArguments, `"label":"Text"`, `"label":"Appr\u200bove"`, 1)),
 		"duplicate":   []byte(strings.Replace(testHarnessAskArguments, `"label":"Text"`, `"label":"file"`, 1)),
 	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := decodeHarnessQuestions(input); !errors.Is(err, ErrHarnessQuestionInvalid) {
-				t.Fatalf("invalid question: %v", err)
-			}
-		})
+		if _, err := decodeHarnessQuestions(input); !errors.Is(err, ErrHarnessQuestionInvalid) {
+			t.Errorf("%s: invalid question: %v", name, err)
+		}
 	}
 	if _, err := checkHarnessQuestionAnswers(questions, []HarnessQuestionAnswer{{Question: 0, Choices: []int{1, 0}}}); err != nil {
 		t.Fatal(err)
@@ -54,59 +73,61 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 }
 
 func TestHarnessAskPersonCapsAndFollowUp(t *testing.T) {
-	for _, scenario := range []struct {
-		mode HarnessMode
-		cap  int
-	}{
-		{mode: HarnessModeGuided, cap: 3},
-		{mode: HarnessModeLean, cap: 5},
-	} {
-		t.Run(string(scenario.mode), func(t *testing.T) {
-			settings := DefaultHarnessSettings()
-			if !strings.Contains(strings.Join(settings.SmallToolNames, " "), HarnessToolAskPerson) {
-				t.Fatal("ask_person is absent from the default small tool set")
-			}
-			manifest := testInferManifest()
-			manifest.Models[0].HarnessMode = scenario.mode
-			router := newHarnessScriptedRouter(t)
-			router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
-			world := newHarnessTestWorld(t, router, testHarnessAskTools(), nil)
-			agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"})
-			log := harnessCollect(t, agent)
-			first := harnessToolsCall([3]string{"ask-first", HarnessToolAskPerson, testHarnessAskArguments})
-			first.release = make(chan struct{})
-			router.script(first)
-			for i := 1; i <= scenario.cap; i++ {
-				router.script(harnessToolsCall([3]string{fmt.Sprintf("ask-%d", i), HarnessToolAskPerson, testHarnessAskArguments}))
-			}
-			router.script(harnessTextCall("First done."), harnessToolsCall([3]string{"ask-after-follow-up", HarnessToolAskPerson, testHarnessAskArguments}),
-				harnessTextCall("Follow-up done."))
-			if err := agent.Prompt(t.Context(), "Draft the first report.", nil); err != nil {
-				t.Fatal(err)
-			}
-			<-router.called
-			agent.Steer("Include the checks.")
-			agent.FollowUp("Draft the next report.")
-			close(first.release)
-			events := log.until(t, HarnessEventAgentSettled)
-			var questions, capped, decisions int
-			for _, event := range events {
-				switch event.Type {
-				case HarnessEventQuestion:
-					questions++
-				case HarnessEventToolExecutionEnd:
-					if strings.Contains(string(event.Field("result")), ErrHarnessQuestionCap.Error()) {
-						capped++
-					}
-				case HarnessEventAgentEnd:
-					var notes []HarnessQuestionDecision
-					event.Decode("decided_for_you", &notes)
-					decisions = len(notes)
+	for _, eligible := range []HarnessMode{HarnessModeGuided, HarnessModeLean} {
+		const questionCap = 3
+		settings := DefaultHarnessSettings()
+		if !strings.Contains(strings.Join(settings.SmallToolNames, " "), HarnessToolAskPerson) {
+			t.Fatal("ask_person is absent from the default small tool set")
+		}
+		manifest := testInferManifest()
+		manifest.Models[0].HarnessMode = eligible
+		router := newHarnessScriptedRouter(t)
+		router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
+		world := newHarnessTestWorld(t, router, testHarnessAskTools(), nil)
+		agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"})
+		log := harnessCollect(t, agent)
+		first := harnessToolsCall([3]string{"ask-first", HarnessToolAskPerson, testHarnessAskArguments})
+		first.release = make(chan struct{})
+		router.script(first)
+		for i := 1; i <= questionCap; i++ {
+			router.script(harnessToolsCall([3]string{fmt.Sprintf("ask-%d", i), HarnessToolAskPerson, testHarnessAskArguments}))
+		}
+		router.script(harnessTextCall("First done."), harnessToolsCall([3]string{"ask-after-follow-up", HarnessToolAskPerson, testHarnessAskArguments}),
+			harnessTextCall("Follow-up done."))
+		if err := agent.Prompt(t.Context(), "Draft the first report.", nil); err != nil {
+			t.Fatal(err)
+		}
+		<-router.called
+		agent.Steer("Include the checks.")
+		agent.FollowUp("Draft the next report.")
+		close(first.release)
+		events := log.until(t, HarnessEventAgentSettled)
+		var questions, capped, decisions int
+		for _, event := range events {
+			switch event.Type {
+			case HarnessEventQuestion:
+				questions++
+			case HarnessEventToolExecutionEnd:
+				if strings.Contains(string(event.Field("result")), ErrHarnessQuestionCap.Error()) {
+					capped++
 				}
+			case HarnessEventAgentEnd:
+				var notes []HarnessQuestionDecision
+				event.Decode("decided_for_you", &notes)
+				decisions = len(notes)
 			}
-			if questions != scenario.cap+1 || capped != 1 || decisions != scenario.cap+1 || agent.Run().PromptCount() != 2 {
-				t.Fatalf("questions=%d capped=%d decisions=%d prompts=%d", questions, capped, decisions, agent.Run().PromptCount())
-			}
-		})
+		}
+		if questions != questionCap+1 || capped != 1 || decisions != questionCap+1 || agent.Run().PromptCount() != 2 {
+			t.Errorf("catalog mode %s: questions=%d capped=%d decisions=%d prompts=%d", eligible, questions, capped, decisions, agent.Run().PromptCount())
+		}
+	}
+}
+
+func TestHarnessAskPersonLimitsFollowActiveMode(t *testing.T) {
+	if got := (harnessQuestionTurn{mode: HarnessModeLean}).limit(); got != 5 {
+		t.Errorf("active Lean limit = %d", got)
+	}
+	if got := (harnessQuestionTurn{mode: HarnessModeGuided}).limit(); got != 3 {
+		t.Errorf("active Guided limit = %d", got)
 	}
 }

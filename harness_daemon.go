@@ -193,7 +193,11 @@ type harnessDaemonSource struct {
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
-func HarnessDaemonMethods() []*DaemonMethod {
+func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
+	var networks func() []DaemonNetwork
+	if len(hosted) == 1 {
+		networks = hosted[0]
+	}
 	return harnessDaemonMethods(&harnessDaemonSource{
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
@@ -202,12 +206,34 @@ func HarnessDaemonMethods() []*DaemonMethod {
 			return call.Sidecar.Harness()
 		},
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
-			if call.Sidecar == nil || call.Hello == nil || call.Hello.PeerPid <= 0 {
-				return true
-			}
-			return call.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
 		},
 	})
+}
+
+func harnessDaemonHostedAncestor(ctx context.Context, call *DaemonCall, hosted func() []DaemonNetwork,
+	ancestor func(*Sidecar, context.Context, int) bool) bool {
+	if call == nil || call.Sidecar == nil || call.Hello == nil || call.Hello.PeerPid <= 0 ||
+		call.NetworkId == (Id{}) || hosted == nil {
+		return true
+	}
+	found := false
+	for _, network := range hosted() {
+		if network.Sidecar == nil || network.NetworkId == (Id{}) {
+			return true
+		}
+		enrolled := network.Sidecar.NetworkId()
+		if enrolled == nil || *enrolled != network.NetworkId || ancestor(network.Sidecar, ctx, int(call.Hello.PeerPid)) {
+			return true
+		}
+		if network.NetworkId == call.NetworkId {
+			if network.Sidecar != call.Sidecar {
+				return true
+			}
+			found = true
+		}
+	}
+	return !found
 }
 
 // A call's params that do not decode. The text names nothing they held, since a prompt's text may be private.

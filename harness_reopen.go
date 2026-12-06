@@ -444,7 +444,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
-	if err := self.questions.restore(agent, path); err != nil {
+	if err := self.questions.restore(agent, path, nodes); err != nil {
 		workspace.Remove()
 		lifeCancel()
 		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)

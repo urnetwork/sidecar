@@ -33,6 +33,38 @@ type urHarnessQuestionView struct {
 	request *sidecar.HarnessQuestionRequest
 	answers []sidecar.HarnessQuestionAnswer
 	ready   chan struct{}
+	read    *urHarnessQuestionRead
+	stale   sidecar.Id
+}
+
+// A line retains the question it was read for even if the event stream clears it.
+type urHarnessInputLine struct {
+	text     string
+	question sidecar.Id
+}
+
+type urHarnessQuestionRead struct {
+	question sidecar.Id
+	complete bool
+}
+
+func (self *urHarnessQuestionView) beginRead() *urHarnessQuestionRead {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	read := &urHarnessQuestionRead{question: self.stale}
+	if self.request != nil {
+		read.question = self.request.Id
+	}
+	self.stale = sidecar.Id{}
+	self.read = read
+	return read
+}
+
+func (self *urHarnessQuestionView) endRead(read *urHarnessQuestionRead) sidecar.Id {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	read.complete = true
+	return read.question
 }
 
 func (self *urHarnessQuestionView) waiting() bool {
@@ -48,6 +80,9 @@ func (self *urHarnessQuestionView) accept(request *sidecar.HarnessQuestionReques
 		return false
 	}
 	self.request, self.answers = request, nil
+	if self.read != nil && !self.read.complete && self.read.question == (sidecar.Id{}) {
+		self.read.question = request.Id
+	}
 	select {
 	case self.ready <- struct{}{}:
 	default:
@@ -59,7 +94,25 @@ func (self *urHarnessQuestionView) clear(id sidecar.Id) {
 	self.mu.Lock()
 	defer self.mu.Unlock()
 	if self.request != nil && (id == (sidecar.Id{}) || self.request.Id == id) {
+		if self.read == nil || self.read.question != self.request.Id {
+			self.stale = self.request.Id
+		}
 		self.request, self.answers = nil, nil
+	}
+}
+
+func (self *urHarnessQuestionView) acceptedHere(id sidecar.Id) {
+	self.clear(id)
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	if self.stale == id {
+		self.stale = sidecar.Id{}
+	}
+	if self.read != nil && !self.read.complete && self.read.question == id {
+		self.read.question = sidecar.Id{}
+		if self.request != nil {
+			self.read.question = self.request.Id
+		}
 	}
 }
 
@@ -124,13 +177,17 @@ func urHarnessQuestionPrompt(request *sidecar.HarnessQuestionRequest, index int)
 	return fmt.Sprintf("%s. %s, or type Other: followed by your answer.", question.Header, choices)
 }
 
-func (self *urHarnessView) answerQuestionLine(ctx context.Context, line string) (bool, error) {
-	if !self.person || strings.HasPrefix(strings.TrimSpace(line), "/") {
+func (self *urHarnessView) answerQuestionLine(ctx context.Context, input urHarnessInputLine) (bool, error) {
+	if !self.person || input.question == (sidecar.Id{}) {
 		return false, nil
 	}
-	request, response, next, err := self.questions.line(line)
-	if request == nil || err != nil {
-		return request != nil, err
+	request, response, next, command, err := self.questions.line(input)
+	if request == nil {
+		self.notice("That question already ended.")
+		return true, nil
+	}
+	if command || err != nil {
+		return !command, err
 	}
 	if response == nil {
 		self.notice(urHarnessQuestionPrompt(request, next))
@@ -142,31 +199,34 @@ func (self *urHarnessView) answerQuestionLine(ctx context.Context, line string) 
 	if err := self.call(ctx, sidecar.HarnessDaemonMethodRespondQuestion, params, nil); err != nil {
 		return true, err
 	}
-	self.questions.clear(response.Id)
+	self.questions.acceptedHere(response.Id)
 	return true, nil
 }
 
-func (self *urHarnessQuestionView) line(line string) (*sidecar.HarnessQuestionRequest, *sidecar.HarnessQuestionResponse, int, error) {
+func (self *urHarnessQuestionView) line(input urHarnessInputLine) (*sidecar.HarnessQuestionRequest, *sidecar.HarnessQuestionResponse, int, bool, error) {
 	self.mu.Lock()
 	defer self.mu.Unlock()
 	request := self.request
-	if request == nil {
-		return nil, nil, 0, nil
+	if request == nil || request.Id != input.question {
+		return nil, nil, 0, false, nil
 	}
 	index := len(self.answers)
-	if strings.TrimSpace(line) == "\x1b" {
-		return request, nil, index, nil
+	switch strings.TrimSpace(input.text) {
+	case "/quit", "/close", "/abort", "/help":
+		return request, nil, index, true, nil
+	case "\x1b":
+		return request, nil, index, false, nil
 	}
-	answer, err := urHarnessQuestionAnswer(request.Questions[index], index, line)
+	answer, err := urHarnessQuestionAnswer(request.Questions[index], index, input.text)
 	if err != nil {
-		return request, nil, index, err
+		return request, nil, index, false, err
 	}
 	if index+1 < len(request.Questions) {
 		self.answers = append(self.answers, answer)
-		return request, nil, index + 1, nil
+		return request, nil, index + 1, false, nil
 	}
 	answers := append(slices.Clone(self.answers), answer)
-	return request, &sidecar.HarnessQuestionResponse{Id: request.Id, Answers: answers}, 0, nil
+	return request, &sidecar.HarnessQuestionResponse{Id: request.Id, Answers: answers}, 0, false, nil
 }
 
 func urHarnessQuestionAnswer(question sidecar.HarnessQuestion, index int, line string) (sidecar.HarnessQuestionAnswer, error) {

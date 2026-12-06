@@ -87,3 +87,44 @@ func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 }
+
+func TestUrHarnessQuestionLateTtyLineCannotAnswerAnotherDialog(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake, "--plain")
+	agentId, _ := sidecar.ParseId(fake.agent.Agent)
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	request := &sidecar.HarnessQuestionRequest{Id: sidecar.NewId(), AgentId: agentId, RunId: runId, Attended: true,
+		AskedAt: time.Now().UTC(), Questions: []sidecar.HarnessQuestion{{
+			Question: "Which format?", Header: "Format",
+			Options: []sidecar.HarnessQuestionOption{{Label: "Text", Description: "A message"}, {Label: "File", Description: "A file"}},
+		}}}
+	encode := func(event *sidecar.HarnessEvent) string {
+		raw, err := event.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	fake.queue(1, false, encode(sidecar.NewHarnessQuestionEvent(request)))
+	stdout.awaitContains(t, "Format. Enter an option number")
+	fake.queue(3, false, encode(sidecar.NewHarnessQuestionAnsweredEvent(&sidecar.HarnessQuestionResolution{
+		Id: request.Id, AgentId: agentId, RunId: runId, Source: sidecar.HarnessQuestionTimeout,
+	})), encode(sidecar.NewHarnessUiRequestEvent(&sidecar.HarnessUiRequest{
+		Id: "separate-dialog", Method: sidecar.HarnessUiSelect, Title: "Model recovery", Options: []string{"retry", "local"},
+	})))
+	stdout.awaitContains(t, "2. local")
+	tty.lines <- "1"
+	stdout.awaitContains(t, "That question already ended.")
+	if len(fake.callsOf(sidecar.HarnessDaemonMethodRespondUi)) != 0 || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
+		t.Fatal("the late question answer reached another operation")
+	}
+	tty.lines <- "2"
+	answer := fake.await(t, sidecar.HarnessDaemonMethodRespondUi)
+	var params sidecar.HarnessRespondUiParams
+	if err := json.Unmarshal(answer.params, &params); err != nil || params.Response == nil || params.Response.Id != "separate-dialog" ||
+		params.Response.Value == nil || *params.Response.Value != "local" {
+		t.Fatalf("the next line did not reach the displayed dialog: %s, %v", answer.params, err)
+	}
+	tty.lines <- "/quit"
+	wait()
+}

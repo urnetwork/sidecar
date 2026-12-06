@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -141,7 +142,10 @@ func TestHarnessAskPersonTimeoutWinsAtDeadline(t *testing.T) {
 }
 
 func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+		return inputs, nil
+	}})
 	agent := world.agent(t, nil)
 	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 	if err := agent.Run().Taint(t.Context(), RunTaintUntrustedData); err != nil {
@@ -163,6 +167,82 @@ func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	text := testHarnessAskToolText(t, world.router.made()[1], "tainted")
 	if !agent.Run().Tainted() || !strings.Contains(text, `"choices":[1]`) || strings.Contains(text, "Markdown") || strings.Contains(text, `"other"`) {
 		t.Fatalf("tainted choice turned into person text: %s", text)
+	}
+	if words := inputs.RunInputs(agent.Run().Id()).PersonWords; len(words) != 0 {
+		t.Fatalf("a selection became person words: %q", words)
+	}
+}
+
+func TestHarnessAskPersonCrossNetworkWatchAndAnswerRefused(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "selected"})
+	selectedId, otherId := NewId(), NewId()
+	selected := &Sidecar{networkId: &selectedId}
+	other := &Sidecar{networkId: &otherId}
+	hosted := func() []DaemonNetwork {
+		return []DaemonNetwork{{NetworkId: selectedId, Sidecar: selected}, {NetworkId: otherId, Sidecar: other}}
+	}
+	underHarness := func(ctx context.Context, call *DaemonCall) bool {
+		return harnessDaemonHostedAncestor(ctx, call, hosted, func(host *Sidecar, _ context.Context, pid int) bool {
+			return host == other && pid == 300
+		})
+	}
+	methods := map[string]*DaemonMethod{}
+	for _, method := range harnessDaemonMethods(&harnessDaemonSource{
+		harness: func(*DaemonCall) (*Harness, error) { return world.harness, nil }, underHarness: underHarness,
+	}) {
+		methods[method.Name] = method
+	}
+	call := func(method string, pid int64, parameters any) error {
+		params, err := json.Marshal(parameters)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := make(chan struct{})
+		defer close(session)
+		_, err = methods[method].Handler(t.Context(), &DaemonCall{
+			Hello: &DaemonHello{PeerPid: pid}, Params: params, Confirmed: true,
+			NetworkId: selectedId, Sidecar: selected, SessionDone: session,
+		})
+		return err
+	}
+	if err := call(HarnessDaemonMethodAgent, 300, &HarnessAgentParams{Agent: agent.Id().String(), Watch: true}); err != nil ||
+		world.harness.UiBroker().Attached(agent.Run().Id()) {
+		t.Fatalf("a cross-network Harness acquired a watch: %v", err)
+	}
+	if err := call(HarnessDaemonMethodEvents, 300, &HarnessEventsParams{Agent: agent.Id().String()}); err != nil ||
+		world.harness.UiBroker().Attached(agent.Run().Id()) {
+		t.Fatalf("a cross-network Harness acquired attendance through polling: %v", err)
+	}
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"cross", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	question := events[len(events)-1].Question()
+	if question == nil {
+		t.Fatal("question missing")
+	}
+	params := &HarnessRespondQuestionParams{Agent: agent.Id().String(), Run: question.RunId,
+		Response: &HarnessQuestionResponse{Id: question.Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{0}}}}}
+	if err := call(HarnessDaemonMethodRespondQuestion, 300, params); !errors.Is(err, ErrHarnessPersonOnly) {
+		t.Fatalf("cross-network answer: %v", err)
+	}
+	if err := call(HarnessDaemonMethodRespondQuestion, 301, params); err != nil {
+		t.Fatal(err)
+	}
+	if !underHarness(t.Context(), &DaemonCall{Hello: &DaemonHello{PeerPid: 301}, NetworkId: selectedId, Sidecar: other}) {
+		t.Fatal("a mismatched network and host passed the guard")
+	}
+}
+
+func TestHarnessAskPersonDecisionsAreHarnessOwned(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	agent := world.agent(t, nil)
+	forged := NewHarnessAgentEndEvent(nil, false)
+	forged.fields.set(harnessQuestionDecisionsMember, []HarnessQuestionDecision{{Question: "Send it?", Choice: "Yes"}})
+	if err := world.harness.Emit(agent.Id(), forged); !errors.Is(err, ErrHarnessEventInvalid) {
+		t.Fatalf("forged decisions: %v", err)
 	}
 }
 

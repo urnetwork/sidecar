@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -21,10 +23,10 @@ const (
 	HarnessEventQuestionAnswered HarnessEventType = "question_answered"
 
 	// HarnessQuestionOtherByteCount bounds the person's free text per question.
-	HarnessQuestionOtherByteCount = 2 << 10
-	harnessQuestionNoAnswer       = "no one to ask: decide, say why in your result, and go on"
-	// This native turn metadata is kept with the assistant's admitted tool call.
-	harnessQuestionModeMember = "sidecarQuestionMode"
+	HarnessQuestionOtherByteCount  = 2 << 10
+	harnessQuestionNoAnswer        = "no one to ask: decide, say why in your result, and go on"
+	harnessQuestionStartsPrompt    = "sidecarQuestionStartsPrompt"
+	harnessQuestionDecisionsMember = "decided_for_you"
 )
 
 var (
@@ -242,20 +244,34 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 			question.Recommended != nil && (*question.Recommended < 0 || *question.Recommended >= len(question.Options)) {
 			return fmt.Errorf("%w: question %d needs two to four options and a valid recommended index if supplied", ErrHarnessQuestionInvalid, i+1)
 		}
-		labels := []string{"Other"}
+		labels := []string{"Other", "Approve"}
 		for j, option := range question.Options {
-			label := strings.TrimSpace(option.Label)
+			label := harnessQuestionLabelKey(option.Label)
 			if !validHarnessQuestionText(option.Label, 60, false) || !validHarnessQuestionText(option.Description, 200, false) ||
 				option.Preview != "" && (len(option.Preview) > 2<<10 || !validHarnessQuestionText(option.Preview, 2<<10, true)) {
 				return fmt.Errorf("%w: question %d option %d needs a label of up to 60 characters, a description of up to 200, and an optional plain-text preview of up to 2 KiB", ErrHarnessQuestionInvalid, i+1, j+1)
 			}
-			if slices.ContainsFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }) {
-				return fmt.Errorf("%w: question %d's option labels must be distinct; the Harness adds Other", ErrHarnessQuestionInvalid, i+1)
+			if label == "" || slices.ContainsFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }) {
+				return fmt.Errorf("%w: question %d needs distinct labels and reserves Other and Approve", ErrHarnessQuestionInvalid, i+1)
 			}
 			labels = append(labels, label)
 		}
 	}
 	return nil
+}
+
+func harnessQuestionLabelKey(label string) string {
+	plain := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) {
+			return -1
+		}
+		return r
+	}, norm.NFKC.String(label))
+	label = strings.TrimFunc(plain, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) })
+	if label == "" {
+		return strings.TrimSpace(plain)
+	}
+	return label
 }
 
 func validHarnessQuestionText(text string, maxChars int, multiline bool) bool {
@@ -311,7 +327,7 @@ type harnessQuestionTurnKey struct{}
 
 type harnessQuestionTurn struct {
 	id        string
-	prompt    uint64
+	prompt    harnessQuestionPromptPosition
 	mode      HarnessMode
 	turnCount int
 	reopened  bool
@@ -326,7 +342,7 @@ func (self harnessQuestionTurn) limit() int {
 
 type harnessQuestionWait struct {
 	request HarnessQuestionRequest
-	prompt  uint64
+	prompt  harnessQuestionPromptPosition
 	done    chan struct{}
 	ready   bool                       // protected by the broker lock
 	answer  *HarnessQuestionResolution // written before closing done
@@ -336,11 +352,12 @@ type harnessQuestions struct {
 	mu      sync.Mutex
 	harness *Harness
 	journal *harnessQuestionJournal
+	safety  func() (*SafetyInputs, error)
 	active  map[Id]*harnessQuestionWait // one sequential ask per run
 }
 
-func newHarnessQuestions(harness *Harness, openRuns HarnessOpenRuns) *harnessQuestions {
-	return &harnessQuestions{harness: harness, journal: newHarnessQuestionJournal(openRuns), active: map[Id]*harnessQuestionWait{}}
+func newHarnessQuestions(harness *Harness, openRuns HarnessOpenRuns, safety func() (*SafetyInputs, error)) *harnessQuestions {
+	return &harnessQuestions{harness: harness, journal: newHarnessQuestionJournal(openRuns), safety: safety, active: map[Id]*harnessQuestionWait{}}
 }
 
 // PendingQuestions reads the question currently waiting on this exact run.
@@ -372,22 +389,17 @@ func (self *Harness) AnswerQuestion(agentId Id, runId Id, response *HarnessQuest
 	}
 	broker := self.questions
 	broker.mu.Lock()
-	defer broker.mu.Unlock()
 	wait := broker.active[runId]
-	if wait == nil || !wait.ready || wait.request.AgentId != agentId || wait.request.Id != response.Id || wait.answer != nil {
+	valid := wait != nil && wait.ready && wait.request.AgentId == agentId && wait.request.Id == response.Id && wait.answer == nil
+	broker.mu.Unlock()
+	if !valid {
 		return ErrHarnessQuestionNotPending
-	}
-	now := self.clock.Now().UTC()
-	if wait.request.expired(now) {
-		return errors.Join(ErrHarnessQuestionNotPending, broker.resolve(wait, wait.request.recommend(now, HarnessQuestionTimeout)))
 	}
 	answers, err := checkHarnessQuestionAnswers(wait.request.Questions, response.Answers)
 	if err != nil {
 		return err
 	}
-	answer := wait.request.resolution(now, HarnessQuestionPerson)
-	answer.Answers = answers
-	return broker.resolve(wait, answer)
+	return broker.resolve(wait, HarnessQuestionPerson, answers)
 }
 
 func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn harnessQuestionTurn, questions []HarnessQuestion) (*HarnessQuestionResolution, error) {
@@ -409,7 +421,9 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 	}
 	defer func() {
 		self.mu.Lock()
-		delete(self.active, request.RunId)
+		if self.active[request.RunId] == wait {
+			delete(self.active, request.RunId)
+		}
 		self.mu.Unlock()
 	}()
 	resumeWork := harnessObserveWorkWait(ctx, request.RunId, request.AgentId,
@@ -420,45 +434,60 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 	self.mu.Unlock()
 	self.emit(request.AgentId, NewHarnessQuestionEvent(request))
 
-	var timedOut <-chan struct{}
-	if !request.Deadline.IsZero() {
-		fired := make(chan struct{})
-		stop := self.harness.clock.AfterFunc(request.Deadline.Sub(self.harness.clock.Now()), func() { close(fired) })
-		defer stop()
-		timedOut = fired
-	}
-	var finish HarnessQuestionSource
-	select {
-	case <-wait.done:
-	case <-timedOut:
-		finish = HarnessQuestionTimeout
-	case <-ctx.Done():
-		finish = HarnessQuestionCanceled
-	}
-	if finish != "" {
-		self.mu.Lock()
-		if wait.answer == nil {
-			now := self.harness.clock.Now().UTC()
-			if request.expired(now) {
-				finish = HarnessQuestionTimeout
-			}
-			answer := request.recommend(now, finish)
-			err = self.resolve(wait, answer)
-			if errors.Is(err, ErrHarnessQuestionNotPending) && wait.answer != nil {
-				err = nil
-			}
-		}
-		self.mu.Unlock()
-		if err != nil {
-			return nil, err
-		}
+	answer, err := self.awaitResolution(ctx, wait)
+	if err != nil {
+		return nil, err
 	}
 	resumeWork()
-	self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(wait.answer))
-	if wait.answer.Source == HarnessQuestionCanceled {
+	self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(answer))
+	if answer.Source == HarnessQuestionCanceled {
 		return nil, context.Canceled
 	}
-	return wait.answer, nil
+	return answer, nil
+}
+
+func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harnessQuestionWait) (*HarnessQuestionResolution, error) {
+	var timedOut <-chan struct{}
+	stop := func() bool { return false }
+	arm := func(after time.Duration) {
+		stop()
+		fired := make(chan struct{})
+		stop = self.harness.clock.AfterFunc(after, func() { close(fired) })
+		timedOut = fired
+	}
+	defer func() { stop() }()
+	if !wait.request.Deadline.IsZero() {
+		arm(wait.request.Deadline.Sub(self.harness.clock.Now()))
+	}
+	logged := false
+	for {
+		select {
+		case <-wait.done:
+			return wait.answer, nil
+		case <-ctx.Done():
+			if err := self.resolve(wait, HarnessQuestionCanceled, nil); err != nil && !errors.Is(err, ErrHarnessQuestionNotPending) {
+				return nil, err
+			}
+			select {
+			case <-wait.done:
+				return wait.answer, nil
+			default:
+				return nil, ctx.Err()
+			}
+		case <-timedOut:
+			if err := self.resolve(wait, HarnessQuestionTimeout, nil); err != nil && !errors.Is(err, ErrHarnessQuestionNotPending) {
+				if !logged {
+					self.harness.log.Warningf("[harness]a question is still waiting for its answer to persist: %v", err)
+					logged = true
+				}
+				// A failed commit leaves the ordinary result unwritten. The
+				// sealed pending question can resume if the daemon restarts.
+				arm(max(self.harness.settings.RetryBase, time.Second))
+			} else {
+				timedOut = nil
+			}
+		}
+	}
 }
 
 func (self *harnessQuestions) emit(agentId Id, event *HarnessEvent) {

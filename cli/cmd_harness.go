@@ -117,6 +117,11 @@ func init() {
 
 // The daemon's harness methods, each over the network's Sidecar.
 func urHarnessMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	if hosted, ok := target.(interface {
+		hosted() []sidecar.DaemonNetwork
+	}); ok {
+		return sidecar.HarnessDaemonMethods(hosted.hosted)
+	}
 	return sidecar.HarnessDaemonMethods()
 }
 
@@ -241,17 +246,19 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	go func() {
 		eventsDone <- self.events(ctx, client)
 	}()
-	lines := make(chan string)
+	lines := make(chan urHarnessInputLine)
 	inputDone := make(chan error, 1)
 	go func() {
 		for {
+			read := self.questions.beginRead()
 			line, err := self.input()
+			question := self.questions.endRead(read)
 			if err != nil {
 				inputDone <- err
 				return
 			}
 			select {
-			case lines <- line:
+			case lines <- urHarnessInputLine{text: line, question: question}:
 			case <-ctx.Done():
 				return
 			}
@@ -431,12 +438,13 @@ const (
 )
 
 // Handles a dialog answer, a view command, or a prompt or steer.
-func (self *urHarnessView) line(ctx context.Context, line string, closeReply *sidecar.HarnessCloseReply) (urHarnessLineAction, error) {
+func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, closeReply *sidecar.HarnessCloseReply) (urHarnessLineAction, error) {
 	agentId := self.agent.Agent
-	if handled, err := self.answerQuestionLine(ctx, line); handled {
+	line := input.text
+	if handled, err := self.answerQuestionLine(ctx, input); handled {
 		return urHarnessContinue, err
 	}
-	if self.renderer != nil && self.renderer.Dialog() != nil {
+	if input.question == (sidecar.Id{}) && self.renderer != nil && self.renderer.Dialog() != nil {
 		answer := self.renderer.Answer(ctx, line, self.acker)
 		if answer != nil && answer.Response != nil {
 			params := &sidecar.HarnessRespondUiParams{Network: self.network, Agent: agentId, Response: answer.Response}

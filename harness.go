@@ -203,6 +203,8 @@ type HarnessArgs struct {
 	Approvals HarnessApprovals
 	// SAFE's verdicts, for an automatic decision's note.
 	AutoVerdicts HarnessAutoVerdicts
+	// SAFE's input provenance, resolved only for a committed person-typed question answer.
+	QuestionSafetyInputs func() (*SafetyInputs, error)
 	// CTRUST's acknowledgment store; nil answers every disclosure request disclosure_required.
 	Acks HarnessDisclosureAcks
 	// BAL's purchase rights; nil offers no "add credit".
@@ -505,7 +507,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		agents:          map[Id]*harnessAgent{},
 	}
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
-	harness.questions = newHarnessQuestions(harness, args.OpenRuns)
+	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs
@@ -544,7 +546,7 @@ func (self *Harness) Tools() *HarnessToolRegistry {
 // Emits event as agentId's (HarnessEventSink): stamped with its agent and next seq, refused where its type is not
 // registered, and handed to the agent's subscribers and the Harness's.
 func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
-	if event != nil && (event.Type == HarnessEventQuestion || event.Type == HarnessEventQuestionAnswered) {
+	if event != nil && (event.Type == HarnessEventQuestion || event.Type == HarnessEventQuestionAnswered || event.fields.has(harnessQuestionDecisionsMember)) {
 		return fmt.Errorf("%w: question events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	_, err := self.publishEvent(agentId, event, nil)

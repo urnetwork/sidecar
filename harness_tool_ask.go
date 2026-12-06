@@ -72,7 +72,7 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 		return nil, ErrHarnessRunInvalid
 	}
 	turn, ok := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
-	if !ok || turn.id == "" || turn.prompt == 0 {
+	if !ok || turn.id == "" || !turn.prompt.Entry.valid() {
 		return nil, ErrHarnessRunInvalid
 	}
 	questions, err := decodeHarnessQuestions(args)
