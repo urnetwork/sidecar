@@ -37,6 +37,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -457,11 +458,17 @@ func (self *inferSourceChecker) confirmModelAccess(ctx context.Context, call *In
 		current.policy, current.policyErr = self.sources.Policy.PolicyCurrent()
 	}
 	if ctx.Err() != nil {
-		return newInferError(InferErrorCanceled, "the call's context ended before it was sent")
+		return &InferError{Code: InferErrorCanceled, Model: call.Name, Message: "the call's context ended before it was sent"}
 	}
 	_, _, gate, refused := self.remoteRefusal(call, current, selectionBound)
 	if refused != nil {
 		return refused
+	}
+	// The call's marks and disclosure were judged under facts.policy. Preserve that policy through dispatch.
+	if !selectionBound && current.policy != facts.policy &&
+		(len(current.policy.signature) == 0 || len(facts.policy.signature) == 0 ||
+			current.policy.Version != facts.policy.Version || !bytes.Equal(current.policy.document, facts.policy.document)) {
+		return inferRefused(call, InferRefusedRulePolicy, "%s", inferPolicyChangedMessage)
 	}
 	if !floor.Meets(gate.Assurance().EffectiveFloor()) {
 		return inferRefused(call, string(ComputeModelRuleFloor), "the effective assurance floor tightened during the call's checks")
@@ -541,13 +548,7 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 	}
 	floor := gate.Assurance().EffectiveFloor()
 	if label == ComputeLabelNone {
-		var afterAcknowledgment func() *InferError
-		if !selectionBound {
-			afterAcknowledgment = func() *InferError {
-				return self.confirmModelAccess(ctx, call, facts, floor, false)
-			}
-		}
-		if err := self.checkDisclosure(ctx, call, facts.policy, afterAcknowledgment); err != nil {
+		if err := self.checkDisclosure(ctx, call, facts.policy); err != nil {
 			return err
 		}
 	}
@@ -559,6 +560,14 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 		if refused := self.confirmModelAccess(ctx, call, facts, floor, true); refused != nil {
 			return refused
 		}
+	} else {
+		call.recheckRemoteAdmission = &inferRemoteAdmission{check: func(ctx context.Context) *InferError {
+			if refused := self.confirmModelAccess(ctx, call, facts, floor, false); refused != nil {
+				return refused
+			}
+			call.Policy = facts.policy
+			return nil
+		}}
 	}
 	call.Policy = facts.policy
 	call.Floor = floor

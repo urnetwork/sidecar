@@ -94,11 +94,8 @@ func inferDisclosureRequired(call *InferCall, disclosure *ComputePolicyDisclosur
 	}
 }
 
-// A none model's disclosure check, over policy's text for its provider. A covering acknowledgment that lands after an
-// ask also runs afterAcknowledgment before admission continues.
-func (self *inferSourceChecker) checkDisclosure(ctx context.Context, call *InferCall, policy *ComputePolicy,
-	afterAcknowledgment func() *InferError,
-) error {
+// A none model's disclosure check, over policy's text for its provider.
+func (self *inferSourceChecker) checkDisclosure(ctx context.Context, call *InferCall, policy *ComputePolicy) error {
 	id := call.Entry.DisclosureId()
 	disclosure := policy.Disclosure(id)
 	if disclosure == nil {
@@ -139,11 +136,6 @@ func (self *inferSourceChecker) checkDisclosure(ctx context.Context, call *Infer
 	}
 	if !covered {
 		return inferDisclosureRequired(call, disclosure, scope, InferDisclosureReasonUnacknowledged)
-	}
-	if afterAcknowledgment != nil {
-		if refused := afterAcknowledgment(); refused != nil {
-			return refused
-		}
 	}
 	return nil
 }

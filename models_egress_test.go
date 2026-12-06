@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -145,6 +146,93 @@ func TestModelEgressRecheckedAfterDisclosure(t *testing.T) {
 				}
 			} else if err != nil || world.dispatched() != 1 {
 				t.Fatalf("another provider's route changed: %v, dispatches %d", err, world.dispatched())
+			}
+		})
+	}
+}
+
+// A device budget check that lands a setting before returning its admission result.
+type testModelEgressBudget struct {
+	InferBudgetGate
+	change func()
+}
+
+// See InferBudgetGate.
+func (self testModelEgressBudget) Admit(ctx context.Context, call *InferCall) error {
+	self.change()
+	return self.InferBudgetGate.Admit(ctx, call)
+}
+
+// An already acknowledged Direct call rechecks egress after budgets, also before allowing a replay through Check.
+func TestModelEgressRecheckedBeforeAcknowledgedDirectDispatch(t *testing.T) {
+	const name = "engy-glm-5.2-off"
+	for _, entry := range []string{"infer", "check"} {
+		t.Run(entry, func(t *testing.T) {
+			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+				world.acks.acknowledge("inference:engy", 2)
+				world.sources.Budgets = testModelEgressBudget{InferBudgetGate: world.budgets, change: func() {
+					world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{"engy": ModelEgressDevice}}}
+				}}
+			})
+			request := testInferRunRequest(name, NewId())
+			var events <-chan *InferEvent
+			var err error
+			if entry == "infer" {
+				events, err = world.router.Infer(t.Context(), request)
+			} else {
+				err = world.router.Check(t.Context(), request)
+			}
+			refused := testInferErrorOf(t, err, InferErrorModelRefused)
+			if refused.Reason != inferRefusedRuleModelEgress || refused.Model != name || events != nil || world.dispatched() != 0 {
+				t.Fatalf("Direct admission: %v, stream %t, dispatches %d", refused, events != nil, world.dispatched())
+			}
+			if len(world.asker.asked()) != 0 || world.budgets.asked != 1 || len(world.policy.operations) != 1 {
+				t.Fatalf("Direct checks: %d disclosure asks, %d budget checks, %d remote-work checks",
+					len(world.asker.asked()), world.budgets.asked, len(world.policy.operations))
+			}
+		})
+	}
+}
+
+// A run marks read during which the person's setting changes.
+type testModelEgressMarks struct {
+	InferMarkSource
+	change func()
+}
+
+// See InferMarkSource.
+func (self testModelEgressMarks) RunMarks(ctx context.Context, runId Id) ([]string, error) {
+	self.change()
+	return self.InferMarkSource.RunMarks(ctx, runId)
+}
+
+// A TEE call rechecks after the last marks read, and ignores a new choice for a different provider.
+func TestModelEgressRecheckedBeforeTeeDispatch(t *testing.T) {
+	const name = "chutes-qwen3.8-27b-tee-high"
+	for _, provider := range []string{"chutes", "engy"} {
+		t.Run(provider, func(t *testing.T) {
+			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+				world.sources.Marks = testModelEgressMarks{InferMarkSource: world.marks, change: func() {
+					world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{provider: ModelEgressDevice}}}
+				}}
+			})
+			events, err := world.router.Infer(t.Context(), testInferRunRequest(name, NewId()))
+			if provider == "chutes" {
+				refused := testInferErrorOf(t, err, InferErrorModelRefused)
+				if refused.Reason != inferRefusedRuleModelEgress || refused.Model != name || events != nil || world.dispatched() != 0 {
+					t.Fatalf("TEE admission: %v, stream %t, dispatches %d", refused, events != nil, world.dispatched())
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				all := testInferDrain(t, events)
+				if len(all) == 0 || all[len(all)-1].Kind != InferEventEnd || len(world.tee.called()) != 1 || world.dispatched() != 1 {
+					t.Fatalf("unrelated egress change: %+v, dispatches %d", all, world.dispatched())
+				}
+			}
+			if world.budgets.asked != 1 || len(world.policy.operations) != 1 {
+				t.Fatalf("TEE checks: %d budget checks, %d remote-work checks", world.budgets.asked, len(world.policy.operations))
 			}
 		})
 	}
