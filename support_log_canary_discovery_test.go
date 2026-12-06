@@ -21,12 +21,12 @@ func init() {
 }
 
 // Runs the real host component over local routes and a test clock, with the caller's sealed-store fixture.
-func newTestDiscoverySupportLogHost(t *testing.T, log *SupportLog, settings *BridgeDiscoverySettings, listed []*BridgeDiscoveryListedEntry) (*BridgeDiscoveryComponent, *discoveryTestClock) {
+func newTestDiscoverySupportLogHost(t *testing.T, log *SupportLog, settings *BridgeDiscoverySettings, listed []*BridgeDiscoveryListedEntry) (*BridgeDiscoveryComponent, *discoveryTestClock, *MonitorValue[*BridgeDiscoveryRoutes]) {
 	t.Helper()
 	clock := newDiscoveryTestClock()
-	routes := discoveryTestRoutes()
+	routes := NewMonitorValue(discoveryTestRoutes())
 	component, err := NewBridgeDiscoveryComponent(&BridgeDiscoveryArgs{
-		Routes:     func() *BridgeDiscoveryRoutes { return routes },
+		Routes:     routes.Value,
 		Reach:      func(Id, netip.AddrPort, string) bool { return true },
 		HostLabel:  func() string { return "support-fixture" },
 		Listed:     func() []*BridgeDiscoveryListedEntry { return listed },
@@ -38,7 +38,7 @@ func newTestDiscoverySupportLogHost(t *testing.T, log *SupportLog, settings *Bri
 		t.Fatal(err)
 	}
 	t.Cleanup(component.Close)
-	return component, clock
+	return component, clock, routes
 }
 
 // Reads the host view through its watch handler over a synthetic peer.
@@ -62,7 +62,7 @@ func testDiscoverySupportLogCanary(t *testing.T, log *SupportLog) {
 	for i, canary := range testSupportLogCanaryStrings {
 		listed = append(listed, &BridgeDiscoveryListedEntry{Protocol: "tcp", Port: 8000 + uint16(i), Description: canary, Type: "_http._tcp"})
 	}
-	component, _ := newTestDiscoverySupportLogHost(t, log, nil, listed)
+	component, _, _ := newTestDiscoverySupportLogHost(t, log, nil, listed)
 	component.loadState(newDiscoveryTestStore())
 	if view := testDiscoverySupportLogWatch(t, component); len(view.GetInstances()) == 0 {
 		t.Fatal("the host published no listed instances")
@@ -80,7 +80,7 @@ func TestBridgeDiscoverySupportLogTracksSettledPublication(t *testing.T) {
 	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
 	settings := DefaultBridgeDiscoverySettings()
 	listed := []*BridgeDiscoveryListedEntry{{Protocol: "tcp", Port: 8000, Description: "Synthetic service", Type: "_http._tcp"}}
-	component, clock := newTestDiscoverySupportLogHost(t, log, settings, listed)
+	component, clock, _ := newTestDiscoverySupportLogHost(t, log, settings, listed)
 	discoveryTestAwait(t, clock.armed, func(waits int) bool { return 0 < waits })
 	if events := testSupportLogEvents(testSupportLogBundle(t, log, nil).Document, "discovery.published"); len(events) != 0 {
 		t.Fatal("the host reported publication before reading its sealed settings")
@@ -102,12 +102,45 @@ func TestBridgeDiscoverySupportLogTracksSettledPublication(t *testing.T) {
 	}
 }
 
+// Losing the routing snapshot does not end a publication. A known empty view ends it and allows a new start.
+func TestBridgeDiscoverySupportLogTracksRestartAfterSettledEmptyView(t *testing.T) {
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	listed := []*BridgeDiscoveryListedEntry{{Protocol: "tcp", Port: 8000, Description: "Synthetic service", Type: "_http._tcp"}}
+	component, clock, routes := newTestDiscoverySupportLogHost(t, log, nil, listed)
+	discoveryTestAwait(t, clock.armed, func(waits int) bool { return 0 < waits })
+	component.loadState(newDiscoveryTestStore())
+	discoveryTestAwait(t, clock.armed, func(waits int) bool { return 1 < waits })
+	// The host is parked on the fake clock while the test refreshes each routing snapshot.
+	readyRoutes := routes.Value()
+	now := clock.Now()
+	for _, test := range []struct {
+		emptyRoutes *BridgeDiscoveryRoutes
+		wantEvents  int
+	}{
+		{emptyRoutes: nil, wantEvents: 1},
+		{emptyRoutes: &BridgeDiscoveryRoutes{}, wantEvents: 2},
+	} {
+		routes.Set(test.emptyRoutes)
+		if _, serving, published := component.refresh(now); serving || len(published) != 0 {
+			t.Fatal("the host unexpectedly published an instance with no routes")
+		}
+		routes.Set(readyRoutes)
+		if _, serving, published := component.refresh(now); !serving || len(published) != 1 {
+			t.Fatal("the restored routes did not publish the listed instance")
+		}
+		events := testSupportLogEvents(testSupportLogBundle(t, log, nil).Document, "discovery.published")
+		if len(events) != test.wantEvents {
+			t.Fatalf("restoring routes after known state %t gave %d publication events, want %d", test.emptyRoutes != nil, len(events), test.wantEvents)
+		}
+	}
+}
+
 // Only the newly committed hide adds an outcome. A repeated hide and a limit refusal leave the hidden set as it was.
 func TestBridgeDiscoverySupportLogTracksCommittedHide(t *testing.T) {
 	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
 	settings := DefaultBridgeDiscoverySettings()
 	settings.HideCount = 1
-	component, _ := newTestDiscoverySupportLogHost(t, log, settings, nil)
+	component, _, _ := newTestDiscoverySupportLogHost(t, log, settings, nil)
 	store := &evsTestFailingStore{SidecarStore: newDiscoveryTestStore()}
 	component.loadState(store)
 	for range 2 {

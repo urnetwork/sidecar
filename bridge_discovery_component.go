@@ -449,7 +449,7 @@ func (self *BridgeDiscoveryComponent) refresh(now time.Time) (*bridgeDiscoveryHo
 	if !serving {
 		published = nil
 	}
-	self.publish(serving, published, settingsRead)
+	self.publish(serving, published, settingsRead && input.routes != nil)
 	return input, serving, published
 }
 
@@ -494,7 +494,7 @@ func (self *BridgeDiscoveryComponent) gatheredReport(gatherCtx context.Context) 
 }
 
 // Swaps in a new host view where what it publishes, or the hook's generation, moved, one version past the last.
-func (self *BridgeDiscoveryComponent) publish(serving bool, published []*bridgeDiscoveryPublished, settingsRead bool) {
+func (self *BridgeDiscoveryComponent) publish(serving bool, published []*bridgeDiscoveryPublished, settled bool) {
 	var generation uint64
 	if self.args.ReachGeneration != nil {
 		generation = self.args.ReachGeneration()
@@ -502,7 +502,7 @@ func (self *BridgeDiscoveryComponent) publish(serving bool, published []*bridgeD
 	digest := bridgeDiscoveryPublishedDigest(published)
 	var startedPublishing bool
 	self.hostView.Update(func(previous *bridgeDiscoveryHostView) *bridgeDiscoveryHostView {
-		if settingsRead {
+		if settled {
 			publishing := serving && 0 < len(published)
 			startedPublishing = publishing && !self.reportedPublishing
 			self.reportedPublishing = publishing
