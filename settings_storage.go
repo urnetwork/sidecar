@@ -59,6 +59,29 @@ type SidecarStorageSettings struct {
 
 // The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps.
 type SidecarStorageHintsSettings struct {
+	// 100 ms: how long a holder's batch of hints for one stream waits from its first, coalesced as §6.8's listener
+	// coalesces.
+	CoalesceInterval time.Duration
+	// 64: the newest hints of a topic in a batch that keep their bytes (§6.8's TopicHintBodyCount).
+	TopicHintBodyCount int
+	// 1,024: the hints a holder keeps unsent for one stream; past it the stream closes and its next reset carries
+	// what moved.
+	StreamQueueMaxCount int
+	// 1 h: how long a holder keeps the versions of a client with no open hints stream, as {scp_<C>}ver lives.
+	ClientIdleLifetime time.Duration
+	// 64 KiB: the largest hints frame a device reads from its holder, far past a reset part's 48 versions.
+	FrameMaxByteCount int
+}
+
+// The hints' defaults (§6.8; D-CORE-24).
+func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
+	return &SidecarStorageHintsSettings{
+		CoalesceInterval:    100 * time.Millisecond,
+		TopicHintBodyCount:  64,
+		StreamQueueMaxCount: 1024,
+		ClientIdleLifetime:  1 * time.Hour,
+		FrameMaxByteCount:   64 * 1024,
+	}
 }
 
 // Island pairing's settings.
@@ -102,7 +125,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		ListenStreamCount:      1024,
 		ReserveByteCount:       1024 * 1024 * 1024,
 		OsBackup:               true,
-		Hints:                  &SidecarStorageHintsSettings{},
+		Hints:                  defaultSidecarStorageHintsSettings(),
 		Pairing:                &SidecarStoragePairingSettings{},
 		Migrate:                &SidecarStorageMigrateSettings{},
 		Cache:                  &SidecarStorageCacheSettings{},

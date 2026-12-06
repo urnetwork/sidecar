@@ -45,6 +45,12 @@
 // step, and the wait after a reconnect's refetch fails again doubles from the one it ended (§6.8,
 // QD-906).
 //
+// A Community device's holder lanes (push_holder.go; §6.8's Local stores, D-PROTO-24) feed the same machine
+// from each holder's evs/store hints stream: a lane keeps its own reset run and seq beside the resident's,
+// applies only rises to the shared versions, never lowers a durable one nor raises an alarm, and never asks
+// for versions, since api serves no team for a Community network: its gap, its abandoned run or its frame
+// that does not decode closes the stream, and the next one's reset carries what moved.
+//
 // Every version is a uint64 on every leg. What the machine applied is kept in the store, so a restart
 // neither re-fetches what it has nor forgets a durable floor.
 
@@ -130,6 +136,8 @@ type pushAction struct {
 	alarms []pushAlarm
 	// notices for the subscribers, in order
 	notices []PushNotice
+	// a holder lane's stream to be closed and opened again, its reset carrying what moved
+	reopenHolder bool
 }
 
 // A durable topic a versions page presented lower than the client holds.
@@ -368,6 +376,110 @@ func (self *pushMachine) hint(hint *protocol.PushHint) *pushAction {
 	return action
 }
 
+// One holder lane's own run and seq (the file header's holder lanes). Not safe for concurrent use: the
+// feed holds it under its lock.
+type pushHolderLaneState struct {
+	runOpen     bool
+	runEpoch    uint64
+	runVersions map[string]uint64
+	lastSeq     uint64
+	hasSeq      bool
+}
+
+// A lane's stream opened or was lost: its run and seq baseline start over, its next reset setting them.
+func (self *pushHolderLaneState) restart() {
+	*self = pushHolderLaneState{}
+}
+
+// A topic a holder lane offers at version: applied only above what is held, for any class, as the
+// file header's holder lanes say, with its subscribers' notice.
+func (self *pushMachine) holderRise(topic string, version uint64, notice PushNotice, action *pushAction) {
+	if PushTopicClassOf(topic) == PushTopicUnknown {
+		return
+	}
+	held, holds := self.topicVersions[topic]
+	if holds && version <= held {
+		return
+	}
+	if !holds && self.settings.MaxTopicCount <= len(self.topicVersions) {
+		return
+	}
+	self.topicVersions[topic] = version
+	action.changed = true
+	action.notices = append(action.notices, notice)
+}
+
+// One PushReset part on a holder lane: opens or extends its run, and applies the union's rises once
+// complete. Another epoch inside a run, or a run past MaxTopicCount, reopens the stream.
+func (self *pushMachine) holderResetPart(lane *pushHolderLaneState, part *protocol.PushReset) *pushAction {
+	action := &pushAction{}
+	if part == nil {
+		return action
+	}
+	self.inputCount += 1
+	if lane.runOpen && part.Epoch != lane.runEpoch {
+		lane.restart()
+		action.reopenHolder = true
+		return action
+	}
+	if !lane.runOpen {
+		lane.runOpen = true
+		lane.runEpoch = part.Epoch
+		lane.runVersions = map[string]uint64{}
+	}
+	for _, topicVersion := range part.Versions {
+		if PushTopicClassOf(topicVersion.Topic) == PushTopicUnknown {
+			continue
+		}
+		if _, seen := lane.runVersions[topicVersion.Topic]; !seen && self.settings.MaxTopicCount <= len(lane.runVersions) {
+			lane.restart()
+			action.reopenHolder = true
+			return action
+		}
+		lane.runVersions[topicVersion.Topic] = topicVersion.Version
+	}
+	if !part.Complete {
+		return action
+	}
+	union := lane.runVersions
+	lane.restart()
+	for _, topic := range slices.Sorted(func(yield func(string) bool) {
+		for topic := range union {
+			if !yield(topic) {
+				return
+			}
+		}
+	}) {
+		version := union[topic]
+		self.holderRise(topic, version, PushNotice{Topic: topic, Version: version, Resync: true}, action)
+	}
+	return action
+}
+
+// One PushHint on a holder lane: its seq the lane's last plus one, else the stream reopens; a hint
+// while its run is open reopens it too. Its rise applies either way.
+func (self *pushMachine) holderHint(lane *pushHolderLaneState, hint *protocol.PushHint) *pushAction {
+	action := &pushAction{}
+	if hint == nil {
+		return action
+	}
+	self.inputCount += 1
+	if lane.runOpen || (lane.hasSeq && hint.Seq != lane.lastSeq+1) {
+		lane.restart()
+		action.reopenHolder = true
+	} else {
+		lane.lastSeq = hint.Seq
+		lane.hasSeq = true
+	}
+	self.holderRise(hint.Topic, hint.Version, PushNotice{
+		Topic:   hint.Topic,
+		Version: hint.Version,
+		Kind:    hint.Kind,
+		Hint:    slices.Clone(hint.Hint),
+	}, action)
+	return action
+}
+
 // The topic's owner fetched and verified its state at version: it is applied, even below what was
 // held, and the topic's alarm ends.
 func (self *pushMachine) reconcile(topic string, version uint64) bool {
@@ -600,8 +712,9 @@ func (self *pushFeed) subscribersOfWithLock(topic string) []*pushSubscriber {
 }
 
 // Runs one input through the machine and acts on what it asked: keeps the versions, raises each alarm,
-// tells the subscribers and asks for versions. Store and callbacks run with no lock held.
-func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) {
+// tells the subscribers and asks for versions. Store and callbacks run with no lock held. Returns the
+// action, whose reopenHolder a holder lane reads.
+func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushAction {
 	var action *pushAction
 	var topicVersions map[string]uint64
 	deliveries := []func(){}
@@ -637,6 +750,7 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) {
 	if action.refetchVersions {
 		self.resync()
 	}
+	return action
 }
 
 // head_alarm of kind rollback for a durable topic a versions page presented lower than the client holds
