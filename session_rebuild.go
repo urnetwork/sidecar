@@ -346,7 +346,6 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 		input, err := renderer.Context(renderNodes, systemNodeId, nodeOf)
 		if err == nil {
 			input.Params = call.GetParams()
-			input.SignInWithheld = call.GetSignInWithheld()
 			rebuilt.RequestSha256, err = SessionRequestSha256(renderer, input)
 			if err == nil {
 				rebuilt.Request, err = SessionRenderDisplay(renderer, input)
