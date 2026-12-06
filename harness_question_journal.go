@@ -997,27 +997,57 @@ func (self *harnessQuestionReopenVault) stable() bool {
 	return err == nil && writerState == self.writerState && complete && readerHead == self.readerHead && revision == self.revision
 }
 
-// A pending entry already covered by the view must be the same signed leaf.
-func (self *harnessQuestionReopenVault) hasReadLeaf(seq uint64, leaf [sha256.Size]byte) bool {
+// Returns only the cached authenticated header bytes and leaf, without opening
+// or copying any bodies. A changed reader revision invalidates the proof.
+func (self *harnessQuestionReopenVault) readLeaf(seq uint64) (leaf [sha256.Size]byte, signed []byte, ok bool) {
 	reader := self.record.reader
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
 	log := reader.logs[self.view.LogId]
-	if log == nil {
-		return false
+	if log == nil || !log.complete || log.searchRevision != self.revision {
+		return leaf, nil, false
 	}
 	chain := log.writerChains[self.record.writer.sidecarId]
 	if chain == nil {
-		return false
+		return leaf, nil, false
 	}
-	held, ok := chain.seqLeafs[seq]
-	return ok && held == leaf
+	leaf, ok = chain.seqLeafs[seq]
+	entry := log.leafEntries[leaf]
+	if !ok || entry == nil || entry.Leaf != leaf || entry.State == RecordEntryForked || len(entry.SignedBytes) == 0 {
+		return leaf, nil, false
+	}
+	return leaf, entry.SignedBytes, true
+}
+
+// A contiguous count alone does not check a successor read before its
+// predecessor. Match each signed predecessor hash against the held leaf.
+func (self *harnessQuestionReopenVault) checkedReadChain(ctx context.Context) bool {
+	var previous [sha256.Size]byte
+	writerId, logId := self.record.writer.sidecarId, self.view.LogId
+	for seq := uint64(1); seq <= self.readerHead.Seq; seq++ {
+		leaf, signed, ok := self.readLeaf(seq)
+		if ctx.Err() != nil || !ok {
+			return false
+		}
+		header, signedHeader, err := recordSignedHeader(signed)
+		if err != nil || header.LeafHash() != leaf || header.Header.GetSeq() != seq ||
+			!bytes.Equal(signedHeader.GetSignerId(), writerId[:]) || !bytes.Equal(header.Header.GetWriterSidecarId(), writerId[:]) ||
+			!bytes.Equal(header.Header.GetLogId(), logId[:]) ||
+			!bytes.Equal(header.Header.GetPrevSha256(), previous[:]) {
+			return false
+		}
+		previous = leaf
+	}
+	return previous == self.readerHead.Leaf
 }
 
 // The ordinary Pi tree cannot prove a node has no signed descendants. Both
 // held and queued children count, independent of their record source or agent.
 // A nil set means the run's signed parent links could not be checked.
 func (self *harnessQuestionReopenVault) signedParentNodeIds(ctx context.Context) map[Id]bool {
+	if !self.checkedReadChain(ctx) {
+		return nil
+	}
 	parentNodeIds := map[Id]bool{}
 	addParent := func(body *protocol.SessionEntryBody) {
 		parent, parentRun := body.GetParentNodeId(), body.GetParentRunId()
@@ -1057,7 +1087,7 @@ func (self *harnessQuestionReopenVault) signedParentNodeIds(ctx context.Context)
 			return nil
 		}
 		if entry.Seq <= self.readerHead.Seq {
-			if !self.hasReadLeaf(entry.Seq, entry.Leaf) {
+			if leaf, _, ok := self.readLeaf(entry.Seq); !ok || leaf != entry.Leaf {
 				return nil
 			}
 			continue

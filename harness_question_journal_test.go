@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
@@ -1061,6 +1063,72 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	}
 	if _, err := reopenJournal(withoutRejected(readNodes(vault))); !errors.Is(err, ErrHarnessReopenUnread) {
 		t.Fatalf("the vaulted physical child excused the stop's missing index: %v", err)
+	}
+}
+
+func TestHarnessAskPersonRejectsDisconnectedCachedWriterChain(t *testing.T) {
+	world := newTestRecordBodyWorld()
+	writerId := world.writerId
+	store := testRecordStore(t)
+	reader := NewRecordReader(&RecordReaderArgs{SidecarId: writerId, Store: store})
+	writer := &recordWriter{sidecarId: writerId, chain: NewRecordChainStore(store, writerId)}
+	sign := testRecordSigner(writerId, world.key)
+	for _, connected := range []bool{true, false} {
+		logId := NewId()
+		makeEntry := func(seq uint64, previous [sha256.Size]byte) *RecordReadEntry {
+			entryId := NewId()
+			encoded, err := proto.Marshal(&protocol.RecordHeader{EntryId: entryId[:], LogId: logId[:], WriterSidecarId: writerId[:],
+				Seq: seq, PrevSha256: previous[:], Kind: uint32(RecordKindNote), Source: uint32(RecordSourceObserved),
+				BodyCommitment: make([]byte, sha256.Size)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			signed, err := sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, encoded, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signedBytes, err := proto.Marshal(signed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			header, _, err := recordSignedHeader(signedBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &RecordReadEntry{LogId: logId, EntryId: entryId, Header: header, SignedBytes: signedBytes,
+				Leaf: header.LeafHash(), State: RecordEntryLive}
+		}
+		first := makeEntry(1, [sha256.Size]byte{})
+		previous := first.Leaf
+		if !connected {
+			previous = sha256.Sum256([]byte("A different predecessor was signed."))
+		}
+		second := makeEntry(2, previous)
+		log := reader.readLog(logId)
+		chain := newRecordReadChain()
+		for _, entry := range []*RecordReadEntry{second, first} {
+			header := entry.Header.Header
+			if verdict := chain.add(header.GetSeq(), [sha256.Size]byte(header.GetPrevSha256()), entry.Leaf); verdict.forked {
+				t.Fatal("out-of-order cached entry was already marked forked")
+			}
+			log.leafEntries[entry.Leaf] = entry
+		}
+		log.writerChains[writerId] = chain
+		log.complete = true
+		log.searchRevision = 1
+		head, revision, complete := reader.questionWriterHead(logId, writerId)
+		if !complete || head.Seq != 2 || head.Leaf != second.Leaf {
+			t.Fatalf("the cache did not appear complete at the successor: %+v", head)
+		}
+		if _, err := writer.chain.Adopt(logId, head); err != nil {
+			t.Fatal(err)
+		}
+		snapshot := &harnessQuestionReopenVault{record: &SidecarRecord{reader: reader, writer: writer},
+			view: &SessionRunView{LogId: logId, RunId: NewId()}, revision: revision, readerHead: head,
+			writerState: sessionWorkProofState{head: head}}
+		if proved := snapshot.signedParentNodeIds(t.Context()) != nil; proved != connected {
+			t.Fatalf("child absence proof = %t with connected cached leaves = %t", proved, connected)
+		}
 	}
 }
 
