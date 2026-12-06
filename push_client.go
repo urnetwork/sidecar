@@ -124,6 +124,11 @@ func (self *PushClient) Resync() {
 	self.feed.reconnect()
 }
 
+// A lane for holderId's evs/store hints stream (push_holder.go), on this client's versions.
+func (self *PushClient) HolderLane(holderId Id) *PushHolderLane {
+	return newPushHolderLane(self.feed, holderId)
+}
+
 // The version applied for topic, 0 when none.
 func (self *PushClient) Version(topic string) uint64 {
 	return self.feed.version(topic)
