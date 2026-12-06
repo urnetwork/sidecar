@@ -9,7 +9,6 @@ package enginenet
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"io"
 	"net/http"
 	"testing"
