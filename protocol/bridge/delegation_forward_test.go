@@ -13,7 +13,6 @@ package bridge
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,11 +30,11 @@ const testForwardVectorsPath = "../../testdata/bridge/delegation/forwarding_vect
 // nowhere, as a superseded or revoked one is.
 var (
 	testForwardDelegationId      = bytes.Repeat([]byte{0xf1}, sha256.Size)
-	testForwardKey               = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xf2}, ed25519.SeedSize))
+	testForwardKey               = testSeamKey(bytes.Repeat([]byte{0xf2}, SigningSeedByteCount))
 	testForwardOtherDelegationId = bytes.Repeat([]byte{0xe1}, sha256.Size)
-	testForwardOtherKey          = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xe2}, ed25519.SeedSize))
+	testForwardOtherKey          = testSeamKey(bytes.Repeat([]byte{0xe2}, SigningSeedByteCount))
 	testForwardGoneDelegationId  = bytes.Repeat([]byte{0xd1}, sha256.Size)
-	testForwardGoneKey           = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xd2}, ed25519.SeedSize))
+	testForwardGoneKey           = testSeamKey(bytes.Repeat([]byte{0xd2}, SigningSeedByteCount))
 )
 
 // The host's check with the subject's and another sidecar's forwarding Delegations live.
@@ -44,9 +43,9 @@ func testForwardCheck() *WindowDelegationCheck {
 	check.ForwardingKey = func(delegationId []byte) ([]byte, []byte, bool) {
 		switch {
 		case bytes.Equal(delegationId, testForwardDelegationId):
-			return testDelegationSubjectId, testForwardKey.Public().(ed25519.PublicKey), true
+			return testDelegationSubjectId, testForwardKey.PublicKey(), true
 		case bytes.Equal(delegationId, testForwardOtherDelegationId):
-			return testDelegationOtherId, testForwardOtherKey.Public().(ed25519.PublicKey), true
+			return testDelegationOtherId, testForwardOtherKey.PublicKey(), true
 		default:
 			return nil, nil, false
 		}
@@ -56,14 +55,14 @@ func testForwardCheck() *WindowDelegationCheck {
 
 // A Signed's bytes over body as signedType, by key, as a forwarding signer writes one: signer_id the Delegation's id
 // and key_id the SHA-256 of keyIdOf.
-func testForwardSign(t testing.TB, key ed25519.PrivateKey, delegationId []byte, keyIdOf ed25519.PublicKey, signedType SignedType, body []byte) []byte {
+func testForwardSign(t testing.TB, key *SigningSeamKey, delegationId []byte, keyIdOf []byte, signedType SignedType, body []byte) []byte {
 	t.Helper()
 	keyId := sha256.Sum256(keyIdOf)
 	return testDelegationMarshal(t, &Signed{
 		Body:      body,
 		SignerId:  delegationId,
 		KeyId:     keyId[:],
-		Signature: ed25519.Sign(key, SignedBytes(SignedPurposeWindowDelegation, signedType, body)),
+		Signature: key.Sign(SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
 	})
 }
@@ -71,7 +70,7 @@ func testForwardSign(t testing.TB, key ed25519.PrivateKey, delegationId []byte, 
 // A delegation signed by the subject's live forwarding key.
 func testForwardSigned(t testing.TB, delegation *WindowDelegation) []byte {
 	t.Helper()
-	return testForwardSign(t, testForwardKey, testForwardDelegationId, testForwardKey.Public().(ed25519.PublicKey),
+	return testForwardSign(t, testForwardKey, testForwardDelegationId, testForwardKey.PublicKey(),
 		SignedType_SIGNED_WINDOW_DELEGATION, testDelegationBody(t, delegation))
 }
 
@@ -99,16 +98,16 @@ func testForwardVectorCases(t testing.TB) []*testDelegationCase {
 	add := func(name string, signedBytes []byte, refusal string) {
 		cases = append(cases, &testDelegationCase{Name: name, Signed: hex.EncodeToString(signedBytes), Refusal: refusal})
 	}
-	forwardPublicKey := testForwardKey.Public().(ed25519.PublicKey)
+	forwardPublicKey := testForwardKey.PublicKey()
 	body := testDelegationBody(t, testDelegation())
 
 	add("valid under the forwarding key", testForwardSigned(t, testDelegation()), "")
 	add("a forwarding Delegation the state does not list", testForwardSign(t, testForwardGoneKey, testForwardGoneDelegationId,
-		testForwardGoneKey.Public().(ed25519.PublicKey), SignedType_SIGNED_WINDOW_DELEGATION, body), "signer")
+		testForwardGoneKey.PublicKey(), SignedType_SIGNED_WINDOW_DELEGATION, body), "signer")
 	add("another key under the forwarding Delegation's id", testForwardSign(t, testForwardGoneKey, testForwardDelegationId,
 		forwardPublicKey, SignedType_SIGNED_WINDOW_DELEGATION, body), "signature")
 	add("a key_id that is another key's", testForwardSign(t, testForwardKey, testForwardDelegationId,
-		testForwardGoneKey.Public().(ed25519.PublicKey), SignedType_SIGNED_WINDOW_DELEGATION, body), "signer")
+		testForwardGoneKey.PublicKey(), SignedType_SIGNED_WINDOW_DELEGATION, body), "signer")
 	add("the identity key under the forwarding Delegation's id", testForwardSign(t, testDelegationSubjectKey, testForwardDelegationId,
 		forwardPublicKey, SignedType_SIGNED_WINDOW_DELEGATION, body), "signature")
 	add("the forwarding key under the subject's sidecar_id", testDelegationSign(t, testForwardKey, testDelegationSubjectId,
@@ -160,9 +159,9 @@ func testForwardVectorBytes(t testing.TB) []byte {
 			"refuses it, empty for one that verifies. Synthetic ids and keys from fixed seeds.",
 		NowMs:               check.NowMs,
 		SubjectSidecarId:    hex.EncodeToString(testDelegationSubjectId),
-		SubjectPublicKey:    hex.EncodeToString(testDelegationSubjectKey.Public().(ed25519.PublicKey)),
+		SubjectPublicKey:    hex.EncodeToString(testDelegationSubjectKey.PublicKey()),
 		ForwardDelegationId: hex.EncodeToString(testForwardDelegationId),
-		ForwardPublicKey:    hex.EncodeToString(testForwardKey.Public().(ed25519.PublicKey)),
+		ForwardPublicKey:    hex.EncodeToString(testForwardKey.PublicKey()),
 		NetworkId:           hex.EncodeToString(check.NetworkId),
 		WindowClientId:      hex.EncodeToString(check.WindowClientId),
 		WindowClientKey:     hex.EncodeToString(check.WindowClientPublicKey),
@@ -265,8 +264,8 @@ func TestVerifyForwardingDelegationPasses(t *testing.T) {
 // forwarding key, a superseded or revoked one, which the state lists nowhere, a host that admits no forwarding key, a
 // share certificate's type, and a 32-byte signer with a 16-byte key_id.
 func TestVerifyForwardingDelegationRefusesEachMismatchAlone(t *testing.T) {
-	forwardPublicKey := testForwardKey.Public().(ed25519.PublicKey)
-	otherPublicKey := testForwardOtherKey.Public().(ed25519.PublicKey)
+	forwardPublicKey := testForwardKey.PublicKey()
+	otherPublicKey := testForwardOtherKey.PublicKey()
 	body := testDelegationBody(t, testDelegation())
 	valid := testForwardSigned(t, testDelegation())
 	shortKeyId := &Signed{}
@@ -295,7 +294,7 @@ func TestVerifyForwardingDelegationRefusesEachMismatchAlone(t *testing.T) {
 		},
 		{
 			name: "a superseded forwarding key",
-			signed: testForwardSign(t, testForwardGoneKey, testForwardGoneDelegationId, testForwardGoneKey.Public().(ed25519.PublicKey),
+			signed: testForwardSign(t, testForwardGoneKey, testForwardGoneDelegationId, testForwardGoneKey.PublicKey(),
 				SignedType_SIGNED_WINDOW_DELEGATION, body),
 			refusal: ErrWindowDelegationSigner,
 		},
@@ -391,14 +390,14 @@ func TestWindowDelegationPathIsBySignerLength(t *testing.T) {
 // What WindowDelegationSigned writes for a forwarding signer verifies, and it refuses a signer whose ids no verifier
 // reads.
 func TestWindowDelegationSignedByAForwardingKey(t *testing.T) {
-	keyId := sha256.Sum256(testForwardKey.Public().(ed25519.PublicKey))
+	keyId := sha256.Sum256(testForwardKey.PublicKey())
 	sign := func(signerId []byte, keyId []byte) func(purpose string, signedType SignedType, body []byte) (*Signed, error) {
 		return func(purpose string, signedType SignedType, body []byte) (*Signed, error) {
 			return &Signed{
 				Body:      body,
 				SignerId:  signerId,
 				KeyId:     keyId,
-				Signature: ed25519.Sign(testForwardKey, SignedBytes(purpose, signedType, body)),
+				Signature: testForwardKey.Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		}

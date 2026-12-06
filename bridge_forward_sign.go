@@ -69,7 +69,7 @@ type ForwardingSignerArgs struct {
 	SidecarId Id
 	// The forwarding Delegation's id and the public key it names.
 	DelegationId [sha256.Size]byte
-	PublicKey    ed25519.PublicKey
+	PublicKey    []byte
 	// Signs message with the forwarding private key, which stays with its holder.
 	Sign func(message []byte) ([]byte, error)
 	// The sidecars the state in force links to, and false while none is in force: the Forwarder's last compile.
@@ -89,7 +89,7 @@ type ForwardingSigner struct {
 // A signer over args, whose ids, key, Sign and LinkTargets are required.
 func NewForwardingSigner(args *ForwardingSignerArgs) (*ForwardingSigner, error) {
 	if args == nil || args.NetworkId == (Id{}) || args.SidecarId == (Id{}) || args.DelegationId == ([sha256.Size]byte{}) ||
-		len(args.PublicKey) != ed25519.PublicKeySize || args.Sign == nil || args.LinkTargets == nil {
+		len(args.PublicKey) != bridge.SigningPublicKeyByteCount || args.Sign == nil || args.LinkTargets == nil {
 		return nil, fmt.Errorf("%w: a forwarding signer needs its network, sidecar, delegation, key and state", errInvalidSettings)
 	}
 	settings := args.Settings
@@ -155,7 +155,7 @@ func (self *ForwardingSigner) sign(purpose string, signedType bridge.SignedType,
 	if err != nil {
 		return nil, err
 	}
-	if len(signature) != ed25519.SignatureSize {
+	if len(signature) != bridge.SigningSignatureByteCount {
 		return nil, errors.New("a signature of the wrong length")
 	}
 	return &bridge.Signed{

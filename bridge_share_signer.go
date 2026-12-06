@@ -36,7 +36,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -118,7 +117,7 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	if !bytes.Equal(file.GetShareId(), shareId.Bytes()) {
 		return nil, fmt.Errorf("%w: a file of another share than its path's", ErrBridgeShareSignerRefused)
 	}
-	if len(file.GetSignerSeed()) != ed25519.SeedSize {
+	if len(file.GetSignerSeed()) != bridge.SigningSeedByteCount {
 		return nil, fmt.Errorf("%w: a seed of %d bytes", ErrBridgeShareSignerRefused, len(file.GetSignerSeed()))
 	}
 	// the cert's signature is the host's to verify, under a ShareKey this network's sidecars do not pin: here it is
@@ -133,12 +132,16 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	}
 	seed := bytes.Clone(file.GetSignerSeed())
 	testHookSecret("bridge-share-signer", seed)
+	signerPublicKey, err := bridgeSigningPublicKeyOfSeed(seed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBridgeShareSignerRefused, err)
+	}
 	switch {
 	case !bytes.Equal(cert.GetShareId(), shareId.Bytes()) || !bytes.Equal(signed.GetSignerId(), shareId.Bytes()):
 		return nil, fmt.Errorf("%w: a cert of another share", ErrBridgeShareSignerRefused)
 	case cert.GetConfigGeneration() != file.GetConfigGeneration() || cert.GetConfigGeneration() == 0:
 		return nil, fmt.Errorf("%w: a cert of another generation than the file's", ErrBridgeShareSignerRefused)
-	case !bytes.Equal(cert.GetSignerPublicKey(), ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)):
+	case !bytes.Equal(cert.GetSignerPublicKey(), signerPublicKey):
 		return nil, fmt.Errorf("%w: a seed the cert does not certify", ErrBridgeShareSignerRefused)
 	}
 	return &BridgeShareSignerFile{
