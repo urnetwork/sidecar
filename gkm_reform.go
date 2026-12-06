@@ -227,7 +227,7 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 	if err != nil {
 		return nil, err
 	}
-	if err := bridge.VerifySigned(signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+	if err := bridge.VerifySigned(signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgSigning, publicKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}
 	body := &protocol.GroupForm{}
