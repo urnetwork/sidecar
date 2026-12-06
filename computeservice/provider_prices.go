@@ -117,7 +117,7 @@ var errComputeProviderCatalog = errors.New("catalog read refused")
 // Why catalog cannot be stored as id's read, or nil: it is another provider's; it holds more entries than the settings
 // allow, or an entry of the kind id does not serve; an id empty, past the bound or twice; a model's label unknown or
 // local, a shape's not a TEE's (an enclave always runs in one, R-PROV-1), but Cathedral's as offered, whose rooms run in
-// its SEV-SNP guest with no attestation of their own and carry no TEE label (CO-54, Q-CATH-8;
+// its SEV-SNP guest with no attestation of their own and carry no TEE label (CO-57, Q-CATH-8;
 // provider_enclave_cathedral.go); an effort none of §6.3's; or a price, count or capacity below zero, or a gamma of no
 // value while it prices anything.
 func computeProviderCheckCatalog(id ComputeProviderId, catalog *ComputeProviderCatalog, settings *ComputeProviderSettings) error {

@@ -11,7 +11,7 @@
 //	             offered), which carries the token with the enclave's id and broker's url, B then coming from the
 //	             broker (QD-1703)
 //	--evidence   tee, this TEE's own quotes (configfs-tsm, then the guest devices), the default; or none, a room's, whose
-//	             provider gives it no TEE interface: its answers carry its keys alone (CO-54)
+//	             provider gives it no TEE interface: its answers carry its keys alone (CO-57)
 //	--scratch    the VM's scratch disk, formatted under dm-integrity and dm-crypt at each incarnation (the settings' by
 //	             default), or none, a room's, whose disk is the provider's
 //
@@ -108,7 +108,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			return err
 		}
 	case urEnclaveBootEvidenceNone:
-		// a room: no TEE of its own, and no measured image to hold B to (CO-54)
+		// a room: no TEE of its own, and no measured image to hold B to (CO-57)
 		quoter = sidecar.EnclaveGuestUnattested{}
 	default:
 		return fmt.Errorf("--evidence takes %s or %s", urEnclaveBootEvidenceTee, urEnclaveBootEvidenceNone)
