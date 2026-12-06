@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -19,6 +20,9 @@ import (
 
 // The situation note's history length in §33.8.
 const harnessSituationCommitCount = 3
+
+// A snapshot-wide refusal that makes Git status fail even while reading an optional ignore file.
+var errHarnessSituationWorktreeBudget = errors.New("worktree facts exceeded the snapshot read budget")
 
 // Facts from one contained worktree. A nil status means its counts were unavailable.
 type harnessSituationWorktree struct {
@@ -58,12 +62,12 @@ func (self *Harness) situationWorktree(ctx context.Context, agentId Id, runId Id
 	return snapshot
 }
 
-// Selects the workspace root or its sole candidate among immediate subdirectories, as the Git tool does.
-func harnessSituationWorktreeName(ctx context.Context, workspace *os.Root, fileCount int) (string, error) {
+// Selects the workspace root or its sole candidate among immediate subdirectories, charging the snapshot budget.
+func harnessSituationWorktreeName(ctx context.Context, workspace *os.Root, remainingEntryCount *int) (string, error) {
 	if _, err := workspace.Lstat(".git"); !errors.Is(err, fs.ErrNotExist) {
 		return ".", err
 	}
-	entries, err := harnessSituationReadDirectory(workspace, fileCount)
+	entries, err := harnessSituationReadDirectory(ctx, workspace, remainingEntryCount)
 	if err != nil {
 		return "", err
 	}
@@ -97,10 +101,11 @@ func harnessSituationWorktreeName(ctx context.Context, workspace *os.Root, fileC
 
 // Anchors worktree, metadata, refs and objects in separate held directories before reading Git's data.
 func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspace, settings *GitSettings) *harnessSituationWorktree {
-	if workspace.usable() != nil || settings.FileCount <= 0 || workspace.CapByteCount() <= 0 {
+	if ctx.Err() != nil || workspace.usable() != nil || settings.FileCount <= 0 || workspace.CapByteCount() <= 0 {
 		return nil
 	}
-	name, err := harnessSituationWorktreeName(ctx, workspace.root, settings.FileCount)
+	remainingEntryCount := settings.FileCount
+	name, err := harnessSituationWorktreeName(ctx, workspace.root, &remainingEntryCount)
 	if err != nil {
 		return nil
 	}
@@ -129,8 +134,13 @@ func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspa
 		return nil
 	}
 	defer local.Close()
+	info, infoErr := harnessSituationOpenDirectory(metadata, "info")
+	if info != nil {
+		defer info.Close()
+	}
 	files := &harnessSituationGitFiles{ctx: ctx, worktree: worktree, metadata: metadata, refs: refs, objects: objects,
-		local: local, remainingEntryCount: settings.FileCount, remainingByteCount: workspace.CapByteCount()}
+		local: local, info: info, infoErr: infoErr,
+		remainingEntryCount: remainingEntryCount, remainingByteCount: workspace.CapByteCount()}
 	if _, err := files.Lstat(gitUntrustedName); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -192,10 +202,22 @@ func (self *harnessSituationGitFiles) facts(settings *GitSettings) *harnessSitua
 			return nil
 		}
 	}
+	if snapshot.status != nil && !self.currentInfo() {
+		snapshot.status = nil
+	}
 	if self.ctx.Err() != nil || snapshot.branch == "" && !snapshot.detached && snapshot.status == nil && len(snapshot.commitIds) == 0 {
 		return nil
 	}
 	return snapshot
+}
+
+// Checks the directory from which status reads repository-local ignore rules, including a proved absence.
+func (self *harnessSituationGitFiles) currentInfo() bool {
+	if self.info != nil {
+		return harnessSituationSameDirectory(self.metadata, "info", self.info)
+	}
+	_, err := self.metadata.Lstat("info")
+	return errors.Is(self.infoErr, fs.ErrNotExist) && errors.Is(err, fs.ErrNotExist)
 }
 
 // Compares optional Git tips, including the absence of a commit on an unborn branch.
@@ -282,10 +304,14 @@ func harnessSituationSameDirectory(parent *os.Root, name string, directory *os.R
 	return err == nil && os.SameFile(current, held)
 }
 
-// Reads up to the caller's remaining entry budget without opening any child.
-func harnessSituationReadDirectory(directory *os.Root, entryCount int) ([]fs.DirEntry, error) {
+// Reads entries within the remaining budget. A full batch without end-of-directory cannot prove completeness.
+func harnessSituationReadDirectory(ctx context.Context, directory *os.Root, remainingEntryCount *int) ([]fs.DirEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	entryCount := *remainingEntryCount
 	if entryCount <= 0 {
-		return nil, ErrGitFileTooLarge
+		return nil, errHarnessSituationWorktreeBudget
 	}
 	file, err := directory.Open(".")
 	if err != nil {
@@ -293,17 +319,15 @@ func harnessSituationReadDirectory(directory *os.Root, entryCount int) ([]fs.Dir
 	}
 	defer file.Close()
 	entries, err := file.ReadDir(entryCount)
+	*remainingEntryCount -= len(entries)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	if len(entries) == entryCount {
-		extra, err := file.ReadDir(1)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
-		}
-		if len(extra) != 0 {
-			return nil, ErrGitFileTooLarge
-		}
+	if len(entries) == entryCount && err == nil {
+		return nil, errHarnessSituationWorktreeBudget
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
@@ -316,6 +340,8 @@ type harnessSituationGitFiles struct {
 	refs                *os.Root
 	objects             *os.Root
 	local               *os.Root
+	info                *os.Root
+	infoErr             error
 	remainingEntryCount int
 	remainingByteCount  int64
 }
@@ -343,6 +369,11 @@ func (self *harnessSituationGitFiles) location(name string) (*os.Root, string, e
 			return self.objects, gitOsName(rest), nil
 		case "ur":
 			return self.local, gitOsName(rest), nil
+		case "info":
+			if self.info == nil {
+				return nil, "", self.infoErr
+			}
+			return self.info, gitOsName(rest), nil
 		default:
 			return self.metadata, gitOsName(name), nil
 		}
@@ -353,6 +384,11 @@ func (self *harnessSituationGitFiles) location(name string) (*os.Root, string, e
 		}
 	}
 	return self.worktree, gitOsName(name), nil
+}
+
+// Checks whether the budget allows a regular file or link read.
+func (self *harnessSituationGitFiles) canRead(byteCount int64) bool {
+	return 0 < self.remainingEntryCount && 0 <= byteCount && byteCount <= self.remainingByteCount
 }
 
 // Reports a path's own metadata, without taking its final link.
@@ -377,9 +413,10 @@ func (self *harnessSituationGitFiles) Open(name string) (io.ReadCloser, error) {
 	if !before.Mode().IsRegular() {
 		return nil, fs.ErrPermission
 	}
-	if self.remainingEntryCount <= 0 || self.remainingByteCount < before.Size() {
-		return nil, ErrGitFileTooLarge
+	if !self.canRead(before.Size()) {
+		return nil, errHarnessSituationWorktreeBudget
 	}
+	self.remainingEntryCount -= 1
 	file, err := root.OpenFile(relative, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -389,7 +426,6 @@ func (self *harnessSituationGitFiles) Open(name string) (io.ReadCloser, error) {
 		file.Close()
 		return nil, fs.ErrPermission
 	}
-	self.remainingEntryCount -= 1
 	self.remainingByteCount -= opened.Size()
 	return &harnessSituationGitFile{ctx: self.ctx, reader: io.LimitReader(file, opened.Size()), Closer: file}, nil
 }
@@ -420,22 +456,46 @@ func (self *harnessSituationGitFiles) ReadDir(name string) ([]fs.DirEntry, error
 		return nil, err
 	}
 	defer directory.Close()
-	entries, err := harnessSituationReadDirectory(directory, self.remainingEntryCount)
+	entries, err := harnessSituationReadDirectory(self.ctx, directory, &self.remainingEntryCount)
 	if err != nil {
 		return nil, err
 	}
-	self.remainingEntryCount -= len(entries)
 	slices.SortFunc(entries, func(left fs.DirEntry, right fs.DirEntry) int { return strings.Compare(left.Name(), right.Name()) })
 	return entries, nil
 }
 
-// Reads a link's spelling for Git's status comparison without opening the target.
+// Reads and charges a held link's spelling for Git's status comparison without opening the target.
 func (self *harnessSituationGitFiles) Readlink(name string) (string, error) {
 	root, relative, err := self.location(name)
 	if err != nil {
 		return "", err
 	}
-	return root.Readlink(relative)
+	before, err := root.Lstat(relative)
+	if err != nil {
+		return "", err
+	}
+	if before.Mode()&fs.ModeSymlink == 0 {
+		return "", fs.ErrPermission
+	}
+	if !self.canRead(before.Size()) {
+		return "", errHarnessSituationWorktreeBudget
+	}
+	self.remainingEntryCount -= 1
+	target, err := root.Readlink(relative)
+	if err != nil {
+		return "", err
+	}
+	byteCount := int64(len(target))
+	if self.remainingByteCount < byteCount {
+		self.remainingByteCount = 0
+		return "", errHarnessSituationWorktreeBudget
+	}
+	self.remainingByteCount -= byteCount
+	current, err := root.Lstat(relative)
+	if err != nil || current.Mode()&fs.ModeSymlink == 0 || !os.SameFile(before, current) || before.Size() != current.Size() {
+		return "", fs.ErrPermission
+	}
+	return filepath.ToSlash(target), nil
 }
 
 // This view cannot create lockfiles or write files.

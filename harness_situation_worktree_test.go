@@ -6,12 +6,14 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -33,6 +35,49 @@ func harnessSituationGitTestRepository(t *testing.T, agent *harnessAgent, name s
 		t.Fatal(err)
 	}
 	return repository, dir
+}
+
+// A valid ignore file that fits the full byte budget cannot be skipped when other parts of the snapshot use it first.
+func TestHarnessSituationWorktreeOmitsStatusWhenIgnoreExceedsRemainingBudget(t *testing.T) {
+	ignore := strings.Repeat("# ignore file padding\n", 512) + ".gitignore\nignored.txt\n"
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{WorkspaceByteCount: int64(len(ignore))})
+	agent := world.agent(t, nil).(*harnessAgent)
+	repository, dir := harnessSituationGitTestRepository(t, agent, ".", "held")
+	harnessSituationGitTestWrite(t, dir, gitIgnoreFileName, ignore)
+	harnessSituationGitTestWrite(t, dir, "ignored.txt", "covered by the ignore file")
+	status, err := repository.Status(t.Context())
+	if err != nil || len(status.Untracked) != 0 {
+		t.Fatalf("the complete ignore rules did not cover the fixture: %+v, %v", status, err)
+	}
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	if snapshot == nil || snapshot.branch != "held" || snapshot.status != nil {
+		t.Fatalf("a budget-truncated read reported status: %+v", snapshot)
+	}
+}
+
+// The entries seen in finding a sole child worktree use the same budget as its status read.
+func TestHarnessSituationWorktreeSharesDiscoveryBudget(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	harnessSituationGitTestRepository(t, agent, "checkout", "held")
+	settings := DefaultGitSettings()
+	settings.FileCount = 12
+	snapshot := harnessSituationReadWorktree(t.Context(), agent.workspace, settings)
+	if snapshot == nil || snapshot.branch != "held" || snapshot.status == nil {
+		t.Fatalf("the worktree fit the budget before more discovery entries: %+v", snapshot)
+	}
+	for index := range 7 {
+		harnessSituationGitTestWrite(t, agent.workspace.HostPath(), "unrelated-"+strconv.Itoa(index), "")
+	}
+	snapshot = harnessSituationReadWorktree(t.Context(), agent.workspace, settings)
+	if snapshot != nil && snapshot.status != nil {
+		t.Fatalf("the discovery and status reads exceeded their shared budget: %+v", snapshot.status)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if snapshot := harnessSituationReadWorktree(ctx, agent.workspace, DefaultGitSettings()); snapshot != nil {
+		t.Fatalf("a canceled worktree read reported facts: %+v", snapshot)
+	}
 }
 
 // Writes a file under a fixture worktree.
@@ -220,5 +265,61 @@ func TestHarnessSituationWorktreeHonorsAnchoredRefAndObjectRoots(t *testing.T) {
 		if snapshot := read(); snapshot != nil && (len(snapshot.commitIds) != 0 || snapshot.status != nil) {
 			t.Fatalf("%s escape supplied history or status: %+v", metadataPart, snapshot)
 		}
+	}
+}
+
+// Repository-local ignore rules must come from the held plain info directory.
+func TestHarnessSituationWorktreeAnchorsLocalIgnoreRules(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on windows")
+	}
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	_, dir := harnessSituationGitTestRepository(t, agent, ".", "held")
+	info := filepath.Join(dir, ".git", "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	harnessSituationGitTestWrite(t, dir, gitExcludeName, "ignored.txt\n")
+	harnessSituationGitTestWrite(t, dir, "ignored.txt", "covered by the local exclude file")
+	read := func() *harnessSituationWorktree {
+		return world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	}
+	if snapshot := read(); snapshot == nil || snapshot.status == nil || snapshot.status.untrackedEntryCount != 0 {
+		t.Fatalf("status did not read the held local exclude rules: %+v", snapshot)
+	}
+	if err := os.Rename(info, filepath.Join(dir, ".git", "redirected-info")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("redirected-info", info); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot := read(); snapshot == nil || snapshot.branch != "held" || snapshot.status != nil {
+		t.Fatalf("a linked info directory supplied status: %+v", snapshot)
+	}
+}
+
+// Reading link spellings uses the same byte and entry budget as regular files.
+func TestHarnessSituationWorktreeChargesLinkSpelling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on windows")
+	}
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	const target = "fixture-target"
+	if err := os.Symlink(target, filepath.Join(agent.workspace.HostPath(), "link")); err != nil {
+		t.Fatal(err)
+	}
+	files := &harnessSituationGitFiles{ctx: t.Context(), worktree: agent.workspace.root,
+		remainingEntryCount: 1, remainingByteCount: int64(len(target) - 1)}
+	if got, err := files.Readlink("link"); got != "" || !errors.Is(err, errHarnessSituationWorktreeBudget) {
+		t.Fatalf("read past the link byte budget: %q, %v", got, err)
+	}
+	files.remainingByteCount += 1
+	if got, err := files.Readlink("link"); got != target || err != nil || files.remainingEntryCount != 0 || files.remainingByteCount != 0 {
+		t.Fatalf("link read did not use its available budget: %q, %v", got, err)
+	}
+	if got, err := files.Readlink("link"); got != "" || !errors.Is(err, errHarnessSituationWorktreeBudget) {
+		t.Fatalf("read past the link entry budget: %q, %v", got, err)
 	}
 }
