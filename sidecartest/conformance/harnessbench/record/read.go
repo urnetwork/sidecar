@@ -198,6 +198,8 @@ func Read(ctx context.Context, source *sidecar.SidecarRecord, checkpoint Checkpo
 
 // Observes the latest same-run native coverage at or before the exact signed writer cutoff.
 // The caller joins task-owned work and flushes its authorized vault before capturing the cut.
+// It synchronizes the whole authorized vault before selection and again for the checkpoint read.
+// A mirror configured to fetch every body may fetch beyond the cutoff. The selected coverage bounds the observation.
 func ReadAtCut(ctx context.Context, source *sidecar.SidecarRecord, cut WriterCut) (*Observation, error) {
 	if source == nil || cut.LogId == (sidecar.Id{}) || cut.RunId == (sidecar.Id{}) ||
 		cut.WriterSidecarId == (sidecar.Id{}) || cut.StreamRefId == (sidecar.Id{}) || !cut.Last.valid() {
@@ -305,6 +307,7 @@ func readPrefix(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut
 func selectCoverage(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut, prefix []prefixLeaf) (EntryRef, error) {
 	var coverage EntryRef
 	coverageIndex := -1
+	coverageTainted := false
 	stale := false
 	chain := prefixChain{}
 	for index, position := range prefix {
@@ -325,12 +328,14 @@ func selectCoverage(ctx context.Context, reader *sidecar.RecordReader, cut Write
 		}
 		if inWriter && position.kind == sidecar.RecordKindCoverage {
 			coverage = position.ref(entry)
+			coverageTainted = header.GetTainted()
 			coverageIndex, stale = index, false
 			continue
 		}
-		// The native recorder can emit a single adjacent annotation at idle.
+		// The native recorder can emit a single adjacent annotation at idle. Newly signed taint changes the run state.
 		if coverageIndex >= 0 && (index != coverageIndex+1 || !inWriter ||
-			position.kind != sidecar.RecordKindCost || header.GetSource() != uint32(sidecar.RecordSourceObserved)) {
+			position.kind != sidecar.RecordKindCost || header.GetSource() != uint32(sidecar.RecordSourceObserved) ||
+			(header.GetTainted() && !coverageTainted)) {
 			stale = true
 		}
 	}

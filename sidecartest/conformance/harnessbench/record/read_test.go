@@ -917,6 +917,7 @@ func TestReadAtCutSelectsLatestCoverage(t *testing.T) {
 	latest := world.coverage(node.Entry.Seq, node.Entry.Seq, sidecar.RecordCoverageGapTruncation)
 	cost := world.cost(sidecar.RecordSourceObserved)
 	otherRun := sidecar.NewId()
+	world.runs.Taint(otherRun)
 	otherCoverage := world.append(&sidecar.RecordDraft{
 		Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved, RunId: &otherRun,
 		Body: &protocol.Coverage{
@@ -933,6 +934,10 @@ func TestReadAtCutSelectsLatestCoverage(t *testing.T) {
 	if first.Coverage.Version >= costCut.Last.Version || laterPush.Coverage.Version <= costCut.Last.Version {
 		t.Fatal("fixture must hold earlier and later independent pushes")
 	}
+	otherEntry, ok := world.reader.Reader().EntryOfLeaf(world.vaultId, otherCoverage.Leaf)
+	if !ok || !otherEntry.Header.Header.GetTainted() {
+		t.Fatal("fixture must hold signed taint in the unrelated run")
+	}
 
 	checkpoint := world.checkpoint(latest)
 	want, err := Read(t.Context(), world.reader, checkpoint)
@@ -945,7 +950,7 @@ func TestReadAtCutSelectsLatestCoverage(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(actual, want) || actual.Checkpoint.Coverage != checkpoint.Coverage ||
-			len(actual.ToolAttempts) != 1 || actual.ToolAttempts[0].ToolUseId != "covered" {
+			actual.Tainted || len(actual.ToolAttempts) != 1 || actual.ToolAttempts[0].ToolUseId != "covered" {
 			t.Fatal("the cutoff must reproduce the selected coverage observation")
 		}
 	}
@@ -1056,6 +1061,29 @@ func TestReadAtCutRejectsStaleCoverage(t *testing.T) {
 		cut := world.writerCut(test.append(world), coverage)
 		requireCutError(t, test.name, world.reader, cut, ErrCheckpointInvalid, "same-run material")
 	}
+}
+
+// New taint on the native cost annotation makes the earlier coverage stale at the cutoff.
+func TestReadAtCutRejectsNewTaintAtCost(t *testing.T) {
+	world := newCheckpointWorld(t)
+	coverage := world.coverage(0, 0)
+	world.runs.Taint(world.runId)
+	cost := world.cost(sidecar.RecordSourceObserved)
+	cut := world.writerCut(cost, coverage)
+	covered, coveredOk := world.reader.Reader().EntryOfLeaf(world.vaultId, coverage.Leaf)
+	annotated, annotatedOk := world.reader.Reader().EntryOfLeaf(world.vaultId, cost.Leaf)
+	if !coveredOk || !annotatedOk || cost.Seq != coverage.Seq+1 ||
+		covered.Header.Header.GetTainted() || !annotated.Header.Header.GetTainted() {
+		t.Fatal("fixture must sign untainted coverage followed by a tainted native annotation")
+	}
+	actual, err := Read(t.Context(), world.reader, world.checkpoint(coverage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual.Tainted {
+		t.Fatal("the explicit coverage checkpoint should precede the taint")
+	}
+	requireCutError(t, "new taint on adjacent native cost", world.reader, cut, ErrCheckpointInvalid, "same-run material")
 }
 
 // The latest same-run coverage must verify even when the earlier coverage remains readable.
