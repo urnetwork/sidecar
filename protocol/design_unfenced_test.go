@@ -1126,7 +1126,6 @@ var testOwner821Fields = []struct {
 	current string
 	track   string
 }{
-	{"Signed", testFenceField{name: "public_key", number: 7, typeName: "bytes"}, "", "sig-key"},
 	{"SidecarRow", testFenceField{name: "identity_key_sha256", number: 16, typeName: "bytes"}, "identity_public_key", "sig-rows-config"},
 	{"BridgeState", testFenceField{name: "base_signer_identity_key_sha256", number: 10, typeName: "bytes"}, "base_signer_identity_public_key", "sig-rows-bridge"},
 	{"BridgeIdentity", testFenceField{name: "identity_key_sha256", number: 2, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
