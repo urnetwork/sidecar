@@ -17,7 +17,7 @@
 //	installed-enclave  a harness installed in an enclave: installed's, with the being-managed and enclave lines, since
 //	          threads reach it, though it reads them only at its next turn
 //	bound     the installed rendering uses the core's word cap. The other profiles use SkillSettings.TextWordCount
-//	          until their remaining area lines move. Every rendering holds the selected skill inventory
+//	          until their remaining area lines move. SkillTextForSet includes the selected skill inventory
 //	seal      SkillTextSha256 hashes a rendering's bytes, never the source's, so an install seals what it wrote
 //
 // Nothing here writes to the team directory (Q-SKILL-5, QD-1355): the text keeps summaries in the agents repo.

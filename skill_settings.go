@@ -16,6 +16,7 @@
 package sidecar
 
 import (
+	"slices"
 	"time"
 )
 
@@ -54,18 +55,18 @@ type SkillSettings struct {
 	AncestorWalkMaxCount int
 
 	// The integration skills (§20.9).
-	// Names carried by this release. A feature switch can still withhold one.
+	// Names carried by this release. Nil takes the release defaults. An empty list carries none.
 	Installed []string
-	// Allowed QuotaLimits.Tier values by skill name. A missing row withholds the skill.
+	// Allowed QuotaLimits.Tier values by skill name. Nil takes the release defaults. A missing row withholds the skill.
 	Tiers map[string][]string
-	// The device's known network tiers. With none, use Community's release set.
+	// The device's known network tiers. With none, include only skills every tier allows.
 	NetworkTiers []string
 	// The maximum number of words in each skill's body.
 	WordCounts map[string]int
-	// The maximum number of characters in a skill's description.
-	DescriptionCharCount int
-	// The maximum number of bytes in a skill's body.
-	TextBodyByteCount int
+	// The maximum number of characters in a skill's description. Zero permits settings supplied before this limit.
+	DescriptionCharCount int `settings:"zero"`
+	// The maximum number of bytes in a skill's body. Zero permits settings supplied before this limit.
+	TextBodyByteCount int `settings:"zero"`
 	// Transitional word bound for the core's Harness and installed-enclave profiles until their area lines move out.
 	TextWordCount int
 
@@ -243,7 +244,7 @@ func DefaultSkillSettings() *SkillSettings {
 	}
 	tiers := make(map[string][]string, len(wordCounts))
 	for name := range wordCounts {
-		tiers[name] = []string{"free", "pro", "team"}
+		tiers[name] = slices.Clone(skillQuotaTiers)
 	}
 	return &SkillSettings{
 		NameMaxByteCount:      48,

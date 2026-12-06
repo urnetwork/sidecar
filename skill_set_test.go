@@ -93,12 +93,38 @@ func TestSkillSetFollowsItsSwitches(t *testing.T) {
 	settings.Support.ServiceEnabled = true
 	settings.Skill.Tiers[SkillGitName] = []string{"pro"}
 	expect(t, settings, SkillName, SupportSkillName)
+	settings.Skill.NetworkTiers = nil
+	settings.Skill.Tiers[SupportSkillName] = []string{"free"}
+	expect(t, settings, SkillName)
+	settings.Skill.NetworkTiers = []string{"future"}
+	settings.Skill.Tiers[SupportSkillName] = []string{"future"}
+	expect(t, settings)
+	settings.Skill.Tiers[SupportSkillName] = []string{"team"}
 	settings.Skill.NetworkTiers = []string{"team", "pro"}
 	expect(t, settings, SkillName, SkillGitName, SupportSkillName)
 	delete(settings.Skill.Tiers, SupportSkillName)
 	expect(t, settings, SkillName, SkillGitName)
-	settings.Skill.Installed = nil
+	settings.Skill.Installed = []string{}
 	expect(t, settings)
+}
+
+func TestSkillSetLegacySettings(t *testing.T) {
+	settings := validSidecarSettings()
+	settings.Skill.Installed = nil
+	settings.Skill.Tiers = nil
+	settings.Skill.WordCounts = nil
+	settings.Skill.DescriptionCharCount = 0
+	settings.Skill.TextBodyByteCount = 0
+	if err := settings.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := testSkillNames(SkillSet(settings)); !slices.Equal(got, []string{SkillName, SkillGitName}) {
+		t.Fatalf("skills %v for settings predating the skill set", got)
+	}
+	settings.Skill.Tiers = map[string][]string{}
+	if got := SkillSet(settings); len(got) != 0 {
+		t.Errorf("an empty tier policy selected %v", testSkillNames(got))
+	}
 }
 
 func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {

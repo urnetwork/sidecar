@@ -12,6 +12,9 @@ var skillGitText string
 
 const SkillGitName = "sidecar-git"
 
+// The names QuotaLimits.Tier reports for Community, Pro and Team.
+var skillQuotaTiers = []string{"free", "pro", "team"}
+
 // SidecarSkill describes an integration skill compiled into ur (DESIGN-COMPUTE §20.9).
 type SidecarSkill struct {
 	Name       string
@@ -35,7 +38,7 @@ var sidecarSkills = []SidecarSkill{
 }
 
 // SkillSet returns the release skills allowed by the device's network tiers and feature switches.
-// A caller that has no device settings gets the release defaults.
+// Without tier information it returns only the release skills every tier allows.
 func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 	var selection *SkillSettings
 	if settings != nil {
@@ -44,21 +47,41 @@ func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 	if selection == nil {
 		selection = DefaultSkillSettings()
 	}
-	networkTiers := selection.NetworkTiers
-	if len(networkTiers) == 0 {
-		networkTiers = []string{"free"}
+	installed := selection.Installed
+	tiers := selection.Tiers
+	if installed == nil || tiers == nil {
+		defaults := DefaultSkillSettings()
+		if installed == nil {
+			installed = defaults.Installed
+		}
+		if tiers == nil {
+			tiers = defaults.Tiers
+		}
 	}
 	var skills []*SidecarSkill
 	for _, skill := range sidecarSkills {
-		if !slices.Contains(selection.Installed, skill.Name) || skill.feature != nil && !skill.feature(settings) {
+		if !slices.Contains(installed, skill.Name) || skill.feature != nil && !skill.feature(settings) {
 			continue
 		}
-		allowed := selection.Tiers[skill.Name]
-		if slices.ContainsFunc(networkTiers, func(tier string) bool { return slices.Contains(allowed, tier) }) {
+		if skillAllowedByTiers(selection.NetworkTiers, tiers[skill.Name]) {
 			skills = append(skills, &skill)
 		}
 	}
 	return skills
+}
+
+func skillAllowedByTiers(networks, allowed []string) bool {
+	if len(networks) != 0 {
+		return slices.ContainsFunc(networks, func(tier string) bool {
+			return slices.Contains(skillQuotaTiers, tier) && slices.Contains(allowed, tier)
+		})
+	}
+	for _, tier := range skillQuotaTiers {
+		if !slices.Contains(allowed, tier) {
+			return false
+		}
+	}
+	return true
 }
 
 // Text renders the whole SKILL.md. Only the core varies with the profile and the available skills.

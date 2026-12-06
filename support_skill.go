@@ -8,7 +8,10 @@
 
 package sidecar
 
-import _ "embed"
+import (
+	_ "embed"
+	"strings"
+)
 
 //go:embed skill/sidecar-support/SKILL.md
 var supportSkillText string
@@ -16,7 +19,16 @@ var supportSkillText string
 // The skill's name, as its front matter and its directory give it.
 const SupportSkillName = "sidecar-support"
 
-// The skill's SKILL.md, whole.
+// The front matter existing Harness and installer callers used for support before the integration skill set.
+const legacySupportSkillFrontMatter = `---
+name: sidecar-support
+description: Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
+  or the apps, ask a question, follow up, and read support's replies. Use it when something of URnetwork's fails
+  or behaves unexpectedly and you cannot fix it, or when your person asks you to contact support.
+---`
+
+// SupportSkillText renders support for existing Harness and installer callers that do not yet supply a skill set.
 func SupportSkillText() string {
-	return supportSkillText
+	_, body, _ := strings.Cut(supportSkillText, "\n---\n")
+	return legacySupportSkillFrontMatter + "\n" + body
 }
