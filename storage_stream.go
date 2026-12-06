@@ -78,8 +78,11 @@ type storageStreamConn struct {
 // The address every stream reports.
 type storageStreamAddr struct{}
 
+// The address's network, "store".
 func (storageStreamAddr) Network() string { return "store" }
-func (storageStreamAddr) String() string  { return "evs-store" }
+
+// The address's text, "evs-store".
+func (storageStreamAddr) String() string { return "evs-store" }
 
 // The one http.Server's listener: kind 1 streams, handed over as ServeStream reads their headers.
 type storageStreamListener struct {
@@ -88,10 +91,12 @@ type storageStreamListener struct {
 	closeOnce sync.Once
 }
 
+// An open listener with no stream handed over yet.
 func newStorageStreamListener() *storageStreamListener {
 	return &storageStreamListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 }
 
+// Waits for the next stream handed over, or answers net.ErrClosed once the listener closed.
 func (self *storageStreamListener) Accept() (net.Conn, error) {
 	select {
 	case conn := <-self.conns:
@@ -101,11 +106,13 @@ func (self *storageStreamListener) Accept() (net.Conn, error) {
 	}
 }
 
+// Closes the listener, once, which ends Accept and handoff. Streams already handed over are the server's.
 func (self *storageStreamListener) Close() error {
 	self.closeOnce.Do(func() { close(self.closed) })
 	return nil
 }
 
+// The address every stream reports.
 func (self *storageStreamListener) Addr() net.Addr {
 	return storageStreamAddr{}
 }
