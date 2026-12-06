@@ -63,7 +63,7 @@ func TestConnectTransportDialsThroughConnectSettings(t *testing.T) {
 
 	settings := validSidecarSettings()
 	settings.ApiUrl = "http://api.example"
-	api, err := newSidecarApi(settings, newSidecarApiTransport(ctx, strategy), testApiClock)
+	api, err := newSidecarApi(settings, newSidecarApiTransport(ctx, strategy, serviceKeyExchangeGroups(nil)), testApiClock)
 	if err != nil {
 		t.Fatal(err)
 	}

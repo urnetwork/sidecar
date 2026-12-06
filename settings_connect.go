@@ -6,7 +6,9 @@
 package sidecar
 
 import (
+	"crypto/tls"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/connect"
 )
@@ -72,6 +74,9 @@ func (self *SidecarSettings) validateLeg() error {
 	}
 	if clientSettings.EncryptionSettings == nil || clientSettings.EncryptionSettings.Mode != connect.EncryptionModeRequired {
 		return fmt.Errorf("%w: Connect's encryption mode is not Required", errInvalidSettings)
+	}
+	if !slices.Equal(clientSettings.EncryptionSettings.KeyExchangeGroups, []tls.CurveID{tls.X25519MLKEM768}) {
+		return fmt.Errorf("%w: Connect's sessions are not on X25519MLKEM768 alone", errInvalidSettings)
 	}
 	if clientSettings.DefaultTransferOpts.ForceStream {
 		return fmt.Errorf("%w: Connect asks for P2P streams", errInvalidSettings)

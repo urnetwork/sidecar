@@ -309,7 +309,7 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		apiTransport = apiPlatform.ApiTransport()
 	}
 	if apiTransport == nil {
-		apiTransport = newSidecarApiTransport(cancelCtx, strategy)
+		apiTransport = newSidecarApiTransport(cancelCtx, strategy, serviceKeyExchangeGroups(settings.ServiceKeyExchange))
 	}
 	sidecarApi, err := newSidecarApi(settings, apiTransport, self.clock.Now)
 	if err != nil {
