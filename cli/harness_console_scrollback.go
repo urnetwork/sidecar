@@ -28,7 +28,7 @@ type urHarnessConsoleScrollbackRow struct {
 	text     string
 }
 
-// One fixture lifetime's position. The zero value follows the tail.
+// One viewport lifetime's position. The zero value follows the tail.
 type urHarnessConsoleScrollback struct {
 	anchor  urHarnessConsoleScrollbackPosition
 	reading bool
@@ -78,6 +78,11 @@ func urHarnessConsoleGuideScrollbackRows(columns int) []urHarnessConsoleScrollba
 		})
 	}
 	return rows
+}
+
+// Rebases a live text anchor when the viewport drops older printable bytes.
+func (self *urHarnessConsoleScrollback) discardTextPrefix(count int64) {
+	self.anchor.offset = int(max(0, int64(self.anchor.offset)-count))
 }
 
 // Finds the row containing the reading anchor, clamped to fill the visible region.
