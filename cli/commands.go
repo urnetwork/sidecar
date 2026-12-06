@@ -176,6 +176,8 @@ type urCli struct {
 	stdoutIsTerminal func() bool
 	// opens the controlling terminal for a pass or a confirmation, never stdin
 	openTty func() (urTty, error)
+	// The full-screen entry requires the terminal and session owners to register together.
+	harnessConsole *urHarnessConsole
 	// the instance's socket or pipe
 	socketPath func(instance string) (string, error)
 	// dials the daemon and sends the hello
@@ -284,12 +286,21 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	}
 
 	if len(rest) == 0 {
-		if self.stdinIsTerminal() {
-			self.printHelp(self.stdout)
-			return urExitOk
+		if !self.stdinIsTerminal() {
+			// A harness spawned bare ur on a pipe speaks MCP (owner decision 57).
+			return self.runCommand(ctx, urCommands["mcp"], []string{"mcp"})
 		}
-		// a harness spawned bare ur on a pipe: speak MCP (owner decision 57)
-		return self.runCommand(ctx, urCommands["mcp"], []string{"mcp"})
+		if !self.stdoutIsTerminal() {
+			return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
+		}
+		if handled, err := self.tryHarnessConsole(ctx, urHarnessConsoleArgs{}); handled {
+			return self.commandExit("harness", err)
+		}
+		self.printHelp(self.stdout)
+		return urExitOk
+	}
+	if len(rest) == 1 && rest[0] == "--plain" {
+		return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
 	}
 	switch rest[0] {
 	case "--version", "version":
@@ -327,9 +338,14 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", command.usage)
 		return urExitUsage
 	}
-	if err := command.run(ctx, self, options); err != nil {
+	return self.commandExit(command.name, command.run(ctx, self, options))
+}
+
+// Reports a command's error after its view has returned and released its terminal.
+func (self *urCli) commandExit(name string, err error) int {
+	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		fmt.Fprintf(self.stderr, "ur %s: %s\n", command.name, sidecar.RedactAuthKey(err.Error()))
+		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, sidecar.RedactAuthKey(err.Error()))
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		var exit *urExitError
 		if errors.As(err, &exit) {

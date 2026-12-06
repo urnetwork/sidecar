@@ -143,6 +143,7 @@ func (self *AclGkmAuthState) Sidecar(principal *sidecar.Principal, sidecarId sid
 		Parked:               standing.Parked,
 		Suspended:            snapshot.Acl.Suspended(sidecarId),
 		ReadOnly:             standing.ReadOnly,
+		Enclave:              standing.Enclave,
 		MemberDevice:         standing.MemberDevice,
 		MemberId:             standing.MemberId,
 		RecoveryAdmitted:     standing.RecoveryAdmitted,

@@ -262,15 +262,7 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 // in the change that registers them, and none of those is left. DESIGN-COMPUTE §15.2's stay here, registered or not,
 // until the review phase prunes them (CONTRACTS C-29).
 var mcpCatalogUnbuilt = []string{
-	// BAL-M12-20's, which register once their rows are here (tools_compute.go)
-	"compute_balance", "compute_spend",
 	"enclave_list", "enclave_status", "enclave_create", "enclave_stop", "enclave_start", "enclave_delete", "enclave_exec",
-	// SKILL-M11-07's, which register once their rows are here (tools_agents.go)
-	"agent_register", "agent_summary", "agent_list", "agent_find", "agent_send", "agent_broadcast", "agent_inbox",
-	"agent_close",
-	"web_search",
-	"listeners_list",
-	"calendar_list", "calendar_add", "calendar_update", "calendar_delete",
 	"connections_list", "service_call",
 	// registered only once the release's support switch is on, at G-SUP-service (DESIGN-COMPUTE §28.21)
 	"support_send", "support_list", "support_read",

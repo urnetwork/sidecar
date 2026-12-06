@@ -6,9 +6,12 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -31,6 +34,24 @@ func testHarnessAttachExpect(sidecarId Id) (*HarnessAttachExpect, *HarnessAttach
 		EnclaveId:    expect.EnclaveId,
 		Incarnation:  expect.Incarnation,
 		ExchangeHash: bytes.Clone(expect.ExchangeHash),
+	}
+	return expect, args
+}
+
+// A device's expectation and the calling sidecar's arguments for that session.
+func testHarnessDeviceAttachExpect(identity *SidecarIdentity, deviceId Id) (*HarnessAttachExpect, *HarnessAttachOriginArgs) {
+	expect := &HarnessAttachExpect{
+		NetworkId:       identity.NetworkId,
+		SidecarId:       identity.SidecarId,
+		DeviceSidecarId: deviceId,
+		ExchangeHash:    bytes.Repeat([]byte{0x5a}, 32),
+	}
+	args := &HarnessAttachOriginArgs{
+		NetworkId:       expect.NetworkId,
+		SidecarId:       expect.SidecarId,
+		DeviceSidecarId: deviceId,
+		ExchangeHash:    bytes.Clone(expect.ExchangeHash),
+		Mode:            HarnessAttachModeStamped,
 	}
 	return expect, args
 }
@@ -96,19 +117,24 @@ func TestHarnessAttachOriginRoundTrip(t *testing.T) {
 		t.Fatal("the body is not deterministic")
 	}
 
+	attach := (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor()
+	if attach.Fields().Len() != 8 || attach.Oneofs().Len() != 0 {
+		t.Fatalf("%s has %d fields and %d oneofs", attach.Name(), attach.Fields().Len(), attach.Oneofs().Len())
+	}
 	fields := []struct {
 		message protoreflect.MessageDescriptor
 		number  protoreflect.FieldNumber
 		name    protoreflect.Name
 		kind    protoreflect.Kind
 	}{
-		{message: (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor(), number: 1, name: "network_id", kind: protoreflect.BytesKind},
-		{message: (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor(), number: 2, name: "sidecar_id", kind: protoreflect.BytesKind},
-		{message: (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor(), number: 3, name: "enclave_id", kind: protoreflect.BytesKind},
-		{message: (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor(), number: 4, name: "incarnation", kind: protoreflect.Uint64Kind},
-		{message: (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor(), number: 5, name: "exchange_hash", kind: protoreflect.BytesKind},
-		{message: (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor(), number: 6, name: "mode", kind: protoreflect.EnumKind},
-		{message: (&protocol.HarnessAttachOrigin{}).ProtoReflect().Descriptor(), number: 7, name: "origin", kind: protoreflect.MessageKind},
+		{message: attach, number: 1, name: "network_id", kind: protoreflect.BytesKind},
+		{message: attach, number: 2, name: "sidecar_id", kind: protoreflect.BytesKind},
+		{message: attach, number: 3, name: "enclave_id", kind: protoreflect.BytesKind},
+		{message: attach, number: 4, name: "incarnation", kind: protoreflect.Uint64Kind},
+		{message: attach, number: 5, name: "exchange_hash", kind: protoreflect.BytesKind},
+		{message: attach, number: 6, name: "mode", kind: protoreflect.EnumKind},
+		{message: attach, number: 7, name: "origin", kind: protoreflect.MessageKind},
+		{message: attach, number: 8, name: "device_sidecar_id", kind: protoreflect.BytesKind},
 		{message: (&protocol.HarnessOrigin{}).ProtoReflect().Descriptor(), number: 1, name: "kind", kind: protoreflect.EnumKind},
 		{message: (&protocol.HarnessOrigin{}).ProtoReflect().Descriptor(), number: 2, name: "run_id", kind: protoreflect.BytesKind},
 		{message: (&protocol.HarnessOrigin{}).ProtoReflect().Descriptor(), number: 3, name: "agent_id", kind: protoreflect.BytesKind},
@@ -116,7 +142,7 @@ func TestHarnessAttachOriginRoundTrip(t *testing.T) {
 	}
 	for _, c := range fields {
 		field := c.message.Fields().ByNumber(c.number)
-		if field == nil || field.Name() != c.name || field.Kind() != c.kind {
+		if field == nil || field.Name() != c.name || field.Kind() != c.kind || field.Cardinality() != protoreflect.Optional {
 			t.Errorf("%s field %d: %v", c.message.Name(), c.number, field)
 		}
 	}
@@ -143,6 +169,270 @@ func TestHarnessAttachOriginRoundTrip(t *testing.T) {
 	}
 	if bridge.SignedType_SIGNED_ATTACH_ORIGIN != 0x1808 {
 		t.Fatalf("SIGNED_ATTACH_ORIGIN is %#x", int32(bridge.SignedType_SIGNED_ATTACH_ORIGIN))
+	}
+}
+
+// Both modes bind the authenticated caller to a device target and preserve their origins.
+func TestHarnessAttachOriginDeviceTargetRoundTrip(t *testing.T) {
+	sidecar, _, keys := newIdentityTestSidecar(t)
+	deviceId := NewId()
+	expect, args := testHarnessDeviceAttachExpect(sidecar.Identity(), deviceId)
+	runId, agentId := NewId(), NewId()
+	for _, c := range []struct {
+		mode   HarnessAttachMode
+		origin *HarnessOrigin
+	}{
+		{mode: HarnessAttachModeCarried, origin: HarnessRunOrigin(runId, agentId, true)},
+		{mode: HarnessAttachModeStamped},
+	} {
+		args.Mode, args.Origin = c.mode, c.origin
+		statement, err := NewHarnessAttachOrigin(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(statement.GetDeviceSidecarId(), deviceId.Bytes()) ||
+			statement.GetEnclaveId() != nil || statement.GetIncarnation() != 0 {
+			t.Fatalf("%s: invalid device target %v", c.mode, statement)
+		}
+		signed, err := sidecar.SignHarnessAttachOrigin(statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if signed.GetType() != uint32(bridge.SignedType_SIGNED_ATTACH_ORIGIN) ||
+			!bytes.Equal(signed.GetSignerId(), expect.SidecarId.Bytes()) {
+			t.Fatalf("%s: signed as %#x by %x", c.mode, signed.GetType(), signed.GetSignerId())
+		}
+		header, err := VerifyHarnessAttachOrigin(signed, keys.identityPublicKey(), expect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.SidecarId != expect.SidecarId || header.Mode != c.mode {
+			t.Fatalf("%s: header %+v", c.mode, header)
+		}
+		if c.mode == HarnessAttachModeStamped {
+			if header.Origin != nil {
+				t.Fatalf("stamped: origin %+v", header.Origin)
+			}
+		} else if origin := header.Origin; origin == nil || origin.Kind != HarnessOriginRun ||
+			origin.RunId == nil || *origin.RunId != runId || origin.AgentId == nil || *origin.AgentId != agentId ||
+			!origin.Tainted || origin.Trusted() {
+			t.Fatalf("carried: origin %+v", header.Origin)
+		}
+	}
+}
+
+// Hold the key, network, caller, and exchange hash fixed while changing only the expected target.
+func TestHarnessAttachOriginForOneDeviceRefusedAtAnother(t *testing.T) {
+	sidecar, _, keys := newIdentityTestSidecar(t)
+	deviceExpect, args := testHarnessDeviceAttachExpect(sidecar.Identity(), NewId())
+	deviceStatement, err := NewHarnessAttachOrigin(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceSigned, err := sidecar.SignHarnessAttachOrigin(deviceStatement)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	anotherDevice := *deviceExpect
+	anotherDevice.DeviceSidecarId = NewId()
+	enclaveExpect := *deviceExpect
+	enclaveExpect.DeviceSidecarId = Id{}
+	enclaveExpect.EnclaveId, enclaveExpect.Incarnation = NewId(), 7
+	args.DeviceSidecarId = Id{}
+	args.EnclaveId, args.Incarnation = enclaveExpect.EnclaveId, enclaveExpect.Incarnation
+	enclaveStatement, err := NewHarnessAttachOrigin(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enclaveSigned, err := sidecar.SignHarnessAttachOrigin(enclaveStatement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		signed *bridge.Signed
+		expect *HarnessAttachExpect
+	}{
+		{name: "device at a different device", signed: deviceSigned, expect: &anotherDevice},
+		{name: "device at an enclave", signed: deviceSigned, expect: &enclaveExpect},
+		{name: "enclave at a device", signed: enclaveSigned, expect: deviceExpect},
+	} {
+		if header, err := VerifyHarnessAttachOrigin(c.signed, keys.identityPublicKey(), c.expect); header != nil ||
+			!errors.Is(err, ErrHarnessAttachOriginRefused) {
+			t.Errorf("%s: %+v, %v", c.name, header, err)
+		}
+	}
+}
+
+// The pre-device deterministic bodies and signatures from synthetic legacy inputs retain their exact bytes.
+func TestHarnessAttachOriginEnclaveBytesUnchanged(t *testing.T) {
+	binding := testBindingFields()
+	binding.SidecarId = Id(countingBytes(17, len(Id{})))
+	_, clientSeed := testBindingSeeds()
+	keys := &sidecarIdentityKeys{
+		identitySeed:  bytes.Repeat([]byte{0x42}, ed25519.SeedSize),
+		clientKeySeed: clientSeed,
+	}
+	defer keys.erase()
+	_, secrets := newIdentityTestSecrets(t, binding.NetworkId)
+	signedBinding, err := NewSidecarIdentityBinding(binding, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persistSidecarIdentity(secrets, keys, signedBinding); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := newSidecarBase(nil, cheapKeychainSettings())
+	if !sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
+		t.Fatal("no move to unenrolled")
+	}
+	if err := sidecar.adoptIdentity(secrets); err != nil {
+		t.Fatal(err)
+	}
+	expect := &HarnessAttachExpect{
+		NetworkId:    binding.NetworkId,
+		SidecarId:    binding.SidecarId,
+		EnclaveId:    Id(countingBytes(33, len(Id{}))),
+		Incarnation:  7,
+		ExchangeHash: countingBytes(80, 32),
+	}
+	carried := HarnessRunOrigin(Id(countingBytes(112, len(Id{}))), Id(countingBytes(128, len(Id{}))), true)
+	for _, c := range []struct {
+		mode      HarnessAttachMode
+		origin    *HarnessOrigin
+		bodyBytes int
+		bodyHash  string
+		signature string
+	}{
+		{
+			mode: HarnessAttachModeCarried, origin: carried, bodyBytes: 134,
+			bodyHash:  "45a601792a7c48d688d61c859b33bbb8544bcded6b92f8f94ac0700a7a6c24b2",
+			signature: "3bdd389ea8757e9ddf76b56d27d7716904728bdb3cb11a89dc82da9fa9803a3cb4663873791511112ad0178c879f9ae5ea8b1d59b52bb2f3fcf717f7e4926000",
+		},
+		{
+			mode: HarnessAttachModeStamped, bodyBytes: 92,
+			bodyHash:  "599f546996fcce9cfbef7c5a8e5a66b27ec473d4d1ed6a54c279bbd05f920f42",
+			signature: "a3df3b886ac4f1f101bce63877317f437bb3b495329ff23f9601625246dc5294242ab0e122ba4f06123635b99571c971471dfbbc906482e5d35d2afae1018c00",
+		},
+	} {
+		statement, err := NewHarnessAttachOrigin(&HarnessAttachOriginArgs{
+			NetworkId:    expect.NetworkId,
+			SidecarId:    expect.SidecarId,
+			EnclaveId:    expect.EnclaveId,
+			Incarnation:  expect.Incarnation,
+			ExchangeHash: expect.ExchangeHash,
+			Mode:         c.mode,
+			Origin:       c.origin,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := sidecar.SignHarnessAttachOrigin(statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodyHash := fmt.Sprintf("%x", sha256.Sum256(signed.GetBody()))
+		if len(signed.GetBody()) != c.bodyBytes || bodyHash != c.bodyHash {
+			t.Errorf("%s: old body is %d bytes with hash %s", c.mode, len(signed.GetBody()), bodyHash)
+		}
+		if signature := fmt.Sprintf("%x", signed.GetSignature()); signature != c.signature {
+			t.Errorf("%s: old signature is %s", c.mode, signature)
+		}
+		if header, err := VerifyHarnessAttachOrigin(signed, keys.identityPublicKey(), expect); err != nil || header.Mode != c.mode {
+			t.Errorf("%s: %+v, %v", c.mode, header, err)
+		}
+	}
+}
+
+// Assembly, direct signing, and verification each refuse a malformed target at their own boundary.
+func TestHarnessAttachOriginRefusesInvalidTargets(t *testing.T) {
+	sidecar, _, keys := newIdentityTestSidecar(t)
+	expect, args := testHarnessDeviceAttachExpect(sidecar.Identity(), NewId())
+	statement, err := NewHarnessAttachOrigin(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := sidecar.SignHarnessAttachOrigin(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		change func(*HarnessAttachOriginArgs)
+	}{
+		{name: "both targets", change: func(a *HarnessAttachOriginArgs) { a.EnclaveId, a.Incarnation = NewId(), 7 }},
+		{name: "neither target", change: func(a *HarnessAttachOriginArgs) { a.DeviceSidecarId = Id{} }},
+		{name: "device with an incarnation", change: func(a *HarnessAttachOriginArgs) { a.Incarnation = 7 }},
+		{name: "enclave without an incarnation", change: func(a *HarnessAttachOriginArgs) { a.DeviceSidecarId, a.EnclaveId = Id{}, NewId() }},
+		{name: "zero enclave with incarnation", change: func(a *HarnessAttachOriginArgs) { a.DeviceSidecarId, a.Incarnation = Id{}, 7 }},
+		{name: "self device", change: func(a *HarnessAttachOriginArgs) { a.DeviceSidecarId = a.SidecarId }},
+		{name: "no device caller", change: func(a *HarnessAttachOriginArgs) { a.SidecarId = Id{} }},
+	} {
+		invalid := *args
+		c.change(&invalid)
+		if statement, err := NewHarnessAttachOrigin(&invalid); statement != nil || !errors.Is(err, ErrHarnessAttachOriginInvalid) {
+			t.Errorf("assemble %s: %v, %v", c.name, statement, err)
+		}
+		badExpect := *expect
+		badExpect.SidecarId, badExpect.DeviceSidecarId = invalid.SidecarId, invalid.DeviceSidecarId
+		badExpect.EnclaveId, badExpect.Incarnation = invalid.EnclaveId, invalid.Incarnation
+		if header, err := VerifyHarnessAttachOrigin(signed, keys.identityPublicKey(), &badExpect); header != nil ||
+			!errors.Is(err, ErrHarnessAttachOriginRefused) {
+			t.Errorf("verify against %s: %+v, %v", c.name, header, err)
+		}
+	}
+
+	key := ed25519.NewKeyFromSeed(keys.identitySeed)
+	defer clear(key)
+	for _, c := range []struct {
+		name   string
+		change func(*protocol.HarnessAttachOrigin)
+	}{
+		{name: "both targets", change: func(s *protocol.HarnessAttachOrigin) { s.EnclaveId, s.Incarnation = NewId().Bytes(), 7 }},
+		{name: "neither target", change: func(s *protocol.HarnessAttachOrigin) { s.DeviceSidecarId = nil }},
+		{name: "device with an enclave field of all zeros", change: func(s *protocol.HarnessAttachOrigin) { s.EnclaveId = Id{}.Bytes() }},
+		{name: "device with an incarnation", change: func(s *protocol.HarnessAttachOrigin) { s.Incarnation = 7 }},
+		{name: "device ID of all zeros", change: func(s *protocol.HarnessAttachOrigin) { s.DeviceSidecarId = Id{}.Bytes() }},
+		{name: "device ID of the wrong size", change: func(s *protocol.HarnessAttachOrigin) { s.DeviceSidecarId = []byte{1} }},
+		{name: "enclave ID of the wrong size", change: func(s *protocol.HarnessAttachOrigin) {
+			s.DeviceSidecarId, s.EnclaveId, s.Incarnation = nil, []byte{1}, 7
+		}},
+		{name: "self device", change: func(s *protocol.HarnessAttachOrigin) { s.DeviceSidecarId = s.GetSidecarId() }},
+		{name: "device caller of the wrong size", change: func(s *protocol.HarnessAttachOrigin) { s.SidecarId = []byte{1} }},
+		{name: "structurally valid caller differs from signer", change: func(s *protocol.HarnessAttachOrigin) { s.SidecarId = NewId().Bytes() }},
+		{name: "retained bytes change the device target", change: func(s *protocol.HarnessAttachOrigin) {
+			tag := protowire.AppendTag(nil, 8, protowire.BytesType)
+			s.ProtoReflect().SetUnknown(protowire.AppendBytes(tag, NewId().Bytes()))
+		}},
+	} {
+		invalid := proto.Clone(statement).(*protocol.HarnessAttachOrigin)
+		c.change(invalid)
+		if signed, err := sidecar.SignHarnessAttachOrigin(invalid); signed != nil || !errors.Is(err, ErrHarnessAttachOriginInvalid) {
+			t.Errorf("sign %s: %v, %v", c.name, signed, err)
+		}
+		bare := testHarnessSignAttachOrigin(t, invalid, key, HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN)
+		if header, err := VerifyHarnessAttachOrigin(bare, keys.identityPublicKey(), expect); header != nil ||
+			!errors.Is(err, ErrHarnessAttachOriginRefused) {
+			t.Errorf("verify %s: %+v, %v", c.name, header, err)
+		}
+	}
+
+	futureField := protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 1)
+	statement.ProtoReflect().SetUnknown(futureField)
+	future, err := sidecar.SignHarnessAttachOrigin(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := &protocol.HarnessAttachOrigin{}
+	if err := proto.Unmarshal(future.GetBody(), decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded.ProtoReflect().GetUnknown(), futureField) {
+		t.Fatal("signing lost the unrelated field")
+	}
+	if _, err := VerifyHarnessAttachOrigin(future, keys.identityPublicKey(), expect); err != nil {
+		t.Fatal(err)
 	}
 }
 

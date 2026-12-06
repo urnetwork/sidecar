@@ -144,11 +144,37 @@ func recordKindDirectory(kind RecordKind) (directoryOnly bool, coordination bool
 	return false, false
 }
 
+// Whether this record is written only to the member's own vault stream (DESIGN-COMPUTE §29.13).
+func recordProgramKind(kind RecordKind) bool {
+	switch kind {
+	case RecordKindProgram, RecordKindProgramSchedule, RecordKindProgramShare:
+		return true
+	}
+	return false
+}
+
+// The vault of an untagged member on a consented device that can write its own stream.
+func recordProgramVault(auth RecordAuthView, sidecarId Id) (Id, bool) {
+	memberId, ok := auth.Member(sidecarId)
+	if !ok {
+		return Id{}, false
+	}
+	vaultId, ok := auth.Vault(memberId)
+	return vaultId, ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, sidecarId) && auth.Writes(vaultId, sidecarId)
+}
+
 // The routes of a draft of kind from this sidecar, by section 6.3 in this network's mode: errRecordUnrouted, wrapped,
 // when its vault takes nothing now and the kind needs it, so the writer spools; a refusal for a kind no log here takes.
 func recordRoutesFor(auth RecordAuthView, sidecarId Id, kind RecordKind, teamOnly bool) (*recordRoutes, error) {
 	if kind == RecordKindRead {
 		return nil, ErrRecordRouteReceipt
+	}
+	if recordProgramKind(kind) {
+		vaultId, ok := recordProgramVault(auth, sidecarId)
+		if !ok || teamOnly {
+			return nil, fmt.Errorf("%w: %s requires the member's own vault stream", ErrRecordRouteNoLog, kind)
+		}
+		return &recordRoutes{vault: &recordRoute{logId: vaultId}, vaultEntry: true}, nil
 	}
 	teamRecordId, directoryId := recordTeamLogs(auth)
 	_, hasAuthor := auth.Member(sidecarId)
@@ -236,7 +262,8 @@ func recordKindNamesItsLog(kind RecordKind) bool {
 	// a disclosure is of the log it discloses, and an erasure goes in the eraser's stream of the log it erased
 	// (§16.8's Erasure row)
 	// and a ledger's scope is of the ledger it scopes (section 6.5), a retention policy of the log it governs (section 8)
-	return kind == RecordKindDisclosure || kind == RecordKindErasure || kind == RecordKindLedgerScope || kind == RecordKindRetention
+	return kind == RecordKindDisclosure || kind == RecordKindErasure || kind == RecordKindLedgerScope ||
+		kind == RecordKindRetention || recordProgramKind(kind)
 }
 
 // The route of a draft that names its log (RecordDraft.LogId): the team record, by this sidecar's stream or its
@@ -245,6 +272,16 @@ func recordKindNamesItsLog(kind RecordKind) bool {
 func recordRoutesToLog(auth RecordAuthView, sidecarId Id, kind RecordKind, logId Id) (*recordRoutes, error) {
 	if !recordKindNamesItsLog(kind) {
 		return nil, fmt.Errorf("%w: %s names no log of its own", ErrRecordDraftInvalid, kind)
+	}
+	if recordProgramKind(kind) {
+		routes, err := recordRoutesFor(auth, sidecarId, kind, false)
+		if err != nil {
+			return nil, err
+		}
+		if routes.vault.logId != logId {
+			return nil, fmt.Errorf("%w: %s names a different log from the member's vault", ErrRecordRouteNoLog, kind)
+		}
+		return routes, nil
 	}
 	if kind == RecordKindRetention {
 		// a log's policy comes only from a device that administers it, in a vault a consented device of its owner,

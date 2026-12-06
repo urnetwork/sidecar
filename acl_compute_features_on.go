@@ -327,5 +327,13 @@ func (self *Sidecar) TurnOnAuthFeature(ctx context.Context, args *AuthFeatureTur
 	if err != nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	return authFeatureStatusAt(state, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented(), args.Feature), nil
+	sidecarId := self.authFeatureSidecarId()
+	status := authFeatureStatusAt(state, self.authFeatureCore(), sidecarId, AuthFeaturesImplemented(), args.Feature)
+	if status.On && args.Feature == AuthFeatureAgentRepos && state.IsConfigWriter(sidecarId) {
+		if client, err := self.AgentsClient(); err == nil {
+			// The feature base already landed. A failed placement can be resumed by this device's next broadcast.
+			_, _ = client.EnsureTeamInbox(ctx)
+		}
+	}
+	return status, nil
 }

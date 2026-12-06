@@ -181,7 +181,7 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	for _, modelCall := range modelCalls {
 		body := harnessRecordBody(t, modelCall, &protocol.ModelCallBody{})
 		call := body.GetContext()
-		if body.GetModel() != harnessTestModel || call == nil || call.GetRenderer() != SessionRendererHarness1 || len(call.GetRequestSha256()) != 32 ||
+		if body.GetModel() != harnessTestModel || call == nil || call.GetRenderer() != SessionRendererHarness2 || len(call.GetRequestSha256()) != 32 ||
 			!call.GetExact() || len(call.GetOutputNodeIds()) != 1 || *modelCall.RunId != agent.Run().Id() {
 			t.Fatalf("a model_call: %v", body)
 		}
@@ -281,10 +281,15 @@ func TestHarnessModelChangeWritesStageTwoWithPrompts(t *testing.T) {
 // A built-in's keep: false result, a web search's, is journaled as its stub: the session entry holds neither its text
 // nor its details, and its call is not exact.
 func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
+	const marker = "fixture-web-search-provider-result-marker"
+	const resultText = "provider result text " + marker
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
 	search := &harnessTestTool{name: "web_search", execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		return &HarnessToolResult{Text: "provider result text 9c1e", Details: []byte(`{"kind":"web_search","keep":false,"results":["9c1e"]}`),
-			Trust: HarnessToolUntrusted}, nil
+		return &HarnessToolResult{
+			Text:    resultText,
+			Details: []byte(`{"kind":"web_search","keep":false,"results":["` + marker + `"]}`),
+			Trust:   HarnessToolUntrusted,
+		}, nil
 	}}
 	world := newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{"web_search": harnessTestSpec(search, true, HarnessProfileLocal)})
 	router.script(harnessToolsCall([3]string{"call_s", "web_search", `{"objective":"x"}`}), harnessTextCall("found"))
@@ -298,7 +303,7 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	stubbed := false
 	for _, draft := range sessionDrafts {
 		entry := harnessRecordBody(t, draft, &protocol.SessionEntryBody{})
-		if strings.Contains(string(entry.GetItem()), "9c1e") {
+		if strings.Contains(string(entry.GetItem()), marker) {
 			t.Fatalf("a session entry keeps the search's results: %s", entry.GetItem())
 		}
 		if 0 < entry.GetStubs() {
@@ -312,7 +317,7 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	}
 	// the model read the results all the same
 	requests := router.made()
-	if text := requests[len(requests)-1].Messages[len(requests[len(requests)-1].Messages)-1].Text(); !strings.Contains(text, "provider result text 9c1e") {
+	if text := requests[len(requests)-1].Messages[len(requests[len(requests)-1].Messages)-1].Text(); !strings.Contains(text, resultText) {
 		t.Fatalf("the model read %q", text)
 	}
 }
@@ -322,10 +327,12 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 // request as recorded: the reference's content, naming the SHA-256 of the text the model read, in the text's place,
 // which a rebuild reaches with no mailbox (§24.9; QD-1631, S-REACH-6).
 func TestHarnessMailResultRecordedByReference(t *testing.T) {
+	const textMarker = "fixture-mail-reference-message-content-marker"
+	const resultText = "the words of a message " + textMarker
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
 	repoId := NewId()
 	mail := &harnessTestTool{name: HarnessToolMailRead, execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		return &HarnessToolResult{Text: "the words of a message 7d2f", Details: []byte(`{"kind":"mail_read","mail_reference":{"repo_id":"` +
+		return &HarnessToolResult{Text: resultText, Details: []byte(`{"kind":"mail_read","mail_reference":{"repo_id":"` +
 			hex.EncodeToString(repoId[:]) + `","message_ids":["202612/a"],"start":0,"max_chars":16000,"sign_in_withheld":false}}`),
 			Trust: HarnessToolUntrusted}, nil
 	}}
@@ -344,14 +351,14 @@ func TestHarnessMailResultRecordedByReference(t *testing.T) {
 	referenced := false
 	for _, draft := range sessionDrafts {
 		entry := harnessRecordBody(t, draft, &protocol.SessionEntryBody{})
-		if strings.Contains(string(entry.GetItem()), "7d2f") {
+		if strings.Contains(string(entry.GetItem()), textMarker) {
 			t.Fatalf("a session entry keeps the message's text: %s", entry.GetItem())
 		}
 		referenced = referenced || strings.Contains(string(entry.GetItem()), `"mail_reference"`)
 	}
 	requests := router.made()
 	last := requests[len(requests)-1]
-	if text := last.Messages[len(last.Messages)-1].Text(); !referenced || !strings.Contains(text, "7d2f") {
+	if text := last.Messages[len(last.Messages)-1].Text(); !referenced || !strings.Contains(text, resultText) {
 		t.Fatalf("referenced %t, the model read %q", referenced, text)
 	}
 	modelCalls, _ := world.record.ofKind(RecordKindModelCall)
@@ -370,13 +377,13 @@ func TestHarnessMailResultRecordedByReference(t *testing.T) {
 	if sent, err = SessionRequestSha256Of(last); err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256([]byte("the words of a message 7d2f"))
+	digest := sha256.Sum256([]byte(resultText))
 	marker := "[mail reference: 1 messages, sha256 " + hex.EncodeToString(digest[:]) + "]"
 	replaced := 0
 	for _, message := range last.Messages {
 		for _, part := range message.Parts {
-			if part != nil && strings.Contains(part.Text, "the words of a message 7d2f") {
-				part.Text = strings.ReplaceAll(part.Text, "the words of a message 7d2f", marker)
+			if part != nil && strings.Contains(part.Text, resultText) {
+				part.Text = strings.ReplaceAll(part.Text, resultText, marker)
 				replaced += 1
 			}
 		}

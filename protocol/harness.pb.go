@@ -210,16 +210,17 @@ func (x *HarnessOrigin) GetTainted() bool {
 
 // §12.5's origin@ur.io statement.
 type HarnessAttachOrigin struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NetworkId     []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
-	SidecarId     []byte                 `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`          // S, the calling sidecar, whose identity key signs
-	EnclaveId     []byte                 `protobuf:"bytes,3,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`          // the enclave the session reaches
-	Incarnation   uint64                 `protobuf:"varint,4,opt,name=incarnation,proto3" json:"incarnation,omitempty"`                      // its running incarnation
-	ExchangeHash  []byte                 `protobuf:"bytes,5,opt,name=exchange_hash,json=exchangeHash,proto3" json:"exchange_hash,omitempty"` // this SSH session's exchange hash, its session id
-	Mode          HarnessAttachMode      `protobuf:"varint,6,opt,name=mode,proto3,enum=urnetwork.sidecar.HarnessAttachMode" json:"mode,omitempty"`
-	Origin        *HarnessOrigin         `protobuf:"bytes,7,opt,name=origin,proto3" json:"origin,omitempty"` // carried's one origin; absent when stamped
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NetworkId       []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	SidecarId       []byte                 `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`          // S, the calling sidecar, whose identity key signs
+	EnclaveId       []byte                 `protobuf:"bytes,3,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`          // the enclave the session reaches
+	Incarnation     uint64                 `protobuf:"varint,4,opt,name=incarnation,proto3" json:"incarnation,omitempty"`                      // its running incarnation
+	ExchangeHash    []byte                 `protobuf:"bytes,5,opt,name=exchange_hash,json=exchangeHash,proto3" json:"exchange_hash,omitempty"` // this SSH session's exchange hash, its session id
+	Mode            HarnessAttachMode      `protobuf:"varint,6,opt,name=mode,proto3,enum=urnetwork.sidecar.HarnessAttachMode" json:"mode,omitempty"`
+	Origin          *HarnessOrigin         `protobuf:"bytes,7,opt,name=origin,proto3" json:"origin,omitempty"`                                            // carried's one origin; absent when stamped
+	DeviceSidecarId []byte                 `protobuf:"bytes,8,opt,name=device_sidecar_id,json=deviceSidecarId,proto3" json:"device_sidecar_id,omitempty"` // the target device, with enclave_id and incarnation unset
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *HarnessAttachOrigin) Reset() {
@@ -301,6 +302,13 @@ func (x *HarnessAttachOrigin) GetOrigin() *HarnessOrigin {
 	return nil
 }
 
+func (x *HarnessAttachOrigin) GetDeviceSidecarId() []byte {
+	if x != nil {
+		return x.DeviceSidecarId
+	}
+	return nil
+}
+
 var File_protocol_harness_proto protoreflect.FileDescriptor
 
 const file_protocol_harness_proto_rawDesc = "" +
@@ -310,7 +318,7 @@ const file_protocol_harness_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\x0e2$.urnetwork.sidecar.HarnessOriginKindR\x04kind\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\fR\x05runId\x12\x19\n" +
 	"\bagent_id\x18\x03 \x01(\fR\aagentId\x12\x18\n" +
-	"\atainted\x18\x04 \x01(\bR\atainted\"\xad\x02\n" +
+	"\atainted\x18\x04 \x01(\bR\atainted\"\xd9\x02\n" +
 	"\x13HarnessAttachOrigin\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
@@ -321,7 +329,8 @@ const file_protocol_harness_proto_rawDesc = "" +
 	"\vincarnation\x18\x04 \x01(\x04R\vincarnation\x12#\n" +
 	"\rexchange_hash\x18\x05 \x01(\fR\fexchangeHash\x128\n" +
 	"\x04mode\x18\x06 \x01(\x0e2$.urnetwork.sidecar.HarnessAttachModeR\x04mode\x128\n" +
-	"\x06origin\x18\a \x01(\v2 .urnetwork.sidecar.HarnessOriginR\x06origin*z\n" +
+	"\x06origin\x18\a \x01(\v2 .urnetwork.sidecar.HarnessOriginR\x06origin\x12*\n" +
+	"\x11device_sidecar_id\x18\b \x01(\fR\x0fdeviceSidecarId*z\n" +
 	"\x11HarnessAttachMode\x12#\n" +
 	"\x1fHARNESS_ATTACH_MODE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bHARNESS_ATTACH_MODE_CARRIED\x10\x01\x12\x1f\n" +

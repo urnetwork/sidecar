@@ -101,11 +101,12 @@ func (self *GkmEngine) readFormUpload(request *GkmRequest, signed *bridge.Signed
 }
 
 // §10.6's form signer rule, as gkm judges it: the form is the token's own sidecar's, signed under the identity key
-// the log admits for it, and the guard has honored its admin scope on the repo; and the auth pin the form carries,
-// the signer's state when it signed (QD-643), is held to gkm's newest state as a claim's is, on the chain and not
-// ahead. false once it has answered: 403, 400 for a form with no pin, 503 for a pin past gkm's state.
+// the log admits for it, without enclave capability bit 3, and the guard has honored its admin scope on the repo.
+// The form carries the signer's auth pin when it signed (QD-643). Gkm's newest state checks that the pin is on the
+// chain and not ahead, as for claims. false once it has answered: 403, 400 for a missing pin, 503 for a future pin.
 func (self *GkmEngine) checkFormSigner(request *GkmRequest, form *gkmFormUpload) bool {
-	if !bytes.Equal(form.signed.GetSignerId(), request.SidecarId.Bytes()) || !request.Rights.Has(sidecar.AclEvsAdmin) {
+	if request.Sidecar.Enclave || !bytes.Equal(form.signed.GetSignerId(), request.SidecarId.Bytes()) ||
+		!request.Rights.Has(sidecar.AclEvsAdmin) {
 		request.Forbidden()
 		return false
 	}
@@ -159,14 +160,14 @@ func (self *gkmSignerLookup) identityKey(signerId sidecar.Id) ([]byte, error) {
 	return facts.IdentityPublicKey, nil
 }
 
-// §10.6's signer row for a claim or delivery: admitted, not read_only, and not revoked, parked or suspended in gkm's
-// newest state. Call after a parse used identityKey.
+// §10.6's signer row for a claim or delivery: read standing and signer capabilities from gkm's newest verified state.
+// Call after a parse used identityKey.
 func (self *gkmSignerLookup) signerStanding() GkmAuthAnswer {
 	if self.answer != GkmAuthAllowed {
 		return self.answer
 	}
 	facts := self.facts
-	if facts == nil || facts.Revoked || facts.Parked || facts.Suspended || facts.ReadOnly {
+	if facts == nil || facts.Revoked || facts.Parked || facts.Suspended || facts.ReadOnly || facts.Enclave {
 		return GkmAuthDenied
 	}
 	return GkmAuthAllowed
