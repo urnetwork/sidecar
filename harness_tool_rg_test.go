@@ -117,7 +117,7 @@ func TestHarnessRgWorkspaceInvocation(t *testing.T) {
 		{"dash pattern", []string{"-", "flags.txt"}, "-c\n", 0},
 		{"no match", []string{"absent", "a.txt"}, "exit 1 (no match)\n", 1},
 		{"max count zero", []string{"-m0", "needle", "missing.txt"}, "exit 1 (no match)\n", 1},
-		{"binary refusal", []string{"needle", "sub/binary"}, "rg: sub/binary: binary search is unavailable in workspace rg\nexit 2\n", 2},
+		{"explicit binary", []string{"needle", "sub/binary"}, "binary file matches (found \"\\0\" byte around offset 6)\n", 0},
 		{"encoded input", []string{"a", "sub/encoded"}, "a\n", 0},
 	} {
 		result := harnessRgTestCall(t, agent, fixture.argv...)
@@ -155,6 +155,9 @@ func TestHarnessRgWholeCallPreflight(t *testing.T) {
 		{[]string{"--files", "-g*.go", "a.txt"}, `not supported by ur rg workspace: "-g"`},
 		{[]string{"--files", "--ur-untrusted=include", "a.txt"}, `not supported by ur rg workspace: "--ur-untrusted"`},
 		{[]string{"--files", "-L", "a.txt"}, `not supported by ur rg workspace: "-L"`},
+		{[]string{"-a", "needle", "a.txt"}, `not supported by ur rg workspace: "-a"`},
+		{[]string{"--text", "needle", "a.txt"}, `not supported by ur rg workspace: "--text"`},
+		{[]string{"--binary", "needle", "a.txt"}, `not supported by ur rg workspace: "--binary"`},
 		{[]string{"["}, "regex parse error"},
 	} {
 		result := harnessRgTestCall(t, agent, fixture.argv...)
@@ -463,5 +466,140 @@ func TestHarnessRgWorkspaceInvalidUTF8OutputBudget(t *testing.T) {
 				cell.budget, result.text, model, cell.raw, cell.model)
 		}
 		harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
+	}
+}
+
+// Verifies stdout, stderr and status for Darwin ripgrep 15.2.0 line-buffer searches.
+// Oracle receipts 531ebcb0ef63259c416ea8ed8ffbfa9f9ec999e568f5aa016e3f0f785dda3bf6
+// eb9a68699e1da211d56a603323afdccf767d381a361263e084f11f18580c96d6,
+// and 6e1ce7b3e5134023a0843618df308ae088e85ab819cc951166f8d885dfc4ec2b.
+func TestHarnessRgWorkspaceBinaryLineReference(t *testing.T) {
+	early := "pre\nhit early\nnext\x00hit after\nlast\x00end\n"
+	late := "pre\nhit early\n" + strings.Repeat("quiet\n", 12000) + "next\x00hit after\nlast\x00end\n"
+	atOffset := func(offset int) string {
+		const first = "hit first\n"
+		padding := offset - len(first)
+		return first + strings.Repeat("q\n", padding/2) + strings.Repeat("q", padding%2) + "\x00hit last\n"
+	}
+	grown := strings.Repeat("q", 65536) + "\n"
+	files := map[string]string{
+		"early/data":          early,
+		"late/data":           late,
+		"miss/data":           "pre\nnext\x00else\nlast\x00end\n",
+		"clean/data":          "pre\nhit clean\nlast\n",
+		"raw-peek/data":       "x\nx\x00later\n",
+		"bom-peek/data":       "\ufeffx\nx\x00later\n",
+		"offset-65535/data":   atOffset(65535),
+		"offset-65536/data":   atOffset(65536),
+		"bom-late/data":       "\ufeff" + atOffset(72000),
+		"raw-late/data":       atOffset(72000),
+		"large-clean":         grown,
+		"large-cap/data":      atOffset(72000),
+		"edge-run/one":        grown,
+		"edge-run/two":        atOffset(72000),
+		"early-first/data":    "hit\nafter\x00hit\n",
+		"after/data":          strings.Repeat("q\n", 32763) + "hit\n" + strings.Repeat("q\n", 4) + "quiet\x00hit after\n",
+		"raw-long-first/data": "hit before " + strings.Repeat("x", 131100) + "\x00hit after\n",
+	}
+	workspace := rgWalkWorkspaceFixture(t, files)
+	agent := harnessRgTestAgent(t, workspace, nil)
+	convert := func(offset string) string {
+		return `binary file matches (found "\0" byte around offset ` + offset + ")\n"
+	}
+	quit := func(path, offset string) string {
+		return path + `: WARNING: stopped searching binary file after match (found "\0" byte around offset ` + offset + ")\n"
+	}
+	for _, cell := range []struct {
+		argv   []string
+		stdout string
+		exit   int
+	}{
+		{[]string{"hit", "early"}, "", 1},
+		{[]string{"hit", "early/data"}, convert("18"), 0},
+		{[]string{"^hit after", "early/data"}, convert("18"), 0},
+		{[]string{"hit", "miss/data"}, "", 1},
+		{[]string{"hit", "late"}, "late/data:hit early\n" + quit("late/data", "72018"), 0},
+		{[]string{"hit", "late/data"}, "hit early\n" + convert("72018"), 0},
+		{[]string{"-B2", "-n", "hit", "early/data"}, "", 1},
+		{[]string{"-B2", "-n", "hit", "late/data"}, "1-pre\n2:hit early\n--\n" + convert("72018"), 0},
+		{[]string{"-no", "hit", "late"}, "late/data:2:hit\n" + quit("late/data", "72018"), 0},
+		{[]string{"-m1", "hit", "late"}, "late/data:hit early\n", 0},
+		{[]string{"-m1", "hit", "late/data"}, "hit early\n", 0},
+		{[]string{"-m1", "hit", "early/data"}, convert("18"), 0},
+		{[]string{"-m1", "-A5", "hit", "after"}, "after/data:hit\nafter/data-q\nafter/data-q\nafter/data-q\n" + quit("after/data", "65543"), 0},
+		{[]string{"-m1", "-A5", "hit", "after/data"}, "hit\nq\nq\nq\n" + convert("65543"), 0},
+		{[]string{"-U", "hit", "late"}, "late/data:hit early\n" + quit("late/data", "72018"), 0},
+		{[]string{"hit", "early/data", "clean/data", "late/data"}, "early/data: " + convert("18") + "clean/data:hit clean\nlate/data:hit early\nlate/data: " + convert("72018"), 0},
+		{[]string{"hit", "early", "clean/data", "late/data"}, "clean/data:hit clean\nlate/data:hit early\nlate/data: " + convert("72018"), 0},
+		{[]string{"-C1", "hit", "early-first/data", "raw-late/data", "early-first/data"}, "early-first/data: " + convert("9") + "--\nraw-late/data:hit first\nraw-late/data-q\n--\nraw-late/data: " + convert("72000") + "early-first/data: " + convert("9"), 0},
+		{[]string{"hit", "offset-65535"}, "", 1},
+		{[]string{"hit", "offset-65535/data"}, convert("65535"), 0},
+		{[]string{"hit", "offset-65536"}, "offset-65536/data:hit first\n" + quit("offset-65536/data", "65536"), 0},
+		{[]string{"hit", "offset-65536/data"}, "hit first\n" + convert("65536"), 0},
+		{[]string{"hit", "raw-long-first"}, "", 1},
+		{[]string{"hit", "raw-long-first/data"}, convert("131111"), 0},
+		{[]string{"hit", "bom-late"}, "bom-late/data:hit first\n" + quit("bom-late/data", "72000"), 0},
+		{[]string{"hit", "bom-late/data"}, "hit first\n" + convert("72000"), 0},
+		{[]string{"x", "raw-peek"}, "raw-peek/data:x\n" + quit("raw-peek/data", "3"), 0},
+		{[]string{"x", "raw-peek/data"}, "x\n" + convert("3"), 0},
+		{[]string{"x", "bom-peek"}, "", 1},
+		{[]string{"x", "bom-peek/data"}, convert("3"), 0},
+		{[]string{"hit", "large-cap"}, "large-cap/data:hit first\n" + quit("large-cap/data", "72000"), 0},
+		{[]string{"hit", "large-clean", "large-cap"}, "", 1},
+		{[]string{"hit", "large-clean", "large-cap/data"}, "large-cap/data: " + convert("72000"), 0},
+		{[]string{"hit", "edge-run"}, "", 1},
+		{[]string{"--files", "early", "late/data", "miss"}, "early/data\nlate/data\nmiss/data\n", 0},
+	} {
+		result := harnessRgTestCall(t, agent, cell.argv...)
+		want := cell.stdout
+		if cell.exit != 0 {
+			want += harnessRgNoMatch
+		}
+		if result.text != want {
+			t.Errorf("rg %q = %q, want %q with no stderr", cell.argv, result.text, want)
+		}
+		harnessRgTestStatus(t, result, cell.exit, "")
+	}
+
+	multiline := harnessRgTestCall(t, agent, "-U", "hit first\nq", "raw-late")
+	const scoped = "rg: raw-late/data: binary search with multiline patterns is unavailable in workspace rg\nexit 2\n"
+	if multiline.text != scoped {
+		t.Errorf("rg did not report the true multiline binary limit: %q", multiline.text)
+	}
+	harnessRgTestStatus(t, multiline, 2, "")
+}
+
+// Warnings are complete stdout records and the only file bytes charged are the authorized raw body.
+func TestHarnessRgWorkspaceBinaryLineBudgets(t *testing.T) {
+	const binary = "hit\x00after\n"
+	const warning = "data: binary file matches (found \"\\0\" byte around offset 3)\n"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"data": binary})
+	for _, cell := range []struct {
+		readByteCount   int64
+		recordByteCount int
+		stdout          string
+		stop            string
+		exit            int
+	}{
+		{int64(len(binary)) + 1, len(warning), warning, harnessRgOutputLimit, 0},
+		{int64(len(binary)) + 1, len(warning) - 1, "", harnessRgOutputLimit, 0},
+		{int64(len(binary)), len(warning) + 1, warning, harnessRgReadLimit, 0},
+		{int64(len(binary)) - 1, len(warning) + 1, "", harnessRgReadLimit, 1},
+	} {
+		settings := DefaultHarnessSettings()
+		settings.OutputByteCount = harnessRgResultFooterBytes + cell.recordByteCount
+		agent := harnessRgTestAgent(t, workspace, settings)
+		tool, _, _ := agent.harness.Tools().Tool(HarnessToolRg, HarnessProfileLocal)
+		tool.(*harnessRgTool).search.readByteCount = cell.readByteCount
+		result := harnessRgTestCall(t, agent, "hit", "data", "missing")
+		want := cell.stdout + harnessRgStopPrefix + cell.stop + harnessRgStopSuffix
+		if cell.exit != 0 {
+			want += harnessRgNoMatch
+		}
+		if result.text != want || len(result.message(0, true).Text()) > settings.OutputByteCount {
+			t.Errorf("rg with %d read and %d output bytes = %q, want %q",
+				cell.readByteCount, cell.recordByteCount, result.text, want)
+		}
+		harnessRgTestStatus(t, result, cell.exit, cell.stop)
 	}
 }
