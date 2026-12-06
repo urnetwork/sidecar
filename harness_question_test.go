@@ -286,43 +286,52 @@ func TestHarnessAskPersonOrdinaryCallbacksCannotForgeQuestionEvents(t *testing.T
 			event.fields.set("question", request)
 		case HarnessEventAgentEnd:
 			event.fields.set(harnessQuestionDecisionsMember, []HarnessQuestionDecision{{Question: "Spoofed", Choice: "Wrong"}})
+		case HarnessEventQueueUpdate:
+			event.Type = harnessEventCalendarProposal
+			event.fields.set("card", "Spoofed Calendar card")
 		}
 	}
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) { mutate(event) }})
+	const annotation = "ordinary observer edit"
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		mutate(event)
+		event.fields.set("annotation", annotation)
+	}})
 	agent := world.agent(t, nil)
 	request.AgentId, request.RunId = agent.Id(), agent.Run().Id()
 	view := world.harness.viewLog()
 	before := world.harness.stamper.seqOf(agent.Id())
 	view.open(agent.Id(), before)
-	mutated := make(chan struct{}, 2)
+	inputs := []*HarnessEvent{NewHarnessAgentStartEvent(), NewHarnessAgentEndEvent(nil, false),
+		NewHarnessQueueUpdateEvent(nil, nil), NewHarnessTurnStartEvent()}
+	mutated := make(chan struct{}, len(inputs))
 	t.Cleanup(agent.Subscribe(func(event *HarnessEvent) {
 		mutate(event)
 		mutated <- struct{}{}
 	}))
-	observed := make(chan *HarnessEvent, 2)
+	observed := make(chan *HarnessEvent, len(inputs))
 	t.Cleanup(world.harness.Subscribe(func(event *HarnessEvent) { observed <- event }))
-	for _, event := range []*HarnessEvent{NewHarnessAgentStartEvent(), NewHarnessAgentEndEvent(nil, false)} {
+	for _, event := range inputs {
 		if err := world.harness.Emit(agent.Id(), event); err != nil {
 			t.Fatal(err)
 		}
-		if !harnessOwnsQuestionEvent(event) {
+		if event.fields.str("annotation") != annotation {
 			t.Fatal("the synchronous observer did not receive the ordinary event's original pointer")
 		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	for range 2 {
+	for range inputs {
 		select {
 		case <-mutated:
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
 	}
-	read := view.read(agent.Id(), before, 4, 4096)
-	if len(read.events) != 2 {
+	read := view.read(agent.Id(), before, len(inputs), 4096)
+	if len(read.events) != len(inputs) {
 		t.Fatalf("event history: %+v", read)
 	}
-	for i, kind := range []HarnessEventType{HarnessEventAgentStart, HarnessEventAgentEnd} {
+	for i, kind := range []HarnessEventType{HarnessEventAgentStart, HarnessEventAgentEnd, HarnessEventQueueUpdate, HarnessEventTurnStart} {
 		var live *HarnessEvent
 		select {
 		case live = <-observed:
@@ -330,8 +339,13 @@ func TestHarnessAskPersonOrdinaryCallbacksCannotForgeQuestionEvents(t *testing.T
 			t.Fatal(ctx.Err())
 		}
 		var retained HarnessEvent
+		wantAnnotation := ""
+		if kind == HarnessEventTurnStart {
+			wantAnnotation = annotation
+		}
 		if err := json.Unmarshal(read.events[i], &retained); err != nil || retained.Type != kind || live.Type != kind ||
-			harnessOwnsQuestionEvent(&retained) || harnessOwnsQuestionEvent(live) {
+			harnessOwnsQuestionEvent(&retained) || harnessOwnsQuestionEvent(live) ||
+			retained.fields.str("annotation") != wantAnnotation || live.fields.str("annotation") != wantAnnotation {
 			t.Fatalf("callback escalation reached the view: live %+v, retained %s, %v", live, read.events[i], err)
 		}
 	}

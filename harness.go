@@ -576,11 +576,16 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 			self.observer(agentId, event.Clone())
 		} else {
 			// The synchronous observer receives the stamped original and the
-			// recorder consumes its private receipt there. Freeze the outward
-			// event before a callback can add protected fields or change its type.
-			published := event.Clone()
+			// recorder consumes its private receipt there. Keep a safe copy
+			// in case the observer turns an ordinary event into a protected one.
+			fallback := event.Clone()
 			self.observer(agentId, event)
-			event = published
+			if event.Type == harnessEventCalendarProposal || harnessOwnsQuestionEvent(event) || !HarnessEventTypeRegistered(event.Type) {
+				event = fallback
+			} else {
+				event = event.Clone()
+				event.turnReceiptHandled = event.turnReceiptHandled || fallback.turnReceiptHandled
+			}
 		}
 	}
 	if view := self.view.Load(); view != nil {
