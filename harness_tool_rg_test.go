@@ -354,7 +354,7 @@ func TestHarnessRgWorkspaceEncodingReference(t *testing.T) {
 		{argv: []string{"-F", "needle", "utf8-double-bom"}, text: "\ufeffneedle\n"},
 		{argv: []string{"-F", "needle", "utf8-raw-octets"}, text: "needle\xff\xfe\n", wire: "needle��\n"},
 		{argv: []string{"-F", "needle", "raw-octets"}, text: "needle\xff\xfe\n", wire: "needle��\n"},
-		{argv: []string{"a", "decoded-nul"}, text: "rg: decoded-nul: binary line search is unavailable for UTF-16 in workspace rg\nexit 2\n", exit: 2},
+		{argv: []string{"a", "decoded-nul"}, text: `binary file matches (found "\0" byte around offset 1)` + "\n"},
 	} {
 		result := harnessRgTestCall(t, agent, cell.argv...)
 		wire := cell.wire
@@ -698,34 +698,47 @@ func TestHarnessRgWorkspaceBinaryLargeBeforeContext(t *testing.T) {
 	}
 }
 
-// A large transcoded file can grow the reference's reusable capacity. Receipt
-// f5a627d192afd48134b530e93a1f1b0ed694503cbb110add0fdb5ce12ad3840e.
+// Decoder frames affect the retained line-buffer size used by the next sorted file.
+// Receipt fb2ce3d63a7a0a62ff125cd597e36e365a3d22c749bae1fb1654f963631f8f82.
 func TestHarnessRgWorkspaceBinaryAfterLargeUTF16(t *testing.T) {
-	const first = "hit first\n"
+	const first = "needle first\n"
 	const offset = 72000
-	const scoped = "rg: binary/data: binary search after a large UTF-16 file is unavailable in workspace rg\nexit 2\n"
-	binaryText := first + strings.Repeat("q\n", (offset-len(first))/2) + "\x00hit last\n"
-	wide := strings.Repeat("q", 65536) + "\n"
+	left := offset - len(first)
+	binaryText := first + strings.Repeat("q\n", left/2) + strings.Repeat("q", left%2) + "\x00needle after\n"
+	wide := func(text string, order binary.ByteOrder) string {
+		return harnessRgTestUTF16(order, utf16.Encode([]rune(text)), "")
+	}
 	workspace := rgWalkWorkspaceFixture(t, map[string]string{
-		"wide":        harnessRgTestUTF16(binary.LittleEndian, utf16.Encode([]rune(wide)), ""),
-		"binary/data": binaryText,
+		"wide-long/data":        wide(strings.Repeat("q", 65536)+"\n", binary.BigEndian),
+		"wide-lines/data":       wide(strings.Repeat("q\n", 33000), binary.BigEndian),
+		"wide-match-stop/data":  wide("needle before\n"+strings.Repeat("q", 65536)+"\n", binary.LittleEndian),
+		"wide-binary-long/data": wide(strings.Repeat("q", 65536)+"\x00needle later\n", binary.LittleEndian),
+		"raw-late/data":         binaryText,
 	})
 	agent := harnessRgTestAgent(t, workspace, nil)
-	if help := harnessRgTestCall(t, agent, "--help"); !strings.Contains(help.text, "binary files that follow a large UTF-16 file") {
-		t.Fatalf("rg help omits the mixed UTF-16 limit: %q", help.text)
+	const walk = "raw-late/data:needle first\n" +
+		`raw-late/data: WARNING: stopped searching binary file after match (found "\0" byte around offset 72000)` + "\n"
+	const explicit = `raw-late/data: binary file matches (found "\0" byte around offset 72000)` + "\n"
+	const wideExplicit = `wide-binary-long/data: binary file matches (found "\0" byte around offset 65536)` + "\n"
+	for _, cell := range []struct {
+		argv []string
+		text string
+		exit int
+	}{
+		{[]string{"needle", "raw-late"}, walk, 0},
+		{[]string{"needle", "wide-lines/data", "raw-late"}, walk, 0},
+		{[]string{"needle", "wide-long/data", "raw-late"}, harnessRgNoMatch, 1},
+		{[]string{"needle", "wide-long/data", "raw-late/data"}, explicit, 0},
+		{[]string{"needle", "raw-late", "wide-long/data"}, walk, 0},
+		{[]string{"-m1", "needle", "wide-match-stop/data", "raw-late"}, "wide-match-stop/data:needle before\nraw-late/data:needle first\n", 0},
+		{[]string{"needle", "wide-binary-long/data", "raw-late/data"}, wideExplicit + explicit, 0},
+	} {
+		result := harnessRgTestCall(t, agent, cell.argv...)
+		if result.text != cell.text {
+			t.Errorf("rg mixed line fills for %q returned %q, want %q", cell.argv, result.text, cell.text)
+		}
+		harnessRgTestStatus(t, result, cell.exit, "")
 	}
-	mixed := harnessRgTestCall(t, agent, "hit", "wide", "binary/data")
-	if mixed.text != scoped {
-		t.Errorf("rg returned %q after a large UTF-16 file, want %q", mixed.text, scoped)
-	}
-	harnessRgTestStatus(t, mixed, 2, "")
-
-	direct := harnessRgTestCall(t, agent, "hit", "binary/data")
-	const want = "hit first\nbinary file matches (found \"\\0\" byte around offset 72000)\n"
-	if direct.text != want {
-		t.Errorf("standalone rg returned %q, want %q", direct.text, want)
-	}
-	harnessRgTestStatus(t, direct, 0, "")
 }
 
 // Verifies the true multiline probe and the exact scope of selected and context span checks.
@@ -1017,5 +1030,159 @@ func TestHarnessRgWorkspaceTrueMultilineContextCapStatus(t *testing.T) {
 				cell.path, cell.extraResultBytes, result.text, want)
 		}
 		harnessRgTestStatus(t, result, cell.exit, stop)
+	}
+}
+
+// Tests the first two raw decoder frames, a repeated BOM and code units spanning frames.
+// Receipt fb2ce3d63a7a0a62ff125cd597e36e365a3d22c749bae1fb1654f963631f8f82.
+func TestHarnessRgWorkspaceUTF16BinaryFrames(t *testing.T) {
+	type fixture struct {
+		name        string
+		rawUnits    []uint16
+		offset      int
+		printsFirst bool
+	}
+	padded := func(units int, filler string) []uint16 {
+		const first = "needle\n"
+		left := units - len(first)
+		return utf16.Encode([]rune(first + strings.Repeat(filler+"\n", left/2) + strings.Repeat(filler, left%2)))
+	}
+	after := utf16.Encode([]rune("\x00needle after\n"))
+	frames := []fixture{
+		{"ascii-first", padded(4095, "q"), 4095, false},
+		{"ascii-second", padded(4096, "q"), 4096, true},
+		{"ascii-third", padded(8192, "q"), 8192, true},
+		{"bom-first", append([]uint16{0xfeff}, padded(4094, "q")...), 4094, false},
+		{"bom-second", append([]uint16{0xfeff}, padded(4095, "q")...), 4095, true},
+		{"euro-first", padded(4095, "€"), 8183, false},
+		{"euro-second", padded(4096, "€"), 8186, true},
+		{"pair-across", append(padded(4095, "q"), 0xd83d, 0xde00, '\n', 'q'), 4101, true},
+		{"high-first", append(padded(4094, "q"), 0xd800), 4097, false},
+		{"high-second", append(padded(4095, "q"), 0xd800), 4098, true},
+	}
+	files := make(map[string]string)
+	orders := map[string]binary.ByteOrder{"le": binary.LittleEndian, "be": binary.BigEndian}
+	for name, order := range orders {
+		for _, frame := range frames {
+			files[name+"-"+frame.name+"/data"] = harnessRgTestUTF16(order, append(frame.rawUnits, after...), "")
+		}
+	}
+	agent := harnessRgTestAgent(t, rgWalkWorkspaceFixture(t, files), nil)
+	for name := range orders {
+		for _, frame := range frames {
+			folder := name + "-" + frame.name
+			file := folder + "/data"
+			tail := fmt.Sprintf(` (found "\0" byte around offset %d)`+"\n", frame.offset)
+			explicit := harnessRgTestCall(t, agent, "-n", "needle", file)
+			explicitText := "binary file matches" + tail
+			if frame.printsFirst {
+				explicitText = "1:needle\n" + explicitText
+			}
+			if explicit.text != explicitText {
+				t.Errorf("explicit %s produced %q, want %q", file, explicit.text, explicitText)
+			}
+			harnessRgTestStatus(t, explicit, 0, "")
+
+			walked := harnessRgTestCall(t, agent, "-n", "needle", folder)
+			walkedText, exit := harnessRgNoMatch, 1
+			if frame.printsFirst {
+				walkedText = file + ":1:needle\n" + file + ": WARNING: stopped searching binary file after match" + tail
+				exit = 0
+			}
+			if walked.text != walkedText {
+				t.Errorf("walk %s produced %q, want %q", file, walked.text, walkedText)
+			}
+			harnessRgTestStatus(t, walked, exit, "")
+		}
+	}
+}
+
+// Tests tiny decoder fills after a retained long line and both complete and partial replacement bytes.
+// Receipt 10d65f9d3629540d2ed4b77a4b20e011c4a63c889f1289d2ccf579850cfd9bff.
+func TestHarnessRgWorkspaceUTF16TinyFrames(t *testing.T) {
+	longLine := func(extra int) string {
+		return strings.Repeat("¢", extra) + strings.Repeat("q", 61440-extra-1) + "\n"
+	}
+	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+		cells := []struct {
+			name   string
+			extra  int
+			token  string
+			prefix string
+			offset int
+		}{
+			{"ascii", 4094, "h", "2:h\n", 65537},
+			{"bmp-admitted", 4093, "é", "2:é\n", 65537},
+			{"bmp-withheld", 4094, "é", "", 65538},
+			{"surrogate", 4095, "😀", "", 65541},
+		}
+		files := make(map[string]string)
+		for _, cell := range cells {
+			text := longLine(cell.extra) + cell.token + "\nq\x00q\n"
+			files[cell.name] = harnessRgTestUTF16(order, utf16.Encode([]rune(text)), "")
+		}
+		for room := 1; room <= 3; room++ {
+			units := utf16.Encode([]rune(longLine(4096 - room)))
+			files[fmt.Sprintf("eof-%d", room)] = harnessRgTestUTF16(order, append(units, 0xd800), "\xff")
+		}
+		agent := harnessRgTestAgent(t, rgWalkWorkspaceFixture(t, files), nil)
+		for _, cell := range cells {
+			result := harnessRgTestCall(t, agent, "-nF", "-A1", cell.token, cell.name)
+			want := cell.prefix + fmt.Sprintf(`binary file matches (found "\0" byte around offset %d)`+"\n", cell.offset)
+			if result.text != want {
+				t.Errorf("%s tiny %s produced %q, want %q", order, cell.name, result.text, want)
+			}
+			harnessRgTestStatus(t, result, 0, "")
+		}
+		for room := 1; room <= 3; room++ {
+			path := fmt.Sprintf("eof-%d", room)
+			unicode := harnessRgTestCall(t, agent, "-nF", "-A1", "�", path)
+			raw := harnessRgTestCall(t, agent, "-nv", "-A1", "^.*$", path)
+			unicodeText, rawText, modelText := harnessRgNoMatch, "2:"+"�"[:room]+"\n", "2:"+strings.Repeat("�", room)+"\n"
+			unicodeExit, rawExit := 1, 0
+			if room == 3 {
+				unicodeText, rawText, modelText = "2:�\n", harnessRgNoMatch, harnessRgNoMatch
+				unicodeExit, rawExit = 0, 1
+			}
+			if unicode.text != unicodeText || raw.text != rawText || raw.message(0, true).Text() != modelText {
+				t.Errorf("%s tiny EOF at %d bytes returned %q with Unicode search and %q raw, want %q and %q",
+					order, room, unicode.text, raw.text, unicodeText, rawText)
+			}
+			harnessRgTestStatus(t, unicode, unicodeExit, "")
+			harnessRgTestStatus(t, raw, rawExit, "")
+		}
+	}
+}
+
+// A partial surrogate at EOF is decoded only after its whole raw file has been admitted.
+func TestHarnessRgWorkspaceUTF16MixedRawGrants(t *testing.T) {
+	units := append(utf16.Encode([]rune("needle 😀")), 0xd800)
+	wide := harnessRgTestUTF16(binary.BigEndian, units, "\xff")
+	const raw = "needle\x00"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"wide": wide, "raw": raw})
+	const wideRecord = "wide:1:needle 😀�\n"
+	const warning = `raw: binary file matches (found "\0" byte around offset 6)` + "\n"
+	for _, cell := range []struct {
+		grant int
+		text  string
+		exit  int
+	}{
+		{len(wide) + len(raw), wideRecord + warning, 0},
+		{len(wide) + len(raw) - 1, wideRecord, 0},
+		{len(wide), wideRecord, 0},
+		{len(wide) - 1, "", 1},
+	} {
+		agent := harnessRgTestAgent(t, workspace, nil)
+		tool, _, _ := agent.harness.Tools().Tool(HarnessToolRg, HarnessProfileLocal)
+		tool.(*harnessRgTool).search.readByteCount = int64(cell.grant)
+		result := harnessRgTestCall(t, agent, "-nF", "needle", "wide", "raw", "missing")
+		want := cell.text + harnessRgStopPrefix + harnessRgReadLimit + harnessRgStopSuffix
+		if cell.exit != 0 {
+			want += harnessRgNoMatch
+		}
+		if result.text != want {
+			t.Errorf("rg at %d raw bytes produced %q, want %q", cell.grant, result.text, want)
+		}
+		harnessRgTestStatus(t, result, cell.exit, harnessRgReadLimit)
 	}
 }

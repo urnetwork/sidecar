@@ -177,8 +177,7 @@ func harnessRgHelp() string {
 	help.WriteString("rg workspace\n\nUsage\n  rg [OPTIONS] PATTERN [PATH ...]\n  rg --files [OPTIONS] [PATH ...]\n\n" +
 		"Paths are relative to the run's workspace. Omit paths to search from its root. " +
 		"Use -- to end options. Standard input is unavailable. Use ./- for a file named -. " +
-		"Search recognizes UTF-8 and UTF-16 byte-order marks. Multiline binary searches use decoded text. " +
-		"Binary line searches support UTF-8 or raw bytes. In line mode, use a separate call for binary files that follow a large UTF-16 file.\n\nOptions\n")
+		"Search recognizes UTF-8 and UTF-16 byte-order marks. Binary detection uses decoded text.\n\nOptions\n")
 	for _, flag := range rgArgsFlags {
 		if harnessRgHasFlag(flag) {
 			help.WriteString("  " + flag.usage() + "\n")
@@ -449,19 +448,36 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 	return self.walk(ctx, workspace, args, compiled, &output)
 }
 
-// Interprets the reference's initial BOMs before the matcher or binary check uses the text.
-// The caller charges the authorized raw input and budgets output records after decoding.
+// The BOM selects a UTF-16 byte order. Other input is searched as UTF-8 or raw bytes.
+func harnessRgUTF16Order(content []byte) binary.ByteOrder {
+	switch {
+	case bytes.HasPrefix(content, []byte{0xff, 0xfe}):
+		return binary.LittleEndian
+	case bytes.HasPrefix(content, []byte{0xfe, 0xff}):
+		return binary.BigEndian
+	default:
+		return nil
+	}
+}
+
+// Bounds the decoded backing allocation for both file search strategies.
+func harnessRgUTF16Capacity(byteCount int) (int, error) {
+	// One unit or trailing byte emits at most three bytes. A surrogate pair emits four.
+	const maxUTF8BytesPerCodeUnit = 3
+	codeUnitCount := byteCount/2 + byteCount%2
+	if codeUnitCount > (math.MaxInt-utf8.UTFMax)/maxUTF8BytesPerCodeUnit {
+		return 0, errors.New("decoded UTF-16 text exceeds the address space")
+	}
+	return codeUnitCount * maxUTF8BytesPerCodeUnit, nil
+}
+
+// Decodes a complete file for searches that operate on the decoded slice.
 func harnessRgDecodeText(content []byte) ([]byte, error) {
 	if rest, ok := bytes.CutPrefix(content, []byte{0xef, 0xbb, 0xbf}); ok {
 		return rest, nil
 	}
-	var order binary.ByteOrder
-	switch {
-	case bytes.HasPrefix(content, []byte{0xff, 0xfe}):
-		order = binary.LittleEndian
-	case bytes.HasPrefix(content, []byte{0xfe, 0xff}):
-		order = binary.BigEndian
-	default:
+	order := harnessRgUTF16Order(content)
+	if order == nil {
 		return content, nil
 	}
 
@@ -470,14 +486,11 @@ func harnessRgDecodeText(content []byte) ([]byte, error) {
 	if len(content) >= 2 && order.Uint16(content) == 0xfeff {
 		content = content[2:]
 	}
-	// One UTF-16 unit or trailing byte emits at most three UTF-8 bytes.
-	// A surrogate pair consumes two units and emits at most four.
-	const maxUTF8BytesPerCodeUnit = 3
-	codeUnitCount := len(content)/2 + len(content)%2
-	if codeUnitCount > math.MaxInt/maxUTF8BytesPerCodeUnit {
-		return nil, errors.New("decoded UTF-16 text exceeds the address space")
+	capacity, err := harnessRgUTF16Capacity(len(content))
+	if err != nil {
+		return nil, err
 	}
-	text := make([]byte, 0, codeUnitCount*maxUTF8BytesPerCodeUnit)
+	text := make([]byte, 0, capacity)
 	for len(content) >= 2 {
 		scalar := rune(order.Uint16(content))
 		content = content[2:]
@@ -498,6 +511,168 @@ func harnessRgDecodeText(content []byte) ([]byte, error) {
 	return text, nil
 }
 
+// The 15.2.0 transcoder reads the byte left by its three-byte BOM probe,
+// then bounded raw frames. Destinations below four bytes use its tiny staging.
+const (
+	harnessRgUTF16FrameBytes = 8 * 1024
+	harnessRgUTF16TinyBytes  = 7
+)
+
+// Retains only the partial units and decoded bytes needed between line-buffer fills.
+type harnessRgUTF16Reader struct {
+	raw       []byte
+	order     binary.ByteOrder
+	position  int
+	frameEnd  int
+	lead      byte
+	hasLead   bool
+	surrogate uint16
+	bmp       uint16
+	hasBMP    bool
+	tiny      [harnessRgUTF16TinyBytes]byte
+	tinyStart int
+	tinyEnd   int
+	exhausted bool
+}
+
+// Keeps the original raw frame alignment even when the decoder removes a second BOM.
+func newHarnessRgUTF16Reader(content []byte, order binary.ByteOrder) *harnessRgUTF16Reader {
+	raw := content[2:]
+	reader := &harnessRgUTF16Reader{raw: raw, order: order, frameEnd: min(len(raw), 1)}
+	if len(raw) >= 2 && order.Uint16(raw) == 0xfeff {
+		reader.position = 2
+	}
+	return reader
+}
+
+// Reads one decoded frame or the next part of a tiny staged frame.
+func (self *harnessRgUTF16Reader) read(dst []byte) int {
+	if self.exhausted || len(dst) == 0 {
+		return 0
+	}
+	if self.tinyStart < self.tinyEnd {
+		return self.readTiny(dst)
+	}
+	target := dst
+	tiny := len(dst) < utf8.UTFMax
+	if tiny {
+		target = self.tiny[:]
+	}
+	for {
+		if self.position >= self.frameEnd {
+			self.frameEnd += min(harnessRgUTF16FrameBytes, len(self.raw)-self.frameEnd)
+		}
+		self.exhausted = self.position == len(self.raw)
+		count := self.decodeFrame(target)
+		if count != 0 {
+			if tiny {
+				self.tinyStart, self.tinyEnd = 0, count
+				return self.readTiny(dst)
+			}
+			return count
+		}
+		if self.exhausted {
+			return 0
+		}
+	}
+}
+
+// Drains staged bytes at the size requested by the current line fill.
+func (self *harnessRgUTF16Reader) readTiny(dst []byte) int {
+	count := copy(dst, self.tiny[self.tinyStart:self.tinyEnd])
+	self.tinyStart += count
+	return count
+}
+
+// Takes a complete unit or retains its one available byte until the next raw frame.
+func (self *harnessRgUTF16Reader) takeUnit() (uint16, bool) {
+	if self.hasLead {
+		pair := [2]byte{self.lead, self.raw[self.position]}
+		self.position++
+		self.hasLead = false
+		return self.order.Uint16(pair[:]), true
+	}
+	if self.frameEnd-self.position == 1 {
+		self.lead = self.raw[self.position]
+		self.position++
+		self.hasLead = true
+		return 0, false
+	}
+	unit := self.order.Uint16(self.raw[self.position:])
+	self.position += 2
+	return unit, true
+}
+
+// Decodes the available source frame. ASCII runs can use the last destination
+// bytes, while starting another scalar reserves space for a full UTF-8 rune.
+func (self *harnessRgUTF16Reader) decodeFrame(dst []byte) int {
+	var written int
+	if self.hasBMP {
+		written += utf8.EncodeRune(dst, rune(self.bmp))
+		self.hasBMP = false
+	}
+	for len(dst)-written >= utf8.UTFMax && self.position < self.frameEnd {
+		if !self.hasLead && self.surrogate == 0 {
+			for self.position+2 <= self.frameEnd && written < len(dst) {
+				unit := self.order.Uint16(self.raw[self.position:])
+				if unit >= utf8.RuneSelf {
+					break
+				}
+				dst[written] = byte(unit)
+				self.position += 2
+				written++
+			}
+			if len(dst)-written < utf8.UTFMax || self.position == self.frameEnd {
+				break
+			}
+			// With complete units available, a malformed high surrogate leaves the next unit unread.
+			if self.frameEnd-self.position >= 4 {
+				scalar := rune(self.order.Uint16(self.raw[self.position:]))
+				self.position += 2
+				if 0xd800 <= scalar && scalar <= 0xdbff {
+					scalar = utf16.DecodeRune(scalar, rune(self.order.Uint16(self.raw[self.position:])))
+					if scalar != utf8.RuneError {
+						self.position += 2
+					}
+				}
+				written += utf8.EncodeRune(dst[written:], scalar)
+				continue
+			}
+		}
+
+		unit, ok := self.takeUnit()
+		if !ok {
+			break
+		}
+		if 0xd800 <= unit && unit <= 0xdbff {
+			if self.surrogate != 0 {
+				written += utf8.EncodeRune(dst[written:], utf8.RuneError)
+			}
+			self.surrogate = unit
+			continue
+		}
+		if self.surrogate != 0 {
+			scalar := utf16.DecodeRune(rune(self.surrogate), rune(unit))
+			self.surrogate = 0
+			written += utf8.EncodeRune(dst[written:], scalar)
+			if scalar != utf8.RuneError {
+				continue
+			}
+			if len(dst)-written < utf8.RuneLen(utf8.RuneError) {
+				self.bmp, self.hasBMP = unit, true
+				return written
+			}
+		}
+		written += utf8.EncodeRune(dst[written:], rune(unit))
+	}
+	if self.exhausted && (self.hasLead || self.surrogate != 0) {
+		// One replacement covers a pending high surrogate and incomplete unit together.
+		written += utf8.EncodeRune(dst[written:], utf8.RuneError)
+		self.hasLead, self.surrogate = false, 0
+	}
+	return written
+}
+
 // The Darwin ripgrep 15.2.0 reader starts with this capacity and retains it across sorted files.
 const harnessRgReferenceLineBufferBytes = 64 * 1024
 
@@ -505,6 +680,7 @@ const harnessRgReferenceLineBufferBytes = 64 * 1024
 // The search keeps complete lines while the reader retains any incomplete line.
 type harnessRgLineBuffer struct {
 	text          []byte
+	utf16         *harnessRgUTF16Reader
 	capacity      *int
 	firstRead     int
 	start         int
@@ -554,13 +730,20 @@ func (self *harnessRgLineBuffer) fill(ctx context.Context) (rgPatternSpan, bool)
 				*self.capacity *= 3
 			}
 		}
-		readCount := min(*self.capacity-(self.readEnd-self.start), len(self.text)-self.readEnd)
-		if self.firstRead != 0 {
+		start := self.readEnd
+		readCount := min(*self.capacity-(start-self.start), len(self.text)-start)
+		if self.utf16 != nil {
+			readCount = self.utf16.read(self.text[start : start+readCount])
+			if self.binaryAt < 0 {
+				if offset := bytes.IndexByte(self.text[start:start+readCount], 0); offset >= 0 {
+					self.binaryAt = start + offset
+				}
+			}
+		} else if self.firstRead != 0 {
 			// Without a UTF-8 BOM the detector first returns its at-most-three probe bytes.
 			readCount = min(readCount, self.firstRead)
 			self.firstRead -= readCount
 		}
-		start := self.readEnd
 		self.readEnd += readCount
 		if readCount == 0 {
 			self.eof = true
@@ -642,6 +825,7 @@ func harnessRgPrintBufferedLines(
 		if !ok {
 			break
 		}
+		printer.text = buffer.text[:buffer.readEnd]
 		if !limited {
 			var lastNumber, selections uint64
 			var err error
@@ -897,7 +1081,6 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 	// The shared compiler accounts for both bytes and line or text assertions.
 	lineBuffered := compiled != nil && !compiled.multiline
 	lineBufferCapacity := harnessRgReferenceLineBufferBytes
-	lineBufferCapacityKnown := true
 	var terminal error
 	visit := func(file rgWalkFile) bool {
 		if args.Mode == rgArgsModeFiles {
@@ -918,29 +1101,27 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 			output.stop = harnessRgReadLimit
 			return false
 		}
-		utf16Input := bytes.HasPrefix(content, []byte{0xff, 0xfe}) || bytes.HasPrefix(content, []byte{0xfe, 0xff})
-		firstRead := min(3, len(content))
-		if bytes.HasPrefix(content, []byte{0xef, 0xbb, 0xbf}) {
-			firstRead = 0
-		}
+		var utf16Reader *harnessRgUTF16Reader
+		firstRead, binaryAt := 0, -1
 		if err == nil {
-			content, err = harnessRgDecodeText(content)
+			if order := harnessRgUTF16Order(content); lineBuffered && order != nil {
+				utf16Reader = newHarnessRgUTF16Reader(content, order)
+				var capacity int
+				capacity, err = harnessRgUTF16Capacity(len(content) - 2)
+				if err == nil {
+					// Keep the decoder's write-space check tied to the logical line buffer at EOF.
+					content = make([]byte, capacity+utf8.UTFMax)
+				}
+			} else {
+				if !bytes.HasPrefix(content, []byte{0xef, 0xbb, 0xbf}) {
+					firstRead = min(3, len(content))
+				}
+				content, err = harnessRgDecodeText(content)
+				binaryAt = bytes.IndexByte(content, 0)
+			}
 		}
 		if err != nil {
 			output.walkIssue(rgWalkIssue{Path: file.DisplayPath, Err: err})
-			return output.afterRead(readRemaining)
-		}
-		binaryAt := bytes.IndexByte(content, 0)
-		if lineBuffered && utf16Input && len(content) >= lineBufferCapacity {
-			// The UTF-16 decoder has distinct short reads that can change the reusable capacity.
-			lineBufferCapacityKnown = false
-		}
-		if binaryAt >= 0 && lineBuffered && (utf16Input || !lineBufferCapacityKnown) {
-			reason := "binary search after a large UTF-16 file is unavailable in workspace rg"
-			if utf16Input {
-				reason = "binary line search is unavailable for UTF-16 in workspace rg"
-			}
-			output.diagnostic(true, "rg: ", file.DisplayPath, ": ", reason, "\n")
 			return output.afterRead(readRemaining)
 		}
 
@@ -974,15 +1155,14 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 		switch {
 		case binaryAt >= 0 && !lineBuffered:
 			matched, warningAt, err = harnessRgPrintMultilineBinary(ctx, args, compiled, file, content, binaryAt, printRecord)
-		case binaryAt >= 0 || (lineBuffered && !utf16Input && lineBufferCapacityKnown &&
-			mayHaveLaterFiles && len(content) >= lineBufferCapacity):
+		case utf16Reader != nil || binaryAt >= 0 || (lineBuffered && mayHaveLaterFiles && len(content) >= lineBufferCapacity):
 			buffer := harnessRgLineBuffer{
-				text: content, capacity: &lineBufferCapacity, firstRead: firstRead,
+				text: content, utf16: utf16Reader, capacity: &lineBufferCapacity, firstRead: firstRead,
 				binaryAt: binaryAt, explicit: file.Explicit,
 			}
 			matched, err = harnessRgPrintBufferedLines(ctx, args, compiled, file, &buffer, printRecord)
 			if buffer.binarySeen {
-				warningAt = binaryAt
+				warningAt = buffer.binaryAt
 			}
 		default:
 			options := rgPrintLineOptions{Path: file.DisplayPath, PrefixPath: file.PrefixPath}
