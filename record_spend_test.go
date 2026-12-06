@@ -200,7 +200,7 @@ func testSpendSignedBy(t testing.TB, sidecarId Id, key ed25519.PrivateKey, body 
 	return &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  sidecarId.Bytes(),
-		Signature: ed25519.Sign(key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bodyBytes)),
+		Signature: testRecordSigningKey(key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bodyBytes),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}
 }
@@ -1734,7 +1734,7 @@ func TestApprovalCancelIsTheApprovers(t *testing.T) {
 		bodyBytes := testConfigMarshal(t, cancelBody(id))
 		return &bridge.Signed{
 			Body: bodyBytes, SignerId: device.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
-			Signature: ed25519.Sign(device.key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bodyBytes)),
+			Signature: testRecordSigningKey(device.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bodyBytes),
 		}
 	}
 	testSpendExpect(t, "the approver's device, past the decision's expiry", CheckApprovalCancel(signCancel(net.phone, approvalId), decision, state), "")

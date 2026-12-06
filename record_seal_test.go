@@ -39,7 +39,7 @@ func testRecordSigner(sidecarId Id, key ed25519.PrivateKey) func(string, bridge.
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  sidecarId.Bytes(),
-			Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: testRecordSigningKey(key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -125,7 +125,7 @@ func testRecordSealedFixture() *testRecordSealedInputs {
 		return append(random, bytes.Repeat([]byte{nonce}, 24)...)
 	}
 	return &testRecordSealedInputs{
-		seed:    bytes.Repeat([]byte{0x99}, ed25519.SeedSize),
+		seed:    bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount),
 		writer:  Id(bytes.Repeat([]byte{0x33}, 16)),
 		logId:   logId,
 		slotId:  Id(bytes.Repeat([]byte{0x09}, 16)),
@@ -242,7 +242,7 @@ func TestRecordSealedGoldenEntries(t *testing.T) {
 		if !bytes.Equal(signed.GetBody(), testRecordHex(t, c.Header)) {
 			t.Errorf("entry %d: the Signed holds another header", index)
 		}
-		err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, publicKey)
+		err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, publicKey)
 		if err != nil {
 			t.Errorf("entry %d: %v", index, err)
 		}
