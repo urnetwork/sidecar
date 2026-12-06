@@ -178,6 +178,7 @@ func harnessRgHelp() string {
 		"Paths are relative to the run's workspace. Omit paths to search from its root. " +
 		"Use -- to end options. Standard input is unavailable. Use ./- for a file named -. " +
 		"Line search recognizes UTF-8 and UTF-16 byte-order marks. Binary line searches support UTF-8 or raw bytes. " +
+		"Use a separate call for binary files that follow a large UTF-16 file. " +
 		"True multiline binary searches are unavailable.\n\nOptions\n")
 	for _, flag := range rgArgsFlags {
 		if harnessRgHasFlag(flag) {
@@ -504,41 +505,39 @@ const harnessRgReferenceLineBufferBytes = 64 * 1024
 // Replays the reference's line fills over bytes already granted by the workspace.
 // The search keeps complete lines while the reader retains any incomplete line.
 type harnessRgLineBuffer struct {
-	text       []byte
-	capacity   *int
-	firstRead  int
-	start      int
-	readEnd    int
-	lineEnd    int
-	binaryAt   int
-	explicit   bool
-	binarySeen bool
-	eof        bool
+	text          []byte
+	capacity      *int
+	firstRead     int
+	start         int
+	readEnd       int
+	lineEnd       int
+	retainedLines uint64
+	keepContext   bool
+	binaryAt      int
+	explicit      bool
+	binarySeen    bool
+	eof           bool
 }
 
-// Retains at most the configured before-context and never retains lines already visited.
-func (self *harnessRgLineBuffer) roll(before uint64, context bool, visited int) {
-	start := self.lineEnd
-	if context && self.start < start {
-		if self.text[start-1] == '\n' {
-			start--
-		}
-		for {
-			boundary := bytes.LastIndexByte(self.text[self.start:start], '\n')
-			if boundary < 0 {
-				start = self.start
-				break
-			}
-			start = self.start + boundary
-			if before == 0 {
-				start++
-				break
-			}
-			before--
-		}
-		start = max(start, visited)
+// Drops old lines once, leaving the requested before-context and the last line for gap detection.
+func (self *harnessRgLineBuffer) roll(ctx context.Context, before uint64, visited int) bool {
+	if !self.keepContext {
+		self.start = self.lineEnd
+		return ctx.Err() == nil
 	}
-	self.start = start
+	for 0 < self.retainedLines && (before < self.retainedLines-1 || self.start < visited) {
+		if ctx.Err() != nil {
+			return false
+		}
+		lf := bytes.IndexByte(self.text[self.start:self.lineEnd], '\n')
+		if lf < 0 {
+			self.start = self.lineEnd
+		} else {
+			self.start += lf + 1
+		}
+		self.retainedLines--
+	}
+	return ctx.Err() == nil
 }
 
 // A discovered file quits before searching the fill that first contains a NUL.
@@ -593,29 +592,21 @@ func (self *harnessRgLineBuffer) fill(ctx context.Context) (rgPatternSpan, bool)
 func (self *harnessRgLineBuffer) advance(end int) (rgPatternSpan, bool) {
 	start := self.lineEnd
 	self.lineEnd = end
+	if self.keepContext && start < end {
+		self.retainedLines += uint64(bytes.Count(self.text[start:end], []byte{'\n'}))
+		if self.text[end-1] != '\n' {
+			self.retainedLines++
+		}
+	}
 	return rgPatternSpan{Start: start, End: end}, start < end
 }
 
-// The reference uses its line buffer even with -U when the matcher cannot consume LF.
-func harnessRgUsesLineBuffer(compiled *rgCompiledPatterns) bool {
-	if !compiled.multiline {
-		return true
-	}
-	for _, instruction := range compiled.program.instructions {
-		if instruction.op == rgPatternByte && instruction.byteRange.lo <= '\n' && '\n' <= instruction.byteRange.hi {
-			return false
-		}
-	}
-	return true
-}
-
-// Uses the shared matcher and renderer across reference fills without copying the input.
+// Reuses the line-mode matcher and renderer across reference fills without copying the input.
 func harnessRgPrintBufferedLines(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, file rgWalkFile,
 	buffer *harnessRgLineBuffer, visit func(rgPrintLineRecord) rgPrintLineDecision,
 ) (bool, error) {
 	patterns := *compiled
-	patterns.multiline = false
 	matched := false
 	printer := rgPrintLineOutput{
 		ctx: ctx, args: args, compiled: &patterns, text: buffer.text,
@@ -632,14 +623,16 @@ func harnessRgPrintBufferedLines(
 		printer.prefix = append([]byte(file.DisplayPath), 0)
 	}
 	machine := newRgPatternMachine(patterns.program)
-	hasContext := args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0
+	buffer.keepContext = args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0
 	var lineNumberBase uint64
 	limited := false
-	for ctx.Err() == nil && !printer.counts.Stopped {
+	for !buffer.eof && !printer.counts.Stopped && ctx.Err() == nil {
 		if limited && printer.afterContextLeft == 0 {
 			break
 		}
-		buffer.roll(args.BeforeContextLineCount, hasContext, printer.lastLine.text.End)
+		if !buffer.roll(ctx, args.BeforeContextLineCount, printer.lastLine.text.End) {
+			break
+		}
 		span, ok := buffer.fill(ctx)
 		if !ok {
 			break
@@ -692,7 +685,8 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 		return nil, errors.New("rg needs positive workspace read byte limits")
 	}
 	hasContext := args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0
-	lineBuffered := compiled != nil && harnessRgUsesLineBuffer(compiled)
+	// The shared compiler accounts for both bytes and line or text assertions.
+	lineBuffered := compiled != nil && !compiled.multiline
 	lineBufferCapacity := harnessRgReferenceLineBufferBytes
 	lineBufferCapacityKnown := true
 	var terminal error

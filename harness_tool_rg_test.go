@@ -603,3 +603,120 @@ func TestHarnessRgWorkspaceBinaryLineBudgets(t *testing.T) {
 		harnessRgTestStatus(t, result, cell.exit, cell.stop)
 	}
 }
+
+// Anchors keep the compiler's whole-file semantics even when a clean file could grow the line buffer.
+// Oracle 37b27e0cc29cbbbb8d5a042ba086a253777d1e7b0febe2af260850a9f8060d45.
+func TestHarnessRgWorkspaceBinaryAnchorEligibility(t *testing.T) {
+	filler := strings.Repeat("quiet\n", 12000)
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"big":          "quiet\nneedle\n" + filler,
+		"other":        "side context\n",
+		"first":        "needle\n",
+		"only-last":    "quiet\nneedle",
+		"first-binary": "needle\n" + filler + "\x00tail\n",
+	})
+	agent := harnessRgTestAgent(t, workspace, nil)
+	for _, cell := range []struct {
+		argv []string
+		text string
+		exit int
+	}{
+		{[]string{"-nU", `\Aneedle`, "big"}, harnessRgNoMatch, 1},
+		{[]string{"-nU", `\Aneedle`, "big", "other"}, harnessRgNoMatch, 1},
+		{[]string{"-nU", `\Aneedle`, "big", "first"}, "first:1:needle\n", 0},
+		{[]string{"-nU", `^needle$`, "big", "other"}, "big:2:needle\n", 0},
+		{[]string{"-nU", `needle\z`, "big", "only-last"}, "only-last:2:needle\n", 0},
+		{[]string{"-nU", `\bneedle\b`, "first-binary"}, "1:needle\nbinary file matches (found \"\\0\" byte around offset 72007)\n", 0},
+		{[]string{"-nU", `\Aneedle`, "first-binary"}, "rg: first-binary: binary search with multiline patterns is unavailable in workspace rg\nexit 2\n", 2},
+	} {
+		result := harnessRgTestCall(t, agent, cell.argv...)
+		if result.text != cell.text {
+			t.Errorf("rg %q = %q, want %q", cell.argv, result.text, cell.text)
+		}
+		harnessRgTestStatus(t, result, cell.exit, "")
+	}
+}
+
+type harnessRgRollTestContext struct {
+	context.Context
+	cancel       context.CancelFunc
+	cancelAfter  int
+	statusChecks int
+}
+
+// Cancels on a fixed progress check without timing or another goroutine.
+func (self *harnessRgRollTestContext) Err() error {
+	self.statusChecks++
+	if self.statusChecks == self.cancelAfter {
+		self.cancel()
+	}
+	return self.Context.Err()
+}
+
+// Keeps a large context while admitting tiny fills and can stop during a large discard.
+func TestHarnessRgWorkspaceBinaryLargeBeforeContext(t *testing.T) {
+	const before = 32766
+	const binaryOffset = 1024 * 1024
+	text := []byte(strings.Repeat("q\n", binaryOffset/2) + "\x00")
+	capacity := harnessRgReferenceLineBufferBytes
+	buffer := harnessRgLineBuffer{
+		text: text, capacity: &capacity, firstRead: 3, binaryAt: binaryOffset, keepContext: true,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bounded := &harnessRgRollTestContext{Context: ctx, cancel: cancel, cancelAfter: 4 * len(text)}
+	for buffer.roll(bounded, before, 0) {
+		if _, ok := buffer.fill(bounded); !ok {
+			break
+		}
+	}
+	if ctx.Err() != nil || !buffer.binarySeen || buffer.readEnd != len(text) ||
+		buffer.lineEnd != binaryOffset || buffer.start != binaryOffset-2*(before+1) ||
+		buffer.retainedLines != before+1 || capacity != harnessRgReferenceLineBufferBytes {
+		t.Fatalf("unexpected retained context or fill work after %d checks: start %d line end %d read end %d lines %d capacity %d",
+			bounded.statusChecks, buffer.start, buffer.lineEnd, buffer.readEnd, buffer.retainedLines, capacity)
+	}
+
+	fresh := harnessRgLineBuffer{text: text, capacity: &capacity, binaryAt: binaryOffset, keepContext: true}
+	span, ok := fresh.fill(context.Background())
+	if !ok || span.End != harnessRgReferenceLineBufferBytes {
+		t.Fatalf("initial fill = %+v, %t", span, ok)
+	}
+	rolling, stopRolling := context.WithCancel(context.Background())
+	defer stopRolling()
+	interrupt := &harnessRgRollTestContext{Context: rolling, cancel: stopRolling, cancelAfter: 8}
+	if fresh.roll(interrupt, before, span.End) || rolling.Err() != context.Canceled ||
+		fresh.start == 0 || fresh.start >= span.End {
+		t.Fatalf("rolled to %d of %d on cancellation after %d checks", fresh.start, span.End, interrupt.statusChecks)
+	}
+}
+
+// A large transcoded file can grow the reference's reusable capacity. Receipt
+// f5a627d192afd48134b530e93a1f1b0ed694503cbb110add0fdb5ce12ad3840e.
+func TestHarnessRgWorkspaceBinaryAfterLargeUTF16(t *testing.T) {
+	const first = "hit first\n"
+	const offset = 72000
+	const scoped = "rg: binary/data: binary search after a large UTF-16 file is unavailable in workspace rg\nexit 2\n"
+	binaryText := first + strings.Repeat("q\n", (offset-len(first))/2) + "\x00hit last\n"
+	wide := strings.Repeat("q", 65536) + "\n"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"wide":        harnessRgTestUTF16(binary.LittleEndian, utf16.Encode([]rune(wide)), ""),
+		"binary/data": binaryText,
+	})
+	agent := harnessRgTestAgent(t, workspace, nil)
+	if help := harnessRgTestCall(t, agent, "--help"); !strings.Contains(help.text, "binary files that follow a large UTF-16 file") {
+		t.Fatalf("rg help omits the mixed UTF-16 limit: %q", help.text)
+	}
+	mixed := harnessRgTestCall(t, agent, "hit", "wide", "binary/data")
+	if mixed.text != scoped {
+		t.Errorf("rg returned %q after a large UTF-16 file, want %q", mixed.text, scoped)
+	}
+	harnessRgTestStatus(t, mixed, 2, "")
+
+	direct := harnessRgTestCall(t, agent, "hit", "binary/data")
+	const want = "hit first\nbinary file matches (found \"\\0\" byte around offset 72000)\n"
+	if direct.text != want {
+		t.Errorf("standalone rg returned %q, want %q", direct.text, want)
+	}
+	harnessRgTestStatus(t, direct, 0, "")
+}
