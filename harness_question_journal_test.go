@@ -762,12 +762,26 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	user := NewHarnessPiUserMessage("Prepare the report.", nil, now.UnixMilli())
 	user.object.set(harnessQuestionStartsPrompt, true)
 	prompt := write(agentId, NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, user))
-	const callId = "native-stop"
-	assistant := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(&HarnessPiToolCall{
-		Id: callId, Name: HarnessToolAskPerson, Arguments: []byte(testHarnessAskArguments),
-	})}, StopReason: HarnessPiStopToolUse, TimestampMs: now.UnixMilli()})
+	const (
+		firstPrefixId  = "first-native-read"
+		secondPrefixId = "second-native-read"
+		prefixTool     = "read_native"
+		callId         = "native-stop"
+	)
+	assistant := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{
+		NewHarnessPiToolCallBlock(&HarnessPiToolCall{Id: firstPrefixId, Name: prefixTool, Arguments: []byte(`{}`)}),
+		NewHarnessPiToolCallBlock(&HarnessPiToolCall{Id: secondPrefixId, Name: prefixTool, Arguments: []byte(`{}`)}),
+		NewHarnessPiToolCallBlock(&HarnessPiToolCall{Id: callId, Name: HarnessToolAskPerson, Arguments: []byte(testHarnessAskArguments)}),
+	}, StopReason: HarnessPiStopToolUse, TimestampMs: now.UnixMilli()})
 	assistant.object.set(harnessQuestionPromptIdMember, prompt.Entry.Id())
-	tail := write(agentId, NewHarnessPiMessageEntry(NewHarnessPiEntryId(), prompt.Entry.Id(), now, assistant))
+	turn := write(agentId, NewHarnessPiMessageEntry(NewHarnessPiEntryId(), prompt.Entry.Id(), now, assistant))
+	turnKey := turn.Entry.Id()
+	prefixEntry := func(parentKey, callId string) *HarnessPiEntry {
+		return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentKey, now, NewHarnessPiToolResultMessage(callId, prefixTool,
+			[]*HarnessPiBlock{NewHarnessPiTextBlock("Read.")}, nil, false, now.UnixMilli()))
+	}
+	first := write(agentId, prefixEntry(turnKey, firstPrefixId))
+	tail := write(agentId, prefixEntry(first.Entry.Id(), secondPrefixId))
 	tailKey := tail.Entry.Id()
 	sealed := journal.runs[runId].keyNodes[tailKey].journaled
 	tail.recordSequence = sealed.Entry.Seq
@@ -779,8 +793,9 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	}
 	flush()
 	witness := harnessQuestionStopWitness{RunId: runId, AgentId: agentId, Question: NewId(),
-		Prompt: journal.questionEntryIdentity(ctx, runId, prompt.Entry.Id()), Turn: journal.questionEntryIdentity(ctx, runId, tailKey)}
-	proof := &harnessQuestionStopProof{witness: witness, parents: map[string]harnessQuestionEntryIdentity{tailKey: witness.Turn}}
+		Prompt: journal.questionEntryIdentity(ctx, runId, prompt.Entry.Id()), Turn: journal.questionEntryIdentity(ctx, runId, turnKey)}
+	proof := &harnessQuestionStopProof{witness: witness,
+		parents: map[string]harnessQuestionEntryIdentity{tailKey: journal.questionEntryIdentity(ctx, runId, tailKey)}}
 	data, err := json.Marshal(witness)
 	if err != nil {
 		t.Fatal(err)
@@ -882,19 +897,19 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 		t.Fatalf("the signed stop's missing index prevented reopening the run: %v", err)
 	}
 	path, err := restored.questionPath(runId, tailKey)
-	if err != nil || len(path) != 2 || path[len(path)-1].Entry.Id() != tailKey {
+	if err != nil || len(path) != 4 || path[len(path)-1].Entry.Id() != tailKey {
 		t.Fatalf("the reopened model path changed: %d nodes, %v", len(path), err)
 	}
 	if clear, err := restored.questionContinuationClear(ctx, path[len(path)-1], proof); clear || err != nil {
 		t.Fatalf("the reopened journal lost the signed stop: %t, %v", clear, err)
 	}
-	writeMissingIndex := func(agentId Id, witness harnessQuestionStopWitness) string {
+	writeMissingIndex := func(agentId Id, parentKey string, witness harnessQuestionStopWitness) string {
 		data, err := json.Marshal(witness)
 		if err != nil {
 			t.Fatal(err)
 		}
 		key := harnessQuestionStopKey(witness.Question, witness.Slot)
-		entry := NewHarnessPiCustomEntry(key, tailKey, now, harnessQuestionStopType, data)
+		entry := NewHarnessPiCustomEntry(key, parentKey, now, harnessQuestionStopType, data)
 		failIndex.Store(true)
 		err = journal.Journal(ctx, &HarnessJournalNode{RunId: runId, AgentId: agentId, Entry: entry})
 		failIndex.Store(false)
@@ -904,16 +919,57 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 		return key
 	}
 	witness.Slot = 2
-	wrongAgentStop := writeMissingIndex(wrongAgentId, witness)
+	wrongAgentStop := writeMissingIndex(wrongAgentId, tailKey, witness)
 	witness.Slot = 3
-	witness.Prompt.NodeId = NewId()
-	wrongPromptStop := writeMissingIndex(agentId, witness)
+	wrongPrompt := witness
+	wrongPrompt.Prompt.NodeId = NewId()
+	wrongPromptStop := writeMissingIndex(agentId, tailKey, wrongPrompt)
+
+	otherBranch := write(agentId, NewHarnessPiCustomEntry(NewHarnessPiEntryId(), prompt.Entry.Id(), now, "another-branch", nil))
+	wrongBranchPrefix := prefixEntry(turnKey, firstPrefixId)
+	sessionRun, sessionNode, err := SessionNodeOfHarness(&HarnessJournalNode{RunId: runId, AgentId: agentId, Entry: wrongBranchPrefix}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionNode.ParentKey = otherBranch.Entry.Id()
+	signedPrefix, err := sessions.Journal(ctx, sessionRun, sessionNode)
+	if err != nil || len(signedPrefix) != 1 {
+		t.Fatalf("the mismatched prefix did not sign: %v", err)
+	}
+	branchTail := write(agentId, prefixEntry(wrongBranchPrefix.Id(), secondPrefixId))
+	witness.Slot = 4
+	wrongBranchStop := writeMissingIndex(agentId, branchTail.Entry.Id(), witness)
+
+	wrongAgentPrefix := write(wrongAgentId, prefixEntry(turnKey, firstPrefixId))
+	agentTail := write(agentId, prefixEntry(wrongAgentPrefix.Entry.Id(), secondPrefixId))
+	witness.Slot = 5
+	wrongIntermediateAgentStop := writeMissingIndex(agentId, agentTail.Entry.Id(), witness)
+
 	flush()
-	nodes := readNodes(readVault())
-	for _, rejectedKey := range []string{wrongAgentStop, wrongPromptStop} {
+	vault := readVault()
+	observedPrefix, ok := vault.Node(signedPrefix[0].NodeId)
+	otherParent := journal.questionEntryIdentity(ctx, runId, otherBranch.Entry.Id()).NodeId
+	if !ok || observedPrefix.Invalid != nil || !bytes.Equal(observedPrefix.Body.GetParentNodeId(), otherParent[:]) {
+		t.Fatal("the verified prefix did not have its deliberate alternate signed parent")
+	}
+	logicalPrefix := sessionContinueEntryOf(observedPrefix.Body.GetItem())
+	if logicalPrefix == nil {
+		t.Fatal("missing Pi prefix entry")
+	}
+	if parentKey, ok := logicalPrefix.ParentId(); !ok || parentKey != turnKey {
+		t.Fatal("the prefix did not claim the original assistant as its Pi parent")
+	}
+	foreignRef := journal.runs[runId].keyNodes[wrongAgentPrefix.Entry.Id()].journaled.Entry
+	foreignHeader, ok := record.Reader().Entry(vault.LogId, foreignRef.EntryId)
+	if !ok || !bytes.Equal(foreignHeader.Header.Header.GetAgentId(), wrongAgentId[:]) {
+		t.Fatal("the intermediate result did not have its deliberate wrong signed agent")
+	}
+	nodes := readNodes(vault)
+	rejectedKeys := []string{wrongAgentStop, wrongPromptStop, wrongBranchStop, wrongIntermediateAgentStop}
+	for _, rejectedKey := range rejectedKeys {
 		branch := slices.DeleteFunc(slices.Clone(nodes), func(node *HarnessJournalNode) bool {
 			key := node.Entry.Id()
-			return key != rejectedKey && (key == wrongAgentStop || key == wrongPromptStop)
+			return key != rejectedKey && slices.Contains(rejectedKeys, key)
 		})
 		if _, err := reopenJournal(branch); !errors.Is(err, ErrHarnessReopenUnread) {
 			t.Fatalf("invalid signed stop %s excused its missing index: %v", rejectedKey, err)

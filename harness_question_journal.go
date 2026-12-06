@@ -995,6 +995,15 @@ func (self *harnessQuestions) reopenContext(ctx context.Context, agent *harnessA
 		observedNodes[node] = stored
 		return stored
 	}
+	observedLink := func(parent, child *HarnessJournalNode) bool {
+		before, after := observedNode(parent), observedNode(child)
+		if before.body == nil || after.body == nil || after.header.GetSeq() <= before.header.GetSeq() ||
+			len(after.body.GetParentRunId()) != 0 || !bytes.Equal(after.body.GetParentNodeId(), before.body.GetNodeId()) {
+			return false
+		}
+		chain := sessionChainSha256(before.body.GetChainSha256(), after.body.GetItemSha256())
+		return bytes.Equal(chain[:], after.body.GetChainSha256())
+	}
 	check := harnessQuestionReopenCheck(func(node *HarnessJournalNode) bool {
 		if ctx.Err() != nil || node == nil || node.RunId != runId || node.Untrusted {
 			return false
@@ -1004,15 +1013,11 @@ func (self *harnessQuestions) reopenContext(ctx context.Context, agent *harnessA
 			return false
 		}
 		parentKey, _ := node.Entry.ParentId()
-		proof := self.reopenedQuestionStopProof(agent, witness, parentKey, keyNodes)
-		if proof == nil || observedNode(keyNodes[witness.Prompt.Key]).body == nil ||
-			observedNode(keyNodes[witness.Turn.Key]).body == nil || observedNode(keyNodes[parentKey]).body == nil {
+		proof := self.reopenedQuestionStopProof(agent, witness, parentKey, keyNodes, observedLink)
+		if proof == nil || !observedLink(keyNodes[parentKey], node) {
 			return false
 		}
 		stop := observedNode(node)
-		if stop.body == nil {
-			return false
-		}
 		record, _ := vault()
 		return proof.matchesControl(stop.header, record.writer.sidecarId, sessionContinueEntryOf(stop.body.GetItem()), stop.body)
 	})
@@ -1022,7 +1027,7 @@ func (self *harnessQuestions) reopenContext(ctx context.Context, agent *harnessA
 // A detached stop takes its original prompt and batch from its own ancestry.
 // Earlier stops can remain in the record when a new prompt is already open.
 func (self *harnessQuestions) reopenedQuestionStopProof(agent *harnessAgent, witness harnessQuestionStopWitness, parentKey string,
-	keyNodes map[string]*HarnessJournalNode) *harnessQuestionStopProof {
+	keyNodes map[string]*HarnessJournalNode, observedLink func(parent, child *HarnessJournalNode) bool) *harnessQuestionStopProof {
 	runId := agent.run.Id()
 	identify := func(node *HarnessJournalNode) harnessQuestionEntryIdentity {
 		return harnessQuestionRecordedEntry(self.harness.journal, node)
@@ -1046,6 +1051,17 @@ func (self *harnessQuestions) reopenedQuestionStopProof(agent *harnessAgent, wit
 	turn := turns[witness.Turn.Key]
 	if turn.node == nil || turn.prompt.Entry != witness.Prompt || identify(turn.node) != witness.Turn {
 		return nil
+	}
+	promptIndex := slices.Index(path, keyNodes[witness.Prompt.Key])
+	if promptIndex < 0 {
+		return nil
+	}
+	// The item's Pi parent key and the signed session parent are separate.
+	// Each link through the admitted turn must agree in both records.
+	for i := promptIndex + 1; i < len(path); i++ {
+		if !observedLink(path[i-1], path[i]) {
+			return nil
+		}
 	}
 	document, err := self.journal.load(runId, turn.prompt)
 	if err != nil {
