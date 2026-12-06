@@ -85,6 +85,11 @@ func recordDepositTake(queue *recordLogQueue, seqs []uint64, byteCount int) []*R
 			break
 		}
 		entry := queue.waitingSeqEntries[seq]
+		header, err := entry.Header()
+		if err != nil || recordProgramKind(header.Kind()) {
+			// Wait for direct write authority and keep subsequent entries in sequence.
+			break
+		}
 		// sized from its parts, so no copy of the key or of the sealed body is made
 		entryByteCount := recordDepositEntryByteCount(entry)
 		if 0 < len(taken) && byteCount < takenByteCount+entryByteCount {

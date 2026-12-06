@@ -334,7 +334,7 @@ func newTestApprovalWorld(t *testing.T) *testApprovalWorld {
 	for _, kind := range []SidecarActionKind{SidecarActionMail, SidecarActionDnsSet, SidecarActionDnsDelete} {
 		world.lookups[kind] = world.effect.lookup
 	}
-	if err := runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude-code"}); err != nil {
+	if err := runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	world.open()

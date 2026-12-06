@@ -832,6 +832,10 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 // source observed alone, and a vault's membership and key entries come only from its own member's devices.
 func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId Id, header *StoredRecordHeader) bool {
 	kind := header.Kind()
+	if recordProgramKind(kind) {
+		// VerifyRecordEntry already checked the member and vault at this direct push's authenticated pin.
+		return true
+	}
 	judged, err := auth.AtPosition(max(header.Header.GetPolicyVersion(), 1))
 	if err != nil {
 		judged = auth

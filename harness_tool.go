@@ -290,6 +290,8 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err != nil {
 		return nil, err
 	}
+	ctx, done := harnessObserveToolWork(ctx, call)
+	defer done()
 	if tier == HarnessToolTierOutward {
 		outward, ok := tool.(HarnessOutwardTool)
 		if !ok {
