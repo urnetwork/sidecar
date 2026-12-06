@@ -361,3 +361,23 @@ func evsHistoryEntrySha256(verified *EvsVerifiedPath) []byte {
 	sum := sha256.Sum256(verified.EntryBytes)
 	return sum[:]
 }
+
+// How many of history's versions, newest first, sit at or below the ref's verified EvsMoved, so taken from another
+// store unjudged (§11.13.1's boundary row), and the boundary, nil where no merge moved the ref: `ur evs log` marks the
+// boundary as moved from that store above the first such version. A version's ref version is its CommitVersion.
+func (self *EvsRepo) EvsHistoryMovedBelow(history *EvsHistory) (*EvsMovedBoundary, int) {
+	if history == nil {
+		return nil, 0
+	}
+	boundary := self.client.MovedBoundary(self.repoId, history.RefId)
+	if boundary == nil {
+		return nil, 0
+	}
+	count := 0
+	for _, version := range history.Versions {
+		if version.CommitVersion <= boundary.Version {
+			count += 1
+		}
+	}
+	return boundary, count
+}

@@ -291,7 +291,8 @@ func (self *EvsVerifier) statementAt(ctx context.Context, head *EvsVerifiedHead,
 	if len(sent) == 0 {
 		return nil, fmt.Errorf("%w: no statement for a version below the walk", ErrEvsEntryRefused)
 	}
-	statement, err := self.VerifyStatement(ctx, sent, head.RepoId, head.RefId)
+	// a merged ref's version at or below its EvsMoved is taken as the boundary row takes it (storage_migrate_boundary.go)
+	statement, err := self.verifyWalked(ctx, sent, head.RepoId, head.RefId, version, self.client.MovedBoundary(head.RepoId, head.RefId))
 	if err != nil {
 		return nil, err
 	}

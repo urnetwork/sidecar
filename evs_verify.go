@@ -901,7 +901,7 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 		if statement.GetVersion() != first+uint64(i) {
 			return nil, fmt.Errorf("%w: the window's statements skip a version", ErrEvsChainBroken)
 		}
-		parsed, err := self.VerifyStatement(ctx, statement.GetStatement(), read.RepoId, read.RefId)
+		parsed, err := self.verifyWalked(ctx, statement.GetStatement(), read.RepoId, read.RefId, statement.GetVersion(), self.client.MovedBoundary(read.RepoId, read.RefId))
 		if err != nil {
 			return nil, err
 		}
@@ -951,6 +951,8 @@ func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVers
 	walked := []*EvsVerifiedStatement{}
 	chain := fromChain
 	expected := fromVersion + 1
+	// a merged ref's history at or below its verified EvsMoved (storage_migrate_boundary.go)
+	boundary := self.client.MovedBoundary(repoId, refId)
 	for _, read := range statements {
 		if read.GetVersion() < expected {
 			// one the caller already held, as a page overlapping the window gives
@@ -959,7 +961,7 @@ func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVers
 		if read.GetVersion() != expected || throughVersion < read.GetVersion() {
 			return nil, fmt.Errorf("%w: a statement at version %d where %d was due", ErrEvsChainBroken, read.GetVersion(), expected)
 		}
-		statement, err := self.VerifyStatement(ctx, read.GetStatement(), repoId, refId)
+		statement, err := self.verifyWalked(ctx, read.GetStatement(), repoId, refId, expected, boundary)
 		if err != nil {
 			// a format-2 construct, no config, and a pin this device's state is still behind once the wait ends prove
 			// nothing against the signer: only a failed signature, shape or rule alarms, a signer no retained row admits
@@ -974,6 +976,10 @@ func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVers
 		}
 		pushId, _ := IdFromBytes(statement.Push.GetPushId())
 		chain = EvsChainNext(chain, pushId, statement.Sha256)
+		if err := evsMovedChainCheck(boundary, expected, chain); err != nil {
+			self.client.alarm(repoId, refId, SidecarEvsAlarmTamper, "", nil)
+			return nil, err
+		}
 		walked = append(walked, &EvsVerifiedStatement{Version: expected, Statement: statement, Chain: chain})
 		expected += 1
 	}

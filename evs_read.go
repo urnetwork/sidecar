@@ -527,6 +527,7 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 	if err != nil {
 		return nil, err
 	}
+	self.acceptMovedServed(refId, reply)
 	if reseed && pinned && reply.head.GetVersion() < pin.Version {
 		again, err := self.acceptReseedBelowPin(ctx, refId, pin, reply, fromVersion)
 		if err != nil {
@@ -955,4 +956,19 @@ func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *
 		info.Drop = &drop
 	}
 	return info
+}
+
+// A merged ref's Signed EvsMoved, which evs keeps at reseed/<repo>/<ref> and serves in the reseed frame with every head
+// (§11.13.1's boundary row): checked and kept as the ref's boundary (EvsVerifier.AcceptMoved), then taken off the
+// reply, so the reseed row never reads it as an EvsReseed. One that does not verify is warned of and dropped: the
+// history below it is then judged as any, and refuses where its pins lie in another log.
+func (self *EvsRepo) acceptMovedServed(refId Id, reply *evsReadReply) {
+	if reply.reseed == nil || !evsSignedIsMoved(reply.reseed) {
+		return
+	}
+	moved := reply.reseed
+	reply.reseed = nil
+	if _, err := self.client.verifier.AcceptMoved(moved, self.repoId, refId); err != nil {
+		self.client.log.Warningf("[evs]the EvsMoved served for repo %s ref %s is refused: %v", self.repoId, refId, err)
+	}
 }

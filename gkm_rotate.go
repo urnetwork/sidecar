@@ -778,3 +778,33 @@ func (self *GkmGroupClient) askReaderKey(now time.Time) {
 	}
 	self.args.PublishReaderKey()
 }
+
+// The keychain record of a moved repo's first-write rotation (§10.5's merge row, D-KEYS-29): one byte, its cause.
+func gkmMigrationRotationRecordName(repoId Id) string {
+	return gkmRepoRecordName(repoId, "migrate-rotate")
+}
+
+// Marks repoId's group for a rotation at this store's pin before its first write here, after a merge moved it in:
+// cause REMOVE where a source holder is no holder here, else REQUEST, since a generation whose pin lies off this
+// store's chain covers nothing here. EnsureWritable runs it (gkm_access.go) and then drops the mark.
+func (self *GkmGroupClient) MarkMigrationRotation(repoId Id, cause GkmCause) error {
+	if cause != GkmCauseRemove && cause != GkmCauseRequest {
+		return fmt.Errorf("%w: a migration's rotation is REMOVE or REQUEST", ErrGkmMalformed)
+	}
+	return self.args.Secrets.Put(gkmMigrationRotationRecordName(repoId), []byte{gkmRecordVersion, byte(cause)})
+}
+
+// The cause of a marked first-write rotation, false for none.
+func (self *GkmGroupClient) migrationRotation(repoId Id) (GkmCause, bool, error) {
+	encoded, err := self.getRecord(gkmMigrationRotationRecordName(repoId))
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if len(encoded) != 2 || encoded[0] != gkmRecordVersion || !GkmCause(encoded[1]).valid() {
+		return 0, false, fmt.Errorf("%w: a migration rotation record", ErrGkmMalformed)
+	}
+	return GkmCause(encoded[1]), true, nil
+}
