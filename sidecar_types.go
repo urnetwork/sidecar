@@ -120,6 +120,8 @@ type Sidecar struct {
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
+	// Optional admission for an app's item-boundary pause. A forwarding host installs none.
+	workBoundary sidecarWorkBoundary
 	// raised and not yet delivered, oldest first
 	eventQueue []sidecarQueuedEvent
 	// a goroutine is delivering eventQueue, which every later event joins

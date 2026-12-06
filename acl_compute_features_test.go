@@ -12,6 +12,7 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -386,5 +387,102 @@ func TestAuthFeatureFirstHeadSettings(t *testing.T) {
 	settings, _, err = merged.ServiceSettings()
 	if err != nil || !settings.GetMailStrict() || AuthFeature(settings.GetAuthFeatures()) != AuthFeatureAgentRepos|AuthFeatureListeners {
 		t.Fatalf("the merged settings %v, %v", settings, err)
+	}
+}
+
+// A first head keeps the existing defaults and legacy signed settings without defaulting the reviewed feature on.
+func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
+	const implicitTagOwners = AuthFeature(16)
+	net := newTestConfigNet(t)
+	bare, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedDefaults := 0
+	sign := func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
+		signedDefaults++
+		return &bridge.Signed{
+			Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(signedType),
+			Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(purpose, signedType, body)),
+		}, nil
+	}
+	if same, err := configHeadWithAuthFeatures(bare, sign, implicitTagOwners); err != nil || same != bare ||
+		signedDefaults != 0 || bare.HasFile(ConfigHeadServiceSettingsPath) {
+		t.Fatalf("an explicitly reviewed feature was turned into an automatic default: %v", err)
+	}
+	if implicitTagOwners.String() != "bit4" || ParseAuthFeatureNames("bit4") != implicitTagOwners {
+		t.Fatal("the existing unknown-feature status no longer round trips")
+	}
+	if _, err := ParseAuthFeature("implicit_tag_owners"); !errors.Is(err, ErrAuthFeatureUnknown) {
+		t.Fatalf("the bootstrap guard registered a public feature: %v", err)
+	}
+
+	opaque := protowire.AppendBytes(protowire.AppendTag(nil, 12, protowire.BytesType), []byte("old opaque field"))
+	opaque = protowire.AppendVarint(protowire.AppendTag(opaque, 12, protowire.VarintType), 9)
+	opaque = protowire.AppendBytes(protowire.AppendTag(opaque, 12, protowire.BytesType), []byte{})
+	legacy := &protocol.ServiceSettings{MailStrict: true, AuthFeatures: uint32(AuthFeatureListeners)}
+	legacy.ProtoReflect().SetUnknown(opaque)
+	original := net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, legacy)
+	originalHash := sha256.Sum256(original)
+	kept, err := bare.WithFile(ConfigHeadServiceSettingsPath, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := configHeadWithAuthFeatures(kept, sign, implicitTagOwners|AuthFeatureListeners)
+	if err != nil || same != kept || signedDefaults != 0 {
+		t.Fatalf("the original signed settings were not carried intact: %v", err)
+	}
+	if raw := same.File(ConfigHeadServiceSettingsPath); !bytes.Equal(raw, original) || sha256.Sum256(raw) != originalHash {
+		t.Fatal("applying no new automatic default changed the original signed record")
+	}
+	merged, err := configHeadWithAuthFeatures(kept, sign, implicitTagOwners|AuthFeatureListeners|AuthFeatureComputePolicy)
+	if err != nil || signedDefaults != 1 {
+		t.Fatalf("adding an existing automatic default: %v", err)
+	}
+	settings, signed, err := merged.ServiceSettings()
+	if err != nil || signed == nil || !settings.GetMailStrict() ||
+		AuthFeature(settings.GetAuthFeatures()) != AuthFeatureListeners|AuthFeatureComputePolicy ||
+		!bytes.Equal(settings.ProtoReflect().GetUnknown(), opaque) {
+		t.Fatalf("the existing defaults or legacy opaque fields changed: %v", err)
+	}
+	genesis, _ := merged.Genesis()
+	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) {
+		t.Fatal("the replacement signer is not the Genesis Owner")
+	}
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
+		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		t.Fatalf("the ordinary default replacement is unsigned: %v", err)
+	}
+
+	flagged := proto.Clone(legacy).(*protocol.ServiceSettings)
+	flagged.AuthFeatures |= uint32(implicitTagOwners)
+	sealed := net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, flagged)
+	explicit, err := bare.WithFile(ConfigHeadServiceSettingsPath, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head, err := configHeadWithAuthFeatures(explicit, sign, 0); head != nil || !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a zero automatic mask bypassed the explicit first-head veto: %v", err)
+	}
+	if signedDefaults != 1 || !bytes.Equal(explicit.File(ConfigHeadServiceSettingsPath), sealed) {
+		t.Fatal("refusal stripped the supplied feature or signed a different settings record")
+	}
+
+	// Old protobuf semantics take the last explicit known scalar, even with opaque fields interleaved.
+	body := testConfigMarshal(t, &protocol.ServiceSettings{AuthFeatures: uint32(implicitTagOwners)})
+	body = append(body, opaque...)
+	body = protowire.AppendVarint(protowire.AppendTag(body, 11, protowire.VarintType), 0)
+	kind := bridge.SignedType_SIGNED_SERVICE_SETTINGS
+	wire := testConfigMarshal(t, &bridge.Signed{
+		Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(kind),
+		Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(bridge.SignedPurposeAuthority, kind, body)),
+	})
+	zero, err := bare.WithFile(ConfigHeadServiceSettingsPath, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err = configHeadWithAuthFeatures(zero, sign, implicitTagOwners)
+	if err != nil || same != zero || signedDefaults != 1 || !bytes.Equal(same.File(ConfigHeadServiceSettingsPath), wire) {
+		t.Fatalf("a legacy signed last-zero record did not remain unchanged: %v", err)
 	}
 }
