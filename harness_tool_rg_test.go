@@ -89,9 +89,11 @@ func TestHarnessRgWorkspaceInvocation(t *testing.T) {
 		"sub/b.txt":   "\xef\xbb\xbfneedle\nlast\n",
 		"sub/binary":  "needle\x00hidden\n",
 		"sub/encoded": "\xff\xfea\x00",
+		"-":           "needle workspace\n",
 		"-c":          "literal path\n",
 	})
 	agent := harnessRgTestAgent(t, workspace, nil)
+	const missing = "rg: missing.txt: IO error for operation on missing.txt: No such file or directory (os error 2)\nexit 2\n"
 	for _, fixture := range []struct {
 		name string
 		argv []string
@@ -99,30 +101,32 @@ func TestHarnessRgWorkspaceInvocation(t *testing.T) {
 		exit int
 	}{
 		{"direct file", []string{"-nF", "needle", "a.txt"}, "2:needle\n", 0},
+		{"multiline pattern", []string{"-Ue", "one\nneedle", "a.txt"}, "one\nneedle\n", 0},
+		{"list with missing path", []string{"--files", "a.txt", "missing.txt"}, "a.txt\n" + missing, 2},
 		{"multiple files", []string{"-nF", "needle", "a.txt", "./sub/b.txt"}, "a.txt:2:needle\n./sub/b.txt:1:needle\n", 0},
 		{"context", []string{"-nC1", "needle", "a.txt", "sub/b.txt"}, "a.txt-1-one\na.txt:2:needle\na.txt-3-three\n--\nsub/b.txt:1:needle\nsub/b.txt-2-last\n", 0},
-		{"list without body reads", []string{"--files"}, "-c\na.txt\nflags.txt\nsub/b.txt\nsub/binary\nsub/encoded\n", 0},
+		{"list without body reads", []string{"--files"}, "-\n-c\na.txt\nflags.txt\nsub/b.txt\nsub/binary\nsub/encoded\n", 0},
 		{"explicit ignored file", []string{"--files", "excluded"}, "excluded\n", 0},
-		{"visible ignored and hidden", []string{"--files", "--hidden", "--no-ignore"}, "-c\n.hidden\n.rgignore\na.txt\nexcluded\nflags.txt\nsub/b.txt\nsub/binary\nsub/encoded\n", 0},
+		{"visible ignored and hidden", []string{"--files", "--hidden", "--no-ignore"}, "-\n-c\n.hidden\n.rgignore\na.txt\nexcluded\nflags.txt\nsub/b.txt\nsub/binary\nsub/encoded\n", 0},
 		{"literal flag argument", []string{"-nFe", "-c", "flags.txt"}, "1:-c\n", 0},
 		{"literal flag path", []string{"--files", "--", "-c"}, "-c\n", 0},
+		{"literal dash path", []string{"needle", "./-"}, "needle workspace\n", 0},
+		{"list literal dash path", []string{"--files", "./-"}, "./-\n", 0},
+		{"dash pattern", []string{"-", "flags.txt"}, "-c\n", 0},
 		{"no match", []string{"absent", "a.txt"}, "exit 1 (no match)\n", 1},
 		{"max count zero", []string{"-m0", "needle", "missing.txt"}, "exit 1 (no match)\n", 1},
 		{"binary refusal", []string{"needle", "sub/binary"}, "rg: sub/binary: binary search is unavailable in workspace rg\nexit 2\n", 2},
 		{"encoding refusal", []string{"needle", "sub/encoded"}, "rg: sub/encoded: UTF-16 search is unavailable in workspace rg\nexit 2\n", 2},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			result := harnessRgTestCall(t, agent, fixture.argv...)
-			if result.text != fixture.text {
-				t.Fatalf("rg %q = %q, want %q", fixture.argv, result.text, fixture.text)
-			}
-			harnessRgTestStatus(t, result, fixture.exit, "")
-		})
+		result := harnessRgTestCall(t, agent, fixture.argv...)
+		if result.text != fixture.text {
+			t.Errorf("%s: rg %q = %q, want %q", fixture.name, fixture.argv, result.text, fixture.text)
+		}
+		harnessRgTestStatus(t, result, fixture.exit, "")
 	}
 
 	partial := harnessRgTestCall(t, agent, "needle", "missing.txt", "a.txt")
-	if !strings.HasPrefix(partial.text, "a.txt:needle\nrg: missing.txt: ") ||
-		!strings.HasSuffix(partial.text, "\nexit 2\n") {
+	if partial.text != "a.txt:needle\n"+missing {
 		t.Fatalf("rg did not retain stdout ahead of the path error: %q", partial.text)
 	}
 	harnessRgTestStatus(t, partial, 2, "")
@@ -130,6 +134,8 @@ func TestHarnessRgWorkspaceInvocation(t *testing.T) {
 
 func TestHarnessRgWholeCallPreflight(t *testing.T) {
 	// A call with no workspace would fail if a refusal attempted to resolve its authority.
+	// The stdin sentinel and literal dash path were checked against ripgrep 15.2.0.
+	// Receipt ba4ffaece74f582cbc3fb8cdad872eb2db55dfb192e3fbd6cebad40324443232.
 	agent := harnessRgTestAgent(t, nil, nil)
 	for _, fixture := range []struct {
 		argv []string
@@ -138,6 +144,9 @@ func TestHarnessRgWholeCallPreflight(t *testing.T) {
 		{[]string{"--files", "ur://net/repo"}, "EVS paths require EVS search"},
 		{[]string{"needle", "a.txt", "ur://net/repo"}, "EVS paths require EVS search"},
 		{[]string{"--files", "ur://net/repo", "a.txt"}, "EVS paths require EVS search"},
+		{[]string{"needle", "a.txt", "-"}, "standard input is unavailable"},
+		{[]string{"--files", "-", "a.txt"}, "standard input is unavailable"},
+		{[]string{"needle", "--", "-"}, "standard input is unavailable"},
 		{[]string{"--files", "a.txt", "../escape"}, "a .. component"},
 		{[]string{"--files", "a.txt", ""}, "an empty path"},
 		{[]string{"-nc", "--files", "a.txt"}, `not supported by ur rg workspace: "-c"`},
@@ -153,17 +162,45 @@ func TestHarnessRgWholeCallPreflight(t *testing.T) {
 		harnessRgTestStatus(t, result, 2, "")
 	}
 
+	// The matching -U invocation is covered above. Receipt 71e7e3126e57852334f1f049160ff542bce480462e53e67cf01af2c6af07c354.
+	const multilineAdvice = "rg: the literal \"\\n\" is not allowed in a regex\n\n" +
+		"Consider enabling multiline mode with the --multiline flag (or -U for short).\n" +
+		"When multiline mode is enabled, new line characters can be matched.\n"
+	failure := harnessRgTestCall(t, agent, "-e", "one\nneedle", "a.txt")
+	if failure.text != multilineAdvice+"exit 2\n" {
+		t.Fatalf("rg newline diagnostic = %q", failure.text)
+	}
+	harnessRgTestStatus(t, failure, 2, "")
+
+	settings := DefaultHarnessSettings()
+	settings.OutputByteCount = harnessRgResultFooterBytes + len(multilineAdvice) - 1
+	capped := harnessRgTestCall(t, harnessRgTestAgent(t, nil, settings), "-e", "one\nneedle", "a.txt")
+	if capped.text != harnessRgStopPrefix+harnessRgOutputLimit+harnessRgStopSuffix+"exit 2\n" {
+		t.Fatalf("rg emitted a partial or oversized newline diagnostic: %q", capped.text)
+	}
+	harnessRgTestStatus(t, capped, 2, harnessRgOutputLimit)
+
 	help := harnessRgTestCall(t, agent, "--help")
 	if !strings.Contains(help.text, "--fixed-strings") || !strings.Contains(help.text, "--files") ||
+		!strings.Contains(help.text, "Use ./-") ||
 		strings.Contains(help.text, "--count") || strings.Contains(help.text, "--ur-untrusted") || strings.Contains(help.text, "ur://") {
 		t.Fatalf("rg help advertises options outside the workspace preview: %q", help.text)
 	}
 	harnessRgTestStatus(t, help, 0, "")
-	version := harnessRgTestCall(t, agent, "-V")
-	if !strings.Contains(version.text, "15.2.0") {
-		t.Fatalf("rg version is missing its reference: %q", version.text)
+	const versionText = "ur rg workspace (ripgrep 15.2.0 reference)\n"
+	settings.OutputByteCount = len(versionText)
+	version := harnessRgTestCall(t, harnessRgTestAgent(t, nil, settings), "-V")
+	if version.text != versionText {
+		t.Fatalf("rg version at its exact output limit = %q", version.text)
 	}
 	harnessRgTestStatus(t, version, 0, "")
+
+	settings.OutputByteCount--
+	versionCall := &HarnessPiToolCall{Name: HarnessToolRg, Arguments: []byte(`{"args":["-V"]}`)}
+	oversized := harnessRgTestAgent(t, nil, settings).runCall(context.Background(), nil, versionCall)
+	if !oversized.isError || oversized.text != errHarnessDesignTooLarge.Error() {
+		t.Fatalf("rg oversized version output was not refused: %+v", oversized)
+	}
 
 	for _, input := range []string{`{}`, `{"args":null}`, `{"args":[null]}`, `{"args":[1]}`, `{"args":[],"other":true}`, `{"args":[],"args":[]}`, `{"args":[]} {}`} {
 		result := agent.runCall(context.Background(), nil, &HarnessPiToolCall{Name: HarnessToolRg, Arguments: []byte(input)})

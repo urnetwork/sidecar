@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"strconv"
 	"strings"
 )
@@ -171,7 +172,8 @@ func harnessRgHelp() string {
 	var help strings.Builder
 	help.WriteString("rg workspace\n\nUsage\n  rg [OPTIONS] PATTERN [PATH ...]\n  rg --files [OPTIONS] [PATH ...]\n\n" +
 		"Paths are relative to the run's workspace. Omit paths to search from its root. " +
-		"Use -- to end options. Line search accepts text without NUL bytes and removes a UTF-8 byte-order mark.\n\nOptions\n")
+		"Use -- to end options. Standard input is unavailable. Use ./- for a file named -. " +
+		"Line search accepts text without NUL bytes and removes a UTF-8 byte-order mark.\n\nOptions\n")
 	for _, flag := range rgArgsFlags {
 		if harnessRgHasFlag(flag) {
 			help.WriteString("  " + flag.usage() + "\n")
@@ -238,6 +240,10 @@ func (self *harnessRgOutput) walkIssue(issue rgWalkIssue) bool {
 		if issue.Path == "" {
 			return self.diagnostic(true, "rg: ", issue.Err.Error(), "\n")
 		}
+		if errors.Is(issue.Err, fs.ErrNotExist) {
+			return self.diagnostic(true, "rg: ", issue.Path, ": IO error for operation on ", issue.Path,
+				": No such file or directory (os error 2)\n")
+		}
 		return self.diagnostic(true, "rg: ", issue.Path, ": ", issue.Err.Error(), "\n")
 	}
 	rule := issue.Ignore
@@ -299,35 +305,36 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 	if err != nil {
 		return nil, err
 	}
+	args, display, err := rgParseArgs(argv, limits)
+	var refused string
+	if err == nil {
+		refused = harnessRgRefusedFlag(argv)
+		if refused == "" && display != rgArgsDisplayNone {
+			text := "ur rg workspace (ripgrep " + rgArgsReferenceVersion + " reference)\n"
+			if display != rgArgsDisplayVersion {
+				text = harnessRgHelp()
+			}
+			if len(text) > self.settings.OutputByteCount {
+				return nil, errHarnessDesignTooLarge
+			}
+			return harnessRgResult(text, 0, ""), nil
+		}
+	}
 	if self.settings.OutputByteCount <= harnessRgResultFooterBytes {
 		return nil, errHarnessDesignTooLarge
 	}
 	output := harnessRgOutput{remaining: self.settings.OutputByteCount - harnessRgResultFooterBytes}
-	refuseFlag := func(name string) *HarnessToolResult {
-		output.diagnostic(true, "not supported by ur rg workspace: ", strconv.Quote(name), ". Use --help for workspace options.\n")
-		return output.result()
-	}
-	args, display, err := rgParseArgs(argv, limits)
 	if err != nil {
 		var invalid *rgArgsError
-		if errors.As(err, &invalid) && invalid.Kind != rgArgsErrorUsage {
-			return refuseFlag(invalid.Flag), nil
+		if !errors.As(err, &invalid) || invalid.Kind == rgArgsErrorUsage || invalid.Flag == "" {
+			output.diagnostic(true, err.Error(), "\n")
+			return output.result(), nil
 		}
-		output.diagnostic(true, err.Error(), "\n")
+		refused = invalid.Flag
+	}
+	if refused != "" {
+		output.diagnostic(true, "not supported by ur rg workspace: ", strconv.Quote(refused), ". Use --help for workspace options.\n")
 		return output.result(), nil
-	}
-	if flag := harnessRgRefusedFlag(argv); flag != "" {
-		return refuseFlag(flag), nil
-	}
-	if display != rgArgsDisplayNone {
-		text := "ur rg workspace (ripgrep " + rgArgsReferenceVersion + " reference)\n"
-		if display != rgArgsDisplayVersion {
-			text = harnessRgHelp()
-		}
-		if len(text) > self.settings.OutputByteCount {
-			return nil, errHarnessDesignTooLarge
-		}
-		return harnessRgResult(text, 0, ""), nil
 	}
 
 	// Classify every operand before requesting workspace authority or opening any path.
@@ -338,6 +345,10 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 		}
 	}
 	for _, path := range args.Paths {
+		if path == "-" {
+			output.diagnostic(true, "rg: standard input is unavailable in workspace rg. Use ./- for a file named -.\n")
+			return output.result(), nil
+		}
 		if _, err := harnessWorkspacePath(path); err != nil {
 			output.diagnostic(true, "rg: ", err.Error(), "\n")
 			return output.result(), nil
@@ -361,8 +372,8 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 					output.failed, output.stop = true, harnessRgOutputLimit
 					return output.result(), nil
 				}
-				if body, ok := patternError.diagnostic.body(); ok {
-					output.diagnostic(true, "rg: ", body, "\n")
+				if stderr, ok := rgRenderPatternDiagnostic(*patternError.diagnostic, false); ok {
+					output.diagnostic(true, stderr)
 					return output.result(), nil
 				}
 			}
