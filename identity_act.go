@@ -9,6 +9,8 @@
 //	          signed bytes); evidence that does not verify against a live key of this sidecar's signs nothing
 //	sign      each statement by the identity key (Sidecar.Sign), the countersignature riding each with its own
 //	          inclusion path
+//	remove    on Community, each SidecarRevoke but unpaired and each MemberRevoke kept as pending-remove/<id> and posted
+//	          to api's remove-client {signed} first (identity_remove_api.go); Pro and Team keep none
 //	keep      every signed statement in keychain.ur's pending records (identity_pending.go) before any is posted
 //	post      each to POST /network/config/delta in act order, testHookBarrier around each, a stale revocation re-checked
 //	          first; a statement whose answer is lost stays pending with the rest of its act, and PostPendingStatements
@@ -520,6 +522,11 @@ func (self *sidecarAct) Run(ctx context.Context, check SidecarPresenceCheck) ([]
 			}
 		}
 		self.signed = append(self.signed, bytes.Clone(signedBytes))
+	}
+	// on Community, each revocation's removal at api is kept and posted first, ahead of the write queue and whatever
+	// the holder's state (identity_remove_api.go)
+	if err := self.removeAtApi(ctx, signedStatements); err != nil {
+		return nil, err
 	}
 	// every statement is kept before any is posted, so a kill between two posts retries the rest's same bytes
 	for _, pending := range signedStatements {

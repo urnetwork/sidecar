@@ -310,12 +310,17 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	return pin, nil
 }
 
-// Posts every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
+// Posts every pending remove-client (identity_remove_api.go), then every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
 // and each statement kept alone in id order. What the daemon runs at each start and after a post's lost answer, until
 // each lands, is refused or passes its not_after. An error leaves the rest of its act pending, so an act's order holds,
 // and the other acts go on. Answers the first error that left a statement pending; a refusal drops its statement and is
 // not returned.
 func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
+	// a Community revocation's removal at api goes first, ahead of the write queue (identity_remove_api.go)
+	if left, err := self.postPendingRemoves(ctx); err != nil && 0 < left {
+		self.log.Infof("[identity]%d removals at api go again: %s", left, err)
+		self.retryPendingRemoves()
+	}
 	pendings, err := self.pendingStatements()
 	if err != nil {
 		return err
