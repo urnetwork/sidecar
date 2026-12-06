@@ -23,5 +23,6 @@ For a file-mode repository, use `evs_list` to find the path, `evs_read` to read 
 you read. Writing an agent-config file in a shared repository waits for your person's approval.
 
 These steps also work via the `ur` CLI when your harness has no MCP integration. Start `ur mcp` over standard input
-and output. Send one JSON-RPC message per line. Initialize the session, send `notifications/initialized`, then use
-`tools/list` to see the argument schemas and `tools/call` to invoke the same repository and file tools.
+and output with one JSON-RPC message per line. Call `initialize` with `protocolVersion` set to `2025-11-25`, empty
+`capabilities`, and `clientInfo` with a name and version. After the server confirms that version, send
+`notifications/initialized`. Use `tools/list` for argument schemas and `tools/call` for repository and file tools.
