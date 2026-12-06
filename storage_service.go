@@ -174,6 +174,7 @@ type storageServiceStates struct {
 	source atomic.Pointer[AclContractStateSource]
 }
 
+// The store's verified state from the engines' source, AclGateUnknown until they give one.
 func (self *storageServiceStates) State(networkId Id) (*AclGateSnapshot, AclGateStatus) {
 	source := self.source.Load()
 	if source == nil {
@@ -182,6 +183,7 @@ func (self *storageServiceStates) State(networkId Id) (*AclGateSnapshot, AclGate
 	return (*source).State(networkId)
 }
 
+// Asks the engines' source for a load, and does nothing until they give one.
 func (self *storageServiceStates) Changed(networkId Id) {
 	if source := self.source.Load(); source != nil {
 		(*source).Changed(networkId)
@@ -637,6 +639,7 @@ func (self *StorageService) closeParts() error {
 // Limits for a store whose device has heard nothing from api.
 type storageServiceNoLimits struct{}
 
+// No limits, and false: api has answered nothing.
 func (storageServiceNoLimits) StorageLimits() (*QuotaLimits, bool) {
 	return nil, false
 }
