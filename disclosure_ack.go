@@ -313,6 +313,17 @@ func (self *Sidecar) OpenedComputeDisclosureShown(ctx context.Context, shown Com
 	marks := component.marks
 	marks.fileLock.Lock()
 	defer marks.fileLock.Unlock()
+	if _, err := component.registry.checkShown(shown); err != nil {
+		return err
+	}
+	file, store, err := marks.readWithLock()
+	if err != nil {
+		return err
+	}
+	// A newer policy can land while the device reads the marks file.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	snapshot, err := component.registry.checkShown(shown)
 	if err != nil {
 		return err
@@ -321,7 +332,7 @@ func (self *Sidecar) OpenedComputeDisclosureShown(ctx context.Context, shown Com
 	for _, disclosure := range snapshot.disclosures {
 		keepIds = append(keepIds, disclosure.Id.String())
 	}
-	return marks.openedWithLock(shown.Id, shown.Version, keepIds)
+	return marks.writeOpenedWithLock(store, file, shown.Id, shown.Version, keepIds)
 }
 
 // Tells every Await the key may have changed, so each reads it again: this device's own act, or a change of the
@@ -491,15 +502,15 @@ func (self *computeDisclosureMarks) changed(disclosures []*ComputeDisclosure, ac
 func (self *computeDisclosureMarks) opened(id string, version uint32, keepIds []string) error {
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
-	return self.openedWithLock(id, version, keepIds)
-}
-
-// Writes the opened mark while the caller holds the marks file lock.
-func (self *computeDisclosureMarks) openedWithLock(id string, version uint32, keepIds []string) error {
 	file, store, err := self.readWithLock()
 	if err != nil {
 		return err
 	}
+	return self.writeOpenedWithLock(store, file, id, version, keepIds)
+}
+
+// Writes the opened mark into the file the caller read under the marks lock.
+func (self *computeDisclosureMarks) writeOpenedWithLock(store SidecarStore, file *computeDisclosureMarksFile, id string, version uint32, keepIds []string) error {
 	index := slices.IndexFunc(file.Marks, func(mark *computeDisclosureMark) bool { return mark.Id == id })
 	mark := &computeDisclosureMark{Id: id, First: version}
 	if 0 <= index {

@@ -309,6 +309,54 @@ func TestComputeDisclosureShownActsOnVerifiedText(t *testing.T) {
 	}
 }
 
+// A signed revision accepted during the marks read requires the person to open the revised text.
+func TestComputeDisclosureShownOpenRechecksAfterMarksRead(t *testing.T) {
+	fixture := newTestShownDisclosureWorld(t)
+	instance, _, _ := enrolledInstance(t)
+	marks := fixture.world.marks
+	sealedMarks := storeOf(t, instance, testNetworkId, computeDisclosureMarksClass)
+	readMarks := func() (SidecarStore, error) { return sealedMarks, nil }
+	marks.store = readMarks
+	if _, err := fixture.store.Offer(fixture.attest.policy(t, 3)); err != nil {
+		t.Fatal(err)
+	}
+	first := fixture.localView(t, "en")
+	if _, err := fixture.store.Offer(fixture.attest.policyWithLocalDisclosure(t, 4, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Version = first.Version + 1
+	})); err != nil {
+		t.Fatal(err)
+	}
+	shown := fixture.localView(t, "en")
+	if !shown.Changed {
+		t.Fatal("the raised version has no changed mark")
+	}
+	document, signature := fixture.attest.policyWithLocalDisclosure(t, 5, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Version, disclosure.Revision = shown.Version, shown.Revision+1
+		disclosure.Locales[0].Summary = "The test service saves a receipt to your vault."
+	})
+	marks.store = func() (SidecarStore, error) {
+		if _, err := fixture.store.Offer(document, signature); err != nil {
+			t.Fatal(err)
+		}
+		return readMarks()
+	}
+	err := fixture.core.OpenedComputeDisclosureShown(t.Context(), testShownFromView(shown), SidecarActConfirmed)
+	marks.store = readMarks
+	if !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("opening the superseded wording: %v", err)
+	}
+	current := fixture.localView(t, "en")
+	if !current.Changed || current.Revision != shown.Revision+1 || current.Summary == shown.Summary {
+		t.Fatalf("the revised text lost its changed mark: %+v", current)
+	}
+	if err := fixture.core.OpenedComputeDisclosureShown(t.Context(), testShownFromView(current), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.localView(t, "en").Changed {
+		t.Fatal("opening the current wording did not clear the mark")
+	}
+}
+
 func TestComputePolicyAcceptanceNotifiesDisclosures(t *testing.T) {
 	world := newTestAttestStoreWorld(t)
 	core := &Sidecar{
