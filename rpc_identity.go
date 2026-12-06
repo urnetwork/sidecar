@@ -76,6 +76,9 @@ type SubprotocolPeerIdentity struct {
 	// rpc_admission.go): its SidecarAdmit's row, with the member or tags it names. Neither revoked nor
 	// parked then. Nil under M1's first-use pins, which know of no admission.
 	Admission *AclSidecar
+	// D-PROTO-25's restricted session (rpc_restricted.go): the peer's admission did not stand, or this side
+	// held no state, and restricted sessions are on; its key is pinned on first use and Admission is nil.
+	Restricted bool
 	// The position n of the state Admission was read at. A gate that finds the state past it reads the
 	// admission again before it lets another frame through (rpc_admission.go).
 	AdmissionVersion uint64
@@ -178,6 +181,12 @@ func (self *Subprotocol) checkHello(
 	}
 	// (6) the pin and the generation, and from M2 the admission standing
 	admission, err := self.pins.checkPin(ctx, binding.SidecarId, binding.IdentityPublicKey, binding.Generation)
+	restricted := false
+	if err != nil && self.restrictedPins != nil && restrictedRefusal(err) && self.restrictedSessionsOn() {
+		// D-PROTO-25: a restricted session, its key pinned on first use (rpc_restricted.go)
+		err = self.restrictedPins.checkPin(binding.SidecarId, binding.IdentityPublicKey, binding.Generation)
+		restricted = err == nil
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, errHelloPinMismatch):
@@ -205,6 +214,15 @@ func (self *Subprotocol) checkHello(
 	if admission != nil {
 		peer.Admission = admission.admission
 		peer.AdmissionVersion = admission.stateVersion
+	}
+	if restricted {
+		peer.Restricted = true
+		peer.AdmissionVersion = self.restrictedStateVersion()
+	} else if admission != nil && self.restrictedPins != nil && self.restrictedSessionsOn() {
+		// the admission verified: the ordinary pin replaces the first-use one
+		if err := self.restrictedPins.drop(binding.SidecarId); err != nil {
+			return nil, protocol.ErrorCode_ERR_UNAVAILABLE, fmt.Errorf("hello: restricted pin: %w", err)
+		}
 	}
 	return peer, protocol.ErrorCode_ERR_OK, nil
 }
