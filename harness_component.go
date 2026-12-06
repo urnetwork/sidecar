@@ -134,6 +134,18 @@ func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferReque
 	return router.Infer(ctx, request)
 }
 
+// A call with the exact model selection that shaped its Harness context.
+func (self *harnessSidecarRouter) infer(ctx context.Context, request *InferRequest, expected *InferCatalogResolution) (<-chan *InferEvent, error) {
+	if expected == nil {
+		return nil, newInferError(InferErrorModelRefused, "the Harness call is missing its selected model")
+	}
+	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
+	if err != nil {
+		return nil, err
+	}
+	return component.router.infer(ctx, request, expected)
+}
+
 // A check, through the Sidecar's router.
 func (self *harnessSidecarRouter) Check(ctx context.Context, request *InferRequest) error {
 	router, err := self.router()

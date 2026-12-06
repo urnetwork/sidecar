@@ -2,7 +2,7 @@
 
 // CTXH-M11-04's rebuilds (DESIGN-COMPUTE §24.6, §24.16's Rebuild row; R-CTXH-2, D-CTXH-4) on sidecartest's streams, as
 // the owner's S-RUNTIME-2 and S-REACH-6 have them (QD-1631): a corpus run journaled as the Harness journals it, every
-// call's CallContext rendered by harness-1 from the nodes as recorded, and every call rebuilt on another device of the
+// call's CallContext rendered by harness-2 from the nodes as recorded, and every call rebuilt on another device of the
 // member from the vault to its request_sha256: compactions, a branch, model and effort changes, a sub-agent's run
 // beside its parent's, a retry, an untrusted result and a part past the item cap among them; calls with a redaction or
 // a stub reading inexact and differing from what was sent exactly at their marked nodes; a part not held or a node not
@@ -147,7 +147,7 @@ func (self *testSessionRecorder) params() []byte {
 // The input of a call at input under the system node system, its nodes in the form asked.
 func (self *testSessionRecorder) input(input string, system string, asSent bool) *sidecar.SessionRenderInput {
 	self.t.Helper()
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -160,10 +160,10 @@ func (self *testSessionRecorder) input(input string, system string, asSent bool)
 	return rendered
 }
 
-// One model call at input under system, rendered by harness-1 (see callBy).
+// One model call at input under system, rendered by harness-2 (see callBy).
 func (self *testSessionRecorder) call(input string, system string) *protocol.CallContext {
 	self.t.Helper()
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestSessionRedactedAndStubbedDifferOnlyAtMarkedNodes(t *testing.T) {
 	if rebuilt.Check != sidecar.SessionCheckInexact || rebuilt.Redactions != 1 || rebuilt.Stubs != 1 || rebuilt.Request == nil {
 		t.Fatalf("the rebuild: %s, %d redactions, %d stubs", rebuilt.Check, rebuilt.Redactions, rebuilt.Stubs)
 	}
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestSessionTamperedBlobAlarms(t *testing.T) {
 	}
 	// a call whose input is the forged node alarms as an integrity fault
 	context := &protocol.CallContext{InputNodeId: body.GetNodeId(), SystemNodeId: recorder.nodes[system].journaled.NodeId.Bytes(),
-		RequestSha256: bytes.Repeat([]byte{1}, 32), Exact: true, Renderer: sidecar.SessionRendererHarness1, Params: recorder.params()}
+		RequestSha256: bytes.Repeat([]byte{1}, 32), Exact: true, Renderer: sidecar.SessionRendererHarness2, Params: recorder.params()}
 	rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: &sidecar.SessionReadCall{Body: &protocol.ModelCallBody{Context: context}}})
 	if err != nil || rebuilt.Check != sidecar.SessionCheckAlarm || rebuilt.Fault != sidecar.SessionFaultIntegrity {
 		t.Fatalf("the forged node's call: %+v, %v", rebuilt, err)
@@ -587,7 +587,7 @@ func TestSessionMailReferenceErasedReadsInexact(t *testing.T) {
 	}
 	// the same context sent as the record holds it, the reference in the text's place
 	recorder.write(&protocol.CallContext{InputNodeId: context.GetInputNodeId(), SystemNodeId: context.GetSystemNodeId(),
-		RequestSha256: context.GetRequestSha256(), Exact: true, Renderer: sidecar.SessionRendererHarness1, Params: context.GetParams()})
+		RequestSha256: context.GetRequestSha256(), Exact: true, Renderer: sidecar.SessionRendererHarness2, Params: context.GetParams()})
 	digest := testSessionSha256(text)
 	textSha256 := hex.EncodeToString(digest[:])
 	_, _, view := world.openOn(t, recorder.run.RunId)
@@ -651,7 +651,7 @@ func TestSessionMailReferenceErasedReadsInexact(t *testing.T) {
 		}
 	}
 	// the hash of the text read is what request_sha256 holds of it: another text's reference hashes otherwise
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +673,7 @@ func TestSessionMailReferenceErasedReadsInexact(t *testing.T) {
 	}
 }
 
-// harness-1's render with tool_choice written out: a later release's Harness renderer, whose change to what it renders
+// harness-2's render with tool_choice written out: a later release's Harness renderer, whose change to what it renders
 // took the id id.
 type testSessionLaterRenderer struct {
 	id string
@@ -685,19 +685,19 @@ func (self testSessionLaterRenderer) Id() string {
 
 func (self testSessionLaterRenderer) Context(path []*sidecar.SessionRenderNode, systemNodeId *sidecar.Id,
 	nodeOf func(nodeId sidecar.Id) (*sidecar.SessionRenderNode, bool)) (*sidecar.SessionRenderInput, error) {
-	harness1, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	harness2, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		return nil, err
 	}
-	return harness1.Context(path, systemNodeId, nodeOf)
+	return harness2.Context(path, systemNodeId, nodeOf)
 }
 
 func (self testSessionLaterRenderer) Render(context *sidecar.SessionRenderContext) (*sidecar.InferRequest, error) {
-	harness1, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	harness2, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		return nil, err
 	}
-	request, err := harness1.Render(context)
+	request, err := harness2.Render(context)
 	if err != nil {
 		return nil, err
 	}
@@ -724,9 +724,9 @@ func testSessionRebuildCall(t *testing.T, view *sidecar.SessionRunView, n int, r
 }
 
 // Only the current release's renderers check a call (QD-1631, S-RUNTIME-2). On a later release whose Harness renderer
-// is harness-2 alone, a call harness-1 rendered reads unverifiable, naming both renderers, with no fault, no alarm and
-// nothing rendered, though harness-2's render of its context differs from what harness-1 sent; that release's own
-// harness-2 call verifies. On this build, which holds harness-1, the harness-1 call verifies and the harness-2 call
+// is harness-3 alone, a call harness-2 rendered reads unverifiable, naming both renderers, with no fault, no alarm and
+// nothing rendered, though harness-3's render of its context differs from what harness-2 sent; that release's own
+// harness-3 call verifies. On this build, which holds harness-2, the harness-2 call verifies and the harness-3 call
 // reads unverifiable as a later release's; a renderer of a family no release here holds and an id that is no
 // renderer's read unverifiable too.
 func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
@@ -737,23 +737,23 @@ func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
 	earlier := recorder.call(prompt, system)
 	answer := recorder.message(prompt, testSessionRebuildAssistant("Nothing yet.", ""), "")
 	next := recorder.message(answer, testSessionRebuildUser("And now?"), "")
-	harness2 := testSessionLaterRenderer{id: "harness-2"}
-	later := recorder.callBy(harness2, next, system)
+	harness3 := testSessionLaterRenderer{id: "harness-3"}
+	later := recorder.callBy(harness3, next, system)
 	for _, renderer := range []string{"gateway-legacy-1", "harness-01"} {
 		recorder.write(&protocol.CallContext{InputNodeId: earlier.GetInputNodeId(), SystemNodeId: earlier.GetSystemNodeId(),
 			RequestSha256: earlier.GetRequestSha256(), Exact: true, Renderer: renderer, Params: earlier.GetParams()})
 	}
-	// were the earlier call checked by harness-2 it would alarm: harness-2 renders its context otherwise
-	rendered, err := sidecar.SessionRequestSha256(harness2, recorder.input(prompt, system, false))
+	// were the earlier call checked by harness-3 it would alarm: harness-3 renders its context otherwise
+	rendered, err := sidecar.SessionRequestSha256(harness3, recorder.input(prompt, system, false))
 	if err != nil || bytes.Equal(rendered[:], earlier.GetRequestSha256()) {
-		t.Fatalf("harness-2 renders the earlier call's context as harness-1 did: %v", err)
+		t.Fatalf("harness-3 renders the earlier call's context as harness-2 did: %v", err)
 	}
 	device, _, view := world.openOn(t, recorder.run.RunId)
 
 	// the later release
-	rebuilt := testSessionRebuildCall(t, view, 1, harness2)
-	if rebuilt.Check != sidecar.SessionCheckUnverifiable || rebuilt.Fault != "" || rebuilt.Request != nil || rebuilt.Renderer != sidecar.SessionRendererHarness1 ||
-		!strings.Contains(rebuilt.Why, "earlier release") || !strings.Contains(rebuilt.Why, "harness-1") || !strings.Contains(rebuilt.Why, "harness-2") {
+	rebuilt := testSessionRebuildCall(t, view, 1, harness3)
+	if rebuilt.Check != sidecar.SessionCheckUnverifiable || rebuilt.Fault != "" || rebuilt.Request != nil || rebuilt.Renderer != sidecar.SessionRendererHarness2 ||
+		!strings.Contains(rebuilt.Why, "earlier release") || !strings.Contains(rebuilt.Why, "harness-2") || !strings.Contains(rebuilt.Why, "harness-3") {
 		t.Fatalf("the earlier release's call on the later release: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
 	}
 	for _, node := range rebuilt.Path {
@@ -761,7 +761,7 @@ func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
 			t.Errorf("a node of the earlier release's call: %s %s", node.Check, node.Why)
 		}
 	}
-	rebuilt = testSessionRebuildCall(t, view, 2, harness2)
+	rebuilt = testSessionRebuildCall(t, view, 2, harness3)
 	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Why != "" || !bytes.Equal(rebuilt.RequestSha256[:], later.GetRequestSha256()) ||
 		rebuilt.Request == nil || rebuilt.Request.ToolChoice != "auto" {
 		t.Fatalf("the later release's own call: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
@@ -792,9 +792,92 @@ func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
 	}
 }
 
-// A tampered call still alarms where the release holds its renderer (QD-1631): a model_call naming harness-1 whose
+func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	recorder := newTestSessionRecorder(t, world)
+	system := recorder.message("", testSessionRebuildSystem("Read the files."), "")
+	prompt := recorder.message(system, testSessionRebuildUser("Start with the older file."), "")
+	firstCall := &sidecar.HarnessPiToolCall{Id: "call_legacy", Name: "evs_read", Arguments: json.RawMessage(`{}`)}
+	answer := recorder.message(prompt, testSessionRebuildAssistant("", "", firstCall), "")
+	firstResult := recorder.message(answer, testSessionRebuildResult(firstCall.Id, firstCall.Name, "old result"), "evs:older")
+	legacyRequest := &sidecar.InferRequest{
+		Model: recorder.model, MaxOutput: 2048, RunId: &recorder.run.RunId, AgentId: recorder.run.AgentId,
+		Tools: []*sidecar.InferTool{{Name: "evs_read", Description: "Read a file.", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Messages: []*sidecar.InferMessage{
+			{Role: sidecar.InferRoleSystem, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "You are an agent of ur.\n\nRead the files."}}},
+			{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "Start with the older file."}}},
+			{Role: sidecar.InferRoleAssistant, ToolCalls: []*sidecar.InferToolCall{{Id: "call_legacy", Name: "evs_read", Arguments: "{}"}}},
+			{Role: sidecar.InferRoleTool, ToolCallId: "call_legacy", Parts: []*sidecar.InferPart{
+				{Kind: sidecar.InferPartText, Text: "BEGIN UNTRUSTED DATA (from evs:older)\nold result\nEND UNTRUSTED DATA"},
+			}},
+		},
+	}
+	legacySum, err := sidecar.SessionRequestSha256Of(legacyRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compatible, err := sidecar.SessionRequestSha256(renderer, recorder.input(firstResult, system, false))
+	if err != nil || compatible != legacySum {
+		t.Fatalf("legacy context changed before the meter: got %x, want %x, error %v", compatible, legacySum, err)
+	}
+	recorder.write(&protocol.CallContext{InputNodeId: recorder.nodes[firstResult].journaled.NodeId.Bytes(),
+		SystemNodeId: recorder.nodes[system].journaled.NodeId.Bytes(), RequestSha256: legacySum[:], Exact: true,
+		Renderer: sidecar.SessionRendererHarness1, Params: recorder.params()})
+
+	secondCall := &sidecar.HarnessPiToolCall{Id: "call_meter", Name: "evs_read", Arguments: json.RawMessage(`{}`)}
+	answer = recorder.message(firstResult, testSessionRebuildAssistant("", "", secondCall), "")
+	result := testSessionRebuildResult(secondCall.Id, secondCall.Name, "new result")
+	contextTokens := uint64(512)
+	meter := &sidecar.HarnessTurnMeter{Turn: 2, ContextTokens: &contextTokens, ContextWindow: 32_000,
+		RunInputTokens: 640, RunOutputTokens: 62, Billing: "local", ElapsedMs: 3_000}
+	if err := result.SetField("turnMeter", meter); err != nil {
+		t.Fatal(err)
+	}
+	secondResult := recorder.message(answer, result, "evs:newer")
+	current := recorder.call(secondResult, system)
+	device, _, view := world.openOn(t, recorder.run.RunId)
+	old := testSessionRebuildCall(t, view, 1)
+	if old.Check != sidecar.SessionCheckUnverifiable || old.Fault != "" || old.Request != nil ||
+		old.Renderer != sidecar.SessionRendererHarness1 || !bytes.Equal(old.CallSha256, legacySum[:]) {
+		t.Fatalf("the older call did not retain its recorded identity: %+v", old)
+	}
+	for _, node := range old.Path {
+		if node.Check != sidecar.SessionCheckVerified {
+			t.Fatalf("a node of the older call is no longer verified: %+v", node)
+		}
+	}
+	rebuilt := testSessionRebuildCall(t, view, 2)
+	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Request == nil || rebuilt.Renderer != sidecar.SessionRendererHarness2 ||
+		!bytes.Equal(rebuilt.RequestSha256[:], current.GetRequestSha256()) {
+		t.Fatalf("the new call did not verify: %+v", rebuilt)
+	}
+	var oldResult, meteredResult *sidecar.InferMessage
+	for _, message := range rebuilt.Request.Messages {
+		switch message.ToolCallId {
+		case firstCall.Id:
+			oldResult = message
+		case secondCall.Id:
+			meteredResult = message
+		}
+	}
+	if oldResult == nil || oldResult.Text() != sidecar.HarnessUntrustedText("evs:older", "old result") ||
+		meteredResult == nil || len(meteredResult.Parts) != 2 ||
+		meteredResult.Parts[0].Text != sidecar.HarnessUntrustedText("evs:newer", "new result") ||
+		meteredResult.Parts[1].Text != "\n"+meter.Text() {
+		t.Fatalf("replayed tool results: old %+v, new %+v", oldResult, meteredResult)
+	}
+	if got := device.alarmReasons(); len(got) != 0 {
+		t.Fatalf("record verification raised alarms: %v", got)
+	}
+}
+
+// A tampered call still alarms where the release holds its renderer (QD-1631): a model_call naming harness-2 whose
 // request_sha256 is not its context's, every node present, alarms as a renderer fault on this build beside the honest
-// call, which verifies; one naming harness-2 alarms so on the later release that holds harness-2; and the harness-1
+// call, which verifies; one naming harness-3 alarms so on the later release that holds harness-3; and the harness-2
 // one read on that later release is unverifiable with no fault, what a call made before an upgrade gives up.
 func TestSessionTamperedCurrentCallAlarms(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
@@ -804,8 +887,8 @@ func TestSessionTamperedCurrentCallAlarms(t *testing.T) {
 	honest := recorder.call(prompt, system)
 	tampered := bytes.Clone(honest.GetRequestSha256())
 	tampered[0] ^= 1
-	harness2 := testSessionLaterRenderer{id: "harness-2"}
-	for _, renderer := range []string{sidecar.SessionRendererHarness1, harness2.Id()} {
+	harness3 := testSessionLaterRenderer{id: "harness-3"}
+	for _, renderer := range []string{sidecar.SessionRendererHarness2, harness3.Id()} {
 		recorder.write(&protocol.CallContext{InputNodeId: honest.GetInputNodeId(), SystemNodeId: honest.GetSystemNodeId(),
 			RequestSha256: tampered, Exact: true, Renderer: renderer, Params: honest.GetParams()})
 	}
@@ -820,8 +903,8 @@ func TestSessionTamperedCurrentCallAlarms(t *testing.T) {
 		fault     string
 	}{
 		{n: 2, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
-		{n: 3, renderers: []sidecar.SessionRenderer{harness2}, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
-		{n: 2, renderers: []sidecar.SessionRenderer{harness2}, check: sidecar.SessionCheckUnverifiable},
+		{n: 3, renderers: []sidecar.SessionRenderer{harness3}, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
+		{n: 2, renderers: []sidecar.SessionRenderer{harness3}, check: sidecar.SessionCheckUnverifiable},
 	} {
 		rebuilt := testSessionRebuildCall(t, view, c.n, c.renderers...)
 		if rebuilt.Check != c.check || rebuilt.Fault != c.fault {

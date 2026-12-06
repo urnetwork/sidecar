@@ -977,8 +977,12 @@ func (self *GkmGroupClient) followRecoveryBinding(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-self.rebindWake:
-			if err := self.CompleteRecoveryBinding(ctx, nil); err != nil && !errors.Is(err, ErrGkmNotWriter) && self.log.V(1).Enabled() {
-				self.log.Infof("[gkm]recovery wraps wait: %s", err)
+			if !self.runHintItem(ctx, func() {
+				if err := self.CompleteRecoveryBinding(ctx, nil); err != nil && !errors.Is(err, ErrGkmNotWriter) && self.log.V(1).Enabled() {
+					self.log.Infof("[gkm]recovery wraps wait: %s", err)
+				}
+			}) {
+				return
 			}
 		}
 	}

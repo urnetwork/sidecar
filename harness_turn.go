@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // The prompt's message as the model reads it: the text, with images as blocks.
@@ -84,10 +85,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if untrusted {
 		sender = input.origin.SenderLabel()
 	}
-	if _, err := self.journalMessage(ctx, message, untrusted, sender); err != nil {
+	entry, err := self.journalMessage(ctx, message, untrusted, sender)
+	if err != nil {
 		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
+	self.startMeter(entry.Timestamp())
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
 	newMessages = append(newMessages, message)
@@ -96,23 +99,21 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 
 // Takes up a run paused at an item boundary when the app left the foreground.
 func (self *harnessAgent) Resume(ctx context.Context) error {
-	paused := func() *harnessPause {
+	runCtx, paused, err := func() (context.Context, *harnessPause, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.paused == nil {
+			return nil, nil, nil
+		}
+		runCtx, err := self.startRunWithLock()
+		if err != nil {
+			return nil, nil, err
+		}
 		paused := self.paused
 		self.paused = nil
-		return paused
+		return runCtx, paused, nil
 	}()
-	if paused == nil {
-		return nil
-	}
-	runCtx, err := self.startRun()
-	if err != nil {
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.paused = paused
-		}()
+	if err != nil || paused == nil {
 		return err
 	}
 	go func() {
@@ -185,6 +186,9 @@ func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMes
 // The turns of one run, from a fresh prompt or from where a pause left them, until no work remains: what it came to.
 func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMessage, paused *harnessPause) *harnessRunEnd {
 	turnCount := 0
+	if paused != nil {
+		turnCount = paused.turnCount
+	}
 	first := paused == nil
 	pending := []*harnessQueued{}
 	for {
@@ -219,13 +223,13 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				message, toolCalls, results = paused.message, paused.remaining, paused.results
 				paused = nil
 			} else {
-				turnCount += 1
 				self.hooks(func(hook HarnessTurnHook) { hook.TurnStart(self) })
 				if !self.foreground() {
 					// the item boundary before the model call: Resume starts the turn again from here
-					self.pause(nil, nil, nil)
+					self.pause(nil, nil, nil, turnCount)
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
+				turnCount += 1
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
@@ -237,11 +241,18 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 
 			if 0 < len(toolCalls) {
-				batch, err := self.runTools(ctx, message, toolCalls, results)
+				response := harnessResponseUsageOf(message)
+				var meter *HarnessTurnMeter
+				settleMeter := func() *HarnessTurnMeter {
+					meter = self.settleMeter(ctx, response)
+					return meter
+				}
+				batch, err := self.runTools(ctx, message, toolCalls, results, turnCount, settleMeter)
 				if err != nil {
 					if errors.Is(err, errHarnessBackgrounded) {
 						return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 					}
+					self.emitResponseUsage(message.Model(), response, nil)
 					if ctx.Err() != nil {
 						return self.aborted()
 					}
@@ -249,6 +260,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 				results = batch
 				*newMessages = append(*newMessages, results...)
+				self.emitResponseUsage(message.Model(), response, meter)
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
 			self.hooks(func(hook HarnessTurnHook) { hook.TurnEnd(self) })
@@ -264,6 +276,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
 		self.run.startPrompt()
+		turnCount = 0
 	}
 }
 
@@ -297,12 +310,18 @@ type harnessStream struct {
 	blocks      []*harnessStreamBlock
 	toolIndexes map[string]int
 	usage       *HarnessPiUsage
-	charge      uint64
+	actualUsage *InferUsage
 	started     bool
+	silent      bool
 }
 
 // The assistant message the blocks make so far, with stopReason.
 func (self *harnessStream) message(stopReason string, errorMessage string) *HarnessPiMessage {
+	return self.messageAt(stopReason, errorMessage, nil)
+}
+
+// Uses the captured terminal time when assembling an owned response. Live messages read their clock after building blocks.
+func (self *harnessStream) messageAt(stopReason string, errorMessage string, capturedAt *time.Time) *HarnessPiMessage {
 	content := []*HarnessPiBlock{}
 	for _, block := range self.blocks {
 		switch block.kind {
@@ -314,6 +333,10 @@ func (self *harnessStream) message(stopReason string, errorMessage string) *Harn
 			content = append(content, NewHarnessPiToolCallBlock(block.toolCall))
 		}
 	}
+	if capturedAt == nil {
+		now := self.agent.harness.clock.Now()
+		capturedAt = &now
+	}
 	return NewHarnessPiAssistantMessage(&HarnessPiAssistant{
 		Content:      content,
 		Api:          HarnessPiApi,
@@ -321,7 +344,7 @@ func (self *harnessStream) message(stopReason string, errorMessage string) *Harn
 		Model:        self.model,
 		Usage:        self.usage,
 		StopReason:   stopReason,
-		TimestampMs:  self.agent.harness.clock.Now().UnixMilli(),
+		TimestampMs:  capturedAt.UnixMilli(),
 		ErrorMessage: errorMessage,
 	})
 }
@@ -332,13 +355,17 @@ func (self *harnessStream) start() {
 		return
 	}
 	self.started = true
-	self.agent.emit(NewHarnessMessageStartEvent(self.message(HarnessPiStopPending, "")))
+	if !self.silent {
+		self.agent.emit(NewHarnessMessageStartEvent(self.message(HarnessPiStopPending, "")))
+	}
 }
 
 // Emits one message_update.
 func (self *harnessStream) update(nested *HarnessAssistantMessageEvent) {
 	self.start()
-	self.agent.emit(NewHarnessMessageUpdateEvent(self.usage, nested))
+	if !self.silent {
+		self.agent.emit(NewHarnessMessageUpdateEvent(self.usage, nested))
+	}
 }
 
 // Closes the open text or thinking block, emitting its end.
@@ -429,20 +456,15 @@ func (self *harnessStream) take(event *InferEvent) {
 			ToolCall: block.toolCall})
 	case InferEventUsage:
 		usage := event.Usage
-		self.usage = &HarnessPiUsage{Input: int64(usage.InputTokens), Output: int64(usage.OutputTokens),
-			CacheRead: int64(usage.CachedTokens), TotalTokens: int64(usage.InputTokens + usage.OutputTokens)}
-		if 0 < usage.ReasoningTokens {
-			reasoning := int64(usage.ReasoningTokens)
-			self.usage.Reasoning = &reasoning
+		if usage == nil {
+			return
 		}
-		self.usage.Cost.Total = float64(usage.ChargeNanoUsd) / 1e9
-		self.charge += usage.ChargeNanoUsd
-		self.agent.addCharge(usage.ChargeNanoUsd)
-		self.agent.emit(NewHarnessUsageEvent(&HarnessUsage{Model: self.model, InputTokens: usage.InputTokens,
-			OutputTokens: usage.OutputTokens, CachedTokens: usage.CachedTokens, ReasoningTokens: usage.ReasoningTokens,
-			ChargeNanoUsd: usage.ChargeNanoUsd, RunNanoUsd: self.agent.runCharge()}))
+		self.usage = harnessPiUsageOf(usage)
+		self.actualUsage = usage
 	case InferEventAttestation:
-		self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest))
+		if !self.silent {
+			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest))
+		}
 	}
 }
 
@@ -452,32 +474,31 @@ func (self *harnessStream) cutByLength() bool {
 	return self.usage != nil && 0 < self.maxOutput && self.maxOutput <= self.usage.Output
 }
 
-// Adds a call's charge to the run's total.
-func (self *harnessAgent) addCharge(nanoUsd uint64) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.chargeNanoUsd += nanoUsd
-}
-
-// The run's total charge.
-func (self *harnessAgent) runCharge() uint64 {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.chargeNanoUsd
-}
-
-// One call: the request rendered from the journal, sent through the router, its stream turned into Pi's events; the
-// message journaled before message_end. Answers the message, or the router's error with what streamed so far, or a
-// fatal error where the journal or the renderer failed, which no retry cures: nothing that would carry an unjournaled
-// context is sent, and the run ends.
-func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *InferError, error) {
-	if err := self.applyPendingModel(ctx); err != nil {
-		refused := &InferError{}
-		if errors.As(err, &refused) {
-			return nil, refused, nil
+// Chooses the Pi outcome of a finished response. The output limit takes precedence over running its tools.
+func (self *harnessStream) finalStopReason(failure *InferError, aborted bool, hasTools bool) string {
+	if failure != nil {
+		if aborted {
+			return HarnessPiStopAborted
 		}
-		return nil, nil, err
+		return HarnessPiStopError
 	}
+	if self.cutByLength() {
+		return HarnessPiStopLength
+	}
+	if hasTools {
+		return HarnessPiStopToolUse
+	}
+	return HarnessPiStopStop
+}
+
+// A main turn's rendered request and the catalog selection used to prepare it.
+type harnessTurnCall struct {
+	request   *InferRequest
+	selection *InferCatalogResolution
+}
+
+// Resolves the current model and renders one request from the turn's journaled context.
+func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall, *InferError, error) {
 	model := self.currentModel()
 	resolution, err := self.harness.modelEntry(ctx, model)
 	if err != nil {
@@ -498,10 +519,34 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	if err != nil {
 		return nil, nil, fmt.Errorf("the context did not render, so nothing was sent: %w", err)
 	}
-	request.Model = model
-	request.RunId = &runId
-	request.AgentId = &agentId
-	request.Budget = budget
+	if _, native := self.harness.journal.(*harnessSessionJournal); !native {
+		// Injected journals can return a request independently of the render parameters.
+		request.Model = model
+		request.RunId = &runId
+		request.AgentId = &agentId
+		request.Budget = budget
+	}
+	return &harnessTurnCall{request: request, selection: resolution}, nil, nil
+}
+
+// One call: the request rendered from the journal, sent through the router, its stream turned into Pi's events; the
+// message journaled before message_end. Answers the message, or the router's error with what streamed so far, or a
+// fatal error where the journal or the renderer failed, which no retry cures: nothing that would carry an unjournaled
+// context is sent, and the run ends.
+func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *InferError, error) {
+	if err := self.applyPendingModel(ctx); err != nil {
+		refused := &InferError{}
+		if errors.As(err, &refused) {
+			return nil, refused, nil
+		}
+		return nil, nil, err
+	}
+	prepared, refused, fatal := self.prepareTurnCall(ctx)
+	if refused != nil || fatal != nil {
+		return nil, refused, fatal
+	}
+	request, resolution := prepared.request, prepared.selection
+	model := request.Model
 	maxOutput := int64(request.MaxOutput)
 	if maxOutput == 0 {
 		maxOutput = resolution.Entry.MaxOutput
@@ -509,7 +554,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	stream := &harnessStream{agent: self, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	var failure *InferError
-	err = self.inferWithWork(ctx, request, "working on a turn", func(event *InferEvent) {
+	err := self.inferWithWork(ctx, request, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 		case InferEventError:
@@ -524,13 +569,18 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	if err != nil {
 		return nil, inferErrorOf(err), nil
 	}
+	response := &harnessResponseUsage{Call: stream.actualUsage, ContextWindow: uint64(max(resolution.Entry.ContextWindow, 0)),
+		Billing: harnessMeterBilling(resolution.Entry)}
+	response.RunNanoUsd = self.countUsage(response.Call, failure == nil)
+	hasTools := len(stream.toolIndexes) != 0
+	if failure != nil || !hasTools {
+		self.emitResponseUsage(model, response, nil)
+	}
 	stream.closeOpen()
 	if failure != nil {
-		stopReason := HarnessPiStopError
-		if failure.Code == InferErrorCanceled && ctx.Err() != nil {
-			stopReason = HarnessPiStopAborted
-		}
+		stopReason := stream.finalStopReason(failure, failure.Code == InferErrorCanceled && ctx.Err() != nil, hasTools)
 		partial := stream.message(stopReason, failure.Error())
+		partial.object.set(harnessResponseUsageMember, response)
 		// the failed call's partial output is kept beside the leaf, off the context's path
 		self.journalAside(partial)
 		if stream.started {
@@ -538,15 +588,14 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		}
 		return nil, failure, nil
 	}
-	stopReason := HarnessPiStopStop
-	if stream.cutByLength() {
-		stopReason = HarnessPiStopLength
-	} else if 0 < len(stream.toolIndexes) {
-		stopReason = HarnessPiStopToolUse
-	}
+	stopReason := stream.finalStopReason(nil, false, hasTools)
 	stream.start()
 	message := stream.message(stopReason, "")
+	message.object.set(harnessResponseUsageMember, response)
 	if _, err := self.journalMessage(ctx, message, false, ""); err != nil {
+		if hasTools {
+			self.emitResponseUsage(model, response, nil)
+		}
 		return nil, nil, err
 	}
 	self.emit(NewHarnessMessageEndEvent(message))

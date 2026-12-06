@@ -114,7 +114,7 @@ func newTestBridgeEffectWorld(t *testing.T) *testBridgeEffectWorld {
 	if world.runs, err = NewRunStore(world.localStore, settings, world.clock); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude-code"}); err != nil {
+	if err := world.runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	world.open()
