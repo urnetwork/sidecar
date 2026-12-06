@@ -1,20 +1,14 @@
 //go:build !ios_extension && !sidecar_http
 
-// The member's model egress choice and the device's eligible choices (DESIGN-COMPUTE §30.8).
+// The model egress format and policy choices (DESIGN-COMPUTE §30.8).
 
 package sidecar
 
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 	"unicode"
-
-	"google.golang.org/protobuf/proto"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A choice in the member's models.egress map.
@@ -136,118 +130,4 @@ func (self AclComputeModelEgress) allows(choice ModelEgress) bool {
 		return kind == "device"
 	}
 	return false
-}
-
-// The native choices backed by current network policy, with names from the device's authorized bridge routes.
-func (self *Sidecar) ModelEgresses() ([]ModelEgressChoice, error) {
-	identity := self.Identity()
-	follower := self.ConfigFollower()
-	if identity == nil || follower == nil {
-		return nil, ErrComputePolicyUnread
-	}
-	engine, client := follower.StandingPolicy()
-	if engine == nil || client == nil || engine.sidecarId != identity.SidecarId {
-		return nil, ErrComputePolicyUnread
-	}
-	state := client.VerifiedState()
-	installed := engine.installed.Load()
-	if state == nil || client.Fork() != nil || state.NetworkId() != identity.NetworkId || installed == nil || installed.local == nil ||
-		!proto.Equal(installed.state.Pin(), state.Pin()) {
-		return nil, ErrComputePolicyUnread
-	}
-
-	now := self.clock.Now()
-	if _, standing := state.standingSidecar(identity.SidecarId, now.UnixMilli()); !standing {
-		return nil, ErrComputePolicyUnread
-	}
-	mode := installed.state.EgressMode(installed.self)
-	policy := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)).ModelEgressPolicy()
-	var exits []ModelEgress
-	if mode == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS {
-		exits = self.modelEgressNamedExits(state, installed, now)
-	}
-	current := self.Identity()
-	if current == nil || current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId ||
-		current.Generation != identity.Generation || client.VerifiedState() != state || client.Fork() != nil ||
-		engine.installed.Load() != installed {
-		return nil, ErrComputePolicyUnread
-	}
-	currentEngine, currentClient := follower.StandingPolicy()
-	if currentEngine != engine || currentClient != client {
-		return nil, ErrComputePolicyUnread
-	}
-	return modelEgressChoices(policy, mode, exits), nil
-}
-
-// Projects only exits named by the bridge's exact verified compile, with a live route and a name held at that pin.
-func (self *Sidecar) modelEgressNamedExits(state *ConfigState, installed *aclEngineInstall, now time.Time) []ModelEgress {
-	component := self.bridgeComponent()
-	if component == nil {
-		return nil
-	}
-	compiled := component.Compiled()
-	if compiled == nil || compiled.State == nil || !proto.Equal(compiled.State.GetAuth(), state.Pin()) {
-		return nil
-	}
-	rules := &bridge.BridgeRules{}
-	if err := proto.Unmarshal(compiled.State.GetRules(), rules); err != nil ||
-		rules.GetEgress().GetMode() != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS {
-		return nil
-	}
-	current, head, ok := self.computeConfigHead()
-	if !ok || current != state {
-		return nil
-	}
-	table, err := head.Names()
-	if err != nil {
-		return nil
-	}
-	ids := state.SidecarIds()
-	rows := make([]*bridge.SidecarRow, 0, len(ids))
-	for _, id := range ids {
-		rows = append(rows, state.SidecarRow(id))
-	}
-	names, err := ConfigNames(table, rows, state.TeamScopeLabels())
-	if err != nil {
-		return nil
-	}
-	exits := []ModelEgress{}
-	for _, link := range rules.GetEgress().GetExits() {
-		id, err := IdFromBytes(link.GetTargetSidecarId())
-		if err != nil || len(link.GetRuleId()) == 0 || link.GetDrainingSince() != 0 {
-			continue
-		}
-		if _, standing := state.standingSidecar(id, now.UnixMilli()); !standing {
-			continue
-		}
-		reach := installed.state.ExitRules(installed.self, AclSidecarSubject(id), now)
-		if !slices.ContainsFunc(reach, func(rule AclReachRule) bool { return rule.Internet && !rule.PortsLimited }) {
-			continue
-		}
-		if name := names[id]; aclComputeSlug(name) {
-			exits = append(exits, ModelEgress("exit:"+name))
-		}
-	}
-	if self.bridgeComponent() != component || component.Compiled() != compiled {
-		return nil
-	}
-	slices.Sort(exits)
-	return slices.Compact(exits)
-}
-
-// Lists offers and refusals from the verified Team setting and the device's network egress mode.
-func modelEgressChoices(policy AclComputeModelEgress, mode bridge.BridgeEgressMode, exits []ModelEgress) []ModelEgressChoice {
-	choices := []ModelEgressChoice{{Egress: ModelEgressDevice, AddressKind: "device"}, {Egress: ModelEgressAuto, AddressKind: "network_exit"}}
-	for _, exit := range exits {
-		choices = append(choices, ModelEgressChoice{Egress: exit, AddressKind: "named_exit"})
-	}
-	for i, choice := range choices {
-		switch {
-		case !policy.allows(choice.Egress):
-			choices[i].Refusal = "the network's compute policy does not allow this route"
-		case choice.Egress == ModelEgressAuto && mode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO:
-			choices[i].Refusal = "the network's egress mode does not allow automatic exits"
-		}
-	}
-	return choices
 }

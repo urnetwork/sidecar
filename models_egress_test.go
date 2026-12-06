@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -119,17 +120,91 @@ func TestModelEgressRefusesUndeployedProviderRoute(t *testing.T) {
 	}
 }
 
-// Choices report the address kind and why a device's verified network mode would disallow automatic egress.
+// An ordinary call rechecks the provider's route after the person answers its disclosure.
+func TestModelEgressRecheckedAfterDisclosure(t *testing.T) {
+	const name = "engy-glm-5.2-off"
+	for _, provider := range []string{"engy", "chutes"} {
+		t.Run(provider, func(t *testing.T) {
+			request := testInferRunRequest(name, NewId())
+			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+				world.asker.attached[*request.RunId] = true
+				world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+					world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{provider: ModelEgressDevice}}}
+					world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
+					return true, nil
+				}
+			})
+			err := world.infer(t, request)
+			if asks := world.asker.asked(); len(asks) != 1 || asks[0].DisclosureId != "inference:engy" {
+				t.Fatalf("disclosure asks: %+v", asks)
+			}
+			if provider == "engy" {
+				refused := testInferErrorOf(t, err, InferErrorModelRefused)
+				if refused.Reason != inferRefusedRuleModelEgress || world.dispatched() != 0 {
+					t.Fatalf("route changed during disclosure: %v, dispatches %d", refused, world.dispatched())
+				}
+			} else if err != nil || world.dispatched() != 1 {
+				t.Fatalf("another provider's route changed: %v, dispatches %d", err, world.dispatched())
+			}
+		})
+	}
+}
+
+// The choice rows explain which native routes the verified Team and device mode refuse.
 func TestModelEgressChoiceRefusals(t *testing.T) {
-	choices := modelEgressChoices(AclComputeModelEgressExits, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, []ModelEgress{"exit:studio"})
-	if len(choices) != 3 || choices[0].Refusal == "" || choices[1].Refusal == "" ||
-		choices[2].Egress != "exit:studio" || choices[2].AddressKind != "named_exit" || choices[2].Refusal != "" {
-		t.Fatalf("named egress choices: %+v", choices)
+	choices := modelEgressChoices(AclComputeModelEgressExits, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS)
+	if len(choices) != 2 || choices[0].Egress != ModelEgressDevice || choices[0].AddressKind != "device" ||
+		choices[1].Egress != ModelEgressAuto || choices[1].AddressKind != "network_exit" ||
+		!strings.Contains(choices[0].Refusal, "compute policy") || !strings.Contains(choices[1].Refusal, "compute policy") {
+		t.Fatalf("choices under Team exits: %+v", choices)
+	}
+}
+
+// The native inventory waits for the ACL install that matches the signed config's exact pin.
+func TestModelEgressInventoryRequiresExactAclInstall(t *testing.T) {
+	world := newTestBridgeFileWorld(t, true)
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: world.net.networkId}}
+	client.configLog.Store(world.net.log)
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{
+		client: client, state: NewMonitorValue(SidecarConfigFollowerStanding), aclEngine: world.engine,
+	})
+	aclFollower := &AclFollower{
+		args: &AclFollowerArgs{Source: client, Heads: world.heads.reader}, settings: DefaultAclSettings(), ctx: t.Context(),
+	}
+	install := func() {
+		t.Helper()
+		state := client.State()
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		local, _, err := aclFollower.compileLocal([sha256.Size]byte(state.Base().GetConfigHeadSha256()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := world.engine.Install(acl, local); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	choices, err := world.sidecar.ModelEgresses()
+	if err != nil || len(choices) != 2 || choices[0].Refusal != "" || choices[1].Refusal != "" {
+		t.Fatalf("current automatic egress: %+v, %v", choices, err)
 	}
 
-	none := modelEgressChoices(AclComputeModelEgressAny, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, nil)
-	if len(none) != 2 || none[0].Refusal != "" || !strings.Contains(none[1].Refusal, "egress mode") {
-		t.Fatalf("restricted network egress choices: %+v", none)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_EGRESS,
+		world.net.bridgeEgress(world.hostId, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, nil))
+	if choices, err := world.sidecar.ModelEgresses(); !errors.Is(err, ErrComputePolicyUnread) || len(choices) != 0 {
+		t.Fatalf("inventory while the installed ACL trails signed state: %+v, %v", choices, err)
+	}
+	if view, err := world.sidecar.ComputePolicy(); !errors.Is(err, ErrComputePolicyUnread) || view != nil {
+		t.Fatalf("compute policy while the installed ACL trails signed state: %+v, %v", view, err)
+	}
+
+	install()
+	choices, err = world.sidecar.ModelEgresses()
+	if err != nil || len(choices) != 2 || choices[0].Refusal != "" || !strings.Contains(choices[1].Refusal, "egress mode") {
+		t.Fatalf("restricted egress after the matching install: %+v, %v", choices, err)
 	}
 }
 

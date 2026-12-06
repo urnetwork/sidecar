@@ -442,8 +442,10 @@ func (self *inferSourceChecker) confirmBoundPolicy(ctx context.Context, call *In
 	return nil
 }
 
-// Refuses a withdrawal the bound call can see after its waits and keeps its original assurance floor.
-func (self *inferSourceChecker) confirmBoundModelAccess(ctx context.Context, call *InferCall, facts *inferCheckFacts, floor ComputeLabel) *InferError {
+// Refuses withdrawals visible after a wait and keeps the call's original assurance floor.
+func (self *inferSourceChecker) confirmModelAccess(ctx context.Context, call *InferCall, facts *inferCheckFacts, floor ComputeLabel,
+	selectionBound bool,
+) *InferError {
 	current := &inferCheckFacts{}
 	if ctx.Err() == nil {
 		current.key, current.keyErr = self.sources.ModelsKey.ModelsKey(ctx)
@@ -451,14 +453,13 @@ func (self *inferSourceChecker) confirmBoundModelAccess(ctx context.Context, cal
 	if ctx.Err() == nil {
 		current.network, current.networkErr = self.sources.ComputeBlock.ComputeNetworkModels(ctx)
 	}
-	policyRefused := self.confirmBoundPolicy(ctx, call, current)
+	if ctx.Err() == nil {
+		current.policy, current.policyErr = self.sources.Policy.PolicyCurrent()
+	}
 	if ctx.Err() != nil {
 		return newInferError(InferErrorCanceled, "the call's context ended before it was sent")
 	}
-	if policyRefused != nil {
-		return policyRefused
-	}
-	_, _, gate, refused := self.remoteRefusal(call, current, true)
+	_, _, gate, refused := self.remoteRefusal(call, current, selectionBound)
 	if refused != nil {
 		return refused
 	}
@@ -538,18 +539,24 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 	if err := self.checkMarks(ctx, call, facts.policy); err != nil {
 		return err
 	}
+	floor := gate.Assurance().EffectiveFloor()
 	if label == ComputeLabelNone {
-		if err := self.checkDisclosure(ctx, call, facts.policy); err != nil {
+		var afterAcknowledgment func() *InferError
+		if !selectionBound {
+			afterAcknowledgment = func() *InferError {
+				return self.confirmModelAccess(ctx, call, facts, floor, false)
+			}
+		}
+		if err := self.checkDisclosure(ctx, call, facts.policy, afterAcknowledgment); err != nil {
 			return err
 		}
 	}
-	floor := gate.Assurance().EffectiveFloor()
 	if selectionBound {
 		// A disclosure ask can wait for the person. Refuse observed policy loss before reading config again.
 		if refused := self.confirmBoundPolicy(ctx, call, facts); refused != nil {
 			return refused
 		}
-		if refused := self.confirmBoundModelAccess(ctx, call, facts, floor); refused != nil {
+		if refused := self.confirmModelAccess(ctx, call, facts, floor, true); refused != nil {
 			return refused
 		}
 	}

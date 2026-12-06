@@ -31,6 +31,8 @@ import (
 	"errors"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -53,16 +55,40 @@ func NewComputePolicyView(block *AclComputeBlock, featureOn bool) *ComputePolicy
 // The view of this device's network, from the block its verified config head compiled: ErrComputePolicyUnread while
 // no follower stands, no state is verified or no head compiled.
 func (self *Sidecar) ComputePolicy() (*ComputePolicyView, error) {
+	state, installed, err := self.computePolicySnapshot()
+	if err != nil {
+		return nil, err
+	}
+	return NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)), nil
+}
+
+// Reads effective signed config and its installed local ACL policy at one exact pin.
+func (self *Sidecar) computePolicySnapshot() (*ConfigState, *aclEngineInstall, error) {
+	identity := self.Identity()
 	follower := self.ConfigFollower()
-	if follower == nil {
-		return nil, ErrComputePolicyUnread
+	if identity == nil || follower == nil {
+		return nil, nil, ErrComputePolicyUnread
 	}
-	state := follower.VerifiedState()
-	local := follower.AclLocal()
-	if state == nil || local == nil {
-		return nil, ErrComputePolicyUnread
+	engine, client := follower.StandingPolicy()
+	if engine == nil || client == nil || engine.sidecarId != identity.SidecarId {
+		return nil, nil, ErrComputePolicyUnread
 	}
-	return NewComputePolicyView(local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)), nil
+	state := client.State()
+	installed := engine.installed.Load()
+	if state == nil || client.Fork() != nil || state.NetworkId() != identity.NetworkId ||
+		installed == nil || installed.local == nil || !proto.Equal(installed.state.Pin(), state.Pin()) {
+		return nil, nil, ErrComputePolicyUnread
+	}
+
+	current := self.Identity()
+	currentEngine, currentClient := follower.StandingPolicy()
+	if current == nil || current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId ||
+		current.ClientId != identity.ClientId || current.Generation != identity.Generation ||
+		self.ConfigFollower() != follower || currentEngine != engine || currentClient != client ||
+		client.State() != state || client.Fork() != nil || engine.installed.Load() != installed {
+		return nil, nil, ErrComputePolicyUnread
+	}
+	return state, installed, nil
 }
 
 // The block, nil for none. The caller must not change it.
