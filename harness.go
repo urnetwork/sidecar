@@ -6,7 +6,7 @@
 // every area emits through (HarnessEventSink).
 //
 // What it is built on are seams their owners fill: the router (INFER's), the context journal and its renderer (CTXH's
-// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the recURd skill and agent registration
+// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
 // (SKILL's, HarnessSkill), the run store and the gate, the approvals a waiting action watches, CTRUST's acknowledgment
 // store, BAL's purchase rights and kind 21's builder for the failure choice, and the host's foreground state on
 // phones. A seam left nil fails closed: no skill, no agent; no journal, no call, since a context that cannot be
@@ -31,8 +31,8 @@ import (
 )
 
 var (
-	// The recURd skill is not wired into this Harness, so no agent starts (R-HARN-7).
-	ErrHarnessSkillUnavailable = errors.New("the recURd skill is not available, so no agent starts")
+	// The sidecar skill is not wired into this Harness, so no agent starts (R-HARN-7).
+	ErrHarnessSkillUnavailable = errors.New("the sidecar skill is not available, so no agent starts")
 	// No context journal is wired, so no context can be journaled and no call is sent (IC-19).
 	ErrHarnessJournalUnavailable = errors.New("no context journal is wired, so no call is sent")
 	// The agent is running: Prompt is refused; use Steer or FollowUp.
@@ -45,7 +45,7 @@ var (
 	ErrHarnessSpecInvalid = errors.New("the agent's spec is not one this harness runs")
 )
 
-// The recURd skill as the Harness uses it (§20.5, §20.9): SKILL's SkillText and agent registration.
+// The sidecar skill as the Harness uses it (§20.5, §20.9): SKILL's SkillText and agent registration.
 type HarnessSkill interface {
 	// The skill's text for profile, which every agent's system message holds first (R-SKILL-1).
 	Text(profile HarnessProfile) (string, error)
@@ -194,7 +194,7 @@ type HarnessArgs struct {
 	Router InferRouter
 	// The context journal; nil sends no call.
 	Journal HarnessContextJournal
-	// The recURd skill; nil starts no agent.
+	// The sidecar skill; nil starts no agent.
 	Skill HarnessSkill
 	// The run store; nil starts no run.
 	Runs HarnessRunStore

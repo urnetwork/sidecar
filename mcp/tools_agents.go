@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The recURd skill's tools over MCP (DESIGN-COMPUTE §15.2, §20.10; SKILL-M11-07): agent_register, agent_summary,
+// The sidecar skill's tools over MCP (DESIGN-COMPUTE §15.2, §20.10; SKILL-M11-07): agent_register, agent_summary,
 // agent_list, agent_find, agent_send, agent_broadcast, agent_inbox and agent_close, answered by the network's
 // AgentsTools (the root's agents_tools.go), the one implementation the Harness registers too, so a Claude Code, Codex or
 // Cursor session reads the same arguments, tiers, refusals and data as a Harness agent.
@@ -50,7 +50,7 @@ var (
 		"your network's agent_repos feature is off: an Owner or Admin turns it on (the bot tab's first run, or ur admin "+
 			"settings --feature agent_repos)", false)
 	errMcpAgentsRepoAbsent = NewMcpError(McpCodeRefused,
-		"your member has no agents repo yet: your member's first device that runs the recURd skill creates it", true)
+		"your member has no agents repo yet: your member's first device that runs the sidecar skill creates it", true)
 	errMcpAgentsNameTaken = NewMcpError(McpCodeRefused,
 		"every name tried is another agent's: pick another name", false)
 	errMcpAgentsRegisterOther = NewMcpError(McpCodeRefused,
