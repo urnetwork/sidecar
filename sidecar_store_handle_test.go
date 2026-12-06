@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"sync"
@@ -196,5 +197,27 @@ func TestStoreHandleTrackerHoldsInUseThroughAMove(t *testing.T) {
 	withGenesis.GenesisSha256 = []byte{7}
 	if inUse := tracker.update(&withGenesis, []byte{7}, false); string(inUse.GenesisSha256) != string([]byte{7}) {
 		t.Fatal("a new genesis did not move InUse")
+	}
+}
+
+// Hosted keeps today's authlog/; a store a device holds keeps its own per genesis, so a new genesis is a new directory.
+func TestStorageCurrentAuthlogIsPerStore(t *testing.T) {
+	var first, second [sha256.Size]byte
+	first[0], second[0] = 1, 2
+	if name := sidecarAuthlogDirectoryFor(StorageModeHosted, first); name != sidecarAuthlogDirectoryName {
+		t.Fatalf("hosted authlog %q", name)
+	}
+	if name := sidecarAuthlogDirectoryFor(StorageModeHosted, second); name != sidecarAuthlogDirectoryName {
+		t.Fatalf("hosted authlog moved with genesis: %q", name)
+	}
+	island := sidecarAuthlogDirectoryFor(StorageModeIsland, first)
+	if island == sidecarAuthlogDirectoryName || island == sidecarAuthlogDirectoryFor(StorageModeIsland, second) {
+		t.Fatalf("island authlog %q is not per store", island)
+	}
+	if !isStoreName(island) {
+		t.Fatalf("island authlog %q is not a store name", island)
+	}
+	if island == sidecarAuthlogDirectoryFor(StorageModeNetwork, first) {
+		t.Fatalf("island and network stores share authlog %q", island)
 	}
 }
