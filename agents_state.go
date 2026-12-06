@@ -7,7 +7,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"time"
 )
 
 // The bot's versioned count across the member's harnesses.
@@ -16,8 +15,8 @@ type AgentsState struct {
 	ActiveCount int64 `json:"active_count"`
 }
 
-// The source may have left out some of the member's agents.
-var errAgentsStateIncomplete = errors.New("agents: the agent listing may be incomplete")
+// The source could not verify an exact count of the member's active agents.
+var errAgentsStateIncomplete = errors.New("agents: the active count could not be verified")
 
 // Counts recent status pushes by their card's verified writer, at one reading time.
 func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
@@ -41,7 +40,7 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 	for _, name := range names {
 		card, err := self.readCard(ctx, place, name)
 		if errors.Is(err, ErrAgentCardWithheld) {
-			continue
+			return nil, errAgentsStateIncomplete
 		}
 		if err != nil {
 			return nil, err
@@ -49,9 +48,13 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 		if card.Card == nil || card.Card.Person() || card.Card.IsRetired() {
 			continue
 		}
-		status, err := agentsReadStatus(ctx, place.agentsRepo, place.authority, place.memberId, card.Card, self.settings, now, alarm)
+		source := &agentsStateStatusRepo{AgentsRepoAccess: place.agentsRepo}
+		status, err := agentsReadStatus(ctx, source, place.authority, place.memberId, card.Card, self.settings, now, alarm)
 		if err != nil {
 			return nil, err
+		}
+		if !source.resolved(status) {
+			return nil, errAgentsStateIncomplete
 		}
 		if status.Status != nil && status.Age < maxStatusAge {
 			state.ActiveCount += 1
@@ -60,29 +63,38 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 	return state, nil
 }
 
-// Projects the count from a person's authenticated agents.list reply. Verified ages round down to whole seconds,
-// which preserves the strict 15-minute boundary. A capped name scan can look shorter if the reader passed over cards.
-func (self *AgentList) State() (*AgentsState, error) {
-	defaults := DefaultSkillSettings()
-	if self == nil || self.Agents == nil || self.More != 0 || self.Cursor != "" || self.UntrustedWithheld != 0 ||
-		defaults.CardListMaxCount <= len(self.Agents) {
+// Captures the history used by one status read for the count's completeness check.
+type agentsStateStatusRepo struct {
+	AgentsRepoAccess
+	history *EvsHistory
+	absent  bool
+}
+
+// Records the verified path history, including a path that EVS found absent.
+func (self *agentsStateStatusRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	history, err := self.AgentsRepoAccess.History(ctx, args)
+	if history == nil && err == nil {
 		return nil, errAgentsStateIncomplete
 	}
-	maxStatusAgeSeconds := int64(defaults.OfflineAfter / time.Second)
-	state := &AgentsState{Version: 1}
-	for _, agent := range self.Agents {
-		if agent == nil || agent.Stub != nil {
-			return nil, errAgentsStateIncomplete
-		}
-		if agent.Person || agent.Retired != "" || agent.Updated == "" {
-			continue
-		}
-		if agent.StatusAge < 0 {
-			return nil, errAgentsStateIncomplete
-		}
-		if agent.StatusAge < maxStatusAgeSeconds {
-			state.ActiveCount += 1
-		}
+	self.history, self.absent = history, errors.Is(err, ErrEvsPathAbsent)
+	return history, err
+}
+
+// An absent status requires every version to have been judged. A selected status only needs the verified history
+// through that version, which can precede an older gap or limit.
+func (self *agentsStateStatusRepo) resolved(status *AgentStatusRead) bool {
+	if self.absent {
+		return true
 	}
-	return state, nil
+	versions := self.history.Versions
+	if status.Status == nil {
+		// A scan limit or unavailable content can stop the status reader before it passes over every version.
+		return self.history.Whole && len(status.PassedOver) == len(versions)
+	}
+	if self.history.Whole {
+		return true
+	}
+	// Each version above the selected one must have been passed over, with successive version numbers.
+	newestVersion := versions[0].Version
+	return status.Version <= newestVersion && newestVersion-status.Version == uint64(len(status.PassedOver))
 }

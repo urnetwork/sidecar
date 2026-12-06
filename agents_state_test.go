@@ -92,3 +92,99 @@ func TestAgentsStateRefusesCappedCardScan(t *testing.T) {
 		t.Fatalf("the capped scan gave %+v, %v", state, err)
 	}
 }
+
+// A withheld card could belong to an active agent whose identity the reader cannot establish.
+func TestAgentsStateRefusesWithheldCardHistory(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop := world.client(world.laptop)
+	registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur-harness 1.0", Model: "local-gemma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := &AgentStatus{State: AgentStateWorking, Updated: world.now()}
+	if err := laptop.WriteStatus(world.ctx, &AgentStatusWrite{Name: registration.Name, Status: status}); err != nil {
+		t.Fatal(err)
+	}
+	world.forge(world.laptop, registration.Card)
+	world.settings.CardHistoryMaxCount = 1
+	if state, err := laptop.State(world.ctx); state != nil || !errors.Is(err, errAgentsStateIncomplete) {
+		t.Fatalf("the withheld card gave %+v, %v", state, err)
+	}
+}
+
+// A fresh status beyond the status reader's bound must never look like a proved absence.
+func TestAgentsStateRefusesCappedRecentStatusHistory(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	world.settings.SummaryHistoryMaxCount = 1
+	laptop := world.client(world.laptop)
+	registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur-harness 1.0", Model: "local-gemma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := &AgentStatus{State: AgentStateWorking, Updated: world.now()}
+	forged, err := EncodeAgentStatus(status, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := world.agentsRepo()
+	putWrongWriter := func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		repo.put(world.phone, agentStatusPath(registration.Name), forged)
+	}
+	putWrongWriter()
+	if state, err := laptop.State(world.ctx); err != nil || state == nil || state.ActiveCount != 0 {
+		t.Fatalf("the fully examined status history gave %+v, %v", state, err)
+	}
+	if err := laptop.WriteStatus(world.ctx, &AgentStatusWrite{Name: registration.Name, Status: status}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := laptop.State(world.ctx); err != nil || state == nil || state.ActiveCount != 1 {
+		t.Fatalf("the newest verified status gave %+v, %v", state, err)
+	}
+	putWrongWriter()
+	if state, err := laptop.State(world.ctx); state != nil || !errors.Is(err, errAgentsStateIncomplete) {
+		t.Fatalf("the capped history gave %+v, %v", state, err)
+	}
+}
+
+// A status needs the prefix through its own version. Proving absence needs every version and its judgment.
+func TestAgentsStateRequiresVerifiedStatusPrefix(t *testing.T) {
+	status := &AgentStatus{State: AgentStateWorking}
+	checks := []struct {
+		name     string
+		versions []*EvsHistoryVersion
+		whole    bool
+		read     *AgentStatusRead
+		resolved bool
+	}{
+		{
+			name:     "limit below the selected status",
+			versions: []*EvsHistoryVersion{{Version: 3}, {Version: 2}},
+			read:     &AgentStatusRead{Status: status, Version: 2, PassedOver: []uint64{3}},
+			resolved: true,
+		},
+		{
+			name:     "gap above the selected status",
+			versions: []*EvsHistoryVersion{{Version: 3}, {Version: 1}},
+			read:     &AgentStatusRead{Status: status, Version: 1, PassedOver: []uint64{3}},
+		},
+		{
+			name:     "unread older versions",
+			versions: []*EvsHistoryVersion{{Version: 3}},
+			read:     &AgentStatusRead{PassedOver: []uint64{3}},
+		},
+		{
+			name:     "listed version with unavailable contents",
+			versions: []*EvsHistoryVersion{{Version: 2}, {Version: 1}},
+			whole:    true,
+			read:     &AgentStatusRead{PassedOver: []uint64{2}},
+		},
+	}
+	for _, check := range checks {
+		source := &agentsStateStatusRepo{history: &EvsHistory{Versions: check.versions, Whole: check.whole}}
+		if got := source.resolved(check.read); got != check.resolved {
+			t.Errorf("%s resolved = %t, want %t", check.name, got, check.resolved)
+		}
+	}
+}
