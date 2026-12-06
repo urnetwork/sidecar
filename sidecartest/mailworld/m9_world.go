@@ -178,7 +178,7 @@ func (self *M9World) sign(purpose string, signedType bridge.SignedType, body []b
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  owner.SidecarId.Bytes(),
-		Signature: ed25519.Sign(owner.Key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(owner.Key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

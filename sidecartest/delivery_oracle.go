@@ -408,7 +408,7 @@ func deliveryOracleVerify(state *DeliveryOracleState, signedBytes []byte, purpos
 	if row == nil || len(row.GetIdentityPublicKey()) == 0 {
 		return signed, "the signer has no admitted identity key at the judged state"
 	}
-	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, row.GetIdentityPublicKey()); err != nil {
+	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, row.GetIdentityPublicKey()); err != nil {
 		return signed, "the signature does not verify under the signer's admitted identity key"
 	}
 	return signed, ""

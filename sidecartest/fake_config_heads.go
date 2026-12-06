@@ -132,7 +132,7 @@ func (self *FakeConfigHeadRef) PrepareConfigHead(ctx context.Context, head *side
 			return nil, err
 		}
 	} else {
-		signed.Signature = ed25519.Sign(self.key, bridge.SignedBytes("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body))
+		signed.Signature = SigningKeyOf(self.key).Sign("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body)
 	}
 	signedPush, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {

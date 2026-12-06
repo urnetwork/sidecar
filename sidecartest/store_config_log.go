@@ -290,7 +290,7 @@ func (self *configLogSuiteConfigRepo) through(version uint64) {
 			Body:     body,
 			SignerId: self.signer.sidecarId.Bytes(),
 			// §6.11's evs-push purpose
-			Signature: ed25519.Sign(self.signer.key, bridge.SignedBytes("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body)),
+			Signature: SigningKeyOf(self.signer.key).Sign("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body),
 			Type:      uint32(bridge.SignedType_SIGNED_EVS_PUSH),
 		})
 		self.versionPushes = append(self.versionPushes, signed)
@@ -317,7 +317,7 @@ func (self *configLogSuiteEnv) sign(signer configLogSuiteDevice, signedType brid
 	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(signer.key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
 	signedBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(signed)

@@ -1136,7 +1136,7 @@ func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forward
 		edit(delegation)
 	}
 	if keyId == nil {
-		keySha256 := sha256.Sum256(forwarding.Key.Public().(ed25519.PublicKey))
+		keySha256 := bridge.SigningPublicKeyHash(forwarding.Key.Public().(ed25519.PublicKey))
 		keyId = keySha256[:]
 	}
 	// written whole here, not through bridge.WindowDelegationSigned, whose own checks refuse to sign the malformed
@@ -1150,7 +1150,7 @@ func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forward
 		Body:      body,
 		SignerId:  bytes.Clone(forwarding.DelegationId),
 		KeyId:     bytes.Clone(keyId),
-		Signature: ed25519.Sign(forwarding.Key, bridge.SignedBytes(bridge.SignedPurposeWindowDelegation, signedType, body)),
+		Signature: SigningKeyOf(forwarding.Key).Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
 	})
 	if err != nil {
@@ -2494,7 +2494,7 @@ func (self *BridgeNet) SignDelegation(delegation *bridge.WindowDelegation, key e
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  bytes.Clone(delegation.GetSubjectSidecarId()),
-			Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: SigningKeyOf(key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}, nil)
@@ -3016,7 +3016,7 @@ func (self *BridgeNet) StartSender(senderDevice *BridgeNetDevice, settings *Brid
 			return &bridge.Signed{
 				Body:      body,
 				SignerId:  senderDevice.SidecarId().Bytes(),
-				Signature: ed25519.Sign(senderDevice.Device.Key, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: SigningKeyOf(senderDevice.Device.Key).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		}, bridgeSettings.WindowDelegation)
