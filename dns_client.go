@@ -123,7 +123,12 @@ type DnsClientArgs struct {
 	Settings *DnsClientSettings
 	// nil is real time.
 	Clock Clock
+	// Receives content-free write outcomes on legs with a support log.
+	SupportLog SupportLogWriter
 }
+
+// Installed by the native leg. The page leg uses the same write path with no support-log event.
+var dnsRecordWriteSupport func(log SupportLogWriter, err error)
 
 // The client. See the file header.
 type DnsClient struct {
@@ -135,6 +140,7 @@ type DnsClient struct {
 	networkId          Id
 	settings           *DnsClientSettings
 	clock              Clock
+	supportLog         SupportLogWriter
 
 	// the held zone's version, which a caller may wait on
 	version *MonitorValue[uint64]
@@ -172,6 +178,7 @@ func NewDnsClient(args *DnsClientArgs) (*DnsClient, error) {
 		networkId:          args.NetworkId,
 		settings:           settings,
 		clock:              clockOrReal(args.Clock),
+		supportLog:         args.SupportLog,
 		version:            NewMonitorValue[uint64](0),
 	}, nil
 }
@@ -345,8 +352,18 @@ func (self *DnsClient) WatchVersion() (uint64, chan struct{}) {
 }
 
 // POST /dns/records with request, under the decision of approval with effectKey when one is set. Marks the cache
-// stale on success, since the write moved the zone.
-func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, effectKey []byte) ([]byte, error) {
+// stale on success so the next read can pick up any zone change.
+func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, effectKey []byte) (_ []byte, err error) {
+	var receivedVersion bool
+	if dnsRecordWriteSupport != nil && self.supportLog != nil {
+		defer func() {
+			outcome := err
+			if outcome == nil && !receivedVersion {
+				outcome = ErrDnsClientReply
+			}
+			dnsRecordWriteSupport(self.supportLog, outcome)
+		}()
+	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("dns POST %s: a body that does not marshal", DnsRecordsPath)
@@ -359,10 +376,15 @@ func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, ef
 	if err != nil {
 		return nil, err
 	}
-	parsed := &DnsRecordsAnswer{}
-	if err := json.Unmarshal(answer, parsed); err != nil {
+	// A successful response includes a version, even when the records already matched or an effect was replayed.
+	// A missing version leaves the diagnostic unconfirmed while preserving the existing reply behavior.
+	var parsed struct {
+		Version *uint64 `json:"version"`
+	}
+	if err := json.Unmarshal(answer, &parsed); err != nil {
 		return nil, fmt.Errorf("%w: POST %s", ErrDnsClientReply, DnsRecordsPath)
 	}
+	receivedVersion = parsed.Version != nil
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -536,6 +558,7 @@ func (self *Sidecar) Dns() (*DnsClient, error) {
 		ForgetServiceToken: self.ForgetServiceToken,
 		NetworkId:          *networkId,
 		Clock:              self.settings.ClockOrReal(),
+		SupportLog:         self.settings.SupportLog,
 	})
 	if err != nil {
 		return nil, err
