@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -174,6 +175,144 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 	}
 	if note := firstSnapshot.render(first.Id(), first.Run().Id(), harnessSituationTestTokens); note != firstNote {
 		t.Errorf("previous copy changed to %q", note)
+	}
+}
+
+// The signed native Ask path counts each question until resolution and keeps disclosure waits separate.
+func TestHarnessSituationNoteCountsOnlyLiveNativeQuestions(t *testing.T) {
+	world := newTestHarnessToolCeilingWorld(t, testHarnessAskTools(), nil)
+	acks := newHarnessTestAcks()
+	broker := world.harness.UiBroker()
+	broker.acks = acks
+	openAgent := func(name string) HarnessAgent {
+		t.Helper()
+		agent, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: name, Model: harnessTestModel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agent
+	}
+	agent := openAgent("planner")
+	otherAgent := openAgent("verifier")
+	agentId, runId := agent.Id(), agent.Run().Id()
+	t.Cleanup(broker.AttachPerson(runId))
+	events := harnessCollect(t, agent)
+
+	const (
+		disclosureId  = "fixture:disclosure-canary"
+		questionText  = "Fixture question privacy canary"
+		questionTitle = "Ask fixture"
+		optionLabel   = "Fixture option canary"
+		description   = "Fixture description canary"
+		preview       = "Fixture preview canary"
+		otherAnswer   = "Fixture answer canary"
+	)
+	disclosureCtx, cancelDisclosure := context.WithCancel(t.Context())
+	disclosureAnswers := make(chan *harnessUiAnswer, 1)
+	disclosureDone := make(chan struct{})
+	t.Cleanup(func() {
+		cancelDisclosure()
+		<-disclosureDone
+	})
+	go func() {
+		defer close(disclosureDone)
+		response, err := broker.Ask(disclosureCtx, runId, agentId, &HarnessUiRequest{
+			Method: HarnessUiDisclosure, DisclosureId: disclosureId, DisclosureVersion: 1,
+		})
+		disclosureAnswers <- &harnessUiAnswer{response: response, err: err}
+	}()
+	uiEvents := events.until(t, HarnessEventUiRequest)
+	disclosure := uiEvents[len(uiEvents)-1].UiRequest()
+	if disclosure == nil || disclosure.Method != HarnessUiDisclosure || disclosure.DisclosureId != disclosureId {
+		t.Fatal("missing pending disclosure")
+	}
+	render := func(target HarnessAgent) string {
+		id, run := target.Id(), target.Run().Id()
+		snapshot := world.harness.situationSnapshot(t.Context(), id, run)
+		note := snapshot.render(id, run, harnessSituationTestTokens)
+		if note == "" {
+			t.Fatal("missing situation note")
+		}
+		return note
+	}
+	if note := render(agent); strings.Contains(note, "Waiting questions") {
+		t.Fatalf("disclosure alone contributed a question: %q", note)
+	}
+
+	questions := []HarnessQuestion{
+		{
+			Question: questionText,
+			Header:   questionTitle,
+			Options: []HarnessQuestionOption{
+				{Label: optionLabel, Description: description, Preview: preview},
+				{Label: "Second choice", Description: "Fixture second description"},
+			},
+		},
+		{
+			Question: "Fixture second question",
+			Header:   "Second",
+			Options: []HarnessQuestionOption{
+				{Label: "Local draft", Description: "Fixture draft description"},
+				{Label: "Printed draft", Description: "Fixture print description"},
+			},
+		},
+	}
+	args, err := json.Marshal(struct {
+		Questions []HarnessQuestion `json:"questions"`
+	}{Questions: questions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessToolsCall([3]string{"ask", HarnessToolAskPerson, string(args)}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "Prepare the fixture report.")
+	askEvents := events.until(t, HarnessEventQuestion)
+	request := askEvents[len(askEvents)-1].Question()
+	if request == nil || !request.Attended || request.RunId != runId || request.AgentId != agentId || len(request.Questions) != 2 {
+		t.Fatal("the native tool did not raise the two-question card")
+	}
+	if note := render(otherAgent); strings.Contains(note, "Waiting questions") {
+		t.Fatalf("another run received the waiting count: %q", note)
+	}
+	if world.harness.situationSnapshot(t.Context(), otherAgent.Id(), runId) != nil {
+		t.Fatal("mismatched run and agent selected a snapshot")
+	}
+	waiting := render(agent)
+	if !strings.HasSuffix(waiting, "\nWaiting questions 2") {
+		t.Errorf("two individual questions rendered %q", waiting)
+	}
+	if err := agent.Prompt(t.Context(), "A different fixture prompt.", nil); !errors.Is(err, ErrHarnessAgentRunning) {
+		t.Fatalf("fresh prompt while Ask was live: %v", err)
+	}
+
+	answerText := otherAnswer
+	if err := world.harness.AnswerQuestion(agentId, runId, &HarnessQuestionResponse{
+		Id: request.Id,
+		Answers: []HarnessQuestionAnswer{
+			{Question: 0, Choices: []int{0}},
+			{Question: 1, Other: &answerText},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events.until(t, HarnessEventQuestionAnswered)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if pending := broker.Pending(runId); len(pending) != 1 || pending[0].Id != disclosure.Id {
+		t.Fatal("the native answer changed the disclosure wait")
+	}
+	settled := render(agent)
+	if strings.Contains(settled, "Waiting questions") {
+		t.Errorf("fresh capture carried a resolved question: %q", settled)
+	}
+	for _, canary := range []string{questionText, questionTitle, optionLabel, description, preview, otherAnswer, disclosureId} {
+		if strings.Contains(waiting, canary) || strings.Contains(settled, canary) {
+			t.Errorf("the situation note carried %q", canary)
+		}
+	}
+	cancelDisclosure()
+	if answer := harnessAwaitAnswer(t, disclosureAnswers); !errors.Is(answer.err, context.Canceled) {
+		t.Fatalf("disclosure cleanup: %v", answer.err)
 	}
 }
 

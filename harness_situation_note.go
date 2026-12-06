@@ -22,12 +22,13 @@ const (
 
 // A copy scoped to one live native run and agent. Only values eligible for the trusted note are held.
 type harnessSituationSnapshot struct {
-	agentId     Id
-	runId       Id
-	at          time.Time
-	profile     HarnessProfile
-	deviceLabel string
-	work        *harnessSituationWork
+	agentId              Id
+	runId                Id
+	at                   time.Time
+	profile              HarnessProfile
+	deviceLabel          string
+	work                 *harnessSituationWork
+	waitingQuestionCount int
 }
 
 // Counts from the current committed Work plan. Reported items include named lists and unitless batches.
@@ -59,6 +60,12 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
 		snapshot.deviceLabel = network.sidecar.situationDeviceLabel(at)
+	}
+	if self.questions != nil {
+		// One live Ask card can hold several individual questions.
+		if pending := self.PendingQuestions(agentId, runId); len(pending) == 1 {
+			snapshot.waitingQuestionCount = len(pending[0].Questions)
+		}
 	}
 	current, err := self.workAgent(agentId, runId)
 	if err != nil || current != agent || ctx.Err() != nil {
@@ -165,6 +172,9 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens f
 	}
 	if work := self.work; work != nil && 0 <= work.openStepCount && 0 <= work.openItemCount {
 		lines = append(lines, fmt.Sprintf("Open steps %d\nOpen reported items %d", work.openStepCount, work.openItemCount))
+	}
+	if count := self.waitingQuestionCount; 0 < count {
+		lines = append(lines, fmt.Sprintf("Waiting questions %d", count))
 	}
 	note := strings.Join(lines, "\n")
 	if harnessSituationNoteMaxBytes < len(note) {
