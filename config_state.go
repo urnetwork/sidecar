@@ -433,7 +433,8 @@ func (self *ConfigState) RegisteredKey(keyId []byte) *bridge.KeyRow {
 // key and every check under it fails closed. Before base 1 the Genesis owner's device has no row, and the Genesis
 // names its key.
 func (self *ConfigState) IdentityKey(sidecarId Id) []byte {
-	if row := self.sidecars[sidecarId]; row != nil {
+	// a Genesis owner's row may hold no hash (configLoadRows), and the Genesis then names its key
+	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityKeySha256()) != 0 {
 		return self.signingKey(row.GetIdentityKeySha256())
 	}
 	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
