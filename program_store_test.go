@@ -246,6 +246,55 @@ func TestProgramStoreDefinitionSnapshotRequiresEveryWriterLink(t *testing.T) {
 	}
 }
 
+// A signed definition in an unfamiliar body format makes the complete catalog unavailable.
+func TestProgramStoreDefinitionSnapshotRefusesUnknownBodyVersion(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	firstRecord, secondRecord := first.open(), second.open()
+	store, writer := testOpenProgramStore(t, firstRecord), testOpenProgramStore(t, secondRecord)
+	program := testVaultProgram()
+	known := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	if err := firstRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err := store.DefinitionSnapshot(t.Context()); err != nil || snapshot == nil ||
+		len(snapshot.Versions) != 1 || snapshot.Versions[0].EntryId != known.EntryId {
+		t.Fatalf("catalog with the supported definition: %+v, %v", snapshot, err)
+	}
+
+	rename := *program
+	rename.Name = "Renamed by a future writer"
+	future := testPutVaultProgram(t, writer, &rename, &known.EntryId, sidecar.RecordSourceApprover)
+	entries, err := sidecar.NewRecordChainStore(second.store, second.sidecarId).Pending(world.vaultId)
+	if err != nil || len(entries) != 1 || entries[0].EntryId != future.EntryId {
+		t.Fatalf("signed pending definition: %v", err)
+	}
+	defer entries[0].Clear()
+	// Simulate a future envelope version with the same signed header, commitment and encrypted body.
+	const futureBodyVersion = 4
+	entries[0].Version = futureBodyVersion
+	second.pushHand([]uint64{1}, entries, nil)
+
+	if snapshot, err := store.DefinitionSnapshot(t.Context()); snapshot != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+		t.Errorf("catalog with an unsupported definition: %+v, %v", snapshot, err)
+	}
+	entry, ok := firstRecord.Reader().Entry(world.vaultId, future.EntryId)
+	if !ok || entry.State != sidecar.RecordEntryLive || entry.Version != futureBodyVersion ||
+		entry.Kind() != sidecar.RecordKindProgram || !entry.BodyGeneric || entry.BodyInvalid ||
+		entry.Body != nil || len(entry.Sealed) == 0 {
+		t.Fatal("the reader must verify and open the future entry as a generic body")
+	}
+	if _, complete := firstRecord.Reader().Streams(world.vaultId); !complete {
+		t.Fatal("the writer ref listing must be complete")
+	}
+	if version, err := store.Get(t.Context(), program.Id); err != nil || version == nil || version.EntryId != known.EntryId {
+		t.Errorf("lookup lost the earlier proved version: %+v, %v", version, err)
+	}
+	if versions, err := store.List(t.Context()); err != nil || len(versions) != 1 || versions[0].EntryId != known.EntryId {
+		t.Errorf("list lost the earlier proved version: %+v, %v", versions, err)
+	}
+}
+
 func TestProgramStoreSourceApproverForPersonsActs(t *testing.T) {
 	world := newTestRecordWorld(t)
 	record := world.device(true).open()

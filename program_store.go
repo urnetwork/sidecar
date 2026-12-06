@@ -519,7 +519,7 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 				if entry.Kind() != RecordKindProgram {
 					continue
 				}
-				if view != nil && !entry.State.KeyGone() && (entry.State.BodyAway() || entry.BodyInvalid) {
+				if view != nil && !entry.State.KeyGone() && (entry.State.BodyAway() || entry.BodyInvalid || entry.BodyGeneric) {
 					return
 				}
 				id := entry.EntryId
