@@ -206,13 +206,12 @@ func TestUrHarnessInstructionsEditFailures(t *testing.T) {
 					return failed
 				}
 				return os.WriteFile(path, []byte(row.text), 0o600)
-
-				if !errors.Is(err, row.err) {
-					t.Fatalf("edit returned %v", err)
-				}
-				if _, err := os.Stat(filepath.Dir(editPath)); !os.IsNotExist(err) {
-					t.Fatalf("failed edit was kept: %v", err)
-				}
 			})
+		if !errors.Is(err, row.err) {
+			t.Fatalf("%s: edit returned %v", row.name, err)
+		}
+		if _, err := os.Stat(filepath.Dir(editPath)); !os.IsNotExist(err) {
+			t.Fatalf("%s: failed edit was kept: %v", row.name, err)
+		}
 	}
 }

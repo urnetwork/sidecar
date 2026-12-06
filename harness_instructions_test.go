@@ -8,8 +8,10 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/hpke"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -134,7 +136,10 @@ func TestHarnessStandingInstructionsSignedVault(t *testing.T) {
 // is read-only and has no consent from the vault owner.
 func newTestHarnessInstructionsReadOnly(t *testing.T) (*testSafetyApprovalWorld, *Sidecar, testConfigDevice) {
 	t.Helper()
-	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Owner's standing instructions."}`)
+	const content = `{"version":1,"instructions":"Owner's standing instructions."}`
+	world := newTestSafetyApprovalWorld(t, content)
+	// A segment gives the shared read an object to receipt before decryption.
+	world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(content), segment: true})
 	net := world.config
 	adminMemberId, admin := net.consentedMember("instructions admin member")
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
@@ -184,9 +189,11 @@ func newTestHarnessInstructionsReadOnly(t *testing.T) (*testSafetyApprovalWorld,
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
+	settings := cheapKeychainSettings()
+	settings.Clock = world.attest.clock
 	core := &Sidecar{
 		ctx: ctx, cancel: cancel, instance: instance, networkId: &net.networkId, identity: identity,
-		coreSecrets: secrets, settings: cheapKeychainSettings(), clock: world.attest.clock, log: NewNoopLogger(),
+		coreSecrets: secrets, settings: settings, clock: settings.Clock, log: NewNoopLogger(),
 	}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
 	client.configLog.Store(net.log)
@@ -198,13 +205,102 @@ func newTestHarnessInstructionsReadOnly(t *testing.T) (*testSafetyApprovalWorld,
 	}
 	evs.args.NetworkId = net.networkId
 	evs.args.Identity = replica.activeIdentity
+	evs.args.Sign = core.Sign
 	evs.args.Config = replica.verifiedConfig
 	core.memberReplica = replica
 	core.configFollower.Store(replica.follower)
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(sidecarModelsComponentName, newSidecarModels, nil),
 	}))
+	bindTestHarnessInstructionsReceipts(t, world.vault, core, replica, client, device)
 	return world, core, device
+}
+
+// Uses the member replica's production record binding and serves the
+// receipt's segment upload and signed deposit inside the fixture.
+func bindTestHarnessInstructionsReceipts(t *testing.T, vault *evsTestWorld, core *Sidecar, replica *MemberReplica,
+	config *ConfigClient, device testConfigDevice) {
+	t.Helper()
+	evs := replica.evs
+	record, err := core.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record.bindMemberReplica(config, evs, func() bool {
+		return core.MemberReplica() == replica && replica.Config() == config
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key, err := hpke.MLKEM768X25519().GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoId := vault.repoId
+	evs.args.Gkm = &mailSendCheckpointGkm{GkmClient: evs.args.Gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("instructions receipt group"), Generation: 1,
+		Commitment: evsTestBytes("instructions receipt commitment", 32),
+		PublicKey:  key.PublicKey().Bytes(), NotAfter: evs.clock.Now().Add(time.Hour),
+	}}
+	uploads := newEvsTestPushServer(t, &evsTestWorld{
+		repoId: repoId, signer: &evsTestSigner{sidecarId: device.sidecarId, privateKey: device.key}, segments: map[string][]byte{},
+	})
+	refId := EvsDepositRefId(repoId, device.sidecarId)
+	base := EvsChainStart(repoId, refId)
+	pushPath := "/evs/v1/repos/" + evsUrlId(repoId) + "/push"
+	handler := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPut {
+			uploads.serveSegment(response, request)
+			return
+		}
+		if request.Method != http.MethodPost || request.URL.Path != pushPath {
+			vault.ServeHTTP(response, request)
+			return
+		}
+		body, err := io.ReadAll(request.Body)
+		deposit := &protocol.EvsPushRequest{}
+		if err != nil || proto.Unmarshal(body, deposit) != nil {
+			t.Error("the fixture received an unreadable receipt deposit request")
+			response.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		statement, err := ParseEvsStatement(deposit.GetStatement())
+		if err != nil {
+			t.Errorf("the receipt deposit statement did not parse: %v", err)
+			response.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		state := config.State()
+		auth := newConfigRecordAuth(state, core.clock.Now())
+		push := statement.Push
+		receipts := deposit.GetReceipts()
+		if !auth.ReceiptOnly(repoId, device.sidecarId) || !proto.Equal(push.GetAuth(), auth.Pin()) ||
+			statement.Verify(auth.IdentityKey(device.sidecarId)) != nil || !bytes.Equal(push.GetRepoId(), repoId.Bytes()) ||
+			!bytes.Equal(push.GetRefId(), refId.Bytes()) || !bytes.Equal(push.GetOwnerSidecarId(), device.sidecarId.Bytes()) ||
+			!bytes.Equal(push.GetSignerSidecarId(), device.sidecarId.Bytes()) || !bytes.Equal(push.GetClientId(), core.Identity().ClientId.Bytes()) ||
+			push.GetRefKind() != uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT) || push.GetBaseVersion() != 0 ||
+			!bytes.Equal(push.GetBaseChain(), base[:]) || len(receipts) != 1 ||
+			!bytes.Equal(receipts[0].GetUploaderSidecarId(), device.sidecarId.Bytes()) {
+			t.Error("the receipt deposit lacked the reader's signature, standing authority or uploaded segment")
+			response.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if _, err := EvsCheckPayload(statement, deposit.GetPayload()); err != nil {
+			t.Errorf("the signed receipt deposit payload did not verify: %v", err)
+			response.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		next := EvsChainNext(base, Id(push.GetPushId()), statement.Sha256)
+		reply, err := proto.Marshal(&protocol.EvsPushReply{
+			Version: 1, DepositHead: &protocol.EvsDepositHead{Version: 1, Chain: next[:]},
+		})
+		if err != nil {
+			t.Errorf("the receipt acknowledgement did not encode: %v", err)
+			response.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		response.Write(reply)
+	})
+	evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: handler})
 }
 
 // The owner's explicit vault share supplies read access without granting the
@@ -221,6 +317,24 @@ func TestHarnessStandingInstructionsNativeSharedReader(t *testing.T) {
 	read, err := core.HarnessInstructions(t.Context())
 	if err != nil || read.Text != "Owner's standing instructions." || read.VaultId != world.vault.repoId || world.vault.reads == 0 {
 		t.Fatalf("shared reader did not open the member's own vault: %+v, %v", read, err)
+	}
+	record, err := core.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipts, err := record.Receipts().readDocuments(read.VaultId)
+	if err != nil || len(receipts) != 1 {
+		t.Fatalf("the shared read kept %d receipts: %v", len(receipts), err)
+	}
+	path := world.vault.paths[MemberHarnessConfigPath]
+	entry := &protocol.EvsEntryVersion{}
+	if err := proto.Unmarshal(path.versions[path.newest].entryBytes, entry); err != nil || len(entry.GetChain()) != 1 {
+		t.Fatalf("the fixture did not have one instruction segment: %v", err)
+	}
+	receipt := receipts[0]
+	if receipt.CommittedDay == "" || receipt.Purpose != uint32(RecordReadPurposeRead) || len(receipt.ObjectIds) != 1 ||
+		!bytes.Equal(receipt.ObjectIds[0], entry.GetChain()[0].GetId()) {
+		t.Fatalf("the shared read did not commit a receipt for its instruction segment: %+v", receipt)
 	}
 	if err := core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, read.VaultId, read.Text, "replacement"); err == nil {
 		t.Fatal("the read-only share allowed an edit")
