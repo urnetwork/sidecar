@@ -6,8 +6,10 @@ The sending workspace retains its current ten implementation slots. None is in t
 
 ## Start here
 
+- Download the pinned repository bundles with Git LFS and verify the exact ledger using the [transfer instructions](handoff/split1/README.md).
+
 - Start with [HANDOFF](HANDOFF.md), [Storage handoff](STORAGE-HANDOFF.md), and [Signatures handoff](SIGNATURES-HANDOFF.md). Use the current Sidecar design for later corrections, including owner decision 822. The separate scheduler packet contains the detailed build plans and owner resolutions.
-- The separate ownership ledger, `state/split1-tracks.json`, contains the exact original scheduler briefs, files, task IDs, branch observations and prior holds. A listed local ref or commit may require a bundle or approved transfer before it is reachable from another checkout. The complete track inventory is below.
+- The separate ownership ledger, [`state/split1-tracks.json`](handoff/split1/state/split1-tracks.json), contains the exact original scheduler briefs, files, task IDs, branch observations and prior holds. A listed local ref or commit may require a bundle or approved transfer before it is reachable from another checkout. The complete track inventory is below.
 - Before editing, sync or import the approved starting refs into private track worktrees. Inspect existing drafts and test receipts, then agree on shared-file order with the local developer. Report exact base and final commit/tree, test commands and raw first/terminal output, process drain, unresolved dependencies, and any source rework at handback.
 - Work on each repository’s `sidecar` line using isolated `sc/<track>` branches. Follow the normal repository and integrated gates. Keep production enrollment, real credentials, release-key ceremonies and deployment with their authorized owners. Connect pushes need separate owner approval.
 
