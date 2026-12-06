@@ -157,6 +157,8 @@ type harnessAgent struct {
 	workActivity agentWorkActivity
 	// The final numbers kept by a closing agent while its last private views drain.
 	closedWorkProgress *agentWorkTerminal
+	// The final report requested by an admitted local Work observer.
+	workCloseReport *harnessWorkCloseReport
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
@@ -832,6 +834,7 @@ func (self *harnessAgent) Close() {
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
 	self.stateLock.Unlock()
+	self.captureClosedWork()
 	self.refreshEntryWorkProgress()
 	self.workEvents.wait()
 	close(done)
