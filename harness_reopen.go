@@ -289,6 +289,8 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.
 func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harnessAgent, error) {
+	// Own the saved ceiling before the reader or startup callbacks run.
+	toolCeiling := slices.Clone(open.Tools)
 	if self.skill == nil {
 		return nil, ErrHarnessSkillUnavailable
 	}
@@ -310,8 +312,13 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	// the leaf: the last node the run journaled that is no failed call's output beside the path
 	leafKey := ""
+	leafSequence := uint64(0)
 	for i := len(order) - 1; 0 <= i; i-- {
-		entry := keyNodes[order[i]].Entry
+		node := keyNodes[order[i]]
+		if leafKey != "" && node.recordSequence <= leafSequence {
+			continue
+		}
+		entry := node.Entry
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
 			parentKey, _ := entry.ParentId()
 			if parent := keyNodes[parentKey]; parent != nil {
@@ -326,7 +333,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		leafKey = order[i]
-		break
+		leafSequence = node.recordSequence
+		if leafSequence == 0 {
+			// Readers without a signed sequence supply journal order.
+			break
+		}
 	}
 	path := []*HarnessJournalNode{}
 	for key := leafKey; key != ""; {
@@ -371,7 +382,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, open.Tools, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +412,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: open.Tools, Parent: open.Parent,
+	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
@@ -427,6 +438,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
+		meter:        harnessRestoreMeter(nodes),
 	}
 	close(agent.idle)
 	if open.Parent != nil {

@@ -57,6 +57,7 @@ type InferModelsEntry struct {
 	ContextWindow    int64           `json:"context_window"`
 	MaxOutput        int64           `json:"max_output"`
 	Tools            bool            `json:"tools"`
+	HarnessMode      HarnessMode     `json:"harness_mode,omitempty"`
 	StructuredOutput bool            `json:"structured_output"`
 	Modalities       []InferModality `json:"modalities"`
 	License          string          `json:"license,omitempty"`
@@ -137,6 +138,7 @@ func InferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			ContextWindow:    entry.ContextWindow,
 			MaxOutput:        entry.MaxOutput,
 			Tools:            entry.Tools,
+			HarnessMode:      entry.HarnessMode,
 			StructuredOutput: entry.StructuredOutput,
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
@@ -146,9 +148,13 @@ func InferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Remote:           entry.Remote,
 			Signed:           entry.Kind == InferCatalogKindLocal,
 		}
-		if entry.remote() && policy != nil {
-			_, _, uncovered := inferPolicyCovers(policy, entry)
-			listed.Signed = uncovered == ""
+		if entry.policyChanged(policy) {
+			listed.HarnessMode = HarnessModeGuided
+			if listed.Unavailable == "" {
+				listed.Unavailable = inferPolicyChangedMessage
+			}
+		} else if entry.remote() && policy != nil {
+			listed.Signed = entry.matchesPolicyModel()
 		}
 		if entry.Kind == InferCatalogKindLocal && entry.Local != nil {
 			local := &InferModelsLocal{

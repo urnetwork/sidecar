@@ -251,6 +251,8 @@ type ComputePolicyModel struct {
 	Model string `json:"model"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
+	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
+	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -330,13 +332,15 @@ type ComputePolicyDirectTarget struct {
 	Path string `json:"path"`
 }
 
-// One model a direct provider may serve: its provider id, retention rule and route come from here alone, and the
-// unsigned catalog adds only prices and capacity (§5.4).
+// One model a direct provider may serve. Its provider id, retention rule, route and Harness mode come from here.
+// The unsigned catalog adds prices and capacity (§5.4).
 type ComputePolicyDirectModel struct {
 	// The model part of its canonical names.
 	Model string `json:"model"`
 	// The id the provider knows it by.
 	ProviderModelId string `json:"provider_model_id"`
+	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
+	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).
@@ -502,12 +506,20 @@ func (self *ComputePolicyProvider) Profile(id string) *ComputePolicyProfile {
 
 // The provider id the policy pins for model, or empty where it lists none.
 func (self *ComputePolicyProvider) ProviderModelId(model string) string {
-	for _, entry := range self.Models {
-		if entry.Model == model {
-			return entry.ProviderModelId
-		}
+	if entry := self.Model(model); entry != nil {
+		return entry.ProviderModelId
 	}
 	return ""
+}
+
+// The TEE model whose model part is model, or nil.
+func (self *ComputePolicyProvider) Model(model string) *ComputePolicyModel {
+	for _, entry := range self.Models {
+		if entry.Model == model {
+			return entry
+		}
+	}
+	return nil
 }
 
 // The direct model whose model part is model, or nil.

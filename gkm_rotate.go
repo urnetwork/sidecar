@@ -139,6 +139,9 @@ func (self *gkmGroupManager) mayRotate(state GkmAuthView, holders GkmHolders, at
 	if !gkmRowStanding(row) || gkmRowReadOnly(row) {
 		return fmt.Errorf("%w: a revoked, parked or read_only device signs no rotation", ErrGkmNotWriter)
 	}
+	if configRowEnclave(row) {
+		return fmt.Errorf("%w: an agents' enclave cannot sign a rotation", ErrGkmNotWriter)
+	}
 	if !gkmHolderOrCovered(state, holders, self.repoId, sidecarId, at) {
 		return fmt.Errorf("%w: no key holder at this state", ErrGkmNotWriter)
 	}
@@ -188,6 +191,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			at = parentTime
 		}
 
+		enclave := configRowEnclave(state.SidecarRow(client.args.SidecarId))
 		// a generation gkm already holds past this one is a winner, as a 412's is
 		newer, err := client.args.Api.Generations(ctx, self.repoId, pins.groupId, parent.GetGeneration())
 		if err != nil {
@@ -198,6 +202,9 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			if draft := self.storedDraft(); draft != nil && draft.generation.Rotate.GetGeneration() == parent.GetGeneration()+1 {
 				standing := &protocol.GenRotate{}
 				if err := proto.Unmarshal(newer.GetGenerations()[0].GetBody(), standing); err == nil && bytes.Equal(standing.GetCommitment(), draft.generation.Rotate.GetCommitment()) {
+					if enclave {
+						return nil, fmt.Errorf("%w: an agents' enclave cannot adopt its own rotation draft", ErrGkmNotWriter)
+					}
 					return self.claimed(draft)
 				}
 			}
@@ -224,6 +231,9 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 				return nil, err
 			}
 			continue
+		}
+		if enclave {
+			return nil, fmt.Errorf("%w: an agents' enclave cannot submit a rotation", ErrGkmNotWriter)
 		}
 		key, winner, err := self.claim(ctx, pins.groupId, draft)
 		if err != nil {

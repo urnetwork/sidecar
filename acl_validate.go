@@ -8,8 +8,8 @@
 //	              entry defines unless SCIM keeps it (group:<name>@<domain>, §7.6)
 //	approvers     autogroup:sponsor or autogroup:dst-owner outside approver, which the parser refuses as well
 //	tags          a tag named anywhere that tagOwners does not list
-//	ports         an ip field on a rule with no subject or ip: destination, or allowing neither dial nor route, and
-//	              a via on a rule that does not allow route
+//	ports         an ip field on a rule with no subject, ip:, listener: or * destination, or allowing neither dial nor
+//	              route, and a via on a rule that does not allow route
 //	overruns      the tier's acl_rules, acl_groups, acl_requests and acl_network_shares (§20.4)
 //	paths         an evs: resource that is a path (X2), which the parser refuses as well
 //	owner-bound   a read, write or admin on a vault, mailbox or secret repo, which only its owner's EvsShare or the
@@ -210,7 +210,7 @@ func (self *aclValidator) grant(rule string, grant *AclGrant) {
 		portable := false
 		for _, resource := range grant.Dst {
 			switch resource.Kind {
-			case AclResourceSubject, AclResourceIp, AclResourceAll:
+			case AclResourceSubject, AclResourceIp, AclResourceAll, AclResourceListener:
 				portable = true
 			}
 		}
