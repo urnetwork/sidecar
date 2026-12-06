@@ -132,6 +132,30 @@ func TestHarnessSituationWorktreeReadsNativeFacts(t *testing.T) {
 	if got := world.harness.situationWorktree(t.Context(), agent.Id(), other.Run().Id()); got != nil {
 		t.Fatalf("a different run selected a worktree: %+v", got)
 	}
+	var counted string
+	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), func(text string) (int64, error) {
+		counted = text
+		return harnessSituationTestTokens(text)
+	})
+	if note != counted || !strings.HasPrefix(note, "Situation\nLocal time ") {
+		t.Fatalf("note %q, counted text %q", note, counted)
+	}
+	lines := strings.Split(note, "\n")
+	for _, want := range []string{
+		"Profile local",
+		"Worktree status 1 staged, 1 unstaged, 1 untracked, 0 conflicts",
+		"Recent commits " + fourth.String() + " " + third.String() + " " + second.String(),
+		`Worktree branch "topic/Current"`,
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("missing %q in %q", want, note)
+		}
+	}
+	for _, withheld := range []string{"private-other-run", "private subject", "private file", "tracked.txt", "untracked-private-path"} {
+		if strings.Contains(note, withheld) {
+			t.Errorf("note exposed %q in %q", withheld, note)
+		}
+	}
 	if content, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(gitConfigName))); err != nil || !bytes.Equal(content, config) {
 		t.Fatalf("read changed the config: %q, %v", content, err)
 	}
@@ -139,6 +163,45 @@ func TestHarnessSituationWorktreeReadsNativeFacts(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("read materialized %q: %v", name, err)
 		}
+	}
+}
+
+// An overlong branch leaves room for counted status, history and the run facts.
+func TestHarnessSituationNoteLeavesOutOversizeBranch(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	branch := strings.Repeat("a", 180) + "/" + strings.Repeat("b", 180)
+	repository, _ := harnessSituationGitTestRepository(t, agent, ".", branch)
+	headId := gitTestCommit(t, repository.Objects(), EvsGitEmptyTreeOid, nil, "head")
+	if err := repository.Refs().Set(GitBranchPrefix+branch, headId); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	if snapshot == nil || snapshot.branch != branch {
+		t.Fatalf("fixture branch was not read: %+v", snapshot)
+	}
+
+	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), harnessSituationTestTokens)
+	if len(note) > harnessSituationNoteMaxBytes || strings.Contains(note, "Worktree branch") ||
+		!strings.Contains(note, "\nProfile local") || !strings.Contains(note, "\nWorktree status ") ||
+		!strings.Contains(note, "\nRecent commits "+headId.String()) {
+		t.Fatalf("the branch displaced other note facts: %q", note)
+	}
+}
+
+// Counting a note that outlasts its prompt never returns the prior prompt's facts.
+func TestHarnessSituationNoteDropsChangedPrompt(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.run.startPrompt()
+	counted := false
+	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), func(text string) (int64, error) {
+		counted = true
+		agent.run.startPrompt()
+		return harnessSituationTestTokens(text)
+	})
+	if !counted || note != "" {
+		t.Fatalf("the prior prompt's note rendered: %q (counted: %t)", note, counted)
 	}
 }
 

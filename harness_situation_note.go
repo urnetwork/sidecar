@@ -29,6 +29,7 @@ type harnessSituationSnapshot struct {
 	deviceLabel          string
 	work                 *harnessSituationWork
 	waitingQuestionCount int
+	worktreeLines        []string
 }
 
 // Counts from the current committed Work plan. Reported items include named lists and unitless batches.
@@ -52,11 +53,11 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 	}
 
 	snapshot := &harnessSituationSnapshot{
-		agentId:     agentId,
-		runId:       runId,
-		at:          at,
-		profile:     agent.profile,
-		work:        agent.run.situationWork(),
+		agentId: agentId,
+		runId:   runId,
+		at:      at,
+		profile: agent.profile,
+		work:    agent.run.situationWork(),
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
 		snapshot.deviceLabel = network.sidecar.situationDeviceLabel(at)
@@ -179,6 +180,11 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens f
 	note := strings.Join(lines, "\n")
 	if harnessSituationNoteMaxBytes < len(note) {
 		return ""
+	}
+	for _, line := range self.worktreeLines {
+		if len(note)+1+len(line) <= harnessSituationNoteMaxBytes {
+			note += "\n" + line
+		}
 	}
 	if count, err := countTokens(note); err != nil || count <= 0 || harnessSituationNoteMaxTokens < count {
 		return ""

@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -51,6 +52,56 @@ type harnessSituationGitStatus struct {
 	unstagedPathCount   int
 	untrackedEntryCount int
 	conflictPathCount   int
+}
+
+// Captures and counts the current prompt's native facts. A caller supplies the selected model's exact counter.
+func (self *Harness) situationNote(ctx context.Context, agentId Id, runId Id, countTokens func(string) (int64, error)) string {
+	if ctx.Err() != nil || countTokens == nil {
+		return ""
+	}
+	agent, err := self.workAgent(agentId, runId)
+	if err != nil || agent.profile != HarnessProfileLocal {
+		return ""
+	}
+	promptCount := agent.run.PromptCount()
+	worktree := self.situationWorktree(ctx, agentId, runId)
+	snapshot := self.situationSnapshot(ctx, agentId, runId)
+	if snapshot == nil || agent.run.PromptCount() != promptCount {
+		return ""
+	}
+	snapshot.worktreeLines = worktree.noteLines()
+	note := snapshot.render(agentId, runId, countTokens)
+	current, err := self.workAgent(agentId, runId)
+	if err != nil || current != agent || agent.run.PromptCount() != promptCount || ctx.Err() != nil {
+		return ""
+	}
+	return note
+}
+
+// Formats only the bounded reader's Git facts. A long branch yields space to the status and commit ids.
+func (self *harnessSituationWorktree) noteLines() []string {
+	if self == nil {
+		return nil
+	}
+	lines := make([]string, 0, 3)
+	if status := self.status; status != nil {
+		lines = append(lines, fmt.Sprintf("Worktree status %d staged, %d unstaged, %d untracked, %d conflicts",
+			status.stagedPathCount, status.unstagedPathCount, status.untrackedEntryCount, status.conflictPathCount))
+	}
+	if len(self.commitIds) != 0 {
+		commitIds := make([]string, len(self.commitIds))
+		for i, commitId := range self.commitIds {
+			commitIds[i] = commitId.String()
+		}
+		lines = append(lines, "Recent commits "+strings.Join(commitIds, " "))
+	}
+	switch {
+	case self.detached:
+		lines = append(lines, "Worktree head detached")
+	case self.branch != "":
+		lines = append(lines, fmt.Sprintf("Worktree branch %q", self.branch))
+	}
+	return lines
 }
 
 // Reads only the named local agent's current workspace. The result carries no paths or free-form Git text.
