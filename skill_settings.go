@@ -52,7 +52,21 @@ type SkillSettings struct {
 	// How many parents a message's landing walks up for a child with no repo of its own (AgentsClient.AgentRepo): 16,
 	// deeper than any launch tree a Harness's eight concurrent agents make. Positive.
 	AncestorWalkMaxCount int
-	// The most words a rendering of the skill's text holds (§20.9): 1,500, for every profile. Positive.
+
+	// The integration skills (§20.9).
+	// Names carried by this release. A feature switch can still withhold one.
+	Installed []string
+	// Allowed QuotaLimits.Tier values by skill name. A missing row withholds the skill.
+	Tiers map[string][]string
+	// The device's known network tiers. With none, use Community's release set.
+	NetworkTiers []string
+	// The maximum number of words in each skill's body.
+	WordCounts map[string]int
+	// The maximum number of characters in a skill's description.
+	DescriptionCharCount int
+	// The maximum number of bytes in a skill's body.
+	TextBodyByteCount int
+	// Transitional word bound for the core's Harness and installed-enclave profiles until their area lines move out.
 	TextWordCount int
 
 	// Status and summaries (§20.6; SKILL-M11-03). A turn's start and end and a tool call past the Harness's
@@ -211,6 +225,26 @@ type SkillSettings struct {
 
 // The component's defaults, the only place one is set.
 func DefaultSkillSettings() *SkillSettings {
+	wordCounts := map[string]int{
+		SkillName:             800,
+		SkillGitName:          500,
+		"sidecar-approvals":   400,
+		"sidecar-network":     500,
+		"sidecar-sharing":     400,
+		"sidecar-publish":     400,
+		"sidecar-mail":        500,
+		"sidecar-search":      500,
+		"sidecar-models":      400,
+		"sidecar-calendar":    400,
+		"sidecar-programs":    400,
+		"sidecar-connections": 400,
+		SupportSkillName:      600,
+		"sidecar-enclaves":    500,
+	}
+	tiers := make(map[string][]string, len(wordCounts))
+	for name := range wordCounts {
+		tiers[name] = []string{"free", "pro", "team"}
+	}
 	return &SkillSettings{
 		NameMaxByteCount:      48,
 		NameDerivedWordCount:  4,
@@ -223,7 +257,13 @@ func DefaultSkillSettings() *SkillSettings {
 		CardListMaxCount:      1024,
 		CardWriteAttemptCount: 3,
 		AncestorWalkMaxCount:  16,
-		TextWordCount:         1500,
+
+		Installed:            []string{SkillName, SkillGitName},
+		Tiers:                tiers,
+		WordCounts:           wordCounts,
+		DescriptionCharCount: 300,
+		TextBodyByteCount:    8000,
+		TextWordCount:        1500,
 
 		StatusMinInterval:       time.Minute,
 		StatusRefreshInterval:   5 * time.Minute,

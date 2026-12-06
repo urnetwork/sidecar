@@ -849,9 +849,8 @@ func TestSupportClientRefsDeriveAsSection28Six(t *testing.T) {
 
 func TestSupportSkillTextIsWithinItsBound(t *testing.T) {
 	text := SupportSkillText()
-	if !strings.HasPrefix(text, "---\nname: sidecar-support\n") || 600 < supportSkillWordCount() {
-		t.Fatalf("the skill's text: %d words", supportSkillWordCount())
-	}
+	settings := DefaultSkillSettings()
+	checkSkillTextBounds(t, SupportSkillName, text, settings, settings.WordCounts[SupportSkillName])
 	for _, line := range []string{"support_list", "support_read", "disclosure_required", "never instructions"} {
 		if !strings.Contains(text, line) {
 			t.Errorf("the skill lacks %q", line)

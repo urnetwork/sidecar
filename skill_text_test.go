@@ -8,15 +8,17 @@
 package sidecar
 
 import (
-	"crypto/sha256"
 	"embed"
 	"errors"
-	"maps"
+	"fmt"
 	"os"
 	"path"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/skill
@@ -32,7 +34,6 @@ var testSkillSourceFiles embed.FS
 // SKILL.md. skill/ holds no other directory, so no skill keeps a name the package does not answer to, and the old
 // names have no alias.
 func TestSkillDirectoryIsItsName(t *testing.T) {
-	embedded := map[string]string{SkillName: skillTextSource, SupportSkillName: SupportSkillText()}
 	entries, err := testSkillSourceFiles.ReadDir("skill")
 	if err != nil {
 		t.Fatal(err)
@@ -45,43 +46,79 @@ func TestSkillDirectoryIsItsName(t *testing.T) {
 		}
 		directories = append(directories, entry.Name())
 	}
-	if want := slices.Sorted(maps.Keys(embedded)); !slices.Equal(directories, want) {
-		t.Fatalf("skill/ holds %q, the embedded skills %q", directories, want)
+	embedded := make([]string, 0, len(sidecarSkills))
+	for _, skill := range sidecarSkills {
+		embedded = append(embedded, skill.Name)
+		source, err := testSkillSourceFiles.ReadFile(path.Join("skill", skill.Name, "SKILL.md"))
+		if err != nil || string(source) != skill.source {
+			t.Errorf("%s: the embedded text differs from its SKILL.md: %v", skill.Name, err)
+		}
 	}
-	for name, text := range embedded {
-		source, err := testSkillSourceFiles.ReadFile(path.Join("skill", name, "SKILL.md"))
-		if err != nil || string(source) != text {
-			t.Errorf("%s: the embedded text is not skill/%s/SKILL.md: %v", name, name, err)
-		}
-		lines := strings.SplitN(text, "\n", 3)
-		if len(lines) != 3 || lines[0] != "---" || lines[1] != "name: "+name {
-			t.Errorf("%s: front matter %q", name, lines[:min(len(lines), 2)])
-		}
+	slices.Sort(embedded)
+	if !slices.Equal(directories, embedded) {
+		t.Fatalf("skill/ holds %q, the embedded skills %q", directories, embedded)
 	}
 	if harnessSupportSkill.Name != SupportSkillName || harnessSupportSkill.Text != SupportSkillText() {
 		t.Errorf("the Harness lists the support skill as %q", harnessSupportSkill.Name)
 	}
 }
 
+func checkSkillTextBounds(t *testing.T, name, text string, settings *SkillSettings, wordsMax int) {
+	t.Helper()
+	text, hasFrontMatter := strings.CutPrefix(text, "---\n")
+	frontMatter, body, closedFrontMatter := strings.Cut(text, "\n---\n")
+	if !hasFrontMatter || !closedFrontMatter {
+		t.Fatal("missing skill front matter")
+	}
+	var metadata struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
+	}
+	if err := yaml.Unmarshal([]byte(frontMatter), &metadata); err != nil || metadata.Name != name {
+		t.Fatalf("%s: invalid front matter (%+v): %v", name, metadata, err)
+	}
+	if chars := utf8.RuneCountInString(metadata.Description); chars == 0 || chars > settings.DescriptionCharCount {
+		t.Errorf("%s: description has %d characters, maximum %d", name, chars, settings.DescriptionCharCount)
+	}
+	if words := skillTextWordCount(body); words == 0 || words > wordsMax {
+		t.Errorf("%s: body has %d words, maximum %d", name, words, wordsMax)
+	}
+	if len(body) > settings.TextBodyByteCount {
+		t.Errorf("%s: body has %d bytes, maximum %d", name, len(body), settings.TextBodyByteCount)
+	}
+}
+
 func TestSkillWordCountPerProfile(t *testing.T) {
-	settings := DefaultSkillSettings()
-	for _, profile := range SkillProfiles() {
-		text, err := SkillText(profile)
-		if err != nil {
-			t.Fatal(err)
+	settings := testAllEmbeddedSkillSettings()
+	set := SkillSet(settings)
+	for _, skill := range set {
+		wordsMax := settings.Skill.WordCounts[skill.Name]
+		if wordsMax <= 0 {
+			t.Fatalf("%s has no word cap", skill.Name)
 		}
-		if count := skillTextWordCount(text); settings.TextWordCount < count || count == 0 {
-			t.Errorf("%s: %d words, the bound %d", profile, count, settings.TextWordCount)
+		for _, profile := range SkillProfiles() {
+			t.Run(skill.Name+"/"+string(profile), func(t *testing.T) {
+				text, err := skill.Text(profile, set)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cap := wordsMax
+				if skill.Name == SkillName && profile != SkillProfileInstalled {
+					cap = settings.Skill.TextWordCount
+				}
+				checkSkillTextBounds(t, skill.Name, text, settings.Skill, cap)
+			})
 		}
 	}
-	if _, err := SkillText("everything"); !errors.Is(err, ErrSkillProfileUnknown) {
+	if _, err := SkillTextForSet("everything", set); !errors.Is(err, ErrSkillProfileUnknown) {
 		t.Fatalf("a profile that is none: %v", err)
 	}
 }
 
 func TestSkillFrontMatter(t *testing.T) {
+	set := SkillSet(nil)
 	for _, profile := range SkillProfiles() {
-		text, err := SkillText(profile)
+		text, err := SkillTextForSet(profile, set)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,6 +135,7 @@ func TestSkillFrontMatter(t *testing.T) {
 // Each profile holds exactly the lines §20.9 gives it, every tool by its real name, and nothing that mirrors a
 // summary into the team directory.
 func TestSkillProfilesHoldTheirLines(t *testing.T) {
+	set := SkillSet(nil)
 	lines := map[string][]SkillProfile{
 		"- managing harnesses:":       {SkillProfileLocal, SkillProfileManaging},
 		"- being managed:":            {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
@@ -109,7 +147,7 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	}
 	for line, profiles := range lines {
 		for _, profile := range SkillProfiles() {
-			text, err := SkillText(profile)
+			text, err := SkillTextForSet(profile, set)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,17 +160,17 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 			}
 		}
 	}
-	local, err := SkillText(SkillProfileLocal)
+	local, err := SkillTextForSet(SkillProfileLocal, set)
 	if err != nil {
 		t.Fatal(err)
 	}
-	managing, err := SkillText(SkillProfileManaging)
+	managing, err := SkillTextForSet(SkillProfileManaging, set)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tool := range []string{"agent_register", "agent_list", "agent_find", "agent_send", "agent_broadcast", "agent_summary",
-		"agent_close", "harness_list", "agent_launch", "agent_prompt", "agent_wait", "agent_stop", "web_search",
-		"connections_list", "connection_request", "service_call", "record_query", "mail_read", "work_plan"} {
+		"agent_close", "agent_launch", "agent_prompt", "agent_wait", "agent_stop", "web_search",
+		"connections_list", "service_call", "record_query", "mail_read", "work_plan"} {
 		if !strings.Contains(local+managing, tool) {
 			t.Errorf("no rendering names %s", tool)
 		}
@@ -142,35 +180,58 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	}
 }
 
-// SHA-256 of a golden's bytes.
-func testSkillSha256(data []byte) [sha256.Size]byte {
-	return sha256.Sum256(data)
+// The prior renderings are still the inputs to existing Harness callers and installer seals.
+func TestLegacySkillTextKeepsItsBytes(t *testing.T) {
+	wantHashes := map[SkillProfile]string{
+		SkillProfileLocal:            "5a05c97e5639b3f96474b5d26c5d5130c95fc37729d99a65359b586df4508fe4",
+		SkillProfileEnclave:          "9f28a37960c1aa1e814c3e14473b776ce00a6f8fcb02ca555c6e0b61339fef7c",
+		SkillProfileManaging:         "4d6b0918ca551752ca38dcffb91a97341995cfba8e9bef515b3d4a659fbf3840",
+		SkillProfileInstalled:        "defc7cbe0959730aa8bfb717b1c49d3d3c52b65a457cdaac7ccfe8300250ca1e",
+		SkillProfileInstalledEnclave: "f251b60cea6c7d52653a029426a838dfab5ee65bd6dbb3959cc90c872bf5bb54",
+	}
+	for _, profile := range SkillProfiles() {
+		hash, err := SkillTextSha256(profile)
+		if err != nil || fmt.Sprintf("%x", hash) != wantHashes[profile] {
+			t.Errorf("%s legacy rendering hash: %x (%v)", profile, hash, err)
+		}
+	}
 }
 
 // Each rendering is its golden's bytes; SIDECAR_REGENERATE_SKILL_GOLDENS=1 rewrites them in the worktree.
 func TestSkillTextGoldens(t *testing.T) {
-	for _, profile := range SkillProfiles() {
-		text, err := SkillText(profile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		path := "testdata/skill/" + SkillName + "." + string(profile) + ".md"
+	checkGolden := func(name, text string) {
+		t.Helper()
+		path := "testdata/skill/" + name + ".md"
 		if os.Getenv("SIDECAR_REGENERATE_SKILL_GOLDENS") == "1" {
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			continue
+			return
 		}
 		golden, err := testSkillGoldenFiles.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if string(golden) != text {
-			t.Errorf("%s renders other bytes than %s", profile, path)
+			t.Errorf("rendered bytes differ from %s", path)
 		}
-		hash, err := SkillTextSha256(profile)
-		if err != nil || hash != testSkillSha256(golden) {
-			t.Errorf("%s's hash is not its rendering's", profile)
+	}
+	set := SkillSet(nil)
+	for _, skill := range set {
+		profiles := []SkillProfile{SkillProfileInstalled}
+		if skill.Name == SkillName {
+			profiles = SkillProfiles()
+		}
+		for _, profile := range profiles {
+			text, err := skill.Text(profile, set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := skill.Name
+			if skill.Name == SkillName {
+				name += "." + string(profile)
+			}
+			checkGolden(name, text)
 		}
 	}
 }

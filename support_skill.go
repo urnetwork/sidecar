@@ -8,10 +8,7 @@
 
 package sidecar
 
-import (
-	_ "embed"
-	"strings"
-)
+import _ "embed"
 
 //go:embed skill/sidecar-support/SKILL.md
 var supportSkillText string
@@ -22,9 +19,4 @@ const SupportSkillName = "sidecar-support"
 // The skill's SKILL.md, whole.
 func SupportSkillText() string {
 	return supportSkillText
-}
-
-// The skill's word count, which §28.4 bounds at 600: what its test holds.
-func supportSkillWordCount() int {
-	return len(strings.Fields(supportSkillText))
 }
