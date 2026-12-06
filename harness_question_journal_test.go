@@ -759,11 +759,15 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 		}
 		return node
 	}
-	prompt := write(agentId, NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, NewHarnessPiUserMessage("Prepare the report.", nil, now.UnixMilli())))
-	tail := write(agentId, NewHarnessPiMessageEntry(NewHarnessPiEntryId(), prompt.Entry.Id(), now,
-		NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(&HarnessPiToolCall{
-			Id: "native-stop", Name: HarnessToolAskPerson, Arguments: []byte(testHarnessAskArguments),
-		})}, StopReason: HarnessPiStopToolUse, TimestampMs: now.UnixMilli()})))
+	user := NewHarnessPiUserMessage("Prepare the report.", nil, now.UnixMilli())
+	user.object.set(harnessQuestionStartsPrompt, true)
+	prompt := write(agentId, NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, user))
+	const callId = "native-stop"
+	assistant := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(&HarnessPiToolCall{
+		Id: callId, Name: HarnessToolAskPerson, Arguments: []byte(testHarnessAskArguments),
+	})}, StopReason: HarnessPiStopToolUse, TimestampMs: now.UnixMilli()})
+	assistant.object.set(harnessQuestionPromptIdMember, prompt.Entry.Id())
+	tail := write(agentId, NewHarnessPiMessageEntry(NewHarnessPiEntryId(), prompt.Entry.Id(), now, assistant))
 	tailKey := tail.Entry.Id()
 	sealed := journal.runs[runId].keyNodes[tailKey].journaled
 	tail.recordSequence = sealed.Entry.Seq
@@ -798,9 +802,21 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 		t.Fatal("the vaulted collision did not have the deliberately wrong signed agent")
 	}
 	agent := &harnessAgent{id: agentId, run: run, leafNodeId: tailKey}
-	broker := newHarnessQuestions(&Harness{journal: journal}, nil, nil)
-	wait := &harnessQuestionWait{request: HarnessQuestionRequest{Id: witness.Question, RunId: runId, AgentId: agentId},
-		prompt: harnessQuestionPromptPosition{Entry: witness.Prompt, Order: 1}, turn: witness.Turn}
+	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
+		return localStore.Directory("harness", "harness")
+	}}
+	broker := newHarnessQuestions(&Harness{journal: journal}, openRuns, nil)
+	questions, err := decodeHarnessQuestions([]byte(testHarnessAskArguments))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := HarnessQuestionRequest{Id: witness.Question, RunId: runId, AgentId: agentId, Questions: questions, Attended: true, AskedAt: now}
+	position := harnessQuestionPromptPosition{Entry: witness.Prompt, Order: 1}
+	if err := broker.journal.save(runId, &harnessQuestionPrompt{Version: harnessQuestionJournalVersion, Prompt: position,
+		Records: []harnessQuestionRecord{{Turn: witness.Turn, TurnCount: 1, CallId: callId, Request: request}}}); err != nil {
+		t.Fatal(err)
+	}
+	wait := &harnessQuestionWait{request: request, prompt: position, turn: witness.Turn, callId: callId}
 	stopKey := harnessQuestionStopKey(witness.Question, 1)
 	failIndex.Store(true)
 	err = broker.journalQuestionStop(ctx, &harnessWorkContext{agent: agent}, wait, now)
@@ -823,10 +839,14 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	if clear, err := journal.questionContinuationClear(ctx, tail, proof); clear || err != nil {
 		t.Fatalf("the valid vaulted stop after a collision was lost: %t, %v", clear, err)
 	}
-	view, err := record.SessionReader().Open(ctx, decoy.Entry.LogId, runId)
-	if err != nil {
-		t.Fatal(err)
+	readVault := func() *SessionRunView {
+		view, err := record.SessionReader().Open(ctx, decoy.Entry.LogId, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
 	}
+	view := readVault()
 	validStops := 0
 	for _, node := range view.Nodes {
 		entry := sessionContinueEntryOf(node.Body.GetItem())
@@ -837,16 +857,28 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	if validStops != 1 {
 		t.Fatalf("retries wrote %d stops after the collision", validStops)
 	}
-	restoredSessions, err := NewSessionJournal(sessionArgs)
-	if err != nil {
-		t.Fatal(err)
+	reopenJournal := func(nodes []*HarnessJournalNode) (*harnessSessionJournal, error) {
+		restoredSessions, err := NewSessionJournal(sessionArgs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored := newHarnessSessionJournal(func() (harnessSessionStore, error) { return restoredSessions, nil })
+		keyNodes := make(map[string]*HarnessJournalNode, len(nodes))
+		for _, node := range nodes {
+			keyNodes[node.Entry.Id()] = node
+		}
+		restoredBroker := newHarnessQuestions(&Harness{journal: restored}, openRuns, nil)
+		return restored, restored.Reopened(restoredBroker.reopenContext(ctx, agent, keyNodes), runId, nodes)
 	}
-	restored := newHarnessSessionJournal(func() (harnessSessionStore, error) { return restoredSessions, nil })
-	nodes, err := harnessNodesFromSessionView(view, record.writer.sidecarId)
-	if err != nil {
-		t.Fatal(err)
+	readNodes := func(view *SessionRunView) []*HarnessJournalNode {
+		nodes, err := harnessNodesFromSessionView(view, record.writer.sidecarId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nodes
 	}
-	if err := restored.Reopened(ctx, runId, nodes); err != nil {
+	restored, err := reopenJournal(readNodes(view))
+	if err != nil {
 		t.Fatalf("the signed stop's missing index prevented reopening the run: %v", err)
 	}
 	path, err := restored.questionPath(runId, tailKey)
@@ -855,6 +887,37 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	}
 	if clear, err := restored.questionContinuationClear(ctx, path[len(path)-1], proof); clear || err != nil {
 		t.Fatalf("the reopened journal lost the signed stop: %t, %v", clear, err)
+	}
+	writeMissingIndex := func(agentId Id, witness harnessQuestionStopWitness) string {
+		data, err := json.Marshal(witness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := harnessQuestionStopKey(witness.Question, witness.Slot)
+		entry := NewHarnessPiCustomEntry(key, tailKey, now, harnessQuestionStopType, data)
+		failIndex.Store(true)
+		err = journal.Journal(ctx, &HarnessJournalNode{RunId: runId, AgentId: agentId, Entry: entry})
+		failIndex.Store(false)
+		if !errors.Is(err, ErrSidecarStoreFailed) {
+			t.Fatalf("expected a signed leaf with no index: %v", err)
+		}
+		return key
+	}
+	witness.Slot = 2
+	wrongAgentStop := writeMissingIndex(wrongAgentId, witness)
+	witness.Slot = 3
+	witness.Prompt.NodeId = NewId()
+	wrongPromptStop := writeMissingIndex(agentId, witness)
+	flush()
+	nodes := readNodes(readVault())
+	for _, rejectedKey := range []string{wrongAgentStop, wrongPromptStop} {
+		branch := slices.DeleteFunc(slices.Clone(nodes), func(node *HarnessJournalNode) bool {
+			key := node.Entry.Id()
+			return key != rejectedKey && (key == wrongAgentStop || key == wrongPromptStop)
+		})
+		if _, err := reopenJournal(branch); !errors.Is(err, ErrHarnessReopenUnread) {
+			t.Fatalf("invalid signed stop %s excused its missing index: %v", rejectedKey, err)
+		}
 	}
 }
 

@@ -960,14 +960,15 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
 	}
 	sessionRun := &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
+	checkQuestionStop, _ := ctx.Value(harnessQuestionReopenKey{}).(harnessQuestionReopenCheck)
 	for _, node := range nodes {
 		key := node.Entry.Id()
 		nodeId, chain, ok := store.Node(runId, key)
 		if !ok {
-			if harnessQuestionStoppedEntry(node.Entry) && !slices.ContainsFunc(nodes, func(candidate *HarnessJournalNode) bool {
+			if checkQuestionStop != nil && harnessQuestionStoppedEntry(node.Entry) && !slices.ContainsFunc(nodes, func(candidate *HarnessJournalNode) bool {
 				parent, _ := candidate.Entry.ParentId()
 				return parent == key
-			}) {
+			}) && checkQuestionStop(node) {
 				// A detached question stop is checked in the signed record,
 				// even when its separate session index did not write.
 				continue

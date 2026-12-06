@@ -324,12 +324,12 @@ func (self *harnessAgent) pause(ctx context.Context, message *HarnessPiMessage, 
 	recoveredQuestion *harnessQuestionRecord) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if recoveredQuestion != nil {
+	if _, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn); questionBatch {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// Abort and the recovered batch's park use this same lock. Once
-		// parked, it has no active run until Resume claims it again.
+		// Abort and parking a question's batch share a lock. A parked
+		// batch has no active run until Resume claims it again.
 		if self.cancelRun != nil {
 			self.cancelRun()
 			self.cancelRun = nil

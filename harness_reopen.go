@@ -472,7 +472,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	if reopener, ok := self.journal.(harnessJournalReopener); ok {
 		// the journal takes the run's nodes back, so the reopened run's next call renders from them
-		if err := reopener.Reopened(ctx, open.RunId, nodes); err != nil {
+		if err := reopener.Reopened(self.questions.reopenContext(ctx, agent, keyNodes), open.RunId, nodes); err != nil {
 			workspace.Remove()
 			lifeCancel()
 			return nil, err

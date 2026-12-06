@@ -366,6 +366,76 @@ func TestHarnessAskPersonAbortAtSiblingStartDoesNotExecuteIt(t *testing.T) {
 	}
 }
 
+func TestHarnessAskPersonAbortDuringLiveSiblingForegroundCheck(t *testing.T) {
+	var writes atomic.Int64
+	var checkingSibling atomic.Bool
+	reachedSibling := make(chan struct{})
+	releaseSibling := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseSibling) })
+	defer release()
+	foreground := harnessQuestionForegroundFunc(func() bool {
+		if checkingSibling.CompareAndSwap(true, false) {
+			close(reachedSibling)
+			<-releaseSibling
+			return false
+		}
+		return true
+	})
+	tools := testHarnessAskTools()
+	tools["write_live_sibling"] = harnessLoopTool("write_live_sibling", HarnessToolSequential, HarnessToolTierWrite,
+		func(context.Context, []byte) (*HarnessToolResult, error) {
+			writes.Add(1)
+			return &HarnessToolResult{Text: "Wrote.", Trust: HarnessToolTrusted}, nil
+		})
+	const askId = "live-question-before-background"
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Foreground: foreground, Observer: func(_ Id, event *HarnessEvent) {
+		if event.Type == HarnessEventToolExecutionEnd && event.fields.str("toolCallId") == askId {
+			checkingSibling.Store(true)
+		}
+	}})
+	agent := world.agent(t, nil).(*harnessAgent)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.run.Id()))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{askId, HarnessToolAskPerson, testHarnessAskArguments},
+		[3]string{"live-sibling", "write_live_sibling", `{}`}), harnessTextCall("An unexpected continuation."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil {
+		t.Fatal("missing live question")
+	}
+	if err := world.harness.AnswerQuestion(agent.id, agent.run.Id(), &HarnessQuestionResponse{Id: request.Id,
+		Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	select {
+	case <-reachedSibling:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	reader := &harnessTestRunReader{journal: world.journal}
+	nodes, err := reader.Nodes(ctx, agent.run.Id())
+	if err != nil || !slices.ContainsFunc(nodes, func(node *HarnessJournalNode) bool {
+		message := node.Entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleToolResult && message.ToolCallId() == askId
+	}) {
+		t.Fatalf("the person answer was not journaled before the following foreground check: %v", err)
+	}
+	agent.Abort()
+	release()
+	events = log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.harness.HostForegroundChanged(ctx)
+	if err := agent.WaitForIdle(ctx); err != nil || writes.Load() != 0 || len(world.router.made()) != 1 ||
+		harnessStopReason(events[len(events)-1]) != HarnessStopAborted {
+		t.Fatalf("foreground resumed the aborted live sibling: %v, %d writes", err, writes.Load())
+	}
+}
+
 func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
 	var available atomic.Bool
