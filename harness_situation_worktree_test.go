@@ -299,10 +299,10 @@ func TestHarnessSituationWorktreeAnchorsLocalIgnoreRules(t *testing.T) {
 	}
 }
 
-// Reading link spellings uses the same byte and entry budget as regular files.
+// A bounded link read requires a spare byte to prove the spelling fit, and charges only the bytes actually read.
 func TestHarnessSituationWorktreeChargesLinkSpelling(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symbolic links need privileges on windows")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the bounded link reader is available on linux and darwin")
 	}
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
@@ -311,15 +311,117 @@ func TestHarnessSituationWorktreeChargesLinkSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := &harnessSituationGitFiles{ctx: t.Context(), worktree: agent.workspace.root,
-		remainingEntryCount: 1, remainingByteCount: int64(len(target) - 1)}
+		remainingEntryCount: 1, remainingByteCount: int64(len(target))}
 	if got, err := files.Readlink("link"); got != "" || !errors.Is(err, errHarnessSituationWorktreeBudget) {
-		t.Fatalf("read past the link byte budget: %q, %v", got, err)
+		t.Fatalf("read a link with no spare byte to prove it fit: %q, %v", got, err)
 	}
 	files.remainingByteCount += 1
-	if got, err := files.Readlink("link"); got != target || err != nil || files.remainingEntryCount != 0 || files.remainingByteCount != 0 {
+	if got, err := files.Readlink("link"); got != target || err != nil || files.remainingEntryCount != 0 || files.remainingByteCount != 1 {
 		t.Fatalf("link read did not use its available budget: %q, %v", got, err)
 	}
 	if got, err := files.Readlink("link"); got != "" || !errors.Is(err, errHarnessSituationWorktreeBudget) {
 		t.Fatalf("read past the link entry budget: %q, %v", got, err)
+	}
+}
+
+// A link replaced after sizing cannot make the actual read exceed the available bytes or supply a truncated spelling.
+func TestHarnessSituationWorktreeBoundsReplacedLink(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the bounded link reader is available on linux and darwin")
+	}
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	const shortTarget = "old"
+	linkPath := filepath.Join(agent.workspace.HostPath(), "link")
+	if err := os.Symlink(shortTarget, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	link, err := harnessSituationOpenLink(agent.workspace.root, "link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	replacement := filepath.Join(agent.workspace.HostPath(), "replacement")
+	if err := os.Symlink(strings.Repeat("x", 256), replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	files := &harnessSituationGitFiles{ctx: t.Context(), worktree: agent.workspace.root,
+		remainingEntryCount: 1, remainingByteCount: int64(len(shortTarget) + 1)}
+	if got, err := files.readHeldLink(link); got != "" || !errors.Is(err, errHarnessSituationWorktreeBudget) {
+		t.Fatalf("the replaced link supplied a spelling: %q, %v", got, err)
+	}
+	if files.remainingEntryCount != 0 || files.remainingByteCount != 0 {
+		t.Fatalf("the bounded read did not consume exactly its budget: %d, %d", files.remainingEntryCount, files.remainingByteCount)
+	}
+}
+
+// A replacement parent must remain a plain directory at the same path as the held link.
+func TestHarnessSituationWorktreeRejectsReplacedLinkParent(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the bounded link reader is available on linux and darwin")
+	}
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	dir := agent.workspace.HostPath()
+	parent := filepath.Join(dir, "parent")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const target = "target.txt"
+	if err := os.Symlink(target, filepath.Join(parent, "link")); err != nil {
+		t.Fatal(err)
+	}
+	link, err := harnessSituationOpenLink(agent.workspace.root, "parent/link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	if err := os.Rename(parent, filepath.Join(dir, "redirected-parent")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("redirected-parent", parent); err != nil {
+		t.Fatal(err)
+	}
+	files := &harnessSituationGitFiles{ctx: t.Context(), worktree: agent.workspace.root,
+		remainingEntryCount: 1, remainingByteCount: int64(len(target) + 1)}
+	if got, err := files.readHeldLink(link); got != "" || err == nil {
+		t.Fatalf("the redirected parent supplied an existing spelling: %q, %v", got, err)
+	}
+}
+
+// The bounded native reader preserves Git's status of a changed tracked link.
+func TestHarnessSituationWorktreeReadsTrackedLinkStatus(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the bounded link reader is available on linux and darwin")
+	}
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	repository, dir := harnessSituationGitTestRepository(t, agent, ".", "held")
+	tree := gitTestTree(t, repository.Objects(), []gitTestFile{
+		{path: "link", mode: EvsGitModeSymlink, content: "target.txt"},
+		{path: "target.txt", mode: EvsGitModeFile, content: "target content"},
+	})
+	headId := gitTestCommit(t, repository.Objects(), tree, nil, "adds a link")
+	if err := repository.Refs().Set(GitBranchPrefix+"held", headId); err != nil {
+		t.Fatal(err)
+	}
+	gitTestCheckout(t, repository, &GitCheckoutArgs{Tree: tree})
+	linkPath := filepath.Join(dir, "link")
+	if info, err := os.Lstat(linkPath); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the worktree did not check out its tracked link: %v", err)
+	}
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("different-target.txt", linkPath); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	want := harnessSituationGitStatus{unstagedPathCount: 1}
+	if snapshot == nil || snapshot.status == nil || *snapshot.status != want {
+		t.Fatalf("the changed tracked link did not produce its status count: %+v", snapshot)
 	}
 }

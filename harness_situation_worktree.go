@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,6 +24,18 @@ const harnessSituationCommitCount = 3
 
 // A snapshot-wide refusal that makes Git status fail even while reading an optional ignore file.
 var errHarnessSituationWorktreeBudget = errors.New("worktree facts exceeded the snapshot read budget")
+
+// Opens a link through the platform's bounded, rooted reader. Platforms without one withhold link-dependent status.
+var harnessSituationOpenLink = func(*os.Root, string) (harnessSituationGitLink, error) {
+	return nil, fs.ErrPermission
+}
+
+// A link with a held parent directory and a measured target size. Reads use the caller's buffer once.
+type harnessSituationGitLink interface {
+	io.Closer
+	size() int64
+	read([]byte) (int, error)
+}
 
 // Facts from one contained worktree. A nil status means its counts were unavailable.
 type harnessSituationWorktree struct {
@@ -470,32 +483,43 @@ func (self *harnessSituationGitFiles) Readlink(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	before, err := root.Lstat(relative)
+	if !self.canRead(1) {
+		return "", errHarnessSituationWorktreeBudget
+	}
+	link, err := harnessSituationOpenLink(root, relative)
 	if err != nil {
 		return "", err
 	}
-	if before.Mode()&fs.ModeSymlink == 0 {
-		return "", fs.ErrPermission
+	defer link.Close()
+	return self.readHeldLink(link)
+}
+
+// Fits the measured target plus one byte to detect truncation. A full buffer cannot verify the spelling.
+func (self *harnessSituationGitFiles) readHeldLink(link harnessSituationGitLink) (string, error) {
+	if err := self.ctx.Err(); err != nil {
+		return "", err
 	}
-	if !self.canRead(before.Size()) {
+	size := link.size()
+	if size <= 0 || math.MaxInt <= size || !self.canRead(size+1) {
 		return "", errHarnessSituationWorktreeBudget
 	}
+	buffer := make([]byte, int(size)+1)
 	self.remainingEntryCount -= 1
-	target, err := root.Readlink(relative)
+	count, err := link.read(buffer)
+	if count < 0 || len(buffer) < count {
+		return "", fs.ErrPermission
+	}
+	self.remainingByteCount -= int64(count)
+	if count == len(buffer) {
+		return "", errHarnessSituationWorktreeBudget
+	}
 	if err != nil {
 		return "", err
 	}
-	byteCount := int64(len(target))
-	if self.remainingByteCount < byteCount {
-		self.remainingByteCount = 0
-		return "", errHarnessSituationWorktreeBudget
-	}
-	self.remainingByteCount -= byteCount
-	current, err := root.Lstat(relative)
-	if err != nil || current.Mode()&fs.ModeSymlink == 0 || !os.SameFile(before, current) || before.Size() != current.Size() {
+	if int64(count) != size {
 		return "", fs.ErrPermission
 	}
-	return filepath.ToSlash(target), nil
+	return filepath.ToSlash(string(buffer[:count])), nil
 }
 
 // This view cannot create lockfiles or write files.
