@@ -16,6 +16,9 @@ import (
 // A snapshot failed to read while the observation's authority still stood.
 var ErrCalendarLinksReadUnavailable = errors.New("calendar links could not be read")
 
+// The enrollment lock prevented a Calendar observation from proving authority. A later attempt can recheck it.
+var ErrCalendarLinksAuthorityBusy = errors.New("calendar link observation is waiting for enrollment")
+
 // A native Calendar read bound to one admitted member and client generation. Safe for concurrent use.
 type CalendarLinksObservation struct {
 	sidecar *Sidecar
@@ -40,6 +43,9 @@ func (self *Sidecar) OpenCalendarLinksObservation(expectedMemberId Id) (*Calenda
 		return nil, ErrCalendarLinkRefused
 	}
 	scope := self.calendarLinkReadScope(store, expectedMemberId)
+	if scope.enrollmentBusy && !self.isClosed() {
+		return nil, ErrCalendarLinksAuthorityBusy
+	}
 	if scope.generation == nil {
 		return nil, ErrCalendarLinkRefused
 	}
@@ -56,8 +62,8 @@ func (self *CalendarLinksObservation) Read(ctx context.Context) (*CalendarLinksS
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if self.sidecar.calendarLinkReadScope(self.store, self.scope.memberId) != self.scope {
-		return nil, ErrCalendarLinkRefused
+	if err := self.checkAuthority(); err != nil {
+		return nil, err
 	}
 	readCtx, cancel := context.WithCancel(ctx)
 	stopOnGenerationEnd := context.AfterFunc(self.scope.generation.ctx, cancel)
@@ -74,8 +80,8 @@ func (self *CalendarLinksObservation) Read(ctx context.Context) (*CalendarLinksS
 	if readErr == nil {
 		snapshot = &CalendarLinksSnapshot{Links: calendarLinkViews(entries), Revision: calendarLinksRevision(entries)}
 	}
-	if self.sidecar.calendarLinkReadScope(self.store, self.scope.memberId) != self.scope {
-		return nil, ErrCalendarLinkRefused
+	if err := self.checkAuthority(); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -84,6 +90,19 @@ func (self *CalendarLinksObservation) Read(ctx context.Context) (*CalendarLinksS
 		return nil, ErrCalendarLinksReadUnavailable
 	}
 	return snapshot, nil
+}
+
+// Checks the original scope. Busy proves nothing and never releases a snapshot. A known end remains a refusal.
+func (self *CalendarLinksObservation) checkAuthority() error {
+	current := self.sidecar.calendarLinkReadScope(self.store, self.scope.memberId)
+	if current == self.scope {
+		return nil
+	}
+	if current.enrollmentBusy && !self.sidecar.isClosed() &&
+		self.scope.generation.ctx.Err() == nil && self.sidecar.runningGeneration() == self.scope.generation {
+		return ErrCalendarLinksAuthorityBusy
+	}
+	return ErrCalendarLinkRefused
 }
 
 // Fingerprints the store's sorted set of valid link entries using only their repo IDs and verified path versions.

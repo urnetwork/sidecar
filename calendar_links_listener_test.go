@@ -165,6 +165,78 @@ func TestCalendarLinksObservationRefusesLostConsent(t *testing.T) {
 	}
 }
 
+// Contention in the real enrollment lock postpones proof without enumerating the member's repositories.
+func TestCalendarLinksObservationDefersContendedAdmission(t *testing.T) {
+	world := newTestDeviceSealWorld(t)
+	member := NewId()
+	device := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	if _, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("personal", "synthetic credential")); err != nil {
+		t.Fatal(err)
+	}
+	core, _ := newTestCalendarLinkReadCore(t, device)
+	repos := &testCalendarLinkReadRepos{calendarLinkRepos: device.repos}
+	device.store.repos = repos
+	observation := openTestCalendarLinksObservation(t, core, member)
+	func() {
+		core.enrollLock.Lock()
+		defer core.enrollLock.Unlock()
+		if reopened, err := core.OpenCalendarLinksObservation(member); reopened != nil || !errors.Is(err, ErrCalendarLinksAuthorityBusy) {
+			t.Fatalf("a contended observer admission returned an observation or the wrong error: %v", err)
+		}
+		if snapshot, err := observation.Read(t.Context()); snapshot != nil || !errors.Is(err, ErrCalendarLinksAuthorityBusy) {
+			t.Fatalf("a contended read returned a snapshot or the wrong error: %v", err)
+		}
+		if links, err := core.CalendarLinksForMember(t.Context(), member); links != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+			t.Fatalf("the legacy read changed its refusal for enrollment contention: %v", err)
+		}
+		if len(repos.members) != 0 {
+			t.Fatal("a contended read enumerated repos")
+		}
+	}()
+	if snapshot := readTestCalendarLinksObservation(t, observation); len(snapshot.Links) != 1 {
+		t.Fatal("the same observation could not read after contention cleared")
+	}
+	core.enrollLock.Lock()
+	defer core.enrollLock.Unlock()
+	core.runningGeneration().cancel()
+	if snapshot, err := observation.Read(t.Context()); snapshot != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+		t.Fatalf("an ended generation returned contention instead of refusal: %v", err)
+	}
+}
+
+// Contention acquired during a store scan still prevents that scan from exposing its result.
+func TestCalendarLinksObservationDefersContendedPublication(t *testing.T) {
+	world := newTestDeviceSealWorld(t)
+	member := NewId()
+	device := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	if _, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("personal", "synthetic credential")); err != nil {
+		t.Fatal(err)
+	}
+	core, _ := newTestCalendarLinkReadCore(t, device)
+	repos := &testCalendarLinkReadRepos{calendarLinkRepos: device.repos}
+	device.store.repos = repos
+	observation := openTestCalendarLinksObservation(t, core, member)
+	func() {
+		held := false
+		repos.afterRead = func() {
+			core.enrollLock.Lock()
+			held = true
+		}
+		defer func() {
+			repos.afterRead = nil
+			if held {
+				core.enrollLock.Unlock()
+			}
+		}()
+		if snapshot, err := observation.Read(t.Context()); snapshot != nil || !errors.Is(err, ErrCalendarLinksAuthorityBusy) || !held {
+			t.Fatalf("a contended publication returned a snapshot or the wrong error: %v", err)
+		}
+	}()
+	if snapshot := readTestCalendarLinksObservation(t, observation); len(snapshot.Links) != 1 {
+		t.Fatal("the same observation could not publish after contention cleared")
+	}
+}
+
 // A pending scan ends with its client, even though a restarted client can carry the same enrolled generation number.
 func TestCalendarLinksObservationCancelsPendingRead(t *testing.T) {
 	world := newTestDeviceSealWorld(t)
