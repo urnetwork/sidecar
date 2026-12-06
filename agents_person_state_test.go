@@ -174,6 +174,36 @@ func TestAgentsPersonStateCloseStopsExpiry(t *testing.T) {
 	env.requireQuiet()
 }
 
+func TestAgentsPersonStateLifetimeStopsLeaseAndExpiry(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	lifetime, cancel := context.WithCancel(env.ctx)
+	defer cancel()
+	watch, err := env.reader.WatchPerson(env.ctx, &AgentPersonWatchArgs{
+		Lifetime: lifetime,
+		Changed:  func() { env.changed <- struct{}{} },
+		Passed:   func(err error) { env.passed <- err },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(watch.Close)
+	env.awaitPass(2)
+	cancel()
+	select {
+	case <-watch.done:
+	case <-env.ctx.Done():
+		t.Fatal("the canceled owner left a running watch")
+	}
+	if got := env.world.timers.TimerCount(); got != 0 {
+		t.Fatalf("the canceled owner left %d timers", got)
+	}
+	if got := env.world.watcherCount(env.world.agentsRepo().repoId); got != 0 {
+		t.Fatalf("the canceled owner left %d agents repo subscriptions", got)
+	}
+	env.world.timers.Advance(15 * time.Minute)
+	env.requireQuiet()
+}
+
 // A caller can read after registration while the first asynchronous watch pass still waits to take its baseline.
 func TestAgentsPersonStateWakesForExpiryDuringStartup(t *testing.T) {
 	env := newTestAgentsPersonStateEnv(t)
@@ -205,12 +235,27 @@ func TestAgentsPersonStateWakesForExpiryDuringStartup(t *testing.T) {
 
 type testAgentsPersonStateLease struct {
 	AgentsRepoAccess
-	beforeLease func()
+	beforeLease func() error
 }
 
 func (self testAgentsPersonStateLease) Subscribe(ctx context.Context, args *EvsSubscribeArgs) (*EvsSubscription, error) {
-	self.beforeLease()
+	if err := self.beforeLease(); err != nil {
+		return nil, err
+	}
 	return self.AgentsRepoAccess.(agentsRepoSubscriber).Subscribe(ctx, args)
+}
+
+func (self *testAgentsPersonStateEnv) interceptLease(beforeLease func() error) Id {
+	repo := self.reader.args.Repo
+	agentsRepoId := self.world.agentsRepo().repoId
+	self.reader.args.Repo = func(repoId Id) AgentsRepoAccess {
+		access := repo(repoId)
+		if repoId == agentsRepoId {
+			return testAgentsPersonStateLease{AgentsRepoAccess: access, beforeLease: beforeLease}
+		}
+		return access
+	}
+	return agentsRepoId
 }
 
 // A replacement can land after WatchPerson returns while no lease can report it and both versions count as active.
@@ -226,15 +271,10 @@ func TestAgentsPersonStateReconcilesReplacementBeforeLease(t *testing.T) {
 		case <-env.ctx.Done():
 		}
 	})
-	repo := env.reader.args.Repo
-	agentsRepoId := env.world.agentsRepo().repoId
-	env.reader.args.Repo = func(repoId Id) AgentsRepoAccess {
-		access := repo(repoId)
-		if repoId == agentsRepoId {
-			return testAgentsPersonStateLease{AgentsRepoAccess: access, beforeLease: beforeLease}
-		}
-		return access
-	}
+	agentsRepoId := env.interceptLease(func() error {
+		beforeLease()
+		return nil
+	})
 	env.start()
 	defer resume()
 	select {
@@ -295,6 +335,52 @@ func TestAgentsPersonStateDoesNotWaitForInboxRetry(t *testing.T) {
 	select {
 	case err := <-env.passed:
 		t.Fatalf("the inbox retried before the expiry, returned %v", err)
+	default:
+	}
+}
+
+// A complete zero count leaves the primary lease retry pending after a refusal, even when the inbox passed.
+func TestAgentsPersonStateRetriesRefusedLeaseFromZero(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	clock := env.world.timers
+	clock.Advance(15 * time.Minute)
+	first := true
+	repoId := env.interceptLease(func() error {
+		if first {
+			first = false
+			return ErrEvsSubscriptionInvalid
+		}
+		return nil
+	})
+	env.start()
+	env.awaitPass(1)
+	env.requireCount(0)
+	env.requireQuiet()
+	if got := env.world.watcherCount(repoId); got != 0 {
+		t.Fatalf("the first lease was refused, got %d subscriptions", got)
+	}
+	env.writeStatus()
+	env.requireCount(1)
+	env.requireQuiet()
+	retry := env.world.settings.WatchRetryWait
+	clock.Advance(retry - time.Nanosecond)
+	if got := env.world.watcherCount(repoId); got != 0 {
+		t.Fatalf("the retry is not due, got %d subscriptions", got)
+	}
+	clock.Advance(time.Nanosecond)
+	env.awaitChange(1)
+	if got := env.world.watcherCount(repoId); got != 1 {
+		t.Fatalf("the primary lease retry left %d subscriptions", got)
+	}
+	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(15*time.Minute - retry)
+	env.awaitChange(0)
+	select {
+	case err := <-env.passed:
+		t.Fatalf("the status needed a second inbox pass, returned %v", err)
 	default:
 	}
 }

@@ -66,6 +66,8 @@ type AgentPersonWatchArgs struct {
 	Changed func()
 	// Called after each pass with its error: a test's. Nil for none.
 	Passed func(err error)
+	// A watch owner's lifetime, canceled on shutdown. Nil for a watch owned solely through Close.
+	Lifetime context.Context
 }
 
 // One person's watch: see the file header. Close ends it.
@@ -78,9 +80,10 @@ type AgentPersonWatch struct {
 	done   chan struct{}
 
 	// The active count observation and its next deadline, owned by the watch's goroutine.
-	stateStarting    bool
-	stateCheckAt     time.Time
-	stateObservation *agentsStateObservation
+	stateStarting     bool
+	stateCheckAt      time.Time
+	stateLeaseRetryAt time.Time
+	stateObservation  *agentsStateObservation
 
 	stopTeamChanges func()
 	stateLock       sync.Mutex
@@ -88,23 +91,47 @@ type AgentPersonWatch struct {
 	changed         bool
 }
 
-// Starts the person's watch (see the file header), its first pass at once.
+// Starts the person's watch. The startup read ends on ctx or the owner's cancellation.
 func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatchArgs) (*AgentPersonWatch, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: a person's watch", errInvalidSettings)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	lifetime := args.Lifetime
+	if lifetime == nil {
+		lifetime = context.Background()
+	} else {
+		if err := lifetime.Err(); err != nil {
+			return nil, err
+		}
+		startupCtx, cancelStartup := context.WithCancel(ctx)
+		defer cancelStartup()
+		stop := context.AfterFunc(lifetime, cancelStartup)
+		defer stop()
+		ctx = startupCtx
 	}
 	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, err
 	}
-	watchCtx, cancel := context.WithCancel(context.Background())
-	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
-		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}}
+	var observation *agentsStateObservation
 	if args.Changed != nil {
 		// Reconcile the member's accepted state after the lease starts. A push in between must still invalidate it.
-		watch.stateObservation, _ = self.observeState(ctx, place, true)
-		watch.stateStarting = true
+		observation, _ = self.observeState(ctx, place, true)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	watchCtx, cancel := context.WithCancel(lifetime)
+	if err := watchCtx.Err(); err != nil {
+		cancel()
+		return nil, err
+	}
+	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
+		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{},
+		stateStarting: args.Changed != nil, stateObservation: observation}
 	if self.args.teamChanges != nil {
 		watch.stopTeamChanges = self.args.teamChanges(watch.signal)
 	}
@@ -117,11 +144,15 @@ func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatc
 func (self *AgentPersonWatch) Close() {
 	self.cancel()
 	<-self.done
+}
+
+func (self *AgentPersonWatch) closeSubscriptions() {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for repoId, subscription := range self.subscriptions {
+	subscriptions := self.subscriptions
+	self.subscriptions = nil
+	self.stateLock.Unlock()
+	for _, subscription := range subscriptions {
 		subscription.Close()
-		delete(self.subscriptions, repoId)
 	}
 }
 
@@ -143,22 +174,24 @@ func (self *AgentPersonWatch) signal() {
 // person's view or recorded seen past the end, and an ended watch asks the clock for nothing.
 func (self *AgentPersonWatch) run() {
 	defer close(self.done)
+	defer self.closeSubscriptions()
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
 	settings := self.client.settings
 	for self.wait(self.wake, nil) {
 		place, err := self.client.placeWithRepo()
+		leased := false
+		if self.args.Changed != nil {
+			leased = self.leaseState(place)
+		}
 		if err == nil {
-			if self.args.Changed != nil {
-				self.lease(place.agentsRepoId, place.agentsRepo, true)
-			}
 			err = self.pass(place)
 		}
 		// A failing inbox must still drain the member's repo changes and reconcile the startup snapshot.
 		changed := self.takeChanged()
-		if self.args.Changed != nil && (self.stateStarting || changed) && self.ctx.Err() == nil {
-			changed = self.refreshState(place) || changed
+		if self.args.Changed != nil && (self.stateStarting || !leased || changed) && self.ctx.Err() == nil {
+			changed = self.refreshState(place, leased) || changed
 		}
 		self.tellChanged(changed)
 		if self.args.Passed != nil {
@@ -192,15 +225,19 @@ func (self *AgentPersonWatch) run() {
 	}
 }
 
-// Waits for a normal inbox pass or the end of its pause. A freshness deadline or a repo wake during an inbox retry
-// can reread the count without an inbox pass. The watch serializes every callback.
+// Waits for a normal inbox pass or the end of its pause. State deadlines, lease retries and repo wakes during an
+// inbox retry are serviced without an inbox pass. The watch serializes every callback.
 func (self *AgentPersonWatch) wait(ready, changes <-chan struct{}) bool {
 	for self.ctx.Err() == nil {
 		var stateReady <-chan struct{}
 		stop := func() bool { return false }
-		if !self.stateCheckAt.IsZero() {
+		checkAt := self.stateCheckAt
+		if !self.stateLeaseRetryAt.IsZero() && (checkAt.IsZero() || self.stateLeaseRetryAt.Before(checkAt)) {
+			checkAt = self.stateLeaseRetryAt
+		}
+		if !checkAt.IsZero() {
 			due := make(chan struct{})
-			stop = ClockAfterFuncAt(self.client.clock, self.stateCheckAt, func() { close(due) })
+			stop = ClockAfterFuncAt(self.client.clock, checkAt, func() { close(due) })
 			stateReady = due
 		}
 		select {
@@ -216,7 +253,7 @@ func (self *AgentPersonWatch) wait(ready, changes <-chan struct{}) bool {
 				return false
 			}
 			if self.takeChanged() {
-				self.refreshState(nil)
+				self.refreshState(nil, false)
 				self.tellChanged(true)
 			}
 		case <-stateReady:
@@ -226,21 +263,41 @@ func (self *AgentPersonWatch) wait(ready, changes <-chan struct{}) bool {
 			}
 			// Coalesce changes already known when the reread starts. A later change stays queued.
 			changed := self.takeChanged()
-			self.tellChanged(self.refreshState(nil) || changed)
+			self.tellChanged(self.refreshState(nil, false) || changed)
 		}
 	}
 	return false
 }
 
-// Reads the current verified count after leasing the member's repo. Startup reconciliation also detects a new
-// accepted push that left the count unchanged. An unresolved count is retried on the watch clock.
-func (self *AgentPersonWatch) refreshState(place *agentsPlace) bool {
+// Starts or retries the primary repo subscription. A live local subscription owes its own EVS lease renewals.
+func (self *AgentPersonWatch) leaseState(place *agentsPlace) bool {
+	if self.ctx.Err() != nil {
+		return false
+	}
+	if !self.stateLeaseRetryAt.IsZero() && self.client.clock.Now().Before(self.stateLeaseRetryAt) {
+		return false
+	}
+	if place != nil && self.lease(place.agentsRepoId, place.agentsRepo, true) {
+		self.stateLeaseRetryAt = time.Time{}
+		return true
+	}
+	if self.ctx.Err() == nil {
+		wait := self.client.settings.WatchRetryWait
+		if wait <= 0 {
+			wait = DefaultSkillSettings().WatchRetryWait
+		}
+		self.stateLeaseRetryAt = self.client.clock.Now().Add(wait)
+	}
+	return false
+}
+
+// Reads the current verified count. Startup reconciliation stays pending until a subscription and a verified
+// comparison both succeed. An unresolved count is retried on the watch clock.
+func (self *AgentPersonWatch) refreshState(place *agentsPlace, leased bool) bool {
 	var err error
 	if place == nil {
 		place, err = self.client.placeWithRepo()
-		if err == nil {
-			self.lease(place.agentsRepoId, place.agentsRepo, true)
-		}
+		leased = self.leaseState(place)
 	}
 	var observation *agentsStateObservation
 	if err == nil {
@@ -253,7 +310,8 @@ func (self *AgentPersonWatch) refreshState(place *agentsPlace) bool {
 		observation = nil
 	}
 	previous, starting := self.stateObservation, self.stateStarting
-	self.stateObservation, self.stateStarting = observation, false
+	self.stateObservation = observation
+	self.stateStarting = starting && (!leased || observation == nil)
 	self.stateCheckAt = time.Time{}
 	if observation != nil {
 		self.stateCheckAt = observation.expiresAt
@@ -284,17 +342,17 @@ func (self *AgentPersonWatch) tellChanged(changed bool) {
 }
 
 // Leases repoId's paths once, each change signalling the watch, a change to the agents repo's cards, status or
-// summary marking the view changed.
-func (self *AgentPersonWatch) lease(repoId Id, repo AgentsRepoAccess, agentsRepo bool) {
+// summary marking the view changed. Reports whether a local subscription is held.
+func (self *AgentPersonWatch) lease(repoId Id, repo AgentsRepoAccess, agentsRepo bool) bool {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
 	self.stateLock.Unlock()
 	if leased {
-		return
+		return true
 	}
 	subscriber, ok := repo.(agentsRepoSubscriber)
 	if !ok {
-		return
+		return false
 	}
 	paths := []string{agentInboxDirectory}
 	if agentsRepo {
@@ -315,16 +373,20 @@ func (self *AgentPersonWatch) lease(repoId Id, repo AgentsRepoAccess, agentsRepo
 			self.signal()
 		},
 	})
-	if err != nil {
-		return
+	if err != nil || subscription == nil {
+		subscription.Close()
+		return false
 	}
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.subscriptions[repoId] != nil || self.ctx.Err() != nil {
+	standing := self.subscriptions[repoId] != nil
+	if standing || self.ctx.Err() != nil {
+		self.stateLock.Unlock()
 		subscription.Close()
-		return
+		return standing
 	}
 	self.subscriptions[repoId] = subscription
+	self.stateLock.Unlock()
+	return true
 }
 
 // Whether this device's person view has taken its baseline.
