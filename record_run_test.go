@@ -82,7 +82,7 @@ func reopenTestRunStore(t *testing.T, instance *SidecarInstance, clock Clock) *R
 func createTestRun(t *testing.T, runs *RunStore) Id {
 	t.Helper()
 	runId := NewId()
-	err := runs.Create(context.Background(), &RunFile{RunId: runId, Harness: "claude-code", SessionIds: []string{"synthetic-session"}})
+	err := runs.Create(context.Background(), &RunFile{RunId: runId, Harness: "claude", SessionIds: []string{"synthetic-session"}})
 	if err != nil {
 		t.Fatal(err)
 	}

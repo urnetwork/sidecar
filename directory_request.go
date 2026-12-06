@@ -557,7 +557,10 @@ func (self *DirectoryAccessRequests) checkTarget(auth DirectoryAuthView, targetK
 		if !ok || repo == nil || !repo.Live {
 			return nil, fmt.Errorf("%w: no live repo of that id", ErrDirectoryRequestTarget)
 		}
-		// a private or unannounced repo takes a request by its id; an announced one says whether it takes any
+		if repo.TeamInbox {
+			return nil, ErrDirectoryRequestsClosed
+		}
+		// a private or unannounced ordinary repo takes a request by its id; an announced one says whether it takes any
 		if item, ok := self.client.RepoItem(repoId); ok && item != nil &&
 			DirectoryRequests(item.Announcement.GetWhat().GetRequests()) == DirectoryRequestsClosed {
 			return nil, ErrDirectoryRequestsClosed
