@@ -27,7 +27,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/hpke"
 	"crypto/sha256"
@@ -163,7 +162,7 @@ func (self *RecoveryCode) Erase() {
 // X-Wing key its device root and repo key generations are wrapped to (§5.9, §10.8). Held in memory only, by the process
 // that derived them, until Erase. Not safe for concurrent use.
 type RecoveryKeys struct {
-	ed25519Key     ed25519.PrivateKey
+	ed25519Key     *bridge.SigningSeamKey
 	xwingKey       hpke.PrivateKey
 	xwingPublicKey []byte
 }
@@ -191,8 +190,12 @@ func deriveRecoveryKeys(entropy []byte) (*RecoveryKeys, error) {
 	if err != nil {
 		return nil, err
 	}
+	signingKey, err := bridge.SigningKeyFromSeed(ed25519Seed)
+	if err != nil {
+		return nil, err
+	}
 	return &RecoveryKeys{
-		ed25519Key:     ed25519.NewKeyFromSeed(ed25519Seed),
+		ed25519Key:     signingKey,
 		xwingKey:       xwingKey,
 		xwingPublicKey: xwingKey.PublicKey().Bytes(),
 	}, nil
@@ -203,7 +206,7 @@ func (self *RecoveryKeys) Ed25519PublicKey() []byte {
 	if self.ed25519Key == nil {
 		return nil
 	}
-	return bytes.Clone(self.ed25519Key.Public().(ed25519.PublicKey))
+	return self.ed25519Key.PublicKey()
 }
 
 // The X-Wing public key, 1,216 bytes: RecoveryBindBody.xwing_public_key.
@@ -217,12 +220,12 @@ func (self *RecoveryKeys) KeySha256() []byte {
 	if self.ed25519Key == nil {
 		return nil
 	}
-	return RecoveryKeySha256(self.ed25519Key.Public().(ed25519.PublicKey))
+	return RecoveryKeySha256(self.ed25519Key.PublicKey())
 }
 
 // A recovery binding's name from its raw Ed25519 public key.
 func RecoveryKeySha256(ed25519PublicKey []byte) []byte {
-	digest := sha256.Sum256(ed25519PublicKey)
+	digest := bridge.SigningPublicKeyHash(ed25519PublicKey)
 	return digest[:]
 }
 
@@ -257,20 +260,20 @@ func (self *RecoveryKeys) SignGenesis(networkId Id, genesisSha256 []byte) ([]byt
 	if err != nil {
 		return nil, err
 	}
-	return ed25519.Sign(self.ed25519Key, signedBytes), nil
+	return self.ed25519Key.SignMessage(signedBytes), nil
 }
 
 // Checks a genesis_sig under a binding's raw Ed25519 public key: what a device signing a binding checks before it
 // signs, and what a code-only device's anchor checks (§5.6's genesis row, step 3).
 func VerifyRecoveryGenesisSig(ed25519PublicKey []byte, networkId Id, genesisSha256 []byte, genesisSig []byte) error {
-	if len(ed25519PublicKey) != ed25519.PublicKeySize {
+	if len(ed25519PublicKey) != bridge.SigningPublicKeyByteCount {
 		return fmt.Errorf("%w: a key of %d bytes", ErrRecoveryGenesisSig, len(ed25519PublicKey))
 	}
 	signedBytes, err := recoveryGenesisBytes(networkId, genesisSha256)
 	if err != nil {
 		return err
 	}
-	if !ed25519.Verify(ed25519.PublicKey(ed25519PublicKey), signedBytes, genesisSig) {
+	if !bridge.VerifySigningMessage(ed25519PublicKey, signedBytes, genesisSig) {
 		return ErrRecoveryGenesisSig
 	}
 	return nil
@@ -296,14 +299,14 @@ func (self *RecoveryKeys) Sign(memberId Id, purpose string, signedType bridge.Si
 		Body:      bytes.Clone(body),
 		SignerId:  memberId.Bytes(),
 		KeyId:     self.Ed25519PublicKey(),
-		Signature: ed25519.Sign(self.ed25519Key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.ed25519Key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
 
-// Zeroes the Ed25519 key and drops the X-Wing key, whose bytes crypto/hpke holds and the collector frees.
+// Drops the Ed25519 key and the X-Wing key, whose bytes crypto/hpke holds and the collector frees.
 func (self *RecoveryKeys) Erase() {
-	clear(self.ed25519Key)
+	// the seam key exposes no erase; dropping it leaves its bytes to the collector, as with the X-Wing key
 	self.ed25519Key = nil
 	self.xwingKey = nil
 }

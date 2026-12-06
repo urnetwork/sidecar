@@ -341,6 +341,8 @@ func (self *Sidecar) mintAgentSubkeyWithLock(secrets SidecarSecrets, identity *S
 			clear(seed)
 		}
 	}()
+	// an agent subkey stays Ed25519 (§5.5), outside decision 821 and the signing seam: only the identity key that
+	// certifies it below signs through the seam
 	publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	lifetime := min(settings.Lifetime, settings.MaxLifetime)
 	body, err := proto.Marshal(&protocol.AgentCert{
@@ -352,12 +354,14 @@ func (self *Sidecar) mintAgentSubkeyWithLock(secrets SidecarSecrets, identity *S
 	if err != nil {
 		return nil, nil, err
 	}
-	identityKey := ed25519.NewKeyFromSeed(identityRecord.keys.identitySeed)
-	defer clear(identityKey)
+	identityKey, err := bridge.SigningKeyFromSeed(identityRecord.keys.identitySeed)
+	if err != nil {
+		return nil, nil, err
+	}
 	certBytes, err := proto.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  identity.SidecarId.Bytes(),
-		Signature: ed25519.Sign(identityKey, bridge.SignedBytes(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body)),
+		Signature: identityKey.Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
 		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
@@ -609,7 +613,7 @@ func VerifyAgentProvenance(check *AgentProvenanceCheck) (AgentProvenance, error)
 	if !bytes.Equal(signed.GetSignerId(), check.SidecarId.Bytes()) || len(signed.GetKeyId()) != 0 {
 		return refused("the certificate's signer is not the entry's")
 	}
-	err := bridge.VerifySigned(signed, AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, bridge.SignedKeyAlgEd25519,
+	err := bridge.VerifySigned(signed, AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, bridge.SignedKeyAlgSigning,
 		check.IdentityPublicKey)
 	if err != nil {
 		return refused("the certificate's signature")

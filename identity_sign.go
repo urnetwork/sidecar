@@ -15,7 +15,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 
@@ -165,9 +164,11 @@ func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []b
 		return nil, fmt.Errorf("sign: %w", err)
 	}
 	defer record.keys.erase()
-	identityKey := ed25519.NewKeyFromSeed(record.keys.identitySeed)
-	defer clear(identityKey)
-	signature := ed25519.Sign(identityKey, bridge.SignedBytes(purpose, signedType, body))
+	identityKey, err := bridge.SigningKeyFromSeed(record.keys.identitySeed)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	signature := identityKey.Sign(purpose, signedType, body)
 	if agentId != nil && self.log.V(2).Enabled() {
 		self.log.Infof("[identity]signed type %#x for agent %s", int32(signedType), agentId.String())
 	}
