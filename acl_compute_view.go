@@ -103,6 +103,14 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	return models
 }
 
+// The network's model egress restriction, any where left out (§30.8).
+func (self *ComputePolicyView) ModelEgressPolicy() AclComputeModelEgress {
+	if self.block == nil || self.block.ModelEgress == "" {
+		return AclComputeModelEgressAny
+	}
+	return self.block.ModelEgress
+}
+
 // The enclaves' floor: AP unless the block raises it (Q-PROV-2).
 func (self *ComputePolicyView) EnclaveFloor() ComputeLabel {
 	if self.block == nil {
@@ -318,6 +326,10 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 	view, err := self.sidecar.ComputePolicy()
 	if err != nil {
 		return nil, err
+	}
+	// Dispatch cannot enforce a narrowed route until PLAN-M12-12 wires the choice.
+	if view.ModelEgressPolicy() != AclComputeModelEgressAny {
+		return nil, ErrModelEgressUnwired
 	}
 	return view.NetworkModels(), nil
 }

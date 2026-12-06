@@ -486,6 +486,9 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if uncovered != "" {
 		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s, so the model is unusable", uncovered)
 	}
+	if errors.Is(facts.networkErr, ErrModelEgressUnwired) {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "%s", facts.networkErr)
+	}
 	if facts.networkErr != nil {
 		return "", "", nil, inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read: %s", facts.networkErr)
 	}
@@ -495,6 +498,10 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	gate := NewComputeModelGate(facts.network, facts.key, self.settings)
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, label)); refused != nil {
 		return "", "", nil, refused
+	}
+	// A persisted route must wait for route-aware dispatch (PLAN-M12-12).
+	if facts.key != nil && facts.key.Key.modelEgressOverride(call.Entry.Provider) != "" {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "%s", ErrModelEgressUnwired)
 	}
 	return label, operation, gate, nil
 }
