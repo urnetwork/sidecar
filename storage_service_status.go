@@ -3,7 +3,7 @@
 // A held store's status (§11.13.1's status row; D-EVS-79): GET /evs/v1/store/status, which any sidecar the store
 // admits may ask, so a device whose store another holds shows the holder's state, and StorageService.Status, which the
 // holder's own §5.4 SidecarStorageState takes its StoreBytes, CapBytes, DiskBytes, FreeBytes, Full and migrations
-// from. Each reads the disk's size and free space afresh, which the cap's reserve check then reads (storage_service.go).
+// from: the store's StorageCap (storage_cap.go) samples the disk afresh for each.
 
 package sidecar
 
@@ -34,32 +34,21 @@ type StorageServiceStatus struct {
 	Migrations []*protocol.EvsStoreMigration
 }
 
-// Reads the disk afresh, keeping it for the reserve check.
-func (self *StorageService) refreshDisk() (*StorageDiskSpace, error) {
-	disk, err := self.backend.DiskSpace()
-	if err != nil {
-		return nil, err
-	}
-	self.disk.Store(disk)
-	return disk, nil
-}
-
 // The store's status now.
 func (self *StorageService) Status() (*StorageServiceStatus, error) {
-	disk, err := self.refreshDisk()
-	if err != nil {
-		return nil, err
-	}
-	storeBytes, counted := self.backend.ByteCount()
+	// a fresh disk sample, so a status asked for reads the disk as it is
+	_ = self.cap.SampleDisk()
+	capStatus := self.cap.Status()
+	_, counted := self.backend.ByteCount()
 	status := &StorageServiceStatus{
-		StoreBytes:   storeBytes,
+		StoreBytes:   capStatus.StoreBytes,
 		StoreCounted: counted,
-		CapBytes:     self.capByteCount.Load(),
-		DiskBytes:    disk.ByteCount,
-		FreeBytes:    disk.FreeByteCount,
+		CapBytes:     capStatus.CapBytes,
+		DiskBytes:    capStatus.DiskBytes,
+		FreeBytes:    capStatus.FreeBytes,
 		ReserveBytes: self.settings.ReserveByteCount,
+		Full:         capStatus.Full,
 	}
-	status.Full = storageServiceCaps{service: self}.CapRefusal() != nil
 	self.stateLock.Lock()
 	for migrationId, migration := range self.migrations {
 		status.Migrations = append(status.Migrations, &protocol.EvsStoreMigration{
