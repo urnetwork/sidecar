@@ -365,6 +365,13 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id) (map[Id]*Program
 			}
 		}
 	}
+	// The history view can wait behind another sync. Recheck the vault before releasing the selected versions.
+	if current, err := self.readableVault(); err != nil || current != vaultId {
+		return nil, ErrProgramVaultUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return newest, nil
 }
 
