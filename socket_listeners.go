@@ -117,10 +117,12 @@ type sidecarApiListenersSource struct {
 	api *SidecarApi
 }
 
+// See socketListenersSource: POST /socket/listeners.
 func (self *sidecarApiListenersSource) listenersPage(ctx context.Context, args *SocketListenersArgs) (*SocketListenersResult, error) {
 	return self.api.SocketListeners(ctx, args)
 }
 
+// See socketListenersSource: GET /sidecar/identity/<sidecar_id>'s newest page.
 func (self *sidecarApiListenersSource) identity(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
 	return self.api.GetIdentity(ctx, sidecarId, 0)
 }
@@ -131,6 +133,7 @@ type socketListenerIdentities struct {
 	kept      map[Id]*socketListenerIdentity
 }
 
+// One kept identity and when it lapses.
 type socketListenerIdentity struct {
 	record *SidecarIdentityRecord
 	until  time.Time
