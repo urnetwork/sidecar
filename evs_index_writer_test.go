@@ -16,7 +16,9 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -132,6 +134,77 @@ func TestIndexWriterAddsItsHeadToTheContentPlan(t *testing.T) {
 			entry.timeSeconds != indexEntrySeconds(plan.SignedTimeMs) {
 			t.Fatalf("the head's entry: %+v", entry)
 		}
+	}
+}
+
+// The installed writer reads this clock immediately after it loads the view.
+type testIndexWriterViewClock struct {
+	Clock
+	afterView func()
+}
+
+func (self *testIndexWriterViewClock) Now() time.Time {
+	self.afterView()
+	return self.Clock.Now()
+}
+
+// The installed vault index writer checks its identity after the view is read, before planning its head.
+func TestIndexWriterRefusesIdentityLossAfterView(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
+	writer.world.autoRefs = true
+	writer.server.know(MemberHarnessConfigPath)
+	client := writer.test.client
+	client.SetFormat2Source(func() bool { return true })
+	client.EnableFormat2Reader()
+	identity := client.args.Identity
+	var identityLost atomic.Bool
+	client.args.Identity = func() *SidecarIdentity {
+		if identityLost.Load() {
+			return nil
+		}
+		return identity()
+	}
+	retireAtView := true
+	core := &Sidecar{
+		settings: DefaultSidecarSettings(),
+		log:      NewNoopLogger(),
+		clock: &testIndexWriterViewClock{
+			Clock: writer.test.clock,
+			afterView: func() {
+				identityLost.Store(retireAtView)
+			},
+		},
+	}
+	if err := core.BindSearchWrites(client); err != nil {
+		t.Fatal(err)
+	}
+
+	planConfig := func() (*EvsWritePlan, error) {
+		return writer.repo.PlanWrite(t.Context(), &EvsPlanArgs{
+			RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
+			Writes: []*EvsPathWrite{{
+				Path: MemberHarnessConfigPath, Content: strings.NewReader("{\"approvals\":{\"mode\":\"ask\"}}\n"),
+			}},
+		})
+	}
+	plan, err := planConfig()
+	if plan != nil {
+		plan.closeContents()
+	}
+	if !identityLost.Load() || plan != nil || !errors.Is(err, ErrEvsNoConfig) {
+		t.Fatalf("planning after the index view and identity loss: %v, %v", plan, err)
+	}
+
+	retireAtView = false
+	identityLost.Store(false)
+	plan, err = planConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.closeContents()
+	if !plan.indexHooked || plan.SignedTimeMs != writer.test.clock.Now().UnixMilli() || len(testIndexPlanned(plan)) != 1 {
+		t.Fatalf("the live vault writer did not plan its index head: hooked %t, time %d", plan.indexHooked, plan.SignedTimeMs)
 	}
 }
 

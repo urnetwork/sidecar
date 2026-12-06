@@ -3,13 +3,17 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -88,7 +92,7 @@ func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWo
 	}
 	core := &Sidecar{
 		ctx: ctx, cancel: cancel, instance: instance, networkId: &net.networkId, identity: identity,
-		settings: cheapKeychainSettings(), clock: attest.clock, log: NewNoopLogger(),
+		coreSecrets: secrets, settings: cheapKeychainSettings(), clock: attest.clock, log: NewNoopLogger(),
 	}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
 	client.configLog.Store(net.log)
@@ -119,6 +123,185 @@ func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWo
 		&evsTestChange{path: MemberHarnessConfigPath, content: []byte(data)},
 	)
 	return world
+}
+
+// Adds the writing transport and the real native identity and signer to the read world.
+func newTestSafetyApprovalWriter(t *testing.T, data string) (*testSafetyApprovalWorld, *evsTestPushServer) {
+	t.Helper()
+	world := newTestSafetyApprovalWorld(t, data)
+	server := newEvsTestPushServer(t, world.vault)
+	server.know(MemberHarnessConfigPath)
+	replica := world.core.MemberReplica()
+	client := replica.evs
+	client.args.Gkm = newEvsTestWriteGkm()
+	client.args.Identity = replica.activeIdentity
+	client.args.Sign = world.core.Sign
+	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: server})
+	return world, server
+}
+
+// TestSetSafetyApprovalSettingsKeepsOtherKeys verifies the actual signed write and the byte splice after a path conflict.
+func TestSetSafetyApprovalSettingsKeepsOtherKeys(t *testing.T) {
+	const base = `{"version":1, "models":{"allow":[ "local:test" ]}, "compute":{"disclosures":{"approvals:auto":1}}}`
+	const competing = `{"version":1, "models":{"allow":[ "local:other" ]}, "compute":{"disclosures":{"approvals:auto":1}}}`
+	world, server := newTestSafetyApprovalWriter(t, base)
+	ctx := t.Context()
+	confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+	if err := world.core.SetSafetyApprovalSettings(ctx, confirmed, `{"mode":"auto"}`); err != nil {
+		t.Fatalf("selecting the default: %v", err)
+	}
+	if len(server.postedStatements) != 0 {
+		t.Fatal("selecting the default filed a write")
+	}
+
+	var once sync.Once
+	server.onPush = func(statement *EvsStatement) {
+		once.Do(func() {
+			world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(competing)})
+		})
+	}
+	if err := world.core.SetSafetyApprovalSettings(ctx, confirmed, `{"mode":"ask"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.core.SetSafetyApprovalSettings(ctx, confirmed, `{"mode":"ask"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(server.postedStatements) != 2 {
+		t.Fatalf("expected one conflicting push, one commit and then no more pushes, got %d", len(server.postedStatements))
+	}
+	identity := world.core.Identity()
+	pin := world.config.log.Pin()
+	for _, encoded := range server.postedStatements {
+		statement, err := ParseEvsStatement(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		push := statement.Push
+		if err := statement.Verify(identity.IdentityPublicKey); err != nil ||
+			!proto.Equal(push.GetAuth(), pin) || !bytes.Equal(push.GetSignerSidecarId(), identity.SidecarId.Bytes()) ||
+			!bytes.Equal(push.GetClientId(), identity.ClientId.Bytes()) || !bytes.Equal(push.GetRepoId(), world.vault.repoId.Bytes()) {
+			t.Fatalf("the push did not bind the confirmed device and vault: %v", err)
+		}
+	}
+	coldClient := world.vault.reader(t, identity.SidecarId).client
+	coldClient.args.Config = func() GkmAuthView { return world.config.log.State() }
+	cold := coldClient.Repo(world.vault.repoId)
+	var data bytes.Buffer
+	if _, err := cold.ReadHead(ctx, &EvsReadArgs{Path: MemberHarnessConfigPath}, &data); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"version":1, "models":{"allow":[ "local:other" ]}, "compute":{"disclosures":{"approvals:auto":1}},"approvals":{"mode":"ask"}}`
+	if data.String() != want {
+		t.Fatalf("vault edit changed other keys: %s", data.Bytes())
+	}
+	settings, err := world.core.SafetyApprovalSettings(ctx)
+	if err != nil || settings == nil || settings.Preference != "ask" || !settings.Acknowledged {
+		t.Fatalf("the owner read %v, %v", settings, err)
+	}
+}
+
+// TestSetSafetyApprovalSettingsPreservesUnsupportedStoredMode protects nested fields the setter cannot interpret.
+func TestSetSafetyApprovalSettingsPreservesUnsupportedStoredMode(t *testing.T) {
+	cases := []struct {
+		name      string
+		approvals string
+	}{
+		{name: "legacy and future fields", approvals: `{"mode":"auto","kinds":{"service_write":"ask"},"future":{"rules":[1,2]}}`},
+		{name: "future fields", approvals: `{"mode":"ask","future":{"rules":[1,2]}}`},
+	}
+	for _, current := range cases {
+		data := `{"version":1,"approvals":` + current.approvals + `,"models":{"allow":[ "local:test" ]}}`
+		world, server := newTestSafetyApprovalWriter(t, data)
+		beforeVersion, beforeChain := world.vault.head()
+		confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+		for _, settings := range []string{`{"mode":"ask"}`, `{"mode":"auto"}`} {
+			if err := world.core.SetSafetyApprovalSettings(t.Context(), confirmed, settings); !errors.Is(err, ErrHarnessConfigUnreadable) {
+				t.Fatalf("%s: changing the unsupported setting to %s: %v", current.name, settings, err)
+			}
+		}
+		if version, chain := world.vault.head(); version != beforeVersion || chain != beforeChain {
+			t.Fatalf("%s: refusing a mode write changed the vault head", current.name)
+		}
+		if len(server.uploads) != 0 || len(server.postedStatements) != 0 {
+			t.Fatalf("%s: refusing a mode write uploaded objects or submitted a push", current.name)
+		}
+		store, err := world.core.MemberHarnessConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := store.Read(t.Context())
+		if err != nil || read == nil || string(read.Bytes()) != data {
+			t.Fatalf("%s: the stored config did not round-trip unchanged: %v", current.name, err)
+		}
+	}
+}
+
+// TestSetSafetyApprovalSettingsRefusesOtherOrigins checks refusal before the vault sees a request.
+func TestSetSafetyApprovalSettingsRefusesOtherOrigins(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+	for _, args := range []*MemberHarnessConfigUpdateArgs{
+		nil,
+		{Origin: SidecarActMcp},
+		{Origin: SidecarActHook},
+		{Origin: SidecarActUnconfirmed},
+		{Origin: SidecarActConfirmed, HarnessAncestor: true},
+	} {
+		if err := world.core.SetSafetyApprovalSettings(t.Context(), args, `{"mode":"ask"}`); !errors.Is(err, ErrHarnessConfigRefused) {
+			t.Fatalf("unconfirmed settings write: %v", err)
+		}
+	}
+	for _, data := range []string{`{}`, `{"mode":"ASK"}`, `{"mode":"auto","kinds":{}}`, `{"mode":"auto","mode":"ask"}`, `{"mode":"ask"}{}`} {
+		if err := world.core.SetSafetyApprovalSettings(t.Context(), &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, data); !errors.Is(err, ErrHarnessConfigEdit) {
+			t.Fatalf("invalid settings write: %v", err)
+		}
+	}
+	if world.vault.reads != 0 || len(server.postedStatements) != 0 {
+		t.Fatal("a refused act contacted the vault")
+	}
+}
+
+// TestSetSafetyApprovalSettingsStopsAfterToken checks the scope after a token is acquired for a signed push.
+func TestSetSafetyApprovalSettingsStopsAfterToken(t *testing.T) {
+	for _, renew := range []bool{false, true} {
+		world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		replica := world.core.MemberReplica()
+		client := replica.evs
+		if renew {
+			server.pushRefusals = []*evsTestRefusal{{
+				status: http.StatusUnauthorized,
+				reply:  &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED},
+			}}
+		}
+		var signed atomic.Bool
+		sign := client.args.Sign
+		client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			answer, err := sign(purpose, kind, body, agentId)
+			signed.Store(err == nil)
+			return answer, err
+		}
+		token := client.http.serviceToken
+		client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+			if signed.Load() && (!renew || len(server.postedStatements) == 1) {
+				// A quick lock and unlock keeps the identity and both config versions. The lifetime still ended.
+				world.core.instance.Lock()
+				if err := world.core.instance.Unlock(testPass); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return token(ctx, resource, scopes)
+		}
+		base, _ := world.vault.head()
+		err := world.core.SetSafetyApprovalSettings(t.Context(), &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, `{"mode":"ask"}`)
+		if !errors.Is(err, ErrHarnessConfigUnavailable) || !signed.Load() {
+			t.Fatalf("lost scope with renewal %t: %v", renew, err)
+		}
+		if head, _ := world.vault.head(); head != base {
+			t.Fatal("a write crossed the end of its lifetime")
+		}
+		if submitted := len(server.postedStatements); (!renew && submitted != 0) || (renew && submitted != 1) {
+			t.Fatalf("unexpected signed submissions with renewal %t: %d", renew, submitted)
+		}
+	}
 }
 
 // offerPolicy signs an approvals:auto disclosure and installs it through the real policy store.
