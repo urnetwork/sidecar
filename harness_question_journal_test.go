@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -863,10 +864,12 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	}
 	view := readVault()
 	validStops := 0
+	var stopBody *protocol.SessionEntryBody
 	for _, node := range view.Nodes {
 		entry := sessionContinueEntryOf(node.Body.GetItem())
 		if harnessQuestionStoppedEntry(entry) && entry.Id() == stopKey {
 			validStops++
+			stopBody = node.Body
 		}
 	}
 	if validStops != 1 {
@@ -974,6 +977,90 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 		if _, err := reopenJournal(branch); !errors.Is(err, ErrHarnessReopenUnread) {
 			t.Fatalf("invalid signed stop %s excused its missing index: %v", rejectedKey, err)
 		}
+	}
+
+	withoutRejected := func(nodes []*HarnessJournalNode) []*HarnessJournalNode {
+		return slices.DeleteFunc(slices.Clone(nodes), func(node *HarnessJournalNode) bool {
+			return slices.Contains(rejectedKeys, node.Entry.Id())
+		})
+	}
+	heldNodes := withoutRejected(nodes)
+	if _, err := reopenJournal(heldNodes); err != nil {
+		t.Fatalf("the detached control did not reopen before the child was signed: %v", err)
+	}
+
+	// Simulate a child written while the control's index was available, followed
+	// by loss of only that index. The Pi tree names a different parent.
+	indexKey := sessionJournalRunDirectory(runId) + sessionJournalNodePrefix + hex.EncodeToString([]byte(stopKey))
+	if err := sessions.writeState(indexKey, &sessionJournalNodeState{Version: sessionJournalStateVersion, Key: stopKey,
+		NodeId: Id(stopBody.GetNodeId()), ItemSha256: stopBody.GetItemSha256(), ChainSha256: stopBody.GetChainSha256()}); err != nil {
+		t.Fatal(err)
+	}
+	withParent, err := NewSessionJournal(sessionArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), tailKey, now,
+		NewHarnessPiUserMessage("The Pi item names another parent.", nil, now.UnixMilli()))
+	childRun, childNode, err := SessionNodeOfHarness(&HarnessJournalNode{RunId: runId, AgentId: agentId, Entry: child}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childNode.ParentKey = stopKey
+	childNode.FromHarness = true
+	signedChildren, err := withParent.Journal(ctx, childRun, childNode)
+	if err != nil || len(signedChildren) != 1 || signedChildren[0].Entry == nil {
+		t.Fatalf("the physical child did not sign: %v", err)
+	}
+	if err := sessionStore.Remove(indexKey); err != nil {
+		t.Fatal(err)
+	}
+	withoutParent, err := NewSessionJournal(sessionArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, indexed := withoutParent.Node(runId, stopKey); indexed {
+		t.Fatal("the control's index was still present")
+	}
+	if _, _, indexed := withoutParent.Node(runId, child.Id()); !indexed {
+		t.Fatal("the child's own index did not survive")
+	}
+	if _, err := reopenJournal(heldNodes); !errors.Is(err, ErrHarnessReopenUnread) {
+		t.Fatalf("the pending physical child excused the stop's missing index: %v", err)
+	}
+	flush()
+	childRef := signedChildren[0].Entry
+	if _, visible := record.Reader().Entry(childRef.LogId, childRef.EntryId); visible {
+		t.Fatal("the acknowledged child was already visible before the local reader synced")
+	}
+	pending, err := record.writer.chain.Pending(childRef.LogId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stillPending := slices.ContainsFunc(pending, func(entry *RecordSealedEntry) bool { return entry.EntryId == childRef.EntryId })
+	for _, entry := range pending {
+		entry.Clear()
+	}
+	if stillPending {
+		t.Fatal("the child did not leave the pending queue after being acknowledged")
+	}
+	if _, err := reopenJournal(heldNodes); !errors.Is(err, ErrHarnessReopenUnread) {
+		t.Fatalf("the acknowledgement-to-sync gap excused the stop's missing index: %v", err)
+	}
+	vault = readVault()
+	heldChild, ok := vault.Node(signedChildren[0].NodeId)
+	if !ok || heldChild.Invalid != nil || !bytes.Equal(heldChild.Body.GetParentNodeId(), stopBody.GetNodeId()) {
+		t.Fatal("the verified child did not name the stop as its signed parent")
+	}
+	piChild := sessionContinueEntryOf(heldChild.Body.GetItem())
+	if piChild == nil {
+		t.Fatal("missing Pi child entry")
+	}
+	if parentKey, ok := piChild.ParentId(); !ok || parentKey != tailKey {
+		t.Fatal("the verified child's Pi parent was expected to differ from its signed parent")
+	}
+	if _, err := reopenJournal(withoutRejected(readNodes(vault))); !errors.Is(err, ErrHarnessReopenUnread) {
+		t.Fatalf("the vaulted physical child excused the stop's missing index: %v", err)
 	}
 }
 

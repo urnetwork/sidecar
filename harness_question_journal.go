@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const (
@@ -941,6 +942,147 @@ type harnessQuestionReopenKey struct{}
 
 type harnessQuestionReopenCheck func(*HarnessJournalNode) bool
 
+// The local snapshot must stay complete while a missing stop index is checked.
+type harnessQuestionReopenVault struct {
+	record      *SidecarRecord
+	view        *SessionRunView
+	revision    uint64
+	readerHead  RecordChainHead
+	writerState sessionWorkProofState
+}
+
+// Reads this writer's contiguous verified vault head with its view revision.
+func (self *RecordReader) questionWriterHead(vaultId, writerId Id) (RecordChainHead, uint64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[vaultId]
+	if log == nil || !log.complete {
+		return RecordChainHead{}, 0, false
+	}
+	chain := log.writerChains[writerId]
+	if chain == nil {
+		return RecordChainHead{}, log.searchRevision, true
+	}
+	if chain.head != uint64(len(chain.seqLeafs)) || len(chain.forkedLeafs) != 0 {
+		return RecordChainHead{}, 0, false
+	}
+	return RecordChainHead{Seq: chain.head, Leaf: chain.seqLeafs[chain.head]}, log.searchRevision, true
+}
+
+func (self *harnessSessionJournal) questionReopenVault(runId Id) *harnessQuestionReopenVault {
+	_, record, err := self.questionSession()
+	if err != nil {
+		return nil
+	}
+	reader := record.SessionReader()
+	vaultId, err := reader.VaultId()
+	if err != nil {
+		return nil
+	}
+	writerState, err := record.writer.workProofState(vaultId)
+	readerHead, revision, complete := record.reader.questionWriterHead(vaultId, record.writer.sidecarId)
+	if err != nil || writerState.incomplete || !complete {
+		return nil
+	}
+	view, err := reader.view(vaultId, runId, 0)
+	if err != nil || view.unheld {
+		return nil
+	}
+	return &harnessQuestionReopenVault{record: record, view: view, revision: revision, readerHead: readerHead, writerState: writerState}
+}
+
+func (self *harnessQuestionReopenVault) stable() bool {
+	writerState, err := self.record.writer.workProofState(self.view.LogId)
+	readerHead, revision, complete := self.record.reader.questionWriterHead(self.view.LogId, self.record.writer.sidecarId)
+	return err == nil && writerState == self.writerState && complete && readerHead == self.readerHead && revision == self.revision
+}
+
+// A pending entry already covered by the view must be the same signed leaf.
+func (self *harnessQuestionReopenVault) hasReadLeaf(seq uint64, leaf [sha256.Size]byte) bool {
+	reader := self.record.reader
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	log := reader.logs[self.view.LogId]
+	if log == nil {
+		return false
+	}
+	chain := log.writerChains[self.record.writer.sidecarId]
+	if chain == nil {
+		return false
+	}
+	held, ok := chain.seqLeafs[seq]
+	return ok && held == leaf
+}
+
+// The ordinary Pi tree cannot prove a node has no signed descendants. Both
+// held and queued children count, independent of their record source or agent.
+// A nil set means the run's signed parent links could not be checked.
+func (self *harnessQuestionReopenVault) signedParentNodeIds(ctx context.Context) map[Id]bool {
+	parentNodeIds := map[Id]bool{}
+	addParent := func(body *protocol.SessionEntryBody) {
+		parent, parentRun := body.GetParentNodeId(), body.GetParentRunId()
+		if len(parent) == len(Id{}) && (len(parentRun) == 0 || bytes.Equal(parentRun, self.view.RunId[:])) {
+			parentNodeIds[Id(parent)] = true
+		}
+	}
+	for _, node := range self.view.Nodes {
+		if ctx.Err() != nil || node.Invalid != nil || node.Body == nil {
+			return nil
+		}
+		addParent(node.Body)
+	}
+	writer := self.record.writer
+	pending, err := writer.chain.Pending(self.view.LogId)
+	defer func() {
+		for _, entry := range pending {
+			entry.Clear()
+		}
+	}()
+	if err != nil {
+		return nil
+	}
+	chainHead := self.readerHead
+	for _, entry := range pending {
+		if ctx.Err() != nil {
+			return nil
+		}
+		header, signed, err := recordSignedHeader(entry.Signed)
+		if err != nil {
+			return nil
+		}
+		if !bytes.Equal(header.Header.GetWriterSidecarId(), writer.sidecarId[:]) || !bytes.Equal(signed.GetSignerId(), writer.sidecarId[:]) ||
+			!bytes.Equal(header.Header.GetLogId(), self.view.LogId[:]) || header.Header.GetSeq() != entry.Seq || header.LeafHash() != entry.Leaf ||
+			bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
+				bridge.SignedKeyAlgEd25519, writer.identityPublicKey) != nil {
+			return nil
+		}
+		if entry.Seq <= self.readerHead.Seq {
+			if !self.hasReadLeaf(entry.Seq, entry.Leaf) {
+				return nil
+			}
+			continue
+		}
+		if entry.Seq != chainHead.Seq+1 || !bytes.Equal(header.Header.GetPrevSha256(), chainHead.Leaf[:]) {
+			return nil
+		}
+		chainHead = RecordChainHead{Seq: entry.Seq, Leaf: entry.Leaf}
+		if RecordKind(header.Header.GetKind()) != RecordKindSessionEntry || !bytes.Equal(header.Header.GetRunId(), self.view.RunId[:]) {
+			continue
+		}
+		body, err := self.record.pendingSessionWorkNode(header, entry)
+		if err != nil || body == nil || recordSessionEntryValidate(body) != nil {
+			return nil
+		}
+		addParent(body)
+	}
+	// An acknowledgement can remove a queued entry before this reader sees
+	// the push. Every leaf through the durable writer head must be present.
+	if chainHead != self.writerState.head {
+		return nil
+	}
+	return parentNodeIds
+}
+
 // An unindexed stop is unnecessary to model context only after its signed
 // evidence and the sealed question it names pass. Ordinary reopen does no
 // extra record reads. A candidate uses one local vault view for this reopen.
@@ -950,21 +1092,14 @@ func (self *harnessQuestions) reopenContext(ctx context.Context, agent *harnessA
 		return ctx
 	}
 	runId := agent.run.Id()
-	vault := sync.OnceValues(func() (*SidecarRecord, *SessionRunView) {
-		_, record, err := journal.questionSession()
-		if err != nil {
-			return nil, nil
+	vault := sync.OnceValue(func() *harnessQuestionReopenVault {
+		return journal.questionReopenVault(runId)
+	})
+	signedParents := sync.OnceValue(func() map[Id]bool {
+		if snapshot := vault(); snapshot != nil {
+			return snapshot.signedParentNodeIds(ctx)
 		}
-		reader := record.SessionReader()
-		vaultId, err := reader.VaultId()
-		if err != nil {
-			return nil, nil
-		}
-		view, err := reader.view(vaultId, runId, 0)
-		if err != nil {
-			return nil, nil
-		}
-		return record, view
+		return nil
 	})
 	type observed struct {
 		header *protocol.RecordHeader
@@ -979,16 +1114,16 @@ func (self *harnessQuestions) reopenContext(ctx context.Context, agent *harnessA
 		if node == nil || node.RunId != runId || node.recorded == nil || node.untrustedAccounting || node.recordSequence == 0 {
 			return observed{}
 		}
-		record, view := vault()
-		if record == nil || view == nil {
+		snapshot := vault()
+		if snapshot == nil {
 			return observed{}
 		}
-		raw, ok := view.Node(node.recorded.NodeId)
+		raw, ok := snapshot.view.Node(node.recorded.NodeId)
 		if !ok || raw.Seq != node.recordSequence || raw.Invalid != nil || raw.untrustedAccounting || !node.recorded.matches(raw.Body) {
 			return observed{}
 		}
-		header, err := questionVaultHeader(record, view, raw)
-		if err != nil || !harnessQuestionObservedHeader(header, record.writer.sidecarId, runId, agent.id) {
+		header, err := questionVaultHeader(snapshot.record, snapshot.view, raw)
+		if err != nil || !harnessQuestionObservedHeader(header, snapshot.record.writer.sidecarId, runId, agent.id) {
 			return observed{}
 		}
 		stored := observed{header: header, body: raw.Body}
@@ -1018,8 +1153,12 @@ func (self *harnessQuestions) reopenContext(ctx context.Context, agent *harnessA
 			return false
 		}
 		stop := observedNode(node)
-		record, _ := vault()
-		return proof.matchesControl(stop.header, record.writer.sidecarId, sessionContinueEntryOf(stop.body.GetItem()), stop.body)
+		snapshot := vault()
+		if !proof.matchesControl(stop.header, snapshot.record.writer.sidecarId, sessionContinueEntryOf(stop.body.GetItem()), stop.body) {
+			return false
+		}
+		parents := signedParents()
+		return parents != nil && !parents[node.recorded.NodeId] && ctx.Err() == nil && snapshot.stable()
 	})
 	return context.WithValue(ctx, harnessQuestionReopenKey{}, check)
 }
