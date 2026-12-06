@@ -22,7 +22,7 @@
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
-// by two spaces and ended by one newline; the raw lines (search, services, support) re-indented with the rest, their
+// by two spaces and ended by one newline; the raw lines (search, services, plans, support) re-indented with the rest, their
 // members and order as given. One content has one form, so a rebuild repeats its bytes.
 //
 // Nothing here signs or holds a private key: the holders sign with ssh-keygen -Y sign on their tokens (§14.10), and
@@ -144,10 +144,11 @@ type ComputePolicyChangeSet struct {
 	Models []*ComputePolicyModelChange `json:"models,omitempty"`
 	// The direct line, replaced whole: its providers and limited_use.
 	Direct *ComputePolicyDirectLine `json:"direct,omitempty"`
-	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10). A gated one, search and
-	// a services definition, enters the staging policy first (§4.7, §19.2).
+	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4).
+	// A gated one, search and a services definition, enters the staging policy first (§4.7, §19.2).
 	Search   json.RawMessage `json:"search,omitempty"`
 	Services json.RawMessage `json:"services,omitempty"`
+	Plans    json.RawMessage `json:"plans,omitempty"`
 	Support  json.RawMessage `json:"support,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
@@ -213,6 +214,7 @@ type ComputePolicyRemovals struct {
 	// The raw lines, each where set.
 	Search   bool `json:"search,omitempty"`
 	Services bool `json:"services,omitempty"`
+	Plans    bool `json:"plans,omitempty"`
 	Support  bool `json:"support,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
 	Revoked *ComputePolicyRevoked `json:"revoked,omitempty"`
@@ -386,9 +388,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err != nil {
 		return nil, computePolicyBuildError(errComputePolicyBuildFormat, "it does not encode: %s", err)
 	}
-	parsed, err := parseComputePolicy(document, self.settings.Attest)
+	parsed, err := self.parseForBuild(document)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
 }
@@ -431,6 +433,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	}{
 		{name: "search", raw: changes.Search, field: &policy.Search},
 		{name: "services", raw: changes.Services, field: &policy.Services},
+		{name: "plans", raw: changes.Plans, field: &policy.Plans},
 		{name: "support", raw: changes.Support, field: &policy.Support},
 	} {
 		if len(line.raw) == 0 {
@@ -512,6 +515,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	}{
 		{name: "search", remove: removals.Search, field: &policy.Search},
 		{name: "services", remove: removals.Services, field: &policy.Services},
+		{name: "plans", remove: removals.Plans, field: &policy.Plans},
 		{name: "support", remove: removals.Support, field: &policy.Support},
 	} {
 		if !line.remove {
@@ -830,6 +834,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 	}{
 		{name: "search", put: 0 < len(changes.Search), remove: removals.Search},
 		{name: "services", put: 0 < len(changes.Services), remove: removals.Services},
+		{name: "plans", put: 0 < len(changes.Plans), remove: removals.Plans},
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
 	} {
 		if line.put && line.remove {
@@ -910,12 +915,24 @@ func computePolicyFillLists(value reflect.Value) {
 	}
 }
 
-// document parsed as every device parses it, once it is one the pipeline signs now: not past its not_after, nor past
-// the builder's lifetime from now, so no signature carries a policy further than §5.4 lets one go.
-func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy, error) {
+// The device's format checks and the plan owner's typed checks on a policy the pipeline would sign.
+func (self *ComputePolicyBuilder) parseForBuild(document []byte) (*ComputePolicy, error) {
 	policy, err := parseComputePolicy(document, self.settings.Attest)
+	if err == nil {
+		_, err = ParsePlanDefinitions(policy.Plans, policy.Version, nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+	}
+	return policy, nil
+}
+
+// document checked for signing now, including the policy format, the plan owner's rules, and the builder's lifetime
+// from now. The pipeline signs only until §5.4 allows.
+func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy, error) {
+	policy, err := self.parseForBuild(document)
+	if err != nil {
+		return nil, err
 	}
 	now := self.clock.Now()
 	lifetime := self.lifetime()

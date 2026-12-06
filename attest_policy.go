@@ -8,9 +8,9 @@
 //
 //   - exactly one JSON object in valid UTF-8, nothing after it;
 //   - every member name exactly one this file declares at its place, matched by its bytes, none twice in an object,
-//     and no null anywhere a value is declared; the search, services and support lines are kept as the raw JSON they
-//     were, byte for byte inside the verified bytes, for SRCH, CONN and the support client to decode strictly (§21.5,
-//     §25.4, §28.10), and are held here only to the same names-once, depth, size and count rules;
+//     and no null anywhere a value is declared. The search, services, plans and support lines keep their raw JSON
+//     byte for byte inside the verified document. Each raw line follows the same names-once, depth, size and count
+//     rules. The clients decode their own lines (§21.5, §25.4, §28.10 and §30.4).
 //   - integers written as integers, within their type; the depth, each object's and array's count, each string's
 //     length and the whole document's size bounded by AttestSettings, which the pipeline that builds a policy reads
 //     too (ATTEST-M12-02);
@@ -135,6 +135,9 @@ type ComputePolicy struct {
 	// The services a connection may reach (§25.4), as the raw JSON the document holds, which CONN decodes strictly;
 	// nil where the policy carries none.
 	Services json.RawMessage `json:"services,omitempty"`
+	// Plan definitions (§30.4), as the raw JSON the verified document holds for the plan source to decode.
+	// Nil lists no plans.
+	Plans json.RawMessage `json:"plans,omitempty"`
 	// The support line (§5.4, §28.10): the feedback service's host, the one place a device posts to support, and each
 	// subprocessor support:urnetwork names, as the raw JSON the document holds, which ParseSupportPolicyLine decodes
 	// strictly (support_sources.go); nil where the policy carries none, and then no message is posted. A device posts

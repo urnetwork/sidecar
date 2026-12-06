@@ -144,6 +144,34 @@ func TestComputePolicyRawLinesSurviveVerbatim(t *testing.T) {
 	}
 }
 
+// The signed plans line keeps its bytes and retains the policy's existing raw lines.
+func TestComputePolicyPlansLineSurvivesVerbatim(t *testing.T) {
+	original := testAttestPolicyDocument(t)
+	before, err := testAttestVerifyDocument(t, original)
+	if err != nil || before.Plans != nil {
+		t.Fatalf("the old policy's plans: %+v, %v", before, err)
+	}
+	field := "  \"custody\": ["
+	unsupported := strings.Replace(testPlansLine, `"referrer": "test-client"`, `"referrer": null`, 1)
+	for _, line := range []string{testPlansLine, unsupported} {
+		document := testAttestPolicyEdit(t, field, "  \"plans\": "+line+",\n"+field)
+		policy, err := testAttestVerifyDocument(t, document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(policy.Plans) != line || !bytes.Equal(policy.Document(), document) ||
+			!bytes.Equal(policy.Search, before.Search) || !bytes.Equal(policy.Services, before.Services) {
+			t.Fatal("verifying the signed plans did not preserve the raw lines and document")
+		}
+	}
+	for _, line := range []string{
+		"null",
+		strings.Replace(testPlansLine, `"referrer":`, `"referrer": "first", "referrer":`, 1),
+	} {
+		testAttestWantFormatRefusal(t, "invalid raw plans line", testAttestPolicyEdit(t, field, "  \"plans\": "+line+",\n"+field))
+	}
+}
+
 // Each parse limit is a setting: at its bound the vector parses, one under it the parse is refused.
 func TestComputePolicyParseLimits(t *testing.T) {
 	document := testAttestPolicyDocument(t)
