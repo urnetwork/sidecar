@@ -62,6 +62,8 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
+	QuestionTimeout time.Duration
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -180,7 +182,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
-			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan,
+			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 		},
 		TokenEstimateByteCount: 4,
 		ToolCallSlowAfter:      10 * time.Second,

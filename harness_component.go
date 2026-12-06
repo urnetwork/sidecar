@@ -334,6 +334,8 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
+
+		QuestionSafetyInputs: sidecar.SafetyInputs,
 	})
 	if err != nil {
 		return nil, err

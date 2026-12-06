@@ -23,6 +23,7 @@
 //	harness.work.earlier {agent, run, before}: a page of earlier goals of the named run, for the person's view
 //	harness.respond_ui  {agent, response}: a select, confirm or input's answer, or a disclosure's decline, the person's
 //	                    alone; a disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
+//	harness.respond_question {agent, run, response}: the person's answer to the waiting question in that run
 //	harness.close       {agent}: ends the agent's run for good, its card staying (§20.7), the person's alone. The
 //	                    reply names the closed work run and can carry its final plan if the view missed its events
 //
@@ -41,12 +42,13 @@ import (
 
 // The control methods' names (DESIGN §5.8's remote mode).
 const (
-	HarnessDaemonMethodAgent       = "harness.agent"
-	HarnessDaemonMethodPrompt      = "harness.prompt"
-	HarnessDaemonMethodEvents      = "harness.events"
-	HarnessDaemonMethodWorkEarlier = "harness.work.earlier"
-	HarnessDaemonMethodRespondUi   = "harness.respond_ui"
-	HarnessDaemonMethodClose       = "harness.close"
+	HarnessDaemonMethodAgent           = "harness.agent"
+	HarnessDaemonMethodPrompt          = "harness.prompt"
+	HarnessDaemonMethodEvents          = "harness.events"
+	HarnessDaemonMethodWorkEarlier     = "harness.work.earlier"
+	HarnessDaemonMethodRespondUi       = "harness.respond_ui"
+	HarnessDaemonMethodRespondQuestion = "harness.respond_question"
+	HarnessDaemonMethodClose           = "harness.close"
 )
 
 // harness.prompt's modes.
@@ -80,6 +82,8 @@ type HarnessAgentParams struct {
 	// A registered name: the open agent of it, else a new agent registered under it.
 	Name  string `json:"name,omitempty"`
 	Model string `json:"model,omitempty"`
+	// Attend this run for the caller's session, when the session belongs to the person.
+	Watch bool `json:"watch,omitempty"`
 }
 
 // harness.agent's reply.
@@ -128,9 +132,11 @@ type HarnessEventsReply struct {
 	Closed bool   `json:"closed,omitempty"`
 	// The ui requests waiting on the agent's run now, for a view that missed the event that raised one.
 	Pending []*HarnessUiRequest `json:"pending,omitempty"`
+	// The person's pending questions, also available when this view missed their events.
+	Questions []*HarnessQuestionRequest `json:"questions,omitempty"`
 	// The current private work state for a person's view opening or recovering the log.
 	Work *HarnessWorkUpdate `json:"work,omitempty"`
-	// Measured activity for a person's view of a run with a current plan.
+	// Measured activity for a person's view of a run with a current plan or question.
 	Activity *AgentWorkActivity `json:"activity,omitempty"`
 	// A paced time-only refresh for the person's caught-up view.
 	WorkEstimate *HarnessWorkEstimateSample `json:"work_estimate,omitempty"`
@@ -160,6 +166,14 @@ type HarnessRespondUiParams struct {
 	Response *HarnessUiResponse `json:"response"`
 }
 
+// harness.respond_question's params. The question belongs to this exact agent and run.
+type HarnessRespondQuestionParams struct {
+	Network  string                   `json:"network,omitempty"`
+	Agent    string                   `json:"agent"`
+	Run      Id                       `json:"run"`
+	Response *HarnessQuestionResponse `json:"response"`
+}
+
 // harness.close's params.
 type HarnessCloseParams struct {
 	Network string `json:"network,omitempty"`
@@ -179,7 +193,11 @@ type harnessDaemonSource struct {
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
-func HarnessDaemonMethods() []*DaemonMethod {
+func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
+	var networks func() []DaemonNetwork
+	if len(hosted) == 1 {
+		networks = hosted[0]
+	}
 	return harnessDaemonMethods(&harnessDaemonSource{
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
@@ -188,12 +206,34 @@ func HarnessDaemonMethods() []*DaemonMethod {
 			return call.Sidecar.Harness()
 		},
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
-			if call.Sidecar == nil || call.Hello == nil || call.Hello.PeerPid <= 0 {
-				return true
-			}
-			return call.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
 		},
 	})
+}
+
+func harnessDaemonHostedAncestor(ctx context.Context, call *DaemonCall, hosted func() []DaemonNetwork,
+	ancestor func(*Sidecar, context.Context, int) bool) bool {
+	if call == nil || call.Sidecar == nil || call.Hello == nil || call.Hello.PeerPid <= 0 ||
+		call.NetworkId == (Id{}) || hosted == nil {
+		return true
+	}
+	found := false
+	for _, network := range hosted() {
+		if network.Sidecar == nil || network.NetworkId == (Id{}) {
+			return true
+		}
+		enrolled := network.Sidecar.NetworkId()
+		if enrolled == nil || *enrolled != network.NetworkId || ancestor(network.Sidecar, ctx, int(call.Hello.PeerPid)) {
+			return true
+		}
+		if network.NetworkId == call.NetworkId {
+			if network.Sidecar != call.Sidecar {
+				return true
+			}
+			found = true
+		}
+	}
+	return !found
 }
 
 // A call's params that do not decode. The text names nothing they held, since a prompt's text may be private.
@@ -260,14 +300,16 @@ func harnessDaemonHasWorkPlan(run *HarnessRun) bool {
 	return run.work.current != nil
 }
 
-// The person's view adds measured activity only for an open plan.
+// Questions contribute attention even when the run has no Work plan.
 func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) *AgentWorkActivity {
 	run := agent.Run()
-	if !harnessDaemonHasWorkPlan(run) {
-		return nil
-	}
 	activity, err := harness.WorkActivity(agent.Id(), run.Id())
 	if err != nil {
+		return nil
+	}
+	if !harnessDaemonHasWorkPlan(run) &&
+		(activity.Oldest == nil || activity.Oldest.Kind != AgentWorkAttentionQuestion) &&
+		len(harness.PendingQuestions(agent.Id(), run.Id())) == 0 {
 		return nil
 	}
 	return &activity
@@ -330,6 +372,13 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, err
 				}
 				view := harness.viewLog()
+				opened := func(agent HarnessAgent, created bool) *HarnessAgentReply {
+					view.open(agent.Id(), harness.stamper.seqOf(agent.Id()))
+					if params.Watch && call.SessionDone != nil && person(ctx, call) {
+						view.attachSession(harness.UiBroker(), call.SessionDone, agent.Run().Id())()
+					}
+					return harnessAgentReplyOf(agent, created)
+				}
 				var agent HarnessAgent
 				switch {
 				case params.Agent != "":
@@ -348,8 +397,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 							return nil, err
 						}
 					}
-					view.open(agent.Id(), harness.stamper.seqOf(agent.Id()))
-					return harnessAgentReplyOf(agent, false), nil
+					return opened(agent, false), nil
 				}
 				model := params.Model
 				if model == "" {
@@ -365,8 +413,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				view.open(agent.Id(), harness.stamper.seqOf(agent.Id()))
-				return harnessAgentReplyOf(agent, true), nil
+				return opened(agent, true), nil
 			},
 		},
 		{
@@ -477,12 +524,10 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 							events = harnessDaemonWithholdWork(events)
 						}
 						reply := &HarnessEventsReply{Events: events, Next: read.next, Gap: read.gap, Closed: read.closed, Work: work}
-						if personView && read.gap && len(events) == 0 && (work != nil || read.resumeClosed) {
-							reply.Next, reply.Closed = read.resumeAfter, read.resumeClosed
-						}
 						if agent, ok := harness.Agent(agentId); ok {
 							reply.Pending = harness.UiBroker().Pending(agent.Run().Id())
 							if personView {
+								reply.Questions = harness.PendingQuestions(agent.Id(), agent.Run().Id())
 								reply.Activity = harnessDaemonWorkActivity(harness, agent)
 								if reply.Activity != nil && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
@@ -490,6 +535,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 									reply.WorkEstimate = harnessDaemonWorkEstimate(harness, agent)
 								}
 							}
+						}
+						if personView && read.gap && len(events) == 0 && (work != nil || len(reply.Questions) != 0 || read.resumeClosed) {
+							reply.Next, reply.Closed = read.resumeAfter, read.resumeClosed
 						}
 						return reply, nil
 					}
@@ -560,6 +608,32 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				}
 				// Respond refuses an acknowledgment, which only CTRUST's store records
 				return nil, harness.UiBroker().Respond(params.Response)
+			},
+		},
+		{
+			Name:    HarnessDaemonMethodRespondQuestion,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessRespondQuestionParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				if agent.Run().Id() != params.Run {
+					return nil, ErrHarnessQuestionNotPending
+				}
+				return nil, harness.AnswerQuestion(agent.Id(), params.Run, params.Response)
 			},
 		},
 		{
