@@ -1769,7 +1769,7 @@ func (self *rgCompiledPatterns) scanLines(ctx context.Context, machine *rgPatter
 		hit := rgPatternHit{LineNumber: line.number, Text: line.text, StartsSelection: true}
 		if self.invertMatch {
 			if !visitHit(hit) {
-				return limited, ctx.Err()
+				return limited, nil
 			}
 			continue
 		}
@@ -1777,7 +1777,7 @@ func (self *rgCompiledPatterns) scanLines(ctx context.Context, machine *rgPatter
 		for found {
 			hit.Match = rgPatternSpan{Start: line.text.Start + span.Start, End: line.text.Start + span.End}
 			if !visitHit(hit) {
-				return limited, ctx.Err()
+				return limited, nil
 			}
 			hit.StartsSelection = false
 			span, found, err = matches.take(ctx)
@@ -1881,7 +1881,7 @@ func (self *rgCompiledPatterns) scanMultiline(ctx context.Context, machine *rgPa
 			LineNumber: first.number, Text: rgPatternSpan{Start: first.text.Start, End: last.text.End},
 			Match: span, HasMatch: true, StartsSelection: previousLine.text.End <= first.text.Start,
 		}) {
-			return limited, ctx.Err()
+			return limited, nil
 		}
 		previousLine = last
 		searchStart = max(span.End, span.Start+1)
