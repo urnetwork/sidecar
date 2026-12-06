@@ -8,12 +8,15 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 const HarnessToolRg = "rg"
@@ -173,7 +176,7 @@ func harnessRgHelp() string {
 	help.WriteString("rg workspace\n\nUsage\n  rg [OPTIONS] PATTERN [PATH ...]\n  rg --files [OPTIONS] [PATH ...]\n\n" +
 		"Paths are relative to the run's workspace. Omit paths to search from its root. " +
 		"Use -- to end options. Standard input is unavailable. Use ./- for a file named -. " +
-		"Line search accepts text without NUL bytes and removes a UTF-8 byte-order mark.\n\nOptions\n")
+		"Line search recognizes UTF-8 and UTF-16 byte-order marks. Binary search is unavailable.\n\nOptions\n")
 	for _, flag := range rgArgsFlags {
 		if harnessRgHasFlag(flag) {
 			help.WriteString("  " + flag.usage() + "\n")
@@ -394,6 +397,48 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 	return self.walk(ctx, workspace, args, compiled, &output)
 }
 
+// Interprets the reference's initial BOMs before the matcher or binary check uses the text.
+// The caller charges the authorized raw input and budgets output records after decoding.
+func harnessRgDecodeText(content []byte) []byte {
+	if rest, ok := bytes.CutPrefix(content, []byte{0xef, 0xbb, 0xbf}); ok {
+		return rest
+	}
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(content, []byte{0xff, 0xfe}):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(content, []byte{0xfe, 0xff}):
+		order = binary.BigEndian
+	default:
+		return content
+	}
+
+	// The BOM sniffer and the UTF-16 decoder each consume one leading marker of this encoding.
+	content = content[2:]
+	if len(content) >= 2 && order.Uint16(content) == 0xfeff {
+		content = content[2:]
+	}
+	text := make([]byte, 0, len(content))
+	for len(content) >= 2 {
+		scalar := rune(order.Uint16(content))
+		content = content[2:]
+		if 0xd800 <= scalar && scalar <= 0xdbff {
+			if len(content) < 2 {
+				// A high surrogate and an incomplete following unit are one malformed sequence.
+				content = nil
+			} else if paired := utf16.DecodeRune(scalar, rune(order.Uint16(content))); paired != utf8.RuneError {
+				scalar = paired
+				content = content[2:]
+			}
+		}
+		text = utf8.AppendRune(text, scalar)
+	}
+	if len(content) != 0 {
+		text = utf8.AppendRune(text, utf8.RuneError)
+	}
+	return text
+}
+
 // Visits each file once and stops before offering the next file when a byte budget is exhausted.
 func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace, args *rgArgs, compiled *rgCompiledPatterns, output *harnessRgOutput) (*HarnessToolResult, error) {
 	fileLimit := min(self.settings.GrepFileByteCount, workspace.CapByteCount())
@@ -426,19 +471,16 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 			output.stop = harnessRgReadLimit
 			return false
 		}
-		switch {
-		case err != nil:
+		if err != nil {
 			output.walkIssue(rgWalkIssue{Path: file.DisplayPath, Err: err})
 			return output.afterRead(readRemaining)
-		case bytes.HasPrefix(content, []byte{0xff, 0xfe}) || bytes.HasPrefix(content, []byte{0xfe, 0xff}):
-			output.diagnostic(true, "rg: ", file.DisplayPath, ": UTF-16 search is unavailable in workspace rg\n")
-			return output.afterRead(readRemaining)
-		case bytes.IndexByte(content, 0) >= 0:
+		}
+		content = harnessRgDecodeText(content)
+		if bytes.IndexByte(content, 0) >= 0 {
 			output.diagnostic(true, "rg: ", file.DisplayPath, ": binary search is unavailable in workspace rg\n")
 			return output.afterRead(readRemaining)
 		}
 
-		content = bytes.TrimPrefix(content, []byte{0xef, 0xbb, 0xbf})
 		betweenFiles := hasContext && len(output.stdout) != 0
 		options := rgPrintLineOptions{Path: file.DisplayPath, PrefixPath: file.PrefixPath}
 		counts, err := rgPrintLines(ctx, args, compiled, content, options, func(record rgPrintLineRecord) rgPrintLineDecision {

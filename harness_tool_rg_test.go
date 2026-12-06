@@ -4,10 +4,12 @@ package sidecar
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 type harnessRgTestRouter struct{ InferRouter }
@@ -116,7 +118,7 @@ func TestHarnessRgWorkspaceInvocation(t *testing.T) {
 		{"no match", []string{"absent", "a.txt"}, "exit 1 (no match)\n", 1},
 		{"max count zero", []string{"-m0", "needle", "missing.txt"}, "exit 1 (no match)\n", 1},
 		{"binary refusal", []string{"needle", "sub/binary"}, "rg: sub/binary: binary search is unavailable in workspace rg\nexit 2\n", 2},
-		{"encoding refusal", []string{"needle", "sub/encoded"}, "rg: sub/encoded: UTF-16 search is unavailable in workspace rg\nexit 2\n", 2},
+		{"encoded input", []string{"a", "sub/encoded"}, "a\n", 0},
 	} {
 		result := harnessRgTestCall(t, agent, fixture.argv...)
 		if result.text != fixture.text {
@@ -182,7 +184,7 @@ func TestHarnessRgWholeCallPreflight(t *testing.T) {
 
 	help := harnessRgTestCall(t, agent, "--help")
 	if !strings.Contains(help.text, "--fixed-strings") || !strings.Contains(help.text, "--files") ||
-		!strings.Contains(help.text, "Use ./-") ||
+		!strings.Contains(help.text, "Use ./-") || !strings.Contains(help.text, "UTF-16 byte-order marks") ||
 		strings.Contains(help.text, "--count") || strings.Contains(help.text, "--ur-untrusted") || strings.Contains(help.text, "ur://") {
 		t.Fatalf("rg help advertises options outside the workspace preview: %q", help.text)
 	}
@@ -258,5 +260,138 @@ func TestHarnessRgReadLimitStopsBeforeNextOperand(t *testing.T) {
 			t.Errorf("rg read stop at %d bytes for %s = %q", fixture.limit, fixture.file, result.text)
 		}
 		harnessRgTestStatus(t, result, fixture.exit, harnessRgReadLimit)
+	}
+}
+
+// Encodes fixture code units and any incomplete tail behind the requested BOM.
+func harnessRgTestUTF16(order binary.ByteOrder, units []uint16, tail string) string {
+	input := make([]byte, 2*(len(units)+1))
+	order.PutUint16(input, 0xfeff)
+	for index, unit := range units {
+		order.PutUint16(input[2*(index+1):], unit)
+	}
+	return string(input) + tail
+}
+
+// Matches the BOM and malformed-sequence oracle through the ordinary Harness call and model result.
+// Receipts a023fda5eebd44e6dc75e44808d2982479518b817eaee521d427d3118b92d845
+// and a45a4ec5b669f23029ed80868f737877bac2640976d47ee76d4c9d21632d796b.
+func TestHarnessRgWorkspaceEncodingReference(t *testing.T) {
+	orders := []struct {
+		name  string
+		order binary.ByteOrder
+	}{
+		{"be", binary.BigEndian},
+		{"le", binary.LittleEndian},
+	}
+	utf16Cases := []struct {
+		name  string
+		units []uint16
+		tail  string
+		text  string
+	}{
+		{name: "odd", tail: "\xff", text: "�\n"},
+		{name: "high", units: []uint16{0xd800}, text: "�\n"},
+		{name: "high-odd", units: []uint16{0xd800}, tail: "\xff", text: "�\n"},
+		{name: "low-odd", units: []uint16{0xdc00}, tail: "\xff", text: "��\n"},
+		{name: "low-low", units: []uint16{0xdc00, 0xdc01}, text: "��\n"},
+		{name: "low-high-low", units: []uint16{0xdc00, 0xd83d, 0xde00}, text: "�😀\n"},
+		{name: "high-high-low", units: []uint16{0xd800, 0xd83d, 0xde00}, text: "�😀\n"},
+		{name: "high-ascii", units: []uint16{0xd800, 'A'}, text: "�A\n"},
+		{name: "two-bom", units: []uint16{0xfeff, 'A'}, text: "A\n"},
+		{name: "three-bom", units: []uint16{0xfeff, 0xfeff, 'A'}, text: "\ufeffA\n"},
+		{name: "opposite-second-bom", units: []uint16{0xfffe, 'A'}, text: "\ufffeA\n"},
+		{name: "bom-after-line", units: []uint16{'A', '\n', 0xfeff, 'B'}, text: "A\n\ufeffB\n"},
+		{name: "only-bom"},
+		{name: "two-bom-only", units: []uint16{0xfeff}},
+	}
+	files := map[string]string{
+		"utf8-double-bom": "\ufeff\ufeffneedle\n",
+		"utf8-raw-octets": "\ufeffneedle\xff\xfe\n",
+		"raw-octets":      "needle\xff\xfe\n",
+		"decoded-nul":     harnessRgTestUTF16(binary.LittleEndian, []uint16{'a', 0, '\n'}, ""),
+	}
+	for _, endian := range orders {
+		files["encoded/"+endian.name] = harnessRgTestUTF16(endian.order, utf16.Encode([]rune("one\r\nneedle café 😀\r\nlast\n")), "")
+		for _, cell := range utf16Cases {
+			files[endian.name+"-"+cell.name] = harnessRgTestUTF16(endian.order, cell.units, cell.tail)
+		}
+	}
+	agent := harnessRgTestAgent(t, rgWalkWorkspaceFixture(t, files), nil)
+	for _, endian := range orders {
+		for _, cell := range utf16Cases {
+			path := endian.name + "-" + cell.name
+			result := harnessRgTestCall(t, agent, "^", path)
+			want, status := cell.text, 0
+			if want == "" {
+				want, status = harnessRgNoMatch, 1
+			}
+			if result.text != want || result.message(0, true).Text() != want {
+				t.Errorf("rg UTF-16 %s = %q, want %q", path, result.text, want)
+			}
+			harnessRgTestStatus(t, result, status, "")
+		}
+	}
+	for _, cell := range []struct {
+		argv []string
+		text string
+		wire string
+		exit int
+	}{
+		{argv: []string{"-nF", "needle", "encoded/be"}, text: "2:needle café 😀\r\n"},
+		{argv: []string{"-nF", "needle", "encoded/le"}, text: "2:needle café 😀\r\n"},
+		{argv: []string{"-noF", "café 😀", "encoded"}, text: "encoded/be:2:café 😀\nencoded/le:2:café 😀\n"},
+		{argv: []string{"-F", "needle", "utf8-double-bom"}, text: "\ufeffneedle\n"},
+		{argv: []string{"-F", "needle", "utf8-raw-octets"}, text: "needle\xff\xfe\n", wire: "needle��\n"},
+		{argv: []string{"-F", "needle", "raw-octets"}, text: "needle\xff\xfe\n", wire: "needle��\n"},
+		{argv: []string{"a", "decoded-nul"}, text: "rg: decoded-nul: binary search is unavailable in workspace rg\nexit 2\n", exit: 2},
+	} {
+		result := harnessRgTestCall(t, agent, cell.argv...)
+		wire := cell.wire
+		if wire == "" {
+			wire = cell.text
+		}
+		if result.text != cell.text || result.message(0, true).Text() != wire {
+			t.Errorf("rg %q produced %q (model text %q), want %q (%q)", cell.argv, result.text,
+				result.message(0, true).Text(), cell.text, wire)
+		}
+		harnessRgTestStatus(t, result, cell.exit, "")
+	}
+}
+
+// The body grant measures UTF-16 bytes, while the result cap measures a complete UTF-8 output record.
+func TestHarnessRgWorkspaceEncodingBudgets(t *testing.T) {
+	const decoded = "€€€€\n"
+	raw := harnessRgTestUTF16(binary.LittleEndian, utf16.Encode([]rune(decoded)), "")
+	const record = "wide:" + decoded
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"wide": raw})
+	for _, cell := range []struct {
+		readByteCount   int64
+		recordByteCount int
+		prefix          string
+		stop            string
+		exit            int
+	}{
+		{int64(len(raw)), len(record) + 1, record, harnessRgReadLimit, 0},
+		{int64(len(raw)) - 1, len(record) + 1, "", harnessRgReadLimit, 1},
+		{int64(len(raw)) + 1, len(record), record, harnessRgOutputLimit, 0},
+		{int64(len(raw)) + 1, len(record) - 1, "", harnessRgOutputLimit, 0},
+	} {
+		settings := DefaultHarnessSettings()
+		settings.OutputByteCount = harnessRgResultFooterBytes + cell.recordByteCount
+		agent := harnessRgTestAgent(t, workspace, settings)
+		tool, _, _ := agent.harness.Tools().Tool(HarnessToolRg, HarnessProfileLocal)
+		tool.(*harnessRgTool).search.readByteCount = cell.readByteCount
+		result := harnessRgTestCall(t, agent, "€", "wide", "missing")
+		want := cell.prefix + harnessRgStopPrefix + cell.stop + harnessRgStopSuffix
+		if cell.exit != 0 {
+			want += harnessRgNoMatch
+		}
+		wire := result.message(0, true).Text()
+		if result.text != want || wire != want || len(wire) > settings.OutputByteCount {
+			t.Errorf("rg at %d read and %d record bytes = %q (model text %q), want %q",
+				cell.readByteCount, cell.recordByteCount, result.text, wire, want)
+		}
+		harnessRgTestStatus(t, result, cell.exit, cell.stop)
 	}
 }
