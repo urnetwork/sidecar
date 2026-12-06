@@ -267,13 +267,14 @@ type webFetchSidecarFetcher struct {
 
 // See WebFetchFetcher.
 func (self *webFetchSidecarFetcher) Fetch(ctx context.Context, rawUrl string, route *ComputeRoutePolicy) (*FetchedPage, error) {
+	// Cache hits and stored effect replays bypass this adapter.
+	supportLog := SupportLogOrNone(self.sidecar.settings.SupportLog)
 	client, err := self.sidecar.FetchClient()
 	if err != nil {
+		supportLog.Event(SupportLogCodeFetchUnavailable)
 		return nil, fetchRefusal(FetchCodeUnreachable, err, "no fetcher on this device")
 	}
 	page, err := client.GetOpening(ctx, rawUrl, self.sidecar.fetchSessionOpener(route))
-	// One outcome for this fetch. Cached reads and stored effects do not enter this path.
-	supportLog := SupportLogOrNone(self.sidecar.settings.SupportLog)
 	if err == nil {
 		supportLog.Event(SupportLogCodeFetchCompleted)
 		return page, nil

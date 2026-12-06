@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -49,6 +50,26 @@ func testFetchSupportLogCanary(t *testing.T, log *SupportLog) {
 		if _, err := fetcher.Fetch(t.Context(), rawUrl, testFetchEnclavePolicyRoute()); FetchCodeOf(err) != FetchCodeUrlRefused {
 			t.Fatalf("a refused canary URL produced %v", err)
 		}
+	}
+}
+
+func TestWebFetchSupportLogTracksUnavailableClient(t *testing.T) {
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	core := testComputeSidecar()
+	core.settings.SupportLog = log
+	core.compute.Store(newSidecarComputeComponents(core, nil))
+	fetcher := &webFetchSidecarFetcher{sidecar: core}
+	page, err := fetcher.Fetch(t.Context(), "https://fetch-canary.example/missing", testFetchEnclavePolicyRoute())
+	if page != nil || FetchCodeOf(err) != FetchCodeUnreachable || !errors.Is(err, ErrComputeComponentUnavailable) {
+		t.Fatalf("the missing client returned page %v, error %v", page, err)
+	}
+	events := testSupportLogBundle(t, log, nil).Document.Events
+	if len(events) != 1 {
+		t.Fatalf("the ring holds %d events, want one fetch outcome", len(events))
+	}
+	event := events[0]
+	if event.Component != "fetch" || event.Code != "unavailable" || len(event.Fields) != 0 {
+		t.Fatalf("the ring holds %+v, want field-free fetch.unavailable", event)
 	}
 }
 
