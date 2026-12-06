@@ -22,6 +22,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -545,20 +546,48 @@ func (self *Harness) Tools() *HarnessToolRegistry {
 // Emits event as agentId's (HarnessEventSink): stamped with its agent and next seq, refused where its type is not
 // registered, and handed to the agent's subscribers and the Harness's.
 func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
-	if harnessOwnsQuestionEvent(event) {
-		return fmt.Errorf("%w: question events are emitted by the Harness", ErrHarnessEventInvalid)
-	}
-	_, err := self.publishEvent(agentId, event, nil)
+	_, err := self.publishEventByOrigin(agentId, event, nil, false)
 	return err
 }
 
 // Returns the stamp assigned before any callback, or zero if the native Calendar source no longer stands.
 func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection) (uint64, error) {
+	return self.publishEventByOrigin(agentId, event, calendar, true)
+}
+
+// Validate each member in isolation because the event writer joins the raw
+// member bytes without parsing them again.
+func harnessEventMembersValid(event *HarnessEvent) bool {
+	for _, member := range event.fields {
+		switch member.name {
+		case "type", "agent", "seq", "enclave":
+			return false
+		}
+		if !json.Valid(member.value) {
+			return false
+		}
+	}
+	return true
+}
+
+// Checks the emitter's authority against the same snapshot that can be published.
+func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection, allowQuestion bool) (uint64, error) {
 	// Give each queue the agent's events in stamp order, without waiting for its listeners.
 	self.emitLock.Lock()
 	defer self.emitLock.Unlock()
+	if event == nil {
+		return 0, ErrHarnessEventInvalid
+	}
+	published := event.Clone()
+	if !harnessEventMembersValid(published) {
+		return 0, fmt.Errorf("%w: invalid event members", ErrHarnessEventInvalid)
+	}
+	protectedQuestion := harnessOwnsQuestionEvent(published)
+	if protectedQuestion && !allowQuestion {
+		return 0, fmt.Errorf("%w: question events are emitted by the Harness", ErrHarnessEventInvalid)
+	}
 	calendarNotice := calendar != nil
-	if !calendarNotice && event != nil && event.Type == harnessEventCalendarProposal {
+	if !calendarNotice && published.Type == harnessEventCalendarProposal {
 		return 0, fmt.Errorf("%w: Calendar notices follow a journaled proposal", ErrHarnessEventInvalid)
 	}
 	if calendarNotice {
@@ -567,29 +596,31 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 			return 0, nil
 		}
 	}
-	if err := self.stamper.stamp(agentId, event); err != nil {
+	if err := self.stamper.stamp(agentId, published); err != nil {
 		return 0, err
 	}
-	seq := event.Seq
+	seq := published.Seq
+	event.Agent, event.Seq = published.Agent, seq
 	if self.observer != nil {
-		if calendarNotice || harnessOwnsQuestionEvent(event) {
-			self.observer(agentId, event.Clone())
+		if calendarNotice || protectedQuestion {
+			self.observer(agentId, published.Clone())
 		} else {
 			// The synchronous observer receives the stamped original and the
-			// recorder consumes its private receipt there. Keep a safe copy
-			// in case the observer turns an ordinary event into a protected one.
-			fallback := event.Clone()
+			// recorder consumes its private receipt there.
 			self.observer(agentId, event)
-			if event.Type == harnessEventCalendarProposal || harnessOwnsQuestionEvent(event) || !HarnessEventTypeRegistered(event.Type) {
-				event = fallback
-			} else {
-				event = event.Clone()
-				event.turnReceiptHandled = event.turnReceiptHandled || fallback.turnReceiptHandled
+			edited := event.Clone()
+			if harnessEventMembersValid(edited) && edited.Type != harnessEventCalendarProposal &&
+				!harnessOwnsQuestionEvent(edited) && HarnessEventTypeRegistered(edited.Type) {
+				edited.turnReceiptHandled = edited.turnReceiptHandled || published.turnReceiptHandled
+				published = edited
 			}
 		}
 	}
 	if view := self.view.Load(); view != nil {
-		view.add(agentId, event)
+		// The retained view's cursor follows the Harness's own stamps.
+		retained := *published
+		retained.Seq = seq
+		view.add(agentId, &retained)
 	}
 	agent := func() *harnessAgent {
 		self.stateLock.Lock()
@@ -597,13 +628,13 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 		return self.agents[agentId]
 	}()
 	if agent != nil {
-		agent.subscribers.deliver(event)
+		agent.subscribers.deliver(published)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {
-			ancestor.subscribers.deliver(event)
+			ancestor.subscribers.deliver(published)
 		}
 	}
-	self.subscribers.deliver(event)
+	self.subscribers.deliver(published)
 	return seq, nil
 }
 
