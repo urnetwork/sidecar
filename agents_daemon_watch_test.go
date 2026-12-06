@@ -16,7 +16,9 @@ type testDaemonAgentsSnapshotRepo struct {
 
 func (self testDaemonAgentsSnapshotRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if args.Fresh {
-		return nil, self.blockFresh(ctx)
+		if err := self.blockFresh(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return self.AgentsRepoAccess.List(ctx, args)
 }
@@ -124,8 +126,9 @@ func TestDaemonAgentsWatchStartupWaitsForLastCaller(t *testing.T) {
 	hub := newDaemonAgentsHub()
 	env := newTestAgentsPersonStateEnv(t)
 	disconnect, result, ended := testDaemonAgentsBeginBlockedWatch(t, hub, env)
-	other := hub.watchOf(env.reader)
-	leave := sync.OnceFunc(func() { hub.leave(other) })
+	poll := &daemonAgentsWatchPoll{ctx: env.ctx}
+	other := hub.watchOf(env.reader, poll)
+	leave := sync.OnceFunc(func() { hub.leave(other, poll) })
 	t.Cleanup(leave)
 	disconnect()
 	testDaemonAgentsAwaitCanceled(t, env.ctx, result)
@@ -136,4 +139,68 @@ func TestDaemonAgentsWatchStartupWaitsForLastCaller(t *testing.T) {
 	}
 	leave()
 	testDaemonAgentsAwaitCanceled(t, env.ctx, ended)
+}
+
+func TestDaemonAgentsWatchStartupRefusesDisconnectedPoll(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	baseline := env.start()
+	env.awaitPass(2)
+	baseline.Close()
+	message, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{To: "builder", Body: "unread"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadId, err := ParseAgentThreadId(message.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageId, err := ParseAgentMessageId(message.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	enter := sync.OnceFunc(func() { close(entered) })
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	repo := env.reader.args.Repo
+	repoId := env.world.agentsRepo().repoId
+	env.reader.args.Repo = func(id Id) AgentsRepoAccess {
+		access := repo(id)
+		if id != repoId {
+			return access
+		}
+		return testDaemonAgentsSnapshotRepo{AgentsRepoAccess: access, blockFresh: func(ctx context.Context) error {
+			enter()
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}}
+	}
+	hub := newDaemonAgentsHub()
+	sessionDone := make(chan struct{})
+	poll := &daemonAgentsWatchPoll{ctx: env.ctx, sessionDone: sessionDone}
+	pending := hub.watchOf(env.reader, poll)
+	select {
+	case <-entered:
+	case <-env.ctx.Done():
+		t.Fatal("the daemon did not prepare its watch")
+	}
+	// The session has ended while its departing request still holds the slot.
+	close(sessionDone)
+	resume()
+	select {
+	case <-pending.ready:
+	case <-env.ctx.Done():
+		t.Fatal("the disconnected startup did not join")
+	}
+	if !errors.Is(pending.startErr, context.Canceled) || pending.watch != nil {
+		t.Fatalf("the disconnected startup published %+v, %v", pending.watch, pending.startErr)
+	}
+	seen := &agentsStoreTaken{client: env.reader}
+	if got, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || got {
+		t.Fatalf("the disconnected daemon startup consumed the unread message: %t, %v", got, err)
+	}
 }

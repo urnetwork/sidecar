@@ -384,3 +384,156 @@ func TestAgentsPersonStateRetriesRefusedLeaseFromZero(t *testing.T) {
 	default:
 	}
 }
+
+func TestAgentsPersonWatchRefusedAdmissionKeepsInboxUnread(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		baselined bool
+	}{
+		{"new inbox", false},
+		{"existing inbox", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := newTestAgentsPersonStateEnv(t)
+			env.world.settings.WatchPassMinInterval = 0
+			if test.baselined {
+				first := env.start()
+				env.awaitPass(1)
+				first.Close()
+			}
+			message, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{To: "builder", Body: "unread"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			threadId, err := ParseAgentThreadId(message.Thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			messageId, err := ParseAgentMessageId(message.Id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			told := make(chan *AgentThreadMessage, 8)
+			listener := func(message *AgentThreadMessage, notification *AgentNotification) { told <- message }
+			var prepared *AgentPersonWatch
+			loser, err := env.reader.WatchPerson(env.ctx, &AgentPersonWatchArgs{
+				Message: listener,
+				Admit: func(watch *AgentPersonWatch) error {
+					prepared = watch
+					return context.Canceled
+				},
+			})
+			if loser != nil || !errors.Is(err, context.Canceled) || prepared == nil {
+				t.Fatalf("refused startup returned %+v, %v", loser, err)
+			}
+			select {
+			case <-prepared.done:
+			default:
+				t.Fatal("the refused watch was left running")
+			}
+			if got, _, err := prepared.baselined(); err != nil || got != test.baselined {
+				t.Fatalf("the refused watch changed the baseline to %t, %v", got, err)
+			}
+			seen := &agentsStoreTaken{client: env.reader}
+			if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || taken {
+				t.Fatalf("the refused watch took the unread message: %t, %v", taken, err)
+			}
+			select {
+			case got := <-told:
+				t.Fatalf("the refused watch told %+v", got)
+			default:
+			}
+			replacement, err := env.reader.WatchPerson(env.ctx, &AgentPersonWatchArgs{
+				Message: listener,
+				Passed:  func(err error) { env.passed <- err },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(replacement.Close)
+			env.awaitPass(0)
+			if test.baselined {
+				select {
+				case got := <-told:
+					if got.MessageId != messageId {
+						t.Fatalf("the replacement told %+v", got)
+					}
+				default:
+					t.Fatal("the replacement missed the unread message")
+				}
+			}
+			if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || !taken {
+				t.Fatalf("the replacement's seen record: %t, %v", taken, err)
+			}
+			replacement.Poke()
+			env.awaitPass(0)
+			select {
+			case got := <-told:
+				t.Fatalf("the replacement told an extra message: %+v", got)
+			default:
+			}
+		})
+	}
+}
+
+func TestAgentsPersonWatchCloseJoinsAdmittedStartup(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	admitting := make(chan *AgentPersonWatch, 1)
+	proceed := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(proceed) })
+	defer resume()
+	started := make(chan error, 1)
+	go func() {
+		_, err := env.reader.WatchPerson(env.ctx, &AgentPersonWatchArgs{
+			Changed: func() { env.changed <- struct{}{} },
+			Admit: func(watch *AgentPersonWatch) error {
+				admitting <- watch
+				<-proceed
+				return nil
+			},
+		})
+		started <- err
+	}()
+	var watch *AgentPersonWatch
+	select {
+	case watch = <-admitting:
+	case <-env.ctx.Done():
+		t.Fatal("the watch did not reach admission")
+	}
+	closed := make(chan struct{})
+	go func() {
+		watch.Close()
+		close(closed)
+	}()
+	select {
+	case <-watch.ctx.Done():
+	case <-env.ctx.Done():
+		t.Fatal("the closer did not cancel the watch")
+	}
+	select {
+	case <-closed:
+		t.Fatal("Close returned before the admitted startup was joined")
+	default:
+	}
+	resume()
+	select {
+	case <-closed:
+	case <-env.ctx.Done():
+		t.Fatal("Close did not join the watch")
+	}
+	select {
+	case err := <-started:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-env.ctx.Done():
+		t.Fatal("the admitted startup did not return")
+	}
+	if baselined, _, err := watch.baselined(); err != nil || baselined {
+		t.Fatalf("the canceled startup took a baseline: %t, %v", baselined, err)
+	}
+	if got := env.world.watcherCount(env.world.agentsRepo().repoId); got != 0 {
+		t.Fatalf("the canceled startup left %d subscriptions", got)
+	}
+	env.requireQuiet()
+}

@@ -68,6 +68,8 @@ type AgentPersonWatchArgs struct {
 	Passed func(err error)
 	// A watch owner's lifetime, canceled on shutdown. Nil for a watch owned solely through Close.
 	Lifetime context.Context
+	// Publishes a prepared watch to its owner before its goroutine starts. Return an error to refuse it.
+	Admit func(watch *AgentPersonWatch) error
 }
 
 // One person's watch: see the file header. Close ends it.
@@ -85,10 +87,9 @@ type AgentPersonWatch struct {
 	stateLeaseRetryAt time.Time
 	stateObservation  *agentsStateObservation
 
-	stopTeamChanges func()
-	stateLock       sync.Mutex
-	subscriptions   map[Id]*EvsSubscription
-	changed         bool
+	stateLock     sync.Mutex
+	subscriptions map[Id]*EvsSubscription
+	changed       bool
 }
 
 // Starts the person's watch. The startup read ends on ctx or the owner's cancellation.
@@ -132,8 +133,12 @@ func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatc
 	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
 		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{},
 		stateStarting: args.Changed != nil, stateObservation: observation}
-	if self.args.teamChanges != nil {
-		watch.stopTeamChanges = self.args.teamChanges(watch.signal)
+	if args.Admit != nil {
+		if err := args.Admit(watch); err != nil {
+			cancel()
+			close(watch.done)
+			return nil, err
+		}
 	}
 	watch.signal()
 	go watch.run()
@@ -175,8 +180,14 @@ func (self *AgentPersonWatch) signal() {
 func (self *AgentPersonWatch) run() {
 	defer close(self.done)
 	defer self.closeSubscriptions()
-	if self.stopTeamChanges != nil {
-		defer self.stopTeamChanges()
+	if self.ctx.Err() != nil {
+		return
+	}
+	if self.client.args.teamChanges != nil {
+		stop := self.client.args.teamChanges(self.signal)
+		if stop != nil {
+			defer stop()
+		}
 	}
 	settings := self.client.settings
 	for self.wait(self.wake, nil) {
@@ -416,6 +427,9 @@ func (self *AgentPersonWatch) baselined() (bool, SidecarStore, error) {
 // An inbox pass reads every thread of the member's repos. Their new messages are told or, at baseline, marked seen.
 func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 	ctx := self.ctx
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	client := self.client
 	baselined, directory, err := self.baselined()
 	if err != nil {
@@ -455,6 +469,9 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 				if isSeen {
 					continue
 				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if baselined && self.args.Message != nil {
 					self.args.Message(agentThreadMessageOf(message), agentsNotificationOf(message, person))
 				}
@@ -465,11 +482,18 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		}
 	}
 	if !baselined && firstErr == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		writer, err := directory.Create(agentsPersonBaselineFile)
 		if err != nil {
 			return err
 		}
 		if _, err := writer.Write([]byte("1")); err != nil {
+			writer.Close()
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			writer.Close()
 			return err
 		}
