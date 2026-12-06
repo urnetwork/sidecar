@@ -196,6 +196,7 @@ func copySocketRegistration(registration *sidecar.SocketRegistration) *sidecar.S
 	kept.SealedName = bytes.Clone(registration.SealedName)
 	kept.Alpn = slices.Clone(registration.Alpn)
 	kept.Claim = bytes.Clone(registration.Claim)
+	kept.StoreGenesis = bytes.Clone(registration.StoreGenesis)
 	kept.CertifiedNames = slices.Clone(registration.CertifiedNames)
 	kept.AcmeNames = nil
 	for _, acmeName := range registration.AcmeNames {
@@ -825,6 +826,51 @@ func (self *FakeSocketStore) ListListeners(ctx context.Context, networkId connec
 		return nil, err
 	}
 	return listeners, nil
+}
+
+var _ socketsservice.SocketListenersStore = (*FakeSocketStore)(nil)
+
+// See socketsservice.SocketListenersStore. The cursor is the last listener client id returned, in hex, so pages come
+// in listener client id order, the order this fake's scan of a group gives, and none repeats.
+func (self *FakeSocketStore) ListListenerPage(ctx context.Context, networkId connect.Id, nameKey []byte, cursor string, count int) ([]*socketsservice.SocketStoreListener, string, error) {
+	listeners := []*socketsservice.SocketStoreListener{}
+	nextCursor := ""
+	err := self.call(ctx, "ListListenerPage", func(nowMillis int64) error {
+		if count <= 0 || len(nameKey) == 0 {
+			return fmt.Errorf("%w: a count of %d or no name key", socketsservice.ErrSocketStoreRequest, count)
+		}
+		var after *connect.Id
+		if cursor != "" {
+			var afterBytes []byte
+			if _, err := fmt.Sscanf(cursor, "%x", &afterBytes); err != nil {
+				return fmt.Errorf("%w: a cursor no page gave", socketsservice.ErrSocketStoreRequest)
+			}
+			afterId, err := connect.IdFromBytes(afterBytes)
+			if err != nil {
+				return fmt.Errorf("%w: a cursor no page gave", socketsservice.ErrSocketStoreRequest)
+			}
+			after = &afterId
+		}
+		group := self.liveGroupWithLock(fakeSocketGroupKey{networkId: networkId, nameKey: string(nameKey)}, nowMillis)
+		if group == nil {
+			return nil
+		}
+		for _, listenerClientId := range fakeSocketSortedListenerIds(group) {
+			if after != nil && listenerClientId.Cmp(*after) <= 0 {
+				continue
+			}
+			if len(listeners) == count {
+				nextCursor = fmt.Sprintf("%x", listeners[len(listeners)-1].Candidate.ListenerClientId.Bytes())
+				break
+			}
+			listeners = append(listeners, fakeSocketStoreListener(listenerClientId, group.listeners[listenerClientId]))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return listeners, nextCursor, nil
 }
 
 // See socketsservice.SocketStore. The cursor is the last name key returned, in hex, so pages come in
