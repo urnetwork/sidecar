@@ -4,6 +4,8 @@ This packet contains nine self-contained Git bundles at the handoff's pinned com
 
 The [SPLIT1 supplement](supplement/README.md) contains the pinned fork bundles, gate definitions, per-track plans and archived hold notes.
 
+The [SDK UI sessions base update](sessions/README.md) carries the landed Sidecar and SDK revisions for `storage-record-v3-read`.
+
 In a checkout of Sidecar main, fetch the bundle objects using Git LFS.
 
 ```sh
