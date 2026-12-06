@@ -27,6 +27,8 @@ type ModelsKeySettings struct {
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// The maximum UTF-8 bytes in standing instructions (§33.7). Nonpositive takes the 8 KiB default.
+	InstructionsMaxByteCount int
 	// The most globs `allow` holds: 64. A key with more is refused.
 	AllowMaxCount int
 	// The most `*` one glob holds: 4, which bounds what one match costs. A glob is also no longer than a canonical
@@ -45,6 +47,7 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigMaxByteCount:        64 * 1024,
 		ConfigReadVersionMaxCount: 32,
 		ConfigWriteAttemptCount:   4,
+		InstructionsMaxByteCount:  harnessInstructionsFormatMaxByteCount,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,
 		AgentMaxCount:             256,

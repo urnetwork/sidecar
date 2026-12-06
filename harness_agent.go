@@ -5,8 +5,8 @@
 // run: NewAgent registers it (§20.5), opens its run (a RunStore run of ur-harness, harness_run.go), makes its workspace
 // in the local profile, picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
 // system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the recURd skill, before any
-// other instruction (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's schema. A run that continues
-// or forks another keeps that run's salt; any other draws its own.
+// other instruction (R-SKILL-1, R-HARN-7), then the person's standing instructions (§33.7) and the spec's
+// instructions, then each tool's schema. A continuation or fork keeps its original run's salt. Other runs draw their own.
 //
 //   - Prompt starts a run of turns and returns once it is accepted, refused while the agent runs (use Steer or
 //     FollowUp); WaitForIdle waits for the run to settle.
@@ -46,7 +46,7 @@ type HarnessAgentSpec struct {
 	Parent *Id
 	// USD per day, per month and per run (§16.4); nil spends from no agent budget.
 	Budget *HarnessBudget
-	// After the recURd skill and before the person's prompt.
+	// After the recURd skill and the person's standing instructions, before the person's prompt.
 	Instructions string
 	// The turns one prompt runs; 0 takes HarnessSettings.MaxTurnCount.
 	MaxTurnCount int
@@ -265,6 +265,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
+	standingInstructions, err := self.standingInstructions(ctx)
+	if err != nil {
+		return nil, err
+	}
 	resolution, err := self.modelEntry(ctx, spec.Model)
 	if err != nil {
 		return nil, err
@@ -323,7 +327,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		depth:        max(start.depth, 1),
 	}
 	close(agent.idle)
-	if err := agent.journalStart(ctx, skillText, resolution, continuation, start.link); err != nil {
+	if err := agent.journalStart(ctx, skillText, standingInstructions, resolution, continuation, start.link); err != nil {
 		workspace.Remove()
 		lifeCancel()
 		return nil, err
@@ -341,9 +345,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 }
 
 // Journals the agent's first nodes: Pi's versioned system message (the run's cache salt as its first line, the skill,
-// the instructions, each tool's schema) and the run's first model_change, a root, or for a continuation hanging from the
-// continued run's node, or for a launched child hanging from its root link back to the parent (§24.4).
-func (self *harnessAgent) journalStart(ctx context.Context, skillText string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
+// standing and spec instructions, each tool's schema) and the run's first model_change, a root, or for a continuation
+// hanging from the continued run's node, or for a launched child hanging from its root link back to the parent (§24.4).
+func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingInstructions string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
 	saltLine, err := harnessCacheSaltLine(continuation)
 	if err != nil {
 		return err
@@ -353,6 +357,10 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	// the skills the agent's tools come with, after recURd's (§28.4's support)
 	for _, skill := range self.toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
+	}
+	// A continuation's system message patches the original. An empty section clears its old instructions.
+	if standingInstructions != "" || continuation != nil {
+		sections = append(sections, &HarnessPiSection{Name: harnessPersonInstructionsSection, Text: standingInstructions})
 	}
 	if self.spec.Instructions != "" {
 		sections = append(sections, &HarnessPiSection{Name: "instructions", Text: self.spec.Instructions})
