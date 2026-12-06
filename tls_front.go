@@ -164,7 +164,7 @@ type TlsFrontSettings struct {
 	// signs no one in.
 	InviteMaxCount int
 	// The longest charge grant a session keeps from the token response, for the charge binds (tls_charge_bind.go):
-	// 2 KiB, the format's own bound (TlsChargeGrantSettings.MaxByteCount, the one default). A longer one is dropped and
+	// 8 KiB, the format's own bound (TlsChargeGrantSettings.MaxByteCount, the one default). A longer one is dropped and
 	// counted, and the session holds none.
 	ChargeGrantMaxByteCount int
 	// The longest a request waits for its connection's charge bind, and the longest the bind's call to tlsedge runs:

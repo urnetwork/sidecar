@@ -4,9 +4,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -38,11 +35,11 @@ type tlsEdgeTestCode struct {
 	responseExtra map[string]any
 }
 
-// TEAM-M5-01's issuer as the front reaches it: codes it granted redeem once, with their PKCE verifier, for an ES256 ID
-// token under its id- key, whose key set it serves.
+// TEAM-M5-01's issuer as the front reaches it: codes it granted redeem once, with their PKCE verifier, for a
+// PS256+ML-DSA-65 ID token under its id- pair, whose key set it serves.
 type tlsEdgeTestIssuer struct {
 	clock *tlsFrontTestClock
-	key   *ecdsa.PrivateKey
+	key   *TokenPairPrivateKey
 	kid   string
 
 	stateLock sync.Mutex
@@ -50,7 +47,9 @@ type tlsEdgeTestIssuer struct {
 	// changes the next token's header and claims before it is signed
 	mutate func(header map[string]any, claims map[string]any)
 	// signs the next token with this key in place of its own
-	signKey    *ecdsa.PrivateKey
+	signKey *TokenPairPrivateKey
+	// changes the next token's signature after it is signed
+	tamper     func(input []byte, signature []byte) []byte
 	tokenCalls int
 	jwksCalls  int
 }
@@ -58,11 +57,12 @@ type tlsEdgeTestIssuer struct {
 // An issuer with one id- key.
 func newTlsEdgeTestIssuer(t *testing.T, clock *tlsFrontTestClock) *tlsEdgeTestIssuer {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	key := newTestTokenPairKey(t)
+	thumbprint, err := TokenPairThumbprint(key.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &tlsEdgeTestIssuer{clock: clock, key: key, kid: "id-synthetic-1", codes: map[string]*tlsEdgeTestCode{}}
+	return &tlsEdgeTestIssuer{clock: clock, key: key, kid: tlsEdgeLoginKidPrefix + thumbprint, codes: map[string]*tlsEdgeTestCode{}}
 }
 
 // A response with body.
@@ -93,6 +93,8 @@ func (self *tlsEdgeTestIssuer) RoundTrip(request *http.Request) (*http.Response,
 		self.mutate = nil
 		signKey := self.signKey
 		self.signKey = nil
+		tamper := self.tamper
+		self.tamper = nil
 		self.stateLock.Unlock()
 		challenge := sha256.Sum256([]byte(form.Get("code_verifier")))
 		if code == nil || form.Get("grant_type") != "authorization_code" || form.Get("client_id") != code.clientId ||
@@ -100,7 +102,7 @@ func (self *tlsEdgeTestIssuer) RoundTrip(request *http.Request) (*http.Response,
 			return tlsEdgeTestAnswer(http.StatusBadRequest, []byte(`{"error":"invalid_grant"}`)), nil
 		}
 		now := self.clock.Now()
-		header := map[string]any{"alg": "ES256", "kid": self.kid, "typ": "JWT"}
+		header := map[string]any{"alg": TokenPairAlg, "kid": self.kid, "typ": "JWT"}
 		claims := map[string]any{
 			"iss":        tlsFrontTestIssuer,
 			"sub":        code.memberId.String(),
@@ -124,6 +126,11 @@ func (self *tlsEdgeTestIssuer) RoundTrip(request *http.Request) (*http.Response,
 		if err != nil {
 			return nil, err
 		}
+		if tamper != nil {
+			parts := strings.Split(token, ".")
+			signature, _ := base64.RawURLEncoding.DecodeString(parts[2])
+			token = parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(tamper([]byte(parts[0]+"."+parts[1]), signature))
+		}
 		answer := map[string]any{"id_token": token, "token_type": "Bearer", "expires_in": 60}
 		for name, value := range code.responseExtra {
 			answer[name] = value
@@ -134,14 +141,17 @@ func (self *tlsEdgeTestIssuer) RoundTrip(request *http.Request) (*http.Response,
 		self.stateLock.Lock()
 		self.jwksCalls += 1
 		self.stateLock.Unlock()
-		x, y := self.key.PublicKey.X.FillBytes(make([]byte, 32)), self.key.PublicKey.Y.FillBytes(make([]byte, 32))
-		body, _ := json.Marshal(map[string]any{"keys": []map[string]string{
-			{"kty": "EC", "crv": "P-256", "kid": self.kid, "alg": "ES256", "use": "sig",
-				"x": base64.RawURLEncoding.EncodeToString(x), "y": base64.RawURLEncoding.EncodeToString(y)},
-			// a key of another set, which the front leaves out
-			{"kty": "EC", "crv": "P-256", "kid": "mcp-other", "alg": "ES256", "use": "sig",
-				"x": base64.RawURLEncoding.EncodeToString(x), "y": base64.RawURLEncoding.EncodeToString(y)},
-		}})
+		own, err := NewTokenPairJwk(self.kid, self.key.Public())
+		if err != nil {
+			return nil, err
+		}
+		// the same pair under another set's kid, which the front leaves out
+		other := *own
+		other.Kid = "mcp-" + strings.TrimPrefix(self.kid, tlsEdgeLoginKidPrefix)
+		// an old ES256 key under an id- kid, which the front leaves out too
+		old := map[string]string{"kty": "EC", "crv": "P-256", "kid": "id-old", "alg": "ES256", "use": "sig",
+			"x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}
+		body, _ := json.Marshal(map[string]any{"keys": []any{own, &other, old}})
 		return tlsEdgeTestAnswer(http.StatusOK, body), nil
 	}
 	return tlsEdgeTestAnswer(http.StatusNotFound, nil), nil
@@ -155,15 +165,15 @@ func (self *tlsEdgeTestIssuer) calls() int {
 }
 
 // Sets what the next token's signing changes.
-func (self *tlsEdgeTestIssuer) nextToken(mutate func(header map[string]any, claims map[string]any), signKey *ecdsa.PrivateKey) {
+func (self *tlsEdgeTestIssuer) nextToken(mutate func(header map[string]any, claims map[string]any), signKey *TokenPairPrivateKey) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.mutate = mutate
 	self.signKey = signKey
 }
 
-// A compact ES256 JWS of header and claims under key.
-func tlsEdgeTestSign(key *ecdsa.PrivateKey, header map[string]any, claims map[string]any) (string, error) {
+// A compact JWS of header and claims under key's pair.
+func tlsEdgeTestSign(key *TokenPairPrivateKey, header map[string]any, claims map[string]any) (string, error) {
 	headerBytes, err := json.Marshal(header)
 	if err != nil {
 		return "", err
@@ -173,12 +183,10 @@ func tlsEdgeTestSign(key *ecdsa.PrivateKey, header map[string]any, claims map[st
 		return "", err
 	}
 	input := base64.RawURLEncoding.EncodeToString(headerBytes) + "." + base64.RawURLEncoding.EncodeToString(claimsBytes)
-	digest := sha256.Sum256([]byte(input))
-	r, s, err := ecdsa.Sign(cryptorand.Reader, key, digest[:])
+	signature, err := SignTokenPair(key, []byte(input))
 	if err != nil {
 		return "", err
 	}
-	signature := append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...)
 	return input + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 }
 
@@ -318,14 +326,12 @@ func TestTlsEdgeLoginFullFlow(t *testing.T) {
 // §7.8's front row: a token whose aud, nonce, issuer, network, times, signature or key is wrong sets no session.
 func TestTlsEdgeLoginRefusesBadTokens(t *testing.T) {
 	memberId := NewId()
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherKey := newTestTokenPairKey(t)
 	cases := []struct {
 		name    string
 		mutate  func(header map[string]any, claims map[string]any)
-		signKey *ecdsa.PrivateKey
+		signKey *TokenPairPrivateKey
+		tamper  func(input []byte, signature []byte) []byte
 	}{
 		{name: "another aud", mutate: func(header map[string]any, claims map[string]any) {
 			claims["aud"] = []string{"https://" + tlsFrontTestOtherName}
@@ -349,7 +355,22 @@ func TestTlsEdgeLoginRefusesBadTokens(t *testing.T) {
 		}},
 		{name: "no sub", mutate: func(header map[string]any, claims map[string]any) { claims["sub"] = "member" }},
 		{name: "another key", signKey: otherKey},
-		{name: "another set's kid", mutate: func(header map[string]any, claims map[string]any) { header["kid"] = "mcp-other" }},
+		{name: "another set's kid", mutate: func(header map[string]any, claims map[string]any) {
+			header["kid"] = "mcp-" + strings.TrimPrefix(header["kid"].(string), tlsEdgeLoginKidPrefix)
+		}},
+		{name: "the RSA half another key's, the ML-DSA half true", tamper: func(input []byte, signature []byte) []byte {
+			other, _ := SignTokenPair(otherKey, input)
+			return append(other[:tokenPairRsaSignatureByteCount], signature[tokenPairRsaSignatureByteCount:]...)
+		}},
+		{name: "the RSA half true, the ML-DSA half another key's", tamper: func(input []byte, signature []byte) []byte {
+			other, _ := SignTokenPair(otherKey, input)
+			return append(signature[:tokenPairRsaSignatureByteCount], other[tokenPairRsaSignatureByteCount:]...)
+		}},
+		{name: "the RSA half alone", tamper: func(input []byte, signature []byte) []byte {
+			return signature[:tokenPairRsaSignatureByteCount]
+		}},
+		{name: "the old alg ES256", mutate: func(header map[string]any, claims map[string]any) { header["alg"] = "ES256" }},
+		{name: "the old ES256 key's kid", mutate: func(header map[string]any, claims map[string]any) { header["kid"] = "id-old" }},
 		{name: "an unknown kid", mutate: func(header map[string]any, claims map[string]any) { header["kid"] = "id-unknown" }},
 		{name: "alg none", mutate: func(header map[string]any, claims map[string]any) { header["alg"] = "none" }},
 	}
@@ -358,6 +379,7 @@ func TestTlsEdgeLoginRefusesBadTokens(t *testing.T) {
 		client := fixture.httpClient(tlsAlpnHttp11)
 		query, preCookie := tlsEdgeTestStart(t, client, "/")
 		issuer.nextToken(c.mutate, c.signKey)
+		issuer.tamper = c.tamper
 		response := tlsEdgeTestCallback(t, client, issuer.grant(query, memberId, fixture.networkId), query.Get("state"), preCookie)
 		if response.StatusCode != http.StatusForbidden || tlsEdgeTestCookie(response, tlsSessionCookieName) != nil {
 			t.Errorf("%s: %d", c.name, response.StatusCode)
