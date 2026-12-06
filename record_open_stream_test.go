@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -472,5 +473,64 @@ func TestRecordPacketVerifiesAV3BodyStreaming(t *testing.T) {
 		if stated := recordVerifyOpeningBody(keys, opening, DefaultSidecarAgentSubkeySettings()); stated.failure == "" {
 			t.Fatal("a version-3 opening stated as 2 read")
 		}
+	}
+}
+
+// An export line with a version-3 blob body of 6 MiB, held in its blob past ReadBodyByteCount, is the canonical line
+// the whole body would make, its body streamed into it as base64 as it is written, the heap growing under 4 MiB
+// where the line made whole would hold the body and its base64 (owner decision 815's follow-up 17).
+func TestRecordExportStreamsABodyPastTheWorkingSet(t *testing.T) {
+	if evsHeapProbeInChild(t) {
+		return
+	}
+	store := evsTestDiskStore(t)
+	world := newTestOpenStreamWorld(store)
+	const byteCount = 6 * 1024 * 1024
+	content := testRecordBodyContent(t, store, byteCount)
+	prefix, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.BlobBody{Path: "a/file", Sha256: bytes.Repeat([]byte{0x70}, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix = protowire.AppendTag(prefix, 2, protowire.BytesType)
+	prefix = protowire.AppendVarint(prefix, uint64(byteCount))
+	entry := world.entry(t, RecordKindBlob, recordEntryVersionAgentHash, recordEntryVersionAgentHash, BlobConcat(BlobOf(prefix), content))
+	read, err := world.open(t, world.reader(&[]SidecarRecordAlarm{}), entry)
+	if err != nil || read.BodyInvalid || read.CommittedBlob == nil {
+		t.Fatalf("the entry did not read into a blob: invalid %t, %v", read.BodyInvalid, err)
+	}
+	defer read.CommittedBlob.Close()
+	read.SignedBytes = entry.signedHeader
+	export := &RecordExport{}
+	args := &RecordExportArgs{LogId: world.logId, Bodies: true, Format: RecordExportFormatJsonl, Confirmed: true}
+	lines, err := export.lines(nil, args, []*RecordReadEntry{read}, map[string]string{})
+	if err != nil || len(lines) != 1 || lines[0].body == nil {
+		t.Fatalf("the line does not stream its body: %v", err)
+	}
+	streamed := sha256.New()
+	var writeErr error
+	growth := evsHeapGrowthWhile(t, func() {
+		writeErr = recordExportWriteLines(streamed, lines)
+	})
+	t.Logf("an export line with a %d-byte body written: the heap grew %d bytes", byteCount, growth)
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if evsTestWorkingSetByteCount <= growth {
+		t.Errorf("the export line grew the heap %d bytes", growth)
+	}
+	// the same line made whole
+	whole, err := RecordStreamBytes(read.CommittedBlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _ := recordExportLine(read, true, "")
+	line["body"] = base64.StdEncoding.EncodeToString(whole)
+	encoded, err := recordExportCanonical(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.Sum256(append(encoded, '\n'))
+	if !bytes.Equal(streamed.Sum(nil), want[:]) {
+		t.Error("the streamed line is not the canonical line of the whole body")
 	}
 }

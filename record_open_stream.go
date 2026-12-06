@@ -5,10 +5,12 @@
 //	open      RecordOpenStream: x/crypto's open taken apart as recordOpenCheck takes it (record_seal.go), the sealed
 //	          body read a chunk at a time, Poly1305 over the ciphertext, ChaCha20 XORed into it, body_commitment's
 //	          SHA-256 over the plaintext, and the plaintext written into a Blob on the caller's budget, spilling to the
-//	          sealed store's scratch past it. The seal is one-shot: one tag over the whole ciphertext, not one a frame,
-//	          so D-MCP-40's "each frame's tag" reads as the chunks the one tag's MAC takes (question
-//	          storage-plan-record-stream-check; RECORD.md governs). The Blob is released only after the tag and the
-//	          commitment both hold: before then it is the open's scratch, aborted on a failure, never returned
+//	          sealed store's scratch past it. The seal is one-shot: one tag over the whole ciphertext, as RECORD.md
+//	          section 5.2 has it, never a tag a frame; D-MCP-40's "each frame's tag" is the chunks that one tag's MAC
+//	          reads (storage-plan-record-stream-check, QD-1566, option 1, decided 2026-12-01; the owner holds RECORD.md's
+//	          single tag correct). The Blob is released only after the tag and the commitment both hold: before then
+//	          it is the open's scratch, aborted on a failure, never returned. A version-2 body is read whole within the
+//	          blob cap, ReadAgentVersion2ByteCount, the same answer's named exception
 //	framing   recordAgentBodyParse: an AgentSignedBody read from its framing alone, field by field as proto.Unmarshal
 //	          reads it (a field repeated, the last one standing; a known field in another wire type, an unknown
 //	          one), its body a BlobSource view of the opened bytes and its four small fields copied, each within
