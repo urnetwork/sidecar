@@ -202,7 +202,24 @@ func (self *Net) AdmissionTier() (*AdmissionTier, error) {
 	if self.settings.ConfigLogSettings != nil {
 		tier.Settings = self.settings.ConfigLogSettings
 	}
+	self.stateLock.Lock()
+	adjust := self.admissionTier
+	self.stateLock.Unlock()
+	if adjust != nil {
+		if err := adjust(tier); err != nil {
+			return nil, err
+		}
+	}
 	return tier, nil
+}
+
+// Puts another sequencer in api's place for every AdmissionTier asked from now on: adjust rewrites the tier's
+// cluster, api and settings, as §22.8's tier rule does when a Community store's holder stands in for api. A schedule's
+// first step calls it, before its world asks for the tier.
+func (self *Net) SetAdmissionTier(adjust func(tier *AdmissionTier) error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.admissionTier = adjust
 }
 
 // One row of §22.7's admission suite.

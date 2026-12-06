@@ -173,6 +173,9 @@ type Net struct {
 	// the requesting daemons' approval worlds (approval_suite.go), which FI-7's oracle reads
 	approvalWorlds []*ApprovalWorld
 
+	// what SetAdmissionTier put in place of api's log (§22.8's tier rule), nil for api's
+	admissionTier func(tier *AdmissionTier) error
+
 	// what ended past ClientCloseTimeout, for Close to report at its end (closeFailed), and whether it has, after
 	// which closeFailed reports at once
 	closeFailures       []error
