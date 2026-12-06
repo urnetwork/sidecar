@@ -23,7 +23,16 @@ type testMailOutboxSigner struct {
 }
 
 func newTestMailOutboxSigner(sidecarId Id) *testMailOutboxSigner {
-	return &testMailOutboxSigner{sidecarId: sidecarId, key: bridge.TestSigningKey("mail outbox signer " + sidecarId.String())}
+	// a fresh key each call, as before the seam: two signers of one id are two devices
+	seed := make([]byte, bridge.SigningSeedByteCount)
+	if _, err := rand.Read(seed); err != nil {
+		panic(err)
+	}
+	key, err := bridge.SigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return &testMailOutboxSigner{sidecarId: sidecarId, key: key}
 }
 
 func (self *testMailOutboxSigner) sign(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
