@@ -1,2 +1,13 @@
 # dns owns identifiers 14000–14999. Bump version when adding definitions.
-version: 1
+version: 2
+
+enums:
+  dns_write_reason: {14010: authorization, 14011: conflict, 14012: quota, 14013: request, 14014: canceled, 14015: invalid_reply, 14016: unavailable}
+
+fields:
+  - {name: dns_write_reason, number: 14003, type: enum, enum: dns_write_reason}
+
+codes:
+  - {code: records_confirmed, number: 14000, severity: info}
+  - {code: records_refused, number: 14001, severity: degraded, fields: [dns_write_reason]}
+  - {code: records_unconfirmed, number: 14002, severity: degraded, fields: [dns_write_reason]}
