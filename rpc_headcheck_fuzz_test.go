@@ -54,7 +54,7 @@ func testHeadCheckBounds(t *testing.T, device *testHeadCheckDevice, state headCh
 			t.Fatal("fetches out of order, or one twice")
 		}
 	}
-	if state.withheld != nil && HeadCheckMaxProofByteCount < len(state.withheld.proof) {
+	if state.withheld != nil && DefaultSidecarProtocolSettings().HeadCheckMaxProofByteCount < len(state.withheld.proof) {
 		t.Fatal("a proof past its cap")
 	}
 }

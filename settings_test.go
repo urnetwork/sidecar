@@ -356,6 +356,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HeadCheckRoundOtherMemberCount:   2,
 		HeadCheckTimeout:                 10 * time.Second,
 		HeadCheckFetchTimeout:            10 * time.Minute,
+		HeadCheckMaxProofByteCount:       1024 * 1024,
 		HeadCheckUnwitnessedInterval:     10 * time.Minute,
 		WakeInterval:                     1 * time.Hour,
 		SyncRefetchInterval:              1 * time.Hour,

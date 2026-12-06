@@ -6,7 +6,7 @@
 // Serving: HeadCheckProofRequest{after} is answered from the retained tail (§7.9's retain row, which
 // every sidecar keeps, phones included): the entries after position after up to this device's proven
 // pin, else its auth pin, verbatim, a base as its header only (its rows go by hash from api), at most
-// HeadCheckMaxProofByteCount of entries in all. The auth source cuts them (ConfigClient.HeadCheckProof);
+// the settings' HeadCheckMaxProofByteCount of entries in all, 1 MiB. The auth source cuts them (ConfigClient.HeadCheckProof);
 // while this device sends a withheld tip as proven, the proof it verified for that tip carries on past
 // its own pin, so a peer behind it reaches the tip through it. Kept entries that do not reach back to
 // after within the cap answer Error{NOT_FOUND}.
@@ -65,7 +65,7 @@ func (self *headCheckTransport) proofFor(after uint64) ([][]byte, error) {
 			}
 		}
 	}
-	if HeadCheckMaxProofByteCount < headCheckProofByteCount(entries) {
+	if self.settings.HeadCheckMaxProofByteCount < headCheckProofByteCount(entries) {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_NOT_FOUND}
 	}
 	return entries, nil
@@ -110,7 +110,7 @@ func (self *headCheckTransport) askProof(ctx context.Context, act headCheckAct) 
 			return nil, false
 		}
 		proof := &protocol.HeadCheckProof{}
-		if err := proto.Unmarshal(answer, proof); err != nil || HeadCheckMaxProofByteCount < headCheckProofByteCount(proof.GetEntries()) {
+		if err := proto.Unmarshal(answer, proof); err != nil || self.settings.HeadCheckMaxProofByteCount < headCheckProofByteCount(proof.GetEntries()) {
 			return nil, false
 		}
 		verifyErr := self.sources.Auth.VerifyAuthProof(ctx, proof.GetEntries(), act.pin)

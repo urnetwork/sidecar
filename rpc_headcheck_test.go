@@ -2,8 +2,8 @@
 
 // HeadCheck's transport between dispatchers (PROTO-M2-03): exchanges reconcile both ways and witness,
 // lists rotate so a ref fork past one message's 16 shows within ceil(refs/16) exchanges, a message at
-// its caps is two envelopes, proofs serve at exactly 64 KiB and answer NOT_FOUND one entry over, a
-// phone's 64 KiB serves, an api silent past HeadCheckFetchTimeout moves to a proof request, the first
+// its caps is two envelopes, proofs serve at exactly their settings cap (1 MiB by default) and answer NOT_FOUND one entry over, a
+// phone's 1 MiB retain serves, an api silent past HeadCheckFetchTimeout moves to a proof request, the first
 // exchange per hour starts one HeadCheck, a read_only peer answers, and a suspended peer passes Hello
 // and answers but witnesses nothing. Sources are in memory, on synthetic chains, on the sides' clocks.
 
@@ -123,7 +123,7 @@ func newTestHeadCheckSourceDevice(sidecarId Id, networkId Id, api *testHeadCheck
 		api:                 api,
 		chain:               chain,
 		keptFrom:            1,
-		retainByteCount:     HeadCheckMaxProofByteCount,
+		retainByteCount:     DefaultSidecarProtocolSettings().HeadCheckMaxProofByteCount,
 		storeGens:           map[Id]*protocol.GenHead{},
 		storeRefs:           map[[2]Id]*protocol.RefHead{},
 	}
@@ -524,12 +524,20 @@ func TestHeadCheckAtItsCapsIsTwoEnvelopes(t *testing.T) {
 	}
 }
 
-// A proof serves exactly 64 KiB of entries, and one entry over answers NOT_FOUND, from a phone's 64 KiB
-// retain as from the transport's own cap over a source that keeps more.
+// A proof serves exactly its settings' cap of entries, and one entry over answers NOT_FOUND, from a retain of that
+// cap as from the transport's own cap over a source that keeps more. Over the wire with a 64 KiB cap, set as a
+// setting (QD-702), since a call body stops at ReassemblyMaxBodyByteCount.
 func TestHeadCheckProofAtItsCap(t *testing.T) {
+	const capByteCount = 64 * 1024
+	adjust := func(settings *SidecarProtocolSettings) {
+		settings.HeadCheckMaxProofByteCount = capByteCount
+	}
 	world := newTestHeadCheckWorldOf(t, 200)
-	a := world.add(testMainChain, 10, nil)
-	b := world.add(testMainChain, 200, nil)
+	a := world.add(testMainChain, 10, adjust)
+	b := world.add(testMainChain, 200, adjust)
+	b.source.actLock.Lock()
+	b.source.retainByteCount = capByteCount
+	b.source.actLock.Unlock()
 	ask := func(after uint64) ([]byte, error) {
 		body, err := proto.Marshal(&protocol.HeadCheckProofRequest{After: after})
 		if err != nil {
@@ -537,27 +545,58 @@ func TestHeadCheckProofAtItsCap(t *testing.T) {
 		}
 		return a.subprotocol.Call(t.Context(), Id(b.clientId), protocol.MessageType_HEAD_CHECK_PROOF_REQUEST, body, nil)
 	}
-	entryCount := uint64(HeadCheckMaxProofByteCount / testHeadEntryByteCount)
+	entryCount := uint64(capByteCount / testHeadEntryByteCount)
 	answer, err := ask(200 - entryCount)
 	if err != nil {
-		t.Fatalf("exactly 64 KiB: %v", err)
+		t.Fatalf("exactly the cap: %v", err)
 	}
 	proof := &protocol.HeadCheckProof{}
 	if err := proto.Unmarshal(answer, proof); err != nil {
 		t.Fatal(err)
 	}
-	if uint64(len(proof.Entries)) != entryCount || headCheckProofByteCount(proof.Entries) != HeadCheckMaxProofByteCount {
+	if uint64(len(proof.Entries)) != entryCount || headCheckProofByteCount(proof.Entries) != capByteCount {
 		t.Errorf("%d entries, %d B", len(proof.Entries), headCheckProofByteCount(proof.Entries))
 	}
 	if _, err := ask(200 - entryCount - 1); func() protocol.ErrorCode { code, _ := SubprotocolErrorCode(err); return code }() != protocol.ErrorCode_ERR_NOT_FOUND {
-		t.Errorf("one entry over, from a 64 KiB retain: %v", err)
+		t.Errorf("one entry over, from a retain of the cap: %v", err)
 	}
 	// a source that keeps more is still cut at the cap
 	b.source.actLock.Lock()
-	b.source.retainByteCount = 4 * HeadCheckMaxProofByteCount
+	b.source.retainByteCount = 4 * capByteCount
 	b.source.actLock.Unlock()
 	if _, err := ask(200 - entryCount - 1); func() protocol.ErrorCode { code, _ := SubprotocolErrorCode(err); return code }() != protocol.ErrorCode_ERR_NOT_FOUND {
 		t.Errorf("one entry over the transport's cap: %v", err)
+	}
+}
+
+// The default cap is §7.9's retain row, 1 MiB (owner decision 821): a gap of exactly 1 MiB of entries proves, and
+// one entry past it answers NOT_FOUND, whatever the entries' count.
+func TestHeadCheckProofOfOneMiB(t *testing.T) {
+	settings := DefaultSidecarProtocolSettings()
+	if settings.HeadCheckMaxProofByteCount != 1024*1024 || DefaultConfigClientSettings().RetainedEntryByteCount != settings.HeadCheckMaxProofByteCount {
+		t.Fatalf("cap %d, retained %d", settings.HeadCheckMaxProofByteCount, DefaultConfigClientSettings().RetainedEntryByteCount)
+	}
+	entryCount := uint64(settings.HeadCheckMaxProofByteCount / testHeadEntryByteCount)
+	tip := entryCount + 40
+	world := newTestHeadCheckWorldOf(t, tip)
+	b := world.add(testMainChain, tip, nil)
+	transport := b.subprotocol.headCheck.Load()
+	entries, err := transport.proofFor(tip - entryCount)
+	if err != nil {
+		t.Fatalf("a 1 MiB gap: %v", err)
+	}
+	if uint64(len(entries)) != entryCount || headCheckProofByteCount(entries) != settings.HeadCheckMaxProofByteCount {
+		t.Errorf("%d entries, %d B", len(entries), headCheckProofByteCount(entries))
+	}
+	if _, err := transport.proofFor(tip - entryCount - 1); func() protocol.ErrorCode { code, _ := SubprotocolErrorCode(err); return code }() != protocol.ErrorCode_ERR_NOT_FOUND {
+		t.Errorf("past 1 MiB: %v", err)
+	}
+	// the transport's cap holds over a source that keeps more
+	b.source.actLock.Lock()
+	b.source.retainByteCount = 4 * settings.HeadCheckMaxProofByteCount
+	b.source.actLock.Unlock()
+	if _, err := transport.proofFor(tip - entryCount - 1); func() protocol.ErrorCode { code, _ := SubprotocolErrorCode(err); return code }() != protocol.ErrorCode_ERR_NOT_FOUND {
+		t.Errorf("past the transport's 1 MiB: %v", err)
 	}
 }
 

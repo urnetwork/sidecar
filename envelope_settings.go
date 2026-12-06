@@ -96,6 +96,9 @@ type SidecarProtocolSettings struct {
 	// How long api gets to serve a peer's newer entries, before asking the peer for a HeadCheckProof:
 	// 10 min (2 tries).
 	HeadCheckFetchTimeout time.Duration
+	// The most entry bytes a HeadCheckProof holds, served or accepted: 1 MiB, what §7.9's retain row keeps on every
+	// sidecar, phones included (§6.4, §6.5; owner decisions 147, 821). A protocol value, read from here (QD-702).
+	HeadCheckMaxProofByteCount int
 	// How often a round runs while a revocation this device signed is unwitnessed: 10 min.
 	HeadCheckUnwitnessedInterval time.Duration
 	// The least time between wakes of one device: 1 h, as the api enforces; woken sidecars check
@@ -161,6 +164,7 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		HeadCheckRoundOtherMemberCount:   2,
 		HeadCheckTimeout:                 10 * time.Second,
 		HeadCheckFetchTimeout:            10 * time.Minute,
+		HeadCheckMaxProofByteCount:       1024 * 1024,
 		HeadCheckUnwitnessedInterval:     10 * time.Minute,
 		WakeInterval:                     1 * time.Hour,
 		SyncRefetchInterval:              1 * time.Hour,
@@ -203,6 +207,9 @@ func (self *SidecarProtocolSettings) validate() error {
 	}
 	if MaxReassemblyBodyByteCount < self.ReassemblyMaxBodyByteCount {
 		return fmt.Errorf("%w: ProtocolSettings.ReassemblyMaxBodyByteCount is past the protocol's maximum", errInvalidSettings)
+	}
+	if self.HeadCheckMaxProofByteCount <= 0 {
+		return fmt.Errorf("%w: ProtocolSettings.HeadCheckMaxProofByteCount is unset", errInvalidSettings)
 	}
 	if self.Search.RequestByteCount <= 0 || self.Search.StepByteCount <= 0 || self.Search.MaxStepCount <= 0 {
 		return fmt.Errorf("%w: ProtocolSettings.Search is unset", errInvalidSettings)
