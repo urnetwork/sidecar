@@ -42,7 +42,6 @@ package sidecar
 import (
 	"bytes"
 	"cmp"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -103,7 +102,7 @@ type BridgeCompileWait struct {
 	ShareId    Id
 	// A share link host's network and the identity key the alias pinned for it.
 	NetworkId         Id
-	IdentityPublicKey [ed25519.PublicKeySize]byte
+	IdentityPublicKey [bridge.SigningPublicKeyByteCount]byte
 }
 
 // One bridge_alarm the compile or the component raises.
@@ -744,8 +743,8 @@ func bridgeCompileBaseSignerKey(state *ConfigState) []byte {
 		return nil
 	}
 	key := state.IdentityKey(signerId)
-	if len(key) != ed25519.PublicKeySize || bridge.VerifySigned(signed, bridge.SignedPurposeAuthority,
-		bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedKeyAlgEd25519, key) != nil {
+	if len(key) != bridge.SigningPublicKeyByteCount || bridge.VerifySigned(signed, bridge.SignedPurposeAuthority,
+		bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedKeyAlgSigning, key) != nil {
 		return nil
 	}
 	return bytes.Clone(key)

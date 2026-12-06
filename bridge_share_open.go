@@ -11,7 +11,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -71,7 +70,7 @@ func CheckBridgeShareTargets(targets *bridge.BridgeShareTargets, settings *Bridg
 			return fmt.Errorf("%w: target %d is out of its index", ErrBridgeShareTableInvalid, i)
 		case len(target.GetHostSidecarId()) != len(Id{}):
 			return fmt.Errorf("%w: target %d names no host", ErrBridgeShareTableInvalid, i)
-		case len(target.GetHostIdentityPublicKey()) != ed25519.PublicKeySize:
+		case len(target.GetHostIdentityPublicKey()) != bridge.SigningPublicKeyByteCount:
 			return fmt.Errorf("%w: target %d carries no host identity key", ErrBridgeShareTableInvalid, i)
 		}
 		prefix, err := bridgePrefixOf(target.GetPrefix())
@@ -203,7 +202,7 @@ func OpenBridgeShareRow(seal *BridgeShareSeal, row *BridgeShareRow, settings *Br
 		if err := seal.Open(BridgeShareLabelShareKey, row.AcceptingNetworkId, row.AliasTableVersion, accept.GetShareKey(), keyBody); err != nil {
 			return nil, err
 		}
-		if len(keyBody.GetSharePublicKey()) != ed25519.PublicKeySize {
+		if len(keyBody.GetSharePublicKey()) != bridge.SigningPublicKeyByteCount {
 			return nil, fmt.Errorf("%w: a ShareKey of %d bytes", ErrBridgeShareTableInvalid, len(keyBody.GetSharePublicKey()))
 		}
 		opened.SharePublicKey = keyBody.GetSharePublicKey()
@@ -268,7 +267,7 @@ func CheckBridgeShareGrant(grant *bridge.BridgeShareGrant) error {
 		return fmt.Errorf("%w: a grant file's ids", ErrBridgeShareTableInvalid)
 	case len(grant.GetGrantId()) != sha256.Size || len(grant.GetTargetTableSha256()) != sha256.Size || len(grant.GetAliasTableSha256()) != sha256.Size:
 		return fmt.Errorf("%w: a grant file's grant or hashes", ErrBridgeShareTableInvalid)
-	case len(grant.GetTableKey()) != bridgeShareKeyByteCount || len(grant.GetSharePublicKey()) != ed25519.PublicKeySize:
+	case len(grant.GetTableKey()) != bridgeShareKeyByteCount || len(grant.GetSharePublicKey()) != bridge.SigningPublicKeyByteCount:
 		return fmt.Errorf("%w: a grant file's keys", ErrBridgeShareTableInvalid)
 	case grant.GetTargetTableVersion() == 0 || grant.GetAliasTableVersion() == 0:
 		return fmt.Errorf("%w: a grant file's versions", ErrBridgeShareTableInvalid)

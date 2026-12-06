@@ -268,5 +268,5 @@ func VerifyRecoverySigned(signed *Signed, purpose string, expectedType SignedTyp
 	if !bytes.Equal(publicKeySha256[:], recoveryKeySha256) {
 		return fmt.Errorf("%w: not the member's recovery key", ErrSignedKey)
 	}
-	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgEd25519, signed.GetKeyId())
+	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgSigning, signed.GetKeyId())
 }

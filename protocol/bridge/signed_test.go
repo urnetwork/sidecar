@@ -1215,12 +1215,12 @@ func TestSignedBytesSha256CoversPurposeTypeAndBody(t *testing.T) {
 }
 
 // Signs as a recovered device does: the member in signer_id and the key itself in key_id (§7.9's Recovery).
-func testSignRecovery(key ed25519.PrivateKey, purpose string, signedType SignedType, body []byte) *Signed {
+func testSignRecovery(key *SigningSeamKey, purpose string, signedType SignedType, body []byte) *Signed {
 	return &Signed{
 		Body:      body,
 		SignerId:  []byte("synthetic-member"),
-		KeyId:     key.Public().(ed25519.PublicKey),
-		Signature: ed25519.Sign(key, SignedBytes(purpose, signedType, body)),
+		KeyId:     key.PublicKey(),
+		Signature: key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}
 }
@@ -1248,9 +1248,9 @@ func TestVerifyRecoverySignedFixedVector(t *testing.T) {
 func TestVerifyRecoverySignedRefusesKeysItsRowDoesNotBind(t *testing.T) {
 	purpose := "authority"
 	signedType := SignedType_SIGNED_AUTHORITY_COSIGN
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x66}, ed25519.SeedSize))
-	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x77}, ed25519.SeedSize))
-	keySha256 := sha256.Sum256(key.Public().(ed25519.PublicKey))
+	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
+	otherKey := testSeamKey(bytes.Repeat([]byte{0x77}, SigningSeedByteCount))
+	keySha256 := sha256.Sum256(key.PublicKey())
 	signed := testSignRecovery(key, purpose, signedType, testBody)
 	if err := VerifyRecoverySigned(signed, purpose, signedType, keySha256[:]); err != nil {
 		t.Fatal(err)
@@ -1289,8 +1289,8 @@ func TestVerifyRecoverySignedRefusesKeysItsRowDoesNotBind(t *testing.T) {
 func TestVerifyRecoverySignedKeepsVerifySignedsRules(t *testing.T) {
 	purpose := "authority"
 	signedType := SignedType_SIGNED_AUTHORITY_PROPOSAL
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x66}, ed25519.SeedSize))
-	keySha256 := sha256.Sum256(key.Public().(ed25519.PublicKey))
+	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
+	keySha256 := sha256.Sum256(key.PublicKey())
 
 	cases := []struct {
 		name         string
@@ -1613,10 +1613,10 @@ func FuzzVerifySigned(f *testing.F) {
 func FuzzVerifyRecoverySigned(f *testing.F) {
 	purpose := "authority"
 	signedType := SignedType_SIGNED_AUTHORITY_COSIGN
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x66}, ed25519.SeedSize))
-	publicKey := key.Public().(ed25519.PublicKey)
+	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
+	publicKey := key.PublicKey()
 	publicKeySha256 := sha256.Sum256(publicKey)
-	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x77}, ed25519.SeedSize))
+	otherKey := testSeamKey(bytes.Repeat([]byte{0x77}, SigningSeedByteCount))
 
 	for _, signed := range []*Signed{
 		testSignRecovery(key, purpose, signedType, testBody),
