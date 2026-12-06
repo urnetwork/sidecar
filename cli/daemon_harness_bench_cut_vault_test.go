@@ -7,15 +7,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 	"github.com/urnetwork/sidecar/sidecartest/conformance/harnessbench/record"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -24,6 +27,7 @@ import (
 // A controller captures the quiescent writer's signed cutoff. A later turn on the same run advances a fresh cutoff
 // but leaves the old observation unchanged when the second device synchronizes again.
 func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
+	const appVersion = "0.0.0-test"
 	const initialPrompt = "Plan the delivery checks."
 	const laterPrompt = "Summarize the delivery plan."
 	const toolCallId = "bench-cut-work-plan"
@@ -50,8 +54,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		}
 	})
 
-	world, engines, pairs := newDaemonSearchReaderWorld(t, 1, false)
-	writer, reader := pairs[0].writer, pairs[0].reader
+	world, engines, writer, reader := newDaemonHarnessBenchWorld(t, appVersion)
 	writerId, readerId := writer.Identity().SidecarId, reader.Identity().SidecarId
 	memberId := world.networks[0].Owner().MemberId
 	keys, err := urDaemonGkmClient(writer)
@@ -166,7 +169,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the second device could not read the cutoff at seq %d: %v", cut.Last.Seq, err)
 		}
-		if observed.Checkpoint != checkpoint || observed.Tainted || observed.Incomplete || observed.HarnessVersion == "" {
+		if observed.Checkpoint != checkpoint || observed.Tainted || observed.Incomplete || observed.HarnessVersion != appVersion {
 			t.Fatalf("the second device did not see the expected complete checkpoint: %+v", observed)
 		}
 		if len(observed.ModelCalls) != wantCalls {
@@ -212,6 +215,54 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 	if !reflect.DeepEqual(later.ModelCalls[:2], before.ModelCalls) || later.ModelCalls[2].Entry.Seq <= cut.Last.Seq {
 		t.Fatal("the new cutoff did not retain the two original model calls and add the later call")
 	}
+}
+
+// Starts two native devices with independent stores and one owner's signed admission log.
+func newDaemonHarnessBenchWorld(t *testing.T, appVersion string) (*testUrFollowWorld, *enginenet.Engines, *sidecar.Sidecar, *sidecar.Sidecar) {
+	t.Helper()
+	settings := func() *sidecar.SidecarSettings {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.AppVersion = appVersion
+		settings.Gkm.LateDeliverJitter = time.Nanosecond
+		return settings
+	}
+	world := newTestUrFollowWorldWithSettings(t, 1, settings)
+	network := world.networks[0]
+	networkId := network.NetworkId()
+	engineSettings := testUrHostedEnginesSettings()
+	engineSettings.EvsInstanceFormat = sidecar.EvsRepoFormat2
+	engines := enginenet.NewEngines(t, world.net, engineSettings)
+	engines.OpenNetwork(networkId)
+	id := networkId.String()
+	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", id, id, id)); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := world.net.StartInstance("bench-cut-reader", &sidecartest.TestInstanceArgs{
+		Settings: settings,
+		Start: func(running *sidecar.Sidecar) error {
+			if startUrConfigFollower(running, sidecar.NewNoopLogger()) == nil {
+				return errors.New("the second device has no config follower")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	reader, err := instance.AddSidecarIn(networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := network.Owner()
+	network.AdmitSidecar(owner, reader.Identity(), owner.MemberId, 0)
+	world.standing(reader, network)
+	writer := world.host(network, nil)
+	world.standing(writer, network)
+	if reader.Identity().SidecarId == writer.Identity().SidecarId {
+		t.Fatal("the vault reader and writer must have distinct device identities")
+	}
+	return world, engines, writer, reader
 }
 
 // Pins the writer's terminal leaf and its preceding native coverage from the writer's own verified vault view.
