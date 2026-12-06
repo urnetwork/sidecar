@@ -39,12 +39,19 @@
 package fault
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -467,3 +474,164 @@ var gateM2Sweep = RegisterGateSweep(&GateSweep{
 	Cases: gateM2Cases(DefaultCatalog()),
 	Items: gateM2OutItems(DefaultCatalog()),
 })
+
+// FS-136's evs legs (§20.7's downgrade row, §11.13.1's, D-QUOTA-19, D-MAIL-20, D-MAIL-21, D-EVS-80; owner decision
+// 816) on T2, registered here as the one grace track that edits this sweep (storage-grace-evs): its M2-out case's
+// builder is the read-only leg, and the lapse's mail a clause of it. Each runs evs's QuotaGate over the Net's fake Quota, whose over-limit list carries the grace
+// whatever enforce_sidecar_limits says, as api's does:
+//
+//   - "evs read-only": a lapse's, an unknown kind's and a chosen downgrade's grace each refuse a payload push, an
+//     ingest push, an outbox or sent copy and a segment upload with the grace's refusal, the switch off, while
+//     maintenance, a CLOSURE, a re-seed upload and push, and a config push pass; paying lifts the grace;
+//   - "evs lapse mail": a lapse takes a mail deposit and its upload within its room, refuses both past the paid limit
+//     with MailRefusal and no retry-after, the sender's retries waiting, and takes them again when the room returns;
+//     a chosen downgrade refuses them with its Refusal.
+//
+// The pushes are classified by the gate step 5c and the segment route ask, as FS-131's are, rather than sent through
+// an engine, stepping the fake Quota a step at a time and passing no barrier (exploreOneOrderCases); the exhaustive
+// schedules (an engine's deposits across the grace's start, its kind's read and its end, the device's notices, api's
+// warnings and the deletion) are the review phase's and the other grace tracks', and the case's T3 run is not built.
+var Fs136 = Register("FS-136", "", []Tier{TierT2}, Fs136EvsReadOnly)
+
+var registeredFs136EvsClauses = []*ClauseRegistration{
+	RegisterClause("FS-136", "", "evs lapse mail", Fs136EvsLapseMail),
+}
+
+var fs136NetworkId = connect.Id{0x13, 0x6}
+
+// evs's gate over the Net's Quota, read at each decision.
+type fs136World struct {
+	gate *evsservice.QuotaGate
+}
+
+func (self *fs136World) setup(ctx context.Context, net *Net) error {
+	settings := evsservice.DefaultQuotaGateSettings()
+	settings.OverLimitEveryCheck = true
+	gate, err := evsservice.NewQuotaGate(net.Context(), &sidecar.ServiceHost{Quota: net.Fakes().Quota, Clock: net.Clock()}, settings)
+	if err != nil {
+		return err
+	}
+	context.AfterFunc(net.Context(), gate.Close)
+	self.gate = gate
+	// the hosted store's switch off: a grace refuses whatever it says
+	net.Fakes().Quota.SetEnforced(false)
+	return nil
+}
+
+func fs136Refusal() *sidecar.QuotaRefusal {
+	return &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 0, Used: 4096, Upgrade: true}
+}
+
+// api's grace of kind on the network, mailRefusal its MailRefusal.
+func (self *fs136World) grace(kind string, mailRefusal *sidecar.QuotaRefusal) func(context.Context, *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		net.Fakes().Quota.SetGrace(fs136NetworkId, &sidecar.QuotaGrace{
+			Kind: kind, EndTime: net.Clock().Now().Add(90 * 24 * time.Hour), Refusal: fs136Refusal(), MailRefusal: mailRefusal,
+		})
+		return nil
+	}
+}
+
+func (self *fs136World) paid(ctx context.Context, net *Net) error {
+	net.Fakes().Quota.SetGrace(fs136NetworkId, nil)
+	return nil
+}
+
+func fs136Check(name string, got *sidecar.QuotaRefusal, want *sidecar.QuotaRefusal) error {
+	switch {
+	case want == nil && got != nil:
+		return fmt.Errorf("%s refused: %+v", name, got)
+	case want != nil && (got == nil || *got != *want):
+		return fmt.Errorf("%s got %+v, want %+v", name, got, want)
+	}
+	return nil
+}
+
+// Payload refused with want (nil: passes), and what a grace passes passing.
+func (self *fs136World) expectReadOnly(want *sidecar.QuotaRefusal) func(context.Context, *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		network := fs136NetworkId
+		refused := map[string]*evsservice.QuotaPush{
+			"payload push":    {NetworkId: network, InlineRecordCount: 1},
+			"ingest push":     {NetworkId: network, NewSegmentCount: 1},
+			"outbox write":    {NetworkId: network, InlineRecordCount: 2},
+			"vault deposit":   {NetworkId: network, NewSegmentCount: 1},
+			"segment CONSUME": {NetworkId: network, Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_CONSUME), NewSegmentCount: 1},
+		}
+		for name, push := range refused {
+			if err := fs136Check(name, self.gate.CheckPush(push), want); err != nil {
+				return err
+			}
+		}
+		if err := fs136Check("segment upload", self.gate.CheckUpload(network, false, false), want); err != nil {
+			return err
+		}
+		passing := map[string]*evsservice.QuotaPush{
+			"DELETE":   {NetworkId: network, Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE)},
+			"ERASE":    {NetworkId: network, Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE)},
+			"CLOSURE":  {NetworkId: network, Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_CLOSURE), NewSegmentCount: 1},
+			"re-seed":  {NetworkId: network, Lifecycle: true, NewSegmentCount: 2},
+			"config":   {NetworkId: network, Authorization: true, InlineRecordCount: 1},
+			"no bytes": {NetworkId: network},
+		}
+		for name, push := range passing {
+			if err := fs136Check(name, self.gate.CheckPush(push), nil); err != nil {
+				return err
+			}
+		}
+		return fs136Check("re-seed upload", self.gate.CheckUpload(network, true, false), nil)
+	}
+}
+
+// A mail deposit and its upload answered want (nil: taken).
+func (self *fs136World) expectMail(want *sidecar.QuotaRefusal) func(context.Context, *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		deposit := &evsservice.QuotaPush{NetworkId: fs136NetworkId, NewSegmentCount: 1, InlineRecordCount: 1, MailDeposit: true}
+		got := self.gate.CheckPush(deposit)
+		if err := fs136Check("mail deposit", got, want); err != nil {
+			return err
+		}
+		if got != nil && got.RetryAfterMs != 0 {
+			return fmt.Errorf("a refused deposit names a retry: %+v", got)
+		}
+		return fs136Check("mail upload", self.gate.CheckUpload(fs136NetworkId, false, true), want)
+	}
+}
+
+// See Fs136.
+func Fs136EvsReadOnly(net *Net) *Schedule {
+	world := &fs136World{}
+	steps := []*Step{
+		{Actor: "evs", Action: world.setup},
+		{Actor: "evs", Action: world.expectReadOnly(nil)},
+	}
+	for _, kind := range []string{sidecar.QuotaGraceKindLapse, "", sidecar.QuotaGraceKindChosen} {
+		steps = append(steps,
+			&Step{Actor: "api", Action: world.grace(kind, nil)},
+			&Step{Actor: "evs", Action: world.expectReadOnly(fs136Refusal())},
+		)
+	}
+	steps = append(steps,
+		&Step{Actor: "api", Action: world.paid},
+		&Step{Actor: "evs", Action: world.expectReadOnly(nil)},
+	)
+	return &Schedule{Id: "FS-136", Steps: steps, Tiers: []Tier{TierT2}}
+}
+
+// See registeredFs136EvsClauses.
+func Fs136EvsLapseMail(net *Net) *Schedule {
+	world := &fs136World{}
+	paidLimit := &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 1 << 40, Used: 1 << 40, Upgrade: true}
+	steps := []*Step{
+		{Actor: "evs", Action: world.setup},
+		{Actor: "api", Action: world.grace(sidecar.QuotaGraceKindLapse, nil)},
+		{Actor: "evs", Action: world.expectMail(nil)},
+		{Actor: "api", Action: world.grace(sidecar.QuotaGraceKindLapse, paidLimit)},
+		{Actor: "evs", Action: world.expectMail(paidLimit)},
+		{Actor: "api", Action: world.grace("", nil)},
+		{Actor: "evs", Action: world.expectMail(nil)},
+		{Actor: "api", Action: world.grace(sidecar.QuotaGraceKindChosen, nil)},
+		{Actor: "evs", Action: world.expectMail(fs136Refusal())},
+	}
+	return &Schedule{Id: "FS-136", Steps: steps, Tiers: []Tier{TierT2}}
+}

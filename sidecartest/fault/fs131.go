@@ -206,7 +206,7 @@ func (self *fs131World) expectPayload(refuse bool) func(context.Context, *Net) e
 				return err
 			}
 		}
-		return check("segment upload", self.gate.CheckUpload(self.network(), false))
+		return check("segment upload", self.gate.CheckUpload(self.network(), false, false))
 	}
 }
 
