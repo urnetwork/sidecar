@@ -45,7 +45,7 @@ func storeViewFixtureSign(sidecarId sidecar.Id, identityKey ed25519.PrivateKey) 
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  sidecarId[:],
-			Signature: ed25519.Sign(identityKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: signingKeyOf(identityKey).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -200,4 +200,13 @@ func (self *StoreViewFixture) Check(ctx context.Context, view *StoreView) error 
 		fail("a network with no log: %v, %v", authorizationLog, err)
 	}
 	return errors.Join(findings...)
+}
+
+// The seam key of an identity or forwarding key still held as an ed25519.PrivateKey; byte-identical to signing with key.
+func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	seamKey, err := bridge.SigningKeyFromSeed(key.Seed())
+	if err != nil {
+		panic(err)
+	}
+	return seamKey
 }

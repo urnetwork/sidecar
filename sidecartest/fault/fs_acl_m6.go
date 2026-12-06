@@ -39,7 +39,6 @@ package fault
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -325,7 +324,7 @@ func (self *aclM6World) deviceDecision(net *sidecartest.AdmissionNet, request *a
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: sidecartest.SigningKeyOf(device.Key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}, nil
 }
