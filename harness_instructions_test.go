@@ -6,12 +6,39 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// Reads through the fake vault and the production instruction decoder.
+func readHarnessInstructions(ctx context.Context, store *MemberHarnessConfig, maxByteCount int) (*HarnessInstructions, error) {
+	config, err := store.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return harnessInstructionsFromConfig(config, maxByteCount)
+}
+
+// Applies the production edit to a fake vault store.
+func setHarnessInstructions(ctx context.Context, store *MemberHarnessConfig, maxByteCount int, args *MemberHarnessConfigUpdateArgs, vaultId Id, before, text string) error {
+	change, err := harnessInstructionsChange(maxByteCount, vaultId, before, text)
+	if err != nil {
+		return err
+	}
+	_, err = store.Update(ctx, args, change)
+	return err
+}
 
 // The limit is UTF-8 bytes, and a second device reads the exact stored text.
 func TestHarnessStandingInstructionsVault(t *testing.T) {
@@ -30,6 +57,10 @@ func TestHarnessStandingInstructionsVault(t *testing.T) {
 	if err != nil || read.Text != text {
 		t.Fatalf("the second device did not read the exact instructions: %v", err)
 	}
+	readOnly := world.storeOf(t, world.readOnly)
+	if read, err := readHarnessInstructions(t.Context(), readOnly, limit); err != nil || read.Text != text {
+		t.Fatalf("a read-only device did not read the exact instructions: %v", err)
+	}
 	for _, invalid := range []string{text + "!", string([]byte{0xff})} {
 		if err := setHarnessInstructions(t.Context(), laptop, limit, testMemberConfigConfirmed, world.vaultId, text, invalid); !errors.Is(err, ErrHarnessInstructionsInvalid) {
 			t.Fatalf("invalid text was accepted: %v", err)
@@ -41,7 +72,7 @@ func TestHarnessStandingInstructionsVault(t *testing.T) {
 	}{
 		{laptop, nil},
 		{laptop, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, HarnessAncestor: true}},
-		{world.storeOf(t, world.readOnly), testMemberConfigConfirmed},
+		{readOnly, testMemberConfigConfirmed},
 		{world.storeOf(t, world.enclave), testMemberConfigConfirmed},
 	} {
 		if err := setHarnessInstructions(t.Context(), writer.store, limit, writer.args, world.vaultId, text, "other"); !errors.Is(err, ErrHarnessConfigRefused) {
@@ -59,6 +90,117 @@ func TestHarnessStandingInstructionsVault(t *testing.T) {
 	for _, configured := range []int{-1, 0, limit + 1} {
 		if got := harnessInstructionsMaxByteCount(&ModelsKeySettings{InstructionsMaxByteCount: configured}); got != limit {
 			t.Fatalf("configuration %d produced cap %d", configured, got)
+		}
+	}
+}
+
+// A real confirmed write and the following read use the admitted replica,
+// vault, committed identity and verified authorization pin.
+func TestHarnessStandingInstructionsSignedVault(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1,"future": [1.00],"instructions":"old"}`)
+	reading, err := world.core.HarnessInstructions(t.Context())
+	if err != nil || reading.VaultId != world.vault.repoId || reading.Text != "old" {
+		t.Fatalf("the admitted read: %+v, %v", reading, err)
+	}
+	const updated = "New instructions.\r\n"
+	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, reading.VaultId, reading.Text, updated); err != nil {
+		t.Fatal(err)
+	}
+	if len(server.postedStatements) != 1 {
+		t.Fatalf("posted %d pushes", len(server.postedStatements))
+	}
+	statement, err := ParseEvsStatement(server.postedStatements[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	push := statement.Push
+	identity := world.core.Identity()
+	if err := statement.Verify(identity.IdentityPublicKey); err != nil ||
+		!proto.Equal(push.GetAuth(), world.config.log.Pin()) ||
+		!bytes.Equal(push.GetSignerSidecarId(), identity.SidecarId.Bytes()) ||
+		!bytes.Equal(push.GetClientId(), identity.ClientId.Bytes()) ||
+		!bytes.Equal(push.GetRepoId(), world.vault.repoId.Bytes()) {
+		t.Fatalf("the signed push does not match the authorized identity and vault: %v", err)
+	}
+	current, err := world.core.HarnessInstructions(t.Context())
+	if err != nil || current.Text != updated {
+		t.Fatalf("updated native instructions: %+v, %v", current, err)
+	}
+}
+
+// Instruction text obtained during an authority transition is withheld.
+func TestHarnessStandingInstructionsReadAuthorityChanges(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"old owner text"}`)
+	var changed atomic.Bool
+	world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+		if changed.CompareAndSwap(false, true) {
+			world.core.InstallAuthority(nil)
+		}
+	}
+	read, err := world.core.HarnessInstructions(t.Context())
+	if read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || !changed.Load() {
+		t.Fatalf("the lost authority still published %+v, %v (changed %v)", read, err, changed.Load())
+	}
+}
+
+// A path conflict may retry only while the authorization pin that admitted the
+// edit still owns it. The conflicting version is the only committed change.
+func TestHarnessStandingInstructionsCasAuthorityChanges(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1,"instructions":"old"}`)
+	oldVersion, _ := world.vault.head()
+	server.onPush = func(statement *EvsStatement) {
+		if len(server.postedStatements) == 1 {
+			world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"instructions":"old","other":true}`)})
+			world.config.admitMemberDevice("new member during instruction edit")
+		}
+	}
+	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "stale"); !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("the edit retried after losing its authorization pin: %v", err)
+	}
+	if version, _ := world.vault.head(); version != oldVersion+1 || len(server.postedStatements) != 1 {
+		t.Fatalf("version %d after %d, %d pushes", version, oldVersion, len(server.postedStatements))
+	}
+}
+
+// Losing the local identity lifetime after signing stops the first submission
+// and stops resubmission after a service-token renewal.
+func TestHarnessStandingInstructionsPushLifetimeChanges(t *testing.T) {
+	for _, renew := range []bool{false, true} {
+		world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		client := world.core.MemberReplica().evs
+		if renew {
+			server.pushRefusals = []*evsTestRefusal{{
+				status: http.StatusUnauthorized,
+				reply:  &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED},
+			}}
+		}
+		var signed atomic.Bool
+		sign := client.args.Sign
+		client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			answer, err := sign(purpose, kind, body, agentId)
+			signed.Store(err == nil)
+			return answer, err
+		}
+		token := client.http.serviceToken
+		client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+			if signed.Load() && (!renew || len(server.postedStatements) == 1) {
+				world.core.instance.Lock()
+				if err := world.core.instance.Unlock(testPass); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return token(ctx, resource, scopes)
+		}
+		base, _ := world.vault.head()
+		err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "", "one change")
+		if !errors.Is(err, ErrHarnessConfigUnavailable) || !signed.Load() {
+			t.Fatalf("lost scope when renewing=%v: %v", renew, err)
+		}
+		if head, _ := world.vault.head(); head != base {
+			t.Fatal("a write crossed the end of its lifetime")
+		}
+		if count := len(server.postedStatements); (!renew && count != 0) || (renew && count != 1) {
+			t.Fatalf("unexpected submissions when renewing=%v: %d", renew, count)
 		}
 	}
 }

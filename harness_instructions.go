@@ -8,7 +8,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -46,22 +45,8 @@ func harnessInstructionsMaxByteCount(settings *ModelsKeySettings) int {
 	return min(settings.InstructionsMaxByteCount, harnessInstructionsFormatMaxByteCount)
 }
 
-// The current standing instructions on this Sidecar's member vault. An absent
-// key reads as empty, and an unreadable version never supplies system text.
-func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	store, err := self.MemberHarnessConfig()
-	if err != nil {
-		return nil, err
-	}
-	return readHarnessInstructions(ctx, store, harnessInstructionsMaxByteCount(self.settings.ModelsKey))
-}
-
-// Loads and checks the member's current instruction text.
-func readHarnessInstructions(ctx context.Context, store *MemberHarnessConfig, maxByteCount int) (*HarnessInstructions, error) {
-	config, err := store.Read(ctx)
-	if err != nil {
-		return nil, err
-	}
+// Checks the instruction text from one version of the member config.
+func harnessInstructionsFromConfig(config *MemberHarnessConfigRead, maxByteCount int) (*HarnessInstructions, error) {
 	text, err := harnessInstructionsText(config, maxByteCount)
 	if err != nil {
 		return nil, err
@@ -100,59 +85,9 @@ func checkHarnessInstructionsText(text string, maxByteCount int) error {
 	return nil
 }
 
-// Saves a person-confirmed edit if the same vault still holds the editor's
-// starting text. Empty text clears the key.
-func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHarnessConfigUpdateArgs, vaultId Id, before, text string) error {
-	if err := checkHarnessConfigConfirmation(args); err != nil {
-		return err
-	}
-	store, err := self.MemberHarnessConfig()
-	if err != nil {
-		return err
-	}
-	return setHarnessInstructions(ctx, store, harnessInstructionsMaxByteCount(self.settings.ModelsKey), args, vaultId, before, text)
-}
-
-// Compares the instruction key on every retry, so unrelated edits can land
-// during an open editor without the editor losing anybody's changes.
-func setHarnessInstructions(ctx context.Context, store *MemberHarnessConfig, maxByteCount int, args *MemberHarnessConfigUpdateArgs, vaultId Id, before, text string) error {
-	if err := checkHarnessInstructionsText(text, maxByteCount); err != nil {
-		return err
-	}
-	_, err := store.Update(ctx, args, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
-		if config.VaultId != vaultId {
-			return nil, ErrHarnessInstructionsChanged
-		}
-		current, err := harnessInstructionsText(config, maxByteCount)
-		if err != nil {
-			return nil, err
-		}
-		if current != before {
-			return nil, ErrHarnessInstructionsChanged
-		}
-		if current == text {
-			return nil, nil
-		}
-		edit := &MemberHarnessConfigEdit{Path: []string{harnessInstructionsKey}}
-		if text != "" {
-			edit.Value, err = json.Marshal(text)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return []*MemberHarnessConfigEdit{edit}, nil
-	})
-	return err
-}
-
 // Standing instructions are available to Harnesses backed by a member vault.
 type harnessInstructionsNetwork interface {
 	HarnessInstructions(ctx context.Context) (*HarnessInstructions, error)
-}
-
-// Reads the member's instructions through the network's existing config store.
-func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	return self.sidecar.HarnessInstructions(ctx)
 }
 
 // Takes one snapshot at the start of a new run. A standalone Harness with no

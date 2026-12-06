@@ -4,10 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -130,7 +132,7 @@ func testUrHarnessInstructionsEdit(t *testing.T, terminalLine string, saves bool
 			t.Fatalf("the editor opened %q, %q, %v", text, name, err)
 		}
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm()&0o077 != 0 {
+		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 			t.Fatalf("the editor's file is not private: %v, %v", info, err)
 		}
 		if err := os.WriteFile(path+"~", text, 0o600); err != nil {
@@ -145,7 +147,7 @@ func testUrHarnessInstructionsEdit(t *testing.T, terminalLine string, saves bool
 	if _, err := os.Stat(filepath.Dir(editPath)); !os.IsNotExist(err) {
 		t.Fatalf("editor directory and backups were kept: %v", err)
 	}
-	if shown := tty.written.String(); !strings.Contains(shown, "Keep the café results.") || !strings.Contains(shown, "Save these instructions for new runs?") {
+	if shown := tty.written.String(); !strings.Contains(shown, `Keep the café results.\n`) || !strings.Contains(shown, "Save these instructions for new runs?") {
 		t.Fatalf("terminal output: %q", shown)
 	}
 	calls.stateLock.Lock()
@@ -161,6 +163,19 @@ func testUrHarnessInstructionsEdit(t *testing.T, terminalLine string, saves bool
 		calls.set.VaultId != live.VaultId || calls.set.Before == nil || *calls.set.Before != live.Text ||
 		calls.set.Text == nil || *calls.set.Text != edited {
 		t.Fatalf("the edit was sent as %v, %v, %+v", calls.names, calls.confirmed, calls.set)
+	}
+}
+
+// Confirmation shows line endings, invisible code points and literal escapes
+// separately, so two different underlying edits cannot share a preview.
+func TestUrHarnessInstructionsExactPreview(t *testing.T) {
+	var output bytes.Buffer
+	if err := printUrHarnessInstructionsPreview(&output, "café \"quoted\"\u202e\t\\u202e\u00a0\r\nlast\u200b\u034f\ufe0f"); err != nil {
+		t.Fatal(err)
+	}
+	want := `"café \"quoted\"\u202e\t\\u202e\u00a0\r\n"` + "\n" + `"last\u200b\u034f\ufe0f"` + "\n"
+	if output.String() != want {
+		t.Fatalf("preview was %q, want %q", output.String(), want)
 	}
 }
 

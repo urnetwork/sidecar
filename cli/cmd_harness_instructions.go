@@ -10,9 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/docopt/docopt-go"
@@ -84,7 +85,7 @@ func runUrHarnessInstructionsOn(ctx context.Context, cli *urCli, options docopt.
 	question := "Save these instructions for new runs?"
 	if text == "" {
 		question = "Clear the standing instructions for new runs?"
-	} else if err := printUrHarnessInstructions(tty, text); err != nil {
+	} else if err := printUrHarnessInstructionsPreview(tty, text); err != nil {
 		return err
 	}
 	confirmed, err := confirmOnTty(cli, question)
@@ -105,11 +106,50 @@ func printUrHarnessInstructions(tty io.Writer, text string) error {
 	return err
 }
 
+// Quotes each line of the pending edit, including its line ending. Controls,
+// invisible characters and literal escape sequences remain distinguishable.
+func printUrHarnessInstructionsPreview(tty io.Writer, text string) error {
+	for line := range strings.SplitAfterSeq(text, "\n") {
+		if line == "" {
+			continue
+		}
+		if _, err := fmt.Fprintln(tty, quoteUrHarnessInstructionLine(line)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Keeps printable Unicode readable. Quoting already escapes controls and
+// unusual whitespace, and this also escapes printable default-ignorable runes.
+func quoteUrHarnessInstructionLine(line string) string {
+	quoted := strconv.Quote(line)
+	var preview strings.Builder
+	start := 0
+	for offset, char := range quoted {
+		if !unicode.In(char, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+			continue
+		}
+		preview.WriteString(quoted[start:offset])
+		if char <= 0xffff {
+			fmt.Fprintf(&preview, `\u%04x`, char)
+		} else {
+			fmt.Fprintf(&preview, `\U%08x`, char)
+		}
+		start = offset + utf8.RuneLen(char)
+	}
+	if start == 0 {
+		return quoted
+	}
+	preview.WriteString(quoted[start:])
+	return preview.String()
+}
+
 // Edits in a private temporary directory and removes the file and any editor
 // backups even if the editor or validation fails.
 func editUrHarnessInstructions(ctx context.Context, editor string, current *sidecar.HarnessInstructions,
 	editOnTty func(context.Context, string, string) error) (string, error) {
-	dir, err := os.MkdirTemp("", "ur-harness-instructions-")
+	dir, err := makeUrHarnessInstructionsEditDirectory()
 	if err != nil {
 		return "", err
 	}
@@ -144,23 +184,4 @@ func editUrHarnessInstructions(ctx context.Context, editor string, current *side
 		return "", fmt.Errorf("%w: expected UTF-8", sidecar.ErrHarnessInstructionsInvalid)
 	}
 	return string(text), nil
-}
-
-// Launches $EDITOR, with its arguments if supplied, on /dev/tty. The file's
-// name is a separate shell argument, independent of the editor expression.
-func editUrHarnessInstructionsOnTty(ctx context.Context, editor, path string) error {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUrNoTty, err)
-	}
-	defer tty.Close()
-	if strings.TrimSpace(editor) == "" {
-		editor = "vi"
-	}
-	command := exec.CommandContext(ctx, "/bin/sh", "-c", `exec `+editor+` "$1"`, "ur harness instructions edit", path)
-	command.Stdin, command.Stdout, command.Stderr = tty, tty, tty
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("the standing instructions editor failed: %w", err)
-	}
-	return nil
 }
