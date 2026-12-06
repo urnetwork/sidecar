@@ -1106,6 +1106,11 @@ barrier storage_push.hint.after storage_push.go
 barrier storage_push.hint.before storage_push.go
 barrier storage_quota.count.after storage_quota.go
 barrier storage_quota.count.before storage_quota.go
+barrier storage_service.close.after storage_service.go
+barrier storage_service.close.before storage_service.go
+barrier storage_service.open.after storage_service.go
+barrier storage_stream.open.after storage_stream.go
+barrier storage_stream.open.before storage_stream.go
 barrier storage_tasks.run.after storage_tasks.go
 barrier storage_tasks.run.before storage_tasks.go
 barrier stream.accept.after stream_listen.go

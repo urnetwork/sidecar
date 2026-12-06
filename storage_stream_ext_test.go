@@ -1,7 +1,8 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build sidecar_testhooks && !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // The StoreOpen stream (storage_stream.go): its header's version and kinds, a reset of any other, the transport's
-// streams kept alive and bounded, and a hints stream ending when its dialer closes it.
+// streams kept alive and bounded, and a hints stream ending when its dialer closes it. Under sidecar_testhooks, as
+// storage_service_ext_test.go, whose service fixture these share.
 
 package sidecar_test
 
