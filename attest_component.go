@@ -7,7 +7,7 @@
 // which the gate asks when remote work lapses and which keeps its own schedule once remote work has been asked for,
 // so a device that never uses remote compute fetches nothing. The directory is the enrolled network's, resolved at
 // each call, since a Sidecar constructs its components before it may have enrolled: until then the store serves the
-// release's copy alone and takes nothing new.
+// release's copy alone and takes nothing new. A new verified policy accepted by the store wakes disclosure listeners.
 //
 // The gate's early-ticket alarm is logged: no SidecarEventKind carries it to the apps yet.
 
@@ -27,11 +27,23 @@ func init() {
 	registerComputeComponent(computeAttestComponentName, newComputeAttest, nil)
 }
 
+// Recovery timing for an opened enrollment whose sealed policy could not be loaded.
+type computeAttestDisclosureSettings struct {
+	ReadRetryDelay    time.Duration
+	ReadRetryMaxCount int
+}
+
+// Defaults for retrying a transient policy load without holding a keychain open indefinitely.
+func defaultComputeAttestDisclosureSettings() *computeAttestDisclosureSettings {
+	return &computeAttestDisclosureSettings{ReadRetryDelay: time.Second, ReadRetryMaxCount: 1}
+}
+
 // Attestation's parts on one Sidecar.
 type ComputeAttest struct {
-	store   *ComputePolicyStore
-	gate    *ComputePolicyGate
-	fetcher *ComputePolicyFetcher
+	store              *ComputePolicyStore
+	gate               *ComputePolicyGate
+	fetcher            *ComputePolicyFetcher
+	disclosureSettings *computeAttestDisclosureSettings
 }
 
 // The parts over sidecar's settings, clock, log and store. Reads nothing of the network: the store's file is read at
@@ -47,6 +59,9 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 		Settings: settings,
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,
+		onAccepted: func() {
+			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventComputePolicyChanged})
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -59,7 +74,7 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 		}
 		sources = append(sources, source)
 	}
-	attest := &ComputeAttest{store: store}
+	attest := &ComputeAttest{store: store, disclosureSettings: defaultComputeAttestDisclosureSettings()}
 	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
 		Store:    store,
 		Verifier: store.verifier,
@@ -89,8 +104,86 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 	// the schedule ends with the Sidecar; one built with no lifetime keeps none
 	if sidecar.ctx != nil {
 		go attest.fetcher.run(sidecar.ctx, sidecar.clock)
+		attest.followDisclosureScopes(sidecar)
 	}
 	return attest, nil
+}
+
+// One verified installed enrollment and the current open instance epoch.
+type computeAttestDisclosureScope struct {
+	instance        *SidecarInstance
+	networkId       *Id
+	ownerId         Id
+	instanceChanged <-chan struct{}
+}
+
+// Samples the installed enrollment after the core has opened it, using only in-memory lifecycle state.
+func (self *Sidecar) currentDisclosureScope() computeAttestDisclosureScope {
+	identity, networkId, instance := self.disclosurePolicyEnrollment()
+	if identity == nil {
+		return computeAttestDisclosureScope{}
+	}
+	state := self.lifecycleState()
+	if (state != SidecarStateOffline && state != SidecarStateOnline) || self.lifecycleGeneration() != identity.Generation {
+		return computeAttestDisclosureScope{}
+	}
+	if state, changed := instance.State(); state == SidecarInstanceOpen {
+		return computeAttestDisclosureScope{
+			instance: instance, networkId: networkId, ownerId: identity.SidecarId, instanceChanged: changed,
+		}
+	}
+	return computeAttestDisclosureScope{}
+}
+
+// Reloads each verified installed enrollment at most once, with its bounded retry budget, per open instance epoch.
+func (self *ComputeAttest) followDisclosureScopes(sidecar *Sidecar) <-chan struct{} {
+	wake := make(chan struct{}, 1)
+	remove := sidecar.addQueuedEventCallback(func(event sidecarQueuedEvent) {
+		if event.Kind == SidecarEventState && (event.State == SidecarStateOffline || event.State == SidecarStateOnline) &&
+			event.networkId != nil && event.originSidecarId != nil {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer remove()
+		var attempted computeAttestDisclosureScope
+		for sidecar.ctx.Err() == nil {
+			_, instanceChanged := sidecar.instance.State()
+			if scope := sidecar.currentDisclosureScope(); scope.networkId != nil && scope != attempted {
+				attempted = scope
+				self.refreshDisclosureScope(sidecar, scope)
+			}
+			select {
+			case <-sidecar.ctx.Done():
+				return
+			case <-instanceChanged:
+			case <-wake:
+			}
+		}
+	}()
+	return done
+}
+
+// Retries a failed authentication only while the same enrolled namespace and open instance epoch remain selected.
+func (self *ComputeAttest) refreshDisclosureScope(sidecar *Sidecar, scope computeAttestDisclosureScope) {
+	settings := self.disclosureSettings
+	for retryCount := 0; scope.networkId != nil && sidecar.ctx.Err() == nil && sidecar.currentDisclosureScope() == scope; retryCount++ {
+		if err := self.store.refreshDisclosureScope(sidecar.ctx, scope); err == nil || settings.ReadRetryMaxCount <= retryCount {
+			return
+		}
+		select {
+		case <-sidecar.ctx.Done():
+			return
+		case <-scope.instanceChanged:
+			return
+		case <-sidecar.clock.After(settings.ReadRetryDelay):
+		}
+	}
 }
 
 // This Sidecar's compute policy store, or an error wrapping ErrComputeComponentUnavailable that says why there is none.
@@ -121,6 +214,48 @@ type computeAttestSidecarStore struct {
 // The directory now.
 func (self *computeAttestSidecarStore) directory() (SidecarStore, error) {
 	return self.sidecar.LocalStore().Directory(computePolicyStoreDirectory, computePolicyStoreClass)
+}
+
+// The immutable network pointer, instance and any current owner installed together.
+func (self *computeAttestSidecarStore) namespace() (*SidecarInstance, *Id, Id) {
+	self.sidecar.stateLock.Lock()
+	defer self.sidecar.stateLock.Unlock()
+	networkId := self.sidecar.networkId
+	ownerId := Id{}
+	if identity := self.sidecar.identity; networkId != nil && identity != nil && identity.NetworkId == *networkId {
+		ownerId = identity.SidecarId
+	}
+	return self.sidecar.instance, networkId, ownerId
+}
+
+// Whether the scope still refers to the installed open keychain, without opening it.
+func (self *computeAttestSidecarStore) scopeCurrent(scope computePolicyStoreScope, expectedOwner Id) bool {
+	instance, networkId, ownerId := self.namespace()
+	return scope.keychain != nil && scope.keychain.instance == instance && scope.networkId == networkId &&
+		(expectedOwner == (Id{}) || ownerId == expectedOwner) && instance.stateError() == nil && scope.keychainInstalled(instance)
+}
+
+// Selects the actual enrolled namespace and keychain for one ordinary attestation load or write.
+func (self *computeAttestSidecarStore) policyStateAccess() (computePolicyStateAccess, error) {
+	instance, networkId, ownerId := self.namespace()
+	if instance == nil || networkId == nil {
+		return computePolicyStateAccess{}, ErrSidecarStoreLocked
+	}
+	directory, err := instance.Store(networkId).Directory(computePolicyStoreDirectory, computePolicyStoreClass)
+	if err != nil {
+		return computePolicyStateAccess{}, err
+	}
+	sealed := directory.(*sealedStore)
+	opened, path, err := sealed.resolve(computePolicyStateName)
+	if err != nil {
+		return computePolicyStateAccess{}, err
+	}
+	return computePolicyStateAccess{
+		scope:   computePolicyStoreScope{networkId: networkId, keychain: opened},
+		ownerId: ownerId,
+		open:    func() (io.ReadCloser, error) { return opened.openSealed(sealed.class, path) },
+		create:  func() (SidecarStoreWriter, error) { return opened.createSealed(sealed.class, path) },
+	}, nil
 }
 
 // See SidecarStore.
