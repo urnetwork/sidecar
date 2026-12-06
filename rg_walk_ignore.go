@@ -7,9 +7,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -23,12 +25,17 @@ type rgWalkIgnoreFiles struct {
 	GitRoot   bool
 }
 
-// A malformed rule in one of the current directory's files, for the caller's diagnostic handling.
+// A rule-file diagnostic. The glob and message stay separate for the caller's output budget.
+// A line number of zero identifies an error building the file's match set.
 type rgWalkIgnoreIssue struct {
 	File    string
 	Line    int
+	Glob    string
 	Message string
 }
+
+// Delivers an issue while parsing. A false result stops the walk at the caller's output limit.
+type rgWalkIgnoreIssueVisitor func(rgWalkIgnoreIssue) bool
 
 // A negated rule and the absence of a rule are distinct. The walker uses this when applying other filters.
 type rgWalkIgnoreMatch uint8
@@ -68,17 +75,19 @@ type rgWalkIgnorePattern struct {
 	expression    *regexp.Regexp
 	directoryOnly bool
 	match         rgWalkIgnoreMatch
+	line          int
 }
 
-// Starts a walk at an authorized root.
-func newRgWalkIgnore(noIgnore bool, files rgWalkIgnoreFiles) (rgWalkIgnore, []rgWalkIgnoreIssue) {
-	return rgWalkIgnore{disabled: noIgnore}.enter("", files)
+// Starts a walk at an authorized root. A nil visitor discards diagnostic text.
+func newRgWalkIgnore(noIgnore bool, files rgWalkIgnoreFiles, visitIssue rgWalkIgnoreIssueVisitor) (rgWalkIgnore, bool) {
+	return rgWalkIgnore{disabled: noIgnore}.enter("", files, visitIssue)
 }
 
 // Adds this directory's files after checking the directory entry, or when the walker explicitly selects it.
-func (self rgWalkIgnore) enter(name string, files rgWalkIgnoreFiles) (rgWalkIgnore, []rgWalkIgnoreIssue) {
+// An empty name adds files to the current directory. A stopped entry yields no scope.
+func (self rgWalkIgnore) enter(name string, files rgWalkIgnoreFiles, visitIssue rgWalkIgnoreIssueVisitor) (rgWalkIgnore, bool) {
 	if self.disabled {
-		return self, nil
+		return self, true
 	}
 	if name != "" {
 		self.base += rgWalkIgnoreByteText(name) + "/"
@@ -90,14 +99,15 @@ func (self rgWalkIgnore) enter(name string, files rgWalkIgnoreFiles) (rgWalkIgno
 	var contents [rgWalkIgnoreFamilyCount][]byte
 	contents[rgWalkIgnoreRgFamily] = files.RgIgnore
 	contents[rgWalkIgnoreDotFamily] = files.Ignore
-	if self.inGit {
-		contents[rgWalkIgnoreGitFamily] = files.GitIgnore
-	}
+	contents[rgWalkIgnoreGitFamily] = files.GitIgnore
 	fileNames := [rgWalkIgnoreFamilyCount]string{".rgignore", ".ignore", ".gitignore"}
-	var issues []rgWalkIgnoreIssue
 	for family, content := range contents {
-		patterns, fileIssues := rgWalkIgnoreParse(content, fileNames[family])
-		issues = append(issues, fileIssues...)
+		// Ripgrep reports malformed .gitignore rules outside a repository as well.
+		keepPatterns := family != rgWalkIgnoreGitFamily || self.inGit
+		patterns, complete := rgWalkIgnoreParse(content, fileNames[family], keepPatterns, visitIssue)
+		if !complete {
+			return rgWalkIgnore{}, false
+		}
 		if len(patterns) != 0 {
 			self.rules[family] = &rgWalkIgnoreRuleFile{
 				baseByteCount: len(self.base),
@@ -106,7 +116,7 @@ func (self rgWalkIgnore) enter(name string, files rgWalkIgnoreFiles) (rgWalkIgno
 			}
 		}
 	}
-	return self, issues
+	return self, true
 }
 
 // Checks a direct child entry. A walker prunes an excluded directory before loading its own files.
@@ -146,21 +156,32 @@ func rgWalkIgnoreByteText(name string) string {
 	return name
 }
 
-// Reads valid UTF-8 lines, keeping valid globs around malformed ones. A bad UTF-8 line ends the file.
-func rgWalkIgnoreParse(content []byte, fileName string) ([]rgWalkIgnorePattern, []rgWalkIgnoreIssue) {
-	var patterns []rgWalkIgnorePattern
-	var issues []rgWalkIgnoreIssue
-	remaining := string(content)
-	for lineNumber := 1; remaining != ""; lineNumber += 1 {
-		line, rest, newline := strings.Cut(remaining, "\n")
-		remaining = rest
-		if !utf8.ValidString(line) {
+// Identifies equivalent rules in one file. The final occurrence decides their action and order.
+type rgWalkIgnorePatternKey struct {
+	glob          string
+	directoryOnly bool
+}
+
+// Reads valid UTF-8 lines and visits diagnostics in order. Active files retain each valid glob's last occurrence.
+func rgWalkIgnoreParse(content []byte, fileName string, keepPatterns bool, visitIssue rgWalkIgnoreIssueVisitor) ([]rgWalkIgnorePattern, bool) {
+	var patternsByKey map[rgWalkIgnorePatternKey]rgWalkIgnorePattern
+	var buildIssue rgWalkIgnoreIssue
+	requiredExtensionFailed := false
+	regexCount := 0
+	hadMalformedRule := false
+	for lineNumber := 1; len(content) != 0; lineNumber += 1 {
+		lineBytes, rest, newline := bytes.Cut(content, []byte{'\n'})
+		content = rest
+		if !utf8.Valid(lineBytes) {
 			// The reference suppresses a standalone I/O diagnostic from an ignore file.
-			if len(issues) != 0 {
-				issues = append(issues, rgWalkIgnoreIssue{fileName, lineNumber, "stream did not contain valid UTF-8"})
+			if hadMalformedRule && visitIssue != nil && !visitIssue(rgWalkIgnoreIssue{
+				File: fileName, Line: lineNumber, Message: "stream did not contain valid UTF-8",
+			}) {
+				return nil, false
 			}
 			break
 		}
+		line := string(lineBytes)
 		if newline {
 			line = strings.TrimSuffix(line, "\r")
 		}
@@ -188,19 +209,70 @@ func rgWalkIgnoreParse(content []byte, fileName string) ([]rgWalkIgnorePattern, 
 		if strings.HasSuffix(glob, "/**") {
 			glob += "/*"
 		}
-		expression, err := rgWalkIgnoreCompileGlob(glob)
+		translated, err := rgWalkIgnoreTranslateGlob(glob)
 		if err != nil {
-			message := fmt.Sprintf("error parsing glob '%s': %s", line, err)
-			issues = append(issues, rgWalkIgnoreIssue{fileName, lineNumber, message})
+			hadMalformedRule = true
+			if visitIssue != nil && !visitIssue(rgWalkIgnoreIssue{
+				File: fileName, Line: lineNumber, Glob: line, Message: err.Error(),
+			}) {
+				return nil, false
+			}
 			continue
 		}
-		match := rgWalkIgnoreExclude
-		if include {
-			match = rgWalkIgnoreInclude
+		strategy := translated.strategy()
+		regexIndex := regexCount
+		if strategy == rgWalkIgnoreRegexSet {
+			regexCount += 1
 		}
-		patterns = append(patterns, rgWalkIgnorePattern{expression, directoryOnly, match})
+		if translated.exceedsReferenceNesting() {
+			// The reference builds the required-extension matchers before its combined regexp set.
+			if strategy == rgWalkIgnoreRequiredExtension && !requiredExtensionFailed {
+				buildIssue = rgWalkIgnoreIssue{
+					File: fileName, Glob: "(?-u)^" + string(translated.expression) + "$", Message: "error parsing pattern 0",
+				}
+				requiredExtensionFailed = true
+			} else if buildIssue.Message == "" {
+				buildIssue = rgWalkIgnoreIssue{File: fileName, Message: fmt.Sprintf("error parsing pattern %d", regexIndex)}
+			}
+			patternsByKey = nil
+			continue
+		}
+		if !keepPatterns || buildIssue.Message != "" {
+			continue
+		}
+		key := rgWalkIgnorePatternKey{glob: glob, directoryOnly: directoryOnly}
+		pattern, exists := patternsByKey[key]
+		if !exists {
+			expression, err := regexp.Compile(`(?s)\A` + string(translated.expression) + `\z`)
+			if err != nil {
+				buildIssue = rgWalkIgnoreIssue{File: fileName, Message: "Sidecar could not compile the ignore match set"}
+				patternsByKey = nil
+				continue
+			}
+			pattern = rgWalkIgnorePattern{expression: expression, directoryOnly: directoryOnly}
+			if patternsByKey == nil {
+				patternsByKey = make(map[rgWalkIgnorePatternKey]rgWalkIgnorePattern)
+			}
+		}
+		pattern.match = rgWalkIgnoreExclude
+		if include {
+			pattern.match = rgWalkIgnoreInclude
+		}
+		pattern.line = lineNumber
+		patternsByKey[key] = pattern
 	}
-	return patterns, issues
+	if buildIssue.Message != "" && visitIssue != nil && !visitIssue(buildIssue) {
+		return nil, false
+	}
+	var patterns []rgWalkIgnorePattern
+	if len(patternsByKey) != 0 {
+		patterns = make([]rgWalkIgnorePattern, 0, len(patternsByKey))
+		for _, pattern := range patternsByKey {
+			patterns = append(patterns, pattern)
+		}
+		slices.SortFunc(patterns, func(a, b rgWalkIgnorePattern) int { return a.line - b.line })
+	}
+	return patterns, true
 }
 
 // The previous token in a branch matters when ** consumes an adjoining slash.
@@ -208,6 +280,7 @@ type rgWalkIgnoreGlobToken uint8
 
 const (
 	rgWalkIgnoreGlobOrdinary rgWalkIgnoreGlobToken = iota
+	rgWalkIgnoreGlobLiteral
 	rgWalkIgnoreGlobRecursivePrefix
 	rgWalkIgnoreGlobRecursiveSuffix
 )
@@ -225,11 +298,20 @@ type rgWalkIgnoreGlobGroup struct {
 	parent rgWalkIgnoreGlobBranch
 }
 
-// Translates the reference's byte glob syntax to a full-path regexp, without backtracking through wildcard chains.
-func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
-	const prefix = `(?s)\A`
-	expression := []byte(prefix)
-	branch := rgWalkIgnoreGlobBranch{start: len(expression), lastOffset: -1}
+// The translated body of a byte regexp and the token boundaries used by globset's match strategies.
+type rgWalkIgnoreGlob struct {
+	expression   []byte
+	literalStart int
+	hasGroups    bool
+}
+
+const rgWalkIgnoreRecursivePrefix = `(?:/?|.*/)`
+
+// Translates the reference's byte glob syntax into the body shared by the Go and reference regexps.
+func rgWalkIgnoreTranslateGlob(glob string) (rgWalkIgnoreGlob, error) {
+	var translated rgWalkIgnoreGlob
+	var expression []byte
+	branch := rgWalkIgnoreGlobBranch{lastOffset: -1}
 	var groups []rgWalkIgnoreGlobGroup
 	unclosedClass := false
 	for offset := 0; offset < len(glob); {
@@ -249,13 +331,14 @@ func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
 			slash := offset < len(glob) && glob[offset] == '/'
 			if branch.lastOffset < 0 {
 				if offset == len(glob) || slash {
-					expression = append(expression, `(?:/?|.*/)`...)
+					expression = append(expression, rgWalkIgnoreRecursivePrefix...)
 					token = rgWalkIgnoreGlobRecursivePrefix
 					if slash {
 						offset += 1
 					}
 				} else {
-					expression = append(expression, `[^/]*`...)
+					tokenOffset += len(`[^/]*`)
+					expression = append(expression, `[^/]*[^/]*`...)
 				}
 				break
 			}
@@ -263,7 +346,8 @@ func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
 			afterSeparator := previous == '/' || (len(groups) != 0 && (previous == '{' || previous == ','))
 			suffix := offset == len(glob) || (len(groups) != 0 && (glob[offset] == ',' || glob[offset] == '}'))
 			if !afterSeparator || (!slash && !suffix) {
-				expression = append(expression, `[^/]*`...)
+				tokenOffset += len(`[^/]*`)
+				expression = append(expression, `[^/]*[^/]*`...)
 				break
 			}
 			if slash {
@@ -286,7 +370,7 @@ func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
 			if !unclosedClass {
 				class, consumed, err := rgWalkIgnoreAppendClass(expression, glob[offset:])
 				if err != nil {
-					return nil, err
+					return rgWalkIgnoreGlob{}, err
 				}
 				if consumed != 0 {
 					expression = class
@@ -296,7 +380,9 @@ func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
 				unclosedClass = true
 			}
 			expression = rgWalkIgnoreAppendLiteral(expression, '[')
+			token = rgWalkIgnoreGlobLiteral
 		case '{':
+			translated.hasGroups = true
 			groups = append(groups, rgWalkIgnoreGlobGroup{start: tokenOffset, parent: branch})
 			expression = append(expression, "(?:"...)
 			branch = rgWalkIgnoreGlobBranch{start: len(expression), lastOffset: -1}
@@ -304,6 +390,7 @@ func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
 		case ',':
 			if len(groups) == 0 {
 				expression = rgWalkIgnoreAppendLiteral(expression, c)
+				token = rgWalkIgnoreGlobLiteral
 				break
 			}
 			if len(expression) != branch.start {
@@ -313,7 +400,7 @@ func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
 			continue
 		case '}':
 			if len(groups) == 0 {
-				return nil, errors.New("unopened alternate group; missing '{' (maybe escape '}' with '[}]'?)")
+				return rgWalkIgnoreGlob{}, errors.New("unopened alternate group; missing '{' (maybe escape '}' with '[}]'?)")
 			}
 			group := groups[len(groups)-1]
 			groups = groups[:len(groups)-1]
@@ -329,22 +416,164 @@ func rgWalkIgnoreCompileGlob(glob string) (*regexp.Regexp, error) {
 			tokenOffset = group.start
 		case '\\':
 			if offset == len(glob) {
-				return nil, errors.New(`dangling '\'`)
+				return rgWalkIgnoreGlob{}, errors.New(`dangling '\'`)
 			}
 			expression = rgWalkIgnoreAppendLiteral(expression, glob[offset])
 			offset += 1
+			token = rgWalkIgnoreGlobLiteral
 		default:
 			expression = rgWalkIgnoreAppendLiteral(expression, c)
+			token = rgWalkIgnoreGlobLiteral
 		}
 		branch.lastOffset, branch.lastToken = tokenOffset, token
+		if len(groups) == 0 && token != rgWalkIgnoreGlobLiteral {
+			translated.literalStart = len(expression)
+		}
 	}
 	if len(groups) != 0 {
-		return nil, errors.New("unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)")
+		return rgWalkIgnoreGlob{}, errors.New("unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)")
 	}
-	if branch.lastToken == rgWalkIgnoreGlobRecursivePrefix && branch.lastOffset == len(prefix) {
-		expression = append(expression[:len(prefix)], `.*`...)
+	if branch.lastToken == rgWalkIgnoreGlobRecursivePrefix && branch.lastOffset == 0 {
+		expression = append(expression[:0], `.*`...)
+		translated.literalStart = len(expression)
 	}
-	return regexp.Compile(string(append(expression, `\z`...)))
+	translated.expression = expression
+	return translated, nil
+}
+
+// The strategy determines whether a build diagnostic comes from the combined regexp set or a separate regexp.
+type rgWalkIgnoreGlobStrategy uint8
+
+const (
+	rgWalkIgnoreOptimized rgWalkIgnoreGlobStrategy = iota
+	rgWalkIgnoreRequiredExtension
+	rgWalkIgnoreRegexSet
+)
+
+// Identifies literal strategies and the separate required-extension compilation from globset.
+func (self rgWalkIgnoreGlob) strategy() rgWalkIgnoreGlobStrategy {
+	expression := self.expression
+	tail := expression[self.literalStart:]
+	const extensionPrefix = rgWalkIgnoreRecursivePrefix + `[^/]*`
+	if !self.hasGroups && len(tail) != 0 {
+		if self.literalStart == 0 || (self.literalStart == len(rgWalkIgnoreRecursivePrefix) &&
+			bytes.HasPrefix(expression, []byte(rgWalkIgnoreRecursivePrefix))) {
+			return rgWalkIgnoreOptimized
+		}
+		if self.literalStart == len(extensionPrefix) && bytes.HasPrefix(expression, []byte(extensionPrefix)) &&
+			bytes.HasPrefix(tail, []byte(`\.`)) && !bytes.Contains(tail[2:], []byte(`\.`)) && !bytes.ContainsRune(tail, '/') {
+			return rgWalkIgnoreOptimized
+		}
+	}
+	if !self.hasGroups && bytes.HasSuffix(expression, []byte(`/.*`)) {
+		prefix := expression[:len(expression)-len(`/.*`)]
+		literal := true
+		for offset := 0; offset < len(prefix); offset = rgWalkIgnoreSkipRegexpLiteral(prefix, offset) {
+			if strings.IndexByte(`.*?[()|`, prefix[offset]) >= 0 {
+				literal = false
+				break
+			}
+		}
+		if literal {
+			return rgWalkIgnoreOptimized
+		}
+	}
+	if bytes.LastIndex(tail, []byte(`\.`)) > bytes.LastIndexByte(tail, '/') {
+		return rgWalkIgnoreRequiredExtension
+	}
+	return rgWalkIgnoreRegexSet
+}
+
+// Nesting of the emitted regexp's concatenation and alternation before regexp simplification.
+type rgWalkIgnoreRegexpLevel struct {
+	atomCount        int
+	atomDepth        int
+	alternativeDepth int
+	alternating      bool
+}
+
+// A concatenation of two or more atoms adds a node.
+func (self rgWalkIgnoreRegexpLevel) branchDepth() int {
+	if self.atomCount > 1 {
+		return self.atomDepth + 1
+	}
+	return self.atomDepth
+}
+
+// An alternation adds a node over its branches.
+func (self rgWalkIgnoreRegexpLevel) depth() int {
+	if self.alternating {
+		return max(self.branchDepth(), self.alternativeDepth) + 1
+	}
+	return self.branchDepth()
+}
+
+// Checks the Rust regexp parser's AST nesting limit on the restricted syntax produced above.
+func (self rgWalkIgnoreGlob) exceedsReferenceNesting() bool {
+	const maxReferenceNesting = 250
+	expression := self.expression
+	level := rgWalkIgnoreRegexpLevel{atomCount: 2} // The two anchors force a root concat.
+	var parents []rgWalkIgnoreRegexpLevel
+	for offset := 0; offset < len(expression); {
+		atomDepth := 0
+		switch expression[offset] {
+		case '(':
+			parents = append(parents, level)
+			if len(parents) >= maxReferenceNesting {
+				return true
+			}
+			level = rgWalkIgnoreRegexpLevel{}
+			offset += len("(?:")
+			continue
+		case ')':
+			atomDepth = level.depth() + 1
+			level = parents[len(parents)-1]
+			parents = parents[:len(parents)-1]
+			offset += 1
+		case '|':
+			level = rgWalkIgnoreRegexpLevel{alternativeDepth: max(level.alternativeDepth, level.branchDepth()), alternating: true}
+			offset += 1
+			continue
+		case '[':
+			offset += 1
+			if expression[offset] == '^' {
+				offset += 1
+			}
+			classItemCount := 0
+			for expression[offset] != ']' {
+				offset = rgWalkIgnoreSkipRegexpLiteral(expression, offset)
+				if expression[offset] == '-' {
+					offset = rgWalkIgnoreSkipRegexpLiteral(expression, offset+1)
+				}
+				classItemCount += 1
+			}
+			offset += 1
+			atomDepth = 1
+			if classItemCount > 1 {
+				atomDepth += 1
+			}
+		default:
+			offset = rgWalkIgnoreSkipRegexpLiteral(expression, offset)
+		}
+		if offset < len(expression) && (expression[offset] == '*' || expression[offset] == '?') {
+			atomDepth += 1
+			offset += 1
+		}
+		level.atomCount += 1
+		level.atomDepth = max(level.atomDepth, atomDepth)
+	}
+	return level.depth() > maxReferenceNesting
+}
+
+// Advances over a plain or escaped byte atom in the emitted expression.
+func rgWalkIgnoreSkipRegexpLiteral(expression []byte, offset int) int {
+	if expression[offset] != '\\' {
+		return offset + 1
+	}
+	if expression[offset+1] == 'x' {
+		return offset + 4
+	}
+	return offset + 2
 }
 
 // Emits a character class. Zero bytes consumed leaves an unclosed [ to be matched literally.
@@ -393,8 +622,14 @@ func rgWalkIgnoreAppendClass(expression []byte, glob string) ([]byte, int, error
 	return nil, 0, nil
 }
 
-// Quotes a single byte in both ordinary regexp syntax and character classes.
+// Uses globset's escapes, which also work in Go's regexp syntax with byte-mapped paths.
 func rgWalkIgnoreAppendLiteral(expression []byte, b byte) []byte {
+	if b < utf8.RuneSelf {
+		if strings.IndexByte(`\.+*?()|[]{}^$#&-~`, b) >= 0 {
+			expression = append(expression, '\\')
+		}
+		return append(expression, b)
+	}
 	const hex = "0123456789abcdef"
 	return append(expression, '\\', 'x', hex[b>>4], hex[b&15])
 }
