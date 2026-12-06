@@ -239,25 +239,33 @@ func (self *ProgramStore) pendingJournal(vaultId Id) (*programJournal, error) {
 
 // Reads the newest definition of id with a proved and unambiguous lineage.
 func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, error) {
-	newest, err := self.versions(ctx, &id)
+	vaultId, newest, err := self.versions(ctx, &id)
 	if err != nil {
 		return nil, err
 	}
-	if version := newest[id]; version != nil {
-		return version, nil
+	version := newest[id]
+	var lookupErr error
+	if version == nil {
+		lookupErr = ErrProgramNotFound
 	}
-	return nil, ErrProgramNotFound
+	if err := self.checkReadVault(ctx, vaultId); err != nil {
+		return nil, err
+	}
+	return version, lookupErr
 }
 
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
-	newest, err := self.versions(ctx, nil)
+	vaultId, newest, err := self.versions(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	versions := make([]*ProgramVersion, 0, len(newest))
 	for _, id := range slices.SortedFunc(maps.Keys(newest), Id.Cmp) {
 		versions = append(versions, newest[id])
+	}
+	if err := self.checkReadVault(ctx, vaultId); err != nil {
+		return nil, err
 	}
 	return versions, nil
 }
@@ -321,22 +329,30 @@ func (self *ProgramStore) readableVault() (Id, error) {
 	return Id{}, ErrProgramVaultUnavailable
 }
 
-// Syncs the current vault and selects the newest version of each linked program.
-func (self *ProgramStore) versions(ctx context.Context, id *Id) (map[Id]*ProgramVersion, error) {
+// Checks the original vault and the caller's context after the read result has been assembled.
+func (self *ProgramStore) checkReadVault(ctx context.Context, vaultId Id) error {
+	if current, err := self.readableVault(); err != nil || current != vaultId {
+		return ErrProgramVaultUnavailable
+	}
+	return ctx.Err()
+}
+
+// Captures and syncs the current vault, then selects the newest version of each linked program in it.
+func (self *ProgramStore) versions(ctx context.Context, id *Id) (Id, map[Id]*ProgramVersion, error) {
 	vaultId, err := self.readableVault()
 	if err != nil {
-		return nil, err
+		return Id{}, nil, err
 	}
 	reader := self.record.Reader()
 	if err := reader.Sync(ctx, vaultId); err != nil {
-		return nil, err
+		return Id{}, nil, err
 	}
 	if current, err := self.readableVault(); err != nil || current != vaultId {
-		return nil, ErrProgramVaultUnavailable
+		return Id{}, nil, ErrProgramVaultUnavailable
 	}
 	history, _, err := self.readProgramHistory(ctx, vaultId, nil)
 	if err != nil {
-		return nil, err
+		return Id{}, nil, err
 	}
 	byWriter := map[Id]map[Id]*ProgramVersion{}
 	for _, entry := range programVersionLineage(history) {
@@ -365,14 +381,7 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id) (map[Id]*Program
 			}
 		}
 	}
-	// The history view can wait behind another sync. Recheck the vault before releasing the selected versions.
-	if current, err := self.readableVault(); err != nil || current != vaultId {
-		return nil, ErrProgramVaultUnavailable
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return newest, nil
+	return vaultId, newest, nil
 }
 
 // A verified definition, or the signed header that remains after its body has been erased or expired.
