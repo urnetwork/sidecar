@@ -109,7 +109,7 @@ func TestSignBenchBrowser(t *testing.T) {
 	chromeArgs := []string{
 		"--headless", "--enable-logging=stderr", "--user-data-dir=" + t.TempDir(), "--no-first-run", "--no-default-browser-check",
 		"--disable-background-networking", "--disable-component-update", "--disable-crash-reporter",
-		"--disable-sync", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND",
+		"--disable-sync", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
 	}
 	// Hosts that disable unprivileged user namespaces cannot start Chrome's
 	// sandbox. The page is synthetic, served on loopback, with every other host
