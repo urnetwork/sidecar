@@ -11,16 +11,32 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+type testUrHarnessQuestionTty struct {
+	*testUrHarnessTty
+	started chan struct{}
+}
+
+func (self *testUrHarnessQuestionTty) readLine() (string, error) {
+	self.started <- struct{}{}
+	return self.testUrHarnessTty.readLine()
+}
+
 func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
+	ack := make(chan struct{})
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		fake.register(daemon)
 		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{
 			Name:    sidecar.HarnessDaemonMethodRespondQuestion,
 			Confirm: true,
-			Handler: func(_ context.Context, call *sidecar.DaemonCall) (any, error) {
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				fake.record(sidecar.HarnessDaemonMethodRespondQuestion, call)
-				return nil, nil
+				select {
+				case <-ack:
+					return nil, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
 			},
 		}); err != nil {
 			t.Fatal(err)
@@ -29,7 +45,7 @@ func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	stdout := newSyncBuffer()
 	cli.stdout = stdout
-	tty := &testUrHarnessTty{lines: make(chan string, 3)}
+	tty := &testUrHarnessQuestionTty{testUrHarnessTty: &testUrHarnessTty{lines: make(chan string, 3)}, started: make(chan struct{}, 12)}
 	defer close(tty.lines)
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
@@ -63,6 +79,21 @@ func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 		!reflect.DeepEqual(params.Response.Answers[0].Choices, []int{1, 0}) ||
 		params.Response.Answers[1].Other == nil || *params.Response.Answers[1].Other != words {
 		t.Fatalf("tty response: %s, decoded %+v, %v", call.params, params, err)
+	}
+	for range 3 {
+		select {
+		case <-tty.started:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	// The following read started under the displayed question while the local
+	// acknowledgment was blocked. It stays bound even if its line arrives later.
+	close(ack)
+	tty.lines <- "1"
+	stdout.awaitContains(t, "That question already ended.")
+	if len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
+		t.Fatal("a locally resolved question's extra line became a prompt")
 	}
 	ended := sidecar.NewHarnessAgentEndEvent(nil, false)
 	if err := ended.SetField("decided_for_you", []sidecar.HarnessQuestionDecision{{Question: "Which style?", Choice: "Brief", Source: sidecar.HarnessQuestionUnattended}}); err != nil {

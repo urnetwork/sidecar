@@ -29,12 +29,12 @@ func (self *urHarnessView) openEventSession(ctx context.Context, params *sidecar
 }
 
 type urHarnessQuestionView struct {
-	mu      sync.Mutex
-	request *sidecar.HarnessQuestionRequest
-	answers []sidecar.HarnessQuestionAnswer
-	ready   chan struct{}
-	read    *urHarnessQuestionRead
-	stale   sidecar.Id
+	stateLock sync.Mutex
+	request   *sidecar.HarnessQuestionRequest
+	answers   []sidecar.HarnessQuestionAnswer
+	ready     chan struct{}
+	read      *urHarnessQuestionRead
+	stale     sidecar.Id
 }
 
 // A line retains the question it was read for even if the event stream clears it.
@@ -49,8 +49,8 @@ type urHarnessQuestionRead struct {
 }
 
 func (self *urHarnessQuestionView) beginRead() *urHarnessQuestionRead {
-	self.mu.Lock()
-	defer self.mu.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	read := &urHarnessQuestionRead{question: self.stale}
 	if self.request != nil {
 		read.question = self.request.Id
@@ -61,21 +61,21 @@ func (self *urHarnessQuestionView) beginRead() *urHarnessQuestionRead {
 }
 
 func (self *urHarnessQuestionView) endRead(read *urHarnessQuestionRead) sidecar.Id {
-	self.mu.Lock()
-	defer self.mu.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	read.complete = true
 	return read.question
 }
 
 func (self *urHarnessQuestionView) waiting() bool {
-	self.mu.Lock()
-	defer self.mu.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	return self.request != nil
 }
 
 func (self *urHarnessQuestionView) accept(request *sidecar.HarnessQuestionRequest) bool {
-	self.mu.Lock()
-	defer self.mu.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.request != nil && self.request.Id == request.Id {
 		return false
 	}
@@ -91,28 +91,13 @@ func (self *urHarnessQuestionView) accept(request *sidecar.HarnessQuestionReques
 }
 
 func (self *urHarnessQuestionView) clear(id sidecar.Id) {
-	self.mu.Lock()
-	defer self.mu.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.request != nil && (id == (sidecar.Id{}) || self.request.Id == id) {
 		if self.read == nil || self.read.question != self.request.Id {
 			self.stale = self.request.Id
 		}
 		self.request, self.answers = nil, nil
-	}
-}
-
-func (self *urHarnessQuestionView) acceptedHere(id sidecar.Id) {
-	self.clear(id)
-	self.mu.Lock()
-	defer self.mu.Unlock()
-	if self.stale == id {
-		self.stale = sidecar.Id{}
-	}
-	if self.read != nil && !self.read.complete && self.read.question == id {
-		self.read.question = sidecar.Id{}
-		if self.request != nil {
-			self.read.question = self.request.Id
-		}
 	}
 }
 
@@ -199,13 +184,13 @@ func (self *urHarnessView) answerQuestionLine(ctx context.Context, input urHarne
 	if err := self.call(ctx, sidecar.HarnessDaemonMethodRespondQuestion, params, nil); err != nil {
 		return true, err
 	}
-	self.questions.acceptedHere(response.Id)
+	self.questions.clear(response.Id)
 	return true, nil
 }
 
 func (self *urHarnessQuestionView) line(input urHarnessInputLine) (*sidecar.HarnessQuestionRequest, *sidecar.HarnessQuestionResponse, int, bool, error) {
-	self.mu.Lock()
-	defer self.mu.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	request := self.request
 	if request == nil || request.Id != input.question {
 		return nil, nil, 0, false, nil

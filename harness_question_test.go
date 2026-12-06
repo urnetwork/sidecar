@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -243,6 +245,73 @@ func TestHarnessAskPersonDecisionsAreHarnessOwned(t *testing.T) {
 	forged.fields.set(harnessQuestionDecisionsMember, []HarnessQuestionDecision{{Question: "Send it?", Choice: "Yes"}})
 	if err := world.harness.Emit(agent.Id(), forged); !errors.Is(err, ErrHarnessEventInvalid) {
 		t.Fatalf("forged decisions: %v", err)
+	}
+}
+
+func TestHarnessAskPersonObserversCannotChangeQuestionOrDecisions(t *testing.T) {
+	mutate := func(event *HarnessEvent) {
+		if request := event.Question(); request != nil {
+			request.Questions[0].Options[0].Label = "Spoofed option"
+			event.fields.set("question", request)
+		}
+		if event.fields.has(harnessQuestionDecisionsMember) {
+			event.fields.set(harnessQuestionDecisionsMember, []HarnessQuestionDecision{{Question: "Spoofed receipt", Choice: "Wrong"}})
+		}
+	}
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) { mutate(event) }})
+	agent := world.agent(t, nil)
+	t.Cleanup(agent.Subscribe(mutate))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"original-question", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	question := events[len(events)-1].Question()
+	if question == nil || question.Questions[0].Options[0].Label != "Text" {
+		t.Fatalf("the public events changed the option: %+v", question)
+	}
+	events = log.until(t, HarnessEventAgentEnd)
+	var decisions []HarnessQuestionDecision
+	if !events[len(events)-1].Decode(harnessQuestionDecisionsMember, &decisions) || len(decisions) != 1 ||
+		decisions[0].Question != "How should the report be delivered?" || decisions[0].Choice != "Text" {
+		t.Fatalf("the public events changed the receipt: %+v", decisions)
+	}
+}
+
+func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
+	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
+	var available atomic.Bool
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+		if !available.Load() {
+			return nil, ErrSidecarStoreLocked
+		}
+		return inputs, nil
+	}})
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	words := []string{"  First exact words. ", "Second exact words."}
+	for i, text := range words {
+		world.router.script(harnessToolsCall([3]string{"ask-for-person-words", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Done."))
+		harnessPromptIdle(t, agent, "Prepare the report.")
+		events := log.until(t, HarnessEventQuestion)
+		request := events[len(events)-1].Question()
+		if request == nil {
+			t.Fatal("question missing")
+		}
+		if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), &HarnessQuestionResponse{Id: request.Id,
+			Answers: []HarnessQuestionAnswer{{Question: 0, Other: &text}}}); err != nil {
+			t.Fatal(err)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		if i == 0 {
+			if got := inputs.RunInputs(agent.Run().Id()).PersonWords; len(got) != 0 {
+				t.Fatalf("a source that was unavailable supplied words: %q", got)
+			}
+			available.Store(true)
+		}
+	}
+	if got := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(got, words) {
+		t.Fatalf("person-word catch-up got %q, want %q", got, words)
 	}
 }
 

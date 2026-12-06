@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,7 +19,7 @@ func testHarnessAskTools() map[string]*HarnessToolSpec {
 }
 
 // Supplies checked identities for the fsynced test journal used by the scripted loop.
-func (self *harnessTestJournal) questionEntryIdentity(runId Id, key string) harnessQuestionEntryIdentity {
+func (self *harnessTestJournal) questionEntryIdentity(_ context.Context, runId Id, key string) harnessQuestionEntryIdentity {
 	node := self.node(runId, key)
 	if node == nil {
 		return harnessQuestionEntryIdentity{}
@@ -32,6 +33,20 @@ func (self *harnessTestJournal) questionEntryIdentity(runId Id, key string) harn
 	var id Id
 	copy(id[:], item[:])
 	return harnessQuestionEntryIdentity{Key: key, NodeId: id, ItemSha256: item, ChainSha256: chain}
+}
+
+func (self *harnessTestJournal) questionContinuationClear(ctx context.Context, tail *HarnessJournalNode) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for i := len(self.order) - 1; i >= 0; i-- {
+		if latest := self.runNodes[tail.RunId][self.order[i]]; latest != nil {
+			return latest.Entry.Id() == tail.Entry.Id(), nil
+		}
+	}
+	return false, nil
 }
 
 func TestHarnessAskPersonValidation(t *testing.T) {

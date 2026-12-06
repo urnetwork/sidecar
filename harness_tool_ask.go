@@ -72,13 +72,18 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 		return nil, ErrHarnessRunInvalid
 	}
 	turn, ok := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
-	if !ok || turn.id == "" || !turn.prompt.Entry.valid() {
+	if !ok || turn.id == "" || turn.prompt.Entry.Key == "" {
 		return nil, ErrHarnessRunInvalid
 	}
 	questions, err := decodeHarnessQuestions(args)
 	if err != nil {
 		return nil, err
 	}
+	prompt := harnessQuestionEntryOf(ctx, self.harness.journal, call.Run().Id(), turn.prompt.Entry.Key)
+	if !prompt.valid() || turn.prompt.Entry.valid() && turn.prompt.Entry != prompt {
+		return nil, ErrHarnessRunInvalid
+	}
+	turn.prompt.Entry = prompt
 	resolution, err := self.harness.questions.ask(ctx, call, turn, questions)
 	if err != nil {
 		return nil, err
@@ -88,7 +93,7 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 
 func decodeHarnessQuestions(args []byte) ([]HarnessQuestion, error) {
 	// The maximum valid text, even if encoded using Unicode escapes, fits here.
-	if len(args) > 256<<10 || !utf8.Valid(args) {
+	if len(args) > 256*1024 || !utf8.Valid(args) {
 		return nil, ErrHarnessQuestionInvalid
 	}
 	var request struct {

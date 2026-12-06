@@ -319,6 +319,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
+		if harnessQuestionStoppedEntry(entry) {
+			continue
+		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
 			parentKey, _ := entry.ParentId()
 			if parent := keyNodes[parentKey]; parent != nil {
@@ -444,7 +447,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
-	if err := self.questions.restore(agent, path, nodes); err != nil {
+	if err := self.questions.restore(ctx, agent, path, nodes); err != nil {
 		workspace.Remove()
 		lifeCancel()
 		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)

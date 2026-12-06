@@ -168,8 +168,17 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
 				result := self.runCall(ctx, self.run, toolCall)
+				_, question := tool.(*harnessAskPersonTool)
+				if question && ctx.Err() != nil {
+					self.harness.questions.stopReturned(ctx, result)
+					return nil, ctx.Err()
+				}
 				emitEnd(result)
 				resultMessage, err = self.persistResult(ctx, result, meterFor(i))
+				if question && ctx.Err() != nil {
+					self.harness.questions.stopReturned(ctx, result)
+					return nil, ctx.Err()
+				}
 			}
 			if err != nil {
 				return nil, err

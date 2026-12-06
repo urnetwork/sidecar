@@ -93,7 +93,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
-	self.startQuestionPrompt(entry)
+	self.startQuestionPrompt(ctx, entry)
 	self.startMeter(entry.Timestamp())
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
@@ -187,7 +187,7 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 			return err
 		}
 		if startsPrompt {
-			self.startQuestionPrompt(entry)
+			self.startQuestionPrompt(ctx, entry)
 		}
 		self.emitDeliveredMessage(message, newMessages)
 	}

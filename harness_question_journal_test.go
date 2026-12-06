@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
@@ -20,13 +22,20 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 	}
 	openRuns := &harnessStoreOpenRuns{store: openStore}
 	tools := testHarnessAskTools()
+	var followingWrites atomic.Int64
+	tools["write_after_answer"] = harnessLoopTool("write_after_answer", HarnessToolSequential, HarnessToolTierWrite,
+		func(context.Context, []byte) (*HarnessToolResult, error) {
+			followingWrites.Add(1)
+			return &HarnessToolResult{Text: "Wrote the report.", Trust: HarnessToolTrusted}, nil
+		})
 	liveSafety := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
 	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns, QuestionSafetyInputs: func() (*SafetyInputs, error) {
 		return liveSafety, nil
 	}})
 	agent := world.agent(t, &HarnessAgentSpec{Name: "question-keeper"})
 	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
-	world.router.script(harnessToolsCall([3]string{"ask", HarnessToolAskPerson, testHarnessAskArguments}))
+	world.router.script(harnessToolsCall([3]string{"ask", HarnessToolAskPerson, testHarnessAskArguments},
+		[3]string{"following-write", "write_after_answer", `{}`}))
 	world.journal.gate = func(node *HarnessJournalNode) error {
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
 			return errors.New("test interruption before the ordinary tool result commits")
@@ -82,7 +91,7 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(world.router.made()) != 1 {
+	if len(world.router.made()) != 1 || followingWrites.Load() != 0 {
 		t.Fatal("the interrupted turn continued")
 	}
 	if words := liveSafety.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{winner}) {
@@ -121,7 +130,7 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	requests := world.router.made()
-	if len(requests) != 2 || reopened[0].(*harnessAgent).questionPrompt != agent.(*harnessAgent).questionPrompt {
+	if len(requests) != 2 || followingWrites.Load() != 1 || reopened[0].(*harnessAgent).questionPrompt != agent.(*harnessAgent).questionPrompt {
 		t.Fatalf("requests=%d, original signed prompt changed: %t", len(requests), reopened[0].(*harnessAgent).questionPrompt != agent.(*harnessAgent).questionPrompt)
 	}
 	if text := testHarnessAskToolText(t, requests[1], "ask"); !strings.Contains(text, `"other":"`+winner+`"`) {
@@ -233,7 +242,7 @@ func TestHarnessAskPersonFailedTimeoutCommitLeavesDurableWait(t *testing.T) {
 		t.Fatalf("the ordinary result was written before the answer: %v", err)
 	}
 	probe := &harnessAgent{id: agent.Id(), run: agent.Run(), toolSet: agent.(*harnessAgent).toolSet}
-	if err := world.harness.questions.restore(probe, nodes, nodes); err != nil || probe.paused == nil ||
+	if err := world.harness.questions.restore(ctx, probe, nodes, nodes); err != nil || probe.paused == nil ||
 		len(probe.paused.remaining) != 2 || probe.paused.remaining[1].Id != "later-write" || siblingCalls.Load() != 0 {
 		t.Fatalf("an unentered sibling was lost during pending recovery: %v", err)
 	}
@@ -283,11 +292,11 @@ func TestHarnessAskPersonRecoveryRejectsMismatchedOrDuplicateResults(t *testing.
 	tail := map[string]bool{batch.Entry.Id(): true, result.Entry.Id(): true}
 	forged := result.Entry.Message()
 	forged.object.set("details", &HarnessQuestionResolution{Id: NewId()})
-	if err := broker.resumeQuestionBatch(agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{forged}, tail, nodes); !errors.Is(err, ErrHarnessQuestionInvalid) {
+	if err := broker.resumeQuestionBatch(t.Context(), agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{forged}, tail, result, nodes); !errors.Is(err, ErrHarnessQuestionInvalid) {
 		t.Fatalf("a result with the right call id and a wrong answer was accepted: %v", err)
 	}
 	duplicate := append(slices.Clone(nodes), result)
-	if err := broker.resumeQuestionBatch(agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{result.Entry.Message()}, tail, duplicate); !errors.Is(err, ErrHarnessQuestionInvalid) {
+	if err := broker.resumeQuestionBatch(t.Context(), agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{result.Entry.Message()}, tail, result, duplicate); !errors.Is(err, ErrHarnessQuestionInvalid) {
 		t.Fatalf("a duplicated result was accepted: %v", err)
 	}
 }
@@ -339,5 +348,166 @@ func TestHarnessAskPersonReopenDoesNotContinueACompletedOrLaterPrompt(t *testing
 		if agent.Id() == second.Id() && agent.(*harnessAgent).questionPrompt != second.(*harnessAgent).questionPrompt {
 			t.Fatal("the recovered prompt reverted to the last one that asked a question")
 		}
+	}
+}
+
+func TestHarnessAskPersonNativeUnsealedAndPendingEntries(t *testing.T) {
+	instance, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	localStore := instance.Store(&testNetworkId)
+	recordStore, err := localStore.Directory(recordComponentName, recordComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionStore, err := localStore.Directory(sessionComponentName, sessionComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest := DefaultSidecarSettings().Ingest
+	spool, err := NewSpool(localStore, ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newHarnessTestClock()
+	var locked atomic.Bool
+	record := newTestRecordBodyWorld().recordWith(t, recordStore, func(args *SidecarRecordArgs) {
+		args.Clock, args.Runs, args.Spool = clock, sessionGatewayRunStore{runs: runs}, spool
+		sign := args.Sign
+		args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			if locked.Load() {
+				return nil, ErrSidecarStoreLocked
+			}
+			return sign(purpose, kind, body, agentId)
+		}
+	})
+	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: sessionStore,
+		Redactor: spool.Redactor(), Clock: clock, Ingest: ingest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return sessions, nil })
+	runId, agentId := NewId(), NewId()
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId, Harness: HarnessRunHarnessName}); err != nil {
+		t.Fatal(err)
+	}
+	promptKey, assistantKey := NewHarnessPiEntryId(), NewHarnessPiEntryId()
+	now := clock.Now()
+	prompt := &HarnessJournalNode{RunId: runId, AgentId: agentId, Entry: NewHarnessPiMessageEntry(promptKey, "", now,
+		NewHarnessPiUserMessage("The original question prompt.", nil, now.UnixMilli()))}
+	if err := journal.Journal(t.Context(), prompt); err != nil {
+		t.Fatal(err)
+	}
+	sealed := journal.runs[runId].keyNodes[promptKey].journaled
+	if !harnessSealedSessionEntry(sealed.Entry) || !journal.questionEntryIdentity(t.Context(), runId, promptKey).valid() {
+		t.Fatal("the live writer did not sign the prompt fixture")
+	}
+	locked.Store(true)
+	assistant := &HarnessJournalNode{RunId: runId, AgentId: agentId, Entry: NewHarnessPiMessageEntry(assistantKey, promptKey, now,
+		NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(&HarnessPiToolCall{
+			Id: "spooled-ask", Name: HarnessToolAskPerson, Arguments: []byte(testHarnessAskArguments),
+		})}, StopReason: HarnessPiStopToolUse, TimestampMs: now.UnixMilli()}))}
+	if err := journal.Journal(t.Context(), assistant); err != nil {
+		t.Fatal(err)
+	}
+	spooled := journal.runs[runId].keyNodes[assistantKey].journaled
+	if spooled.Entry != nil || journal.questionEntryIdentity(t.Context(), runId, assistantKey).valid() {
+		t.Fatal("an unsealed native entry authorized the question")
+	}
+	prompt.recordSequence = sealed.Entry.Seq
+	prompt.recorded = &sessionRecordedNode{NodeId: sealed.NodeId, ItemSha256: sealed.ItemSha256, ChainSha256: sealed.ChainSha256}
+	if clear, _ := journal.questionContinuationClear(t.Context(), prompt); clear {
+		t.Fatal("unsealed spool was taken as absence of later work")
+	}
+	locked.Store(false)
+	if err := record.DrainSpool(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !journal.questionEntryIdentity(t.Context(), runId, assistantKey).valid() {
+		t.Fatal("the same native entry stayed unavailable after it was signed")
+	}
+	if clear, err := journal.questionContinuationClear(t.Context(), prompt); clear || err != nil {
+		t.Fatalf("a later local pending entry was missed: clear=%t %v", clear, err)
+	}
+}
+
+func TestHarnessAskPersonAbortPreservesStopAfterSealFailure(t *testing.T) {
+	backend, _ := newTestOsBackend(t)
+	instance, _, _ := newTestRunStoreOn(t, backend)
+	var failSeal, failStop atomic.Bool
+	attempt := make(chan struct{}, 1)
+	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
+		store, err := instance.Store(&testNetworkId).Directory("harness", "harness")
+		if err != nil {
+			return nil, err
+		}
+		return &harnessQuestionFailingStore{SidecarStore: store, fail: &failSeal, attempt: make(chan struct{}, 1)}, nil
+	}}
+	tools := testHarnessAskTools()
+	var followingWrites atomic.Int64
+	tools["write_after_abort"] = harnessLoopTool("write_after_abort", HarnessToolSequential, HarnessToolTierWrite,
+		func(context.Context, []byte) (*HarnessToolResult, error) {
+			followingWrites.Add(1)
+			return &HarnessToolResult{Text: "Wrote the report.", Trust: HarnessToolTrusted}, nil
+		})
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	world.journal.gate = func(node *HarnessJournalNode) error {
+		if failStop.Load() && harnessQuestionStoppedEntry(node.Entry) {
+			select {
+			case attempt <- struct{}{}:
+			default:
+			}
+			return errors.New("the independent stop note did not append")
+		}
+		return nil
+	}
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"stopped-ask", HarnessToolAskPerson, testHarnessAskArguments},
+		[3]string{"following-write", "write_after_abort", `{}`}))
+	harnessPromptIdle(t, agent, "Draft a report.")
+	log.until(t, HarnessEventQuestion)
+	failSeal.Store(true)
+	failStop.Store(true)
+	agent.Abort()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	select {
+	case <-attempt:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if !agent.Running() || len(world.harness.PendingQuestions(agent.Id(), agent.Run().Id())) != 0 || followingWrites.Load() != 0 {
+		t.Fatal("a stopped wait accepted input or allowed progress before it persisted")
+	}
+	if err := world.clock.AwaitTimers(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	failStop.Store(false)
+	world.clock.Advance(max(DefaultHarnessSettings().RetryBase, time.Second))
+	events := log.until(t, HarnessEventAgentSettled)
+	if harnessStopReason(events[len(events)-1]) != HarnessStopAborted || followingWrites.Load() != 0 {
+		t.Fatal("the stopped turn ran a sibling")
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader := &harnessTestRunReader{journal: world.journal}
+	nodes, err := reader.Nodes(ctx, agent.Run().Id())
+	if err != nil || !slices.ContainsFunc(nodes, func(node *HarnessJournalNode) bool { return harnessQuestionStoppedEntry(node.Entry) }) ||
+		slices.ContainsFunc(nodes, func(node *HarnessJournalNode) bool {
+			message := node.Entry.Message()
+			return message != nil && message.Role() == HarnessPiRoleToolResult
+		}) {
+		t.Fatalf("the canceled-context journal lacks a stop or has a synthetic result: %v", err)
+	}
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Clock: world.clock, Journal: world.journal, Skill: world.skill,
+		Runs: world.runs, Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: reader})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(ctx)
+	if len(reopened) != 1 || err != nil || reopened[0].Running() || len(world.router.made()) != 1 {
+		t.Fatalf("an explicitly stopped turn restarted: %d, %v", len(reopened), err)
 	}
 }

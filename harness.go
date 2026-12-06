@@ -361,7 +361,7 @@ func (self *harnessSubscribers) hasListeners() bool {
 
 // Hands event to each subscriber without waiting: a full queue drops a message_update, and a subscriber whose queue is
 // full for anything else is dropped. A native Calendar notice gives each view its own value.
-func (self *harnessSubscribers) deliver(event *HarnessEvent, calendarNotice bool) {
+func (self *harnessSubscribers) deliver(event *HarnessEvent, cloneEvent bool) {
 	subscribers := func() map[int]*harnessSubscriber {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -373,7 +373,7 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent, calendarNotice bool
 	}()
 	for id, subscriber := range subscribers {
 		shown := event
-		if calendarNotice {
+		if cloneEvent {
 			shown = event.Clone()
 		}
 		if subscriber.offer(shown) || event.Type == HarnessEventMessageUpdate {
@@ -546,7 +546,7 @@ func (self *Harness) Tools() *HarnessToolRegistry {
 // Emits event as agentId's (HarnessEventSink): stamped with its agent and next seq, refused where its type is not
 // registered, and handed to the agent's subscribers and the Harness's.
 func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
-	if event != nil && (event.Type == HarnessEventQuestion || event.Type == HarnessEventQuestionAnswered || event.fields.has(harnessQuestionDecisionsMember)) {
+	if harnessOwnsQuestionEvent(event) {
 		return fmt.Errorf("%w: question events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	_, err := self.publishEvent(agentId, event, nil)
@@ -572,9 +572,10 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 		return 0, err
 	}
 	seq := event.Seq
+	cloneEvent := calendarNotice || harnessOwnsQuestionEvent(event)
 	if self.observer != nil {
 		observed := event
-		if calendarNotice {
+		if cloneEvent {
 			observed = event.Clone()
 		}
 		self.observer(agentId, observed)
@@ -588,13 +589,13 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 		return self.agents[agentId]
 	}()
 	if agent != nil {
-		agent.subscribers.deliver(event, calendarNotice)
+		agent.subscribers.deliver(event, cloneEvent)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {
-			ancestor.subscribers.deliver(event, calendarNotice)
+			ancestor.subscribers.deliver(event, cloneEvent)
 		}
 	}
-	self.subscribers.deliver(event, calendarNotice)
+	self.subscribers.deliver(event, cloneEvent)
 	return seq, nil
 }
 
