@@ -893,11 +893,13 @@ func (self *deviceSealSidecarStore) evs() (*EvsClient, error) {
 
 // See deviceSealStore.
 func (self *deviceSealSidecarStore) secretRepos(memberId Id) ([]Id, error) {
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil || follower.Client() == nil || follower.Client().State() == nil {
-		return nil, errors.New("device seal: no verified authorization state")
+	host := deviceSealSidecarHost{sidecar: self.sidecar}
+	state, err := host.state()
+	if err != nil {
+		return nil, err
 	}
-	acl, err := follower.Client().State().Acl()
+	testHookBarrier("oauth_seal.repos.snapshot", memberId.String())
+	acl, err := state.Acl()
 	if err != nil {
 		return nil, err
 	}

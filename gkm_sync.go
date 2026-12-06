@@ -215,7 +215,7 @@ func (self *GkmGroupClient) takeCommitHint(ctx context.Context, wake *GkmHintWak
 		return true
 	}()
 	if queued {
-		self.hintWork(ctx, gkmHintWorkHintedGroups, Id{}, func() { self.followHintedGroups(ctx) })
+		self.hintTask(ctx, gkmHintWorkHintedGroups, Id{}, func() { self.followHintedGroups(ctx) })
 	}
 }
 
@@ -237,63 +237,71 @@ func (self *GkmGroupClient) takeCommitHint(ctx context.Context, wake *GkmHintWak
 func (self *GkmGroupClient) followHintedGroups(ctx context.Context) {
 	defer testHookBarrier(gkmBarrierHintedGroupsEnd, "")
 	for ctx.Err() == nil {
-		groupIdLooks := func() map[Id]int {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			taken := self.hintedGroupIdLooks
-			self.hintedGroupIdLooks = map[Id]int{}
-			return taken
-		}()
-		if len(groupIdLooks) == 0 {
+		var more, recheck bool
+		if !self.runHintItem(ctx, func() { more, recheck = self.lookForHintedGroups(ctx) }) || !more {
 			return
 		}
-		repoIds, err := self.heldRepoIds()
-		if err != nil {
-			self.logFlowError("hinted groups", err)
-			return
-		}
-		followedGroupIds := map[Id]bool{}
-		for _, repoId := range repoIds {
-			if ctx.Err() != nil {
-				return
-			}
-			pins, err := self.repoPins(repoId)
-			if err != nil {
-				continue
-			}
-			groupId := pins.groupId
-			if _, hinted := groupIdLooks[groupId]; !hinted {
-				var reformed bool
-				if groupId, reformed = self.hintedReformOf(ctx, repoId, groupIdLooks); !reformed {
-					continue
-				}
-			}
-			followedGroupIds[groupId] = true
-			self.logFlowError("hinted re-form", self.SyncRepo(ctx, repoId))
-			if len(followedGroupIds) == len(groupIdLooks) {
-				// every group taken is followed: no other repo's forms are read
-				break
-			}
-		}
-		recheck := false
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			for groupId, lookCount := range groupIdLooks {
-				if followedGroupIds[groupId] || self.settings.HintedGroupRecheckWait <= 0 || 0 < lookCount {
-					continue
-				}
-				if _, queued := self.hintedGroupIdLooks[groupId]; queued || self.settings.HintPendingCount <= len(self.hintedGroupIdLooks) {
-					continue
-				}
-				self.hintedGroupIdLooks[groupId] = lookCount + 1
-				recheck = true
-			}
-		}()
 		if recheck && self.wait(ctx, self.settings.HintedGroupRecheckWait) != nil {
 			return
 		}
 	}
+}
+
+// One look at the groups queued by hints, with the reads and syncs in the same admitted item.
+func (self *GkmGroupClient) lookForHintedGroups(ctx context.Context) (more bool, recheck bool) {
+	groupIdLooks := func() map[Id]int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		taken := self.hintedGroupIdLooks
+		self.hintedGroupIdLooks = map[Id]int{}
+		return taken
+	}()
+	if len(groupIdLooks) == 0 {
+		return false, false
+	}
+	repoIds, err := self.heldRepoIds()
+	if err != nil {
+		self.logFlowError("hinted groups", err)
+		return false, false
+	}
+	followedGroupIds := map[Id]bool{}
+	for _, repoId := range repoIds {
+		if ctx.Err() != nil {
+			return false, false
+		}
+		pins, err := self.repoPins(repoId)
+		if err != nil {
+			continue
+		}
+		groupId := pins.groupId
+		if _, hinted := groupIdLooks[groupId]; !hinted {
+			var reformed bool
+			if groupId, reformed = self.hintedReformOf(ctx, repoId, groupIdLooks); !reformed {
+				continue
+			}
+		}
+		followedGroupIds[groupId] = true
+		self.logFlowError("hinted re-form", self.SyncRepo(ctx, repoId))
+		if len(followedGroupIds) == len(groupIdLooks) {
+			// every group taken is followed: no other repo's forms are read
+			break
+		}
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for groupId, lookCount := range groupIdLooks {
+			if followedGroupIds[groupId] || self.settings.HintedGroupRecheckWait <= 0 || 0 < lookCount {
+				continue
+			}
+			if _, queued := self.hintedGroupIdLooks[groupId]; queued || self.settings.HintPendingCount <= len(self.hintedGroupIdLooks) {
+				continue
+			}
+			self.hintedGroupIdLooks[groupId] = lookCount + 1
+			recheck = true
+		}
+	}()
+	return true, recheck
 }
 
 // The group of groupIdLooks the repo's newest GroupForm at gkm names, where that form verifies under its signer's

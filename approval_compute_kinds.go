@@ -75,7 +75,7 @@ const (
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionSupportSend
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionProgramSchedule
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -224,6 +224,16 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 	},
 	// support_send (DESIGN-COMPUTE §28.8), approval_compute_support.go's
 	supportSendActionKindRow,
+	{
+		Kind:     SidecarActionProgramShare,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionProgramSchedule,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
 }
 
 // Fields no version-5 action sets, whatever its kind's row says at another version: format 2's versioning, a
@@ -263,6 +273,9 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 	}
 	if protoMessageHoldsUnknown(message) {
 		return fmt.Errorf("%w: a field this build cannot name in a version-5 action", ErrCanonicalActionInvalid)
+	}
+	if deviceAction := action.GetDeviceAction(); deviceAction != nil {
+		return approvalDeviceActionCheck(deviceAction, settings)
 	}
 	for _, number := range row.Domains {
 		if field := fields.ByNumber(number); message.Has(field) && !canonicalActionDomainForm(message.Get(field).String()) {
@@ -325,6 +338,9 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 // what its effect sends, and stores field 46 once, so no reader takes two sends for one. A continuation's or a
 // crossing's field 3 hashes the node list it names (§16.3), which no action holds and its builder checks.
 func approvalComputeStoredCheck(action *protocol.CanonicalAction, stored []byte) error {
+	if action.GetDeviceAction() != nil {
+		return approvalDeviceActionStoredCheck(stored)
+	}
 	if SidecarActionKind(action.GetKind()) != SidecarActionTaintedSend || action.GetContext() != nil {
 		return nil
 	}

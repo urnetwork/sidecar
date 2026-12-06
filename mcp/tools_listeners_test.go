@@ -158,15 +158,14 @@ func TestMcpListenersListRefusals(t *testing.T) {
 	}
 }
 
-// The daemon's catalog registers listeners_list at its R row, still listed unbuilt as C-29 lets it, and passes the
-// check.
+// The daemon's catalog registers the reviewed listeners_list at its read tier and passes the check.
 func TestMcpListenersListRegistered(t *testing.T) {
 	env := newTestMcpListenersEnv(t)
 	catalog := NewDaemonMcpCatalog(env.server, nil)
 	if err := checkMcpCatalog(catalog); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(catalog.Names(), sidecar.ListenersToolName) || !slices.Contains(mcpCatalogUnbuilt, sidecar.ListenersToolName) {
+	if !slices.Contains(catalog.Names(), sidecar.ListenersToolName) || slices.Contains(mcpCatalogUnbuilt, sidecar.ListenersToolName) {
 		t.Errorf("registered %t, listed %t", slices.Contains(catalog.Names(), sidecar.ListenersToolName), slices.Contains(mcpCatalogUnbuilt, sidecar.ListenersToolName))
 	}
 	row, found := mcpAgentsDesignRow(sidecar.ListenersToolName)
