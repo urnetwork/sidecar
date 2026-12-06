@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -125,6 +126,139 @@ func TestHarnessStandingInstructionsSignedVault(t *testing.T) {
 	current, err := world.core.HarnessInstructions(t.Context())
 	if err != nil || current.Text != updated {
 		t.Fatalf("updated native instructions: %+v, %v", current, err)
+	}
+}
+
+// Persists a separate reader identity and binds a native replica to the actual
+// signed configuration. An admin from another member admits the device, so it
+// is read-only and has no consent from the vault owner.
+func newTestHarnessInstructionsReadOnly(t *testing.T) (*testSafetyApprovalWorld, *Sidecar, testConfigDevice) {
+	t.Helper()
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Owner's standing instructions."}`)
+	net := world.config
+	adminMemberId, admin := net.consentedMember("instructions admin member")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{adminMemberId.Bytes()},
+	})
+	device := net.device("instructions read-only device", net.ownerMemberId)
+	net.admitDevice(admin, device, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !configRowReadOnly(net.log.State().SidecarRow(device.sidecarId)) || authority.ConfigWriter(device.sidecarId, device.memberId) ||
+		authority.ApprovalCapable(device.sidecarId) {
+		t.Fatal("the fixture was not an unconsented, read-only device of the vault owner")
+	}
+
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := instance.createKeychain(net.networkId); err != nil {
+		t.Fatal(err)
+	}
+	keys := &sidecarIdentityKeys{
+		identitySeed:  device.key.Seed(),
+		clientKeySeed: testConfigDeviceKey("instructions read-only client").Seed(),
+	}
+	defer keys.erase()
+	clientId := testConfigId("instructions read-only client")
+	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: net.networkId, SidecarId: device.sidecarId, ClientId: clientId, Generation: 1, IssuedAt: testAttestNow,
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	identity, err := persistSidecarIdentity(secrets, keys, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.RecordNetwork(SidecarNetworkRecord{
+		NetworkId: net.networkId, SidecarId: device.sidecarId, ClientId: clientId,
+		Generation: 1, ConnectInstanceId: testConfigId("instructions read-only instance"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	core := &Sidecar{
+		ctx: ctx, cancel: cancel, instance: instance, networkId: &net.networkId, identity: identity,
+		coreSecrets: secrets, settings: cheapKeychainSettings(), clock: world.attest.clock, log: NewNoopLogger(),
+	}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+	client.configLog.Store(net.log)
+	core.authorities.authority = client.Authority()
+	evs := world.vault.reader(t, device.sidecarId).client
+	replica := &MemberReplica{
+		running: core, ctx: ctx, identity: *identity.clone(), evs: evs,
+		follower: &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: client},
+	}
+	evs.args.NetworkId = net.networkId
+	evs.args.Identity = replica.activeIdentity
+	evs.args.Config = replica.verifiedConfig
+	core.memberReplica = replica
+	core.configFollower.Store(replica.follower)
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(sidecarModelsComponentName, newSidecarModels, nil),
+	}))
+	return world, core, device
+}
+
+// The owner's explicit vault share supplies read access without granting the
+// separately admitted device any authority to edit standing instructions.
+func TestHarnessStandingInstructionsNativeSharedReader(t *testing.T) {
+	world, core, device := newTestHarnessInstructionsReadOnly(t)
+	if read, err := core.HarnessInstructions(t.Context()); read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || world.vault.reads != 0 {
+		t.Fatalf("unshared reader reached the vault: %+v, %v, %d reads", read, err, world.vault.reads)
+	}
+	net := world.config
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{
+		Header: net.header(), RepoId: world.vault.repoId.Bytes(), Subject: device.sidecarId.Bytes(),
+	})
+	read, err := core.HarnessInstructions(t.Context())
+	if err != nil || read.Text != "Owner's standing instructions." || read.VaultId != world.vault.repoId || world.vault.reads == 0 {
+		t.Fatalf("shared reader did not open the member's own vault: %+v, %v", read, err)
+	}
+	if err := core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, read.VaultId, read.Text, "replacement"); err == nil {
+		t.Fatal("the read-only share allowed an edit")
+	}
+}
+
+// A share revoked or expired while the signed config file is being read must
+// withhold the text. Expiry changes the live ACL without advancing the pin.
+func TestHarnessStandingInstructionsNativeShareEndsDuringRead(t *testing.T) {
+	for _, revoked := range []bool{true, false} {
+		world, core, device := newTestHarnessInstructionsReadOnly(t)
+		net := world.config
+		expires := time.UnixMilli(net.timeMs).Add(time.Hour)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{
+			Header: net.header(), RepoId: world.vault.repoId.Bytes(), Subject: device.sidecarId.Bytes(), Expires: expires.UnixMilli(),
+		})
+		state := net.log.State()
+		var changed atomic.Bool
+		world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+			if !changed.CompareAndSwap(false, true) {
+				return
+			}
+			if revoked {
+				net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{
+					Header: net.header(), RepoId: world.vault.repoId.Bytes(), Subject: device.sidecarId.Bytes(),
+				})
+			} else {
+				world.attest.clock.Set(expires)
+			}
+		}
+		read, err := core.HarnessInstructions(t.Context())
+		if read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || !changed.Load() || (net.log.State() != state) != revoked {
+			t.Fatalf("share ending in flight (revoked=%v): %+v, %v, entered read %v", revoked, read, err, changed.Load())
+		}
+		reads := world.vault.reads
+		if read, err := core.HarnessInstructions(t.Context()); read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || world.vault.reads != reads {
+			t.Fatalf("a later read crossed a share that had ended: %+v, %v", read, err)
+		}
 	}
 }
 

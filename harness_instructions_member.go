@@ -16,48 +16,19 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Reads the member's instructions through the network's existing config store.
-func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	return self.sidecar.HarnessInstructions(ctx)
-}
-
-// Reads the current text on a member's device, including a read-only device.
-// A missing key or vault supplies empty instructions. A vault read must still
-// belong to the same active owner and authority when it returns.
-func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	store, err := self.MemberHarnessConfig()
-	if err != nil {
-		return nil, err
-	}
-	place, defaults, err := store.place()
-	if err != nil {
-		return nil, err
-	}
-	maxByteCount := harnessInstructionsMaxByteCount(self.settings.ModelsKey)
-	if defaults != nil {
-		return harnessInstructionsFromConfig(defaults, maxByteCount)
-	}
+// Pins a native read to the device's verified replica and committed enrollment.
+func (self *Sidecar) harnessInstructionsReadBinding(ctx context.Context) (*harnessInstructionsReadBinding, error) {
 	scope, err := self.safetyApprovalScope()
 	if err != nil {
 		return nil, err
 	}
-	if !scope.owns(place) {
-		return nil, ErrHarnessConfigUnavailable
-	}
-	readCtx, cancel := self.harnessInstructionsContext(ctx, scope)
-	defer cancel()
-	if err := self.withSafetyApprovalWriteBinding(readCtx, scope, nil); err != nil {
-		return nil, err
-	}
-	config, readErr := store.readAt(readCtx, place)
-	var instructions *HarnessInstructions
-	if readErr == nil {
-		instructions, readErr = harnessInstructionsFromConfig(config, maxByteCount)
-	}
-	if err := self.withSafetyApprovalWriteBinding(readCtx, scope, nil); err != nil {
-		return nil, err
-	}
-	return instructions, readErr
+	readCtx, cancel := self.harnessInstructionsContext(ctx, scope.replica, scope.instanceChanged, scope.followerChanged)
+	return &harnessInstructionsReadBinding{
+		ctx: readCtx, cancel: cancel, sidecarId: scope.identity.SidecarId, state: scope.state, evs: scope.evs,
+		check: func(checkRights func() error) error {
+			return self.withSafetyApprovalWriteBinding(readCtx, scope, checkRights)
+		},
+	}, nil
 }
 
 // Saves a person-confirmed edit if the same vault still holds the editor's
@@ -94,7 +65,7 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	if place.vaultId != vaultId {
 		return ErrHarnessInstructionsChanged
 	}
-	writeCtx, cancel := self.harnessInstructionsContext(ctx, scope)
+	writeCtx, cancel := self.harnessInstructionsContext(ctx, scope.replica, scope.instanceChanged, scope.followerChanged)
 	defer cancel()
 	check := func() error { return self.withSafetyApprovalWriteBinding(writeCtx, scope, nil) }
 	if err := check(); err != nil {
@@ -108,22 +79,6 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 		return change(config)
 	}, guard)
 	return err
-}
-
-// Cancels blocking vault I/O when the owner, replica, or follower lifetime ends.
-func (self *Sidecar) harnessInstructionsContext(ctx context.Context, scope safetyApprovalScope) (context.Context, context.CancelFunc) {
-	operationCtx, cancel := context.WithCancel(ctx)
-	go func() {
-		select {
-		case <-scope.instanceChanged:
-		case <-scope.followerChanged:
-		case <-scope.replica.ctx.Done():
-		case <-self.ctx.Done():
-		case <-operationCtx.Done():
-		}
-		cancel()
-	}()
-	return operationCtx, cancel
 }
 
 // Checks the authorized vault, signer and pin at signing and again before each

@@ -155,8 +155,12 @@ func editUrHarnessInstructions(ctx context.Context, editor string, current *side
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "instructions.txt")
-	if err := os.WriteFile(path, []byte(current.Text), 0o600); err != nil {
+	release, err := prepareUrHarnessInstructionsEditFile(path, current.Text)
+	if err != nil {
 		return "", err
+	}
+	if release != nil {
+		defer release()
 	}
 	if err := editOnTty(ctx, editor, path); err != nil {
 		return "", err

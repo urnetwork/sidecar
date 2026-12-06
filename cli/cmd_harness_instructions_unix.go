@@ -17,6 +17,11 @@ func makeUrHarnessInstructionsEditDirectory() (string, error) {
 	return os.MkdirTemp("", "ur-harness-instructions-")
 }
 
+// Writes the editor's initial contents inside its owner-only directory.
+func prepareUrHarnessInstructionsEditFile(path, text string) (func(), error) {
+	return nil, os.WriteFile(path, []byte(text), 0o600)
+}
+
 // Launches $EDITOR, with its arguments if supplied, on /dev/tty. The file's
 // name is a separate shell argument, independent of the editor expression.
 func editUrHarnessInstructionsOnTty(ctx context.Context, editor, path string) error {
