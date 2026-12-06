@@ -10,7 +10,7 @@
 //     inside the range, each field within §9.5's sizes. A page that fails is invalid and writes nothing
 //  4. the network's view S, taken once for the page: unloaded or behind answers unavailable
 //  5. per entry, in memory: the entry's own values (invalid, and never passed to the store); the namespace,
-//     plaintext only for tls/, smtp/ and ur/; the kill set; MayListen for the caller's subject, on §13.9's system
+//     plaintext only for tls/, smtp/, ur/ and evs/store, whose branch takes no MayListen (namespace_store.go); the kill set; MayListen for the caller's subject, on §13.9's system
 //     publish its smtp/25/mx listen standing in (system_publish.go); the claim
 //     under the caller's sidecar's identity key in S, verified once per (client, claim bytes, key) and then
 //     remembered; the namespace's ValidateListen, where an undecided one makes the page unavailable. Every
@@ -335,7 +335,8 @@ func socketPageFormed(args *sidecar.SocketRegistrationsArgs, format *sidecar.Soc
 			return false
 		}
 		if format.ClaimMaxByteCount < len(registration.Claim) || format.ProtocolMaxByteCount < len(registration.Protocol) ||
-			format.AlpnMaxCount < len(registration.Alpn) || format.AppModeMaxByteCount < len(registration.AppMode) {
+			format.AlpnMaxCount < len(registration.Alpn) || format.AppModeMaxByteCount < len(registration.AppMode) ||
+			format.StoreGenesisByteCount < len(registration.StoreGenesis) {
 			return false
 		}
 		for _, alpn := range registration.Alpn {
@@ -380,6 +381,9 @@ func (self *SocketsService) judgeEntry(
 
 	if self.killSet.kills(networkId, name, now) {
 		return entry
+	}
+	if name.namespace == sidecar.SocketNamespaceStore {
+		return self.judgeStoreEntry(r, caller, view, networkId, registration, name, entry)
 	}
 	if name.namespace == sidecar.SocketNamespacePlatform {
 		// only urnetwork-edge's platform clients list a ur/ name, in the clear and with no claim, and §8 judges none
@@ -444,6 +448,48 @@ func (self *SocketsService) judgeEntry(
 	return entry
 }
 
+// Step 5 for an evs/store entry (D-SOCK-17, namespace_store.go), a branch like ur/'s: a sidecar of the network, never
+// an edge; no MayListen and no §8 grant on any tier, so an upgraded network's leftover local store still serves; the
+// claim checked as any other's, its body alone on a Community projection view; then the built-in ValidateListen.
+// nil when the namespace cannot decide.
+func (self *SocketsService) judgeStoreEntry(
+	r *http.Request,
+	caller *socketCaller,
+	view SocketGateView,
+	networkId connect.Id,
+	registration *sidecar.SocketRegistration,
+	name *socketParsedName,
+	entry *socketPageEntry,
+) *socketPageEntry {
+	if caller.edge || caller.principal.SidecarId == nil {
+		return entry
+	}
+	if !self.claimHolds(caller, view, networkId, registration, name) {
+		return entry
+	}
+	hooks, registered := self.namespaces.lookup(sidecar.SocketNamespaceStore)
+	if !registered {
+		return entry
+	}
+	err := hooks.ValidateListen(r.Context(), &SocketListenCheck{
+		NetworkId:        networkId,
+		ListenerClientId: caller.principal.ClientId,
+		SidecarId:        caller.principal.SidecarId,
+		Name:             name.name,
+		Namespace:        name.namespace,
+		Registration:     entry.stored,
+		View:             view,
+	})
+	switch {
+	case errors.Is(err, ErrSocketListenRefused):
+		return entry
+	case err != nil:
+		return nil
+	}
+	entry.verdict = socketEntryAllowed
+	return entry
+}
+
 // registration with §9.5's defaults applied, or false when one of its values is out of §9.5's bounds: a
 // negative version, in-flight count or max_streams, a weight past format's most, an app_mode, ALPN ids,
 // certified names or ACME names on a name that takes none, a list past its count (17.2.10's malformed), a name
@@ -487,7 +533,9 @@ func socketStoredRegistration(registration *sidecar.SocketRegistration, name *so
 	}
 	listenId := *registration.ListenId
 	stored.ListenId = &listenId
-	if name.namespace == sidecar.SocketNamespaceTls {
+	stored.StoreGenesis = bytes.Clone(registration.StoreGenesis)
+	switch name.namespace {
+	case sidecar.SocketNamespaceTls:
 		switch stored.AppMode {
 		case "":
 			stored.AppMode = socketDefaultTlsAppMode
@@ -495,8 +543,26 @@ func socketStoredRegistration(registration *sidecar.SocketRegistration, name *so
 		default:
 			return nil, false
 		}
-	} else if stored.AppMode != "" || 0 < len(stored.Alpn) {
+	case sidecar.SocketNamespaceStore:
+		// evs/store's mark and Genesis hash (D-SOCK-17); ValidateListen holds them to what the claim covers
+		switch stored.AppMode {
+		case sidecar.SocketStoreAppModeNetwork, sidecar.SocketStoreAppModeIsland:
+		default:
+			return nil, false
+		}
+		if len(stored.StoreGenesis) != format.StoreGenesisByteCount || 0 < len(stored.Alpn) {
+			return nil, false
+		}
+	default:
+		if stored.AppMode != "" || 0 < len(stored.Alpn) {
+			return nil, false
+		}
+	}
+	if name.namespace != sidecar.SocketNamespaceStore && 0 < len(stored.StoreGenesis) {
 		return nil, false
+	}
+	if len(stored.StoreGenesis) == 0 {
+		stored.StoreGenesis = nil
 	}
 	if stored.Protocol == "" {
 		switch name.namespace {
