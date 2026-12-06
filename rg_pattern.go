@@ -103,13 +103,12 @@ type rgPatternHit struct {
 // An immutable compiled pattern set. The syntax is retained for conservative
 // candidate extraction. Synthetic captures only carry assertions or byte classes.
 type rgCompiledPatterns struct {
-	expression      *syntax.Regexp
-	program         *rgPatternProgram
-	multiline       bool
-	invertMatch     bool
-	hasMaxCount     bool
-	maxCount        uint64
-	maxCountByMatch bool
+	expression  *syntax.Regexp
+	program     *rgPatternProgram
+	multiline   bool
+	invertMatch bool
+	hasMaxCount bool
+	maxCount    uint64
 }
 
 // One scoped Rust-dialect flag set.
@@ -210,10 +209,9 @@ func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSett
 	if err != nil {
 		return nil, err
 	}
-	compiled := &rgCompiledPatterns{expression: expression, program: executable, multiline: args.Multiline, invertMatch: args.InvertMatch}
 	// Ripgrep's multiline strategy treats LF as possible if a match can
 	// consume it or the pattern contains a line or text anchor.
-	usesMultilineQuota := func() bool {
+	usesMultilineSearch := func() bool {
 		for _, instruction := range executable.instructions {
 			switch instruction.op {
 			case rgPatternByte:
@@ -229,10 +227,13 @@ func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSett
 		}
 		return false
 	}
+	compiled := &rgCompiledPatterns{
+		expression: expression, program: executable, invertMatch: args.InvertMatch,
+		multiline: args.Multiline && usesMultilineSearch(),
+	}
 	if args.MaxCount != nil {
 		compiled.hasMaxCount = true
 		compiled.maxCount = *args.MaxCount
-		compiled.maxCountByMatch = args.Multiline && !args.InvertMatch && usesMultilineQuota()
 	}
 	return compiled, nil
 }
@@ -1715,26 +1716,39 @@ func rgPatternLineAt(text []byte, start int, number uint64) rgPatternLine {
 // Supplies absolute byte ranges to the caller. Returning false from the
 // visitor stops work, so file/result limits can stop without buffering hits.
 func (self *rgCompiledPatterns) scan(ctx context.Context, text []byte, visit func(rgPatternHit) bool) error {
+	_, err := self.scanWithProgress(ctx, text, visit, nil)
+	return err
+}
+
+// Reports settled nonselected lines in physical order before proceeding to
+// later selections. The optional line visitor can stop the scan like the hit
+// visitor. The returned limit reflects the primary search quota.
+func (self *rgCompiledPatterns) scanWithProgress(ctx context.Context, text []byte, visitHit func(rgPatternHit) bool, visitNonselectedLine func(rgPatternLine) bool) (limited bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
-	if len(text) == 0 || self.hasMaxCount && self.maxCount == 0 {
-		return nil
+	if self.hasMaxCount && self.maxCount == 0 {
+		return true, nil
+	}
+	if len(text) == 0 {
+		return false, nil
 	}
 	machine := newRgPatternMachine(self.program)
 	if self.multiline {
-		return self.scanMultiline(ctx, machine, text, visit)
+		return self.scanMultiline(ctx, machine, text, visitHit, visitNonselectedLine)
 	}
-	return self.scanLines(ctx, machine, text, visit)
+	return self.scanLines(ctx, machine, text, visitHit, visitNonselectedLine)
 }
 
 // Runs a line search with one limit unit per selected line.
-func (self *rgCompiledPatterns) scanLines(ctx context.Context, machine *rgPatternMachine, text []byte, visit func(rgPatternHit) bool) error {
+func (self *rgCompiledPatterns) scanLines(ctx context.Context, machine *rgPatternMachine, text []byte, visitHit func(rgPatternHit) bool, visitNonselectedLine func(rgPatternLine) bool) (limited bool, err error) {
 	var count uint64
-	for line := rgPatternLineAt(text, 0, 1); line.text.Start < len(text); line = rgPatternLineAt(text, line.text.End, line.number+1) {
-		if self.hasMaxCount && count == self.maxCount {
-			return ctx.Err()
+	for start, number := 0, uint64(1); start < len(text) && !limited; number++ {
+		if err := ctx.Err(); err != nil {
+			return limited, err
 		}
+		line := rgPatternLineAt(text, start, number)
+		start = line.text.End
 		end := line.text.End
 		if text[end-1] == '\n' {
 			end--
@@ -1742,107 +1756,141 @@ func (self *rgCompiledPatterns) scanLines(ctx context.Context, machine *rgPatter
 		matches := rgPatternMatches{machine: machine, text: text[line.text.Start:end], prevEnd: -1}
 		span, found, err := matches.take(ctx)
 		if err != nil {
-			return err
+			return limited, err
 		}
-		if self.invertMatch {
-			if !found {
-				count++
-				if !visit(rgPatternHit{LineNumber: line.number, Text: line.text, StartsSelection: true}) {
-					return nil
-				}
+		if found == self.invertMatch {
+			if visitNonselectedLine != nil && !visitNonselectedLine(line) {
+				return limited, ctx.Err()
 			}
-			continue
-		}
-		if !found {
 			continue
 		}
 		count++
-		first := true
-		for found {
-			hit := rgPatternHit{
-				LineNumber: line.number, Text: line.text, HasMatch: true, StartsSelection: first,
-				Match: rgPatternSpan{Start: line.text.Start + span.Start, End: line.text.Start + span.End},
-			}
-			if !visit(hit) {
-				return nil
-			}
-			first = false
-			span, found, err = matches.take(ctx)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return ctx.Err()
-}
-
-// Runs the program across the complete text, then locates the matched physical
-// lines without splitting the input ahead of the matcher.
-func (self *rgCompiledPatterns) scanMultiline(ctx context.Context, machine *rgPatternMachine, text []byte, visit func(rgPatternHit) bool) error {
-	matches := rgPatternMatches{machine: machine, text: text, prevEnd: -1}
-	line := rgPatternLineAt(text, 0, 1)
-	invertedLine := line
-	coveredEnd := 0
-	var count uint64
-	locate := func(pos int) rgPatternLine {
-		for line.text.End <= pos && line.text.End < len(text) {
-			line = rgPatternLineAt(text, line.text.End, line.number+1)
-		}
-		return line
-	}
-	emitInvertedUntil := func(end int) bool {
-		for invertedLine.text.Start < end {
-			if ctx.Err() != nil || self.hasMaxCount && count == self.maxCount {
-				return false
-			}
-			count++
-			if !visit(rgPatternHit{LineNumber: invertedLine.number, Text: invertedLine.text, StartsSelection: true}) {
-				return false
-			}
-			invertedLine = rgPatternLineAt(text, invertedLine.text.End, invertedLine.number+1)
-		}
-		return true
-	}
-
-	for !self.maxCountByMatch || count < self.maxCount {
-		span, ok, err := matches.take(ctx)
-		if err != nil {
-			return err
-		}
-		if !ok || span.Start == len(text) && text[len(text)-1] == '\n' {
-			break
-		}
-		first := locate(span.Start)
-		last := locate(max(span.Start, span.End-1))
+		limited = self.hasMaxCount && count == self.maxCount
+		hit := rgPatternHit{LineNumber: line.number, Text: line.text, StartsSelection: true}
 		if self.invertMatch {
-			if !emitInvertedUntil(first.text.Start) || self.hasMaxCount && count == self.maxCount {
-				return ctx.Err()
-			}
-			if invertedLine.text.Start < last.text.End {
-				invertedLine = rgPatternLineAt(text, last.text.End, last.number+1)
+			if !visitHit(hit) {
+				return limited, ctx.Err()
 			}
 			continue
 		}
-		newSelection := coveredEnd <= first.text.Start
-		// The match quota precedes grouping. A later match can extend the
-		// selected lines even when it starts within a previous selection.
-		if self.maxCountByMatch || newSelection {
-			if self.hasMaxCount && count == self.maxCount {
-				return nil
+		hit.HasMatch = true
+		for found {
+			hit.Match = rgPatternSpan{Start: line.text.Start + span.Start, End: line.text.Start + span.End}
+			if !visitHit(hit) {
+				return limited, ctx.Err()
 			}
-			count++
+			hit.StartsSelection = false
+			span, found, err = matches.take(ctx)
+			if err != nil {
+				return limited, err
+			}
 		}
-		coveredEnd = max(coveredEnd, last.text.End)
-		if !visit(rgPatternHit{
-			LineNumber: first.number, Text: rgPatternSpan{Start: first.text.Start, End: last.text.End},
-			Match: span, HasMatch: true, StartsSelection: newSelection,
-		}) {
-			return nil
+	}
+	return limited, ctx.Err()
+}
+
+// Restarts each primary lookup on the remaining suffix. Positive searches
+// advance by raw matches while inversion skips each matched physical region.
+func (self *rgCompiledPatterns) scanMultiline(ctx context.Context, machine *rgPatternMachine, text []byte, visitHit func(rgPatternHit) bool, visitNonselectedLine func(rgPatternLine) bool) (limited bool, err error) {
+	searchStart := 0
+	lineStart, lineNumber := 0, uint64(1)
+	checked := 0
+	var previousLine rgPatternLine
+	var count uint64
+
+	visitGapLine := visitNonselectedLine
+	if self.invertMatch {
+		visitGapLine = func(line rgPatternLine) bool {
+			return visitHit(rgPatternHit{LineNumber: line.number, Text: line.text, StartsSelection: true})
 		}
+	}
+	// Search only the proved prefix for terminators. A pending final line
+	// without LF is settled separately when the search ends.
+	visitGap := func(before int) bool {
+		for checked < before {
+			if ctx.Err() != nil {
+				return false
+			}
+			lf := bytes.IndexByte(text[checked:before], '\n')
+			if lf < 0 {
+				checked = before
+				break
+			}
+			checked += lf + 1
+			line := rgPatternLine{number: lineNumber, text: rgPatternSpan{Start: lineStart, End: checked}}
+			if visitGapLine != nil && !visitGapLine(line) {
+				return false
+			}
+			lineStart, lineNumber = checked, lineNumber+1
+		}
+		return ctx.Err() == nil
 	}
 
-	if self.invertMatch {
-		emitInvertedUntil(len(text))
+	stopped := false
+	var visitBefore func(int) bool
+	if visitGapLine != nil {
+		visitBefore = func(before int) bool {
+			stopped = !visitGap(searchStart + before)
+			return !stopped
+		}
 	}
-	return ctx.Err()
+	for searchStart < len(text) && !limited {
+		span, found, err := machine.findWithProgress(ctx, text[searchStart:], 0, visitBefore)
+		if err != nil || stopped {
+			return limited, err
+		}
+		if !found {
+			break
+		}
+		span.Start += searchStart
+		span.End += searchStart
+		// Each positive raw match is charged before its lines are selected
+		// or excluded, including an empty match abutting a previous one.
+		count++
+		limited = self.hasMaxCount && count == self.maxCount
+		if !visitGap(span.Start) || span.Start == len(text) && text[len(text)-1] == '\n' {
+			return limited, ctx.Err()
+		}
+		first := previousLine
+		if lineStart <= span.Start && lineStart < len(text) {
+			first = rgPatternLineAt(text, lineStart, lineNumber)
+		}
+		last := first
+		for matchLastByte := max(span.Start, span.End-1); last.text.End <= matchLastByte && last.text.End < len(text); {
+			last = rgPatternLineAt(text, last.text.End, last.number+1)
+		}
+		lineStart, lineNumber, checked = last.text.End, last.number+1, last.text.End
+
+		if self.invertMatch {
+			if visitNonselectedLine != nil {
+				for start, number := first.text.Start, first.number; start < last.text.End; number++ {
+					if ctx.Err() != nil {
+						return limited, ctx.Err()
+					}
+					line := rgPatternLineAt(text[:last.text.End], start, number)
+					if !visitNonselectedLine(line) {
+						return limited, ctx.Err()
+					}
+					start = line.text.End
+				}
+			}
+			searchStart = last.text.End
+			continue
+		}
+		if !visitHit(rgPatternHit{
+			LineNumber: first.number, Text: rgPatternSpan{Start: first.text.Start, End: last.text.End},
+			Match: span, HasMatch: true, StartsSelection: previousLine.text.End <= first.text.Start,
+		}) {
+			return limited, ctx.Err()
+		}
+		previousLine = last
+		searchStart = max(span.End, span.Start+1)
+	}
+
+	// Inversion selects the whole remaining gap once positive lookups end,
+	// including when the raw quota prevents looking for another match.
+	if visitGapLine != nil && (!limited || self.invertMatch) && visitGap(len(text)) && lineStart < len(text) {
+		visitGapLine(rgPatternLine{number: lineNumber, text: rgPatternSpan{Start: lineStart, End: len(text)}})
+	}
+	return limited, ctx.Err()
 }

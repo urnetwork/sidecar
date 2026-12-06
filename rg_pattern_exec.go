@@ -11,6 +11,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"regexp/syntax"
@@ -436,10 +437,17 @@ func (self *rgPatternMachine) add(queue *rgPatternQueue, offered rgPatternThread
 // Like ripgrep, a match can start at any byte position. Unicode consuming
 // instructions use valid UTF-8 encodings to match complete scalars.
 func (self *rgPatternMachine) find(ctx context.Context, text []byte, start int) (rgPatternSpan, bool, error) {
+	return self.findWithProgress(ctx, text, start, nil)
+}
+
+// At proved line boundaries, optionally report a lower bound on the next
+// match start, in the same coordinates as the input.
+func (self *rgPatternMachine) findWithProgress(ctx context.Context, text []byte, start int, visitBefore func(int) bool) (rgPatternSpan, bool, error) {
 	run, next := &self.first, &self.second
 	run.dense, next.dense = run.dense[:0], next.dense[:0]
 	var result rgPatternSpan
 	found := false
+	proved := start
 	for pos := start; pos <= len(text); pos++ {
 		if err := ctx.Err(); err != nil {
 			return rgPatternSpan{}, false, err
@@ -461,6 +469,26 @@ func (self *rgPatternMachine) find(ctx context.Context, text []byte, start int) 
 				instruction.byteRange.lo <= text[pos] && text[pos] <= instruction.byteRange.hi {
 				thread.pc = instruction.out
 				self.add(next, thread, text, pos+1)
+			}
+		}
+		if visitBefore != nil {
+			before := min(pos+1, len(text))
+			// Queues preserve offer order, so their first thread has
+			// the earliest start. A tentative match also holds back
+			// progress until it is discarded or delivered.
+			if len(next.dense) != 0 {
+				before = min(before, next.dense[0].start)
+			}
+			if found {
+				before = min(before, result.Start)
+			}
+			if proved < before {
+				crossedLine := text[before-1] == '\n' ||
+					proved+1 < before && bytes.IndexByte(text[proved:before-1], '\n') >= 0
+				if crossedLine && !visitBefore(before) {
+					return rgPatternSpan{}, false, ctx.Err()
+				}
+				proved = before
 			}
 		}
 		run.dense = run.dense[:0]

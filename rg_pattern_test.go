@@ -376,6 +376,109 @@ func TestRgPatternTrueMultilineMatchLimit(t *testing.T) {
 	}
 }
 
+// Each fresh multiline lookup can match an empty span against the end
+// of the same line. Ripgrep 15.2.0 charges that span as a separate lookup.
+func TestRgPatternTrueMultilineAdjacentEmptyQuota(t *testing.T) {
+	const text = "a\nb\n"
+	const pattern = "a|$|b"
+	firstLine := rgPatternSpan{Start: 0, End: 2}
+	secondLine := rgPatternSpan{Start: 2, End: 4}
+	all := []rgPatternHit{
+		{LineNumber: 1, Text: firstLine, Match: rgPatternSpan{Start: 0, End: 1}, HasMatch: true, StartsSelection: true},
+		{LineNumber: 1, Text: firstLine, Match: rgPatternSpan{Start: 1, End: 1}, HasMatch: true},
+		{LineNumber: 2, Text: secondLine, Match: rgPatternSpan{Start: 2, End: 3}, HasMatch: true, StartsSelection: true},
+		{LineNumber: 2, Text: secondLine, Match: rgPatternSpan{Start: 3, End: 3}, HasMatch: true},
+	}
+	cases := []struct {
+		flag    string
+		hits    []rgPatternHit
+		limited bool
+	}{
+		{flag: "-Unm1", hits: all[:1], limited: true},
+		{flag: "-Unm2", hits: all[:2], limited: true},
+		{flag: "-Unm3", hits: all[:3], limited: true},
+		{flag: "-Unm4", hits: all, limited: true},
+		{flag: "-Unm5", hits: all},
+		{flag: "-nm2", hits: []rgPatternHit{all[0], all[2]}, limited: true},
+	}
+	for _, c := range cases {
+		compiled := rgTestCompilePatterns(t, c.flag, pattern, "input")
+		var hits []rgPatternHit
+		limited, err := compiled.scanWithProgress(t.Context(), []byte(text), func(hit rgPatternHit) bool {
+			hits = append(hits, hit)
+			return true
+		}, nil)
+		if err != nil || limited != c.limited || !slices.Equal(hits, c.hits) {
+			t.Errorf("%s got (%+v, %v, %v), want (%+v, %v, nil)", c.flag, hits, limited, err, c.hits, c.limited)
+		}
+	}
+}
+
+// The raw search re-bases text anchors each time it advances the suffix,
+// while the reported spans keep their absolute file coordinates.
+func TestRgPatternTrueMultilineSuffixAnchor(t *testing.T) {
+	const text = "xa\n"
+	const pattern = "x|\\Aa"
+	line := rgPatternSpan{Start: 0, End: 3}
+	want := []rgPatternHit{
+		{LineNumber: 1, Text: line, Match: rgPatternSpan{Start: 0, End: 1}, HasMatch: true, StartsSelection: true},
+		{LineNumber: 1, Text: line, Match: rgPatternSpan{Start: 1, End: 2}, HasMatch: true},
+	}
+	if hits := rgTestPatternHits(t, rgTestCompilePatterns(t, "-Unm2", pattern, "input"), text); !slices.Equal(hits, want) {
+		t.Errorf("restarted search returned %+v, want %+v", hits, want)
+	}
+	if hits := rgTestPatternHits(t, rgTestCompilePatterns(t, "-nm2", pattern, "input"), text); !slices.Equal(hits, want[:1]) {
+		t.Errorf("line search returned %+v, want %+v", hits, want[:1])
+	}
+}
+
+// Inverted multiline search charges a positive lookup, skips that match's
+// physical lines, and selects complete gaps between successive lookups.
+func TestRgPatternTrueMultilineInvertedRawQuota(t *testing.T) {
+	const text = "one\ntwo\nx\npre a\nb\n"
+	const pattern = "x|a\nb"
+	hits := []rgPatternHit{
+		{LineNumber: 1, Text: rgPatternSpan{Start: 0, End: 4}, StartsSelection: true},
+		{LineNumber: 2, Text: rgPatternSpan{Start: 4, End: 8}, StartsSelection: true},
+		{LineNumber: 4, Text: rgPatternSpan{Start: 10, End: 16}, StartsSelection: true},
+		{LineNumber: 5, Text: rgPatternSpan{Start: 16, End: 18}, StartsSelection: true},
+	}
+	cases := []struct {
+		flags       string
+		text        string
+		hits        []rgPatternHit
+		nonselected []uint64
+		limited     bool
+	}{
+		{flags: "-Uvm1", text: text, hits: hits, nonselected: []uint64{3}, limited: true},
+		{flags: "-Uvm2", text: text, hits: hits[:2], nonselected: []uint64{3, 4, 5}, limited: true},
+		{flags: "-Uv", text: text, hits: hits[:2], nonselected: []uint64{3, 4, 5}},
+		{
+			flags: "-Uvm2", text: "x a\nb\nlast", nonselected: []uint64{1},
+			hits: []rgPatternHit{
+				{LineNumber: 2, Text: rgPatternSpan{Start: 4, End: 6}, StartsSelection: true},
+				{LineNumber: 3, Text: rgPatternSpan{Start: 6, End: 10}, StartsSelection: true},
+			},
+		},
+	}
+	for _, c := range cases {
+		compiled := rgTestCompilePatterns(t, c.flags, pattern, "input")
+		var gotHits []rgPatternHit
+		var nonselectedNumbers []uint64
+		limited, err := compiled.scanWithProgress(t.Context(), []byte(c.text), func(hit rgPatternHit) bool {
+			gotHits = append(gotHits, hit)
+			return true
+		}, func(line rgPatternLine) bool {
+			nonselectedNumbers = append(nonselectedNumbers, line.number)
+			return true
+		})
+		if err != nil || limited != c.limited || !slices.Equal(gotHits, c.hits) || !slices.Equal(nonselectedNumbers, c.nonselected) {
+			t.Errorf("%s on %q got (%+v, %v, %v, %v), want (%+v, %v, %v, nil)",
+				c.flags, c.text, gotHits, nonselectedNumbers, limited, err, c.hits, c.nonselected, c.limited)
+		}
+	}
+}
+
 // -U keeps one quota unit per selected line when the regex can rule out
 // LF. The strategy still depends on the expression when its LF branch
 // never matches the file.
@@ -563,5 +666,119 @@ func TestRgPatternInvertedFinalHitCancellation(t *testing.T) {
 	})
 	if visits != 1 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled inverted match got %d visits and error %v", visits, err)
+	}
+}
+
+// Cancels at a deterministic machine checkpoint if the scan enters the tail.
+type rgTestPatternScanContext struct {
+	context.Context
+	cancel     context.CancelFunc
+	checksLeft int
+}
+
+// The search loop checks the context as it advances through input.
+func (self *rgTestPatternScanContext) Err() error {
+	self.checksLeft--
+	if self.checksLeft == 0 {
+		self.cancel()
+	}
+	return self.Context.Err()
+}
+
+// A visitor can stop at a settled line before the remaining primary search.
+func TestRgPatternProgressStopsBeforeTail(t *testing.T) {
+	const prefix = "hit\ncontext\n"
+	text := []byte(prefix + strings.Repeat("q", 16*1024))
+	cases := []struct {
+		flags      string
+		pattern    string
+		wantEvents []int
+	}{
+		{flags: "-n", pattern: "hit", wantEvents: []int{1, -2}},
+		{flags: "-Un", pattern: "hit|\nX", wantEvents: []int{1, -2}},
+		{flags: "-vn", pattern: "hit", wantEvents: []int{-1, 2}},
+		{flags: "-Uvn", pattern: "hit|\nX", wantEvents: []int{-1, 2}},
+	}
+	for _, c := range cases {
+		compiled := rgTestCompilePatterns(t, c.flags, c.pattern, "input")
+		ctx, cancel := context.WithCancel(t.Context())
+		scanCtx := &rgTestPatternScanContext{Context: ctx, cancel: cancel, checksLeft: 128}
+		var events []int
+		limited, err := compiled.scanWithProgress(scanCtx, text, func(hit rgPatternHit) bool {
+			events = append(events, int(hit.LineNumber))
+			return hit.LineNumber < 2
+		}, func(line rgPatternLine) bool {
+			events = append(events, -int(line.number))
+			return line.number < 2
+		})
+		cancel()
+		if err != nil || limited || !slices.Equal(events, c.wantEvents) {
+			t.Errorf("%s got (%v, %v, %v), want (%v, false, nil)", c.flags, events, limited, err, c.wantEvents)
+		}
+	}
+}
+
+// Once the primary quota is spent, the caller owns any unchecked context
+// after the admitted match or line. The scanner reports only proved progress.
+func TestRgPatternProgressRespectsPrimaryLimit(t *testing.T) {
+	const text = "before\nhit hit\nunchecked\nhit\n"
+	cases := []struct {
+		flags      string
+		pattern    string
+		wantEvents []int
+	}{
+		{flags: "-m1", pattern: "hit", wantEvents: []int{-1, 2, 2}},
+		{flags: "-Um1", pattern: "hit|\nX", wantEvents: []int{-1, 2}},
+	}
+	for _, c := range cases {
+		compiled := rgTestCompilePatterns(t, c.flags, c.pattern, "input")
+		var events []int
+		limited, err := compiled.scanWithProgress(t.Context(), []byte(text), func(hit rgPatternHit) bool {
+			events = append(events, int(hit.LineNumber))
+			return true
+		}, func(line rgPatternLine) bool {
+			events = append(events, -int(line.number))
+			return true
+		})
+		if err != nil || !limited || !slices.Equal(events, c.wantEvents) {
+			t.Errorf("%s got (%v, %v, %v), want (%v, true, nil)", c.flags, events, limited, err, c.wantEvents)
+		}
+	}
+}
+
+// Live earlier branches and a tentative fallback keep potentially selected
+// physical lines out of the progress stream until the primary search settles.
+func TestRgPatternTrueMultilineProgressRetainsPossibleStarts(t *testing.T) {
+	cases := []struct {
+		pattern    string
+		text       string
+		wantEvents []int
+		wantMatch  rgPatternSpan
+	}{
+		{
+			pattern: "(?s:head\n.*end)|mid", text: "head\nmid\nend\n",
+			wantEvents: []int{1}, wantMatch: rgPatternSpan{Start: 0, End: 12},
+		},
+		{
+			pattern: "(?s:head\n.*end)|head", text: "head\ncontext\nlast",
+			wantEvents: []int{1, -2, -3}, wantMatch: rgPatternSpan{Start: 0, End: 4},
+		},
+	}
+	for _, c := range cases {
+		compiled := rgTestCompilePatterns(t, "-Un", c.pattern, "input")
+		var events []int
+		var matched rgPatternSpan
+		limited, err := compiled.scanWithProgress(t.Context(), []byte(c.text), func(hit rgPatternHit) bool {
+			events = append(events, int(hit.LineNumber))
+			matched = hit.Match
+			return true
+		}, func(line rgPatternLine) bool {
+			events = append(events, -int(line.number))
+			return true
+		})
+		if err != nil || limited || matched != c.wantMatch || !slices.Equal(events, c.wantEvents) {
+			t.Errorf("%q got (%v, %+v, %v, %v), want (%v, %+v, false, nil)",
+				c.pattern, events, matched, limited, err, c.wantEvents, c.wantMatch)
+		}
 	}
 }
