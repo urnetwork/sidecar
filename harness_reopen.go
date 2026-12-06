@@ -444,6 +444,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
+	if err := self.questions.restore(agent, path); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)
+	}
 	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	systemSeen := false
 	saltSeen := false
@@ -488,6 +493,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}()
 	if restoredWork {
 		agent.workChanged()
+	}
+	if agent.paused != nil {
+		if err := agent.Resume(ctx); err != nil {
+			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
+		}
 	}
 	self.listenSupport()
 	return agent, nil

@@ -422,6 +422,7 @@ type Harness struct {
 	workspaceCap    int64
 	observer        func(agentId Id, event *HarnessEvent)
 	ui              *HarnessUiBroker
+	questions       *harnessQuestions
 	stamper         *harnessEventStamper
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
@@ -504,6 +505,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		agents:          map[Id]*harnessAgent{},
 	}
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
+	harness.questions = newHarnessQuestions(harness, args.OpenRuns)
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs
@@ -542,6 +544,9 @@ func (self *Harness) Tools() *HarnessToolRegistry {
 // Emits event as agentId's (HarnessEventSink): stamped with its agent and next seq, refused where its type is not
 // registered, and handed to the agent's subscribers and the Harness's.
 func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
+	if event != nil && (event.Type == HarnessEventQuestion || event.Type == HarnessEventQuestionAnswered) {
+		return fmt.Errorf("%w: question events are emitted by the Harness", ErrHarnessEventInvalid)
+	}
 	_, err := self.publishEvent(agentId, event, nil)
 	return err
 }

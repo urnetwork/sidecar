@@ -1,0 +1,179 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestHarnessAskPersonAttendedWithoutPlan(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{300: true})
+	session := make(chan struct{})
+	closeSession := sync.OnceFunc(func() { close(session) })
+	defer closeSession()
+	detached := make(chan struct{})
+	view := world.harness.viewLog()
+	view.stateLock.Lock()
+	view.detachedHook = func(ended <-chan struct{}) {
+		if ended == session {
+			close(detached)
+		}
+	}
+	view.stateLock.Unlock()
+	person := &testHarnessCaller{pid: 100, confirmed: true, session: session}
+	agent, reply := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Name: "tester", Model: harnessTestModel, Watch: true})
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"ask", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Finished."))
+	if err := person.call(methods[HarnessDaemonMethodPrompt], &HarnessPromptParams{Agent: reply.Agent, Text: "Deliver the report."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil || request.Tainted || !request.Attended || request.RunId != agent.Run().Id() {
+		t.Fatalf("question: %+v", request)
+	}
+	if calls := world.router.made(); len(calls) != 1 {
+		t.Fatalf("the model ran before an answer: %d calls", len(calls))
+	}
+	peek := &HarnessEventsReply{}
+	if err := person.call(methods[HarnessDaemonMethodEvents], &HarnessEventsParams{Agent: reply.Agent}, peek); err != nil {
+		t.Fatal(err)
+	}
+	if peek.Work != nil || peek.Activity == nil || peek.Activity.Busy != AgentStateWaiting || peek.Activity.NeedsYou != 1 ||
+		peek.Activity.Oldest == nil || peek.Activity.Oldest.Kind != AgentWorkAttentionQuestion ||
+		peek.Activity.Oldest.Id != request.Id.String() || len(peek.Questions) != 1 || peek.Questions[0].Id != request.Id {
+		t.Fatalf("question without a plan: %+v", peek)
+	}
+	other := "  Deliver it to my drafts.  "
+	params := &HarnessRespondQuestionParams{
+		Agent: reply.Agent, Run: request.RunId, Response: &HarnessQuestionResponse{Id: request.Id,
+			Answers: []HarnessQuestionAnswer{{Question: 0, Other: &other}}},
+	}
+	answer := methods[HarnessDaemonMethodRespondQuestion]
+	for _, caller := range []*testHarnessCaller{{pid: 200}, {pid: 300, confirmed: true}} {
+		if err := caller.call(answer, params, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("non-person answer: %v", err)
+		}
+	}
+	if err := person.call(methods[HarnessDaemonMethodRespondUi], &HarnessRespondUiParams{Agent: reply.Agent,
+		Response: &HarnessUiResponse{Id: request.Id.String(), Acknowledged: true}}, nil); !errors.Is(err, ErrHarnessUiAnswerInvalid) {
+		t.Fatalf("UI response accepted as a question answer: %v", err)
+	}
+	secondView := &testHarnessCaller{pid: 200, confirmed: true}
+	if err := secondView.call(answer, params, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := person.call(answer, params, nil); !errors.Is(err, ErrHarnessQuestionNotPending) {
+		t.Fatalf("duplicate answer: %v", err)
+	}
+	events = log.until(t, HarnessEventQuestionAnswered)
+	resolved := events[len(events)-1].QuestionAnswered()
+	if resolved == nil || resolved.Source != HarnessQuestionPerson || !reflect.DeepEqual(resolved.Answers, params.Response.Answers) {
+		t.Fatalf("resolution: %+v", resolved)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if agent.Run().Tainted() {
+		t.Fatal("answering added taint")
+	}
+	text := testHarnessAskToolText(t, world.router.made()[1], "ask")
+	if !strings.Contains(text, `"other":"`+other+`"`) || strings.Contains(text, "Markdown file") {
+		t.Fatalf("the model saw %s", text)
+	}
+	closeSession()
+	select {
+	case <-detached:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch did not detach after the event session closed")
+	}
+	if world.harness.UiBroker().Attached(request.RunId) {
+		t.Fatal("a closed view still counts as attendance")
+	}
+	world.router.script(harnessToolsCall([3]string{"ask-again", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Finished unattended."))
+	harnessPromptIdle(t, agent, "Provide the result another way.")
+	events = log.until(t, HarnessEventQuestionAnswered)
+	resolved = events[len(events)-1].QuestionAnswered()
+	if resolved == nil || resolved.Source != HarnessQuestionUnattended || len(resolved.Decisions) != 1 ||
+		resolved.Decisions[0].Text() != "Decided for you: How should the report be delivered?: Text" {
+		t.Fatalf("unattended answer: %+v", resolved)
+	}
+}
+
+func TestHarnessAskPersonTimeoutWinsAtDeadline(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.QuestionTimeout = time.Second
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	args := strings.Replace(testHarnessAskArguments, `,"recommended":0`, "", 1)
+	world.router.script(harnessToolsCall([3]string{"expired", HarnessToolAskPerson, args}), harnessTextCall("Continued after timeout."))
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil || !request.Deadline.Equal(world.clock.Now().Add(settings.QuestionTimeout)) {
+		t.Fatalf("deadline: %+v", request)
+	}
+	world.clock.Advance(settings.QuestionTimeout)
+	response := &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}
+	if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), response); !errors.Is(err, ErrHarnessQuestionNotPending) {
+		t.Fatalf("answer at deadline: %v", err)
+	}
+	events = log.until(t, HarnessEventQuestionAnswered)
+	resolved := events[len(events)-1].QuestionAnswered()
+	if resolved == nil || resolved.Source != HarnessQuestionTimeout || len(resolved.Decisions) != 0 || len(resolved.Answers) != 1 ||
+		len(resolved.Answers[0].Choices) != 0 || resolved.Answers[0].Other != nil {
+		t.Fatalf("timeout: %+v", resolved)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if text := testHarnessAskToolText(t, world.router.made()[1], "expired"); !strings.Contains(text, harnessQuestionNoAnswer) {
+		t.Fatalf("tool result: %s", text)
+	}
+}
+
+func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	if err := agent.Run().Taint(t.Context(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"tainted", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Continued."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil || !request.Tainted {
+		t.Fatalf("tainted request: %+v", request)
+	}
+	answer := &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}
+	if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), answer); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	text := testHarnessAskToolText(t, world.router.made()[1], "tainted")
+	if !agent.Run().Tainted() || !strings.Contains(text, `"choices":[1]`) || strings.Contains(text, "Markdown") || strings.Contains(text, `"other"`) {
+		t.Fatalf("tainted choice turned into person text: %s", text)
+	}
+}
+
+func testHarnessAskToolText(t *testing.T, request *InferRequest, callId string) string {
+	t.Helper()
+	for _, message := range request.Messages {
+		if message.Role == InferRoleTool && message.ToolCallId == callId {
+			return message.Text()
+		}
+	}
+	encoded, _ := json.Marshal(request.Messages)
+	t.Fatalf("missing %s tool result in %s", callId, encoded)
+	return ""
+}
