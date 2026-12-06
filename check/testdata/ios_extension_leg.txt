@@ -362,6 +362,7 @@ settings_connect.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go
+settings_storage.go
 settings_validate.go
 sidecar.go
 sidecar_component.go
@@ -388,6 +389,7 @@ state_json.go
 state_log.go
 state_seal.go
 state_store.go
+storage_engines_none.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go
