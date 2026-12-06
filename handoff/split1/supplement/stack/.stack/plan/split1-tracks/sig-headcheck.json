@@ -1,0 +1,14 @@
+{
+  "track": "sig-headcheck",
+  "repos": "sidecar",
+  "after": "sig-seam-wire, sig-rows-config (step 2 of the nine; about 0.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/rpc_headcheck.go",
+    "sidecar/rpc_headcheck_proof.go",
+    "sidecar/config_client.go",
+    "sidecar/settings.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. HeadCheckProof and what devices keep: 64 KiB to 1 MiB (§6.5, §7.9's retain row), settings fields (HeadCheckMaxProofByteCount becomes a settings field, QD-702). Entries grow to about 3.6 KB, so check the retained-entry count by budget, not number. Tests: a gap of 1 MiB proves, past it answers NOT_FOUND."
+}

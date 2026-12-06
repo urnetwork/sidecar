@@ -1,0 +1,250 @@
+#!/usr/bin/env -S python3 -I
+"""The check a sidecar track passes before it lands.
+
+A full make check costs every track the whole repository, twice, so its price grows with
+both the code and the number of tracks. This tests what the track's change can reach:
+
+  - in each module the track changed, every package the change reaches through imports or
+    test imports, under both legs (plain and sidecar_testhooks);
+  - in a module that only depends on a changed one, go vet, which compiles its tests;
+  - check/'s rules, always, with -count=1, because go test caches on what a test opens and
+    not on what a go list it runs reads; the vulnerability scan among them only when the track
+    changes a shipped Go file or a module's requirements (QD-1227).
+
+Nothing here replaces make check: tip-check runs all of it on the tip of sidecar, which is
+what catches a change breaking a module it does not touch.
+
+usage: landcheck <track>
+exit:  0 passed; 1 a step failed; 64 usage; 65 no sidecar worktree on that track
+"""
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+LOWGO = ROOT + "/.stack/tools/lowgo"
+# Sets SIDECAR_TEST_TIME_FACTOR from the 1-minute load as a command starts, which a test's fixed waits are multiplied by
+# (the owner's QD-1673, 2026-12-02): a slow machine no longer fails a test whose code is right.
+TIMED = ROOT + "/.stack/tools/test-time-factor"
+MODULES = [".", "cli", "smtpproof", "mlsinterop"]
+# The default 10 minutes is a test's limit on an idle machine, not a shared one.
+TEST_TIMEOUT = "120m"
+# A change here is a whole module's business.
+MODULE_WIDE = {"go.mod", "go.sum", "dependencies.yml"}
+# These design inputs also require the packages that verify their registry and wire contracts.
+DESIGN_FILES = {"DESIGN.md", "RECORD.md", "DESIGN-DETAILS.md", "DESIGN-AMENDMENTS.md", "metadata_list.yml"}
+DESIGN_READERS = [".", "./protocol", "./evsservice", "./gkmservice", "./mcp", "./sidecartest", "./sidecartest/fault"]
+# Rules include the shipped-code vulnerability scan.
+RULES_TIMEOUT = "90m"
+# govulncheck scans the shipped legs, which compile no _test.go file, so only a change to a shipped Go file or to a
+# module's requirements can change its findings (QD-1227). tip-check still runs the scan on every tip of sidecar.
+VULN_SCAN_TEST = "^TestHygieneGovulncheck$"
+
+
+def changes_shipped_code(paths):
+    return any(
+        (path.endswith(".go") and not path.endswith("_test.go")) or os.path.basename(path) in MODULE_WIDE
+        or path.startswith("check/")  # the scan's own test and its rules live here
+        for path in paths
+    )
+
+
+def capture(args, cwd):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def step(label, args, cwd):
+    print("landcheck: " + label, flush=True)
+    if os.access(TIMED, os.X_OK):
+        args = [TIMED] + args
+    else:
+        print("landcheck: no " + TIMED + ", so fixed test waits are not scaled with the load", flush=True)
+    if subprocess.run(args, cwd=cwd, env={**os.environ, "LANDCHECK": "1"}).returncode != 0:
+        print("landcheck: FAILED at: " + label, flush=True)
+        sys.exit(1)
+
+
+def changed_paths(worktree):
+    base = capture(["git", "merge-base", "sidecar", "HEAD"], worktree).strip()
+    paths = set(capture(["git", "diff", "--name-only", base], worktree).split("\n"))
+    paths |= set(capture(["git", "ls-files", "--others", "--exclude-standard"], worktree).split("\n"))
+    paths.discard("")
+    return sorted(paths)
+
+
+def module_of(path):
+    for module in MODULES[1:]:
+        if path.startswith(module + "/"):
+            return module
+    return "."
+
+
+def is_inert(path):
+    return path.startswith("design/") or path.startswith("check/") or path.endswith(".md")
+
+
+def list_packages(worktree, module):
+    out = capture(
+        [LOWGO, "list", "-e", "-tags", "sidecar_testhooks",
+         "-json=ImportPath,Dir,Deps,TestImports,XTestImports", "./..."],
+        os.path.join(worktree, module),
+    )
+    decoder = json.JSONDecoder()
+    packages = []
+    at = 0
+    while True:
+        while at < len(out) and out[at].isspace():
+            at += 1
+        if at == len(out):
+            return packages
+        package, at = decoder.raw_decode(out, at)
+        package["module"] = module
+        packages.append(package)
+
+
+def owning_package(path, worktree, packages):
+    directory = os.path.join(worktree, os.path.dirname(path))
+    best = None
+    for package in packages:
+        dir_ = os.path.realpath(package["Dir"])
+        here = os.path.realpath(directory)
+        if here == dir_ or here.startswith(dir_ + os.sep):
+            if best is None or len(dir_) > len(os.path.realpath(best["Dir"])):
+                best = package
+    return best
+
+
+def reach(package, by_path):
+    """Everything a package's tests are built from, the package included."""
+    reached = {package["ImportPath"]}
+    reached.update(package.get("Deps") or [])
+    for imported in (package.get("TestImports") or []) + (package.get("XTestImports") or []):
+        reached.add(imported)
+        other = by_path.get(imported)
+        if other:
+            reached.update(other.get("Deps") or [])
+    return reached
+
+
+# Limit new Git blobs across the track's repositories before landing.
+BLOB_LIMIT = 50 * 1024 * 1024
+
+
+def oversized_blobs(track):
+    found = []
+    track_dir = os.path.join(ROOT, ".tracks", track)
+    for repo in sorted(os.listdir(track_dir)):
+        worktree = os.path.join(track_dir, repo)
+        if os.path.islink(worktree) or not os.path.isdir(os.path.join(worktree, ".git")) and not os.path.isfile(os.path.join(worktree, ".git")):
+            continue
+        try:
+            base = capture(["git", "merge-base", "sidecar", "HEAD"], worktree).strip()
+            objects = capture(["git", "rev-list", "--objects", base + "..HEAD"], worktree)
+        except subprocess.CalledProcessError:
+            continue
+        names = {}
+        for line in objects.splitlines():
+            sha, _, name = line.partition(" ")
+            if name:
+                names[sha] = name
+        if not names:
+            continue
+        batch = subprocess.run(["git", "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], cwd=worktree,
+                               input="\n".join(names) + "\n", capture_output=True, text=True, check=True).stdout
+        for line in batch.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1] == "blob" and int(parts[2]) > BLOB_LIMIT:
+                found.append((repo, names.get(parts[0], parts[0]), int(parts[2])))
+    return found
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: landcheck <track>", file=sys.stderr)
+        sys.exit(64)
+    track = sys.argv[1]
+    worktree = os.path.join(ROOT, ".tracks", track, "sidecar")
+    if not os.path.isdir(worktree):
+        print("landcheck: track " + track + " has no sidecar worktree", file=sys.stderr)
+        sys.exit(65)
+
+    big = oversized_blobs(track)
+    if big:
+        for repo, name, size in big:
+            print(f"landcheck: {repo}: {name} is {size / 1048576:.1f} MiB in this track's commits, over {BLOB_LIMIT // 1048576} MiB:"
+                  " remove it from the track's history (a build output or other large file must not be committed)", flush=True)
+        print("landcheck: FAILED at: oversized blobs", flush=True)
+        sys.exit(1)
+
+    paths = changed_paths(worktree)
+    if not paths:
+        print("landcheck: nothing changed since sidecar", flush=True)
+        return
+
+    packages = []
+    for module in MODULES:
+        packages.extend(list_packages(worktree, module))
+    by_path = {package["ImportPath"]: package for package in packages}
+
+    changed = set()
+    changed_modules = set()
+    wide_modules = set()
+    for path in paths:
+        if is_inert(path):
+            continue
+        module = module_of(path)
+        changed_modules.add(module)
+        if os.path.basename(path) in MODULE_WIDE:
+            wide_modules.add(module)
+            continue
+        owner = owning_package(path, worktree, packages)
+        if owner is None:
+            wide_modules.add(module)
+        else:
+            changed.add(owner["ImportPath"])
+    for package in packages:
+        if package["module"] in wide_modules:
+            changed.add(package["ImportPath"])
+
+    tested = []
+    compiled = []
+    for module in MODULES:
+        affected = sorted(
+            package["ImportPath"] for package in packages
+            if package["module"] == module and reach(package, by_path) & changed
+        )
+        if not affected:
+            continue
+        cwd = os.path.join(worktree, module)
+        if module in changed_modules:
+            step("go test in " + module, [LOWGO, "test", "-timeout", TEST_TIMEOUT] + affected, cwd)
+            step("go test -tags sidecar_testhooks in " + module,
+                 [LOWGO, "test", "-timeout", TEST_TIMEOUT, "-tags", "sidecar_testhooks"] + affected, cwd)
+            tested.extend(affected)
+        else:
+            step("go vet in " + module, [LOWGO, "vet"] + affected, cwd)
+            compiled.extend(affected)
+
+    if any(path in DESIGN_FILES or path.startswith("design/source/") for path in paths):
+        cwd = os.path.join(worktree, ".")
+        step("go test of the design's readers", [LOWGO, "test", "-timeout", TEST_TIMEOUT] + DESIGN_READERS, cwd)
+        step("go test -tags sidecar_testhooks of the design's readers",
+             [LOWGO, "test", "-timeout", TEST_TIMEOUT, "-tags", "sidecar_testhooks"] + DESIGN_READERS, cwd)
+        tested.extend(r for r in DESIGN_READERS if r not in tested)
+
+    rules = [LOWGO, "test", "-count=1", "-timeout", RULES_TIMEOUT, "-tags", "sidecar_check"]
+    scan_note = ""
+    if not changes_shipped_code(paths):
+        rules += ["-skip", VULN_SCAN_TEST]
+        scan_note = " (the vulnerability scan skipped: no shipped Go file or module requirement changed)"
+    step("check/'s rules" + scan_note, rules, os.path.join(worktree, "check"))
+
+    print("landcheck: passed; tested " + (", ".join(tested) or "no package")
+          + "; compiled only " + (", ".join(compiled) or "no package")
+          + "; check/'s rules ran. tip-check runs the rest of make check on the tip of sidecar.",
+          flush=True)
+
+
+if __name__ == "__main__":
+    main()

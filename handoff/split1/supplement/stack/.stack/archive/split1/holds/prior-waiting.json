@@ -1,0 +1,25 @@
+{
+  "sig-measure": {
+    "tracks": [
+      {
+        "track": "sig-measure",
+        "repos": "sidecar",
+        "tasks": []
+      }
+    ],
+    "reason": "Exact signature measurements are waiting on the required physical iOS and Windows browsers."
+  },
+  "storage-log-sequencer": {
+    "tracks": [
+      {
+        "track": "storage-log-sequencer",
+        "repos": "sidecar",
+        "tasks": [
+          "TEAM-M2-22"
+        ]
+      }
+    ],
+    "reason": "Historical real holder/dense scanner and allocation-only digest have qualified independently. The whole 4 MiB holder cap still needs source-backed replay state and a fallible exact-pin admission/reseed witness lifecycle across CACL, EVS and T9. No current holder-only independently safe next effect. Qualified transcript compatibility is archived for later integration.",
+    "handoff": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/README.md"
+  }
+}

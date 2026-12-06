@@ -1,0 +1,17 @@
+{
+  "track": "sig-links",
+  "repos": "sidecar",
+  "after": "sig-rows-config, sig-rows-bridge (step 2 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/config_invite.go",
+    "sidecar/config_invite_test.go",
+    "sidecar/identity_approve_admission.go",
+    "sidecar/identity_approvals.go",
+    "sidecar/rpc_pins.go",
+    "sidecar/identity_binding.go",
+    "sidecar/config_bootstrap.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Fixed layouts and pins take the hash (§7.9's invite fragment, the rpc pin record): the invite fragment is still 153 B with `inviter identity key's hash`, the invite MAC covers the hash, the first-use pin holds the hash (same 32 B), the safety number and pairing number take the hash (question sig-plan-safety-number-input), and the enrollment and approvals paths follow. No layout grows. Tests: vectors for the invite fragment, the join MAC, the safety number and the pairing number, byte-equal on every leg."
+}

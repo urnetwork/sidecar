@@ -1,0 +1,33 @@
+{
+  "track": "storage-queue",
+  "repos": "sidecar",
+  "after": "storage-cache, storage-migrate-clash, storage-revoke-at-api",
+  "lane": "any",
+  "tasks": [
+    "EVS1-M5-01"
+  ],
+  "files": [
+    "sidecar/evs_write.go",
+    "sidecar/evs_push.go",
+    "sidecar/evs_deposit.go",
+    "sidecar/evs_local_receive.go",
+    "sidecar/evs_local_publish.go",
+    "sidecar/identity_pending.go",
+    "sidecar/evs_client.go",
+    "sidecar/evs_component.go",
+    "sidecar/evs_settings.go",
+    "sidecar/sidecartest/fault/gate_m5.go",
+    "sidecar/evs_queue.go",
+    "sidecar/evs_queue_deliver.go",
+    "sidecar/evs_queue_read.go",
+    "sidecar/evs_queue_test.go",
+    "sidecar/evs_queue_deliver_test.go",
+    "sidecar/evs_queue_probe_test.go",
+    "sidecar/sidecartest/fault/fs130.go",
+    "sidecar/sidecartest/fault/fs130_test.go",
+    "sidecar/sidecartest/fault/fi32.go",
+    "sidecar/sidecartest/scenario_s14.go",
+    "sidecar/sidecartest/scenario_s14_test.go"
+  ],
+  "body": "Build `storage-queue`, track T46 of .stack/plan/STORAGE-814.md: Community's local storage and the cloud setup wizard, owner decisions 816 and 817 (with 814 and 815's memory rule), from the owner's handoff of 2026-12-01 (.stack/briefs/handoffs/handoff-2026-12-01-storage-islands.md). Read the plan's sections 0 to 3 and your track's section whole first, then STORAGE-HANDOFF.md at the sidecar repo's root and the DESIGN.md sections your track names (DESIGN.md governs where it and the plan differ, and you report the mismatch; DESIGN-COMPUTE.md for enclaves and the cloud adapters, DESIGN-UI.md for what the apps' screens need). The plan's questions are .stack/questions/storage-plan-*.md: build on the answers .stack/decisions/RESOLUTIONS.md records for them (the owner takes recommended options, and the plan is written to them); a part whose question is unanswered stays closed. It builds the write queue (§11.11's queue and settle rows): every push a device makes while its holder is away is journaled, never evicted, delivered in order once the holder is back with conflicts settling as evs's version checks settle them, a revocation first; and S14 (EVS1-M5-01). DESIGN: §11.11's queue and settle rows, D-EVS-76, D-SDK-37, D-MCP-36's device half, §7.10's queued revocation, FS-130, FI-32, §22.7's S14 (sidecartest/scenario.go, owner task EVS1-M5-01). What the code must do: `evs_queue.go` (every leg but ios_extension; phones need it, the git journal being desktop-only): records with queue_id, seq, kind (file write, deposit, record entry, outbox write, git update), a sealed content Blob, base (IfVersion or `queued:<id>`), effect_key and provenance, SENT attempts as the journal keeps them. Delivery: pending revocations first, then pushes in order, each sealed to the generation then current; PATH_CONFLICT kept against its queue_id and raising evs_conflict; git's 412 TIP to settle; a refused repo keeping its code; after a restart outcomes resolve from history, so no statement is sent twice. Reads show `queued:<id>` as the newest version. `EvsWriteResult.Queued{QueueId, Count}`; `QueueLookup(effectKey)`, `QueueStatus()` (the quiet sync status \"N changes waiting for <holder>\", never the bar). On Community with the holder unreachable, log statements answer `EVS_HOLDER_OFFLINE`, but a SidecarRevoke, which stays pending and goes first (a revoke past its `not_after`, question storage-plan-queued-revoke-expiry); a shared ref offline is accepted as an owned ref is. S14 (owner task EVS1-M5-01, registered in scenario.go by the design merge): F14, a Community device's write to the network store over `evs/store`, and the same write queued while the holder is away, run under the privacy harness and the schema guard; FI-32's oracle is bound here. Tests: `cd sidecar && lowgo test -count=1 -tags sidecar_testhooks . ./sidecartest/... -run 'EvsQueue|Fs130|Fi32|S14'`, the probe alone, then landcheck. They prove: FS-130 and FI-32 (ApplyThenDrop on each delivery; D killed between queuing and delivery; I killed after a commit before its answer; each push committing once; a week offline with 10,000 changes); the queue's working-set probe; S14 on T2. Register the schedules for FS-130, FI-32 (sidecartest/fault) where this track's section says so, on T2, leaving exhaustive schedules to the review phase. Ledger task EVS1-M5-01 (question storage-plan-task-ids): mark it with task-draft once its Provides land. Shared lists you touch: sidecar/sidecartest/fault/gate_m5.go (registration lines); keep both sides' entries at track-sync. Hold the handoff's rules in every change: evs and the storage service stay keyless and no URnetwork component sees plaintext; one evs code path with two backends, the conformance suites on both; Pro and Team unchanged, every Community rule conditioned on the tier; every new path streams under §11.15's 4 MiB working set through Blobs, with a child-process working-set test (sidecartest/heapprobe or the Blobs commit's probe) that fails on the code before it; storage, migration, pairing and cloud acts are the person's, confirmed, never an agent's or an MCP tool's; the design changes only through design/source/ and build.sh, and no track edits DESIGN.md. The owner answered the plan's five open items on 2026-12-02 (RESOLUTIONS.md simplify-d-quota-18, simplify-d-bridge-30, simplify-d-team-42-removal, simplify-d-mail-22, simplify-mail-paired-wakes): D-QUOTA-18 adopted (QD-1680: storage-grace-pass sets `ChosenEndReasons` to {customer_cancel}); D-BRIDGE-30 adopted (QD-1681: storage-bridge-derive turns the narrowing on, with the signed Community marker); D-TEAM-42's removal clause declined (QD-1682: `Sidecar.FilePairedAdmission`'s re-admission is not built, storage-moves); D-MAIL-22's phone clause adopted (QD-1683: storage-mail-remote-send builds the desktop-proves route alone for a phone receiver); and a push wake for a closed paired app in v1 (QD-1684: the new track storage-mail-paired-wake). Build to those answers where your track touches them. Test with direct go test on the packages you touch (both legs where the package has testhooks), never a whole-suite test.sh, and pass landcheck before you land. Draft-phase rules hold: build each piece for real, a check you do not build fails closed, every limit is a settings field (QD-702), and every gap goes under incomplete."
+}

@@ -1,0 +1,30 @@
+{
+  "gvisor": {
+    "bundle": "gvisor.bundle",
+    "bytes": 1290147513,
+    "commit": "7c36ce1ab34e9d66e196d4cc99febb65b7d96419",
+    "ref_trees": {
+      "refs/heads/canonical-build-lock": "c6d50def27e9808647343ab9ea476e72d071e965",
+      "refs/heads/sidecar": "f93228784fa7871159c109e8f8f1e707d3d8ac4a"
+    },
+    "refs": {
+      "refs/heads/canonical-build-lock": "ea2498a59c73d9f1b6d5b3f32d8a9b20b36506ee",
+      "refs/heads/sidecar": "7c36ce1ab34e9d66e196d4cc99febb65b7d96419"
+    },
+    "sha256": "2c925b4a278f78dc9cdd6b33a9d185ac61c19b8777c0aa7fff8816b52d1a5433",
+    "tree": "f93228784fa7871159c109e8f8f1e707d3d8ac4a"
+  },
+  "quic-go": {
+    "bundle": "quic-go.bundle",
+    "bytes": 18347735,
+    "commit": "dea870c3e5e6f20e98f0ff2ba38c06d877d1e521",
+    "ref_trees": {
+      "refs/heads/sidecar": "bef582509fafa0b356efb7ae55ac4c680859e861"
+    },
+    "refs": {
+      "refs/heads/sidecar": "dea870c3e5e6f20e98f0ff2ba38c06d877d1e521"
+    },
+    "sha256": "5b0754b0ba475faed6620a2cd86c1e86aed8b2ba268f3dde2818a31c08e2c562",
+    "tree": "bef582509fafa0b356efb7ae55ac4c680859e861"
+  }
+}

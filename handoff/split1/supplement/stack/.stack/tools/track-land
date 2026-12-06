@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Lands a track: fast-forwards each repo's sidecar branch to the track's branch, under a
+# per-repo lock. Every check runs before any repo moves, so a refused landing changes
+# nothing. A track already containing sidecar is the only thing that may land, which
+# keeps this a fast-forward: run track-sync, rebuild and retest, then land.
+#
+# With --merge, commits that landed while the track was retesting are merged in under the
+# lock and the result is compiled before it lands, so a track never races the others to
+# retest. A clean textual merge can still break the build, which is what the compile
+# step is for.
+#
+# usage: track-land [--merge] <track>
+# exit:  0 landed; 3 refused (dirty, or sidecar moved: sync and retest); 4 the merge
+#        conflicts (run track-sync, resolve, retest); 5 lock timeout; 6 the merged tree
+#        does not compile (fix it on the track, retest, land again)
+set -uo pipefail
+ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P) || exit 2
+LOCKS=$ROOT/.stack/locks
+merge=0
+if [ "${1:-}" = --merge ]; then merge=1; shift; fi
+[ $# -eq 1 ] || { echo "usage: track-land [--merge] <track>" >&2; exit 64; }
+track=$1
+dir=$ROOT/.tracks/$track
+[ -d "$dir" ] || { echo "no such track: $track" >&2; exit 65; }
+mkdir -p "$LOCKS"
+
+repos=()
+for path in "$dir"/*; do
+  [ -L "$path" ] && continue
+  [ -e "$path/.git" ] || continue
+  repos+=("$(basename "$path")")
+done
+[ ${#repos[@]} -gt 0 ] || { echo "track $track has no worktrees" >&2; exit 65; }
+# sorted order, so two tracks sharing repos never deadlock
+IFS=$'\n' sorted=($(printf '%s\n' "${repos[@]}" | sort)); unset IFS
+
+held=()
+release() {
+  for repo in ${held[@]+"${held[@]}"}; do rm -rf "$LOCKS/$repo"; done
+}
+trap release EXIT
+
+acquire() {
+  local repo=$1 waited=0 owner
+  while ! mkdir "$LOCKS/$repo" 2>/dev/null; do
+    owner=$(cat "$LOCKS/$repo/pid" 2>/dev/null || true)
+    # a lock whose owner died must not stall every later landing
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+      rm -rf "$LOCKS/$repo"
+      continue
+    fi
+    waited=$((waited + 1))
+    [ $waited -lt 1200 ] || { echo "timed out waiting for the $repo lock" >&2; exit 5; }
+    sleep 1
+  done
+  echo $$ > "$LOCKS/$repo/pid"
+  held+=("$repo")
+}
+for repo in "${sorted[@]}"; do acquire "$repo"; done
+
+# compiles a merged worktree: every package, and in the sidecar repo the test files too,
+# because two tracks adding one test helper merge cleanly and break everyone's tests
+compiles() {
+  local wt=$1 repo=$2
+  [ -f "$wt/go.mod" ] || return 0
+  ( cd "$wt" && "$ROOT/.stack/tools/lowgo" build ./... ) || return 1
+  if [ "$repo" = sidecar ]; then
+    ( cd "$wt" && "$ROOT/.stack/tools/lowgo" vet ./... ) || return 1
+    ( cd "$wt/cli" && "$ROOT/.stack/tools/lowgo" build ./... ) || return 1
+  fi
+}
+
+if [ $merge -eq 1 ]; then
+  for repo in "${sorted[@]}"; do
+    wt=$dir/$repo
+    if [ -n "$(git -C "$wt" status --porcelain)" ]; then
+      echo "refused: $wt has uncommitted changes" >&2; exit 3
+    fi
+    git -C "$wt" merge-base --is-ancestor sidecar HEAD && continue
+    if ! git -C "$wt" merge -q -m "Merge sidecar into the $track track" sidecar 2>/dev/null; then
+      git -C "$wt" merge --abort 2>/dev/null
+      echo "refused: merging sidecar into $repo conflicts; run track-sync $track, resolve, retest, then land" >&2
+      exit 4
+    fi
+    if ! compiles "$wt" "$repo"; then
+      echo "refused: $repo does not compile once merged with sidecar; fix it on the track, retest, then land" >&2
+      exit 6
+    fi
+  done
+fi
+
+for repo in "${sorted[@]}"; do
+  main=$ROOT/$repo
+  wt=$dir/$repo
+  if [ "$(git -C "$main" branch --show-current)" != sidecar ]; then
+    echo "refused: $main is not on sidecar" >&2; exit 3
+  fi
+  if [ -n "$(git -C "$main" status --porcelain)" ]; then
+    echo "refused: $main has uncommitted changes" >&2; exit 3
+  fi
+  if [ -n "$(git -C "$wt" status --porcelain)" ]; then
+    echo "refused: $wt has uncommitted changes" >&2; exit 3
+  fi
+  if ! git -C "$main" merge-base --is-ancestor sidecar "sc/$track"; then
+    echo "refused: $repo's sidecar moved; run track-sync $track, rebuild, retest, then land" >&2
+    exit 3
+  fi
+done
+
+for repo in "${sorted[@]}"; do
+  before=$(git -C "$ROOT/$repo" log -1 --format=%h)
+  git -C "$ROOT/$repo" merge -q --ff-only "sc/$track" || { echo "fast-forward failed in $repo" >&2; exit 3; }
+  echo "$repo: sidecar $before -> $(git -C "$ROOT/$repo" log -1 --format=%h)"
+done

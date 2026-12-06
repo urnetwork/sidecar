@@ -1,0 +1,17 @@
+{
+  "track": "sig-sizes",
+  "repos": "sidecar",
+  "after": "sig-switch-identity, storage-engine-local (step 2 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/evs_format_client.go",
+    "sidecar/evsservice/epoch_commit.go",
+    "sidecar/gkmservice",
+    "sidecar/directory_card.go",
+    "sidecar/directory_repo_file.go",
+    "sidecar/protocol/evs.proto",
+    "sidecar/protocol/gkm.proto"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. New size limits from §11.6, §10.6 and §16.11: EvsPush at most 5 KiB signed, log page at most 290 KiB, ReaderKey 4.7 KB, ReaderWrap and DelegationWrap about 4.7 KB, GenRotate about 3.8 KB; directory card payload at most 12,800 B and repo announcements 8 KiB. Every size is a settings field; budgets in testdata and the metadata list follow §22.8. Update the size tests; measure the write budget against the §19.9 numbers."
+}

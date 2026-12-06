@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Creates or reopens a track: a directory holding a git worktree of each named repo on
+# branch sc/<track> (cut from sidecar), plus a symlink to every other sibling so that
+# relative go.mod replaces resolve exactly as they do in the monoroot.
+#
+# usage: track-new <track> <repo> [<repo>...]
+set -euo pipefail
+ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P) || exit 2
+[ $# -ge 2 ] || { echo "usage: track-new <track> <repo> [<repo>...]" >&2; exit 64; }
+track=$1
+shift
+dir=$ROOT/.tracks/$track
+mkdir -p "$dir"
+for repo in "$@"; do
+  [ -d "$ROOT/$repo/.git" ] || { echo "not a repo in the monoroot: $repo" >&2; exit 65; }
+  # a symlink from an earlier track-new gives way to a real worktree
+  [ -L "$dir/$repo" ] && rm "$dir/$repo"
+  [ -e "$dir/$repo" ] && continue
+  if git -C "$ROOT/$repo" show-ref --verify --quiet "refs/heads/sc/$track"; then
+    git -C "$ROOT/$repo" worktree add -q "$dir/$repo" "sc/$track"
+  else
+    git -C "$ROOT/$repo" worktree add -q -b "sc/$track" "$dir/$repo" sidecar
+  fi
+done
+for entry in "$ROOT"/*; do
+  name=$(basename "$entry")
+  [ -e "$dir/$name" ] || [ -L "$dir/$name" ] || ln -s "../../$name" "$dir/$name"
+done
+echo "track $track ready at $dir"
+for repo in "$@"; do
+  printf '  %-10s %s %s\n' "$repo" "$(git -C "$dir/$repo" branch --show-current)" "$(git -C "$dir/$repo" log -1 --format=%h)"
+done

@@ -1,0 +1,19 @@
+{
+  "track": "sig-token-keys",
+  "repos": "server",
+  "after": "sig-measure, tls-signin-charge-api (step 4 of the nine; about 2 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "server/oauth/keys.go",
+    "server/oauth/service_token.go",
+    "server/oauth/admin_token.go",
+    "server/oauth/client_credentials.go",
+    "server/oauth/exchange.go",
+    "server/oauth/revocation_object.go",
+    "server/oauth/edge_login.go",
+    "server/oauth/token.go",
+    "server/oauth/urcli.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Tokens under two keys (§7.8, D-TEAM-43). Each `kid` names a pair: RSA-3072 (PS256, 384 B) and ML-DSA-65 (3,309 B) over the JWS signing input; alg `PS256+ML-DSA-65`, signature the two joined, both must verify; a verifier takes that alg alone. Which tokens: admin, service, client-credentials, charge grants, the edge-login token a sidecar's front reads, `rev/` objects; the network and client tokens of `admin_refused` clients (session/by_jwt*.go) in the next track. ID tokens for outside relying parties: RS256 with the kid's RSA key alone. Key files: `warpctl oauth keygen` writes the pair in one file (a warp track). Keep the old ES256 path readable only until the new verifiers have shipped in the same tree, then delete it in sig-token-verify. Tests: one signature true and one false is refused, either way; a wrong kid refuses; a 6 KB token passes through the test front."
+}

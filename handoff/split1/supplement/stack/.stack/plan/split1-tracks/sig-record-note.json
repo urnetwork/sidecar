@@ -1,0 +1,14 @@
+{
+  "track": "sig-record-note",
+  "repos": "sidecar",
+  "after": "sig-switch-identity (step 2 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/record_log.go",
+    "sidecar/record_log_note.go",
+    "sidecar/protocol/record.proto",
+    "sidecar/protocol/record.pb.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. The record log's second key (RECORD.md 10.2, `LogSettingsBody.note_mldsa_public_key = 7`): each note carries an Ed25519 log signature and an ML-DSA-44 cosignature (the c2sp tlog-cosignature type named in RECORD.md, 1,312 B key), and a verifier needs both. Check the c2sp text before building (owner step: read it from its repository; this track builds to RECORD.md). Migrate nothing."
+}

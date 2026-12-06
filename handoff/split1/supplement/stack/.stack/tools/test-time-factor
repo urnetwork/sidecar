@@ -1,0 +1,47 @@
+#!/usr/bin/env -S python3 -I
+"""Gives tests longer waits while this machine is busy (the owner's QD-1673, S-GOV-3).
+
+A test's fixed wait only stops a broken test from hanging. A wait that is ample on an idle machine is too short
+on a busy one, and then a test fails while the code is right. The tests multiply their waits by the number in
+SIDECAR_TEST_TIME_FACTOR (sidecar/sidecartest/timefactor.go, sdk/wait_guard_test.go). This sets that number from
+the 1-minute load average, each time a command starts.
+
+usage: test-time-factor                 prints the factor for the load now
+       test-time-factor <command...>    runs the command with the factor set
+
+A factor the caller already set is kept, so a run can ask for its own.
+
+The factor is the load for each core, doubled, rounded up, and held between FLOOR and CEILING. It is doubled
+because the reading is taken once, when a command starts, and concurrent work can raise the load after that.
+exit: the command's own status; 127 when it cannot start
+"""
+import math
+import os
+import sys
+
+VARIABLE = "SIDECAR_TEST_TIME_FACTOR"
+# Bound the multiplier for the tests’ fixed waits.
+FLOOR = 2
+CEILING = 10
+MARGIN = 2
+
+
+def factor(load, cores):
+    return min(CEILING, max(FLOOR, math.ceil(MARGIN * load / max(cores, 1))))
+
+
+def main():
+    current = os.environ.get(VARIABLE) or str(factor(os.getloadavg()[0], os.cpu_count() or 1))
+    if len(sys.argv) == 1:
+        print(current)
+        return
+    os.environ[VARIABLE] = current
+    try:
+        os.execvp(sys.argv[1], sys.argv[1:])
+    except OSError as error:
+        print(f"test-time-factor: {sys.argv[1]}: {error.strerror}", file=sys.stderr)
+        sys.exit(127)
+
+
+if __name__ == "__main__":
+    main()

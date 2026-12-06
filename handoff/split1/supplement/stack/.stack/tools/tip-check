@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Runs the integrated gate against each new Sidecar tip in a dedicated worktree.
+# Sibling repositories are snapshotted into detached worktrees for each run.
+# The gate writes each result to state/tip-check.txt and stops on a failure.
+# usage: tip-check
+set -uo pipefail
+ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P) || exit 2
+tools=$ROOT/.stack/tools
+state=$ROOT/.stack/state/tip-check.txt
+logs=$ROOT/.stack/scratch/tip-check
+SNAPSHOT="connect server build sdk operator-core sn warp tests minio"
+locks=$ROOT/.stack/locks
+for repo in $SNAPSHOT; do
+  [ -d "$ROOT/$repo/.git" ] || continue
+  if ! git -C "$ROOT/$repo" show-ref --verify --quiet refs/heads/sidecar; then
+    printf '%s\n' "tip-check: prepare $repo's local sidecar ref at its verified source pin" >&2
+    exit 3
+  fi
+done
+mkdir -p "$logs" "$locks" || exit 3
+touch "$state" || exit 3
+dir=$ROOT/.tracks/tip-check
+lockdir=$locks/tip-check.lock
+if ! mkdir "$lockdir" 2>/dev/null; then
+  holder=$(cat "$lockdir/pid" 2>/dev/null)
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "tip-check: another tip-check (pid $holder) holds $lockdir; not starting" >&2; exit 4
+  fi
+  rm -rf "$lockdir"; mkdir "$lockdir" || { echo "tip-check: cannot take $lockdir" >&2; exit 4; }
+fi
+echo $$ >"$lockdir/pid"
+trap 'rm -rf "$lockdir"' EXIT
+"$tools/track-new" tip-check sidecar >/dev/null || exit 3
+worktree=$dir/sidecar
+# each snapshot sibling: a detached worktree in place of track-new's symlink
+for repo in $SNAPSHOT; do
+  [ -d "$ROOT/$repo/.git" ] || continue
+  [ -L "$dir/$repo" ] && rm "$dir/$repo"
+  if [ ! -e "$dir/$repo" ]; then
+    git -C "$ROOT/$repo" worktree add -q --detach "$dir/$repo" sidecar || { echo "tip-check: cannot add $repo's snapshot worktree" >&2; exit 3; }
+  fi
+done
+# the default 10 minutes is a test's limit on an idle machine, not a shared one
+export GOFLAGS="-timeout=60m ${GOFLAGS:-}"
+export LANDCHECK=1
+# A test's fixed waits are multiplied by SIDECAR_TEST_TIME_FACTOR, which test-time-factor sets from the 1-minute load as
+# each go command starts (the owner's QD-1673, 2026-12-02), so a slow machine no longer fails a test whose code is right.
+# Every test run below goes through $timed. Without that tool the waits keep their written length.
+export PATH="$tools:$PATH"
+timed=()
+go_command=lowgo
+if [ -x "$tools/test-time-factor" ]; then
+  timed=("$tools/test-time-factor")
+  go_command="test-time-factor lowgo"
+else
+  echo "tip-check: no $tools/test-time-factor, so fixed test waits are not scaled with the load" >&2
+fi
+# Checks Server and SDK separately from the Sidecar Makefile.
+server_checks() {
+  [ -d "$dir/server" ] && [ ! -L "$dir/server" ] || return 0
+  echo "== server: go vet ./... (untagged)"
+  (cd "$dir/server" && "$tools/lowgo" vet ./...) || return 1
+  echo "== server: the root package's audits"
+  "${timed[@]+"${timed[@]}"}" "$ROOT/.stack/server-test.sh" "$dir/server" -count=1 -timeout 20m \
+    -run '^(TestAdminUserIdReadsClassified|TestCompetitionDistributedMigrationIsProspectiveAndPreservesSingleton|TestCompetitionDistributedMigrationFollowsPublishedFinalizationPrefix|TestReleaseGateServicesSuiteRejectsChangedOauthKey)$' . || return 1
+  # Checks Server's EVS routes against the pinned Connect API specification.
+  echo "== server: evshost's routes against connect's bringyour.yml"
+  "${timed[@]+"${timed[@]}"}" "$ROOT/.stack/server-test.sh" "$dir/server" -count=1 -timeout 20m \
+    -run '^TestEngineRoutesAreBringyourYmlsEvsOperations$' ./evshost || return 1
+  # The SDK uses direct package tests in both modes.
+  [ -d "$dir/sdk" ] && [ ! -L "$dir/sdk" ] || return 0
+  echo "== sdk: go vet ./... (untagged)"
+  (cd "$dir/sdk" && "$tools/lowgo" vet ./...) || return 1
+  echo "== sdk: the root package's tests (untagged)"
+  (cd "$dir/sdk" && "${timed[@]+"${timed[@]}"}" "$tools/lowgo" test -count=1 -timeout 120m .) || return 1
+  echo "== sdk: the root package's tests (sidecar_testhooks)"
+  (cd "$dir/sdk" && "${timed[@]+"${timed[@]}"}" "$tools/lowgo" test -count=1 -timeout 120m -tags sidecar_testhooks .) || return 1
+}
+# The MinIO script's nonzero statuses fail this leg.
+minio_checks() {
+  [ -d "$dir/minio" ] && [ ! -L "$dir/minio" ] || return 0
+  echo "== minio: the shipped leg's govulncheck rule"
+  (cd "$dir/minio" && GO="$tools/lowgo" buildscripts/sidecar-vulncheck.sh) || return 1
+}
+first=1
+while :; do
+  tip=$(git -C "$ROOT/sidecar" rev-parse sidecar)
+  last=$(tail -1 "$state")
+  if [ "$tip" = "$(echo "$last" | cut -d' ' -f1)" ]; then
+    if [ $first -eq 0 ] || [ "$(echo "$last" | cut -d' ' -f2)" = green ]; then
+      first=0
+      sleep 60
+      continue
+    fi
+  fi
+  first=0
+  # one moment of every repo: the siblings' sidecar tips, read right after sidecar's
+  : >"$logs/$tip.siblings"
+  for repo in $SNAPSHOT; do
+    [ -d "$dir/$repo" ] && [ ! -L "$dir/$repo" ] || continue
+    sibling=$(git -C "$ROOT/$repo" rev-parse sidecar) || { echo "tip-check: no sidecar branch in $repo" >&2; exit 3; }
+    git -C "$dir/$repo" checkout -q --detach "$sibling" || { echo "tip-check: cannot move $repo's snapshot to $sibling" >&2; exit 3; }
+    echo "$repo $sibling" >>"$logs/$tip.siblings"
+  done
+  git -C "$worktree" merge -q --ff-only "$tip" || { echo "tip-check: cannot fast-forward to $tip" >&2; exit 3; }
+  started=$(date +%s)
+  if (cd "$worktree" && make check GO="$go_command" TEST_TIMEOUT=120m) >"$logs/$tip.log" 2>&1 &&
+    server_checks >>"$logs/$tip.log" 2>&1 &&
+    minio_checks >>"$logs/$tip.log" 2>&1; then
+    echo "$tip green $(date -u +%FT%TZ) $(($(date +%s) - started))s" >>"$state"
+    rm -f "$logs/$tip.log" "$logs/$tip.siblings"
+  else
+    echo "$tip red $(date -u +%FT%TZ) $(($(date +%s) - started))s" >>"$state"
+    echo "tip-check: make check or the server checks failed at $tip; log at $logs/$tip.log (siblings in $logs/$tip.siblings)"
+    grep -nE '^(--- FAIL|FAIL|panic:|#|make: |== server|== sdk|== minio|vet: |Vulnerability #|[^ ]+\.go:[0-9]+:[0-9]+: )' "$logs/$tip.log" | tail -30
+    exit 1
+  fi
+done

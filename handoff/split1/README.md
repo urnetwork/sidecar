@@ -2,6 +2,8 @@
 
 This packet contains nine self-contained Git bundles at the handoff's pinned commits, plus the exact ownership ledger. The receiving developer owns the 110 Storage and Signatures tracks in SPLIT1.md.
 
+The [SPLIT1 supplement](supplement/README.md) contains the pinned fork bundles, gate definitions, per-track plans and archived hold notes.
+
 In a checkout of Sidecar main, fetch the bundle objects using Git LFS.
 
 ```sh

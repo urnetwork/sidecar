@@ -1,0 +1,31 @@
+{
+  "track": "sig-switch-identity",
+  "repos": "sidecar server sdk",
+  "after": "sig-switch-share, sig-switch-recovery, sig-switch-delegation, sig-switch-forward, sig-seam-server, sig-seam-sdk (step 2 of the nine; about 3 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/identity_keys.go",
+    "sidecar/identity_sign.go",
+    "sidecar/identity_binding.go",
+    "sidecar/identity_act.go",
+    "sidecar/rpc_hello_test.go",
+    "sidecar/enclave_formats.go",
+    "sidecar/enclave_guest.go",
+    "sidecar/mls_credential.go",
+    "sidecar/testdata/agents",
+    "sidecar/testdata/binding",
+    "sidecar/testdata/config",
+    "sidecar/testdata/core",
+    "sidecar/testdata/enclave",
+    "sidecar/testdata/evs",
+    "sidecar/testdata/gkm",
+    "sidecar/testdata/record",
+    "sidecar/testdata/revoke_plan",
+    "sidecar/testdata/socket",
+    "sidecar/testdata/tls",
+    "server/model/sidecar_identity_model.go",
+    "sdk/device_sidecar_host.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Switch the identity key: the widest change, last. `identityKeys` holds one 32-byte seed and derives both halves; the binding's identity_signature is a double signature (§6.4: SidecarIdentityBinding keeps the 1,984-byte key); MLS credentials in the dark code carry the whole key and a double signature (question sig-plan-mls-dark); enclave formats: question sig-plan-enclave-identity-key (default: the enclave's identity key is a double key and the bound hash H takes its 32-byte hash). THIS TRACK NEEDS A QUIET WINDOW: it rewrites test data many tracks read, so no other sidecar or server track should run beside it. Set `identity_alg` to `mldsa65-ed25519`, the one value. After this, the only Ed25519 signing left is in the allow list. All vectors, fixtures and goldens that hold an identity key or signature regenerate here, in all three repos, one time. Tests: a 5,000-device network, a Hello both ways, gkm deliveries, evs pushes and records. The orchestrator runs this with no other sidecar or server track running."
+}

@@ -1,0 +1,21 @@
+{
+  "track": "sig-rows-bridge",
+  "repos": "sidecar",
+  "after": "sig-rows-config (step 2 of the nine; about 2 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/bridge_compile.go",
+    "sidecar/bridge_compile_local.go",
+    "sidecar/bridge_compile_rows.go",
+    "sidecar/bridge_compile_share.go",
+    "sidecar/bridge_share_open.go",
+    "sidecar/protocol/bridge/bridge.proto",
+    "sidecar/protocol/bridge/bridge.pb.go",
+    "sidecar/device/posture_apply.go",
+    "sidecar/device/posture_store.go",
+    "sidecar/device/posture_verify.go",
+    "sidecar/device/bridge_link.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. The bridge's rows and the device role hold hashes: `BridgeState.base_signer_identity_key_sha256 = 10`, `BridgeIdentity.identity_key_sha256 = 2` and `forward_key_sha256 = 7`, `BridgeShareKey.key_sha256 = 2`, `Pending.identity_key_sha256 = 4`, `BridgeShareGrant.share_key_sha256 = 3` (question sig-plan-share-pin-name). The device role must check base headers, revocations and window delegations by itself: question sig-plan-device-key-source (default: config writers carry the key in `Signed.public_key` on base headers and on SidecarRevoke, Suspend, Unsuspend, GrantRevoke). Posture stores keys by hash, checked. Tests: a restart re-checks a stored state from what it stores."
+}

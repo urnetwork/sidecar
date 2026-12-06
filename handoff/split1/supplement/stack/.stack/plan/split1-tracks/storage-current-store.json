@@ -1,0 +1,31 @@
+{
+  "track": "storage-current-store",
+  "repos": "sidecar",
+  "after": "storage-daemon-core, storage-log-sequencer",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/evs_member_args.go",
+    "sidecar/gkm_upkeep.go",
+    "sidecar/evs_client.go",
+    "sidecar/evs_http.go",
+    "sidecar/gkm_api.go",
+    "sidecar/sidecar_config_follower.go",
+    "sidecar/identity_pending.go",
+    "sidecar/bridge_file.go",
+    "sidecar/config_writer.go",
+    "sidecar/config_client_reseed.go",
+    "sidecar/sidecar_config_bootstrap.go",
+    "sidecar/member_replica.go",
+    "sidecar/cli/daemon_clients.go",
+    "sidecar/evs_component.go",
+    "sidecar/sidecar_network_recovery.go",
+    "sidecar/sidecar_store_handle.go",
+    "sidecar/storage_current.go",
+    "sidecar/storage_log_client.go",
+    "sidecar/sidecar_store_handle_test.go",
+    "sidecar/storage_current_test.go",
+    "sidecar/storage_log_client_test.go"
+  ],
+  "body": "Build `storage-current-store`, track T13 of .stack/plan/STORAGE-814.md: Community's local storage and the cloud setup wizard, owner decisions 816 and 817 (with 814 and 815's memory rule), from the owner's handoff of 2026-12-01 (.stack/briefs/handoffs/handoff-2026-12-01-storage-islands.md). Read the plan's sections 0 to 3 and your track's section whole first, then STORAGE-HANDOFF.md at the sidecar repo's root and the DESIGN.md sections your track names (DESIGN.md governs where it and the plan differ, and you report the mismatch; DESIGN-COMPUTE.md for enclaves and the cloud adapters, DESIGN-UI.md for what the apps' screens need). The plan's questions are .stack/questions/storage-plan-*.md: build on the answers .stack/decisions/RESOLUTIONS.md records for them (the owner takes recommended options, and the plan is written to them); a part whose question is unanswered stays closed. It builds the seam every client of a store uses (D-CORE-21): the device's evs, gkm and log clients reach the hosted store with today's URLs and tokens on Pro and Team, and this device's own storage service in process, with no token, on a Community island. DESIGN: §5.4 (clients take a transport), §7.9's routes row, §11.13.1's runs, access and checks rows, D-CORE-21, D-EVS-74, D-ARCH-5, I-7, FS-128. What the code must do: `sidecar_store_handle.go` (every leg but ios_extension): `StorageStoreRef{Mode, HolderId, GenesisSha256, Name}`, `StorageStoreHandle` with `Evs()`, `Gkm()` and `Log()` endpoints (`StorageEndpoint{Url, Transport, Token, ForgetToken, GrantedToken, PeerAuthenticated}`), the hosted handle giving exactly today's values, `Sidecar.CurrentStore()`, `StoreHandle(ref)` and `AddStoreListener`. `storage_current.go`: on Community an island-holding device's handle is its own service's `Transport(peer)` with no token minted or sent; it tracks Current (where the network's content belongs, from `StorageMode`) apart from InUse (the store this device's clients use until a move completes, D-EVS-80). `storage_log_client.go`: GET and POST `/network/config/projection`, POST `/network/config/delta` and POST `/network/config/reseed` over a handle's transport with no credential (I-7: the api jwt and DPoP proof never reach another device); the follower, bootstrap, pending statements, bridge filing, the config writer and the site-loss upload take the log through `handle.Log()`; the follower's anchor and `authlog/` are per store, rebuilt on a Genesis change. `evs_http.go` and `gkm_api.go` send no Authorization and re-mint nothing on 401 when the endpoint is peer-authenticated, and swap endpoints atomically; hints come from the service in process (`evs_component.go`). On \"pro\" and \"team\" every client is byte-for-byte as today. Tests: `cd sidecar && lowgo test -count=1 -tags sidecar_testhooks . -run 'StoreHandle|StorageCurrent|StorageLogClient' && (cd cli && lowgo test -count=1 . -run DaemonClients)`, then landcheck. They prove: FS-128's island cases: no exchange call for an evs or gkm audience on Community, the log sequenced by the device's own service; a Pro twin unchanged; a 32 MiB read and an 8 MiB segment PUT through the in-process transport (its working-set probe is storage-memory-probes', after the Blobs commit). Register the schedules for FS-128 (sidecartest/fault) where this track's section says so, on T2, leaving exhaustive schedules to the review phase. Hold the handoff's rules in every change: evs and the storage service stay keyless and no URnetwork component sees plaintext; one evs code path with two backends, the conformance suites on both; Pro and Team unchanged, every Community rule conditioned on the tier; every new path streams under §11.15's 4 MiB working set through Blobs, with a child-process working-set test (sidecartest/heapprobe or the Blobs commit's probe) that fails on the code before it; storage, migration, pairing and cloud acts are the person's, confirmed, never an agent's or an MCP tool's; the design changes only through design/source/ and build.sh, and no track edits DESIGN.md. The owner answered the plan's five open items on 2026-12-02 (RESOLUTIONS.md simplify-d-quota-18, simplify-d-bridge-30, simplify-d-team-42-removal, simplify-d-mail-22, simplify-mail-paired-wakes): D-QUOTA-18 adopted (QD-1680: storage-grace-pass sets `ChosenEndReasons` to {customer_cancel}); D-BRIDGE-30 adopted (QD-1681: storage-bridge-derive turns the narrowing on, with the signed Community marker); D-TEAM-42's removal clause declined (QD-1682: `Sidecar.FilePairedAdmission`'s re-admission is not built, storage-moves); D-MAIL-22's phone clause adopted (QD-1683: storage-mail-remote-send builds the desktop-proves route alone for a phone receiver); and a push wake for a closed paired app in v1 (QD-1684: the new track storage-mail-paired-wake). Build to those answers where your track touches them. Test with direct go test on the packages you touch (both legs where the package has testhooks), never a whole-suite test.sh, and pass landcheck before you land. Draft-phase rules hold: build each piece for real, a check you do not build fails closed, every limit is a settings field (QD-702), and every gap goes under incomplete."
+}

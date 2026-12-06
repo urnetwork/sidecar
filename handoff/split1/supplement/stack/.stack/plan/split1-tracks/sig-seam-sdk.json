@@ -1,0 +1,14 @@
+{
+  "track": "sig-seam-sdk",
+  "repos": "sdk",
+  "after": "sig-key (step 1 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sdk/device_sidecar_forward_keys.go",
+    "sdk/device_sidecar_forward.go",
+    "sdk/device_sidecar_forward_store.go",
+    "sdk/js/sidecarworker"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Move this area's raw Ed25519 (sign, verify, key sizes, test keys) behind protocol/bridge's signing functions (the seam): `bridge.SignedKeyAlgSigning` in place of the alg names, `bridge.SigningKeyFromSeed`, `bridge.SigningPublicKeyByteCount`, `bridge.SigningSignatureByteCount`, `bridge.SigningKeyHash`. Behaviour does not change: the seam still means one Ed25519 key, and every golden vector stays byte-equal (the diff touches no testdata file; regenerate nothing). These are NOT signing keys of decision 821. Leave them on Ed25519 and its sizes: the ClientKey everywhere (clientPublicKey in rpc_*.go and stream_*.go, window_client_public_key, host_client_public_key, client_signature), DPoP keys (api_dpop.go, the AdminDpopKey in config_admin_command.go), agent subkeys, SSH keys (ssh-ed25519 in config_keys.go and config_enclave.go, evs_local_ssh.go, the enclave's sshHostSeed), connect's TLS keys (tlsKey in sidecar_new_connect.go and host_edge_identity.go), DKIM, DNSSEC checks, ACME account keys, engy receipts, record log notes, socket ticket evidence keys and visitor tokens. A wrong change here passes every test until a switch makes keys 1,984 bytes, so judge each use by what the key is, not by its type. Start with a fresh search: the file list is from 2026-12-03 and other tracks land first. Write your test keys through a helper (`bridge.TestSigningKey` in a _test package, or sidecartest's) so the switch tracks change one line per test. sdk's forwarding keys, the device host and the worker's key code (about 12 files)."
+}

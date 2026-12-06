@@ -1,0 +1,18 @@
+{
+  "track": "storage-mail-paired-wake",
+  "repos": "sidecar server sdk",
+  "after": "storage-mail-remote, storage-hints-wake, storage-mail-remote-apps, main-merge-server (storage-hints-wake builds POST /sidecar/hint, which this track extends; storage-mail-remote-apps holds the apps' mail files)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/mail_remote_wake.go",
+    "sidecar/mail_remote_wake_test.go",
+    "sidecar/mail_remote_server.go",
+    "sidecar/storage_backend_wake.go",
+    "server/controller/sidecar_hint_controller.go",
+    "server/controller/sidecar_hint_controller_test.go",
+    "sdk/sidecar_mail_remote_wake.go",
+    "sdk/sidecar_mail_remote_wake_test.go"
+  ],
+  "body": "Build `storage-mail-paired-wake`, a new track of .stack/plan/STORAGE-814.md (T83), for the owner's answer of 2026-12-02 (QD-1684, RESOLUTIONS.md simplify-mail-paired-wakes): \"The owner chose to push-wake a closed paired app on new mail in v1 (mail-paired-wakes moves from Later into v1).\" Read the plan's sections 0 to 3, T58, T60, T63 and T64 and section 9's last item first, then STORAGE-HANDOFF.md and DESIGN.md §15.4's paired mail, D-MAIL-19, D-PROTO-24, §6.8 and §18.7's wakes. What the code must do: when the receiver files new mail for a member (storage-mail-receiver's deposit), it batches one content-free wake for each of that member's bit-5 paired devices whose hints stream is closed, through storage-hints-wake's `POST /sidecar/hint` with a mail item (its topic the member's mail topic as the push registry names it, its kind a new `MAIL_RECEIVED`, no sender, subject, count or message id), coalesced per paired device to one a settings interval (a minute by default) and never for mail the device's open view already polls (T60's 30 s poll); the server takes the mail kind beside `EVS_HEAD_CHANGED` with the same target and rate checks and wakes the app through api's push sender's mail class; the woken app (the sdk) runs the paired mail view's change poll once over the paired route and composes its own notification from what it reads, as the mail wake does today, within the OS's background budget. A new hint kind is a server-visible value: it needs §2.8's metadata row (I-18), and if §2.8 holds none, raise a question and send the wake as `EVS_HEAD_CHANGED` on the member's mail topic meanwhile. Tests: `cd sidecar && lowgo test -count=1 -tags sidecar_testhooks . -run 'MailRemoteWake'`, the server's hint controller tests through `ROOT/.stack/server-test.sh`, and sdk's root package (go test . in sdk, direct); they prove a closed paired app woken once per interval on new mail, no wake while its view polls, nothing of the mail in the hint, the per-item refusals unchanged. The track touches server: place it in a server window. Every limit is a settings field (QD-702). The owner answered the plan's five open items on 2026-12-02 (RESOLUTIONS.md simplify-d-quota-18, simplify-d-bridge-30, simplify-d-team-42-removal, simplify-d-mail-22, simplify-mail-paired-wakes): D-QUOTA-18 adopted (QD-1680: storage-grace-pass sets `ChosenEndReasons` to {customer_cancel}); D-BRIDGE-30 adopted (QD-1681: storage-bridge-derive turns the narrowing on, with the signed Community marker); D-TEAM-42's removal clause declined (QD-1682: `Sidecar.FilePairedAdmission`'s re-admission is not built, storage-moves); D-MAIL-22's phone clause adopted (QD-1683: storage-mail-remote-send builds the desktop-proves route alone for a phone receiver); and a push wake for a closed paired app in v1 (QD-1684: the new track storage-mail-paired-wake). Build to those answers where your track touches them."
+}

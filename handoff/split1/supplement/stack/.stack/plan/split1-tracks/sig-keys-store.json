@@ -1,0 +1,16 @@
+{
+  "track": "sig-keys-store",
+  "repos": "sidecar",
+  "after": "sig-seam-identity, sig-seam-config, sig-seam-stores, sig-seam-record, sig-seam-wire, sig-seam-bridge (step 2 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/signing_keys.go",
+    "sidecar/signing_keys_test.go",
+    "sidecar/api_routes_core.go",
+    "sidecar/settings.go",
+    "sidecar/config_compile.go",
+    "sidecar/config_admit.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Keys by hash, sidecar side (§6.9's keys row, D-TEAM-44). A `SigningKeyStore` keeps keys by their 32-byte hash, in memory and sealed on disk; `keys/<hex hash>` files in the config repo that the admitting device writes with its statement; reads fall back to api's GET /sidecar/signing-key/<hash> (built by sig-keys-server; call the fake until then). A verifier that holds a hash takes the key from `Signed.public_key`, checks its hash, and keeps it; a miss asks the config repo then api, and refuses bytes whose hash differs. New `bridge.VerifySignedByHash`. Nothing here holds rows yet; rows and links follow in sig-rows-config, sig-rows-bridge, sig-links."
+}
