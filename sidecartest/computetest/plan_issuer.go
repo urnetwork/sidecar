@@ -140,7 +140,10 @@ func NewFakePlanIssuer(args *FakePlanIssuerArgs) (*FakePlanIssuer, error) {
 	oauthSettings.BodyMaxByteCount = settings.BodyMaxByteCount
 	oauthSettings.AccessTokenLife = settings.BrowserAccessLife
 	scopes := []string{"openid", "profile", "email", "offline_access", "fixture_plan"}
-	discovery := map[string]any{"scopes_supported": scopes}
+	discovery := map[string]any{
+		"scopes_supported":                      scopes,
+		"token_endpoint_auth_methods_supported": []string{"none"},
+	}
 	if args.Kind == FakePlanChatGpt {
 		discovery["registration_endpoint"] = base + fakePlanRegisterPath
 	} else {

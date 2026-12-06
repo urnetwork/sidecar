@@ -701,7 +701,11 @@ func TestFakePlanIssuerDiscoveryDescribesMode(t *testing.T) {
 				t.Fatalf("%s discovery gives %q for %s, want %q (%v)", test.issuer.kind, received, key, want, err)
 			}
 		}
-		for key, want := range map[string][]string{"grant_types_supported": test.grants, "scopes_supported": scopes} {
+		for key, want := range map[string][]string{
+			"grant_types_supported":                 test.grants,
+			"scopes_supported":                      scopes,
+			"token_endpoint_auth_methods_supported": {"none"},
+		} {
 			var received []string
 			if err := json.Unmarshal(document[key], &received); err != nil || !slices.Equal(received, want) {
 				t.Fatalf("%s discovery gives %v for %s, want %v (%v)", test.issuer.kind, received, key, want, err)
