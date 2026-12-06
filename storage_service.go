@@ -100,13 +100,15 @@ func StorageStoreDirectoryName(networkId Id, genesisSha256 []byte) string {
 // What the service's parts are tuned by, each nil for its defaults. Storage settings the service sets over them: the
 // memory's MemoryByteCount from SidecarStorageSettings.MemoryByteCount.
 type StorageServiceTuning struct {
-	Backend   *StorageBackendSettings
-	Memory    *StorageMemorySettings
-	Tasks     *StorageTasksSettings
-	Quota     *StorageQuotaSettings
-	Hints     *StorageHintRouterSettings
-	Gates     *StorageGatesSettings
-	Clock     *StorageClockSettings
+	Backend *StorageBackendSettings
+	Memory  *StorageMemorySettings
+	Tasks   *StorageTasksSettings
+	Quota   *StorageQuotaSettings
+	Hints   *StorageHintRouterSettings
+	Gates   *StorageGatesSettings
+	Clock   *StorageClockSettings
+	// The cap's sampling and recount; its CapByteCount and ReserveByteCount come from the storage settings.
+	Cap       *StorageCapSettings
 	Auth      *StorageAuthSettings
 	Metrics   *StorageMetricsSettings
 	Sequencer *ConfigSequencerSettings
@@ -143,8 +145,9 @@ type StorageServiceArgs struct {
 	OsClock StorageOsClock
 	// api's last answer to GET /sidecar/limits; nil has answered nothing.
 	Limits StorageLimitsSource
-	// The cap and reserve's refusal; nil is the service's own, by SetCap and ReserveByteCount.
-	Caps StorageCapSource
+	// The person's cap from §5.9's storage.state, which takes precedence over Settings.CapByteCount; nil for none
+	// chosen there.
+	StateCapByteCount *int64
 	// The store's verified state, which peers are classified by; nil is the evs engine's GateCache.
 	States AclContractStateSource
 	// Whether a state makes this store the network store; nil reads every store as an island (storage_peer.go).
@@ -217,8 +220,7 @@ type StorageService struct {
 	listener *storageStreamListener
 	served   chan struct{}
 
-	capByteCount atomic.Int64
-	disk         atomic.Pointer[StorageDiskSpace]
+	cap *StorageCap
 
 	routesLock sync.RWMutex
 	routes     []*storageRoute
@@ -279,7 +281,6 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 		states:     &storageServiceStates{},
 		migrations: map[Id]*storageServiceMigration{},
 	}
-	self.capByteCount.Store(settings.CapByteCount)
 	if err := self.open(args, storageFs); err != nil {
 		self.closeParts()
 		cancel()
@@ -297,7 +298,18 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	if err != nil {
 		return err
 	}
-	if _, err := self.refreshDisk(); err != nil {
+	capSettings := DefaultStorageCapSettings()
+	if tuning.Cap != nil {
+		copied := *tuning.Cap
+		capSettings = &copied
+	}
+	capSettings.CapByteCount = self.settings.CapByteCount
+	if args.StateCapByteCount != nil {
+		capSettings.CapByteCount = *args.StateCapByteCount
+	}
+	capSettings.ReserveByteCount = self.settings.ReserveByteCount
+	self.cap, err = NewStorageCap(&StorageCapArgs{Store: self.backend, Clock: self.clock, Limits: args.Limits, Settings: capSettings})
+	if err != nil {
 		return err
 	}
 	memorySettings := DefaultStorageMemorySettings()
@@ -326,11 +338,15 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	if limits == nil {
 		limits = storageServiceNoLimits{}
 	}
-	caps := args.Caps
-	if caps == nil {
-		caps = storageServiceCaps{service: self}
+	self.quota = NewStorageQuota(self.networkId, self.clock, limits, self.cap, tuning.Quota)
+	if err := self.cap.RegisterRecount(self.ctx, self.tasks); err != nil {
+		return err
 	}
-	self.quota = NewStorageQuota(self.networkId, self.clock, limits, caps, tuning.Quota)
+	self.streams.Add(1)
+	go func() {
+		defer self.streams.Done()
+		self.cap.Run(self.ctx)
+	}()
 	self.hints = NewStorageHintRouter(self.clock, tuning.Hints)
 	self.gates = NewStorageGates(self.networkId, tuning.Gates)
 	self.clockCheck = NewStorageClockCheck(self.ctx, self.clock, args.OsClock, tuning.Clock)
@@ -437,7 +453,7 @@ func (self *StorageService) SetCap(capByteCount int64) error {
 	if capByteCount < 0 {
 		return errors.New("storage service: a negative cap")
 	}
-	self.capByteCount.Store(capByteCount)
+	self.cap.SetCap(capByteCount)
 	return nil
 }
 
@@ -623,28 +639,4 @@ type storageServiceNoLimits struct{}
 
 func (storageServiceNoLimits) StorageLimits() (*QuotaLimits, bool) {
 	return nil, false
-}
-
-// The service's own cap and reserve: the store's counted bytes against SetCap's cap, and the disk's free space as the
-// service last read it against ReserveByteCount. No I/O.
-type storageServiceCaps struct {
-	service *StorageService
-}
-
-func (self storageServiceCaps) CapRefusal() *QuotaRefusal {
-	service := self.service
-	if capByteCount := service.capByteCount.Load(); 0 < capByteCount {
-		if used, _ := service.backend.ByteCount(); capByteCount <= used {
-			return &QuotaRefusal{LimitKey: QuotaLimitKeyStoreCap, Limit: capByteCount, Used: used}
-		}
-	}
-	if disk := service.disk.Load(); disk != nil && disk.FreeByteCount < service.settings.ReserveByteCount {
-		// what the disk lets the store use beside the reserve, and what is used of the disk
-		return &QuotaRefusal{
-			LimitKey: QuotaLimitKeyStoreDisk,
-			Limit:    max(0, disk.ByteCount-service.settings.ReserveByteCount),
-			Used:     disk.ByteCount - disk.FreeByteCount,
-		}
-	}
-	return nil
 }
