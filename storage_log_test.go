@@ -20,7 +20,7 @@ type configLogHeapCluster struct {
 func (self configLogHeapCluster) Get(context.Context, string) (*BlobObject, error) {
 	return &BlobObject{
 		BlobInfo: BlobInfo{ByteCount: int64(len(self.body))},
-		Body: io.NopCloser(bytes.NewReader(self.body)),
+		Body:     io.NopCloser(bytes.NewReader(self.body)),
 	}, nil
 }
 

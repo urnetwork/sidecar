@@ -38,8 +38,8 @@ type ConfigSequencerSettings struct {
 	ListPageCount         int
 	NetworkCount          int
 	EntryMaxByteCount     int64
-	Clock                Clock
-	Verifier             *ConfigLogSettings
+	Clock                 Clock
+	Verifier              *ConfigLogSettings
 	// A holder persists restores and interrupted adoptions in its store's control
 	// files. A hosted writer instead uses its caller's adoption and reseed gates.
 	Control ConfigSequencerControl
@@ -54,8 +54,8 @@ func DefaultConfigSequencerSettings() *ConfigSequencerSettings {
 		ListPageCount:         999,
 		NetworkCount:          10000,
 		EntryMaxByteCount:     16 * 1024 * 1024,
-		Clock:                RealClock{},
-		Verifier:             DefaultConfigLogSettings(),
+		Clock:                 RealClock{},
+		Verifier:              DefaultConfigLogSettings(),
 	}
 }
 
@@ -91,15 +91,15 @@ type ConfigSequencerHooks struct {
 }
 
 type configSequencerNetwork struct {
-	id          Id
-	gate        chan struct{}
-	users       int
-	lastUse     time.Time
-	log         *ConfigLog
-	genesis     []byte
-	basePins    map[[sha256.Size]byte]*bridge.AuthPin
-	bases       []configSequencerBase
-	lastTick    *time.Time
+	id         Id
+	gate       chan struct{}
+	users      int
+	lastUse    time.Time
+	log        *ConfigLog
+	genesis    []byte
+	basePins   map[[sha256.Size]byte]*bridge.AuthPin
+	bases      []configSequencerBase
+	lastTick   *time.Time
 	checkpoint ConfigSequencerCheckpoint
 }
 
@@ -447,7 +447,7 @@ func (self *configSequencerNetwork) remember(entry *configSequencerEntry) {
 		self.bases = append(self.bases, configSequencerBase{
 			pin: entry.pin, digest: digest, timeMs: entry.value.GetTimeMs(),
 			foldedThrough: entry.header.GetFoldedThrough(),
-			rowsSha256: [sha256.Size]byte(entry.header.GetRowsSha256()),
+			rowsSha256:    [sha256.Size]byte(entry.header.GetRowsSha256()),
 		})
 	}
 	if entry.value.GetKind() == bridge.AuthEntryKindTick {

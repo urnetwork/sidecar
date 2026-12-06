@@ -20,10 +20,10 @@ func TestConfigSequencerRateLimitsAndCommunityGate(t *testing.T) {
 	settings.Clock = clock
 	limits := &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{
 		sidecar.ConfigStatementsPerMinuteLimit: 1,
-		sidecar.ConfigStatementsBurstLimit: 2,
-		sidecar.ConfigStatementsPerDayLimit: 3,
-		sidecar.ConfigBasesPerMinuteLimit: 1,
-		sidecar.ConfigBasesPerDayLimit: 1,
+		sidecar.ConfigStatementsBurstLimit:     2,
+		sidecar.ConfigStatementsPerDayLimit:    3,
+		sidecar.ConfigBasesPerMinuteLimit:      1,
+		sidecar.ConfigBasesPerDayLimit:         1,
 	}}
 	limiter := sidecar.NewConfigSequencerMemoryLimiter(func(context.Context, sidecar.Id) (*sidecar.QuotaLimits, error) {
 		return limits, nil

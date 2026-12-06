@@ -257,10 +257,10 @@ func (self *ConfigSequencerQuotaError) Error() string {
 const (
 	ConfigStatementsPerMinuteLimit = "config_statements_per_min"
 	ConfigStatementsBurstLimit     = "config_statements_burst"
-	ConfigStatementsPerDayLimit     = "config_statements_per_day"
+	ConfigStatementsPerDayLimit    = "config_statements_per_day"
 	ConfigBasesPerMinuteLimit      = "config_bases_per_min"
 	ConfigBasesPerDayLimit         = "config_bases_per_day"
-	ConfigAdmissionsLimit         = "config_admissions"
+	ConfigAdmissionsLimit          = "config_admissions"
 )
 
 type ConfigSequencerMemoryLimitSettings struct {

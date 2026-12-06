@@ -18,8 +18,8 @@ import (
 )
 
 var (
-	ErrConfigAdoptNoRun       = errors.New("config adoption has no witnessed run")
-	ErrConfigAdoptDisagrees   = errors.New("config adoption disagrees with the store's pin")
+	ErrConfigAdoptNoRun      = errors.New("config adoption has no witnessed run")
+	ErrConfigAdoptDisagrees  = errors.New("config adoption disagrees with the store's pin")
 	ErrConfigRestoreRequired = errors.New("config restore is required")
 )
 
