@@ -323,7 +323,15 @@ type fakeBlobLocalEngine struct {
 	clusterId string
 }
 
-func (self *fakeBlobLocalEngine) lookup(ctx context.Context, key string) (*fakeBlob, bool, error) {
+func (self *fakeBlobLocalEngine) lookup(ctx context.Context, key string) (blob *fakeBlob, found bool, err error) {
+	err = self.run(ctx, func() error {
+		blob, found, err = self.lookupOnce(ctx, key)
+		return err
+	})
+	return
+}
+
+func (self *fakeBlobLocalEngine) lookupOnce(ctx context.Context, key string) (*fakeBlob, bool, error) {
 	cluster, err := self.local.backend(ctx, self.clusterId)
 	if err != nil {
 		return nil, false, err
@@ -348,6 +356,12 @@ func (self *fakeBlobLocalEngine) lookup(ctx context.Context, key string) (*fakeB
 }
 
 func (self *fakeBlobLocalEngine) store(ctx context.Context, key string, blob *fakeBlob) error {
+	return self.run(ctx, func() error {
+		return self.storeOnce(ctx, key, blob)
+	})
+}
+
+func (self *fakeBlobLocalEngine) storeOnce(ctx context.Context, key string, blob *fakeBlob) error {
 	cluster, err := self.local.backend(ctx, self.clusterId)
 	if err != nil {
 		return err
@@ -367,6 +381,12 @@ func (self *fakeBlobLocalEngine) store(ctx context.Context, key string, blob *fa
 }
 
 func (self *fakeBlobLocalEngine) remove(ctx context.Context, key string) error {
+	return self.run(ctx, func() error {
+		return self.removeOnce(ctx, key)
+	})
+}
+
+func (self *fakeBlobLocalEngine) removeOnce(ctx context.Context, key string) error {
 	cluster, err := self.local.backend(ctx, self.clusterId)
 	if err != nil {
 		return err
@@ -375,7 +395,15 @@ func (self *fakeBlobLocalEngine) remove(ctx context.Context, key string) error {
 }
 
 // Every key the backend holds, in order.
-func (self *fakeBlobLocalEngine) keys(ctx context.Context) ([]string, error) {
+func (self *fakeBlobLocalEngine) keys(ctx context.Context) (keys []string, err error) {
+	err = self.run(ctx, func() error {
+		keys, err = self.keysOnce(ctx)
+		return err
+	})
+	return
+}
+
+func (self *fakeBlobLocalEngine) keysOnce(ctx context.Context) ([]string, error) {
 	cluster, err := self.local.backend(ctx, self.clusterId)
 	if err != nil {
 		return nil, err
@@ -395,6 +423,47 @@ func (self *fakeBlobLocalEngine) keys(ctx context.Context) ([]string, error) {
 			return keys, nil
 		}
 	}
+}
+
+// Runs one call on the backend on a goroutine no actor runs, waited for with the cluster's lock and the caller's baton
+// kept: the backend's own barriers pass there without giving the baton up, so a call stays one step of the schedule as
+// the in-memory engine's is, and no other actor waits on the lock where the driver cannot see. A crash on the disk
+// ends that goroutine: the holder's own request then dies with it, and any other caller's fails as a dead holder's
+// connection does.
+func (self *fakeBlobLocalEngine) run(ctx context.Context, call func() error) error {
+	self.local.stateLock.Lock()
+	process := self.local.process
+	self.local.stateLock.Unlock()
+	died := context.Background().Done()
+	if process != nil && !process.Dead() {
+		// a dead holder's store serves the oracle alone, from its snapshot (backend)
+		died = process.ctx.Done()
+	}
+	done := make(chan struct{})
+	returned := false
+	var err error
+	go func() {
+		defer close(done)
+		err = call()
+		returned = true
+	}()
+	select {
+	case <-done:
+	case <-died:
+		// a crash parks the call's goroutine until the Net ends; one that returned as the holder died is done
+		select {
+		case <-done:
+		default:
+			stopIfDead(ctx)
+			return ErrLocalStoreDead
+		}
+	}
+	if !returned {
+		// the call's goroutine ended at a crash on a disk with no holder's process
+		stopIfDead(ctx)
+		return ErrLocalStoreDead
+	}
+	return err
 }
 
 // One store's directory on one disk: a holder's island or network store (Net.Store).

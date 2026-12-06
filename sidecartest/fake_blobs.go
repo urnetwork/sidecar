@@ -373,17 +373,25 @@ type fakeBlobCluster struct {
 // Takes the cluster's lock, and gives what releases that same lock.
 func (self *fakeBlobCluster) lock() func() {
 	for {
-		mutex := self.mutex.Load()
-		select {
-		case mutex.held <- struct{}{}:
-			if self.mutex.Load() == mutex {
-				return mutex.unlock
-			}
-			// replaced as it was taken: the new one is the cluster's
-			mutex.unlock()
-		case <-mutex.abandoned:
-			// a dead holder's request parks holding it (local_store.go's replaceClusterLocks): take the new one
+		if unlock := self.waitLock(self.mutex.Load()); unlock != nil {
+			return unlock
 		}
+	}
+}
+
+// Waits for mutex, the cluster's lock as lock read it: what releases it, or nil when it was replaced meanwhile.
+func (self *fakeBlobCluster) waitLock(mutex *fakeBlobClusterLock) func() {
+	select {
+	case mutex.held <- struct{}{}:
+		if self.mutex.Load() == mutex {
+			return mutex.unlock
+		}
+		// replaced as it was taken: the new one is the cluster's
+		mutex.unlock()
+		return nil
+	case <-mutex.abandoned:
+		// a dead holder's request parks holding it (local_store.go's replaceClusterLocks): take the new one
+		return nil
 	}
 }
 
