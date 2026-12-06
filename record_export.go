@@ -454,6 +454,11 @@ func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, ent
 	var redactor *Redactor
 	for _, entry := range entries {
 		label := labels[string(entry.Header.Header.GetRunId())]
+		if entry.BodyBlob != nil && entry.State != RecordEntryErased {
+			// a body past ReadBodyByteCount stays in its blob, and a line is written whole: it refuses until the line
+			// streams it, rather than leave silently as a header alone (owner decision 815's follow-up 17)
+			return nil, fmt.Errorf("%w: entry %s's body of %d bytes is past what an export line holds", ErrRecordExportArgs, entry.EntryId, entry.BodyBlob.Size())
+		}
 		line, fields := recordExportLine(entry, args.Bodies, label)
 		if RecordKindPiiExempt(entry.Kind()) && (args.Bodies || args.Format != RecordExportFormatJsonl) {
 			// kinds 54 and 55 keep addresses as written in the vault alone: every export hashes them
