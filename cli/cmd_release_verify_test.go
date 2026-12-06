@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -301,7 +300,7 @@ func TestReleaseVerifyTakesUrSignsSignature(t *testing.T) {
 	fixture := newReleaseTestFixture(t)
 	tools := t.TempDir()
 	urSign := filepath.Join(tools, "ur-sign")
-	build := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-o", urSign, ".")
+	build := exec.Command("go", "build", "-o", urSign, ".")
 	build.Dir = filepath.Join("..", "cmd", "ur-sign")
 	build.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
