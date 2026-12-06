@@ -1,0 +1,594 @@
+//go:build !ios_extension && !sidecar_http
+
+// Package record reads native Harness observations at a verified checkpoint in a closed benchmark vault.
+// Its result describes the bounded record read. Task completion and checker verdicts belong to the runner.
+package record
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+var (
+	// An identity, source or commitment differs from the one the checkpoint requires.
+	ErrCheckpointInvalid = errors.New("harness benchmark record checkpoint invalid")
+	// The reader cannot establish the required prefix or a material dependency within it.
+	ErrCheckpointIncomplete = errors.New("harness benchmark record checkpoint incomplete")
+)
+
+// The signed entry's identity and the exact push that holds it in the selected stream.
+type EntryRef struct {
+	EntryId sidecar.Id
+	Seq     uint64
+	Version uint64
+	Leaf    [sha256.Size]byte
+}
+
+// The native writer and coverage entry that delimit the read. The fixture controller supplies these independently
+// of the model, after it closes task-owned execution and flushes the record to its authorized vault.
+type Checkpoint struct {
+	LogId           sidecar.Id
+	RunId           sidecar.Id
+	WriterSidecarId sidecar.Id
+	StreamRefId     sidecar.Id
+	Coverage        EntryRef
+}
+
+// An observed session node and its authenticated links. Alias nodes retain the reference to the original item.
+type Node struct {
+	Entry        EntryRef
+	NodeId       sidecar.Id
+	ParentNodeId sidecar.Id
+	SameAsNodeId sidecar.Id
+	BlobEntries  []EntryRef
+	Tainted      bool
+	Marks        uint32
+	Redactions   uint32
+	Stubs        uint32
+	OmittedParts bool
+}
+
+// A tool call in an original native assistant item, including an attempt a later result refused.
+type ToolAttempt struct {
+	NodeId             sidecar.Id
+	ToolUseId          string
+	ToolName           string
+	ArgumentsAvailable bool
+}
+
+// What the native result item recorded. A nil IsError leaves the outcome unknown. MailReference marks the
+// archived reference that stands in for the mail text.
+type ToolResult struct {
+	NodeId        sidecar.Id
+	ToolUseId     string
+	ToolName      string
+	IsError       *bool
+	MailReference bool
+}
+
+// A signed tool_call record and the earlier result item its content commitment names.
+type ToolAction struct {
+	Entry      EntryRef
+	ActionId   [sha256.Size]byte
+	ResultNode sidecar.Id
+}
+
+// The model and provider labels as recorded by the native writer. If present, ContextExact is the signed
+// assertion about whether the recorded request matches the request that was sent.
+type ModelCall struct {
+	Entry        EntryRef
+	Model        string
+	Provider     string
+	ContextExact *bool
+}
+
+// The verified checkpoint and the observations it held. Incomplete marks recorded gaps or unavailable fields.
+// A checkpoint is historical evidence and does not establish that no other action was attempted.
+type Observation struct {
+	Checkpoint     Checkpoint
+	HarnessVersion string
+	Gaps           []string
+	BodiesDropped  []*protocol.SeqRange
+	Tainted        bool
+	Incomplete     bool
+	Nodes          []Node
+	ToolAttempts   []ToolAttempt
+	ToolResults    []ToolResult
+	ToolActions    []ToolAction
+	ModelCalls     []ModelCall
+}
+
+// The leaf's actual version in the writer stream. Slice order retains its position within the push.
+type prefixLeaf struct {
+	version uint64
+	leaf    [sha256.Size]byte
+	kind    sidecar.RecordKind
+}
+
+// Reads an exact native checkpoint through the existing authorized record reader. The caller keeps its isolated
+// writer quiescent. Later entries can share a push with the checkpoint, and are outside the observations.
+func Read(ctx context.Context, source *sidecar.SidecarRecord, checkpoint Checkpoint) (*Observation, error) {
+	if source == nil || checkpoint.LogId == (sidecar.Id{}) || checkpoint.RunId == (sidecar.Id{}) ||
+		checkpoint.WriterSidecarId == (sidecar.Id{}) || checkpoint.StreamRefId == (sidecar.Id{}) ||
+		checkpoint.Coverage.EntryId == (sidecar.Id{}) || checkpoint.Coverage.Seq == 0 ||
+		checkpoint.Coverage.Version == 0 || checkpoint.Coverage.Leaf == ([sha256.Size]byte{}) {
+		return nil, fmt.Errorf("%w: missing checkpoint identity", ErrCheckpointInvalid)
+	}
+	vaultId, err := source.SessionReader().VaultId()
+	if err != nil {
+		return nil, fmt.Errorf("%w: vault authorization: %w", ErrCheckpointIncomplete, err)
+	}
+	if vaultId != checkpoint.LogId {
+		return nil, fmt.Errorf("%w: the checkpoint is outside the authorized vault", ErrCheckpointInvalid)
+	}
+	reader := source.Reader()
+	if err := reader.Sync(ctx, checkpoint.LogId); err != nil {
+		return nil, fmt.Errorf("%w: sync the vault: %w", ErrCheckpointIncomplete, err)
+	}
+	prefix, err := readPrefix(reader, checkpoint)
+	if err != nil {
+		return nil, err
+	}
+	anchor, ok := reader.EntryOfLeaf(checkpoint.LogId, checkpoint.Coverage.Leaf)
+	if !ok || anchor.Header == nil || anchor.Header.Header == nil {
+		return nil, fmt.Errorf("%w: the coverage leaf is unavailable", ErrCheckpointIncomplete)
+	}
+	if !nativeRunEntry(anchor, checkpoint) || anchor.EntryId != checkpoint.Coverage.EntryId ||
+		anchor.Header.Header.GetSeq() != checkpoint.Coverage.Seq {
+		return nil, fmt.Errorf("%w: the coverage identity or source differs", ErrCheckpointInvalid)
+	}
+	positions := make(map[[sha256.Size]byte]prefixLeaf, len(prefix))
+	for _, position := range prefix {
+		positions[position.leaf] = position
+	}
+	if _, err := reader.FetchBodies(ctx, checkpoint.LogId, func(entry *sidecar.RecordReadEntry) bool {
+		position, found := positions[entry.Leaf]
+		return found && isMaterial(position, checkpoint) && nativeRunEntry(entry, checkpoint) && bodyAt(entry, position, checkpoint)
+	}); err != nil {
+		return nil, fmt.Errorf("%w: fetch the scoped bodies: %w", ErrCheckpointIncomplete, err)
+	}
+	result, err := observePrefix(ctx, reader, checkpoint, prefix)
+	if err != nil {
+		return nil, err
+	}
+	after, err := readPrefix(reader, checkpoint)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(prefix, after) {
+		return nil, fmt.Errorf("%w: the writer prefix changed during the read", ErrCheckpointIncomplete)
+	}
+	return result, nil
+}
+
+// Cuts the reader's verified leaves at the named coverage, including its position within the push.
+func readPrefix(reader *sidecar.RecordReader, checkpoint Checkpoint) ([]prefixLeaf, error) {
+	streams, complete := reader.Streams(checkpoint.LogId)
+	if !complete {
+		return nil, fmt.Errorf("%w: the vault has not synced to a complete view", ErrCheckpointIncomplete)
+	}
+	for _, stream := range streams {
+		if stream.StreamSidecarId != checkpoint.WriterSidecarId {
+			continue
+		}
+		if stream.RefId != checkpoint.StreamRefId {
+			return nil, fmt.Errorf("%w: the writer stream has a different ref", ErrCheckpointInvalid)
+		}
+		var prefix []prefixLeaf
+		for index, push := range stream.Pushes {
+			if push.Version != uint64(index)+1 {
+				return nil, fmt.Errorf("%w: a writer push is missing", ErrCheckpointIncomplete)
+			}
+			for _, leaf := range push.Leaves {
+				prefix = append(prefix, prefixLeaf{version: push.Version, leaf: leaf.Leaf, kind: leaf.Kind})
+				if leaf.Leaf == checkpoint.Coverage.Leaf {
+					if push.Version != checkpoint.Coverage.Version || leaf.Kind != sidecar.RecordKindCoverage {
+						return nil, fmt.Errorf("%w: coverage occupies a different checkpoint position", ErrCheckpointInvalid)
+					}
+					return prefix, nil
+				}
+			}
+			if push.Version == checkpoint.Coverage.Version {
+				break
+			}
+		}
+		break
+	}
+	return nil, fmt.Errorf("%w: the expected writer checkpoint is absent", ErrCheckpointIncomplete)
+}
+
+// Native bodies used by this reader. Earlier coverage entries leave the selected coverage's cutoff unchanged.
+func isMaterial(position prefixLeaf, checkpoint Checkpoint) bool {
+	switch position.kind {
+	case sidecar.RecordKindSessionEntry, sidecar.RecordKindSessionBlob, sidecar.RecordKindModelCall, sidecar.RecordKindToolCall:
+		return true
+	case sidecar.RecordKindCoverage:
+		return position.leaf == checkpoint.Coverage.Leaf
+	default:
+		return false
+	}
+}
+
+// The signed run and writer match the native scope.
+func nativeRunEntry(entry *sidecar.RecordReadEntry, checkpoint Checkpoint) bool {
+	header := entry.Header.Header
+	return bytes.Equal(header.GetRunId(), checkpoint.RunId[:]) &&
+		bytes.Equal(header.GetWriterSidecarId(), checkpoint.WriterSidecarId[:]) &&
+		header.GetSource() == uint32(sidecar.RecordSourceObserved)
+}
+
+// The reader keeps one body for all copies of a leaf. Require that copy to be unambiguous and in the writer prefix.
+// Separate bodies can be published in a later push than their headers.
+func bodyAt(entry *sidecar.RecordReadEntry, position prefixLeaf, checkpoint Checkpoint) bool {
+	if len(entry.Copies) != 1 {
+		return false
+	}
+	entryCopy := entry.Copies[0]
+	if entryCopy.StreamSidecarId != checkpoint.WriterSidecarId || entryCopy.Version != position.version {
+		return false
+	}
+	return !entry.BodyApart || (entryCopy.BodyPath != "" &&
+		entryCopy.Version <= entryCopy.BodyVersion && entryCopy.BodyVersion <= checkpoint.Coverage.Version)
+}
+
+// The previously checked native items that later nodes, parts and action records can reference.
+type observedPrefix struct {
+	result      *Observation
+	nodes       map[sidecar.Id]*checkedNode
+	blobs       map[sidecar.Id]*checkedBlob
+	signedItems map[sidecar.Id]checkedItem
+}
+
+// A verified node and the identity a signed tool result can bind.
+type checkedNode struct {
+	body   *protocol.SessionEntryBody
+	fact   Node
+	result *ToolResult
+}
+
+// A verified blob in the earlier native prefix.
+type checkedBlob struct {
+	entry EntryRef
+	body  *protocol.SessionBlobBody
+}
+
+// The body commitment and optional session node named by a material leaf.
+type checkedItem struct {
+	commitment [sha256.Size]byte
+	node       *checkedNode
+}
+
+// Checks the signed writer chain in stream order and adds only material that lies within it.
+func observePrefix(ctx context.Context, reader *sidecar.RecordReader, checkpoint Checkpoint, prefix []prefixLeaf) (*Observation, error) {
+	state := &observedPrefix{
+		result: &Observation{Checkpoint: checkpoint}, nodes: map[sidecar.Id]*checkedNode{},
+		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{},
+	}
+	var previousLeaf [sha256.Size]byte
+	var previousSeq uint64
+	for _, position := range prefix {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entry, ok := reader.EntryOfLeaf(checkpoint.LogId, position.leaf)
+		if !ok || entry.Header == nil || entry.Header.Header == nil {
+			return nil, fmt.Errorf("%w: a verified writer-stream leaf is missing", ErrCheckpointIncomplete)
+		}
+		header := entry.Header.Header
+		if entry.LogId != checkpoint.LogId || entry.Leaf != position.leaf || entry.Header.LeafHash() != position.leaf ||
+			entry.Kind() != position.kind || !slices.ContainsFunc(entry.Copies, func(entryCopy *sidecar.RecordEntryCopy) bool {
+			return entryCopy.StreamSidecarId == checkpoint.WriterSidecarId && entryCopy.Version == position.version
+		}) {
+			return nil, fmt.Errorf("%w: a leaf has no copy at its writer-stream position", ErrCheckpointInvalid)
+		}
+		inRun := bytes.Equal(header.GetRunId(), checkpoint.RunId[:])
+		material := isMaterial(position, checkpoint)
+		if bytes.Equal(header.GetWriterSidecarId(), checkpoint.WriterSidecarId[:]) {
+			if entry.State == sidecar.RecordEntryForked || entry.State == sidecar.RecordEntryLost ||
+				header.GetSeq() != previousSeq+1 || !bytes.Equal(header.GetPrevSha256(), previousLeaf[:]) {
+				return nil, fmt.Errorf("%w: the writer chain is not contiguous at seq %d", ErrCheckpointIncomplete, header.GetSeq())
+			}
+			previousSeq, previousLeaf = header.GetSeq(), position.leaf
+		}
+		if position.leaf == checkpoint.Coverage.Leaf && (!inRun || entry.EntryId != checkpoint.Coverage.EntryId || header.GetSeq() != checkpoint.Coverage.Seq) {
+			return nil, fmt.Errorf("%w: the coverage identity differs", ErrCheckpointInvalid)
+		}
+		if !inRun {
+			continue
+		}
+		state.result.Tainted = state.result.Tainted || entry.Flagged
+		if !material {
+			continue
+		}
+		if !nativeRunEntry(entry, checkpoint) {
+			return nil, fmt.Errorf("%w: non-native material at seq %d", ErrCheckpointInvalid, header.GetSeq())
+		}
+		if entry.State != sidecar.RecordEntryLive || entry.BodyInvalid || len(entry.Body) == 0 || !bodyAt(entry, position, checkpoint) {
+			return nil, fmt.Errorf("%w: material body at seq %d is unavailable at the cutoff", ErrCheckpointIncomplete, header.GetSeq())
+		}
+		ref := EntryRef{EntryId: entry.EntryId, Seq: header.GetSeq(), Version: position.version, Leaf: position.leaf}
+		if err := state.observe(entry, ref); err != nil {
+			return nil, fmt.Errorf("seq %d: %w", ref.Seq, err)
+		}
+	}
+	return state.result, nil
+}
+
+// Interprets the authenticated body and adds its reference for later dependencies only after it checks.
+func (self *observedPrefix) observe(entry *sidecar.RecordReadEntry, ref EntryRef) error {
+	header := entry.Header.Header
+	if _, exists := self.signedItems[ref.EntryId]; exists {
+		return fmt.Errorf("%w: duplicate material entry id", ErrCheckpointInvalid)
+	}
+	var namedItems []checkedItem
+	for _, content := range header.GetContent() {
+		objectId, err := sidecar.IdFromBytes(content.GetObjectId())
+		named, ok := self.signedItems[objectId]
+		if err != nil || !ok || !bytes.Equal(content.GetRepoId(), self.result.Checkpoint.LogId[:]) ||
+			!bytes.Equal(content.GetCommitment(), named.commitment[:]) {
+			return fmt.Errorf("%w: a content reference lacks its earlier material entry", ErrCheckpointIncomplete)
+		}
+		namedItems = append(namedItems, named)
+	}
+	checked := checkedItem{commitment: [sha256.Size]byte(header.GetBodyCommitment())}
+	switch entry.Kind() {
+	case sidecar.RecordKindCoverage:
+		coverage := &protocol.Coverage{}
+		if proto.Unmarshal(entry.Body, coverage) != nil || coverage.GetHarness() != sidecar.HarnessRunHarnessName ||
+			coverage.GetVersion() == "" || !slices.Equal(coverage.GetSources(), []string{sidecar.RecordCoverageSourceHarness}) ||
+			!bytes.Equal(coverage.GetRunId(), self.result.Checkpoint.RunId[:]) || coverage.GetLastSeq() >= ref.Seq {
+			return fmt.Errorf("%w: the coverage does not describe the native checkpoint", ErrCheckpointInvalid)
+		}
+		for _, dropped := range coverage.GetBodiesDropped() {
+			if dropped.GetLast() >= ref.Seq {
+				return fmt.Errorf("%w: coverage names bodies beyond its cutoff", ErrCheckpointInvalid)
+			}
+		}
+		self.result.HarnessVersion = coverage.GetVersion()
+		self.result.Gaps = coverage.GetGaps()
+		self.result.BodiesDropped = coverage.GetBodiesDropped()
+		self.result.Incomplete = self.result.Incomplete || len(self.result.Gaps) != 0 || len(self.result.BodiesDropped) != 0
+	case sidecar.RecordKindSessionEntry:
+		node, err := self.observeNode(entry, ref)
+		if err != nil {
+			return err
+		}
+		checked.node = node
+	case sidecar.RecordKindSessionBlob:
+		body := &protocol.SessionBlobBody{}
+		if proto.Unmarshal(entry.Body, body) != nil {
+			return fmt.Errorf("%w: session blob body", ErrCheckpointInvalid)
+		}
+		self.blobs[ref.EntryId] = &checkedBlob{entry: ref, body: body}
+	case sidecar.RecordKindModelCall:
+		if err := self.observeModelCall(entry, ref); err != nil {
+			return err
+		}
+	case sidecar.RecordKindToolCall:
+		if err := self.observeToolAction(entry, ref, namedItems); err != nil {
+			return err
+		}
+	}
+	self.signedItems[ref.EntryId] = checked
+	return nil
+}
+
+// Verifies parents, same-as origins and large parts without looking past the node's position.
+func (self *observedPrefix) observeNode(entry *sidecar.RecordReadEntry, ref EntryRef) (*checkedNode, error) {
+	body := &protocol.SessionEntryBody{}
+	if proto.Unmarshal(entry.Body, body) != nil || len(body.GetNodeId()) != len(sidecar.Id{}) {
+		return nil, fmt.Errorf("%w: session node body", ErrCheckpointInvalid)
+	}
+	nodeId := sidecar.Id(body.GetNodeId())
+	if nodeId == (sidecar.Id{}) || self.nodes[nodeId] != nil {
+		return nil, fmt.Errorf("%w: missing or duplicate session node identity", ErrCheckpointInvalid)
+	}
+	fact := Node{Entry: ref, NodeId: nodeId, Tainted: entry.Flagged, Marks: body.GetMarks(), Redactions: body.GetRedactions(), Stubs: body.GetStubs()}
+	check := &sidecar.SessionNodeCheckArgs{}
+	if len(body.GetParentRunId()) != 0 {
+		return nil, fmt.Errorf("%w: a node depends on another run", ErrCheckpointIncomplete)
+	}
+	if len(body.GetParentNodeId()) != 0 {
+		parentId, err := sidecar.IdFromBytes(body.GetParentNodeId())
+		parent := self.nodes[parentId]
+		if err != nil || parent == nil {
+			return nil, fmt.Errorf("%w: no earlier parent in the writer prefix", ErrCheckpointIncomplete)
+		}
+		fact.ParentNodeId = parentId
+		check.ParentChainSha256 = parent.body.GetChainSha256()
+	}
+	var original *checkedNode
+	if len(body.GetSameAs()) != 0 {
+		originalId, err := sidecar.IdFromBytes(body.GetSameAs())
+		original = self.nodes[originalId]
+		if err != nil || original == nil {
+			return nil, fmt.Errorf("%w: no earlier same-as original in the writer prefix", ErrCheckpointIncomplete)
+		}
+		if body.GetType() != original.body.GetType() {
+			return nil, fmt.Errorf("%w: a same-as node's type differs from its original", ErrCheckpointInvalid)
+		}
+		fact.SameAsNodeId = originalId
+		check.SameAs = original.body
+	}
+	if sidecar.SessionNodeCheck(body, check) != nil {
+		// Its diagnostic can name private item keys.
+		return nil, fmt.Errorf("%w: session node did not verify", ErrCheckpointInvalid)
+	}
+	checked := &checkedNode{body: body, fact: fact}
+	if original == nil {
+		if err := self.observeOriginal(checked); err != nil {
+			return nil, err
+		}
+	} else if original.result != nil {
+		result := *original.result
+		result.NodeId = nodeId
+		checked.result = &result
+	}
+	self.nodes[nodeId] = checked
+	self.result.Nodes = append(self.result.Nodes, checked.fact)
+	return checked, nil
+}
+
+// Restores earlier verified parts and projects original assistant attempts or tool results without raw contents.
+func (self *observedPrefix) observeOriginal(node *checkedNode) error {
+	body := node.body
+	partBytes := map[string][]byte{}
+	for _, part := range body.GetParts() {
+		if part.GetOmitted() {
+			node.fact.OmittedParts = true
+			continue
+		}
+		var pieces []*protocol.SessionBlobBody
+		for _, entryIdBytes := range part.GetBlobEntryIds() {
+			entryId, err := sidecar.IdFromBytes(entryIdBytes)
+			blob := self.blobs[entryId]
+			if err != nil || blob == nil {
+				return fmt.Errorf("%w: no earlier blob piece in the writer prefix", ErrCheckpointIncomplete)
+			}
+			node.fact.BlobEntries = append(node.fact.BlobEntries, blob.entry)
+			pieces = append(pieces, blob.body)
+		}
+		content, err := sidecar.SessionPartAssemble(part, pieces)
+		if err != nil {
+			return fmt.Errorf("%w: session part did not verify", ErrCheckpointInvalid)
+		}
+		partBytes[part.GetPointer()] = content
+	}
+	item, err := sidecar.SessionItemRestore(body.GetItem(), body.GetParts(), partBytes)
+	if err != nil {
+		return fmt.Errorf("%w: session item did not restore", ErrCheckpointInvalid)
+	}
+	pi := &sidecar.HarnessPiEntry{}
+	if json.Unmarshal(item, pi) != nil || pi.Type() == "" || uint32(sidecar.SessionNodeTypeOfPi(pi.Type())) != body.GetType() {
+		return fmt.Errorf("%w: session item does not match its recorded type", ErrCheckpointInvalid)
+	}
+	redactedOrStubbed := node.fact.Redactions != 0 || node.fact.Stubs != 0
+	self.result.Incomplete = self.result.Incomplete || redactedOrStubbed || node.fact.OmittedParts
+	message := pi.Message()
+	if message == nil {
+		self.result.Incomplete = self.result.Incomplete || pi.Type() == sidecar.HarnessPiEntryMessage
+		return nil
+	}
+	switch message.Role() {
+	case sidecar.HarnessPiRoleAssistant:
+		var blocks []*sidecar.HarnessPiBlock
+		if json.Unmarshal(message.Field("content"), &blocks) != nil || blocks == nil {
+			self.result.Incomplete = true
+			return nil
+		}
+		for index, block := range blocks {
+			if block == nil || block.Type() == "" {
+				self.result.Incomplete = true
+				continue
+			}
+			call := block.ToolCall()
+			if call == nil {
+				continue
+			}
+			if call.Id == "" || call.Name == "" {
+				self.result.Incomplete = true
+				continue
+			}
+			available := !redactedOrStubbed && json.Valid(call.Arguments)
+			if available && node.fact.OmittedParts {
+				argument := fmt.Sprintf("/message/content/%d/arguments", index)
+				available = !slices.ContainsFunc(body.GetParts(), func(part *protocol.SessionPart) bool {
+					pointer := part.GetPointer()
+					return part.GetOmitted() && (pointer == argument ||
+						strings.HasPrefix(pointer, argument+"/") || strings.HasPrefix(argument, pointer+"/"))
+				})
+			}
+			self.result.Incomplete = self.result.Incomplete || !available
+			self.result.ToolAttempts = append(self.result.ToolAttempts, ToolAttempt{
+				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available,
+			})
+		}
+	case sidecar.HarnessPiRoleToolResult:
+		var isError *bool
+		if raw := message.Field("isError"); raw != nil && json.Unmarshal(raw, &isError) != nil {
+			return fmt.Errorf("%w: the tool result outcome does not parse", ErrCheckpointInvalid)
+		}
+		result := ToolResult{NodeId: node.fact.NodeId, ToolUseId: message.ToolCallId(), ToolName: message.ToolName(), IsError: isError}
+		if result.ToolName == "mail_read" || result.ToolName == "mail_list" {
+			var details struct {
+				MailReference json.RawMessage `json:"mail_reference"`
+			}
+			if json.Unmarshal(message.Details(), &details) == nil {
+				result.MailReference = details.MailReference != nil
+			}
+		}
+		self.result.Incomplete = self.result.Incomplete || isError == nil || result.ToolUseId == "" || result.ToolName == "" || result.MailReference
+		node.result = &result
+		self.result.ToolResults = append(self.result.ToolResults, result)
+	case sidecar.HarnessPiRoleSystem, sidecar.HarnessPiRoleUser, sidecar.HarnessPiRoleBashExecution,
+		sidecar.HarnessPiRoleCustom, sidecar.HarnessPiRoleBranchSummary, sidecar.HarnessPiRoleCompactionSummary:
+		// These native roles supply no assistant tool attempts or tool result outcomes.
+	default:
+		self.result.Incomplete = true
+	}
+	return nil
+}
+
+// Checks the call's references and retains its labels and recorded request exactness.
+func (self *observedPrefix) observeModelCall(entry *sidecar.RecordReadEntry, ref EntryRef) error {
+	body := &protocol.ModelCallBody{}
+	if proto.Unmarshal(entry.Body, body) != nil {
+		return fmt.Errorf("%w: model call body", ErrCheckpointInvalid)
+	}
+	fact := ModelCall{Entry: ref, Model: body.GetModel(), Provider: body.GetProvider()}
+	if callContext := body.GetContext(); callContext != nil {
+		nodeIds := [][]byte{callContext.GetInputNodeId()}
+		if len(callContext.GetSystemNodeId()) != 0 {
+			nodeIds = append(nodeIds, callContext.GetSystemNodeId())
+		}
+		nodeIds = append(nodeIds, callContext.GetOutputNodeIds()...)
+		for _, nodeIdBytes := range nodeIds {
+			nodeId, err := sidecar.IdFromBytes(nodeIdBytes)
+			if err != nil || self.nodes[nodeId] == nil {
+				return fmt.Errorf("%w: a model call references a node outside its earlier prefix", ErrCheckpointIncomplete)
+			}
+		}
+		exact := callContext.GetExact()
+		fact.ContextExact = &exact
+		self.result.Incomplete = self.result.Incomplete || !exact
+	} else {
+		self.result.Incomplete = true
+	}
+	self.result.Incomplete = self.result.Incomplete || fact.Model == "" || fact.Provider == ""
+	self.result.ModelCalls = append(self.result.ModelCalls, fact)
+	return nil
+}
+
+// Binds the native action identity and use id to the earlier committed result item, where the writer kept it.
+func (self *observedPrefix) observeToolAction(entry *sidecar.RecordReadEntry, ref EntryRef, namedItems []checkedItem) error {
+	body := &protocol.ToolCallBody{}
+	if proto.Unmarshal(entry.Body, body) != nil {
+		return fmt.Errorf("%w: tool call body", ErrCheckpointInvalid)
+	}
+	if len(namedItems) == 0 {
+		self.result.Incomplete = true
+		return nil
+	}
+	if len(namedItems) != 1 || namedItems[0].node == nil || namedItems[0].node.result == nil {
+		return fmt.Errorf("%w: the tool call names no single native tool result", ErrCheckpointInvalid)
+	}
+	result := namedItems[0].node.result
+	actionId, err := sidecar.RecordToolActionId(self.result.Checkpoint.RunId, body.GetToolUseId())
+	if err != nil || !bytes.Equal(actionId[:], entry.Header.Header.GetActionId()) ||
+		body.GetToolUseId() != result.ToolUseId || body.GetToolName() != result.ToolName {
+		return fmt.Errorf("%w: the tool action and its result differ", ErrCheckpointInvalid)
+	}
+	self.result.ToolActions = append(self.result.ToolActions, ToolAction{Entry: ref, ActionId: actionId, ResultNode: result.NodeId})
+	return nil
+}

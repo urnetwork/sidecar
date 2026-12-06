@@ -12,7 +12,7 @@ Stage: Later, if a routed IPv6 block is obtained
 Stage: Later
 - **Deferred:** Burner addresses for Team networks, named in §15.17's Later row. It has no D- item, task or FS row.
 - **Why:** DESIGN.md gives no reason beyond the Later row. BS1, the burner launch, is on personal networks.
-- **Launch instead:** Burners on personal networks from M8, replies from M9. Team networks get admin, id, group and agent addresses, and scopes. A personal network converted into a team in place keeps its burners as its first Owner's, receiving and replying as before (owner decision 854).
+- **Launch instead:** Burners on personal networks from M8, replies from M9. Team networks get admin, id, group and agent addresses, and scopes. A personal network converted into a team in place keeps its burners as its first Owner's, receiving and replying as before (owner decision 934).
 - **Lost:** A team member has no burner under the team's network.
 - **Dark in code:** Nothing is built.
 - **Held:** Nothing: no task or track waits on it.

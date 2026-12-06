@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"math"
 	"net/http"
@@ -1140,4 +1141,198 @@ func configBaseHeader(signedHeader []byte) (*bridge.ProjectionHeader, error) {
 		return nil, err
 	}
 	return header, nil
+}
+
+// One page of a streamed read (§11.15): which objects it serves and what each
+// must hash to, but none of their bytes. The route streams each object from
+// Blobs after the plan, so a page never sits whole in memory.
+type configSequencerReadPlan struct {
+	genesis *configSequencerPlannedObject
+	entries []configSequencerPlannedObject
+	rows    []configSequencerPlannedObject
+	tip     *bridge.AuthPin
+	more    bool
+}
+
+type configSequencerPlannedObject struct {
+	key       string
+	sha256    [sha256.Size]byte
+	byteCount int64
+}
+
+// Plans the page read would return, holding at most one entry at a time.
+// Rows are planned by their content key alone and never opened here.
+func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*configSequencerReadPlan, error) {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer self.release(network, true)
+	if err := self.readable(ctx, network); err != nil {
+		return nil, err
+	}
+	if authorize != nil {
+		if err := self.catchUp(ctx, network); err != nil {
+			return nil, err
+		}
+		var state *ConfigState
+		if network.log != nil {
+			state = network.log.State()
+		}
+		if err := authorize(state); err != nil {
+			return nil, err
+		}
+	}
+	plan := &configSequencerReadPlan{}
+	genesisKey := ConfigEntryKey(id, 0)
+	genesis, err := self.get(ctx, genesisKey, self.settings.EntryMaxByteCount)
+	hasGenesis := err == nil
+	if err != nil && !errors.Is(err, ErrBlobNotFound) {
+		return nil, err
+	}
+	size := int64(0)
+	if after == 0 && hasGenesis {
+		plan.genesis = &configSequencerPlannedObject{key: genesisKey, sha256: sha256.Sum256(genesis), byteCount: int64(len(genesis))}
+		size = int64(len(genesis))
+	}
+	genesis = nil
+	err = self.walkPositions(ctx, id, after, func(n uint64) (bool, error) {
+		if !hasGenesis {
+			return false, ErrConfigSequencerGenesisMissing
+		}
+		if self.settings.ReadPageCount <= len(plan.entries) || (self.hooks.HideRead != nil && self.hooks.HideRead(id, n)) {
+			plan.more = true
+			return true, nil
+		}
+		key := ConfigEntryKey(id, n)
+		entry, err := self.entry(ctx, id, n)
+		if errors.Is(err, ErrBlobNotFound) {
+			plan.more = true
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		entrySize := int64(len(entry.bytes))
+		if withRows && entry.header != nil {
+			entrySize += int64(entry.header.GetRowsByteCount())
+		}
+		if 0 < len(plan.entries) && self.settings.ReadPageByteCount-size < entrySize {
+			plan.more = true
+			return true, nil
+		}
+		if withRows && entry.header != nil {
+			digest := entry.header.GetRowsSha256()
+			rowsKey := ConfigRowsKey(id, digest)
+			info, err := self.cluster.Head(ctx, rowsKey)
+			if err == nil {
+				if info.ByteCount < 0 || int64(configRowsMaxByteCount) < info.ByteCount {
+					return false, fmt.Errorf("config object %s is %d bytes, limit %d", rowsKey, info.ByteCount, configRowsMaxByteCount)
+				}
+				plan.rows = append(plan.rows, configSequencerPlannedObject{key: rowsKey, sha256: [sha256.Size]byte(digest), byteCount: info.ByteCount})
+			} else if !errors.Is(err, ErrBlobNotFound) {
+				return false, err
+			}
+		}
+		plan.entries = append(plan.entries, configSequencerPlannedObject{key: key, sha256: sha256.Sum256(entry.bytes), byteCount: int64(len(entry.bytes))})
+		plan.tip = entry.pin
+		size += entrySize
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// Copies one planned object from Blobs to w, through a frame-sized buffer.
+// The object must still be the bytes the plan saw: entries and rows are
+// create-once, so a change means a damaged store, and the copy fails.
+func (self *ConfigSequencer) copyPlanned(ctx context.Context, w io.Writer, object configSequencerPlannedObject) error {
+	blob, err := self.cluster.Get(ctx, object.key)
+	if err != nil {
+		return err
+	}
+	defer blob.Body.Close()
+	if blob.ByteCount != object.byteCount {
+		return fmt.Errorf("config object %s changed size during a read", object.key)
+	}
+	hash := sha256.New()
+	copied, err := io.CopyBuffer(io.MultiWriter(w, hash), io.LimitReader(blob.Body, object.byteCount+1), make([]byte, configSequencerCopyByteCount))
+	if err != nil {
+		return err
+	}
+	if copied != object.byteCount || !bytes.Equal(hash.Sum(nil), object.sha256[:]) {
+		return fmt.Errorf("config object %s does not match its plan", object.key)
+	}
+	return nil
+}
+
+// The copy buffer of a streamed read, one evs frame.
+const configSequencerCopyByteCount = 64 * 1024
+
+// Opens a base's rows by their digest as a stream that fails at its end
+// unless the bytes hash to the digest. The streaming form of ReadRows, which
+// never holds the rows whole.
+func (self *ConfigSequencer) OpenRows(ctx context.Context, networkId Id, digest []byte) (io.ReadCloser, int64, error) {
+	if len(digest) != sha256.Size {
+		return nil, 0, errors.New("config rows digest has the wrong length")
+	}
+	network, err := self.acquire(ctx, networkId)
+	if err != nil {
+		return nil, 0, err
+	}
+	err = self.readable(ctx, network)
+	self.release(network, true)
+	if err != nil {
+		return nil, 0, err
+	}
+	blob, err := self.cluster.Get(ctx, ConfigRowsKey(networkId, digest))
+	if err != nil {
+		return nil, 0, err
+	}
+	if blob.ByteCount < 0 || int64(configRowsMaxByteCount) < blob.ByteCount {
+		blob.Body.Close()
+		return nil, 0, fmt.Errorf("config rows are %d bytes, limit %d", blob.ByteCount, configRowsMaxByteCount)
+	}
+	return &configRowsReader{body: blob.Body, left: blob.ByteCount, hash: sha256.New(), digest: bytes.Clone(digest)}, blob.ByteCount, nil
+}
+
+type configRowsReader struct {
+	body   io.ReadCloser
+	left   int64
+	hash   hash.Hash
+	digest []byte
+}
+
+func (self *configRowsReader) Read(p []byte) (int, error) {
+	if self.left <= 0 {
+		var extra [1]byte
+		if n, err := io.ReadFull(self.body, extra[:]); n != 0 {
+			return 0, errors.New("config rows outlasted their reported size")
+		} else if !errors.Is(err, io.EOF) {
+			return 0, err
+		}
+		if !bytes.Equal(self.hash.Sum(nil), self.digest) {
+			return 0, errors.New("config rows do not match their key")
+		}
+		return 0, io.EOF
+	}
+	if self.left < int64(len(p)) {
+		p = p[:self.left]
+	}
+	n, err := self.body.Read(p)
+	self.hash.Write(p[:n])
+	self.left -= int64(n)
+	if errors.Is(err, io.EOF) {
+		if 0 < self.left {
+			return n, io.ErrUnexpectedEOF
+		}
+		err = nil
+	}
+	return n, err
+}
+
+func (self *configRowsReader) Close() error {
+	return self.body.Close()
 }

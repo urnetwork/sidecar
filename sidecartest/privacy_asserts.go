@@ -79,8 +79,8 @@ func privacyAssertRows() []*PrivacyAssert {
 			Gates:   []string{"M2-out"},
 			Owners:  []string{"TEST-M2-09"},
 		},
-		// Owner decisions 816 and 817 (FI-31, FS-144). Their owners are tasks minted with catalog.yml's FI-31 to FI-35,
-		// as S14's EVS1-M5-01 was, each needing its ledger entry when its milestone's tasks are cut.
+		// Owner decisions 816 and 817 (FI-31, FS-144). QD-1752 assigns the Community stores assertion to
+		// storage-harness (M2) and the cloud credentials assertion to cloud-e2e (M8).
 		{
 			Id:      "community-stores",
 			Opening: "from M2 a Community network's EVS state reaches no URnetwork-run store",

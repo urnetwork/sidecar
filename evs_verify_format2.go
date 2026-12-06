@@ -25,9 +25,9 @@
 //	          other versions, is the replaying reader's: EvsReplayPaths.ApplyFormat2 runs it over every push's new
 //	          versions with the bases the replay holds, and a base it does not hold fails closed unless its caller
 //	          supplies it; evs runs the same rule at 5h, which a reader does not trust
-//	CUT       a CUT's signer is a repo admin at the statement's own auth pin (I-EVS-16's reader half); a DROP's
-//	          authority and lists are EVS2-M10-22's, so here a DROP is walked as a signed statement and shows
-//	          nothing dropped
+//	CUT       a CUT's signer is a repo admin at the statement's own auth pin (I-EVS-16's reader half)
+//	DROP      an enclave cannot sign a DROP or cancel at a retained pin. The body and list checks are in
+//	          evs_drop_verify.go
 //
 // A head's window bits 4 and 5 are hints evs keeps for its own jobs: no reply carries them to a reader, which checks
 // every statement's change list, so a wrong one changes nothing a reader shows.
@@ -254,8 +254,8 @@ func (self *evsFormat2Rules) verifyVersion(verifier *EvsVerifier, repoId Id, ref
 	return err
 }
 
-// A format-2 statement's own rules beside the refs table (see the file header's CUT row): a CUT by a repo admin at the
-// statement's state.
+// The format-2 rules for a signature verified at a retained pin. A CUT requires a repo admin. An enclave cannot sign
+// a DROP or its cancel.
 func (self *evsFormat2Rules) checkRefRules(state GkmAuthView, statement *EvsStatement, repoId Id, signerId Id) error {
 	push := statement.Push
 	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_CUT) != 0 {
@@ -263,6 +263,9 @@ func (self *evsFormat2Rules) checkRefRules(state GkmAuthView, statement *EvsStat
 		if repo == nil || !evsRepoAdmin(state, repo, signerId) {
 			return fmt.Errorf("%w: a CUT by a non-admin", ErrEvsStatementRefused)
 		}
+	}
+	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0 && configRowEnclave(state.SidecarRow(signerId)) {
+		return fmt.Errorf("%w: a DROP by an enclave", ErrEvsStatementRefused)
 	}
 	return nil
 }
