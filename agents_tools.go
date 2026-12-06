@@ -1792,18 +1792,19 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 	const states = `{"type":"string","enum":["todo","doing","done","failed","skipped","blocked","pending","in_progress","completed"]}`
 	switch name {
 	case AgentToolWorkPlan:
-		tool.description = "Replace your run's work plan with its goal and every step. Keep step ids stable. " +
-			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. " +
-			"Set goal to null to clear the plan."
+		tool.description = fmt.Sprintf("Replace your run's work plan with its goal and every step. Keep step ids stable. "+
+			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
+			"Optional intent fields describe the person's ask, what done looks like, what else to do or offer, and what remains unclear. "+
+			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", agentWorkIntentGoalCharCount)
 		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
-			`"goal":{"type":["string","null"],"maxLength":%d},"open_ended":{"type":"boolean"},`+
+			`"goal":{"type":["string","null"],"maxLength":%d},"open_ended":{"type":"boolean"},%s,`+
 			`"steps":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
 			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string","maxLength":%d},`+
 			`"state":%s,"note":{"type":"string","maxLength":%d},`+
 			`"count":{"type":"object","properties":{"done":{"type":"integer","minimum":0},"total":{"type":"integer","minimum":1},`+
 			`"unit":{"type":"string","maxLength":%d}},"required":["done","total"],"additionalProperties":false}},`+
 			`"required":["id","title","state"],"additionalProperties":false}}},"required":["goal"],"additionalProperties":false}`,
-			settings.TitleCharCount, settings.StepCount, agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states,
+			settings.TitleCharCount, agentWorkIntentSchema(), settings.StepCount, agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states,
 			settings.NoteCharCount, settings.TitleCharCount)
 	case AgentToolWorkItems:
 		tool.description = "Add or update named items by id in one existing work plan step. Give a total if you know it. " +
