@@ -35,6 +35,11 @@ type EntryRef struct {
 	Leaf    [sha256.Size]byte
 }
 
+// Whether the reference names an exact signed leaf position.
+func (self EntryRef) valid() bool {
+	return self.EntryId != (sidecar.Id{}) && self.Seq != 0 && self.Version != 0 && self.Leaf != ([sha256.Size]byte{})
+}
+
 // The native writer and coverage entry that delimit the read. The fixture controller supplies these independently
 // of the model, after it closes task-owned execution and flushes the record to its authorized vault.
 type Checkpoint struct {
@@ -43,6 +48,16 @@ type Checkpoint struct {
 	WriterSidecarId sidecar.Id
 	StreamRefId     sidecar.Id
 	Coverage        EntryRef
+}
+
+// The fixture controller's independently captured bound on the signed writer stream. Last can be the coverage
+// itself or a later leaf signed by that writer.
+type WriterCut struct {
+	LogId           sidecar.Id
+	RunId           sidecar.Id
+	WriterSidecarId sidecar.Id
+	StreamRefId     sidecar.Id
+	Last            EntryRef
 }
 
 // An observed session node and its authenticated links. Alias nodes retain the reference to the original item.
@@ -121,29 +136,33 @@ type prefixLeaf struct {
 	kind    sidecar.RecordKind
 }
 
+// The signed entry's identity at this push position.
+func (self prefixLeaf) ref(entry *sidecar.RecordReadEntry) EntryRef {
+	return EntryRef{EntryId: entry.EntryId, Seq: entry.Header.Header.GetSeq(), Version: self.version, Leaf: self.leaf}
+}
+
 // Reads an exact native checkpoint through the existing authorized record reader. The caller keeps its isolated
 // writer quiescent. Later entries can share a push with the checkpoint, and are outside the observations.
 func Read(ctx context.Context, source *sidecar.SidecarRecord, checkpoint Checkpoint) (*Observation, error) {
 	if source == nil || checkpoint.LogId == (sidecar.Id{}) || checkpoint.RunId == (sidecar.Id{}) ||
 		checkpoint.WriterSidecarId == (sidecar.Id{}) || checkpoint.StreamRefId == (sidecar.Id{}) ||
-		checkpoint.Coverage.EntryId == (sidecar.Id{}) || checkpoint.Coverage.Seq == 0 ||
-		checkpoint.Coverage.Version == 0 || checkpoint.Coverage.Leaf == ([sha256.Size]byte{}) {
+		!checkpoint.Coverage.valid() {
 		return nil, fmt.Errorf("%w: missing checkpoint identity", ErrCheckpointInvalid)
 	}
-	vaultId, err := source.SessionReader().VaultId()
-	if err != nil {
-		return nil, fmt.Errorf("%w: vault authorization: %w", ErrCheckpointIncomplete, err)
-	}
-	if vaultId != checkpoint.LogId {
-		return nil, fmt.Errorf("%w: the checkpoint is outside the authorized vault", ErrCheckpointInvalid)
-	}
-	reader := source.Reader()
-	if err := reader.Sync(ctx, checkpoint.LogId); err != nil {
-		return nil, fmt.Errorf("%w: sync the vault: %w", ErrCheckpointIncomplete, err)
-	}
-	prefix, err := readPrefix(reader, checkpoint)
+	reader, err := syncVault(ctx, source, checkpoint.LogId)
 	if err != nil {
 		return nil, err
+	}
+	cut := WriterCut{
+		LogId: checkpoint.LogId, RunId: checkpoint.RunId, WriterSidecarId: checkpoint.WriterSidecarId,
+		StreamRefId: checkpoint.StreamRefId, Last: checkpoint.Coverage,
+	}
+	prefix, err := readPrefix(ctx, reader, cut)
+	if err != nil {
+		return nil, err
+	}
+	if prefix[len(prefix)-1].kind != sidecar.RecordKindCoverage {
+		return nil, fmt.Errorf("%w: coverage occupies a different checkpoint position", ErrCheckpointInvalid)
 	}
 	anchor, ok := reader.EntryOfLeaf(checkpoint.LogId, checkpoint.Coverage.Leaf)
 	if !ok || anchor.Header == nil || anchor.Header.Header == nil {
@@ -167,7 +186,7 @@ func Read(ctx context.Context, source *sidecar.SidecarRecord, checkpoint Checkpo
 	if err != nil {
 		return nil, err
 	}
-	after, err := readPrefix(reader, checkpoint)
+	after, err := readPrefix(ctx, reader, cut)
 	if err != nil {
 		return nil, err
 	}
@@ -177,40 +196,151 @@ func Read(ctx context.Context, source *sidecar.SidecarRecord, checkpoint Checkpo
 	return result, nil
 }
 
-// Cuts the reader's verified leaves at the named coverage, including its position within the push.
-func readPrefix(reader *sidecar.RecordReader, checkpoint Checkpoint) ([]prefixLeaf, error) {
-	streams, complete := reader.Streams(checkpoint.LogId)
+// ReadAtCut observes the latest same-run native coverage at or before the exact signed writer cut.
+// The caller joins task-owned work and flushes its authorized vault before capturing the cut.
+func ReadAtCut(ctx context.Context, source *sidecar.SidecarRecord, cut WriterCut) (*Observation, error) {
+	if source == nil || cut.LogId == (sidecar.Id{}) || cut.RunId == (sidecar.Id{}) ||
+		cut.WriterSidecarId == (sidecar.Id{}) || cut.StreamRefId == (sidecar.Id{}) || !cut.Last.valid() {
+		return nil, fmt.Errorf("%w: missing writer cutoff identity", ErrCheckpointInvalid)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	reader, err := syncVault(ctx, source, cut.LogId)
+	if err != nil {
+		return nil, err
+	}
+	prefix, err := readPrefix(ctx, reader, cut)
+	if err != nil {
+		return nil, err
+	}
+	coverage, err := selectCoverage(ctx, reader, cut, prefix)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := Read(ctx, source, Checkpoint{
+		LogId: cut.LogId, RunId: cut.RunId, WriterSidecarId: cut.WriterSidecarId, StreamRefId: cut.StreamRefId,
+		Coverage: coverage,
+	})
+	if err != nil {
+		return nil, err
+	}
+	confirmed, err := selectCoverage(ctx, reader, cut, prefix)
+	if err != nil {
+		return nil, err
+	}
+	if confirmed != coverage {
+		return nil, fmt.Errorf("%w: the selected coverage changed during the read", ErrCheckpointIncomplete)
+	}
+	after, err := readPrefix(ctx, reader, cut)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(prefix, after) {
+		return nil, fmt.Errorf("%w: the writer prefix changed during the read", ErrCheckpointIncomplete)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Checks the reader's vault authorization before synchronizing.
+func syncVault(ctx context.Context, source *sidecar.SidecarRecord, logId sidecar.Id) (*sidecar.RecordReader, error) {
+	vaultId, err := source.SessionReader().VaultId()
+	if err != nil {
+		return nil, fmt.Errorf("%w: vault authorization: %w", ErrCheckpointIncomplete, err)
+	}
+	if vaultId != logId {
+		return nil, fmt.Errorf("%w: the checkpoint is outside the authorized vault", ErrCheckpointInvalid)
+	}
+	reader := source.Reader()
+	if err := reader.Sync(ctx, logId); err != nil {
+		return nil, fmt.Errorf("%w: sync the vault: %w", ErrCheckpointIncomplete, err)
+	}
+	return reader, nil
+}
+
+// Cuts the reader's verified leaves at the named leaf, including its position within the push.
+func readPrefix(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut) ([]prefixLeaf, error) {
+	streams, complete := reader.Streams(cut.LogId)
 	if !complete {
 		return nil, fmt.Errorf("%w: the vault has not synced to a complete view", ErrCheckpointIncomplete)
 	}
 	for _, stream := range streams {
-		if stream.StreamSidecarId != checkpoint.WriterSidecarId {
+		if stream.StreamSidecarId != cut.WriterSidecarId {
 			continue
 		}
-		if stream.RefId != checkpoint.StreamRefId {
+		if stream.RefId != cut.StreamRefId {
 			return nil, fmt.Errorf("%w: the writer stream has a different ref", ErrCheckpointInvalid)
 		}
 		var prefix []prefixLeaf
 		for index, push := range stream.Pushes {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if push.Version != uint64(index)+1 {
 				return nil, fmt.Errorf("%w: a writer push is missing", ErrCheckpointIncomplete)
 			}
 			for _, leaf := range push.Leaves {
 				prefix = append(prefix, prefixLeaf{version: push.Version, leaf: leaf.Leaf, kind: leaf.Kind})
-				if leaf.Leaf == checkpoint.Coverage.Leaf {
-					if push.Version != checkpoint.Coverage.Version || leaf.Kind != sidecar.RecordKindCoverage {
-						return nil, fmt.Errorf("%w: coverage occupies a different checkpoint position", ErrCheckpointInvalid)
+				if leaf.Leaf == cut.Last.Leaf {
+					if push.Version != cut.Last.Version {
+						return nil, fmt.Errorf("%w: the cutoff leaf occupies a different push", ErrCheckpointInvalid)
 					}
 					return prefix, nil
 				}
 			}
-			if push.Version == checkpoint.Coverage.Version {
+			if push.Version == cut.Last.Version {
 				break
 			}
 		}
 		break
 	}
 	return nil, fmt.Errorf("%w: the expected writer checkpoint is absent", ErrCheckpointIncomplete)
+}
+
+// Selects by signed scope before interpreting the latest coverage's source or body.
+func selectCoverage(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut, prefix []prefixLeaf) (EntryRef, error) {
+	var coverage EntryRef
+	coverageIndex := -1
+	stale := false
+	chain := prefixChain{}
+	for index, position := range prefix {
+		if err := ctx.Err(); err != nil {
+			return EntryRef{}, err
+		}
+		entry, err := chain.entry(reader, cut.LogId, cut.WriterSidecarId, position)
+		if err != nil {
+			return EntryRef{}, err
+		}
+		header := entry.Header.Header
+		inWriter := bytes.Equal(header.GetWriterSidecarId(), cut.WriterSidecarId[:])
+		if position.leaf == cut.Last.Leaf && (!inWriter || position.ref(entry) != cut.Last) {
+			return EntryRef{}, fmt.Errorf("%w: the signed cutoff identity differs", ErrCheckpointInvalid)
+		}
+		if !bytes.Equal(header.GetRunId(), cut.RunId[:]) {
+			continue
+		}
+		if inWriter && position.kind == sidecar.RecordKindCoverage {
+			coverage = position.ref(entry)
+			coverageIndex, stale = index, false
+			continue
+		}
+		// The native recorder can emit a single adjacent annotation at idle.
+		if coverageIndex >= 0 && (index != coverageIndex+1 || !inWriter ||
+			position.kind != sidecar.RecordKindCost || header.GetSource() != uint32(sidecar.RecordSourceObserved)) {
+			stale = true
+		}
+	}
+	if coverageIndex < 0 {
+		return EntryRef{}, fmt.Errorf("%w: no same-run coverage in the writer cutoff", ErrCheckpointIncomplete)
+	}
+	if stale {
+		return EntryRef{}, fmt.Errorf("%w: same-run material follows the coverage inside the cutoff", ErrCheckpointInvalid)
+	}
+	return coverage, nil
 }
 
 // Native bodies used by this reader. Earlier coverage entries leave the selected coverage's cutoff unchanged.
@@ -274,38 +404,53 @@ type checkedItem struct {
 	node       *checkedNode
 }
 
+// The signed writer's previous leaf and sequence in stream order.
+type prefixChain struct {
+	leaf [sha256.Size]byte
+	seq  uint64
+}
+
+// Checks each leaf's stream copy and advances the pinned writer's contiguous signed chain.
+func (self *prefixChain) entry(reader *sidecar.RecordReader, logId, writerId sidecar.Id, position prefixLeaf) (*sidecar.RecordReadEntry, error) {
+	entry, ok := reader.EntryOfLeaf(logId, position.leaf)
+	if !ok || entry.Header == nil || entry.Header.Header == nil {
+		return nil, fmt.Errorf("%w: a verified writer-stream leaf is missing", ErrCheckpointIncomplete)
+	}
+	header := entry.Header.Header
+	if entry.LogId != logId || entry.Leaf != position.leaf || entry.Header.LeafHash() != position.leaf ||
+		entry.Kind() != position.kind || !slices.ContainsFunc(entry.Copies, func(entryCopy *sidecar.RecordEntryCopy) bool {
+		return entryCopy.StreamSidecarId == writerId && entryCopy.Version == position.version
+	}) {
+		return nil, fmt.Errorf("%w: a leaf has no copy at its writer-stream position", ErrCheckpointInvalid)
+	}
+	if bytes.Equal(header.GetWriterSidecarId(), writerId[:]) {
+		if entry.State == sidecar.RecordEntryForked || entry.State == sidecar.RecordEntryLost ||
+			header.GetSeq() != self.seq+1 || !bytes.Equal(header.GetPrevSha256(), self.leaf[:]) {
+			return nil, fmt.Errorf("%w: the writer chain is not contiguous at seq %d", ErrCheckpointIncomplete, header.GetSeq())
+		}
+		self.seq, self.leaf = header.GetSeq(), position.leaf
+	}
+	return entry, nil
+}
+
 // Checks the signed writer chain in stream order and adds only material that lies within it.
 func observePrefix(ctx context.Context, reader *sidecar.RecordReader, checkpoint Checkpoint, prefix []prefixLeaf) (*Observation, error) {
 	state := &observedPrefix{
 		result: &Observation{Checkpoint: checkpoint}, nodes: map[sidecar.Id]*checkedNode{},
 		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{},
 	}
-	var previousLeaf [sha256.Size]byte
-	var previousSeq uint64
+	chain := prefixChain{}
 	for _, position := range prefix {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		entry, ok := reader.EntryOfLeaf(checkpoint.LogId, position.leaf)
-		if !ok || entry.Header == nil || entry.Header.Header == nil {
-			return nil, fmt.Errorf("%w: a verified writer-stream leaf is missing", ErrCheckpointIncomplete)
+		entry, err := chain.entry(reader, checkpoint.LogId, checkpoint.WriterSidecarId, position)
+		if err != nil {
+			return nil, err
 		}
 		header := entry.Header.Header
-		if entry.LogId != checkpoint.LogId || entry.Leaf != position.leaf || entry.Header.LeafHash() != position.leaf ||
-			entry.Kind() != position.kind || !slices.ContainsFunc(entry.Copies, func(entryCopy *sidecar.RecordEntryCopy) bool {
-			return entryCopy.StreamSidecarId == checkpoint.WriterSidecarId && entryCopy.Version == position.version
-		}) {
-			return nil, fmt.Errorf("%w: a leaf has no copy at its writer-stream position", ErrCheckpointInvalid)
-		}
 		inRun := bytes.Equal(header.GetRunId(), checkpoint.RunId[:])
 		material := isMaterial(position, checkpoint)
-		if bytes.Equal(header.GetWriterSidecarId(), checkpoint.WriterSidecarId[:]) {
-			if entry.State == sidecar.RecordEntryForked || entry.State == sidecar.RecordEntryLost ||
-				header.GetSeq() != previousSeq+1 || !bytes.Equal(header.GetPrevSha256(), previousLeaf[:]) {
-				return nil, fmt.Errorf("%w: the writer chain is not contiguous at seq %d", ErrCheckpointIncomplete, header.GetSeq())
-			}
-			previousSeq, previousLeaf = header.GetSeq(), position.leaf
-		}
 		if position.leaf == checkpoint.Coverage.Leaf && (!inRun || entry.EntryId != checkpoint.Coverage.EntryId || header.GetSeq() != checkpoint.Coverage.Seq) {
 			return nil, fmt.Errorf("%w: the coverage identity differs", ErrCheckpointInvalid)
 		}
@@ -322,7 +467,7 @@ func observePrefix(ctx context.Context, reader *sidecar.RecordReader, checkpoint
 		if entry.State != sidecar.RecordEntryLive || entry.BodyInvalid || len(entry.Body) == 0 || !bodyAt(entry, position, checkpoint) {
 			return nil, fmt.Errorf("%w: material body at seq %d is unavailable at the cutoff", ErrCheckpointIncomplete, header.GetSeq())
 		}
-		ref := EntryRef{EntryId: entry.EntryId, Seq: header.GetSeq(), Version: position.version, Leaf: position.leaf}
+		ref := position.ref(entry)
 		if err := state.observe(entry, ref); err != nil {
 			return nil, fmt.Errorf("seq %d: %w", ref.Seq, err)
 		}
