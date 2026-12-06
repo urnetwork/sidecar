@@ -274,8 +274,8 @@ rows:
     targets:
       - {name: FuzzDirectoryDecode, package: ".", seeds: [testdata/fuzz/FuzzDirectoryDecode]}
 
-  # Owner decisions 816 and 817 (2026-12-01), under the owner's own task ids, which the fault catalog's FI-31 to FI-35
-  # and the conformance ledger's rows name too; neither target is written until its feature is (M2, M8).
+  # Owner decisions 816 and 817 (2026-12-01). QD-1752 assigns these targets to storage-export-import (M2)
+  # and cloud-boot (M8) with the features they test.
   - id: storage-import
     bullet: "`ur storage import`'s manifest and objects"
     owner: TEST-M2-20

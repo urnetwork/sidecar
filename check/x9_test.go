@@ -208,6 +208,17 @@ var x9Rows = []x9Row{
 			"TestRestartedClientsFirstOpenReachesItsListenerWithoutItsResend and " +
 			"TestRestartedClientGetsItsListenersAnswerWithoutTheListenersBackoff pin the new one",
 	},
+	{
+		// Owner decision 821. The markers and regressions are due with sig-connect.
+		id: "C24", disposition: x9Lands, milestone: 1, task: "sig-connect; consumed by sig-kem-clients and sig-kem-edges",
+		marker: "KeyExchangeGroups", markerKind: x9MarkerName,
+		defaultOffTests: []string{"TestEncryptionKeyExchangeGroupsUnsetKeepsDefault"},
+	},
+	{
+		id: "C25", disposition: x9Lands, milestone: 1, task: "sig-connect; consumed by sig-session-proof",
+		marker: "SessionExporter", markerKind: x9MarkerName,
+		defaultOffNotNeeded: "the exporter and epoch expose established session state; only callers that read them use them",
+	},
 }
 
 // The row with that id, or nil.
@@ -890,7 +901,7 @@ func TestX9ReadyForMain(t *testing.T) {
 
 // Every row of §4.6 is in the table once, with the fields its disposition needs.
 func TestX9RowsAreSection46(t *testing.T) {
-	want := []string{"C1", "C2", "C3", "C4", "C5", "C6a", "C6b", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23"}
+	want := []string{"C1", "C2", "C3", "C4", "C5", "C6a", "C6b", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23", "C24", "C25"}
 	got := []string{}
 	for _, row := range x9Rows {
 		got = append(got, row.id)

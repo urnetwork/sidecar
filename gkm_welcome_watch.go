@@ -257,17 +257,22 @@ func (self *GkmGroupClient) armWelcomeAsk(repoId Id) {
 		return
 	}
 	manager := self.manager(repoId)
-	self.hintWork(ctx, "welcome-ask", repoId, func() {
+	self.hintTask(ctx, "welcome-ask", repoId, func() {
 		for {
-			due, ok := manager.nextWelcomeAsk()
-			if !ok {
+			var due time.Time
+			var ok bool
+			if !self.runHintItem(ctx, func() { due, ok = manager.nextWelcomeAsk() }) || !ok {
 				return
 			}
 			if self.waitUntil(ctx, due.Add(self.jitter(self.settings.PendingCommitJitter))) != nil {
 				return
 			}
-			self.logFlowError("welcome ask", self.RunPending(ctx, repoId))
-			if next, ok := manager.nextWelcomeAsk(); ok && !next.After(self.clock.Now()) {
+			var stillDue bool
+			if !self.runHintItem(ctx, func() {
+				self.logFlowError("welcome ask", self.RunPending(ctx, repoId))
+				next, ok := manager.nextWelcomeAsk()
+				stillDue = ok && !next.After(self.clock.Now())
+			}) || stillDue {
 				return
 			}
 		}

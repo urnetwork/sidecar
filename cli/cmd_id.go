@@ -19,7 +19,7 @@
 //
 // Beside the commands' methods, id.groups lists every group with its members, its repo and whether this device
 // manages it, a plain read a remote-mode app's Burner calls for its groups (B1, B16; sdk-mail-wiring); no command
-// prints it yet.
+// prints it yet. The group writes can take expected_repo_id from that list, and id.group_create returns the repo id.
 
 package main
 
@@ -71,6 +71,28 @@ type urIdParams struct {
 	MemberId    *sidecar.Id `json:"member_id,omitempty"`
 }
 
+// A group member write or address removal may identify the selected group.
+type urIdGroupWriteParams struct {
+	urIdParams
+	ExpectedRepoId urIdExpectedRepoId `json:"expected_repo_id,omitzero"`
+}
+
+// An absent field keeps zero. An explicit value must name a group repo.
+type urIdExpectedRepoId sidecar.Id
+
+// Validates a supplied repo without treating null or zero as omission.
+func (self *urIdExpectedRepoId) UnmarshalJSON(value []byte) error {
+	if *self != (urIdExpectedRepoId{}) {
+		return errors.New("the expected group repo is named twice")
+	}
+	var repoId sidecar.Id
+	if err := repoId.UnmarshalJSON(value); err != nil || repoId == (sidecar.Id{}) {
+		return errors.New("a valid expected group repo id is required")
+	}
+	*self = urIdExpectedRepoId(repoId)
+	return nil
+}
+
 // An address as id.ls lists it, and as id.create answers it.
 type urIdAddress struct {
 	Address string `json:"address"`
@@ -79,9 +101,10 @@ type urIdAddress struct {
 	Known bool `json:"known"`
 }
 
-// id.create's and id.rm's reply: the address, or the approval the action waits on.
+// A created address or group repo, or the approval the action waits on.
 type urIdReply struct {
 	Address    *urIdAddress `json:"address,omitempty"`
+	RepoId     *sidecar.Id  `json:"repo_id,omitempty"`
 	ApprovalId *sidecar.Id  `json:"approval_id,omitempty"`
 }
 
@@ -97,6 +120,24 @@ type urIdGroupClient interface {
 }
 
 var _ urIdGroupClient = (*sidecar.MailClient)(nil)
+
+// The client capability for a write on a selected group repo.
+type urIdGroupRepoClient interface {
+	AddGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId sidecar.Id, memberId sidecar.Id) error
+	RemoveGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId sidecar.Id, memberId sidecar.Id) error
+	DeleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId sidecar.Id, action sidecar.MailConfigActionArgs) error
+}
+
+var _ urIdGroupRepoClient = (*sidecar.MailClient)(nil)
+
+// Requires native support when the caller has named a group repo.
+func urIdRequireGroupRepoClient(client urMailClient) (urIdGroupRepoClient, error) {
+	groups, ok := client.(urIdGroupRepoClient)
+	if !ok {
+		return nil, errors.New("this daemon's mail cannot write to a selected group repo")
+	}
+	return groups, nil
+}
 
 // One group as id.groups lists it.
 type urIdGroup struct {
@@ -170,6 +211,14 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 		return groups, params, nil
 	}
+	groupWriteClient := func(call *sidecar.DaemonCall) (urMailClient, *urIdGroupWriteParams, error) {
+		params := &urIdGroupWriteParams{}
+		if err := decodeUrParams(call, params); err != nil {
+			return nil, nil, err
+		}
+		client, err := mail.mailClient(params.Network)
+		return client, params, err
+	}
 	return []*sidecar.DaemonMethod{
 		{
 			Name: urMethodIdCreate,
@@ -197,27 +246,41 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if displayName == "" {
 					displayName = params.Name
 				}
-				_, err = client.CreateGroup(ctx, &sidecar.MailCreateGroupArgs{
+				repo, err := client.CreateGroup(ctx, &sidecar.MailCreateGroupArgs{
 					LocalPart: params.Name, DisplayName: displayName, Private: params.Private, Confirmed: true,
 				})
 				if err != nil {
 					return urIdPending(err)
 				}
-				return &urIdReply{}, nil
+				reply := &urIdReply{}
+				if repo != nil {
+					if repoId := repo.RepoId(); repoId != (sidecar.Id{}) {
+						reply.RepoId = &repoId
+					}
+				}
+				return reply, nil
 			},
 		},
 		{
 			Name:    urMethodIdGroupAdd,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				client, params, err := client(call)
+				client, params, err := groupWriteClient(call)
 				if err != nil {
 					return nil, err
 				}
 				if params.MemberId == nil {
 					return nil, errors.New("no member id")
 				}
-				if err := client.AddGroupMember(ctx, params.Name, *params.MemberId); err != nil {
+				if repoId := sidecar.Id(params.ExpectedRepoId); repoId != (sidecar.Id{}) {
+					groups, err := urIdRequireGroupRepoClient(client)
+					if err != nil {
+						return nil, err
+					}
+					if err := groups.AddGroupMemberForRepo(ctx, params.Name, repoId, *params.MemberId); err != nil {
+						return urIdPending(err)
+					}
+				} else if err := client.AddGroupMember(ctx, params.Name, *params.MemberId); err != nil {
 					return urIdPending(err)
 				}
 				return &urIdReply{}, nil
@@ -227,15 +290,29 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Name:    urMethodIdGroupRemove,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				groups, params, err := groupClient(call)
+				client, params, err := groupWriteClient(call)
 				if err != nil {
 					return nil, err
 				}
 				if params.MemberId == nil {
 					return nil, errors.New("no member id")
 				}
-				if err := groups.RemoveGroupMember(ctx, params.Name, *params.MemberId); err != nil {
-					return nil, err
+				if repoId := sidecar.Id(params.ExpectedRepoId); repoId != (sidecar.Id{}) {
+					groups, err := urIdRequireGroupRepoClient(client)
+					if err != nil {
+						return nil, err
+					}
+					if err := groups.RemoveGroupMemberForRepo(ctx, params.Name, repoId, *params.MemberId); err != nil {
+						return nil, err
+					}
+				} else {
+					groups, ok := client.(urIdGroupClient)
+					if !ok {
+						return nil, errors.New("this daemon's mail lists no groups")
+					}
+					if err := groups.RemoveGroupMember(ctx, params.Name, *params.MemberId); err != nil {
+						return nil, err
+					}
 				}
 				return &urIdReply{}, nil
 			},
@@ -283,11 +360,20 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodIdRemove,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				client, params, err := client(call)
+				client, params, err := groupWriteClient(call)
 				if err != nil {
 					return nil, err
 				}
-				if err := client.DeleteAlias(ctx, params.Name, sidecar.MailConfigActionArgs{}); err != nil {
+				action := sidecar.MailConfigActionArgs{}
+				if repoId := sidecar.Id(params.ExpectedRepoId); repoId != (sidecar.Id{}) {
+					groups, err := urIdRequireGroupRepoClient(client)
+					if err != nil {
+						return nil, err
+					}
+					if err := groups.DeleteGroupAddress(ctx, params.Name, repoId, action); err != nil {
+						return urIdPending(err)
+					}
+				} else if err := client.DeleteAlias(ctx, params.Name, action); err != nil {
 					return urIdPending(err)
 				}
 				return &urIdReply{}, nil

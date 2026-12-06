@@ -15,6 +15,7 @@ import (
 
 // The open instance's half: read this network's identity and token, and run its generation.
 func (self *Sidecar) reconcileOpen() {
+	foreground := self.foregroundOf()
 	var networkId *Id
 	var revoked bool
 	var endedGeneration int64
@@ -38,9 +39,32 @@ func (self *Sidecar) reconcileOpen() {
 		self.leaveForUnenrolled("")
 		return
 	}
+	runGeneration := true
+	if foreground != nil {
+		running := self.runningGeneration()
+		if running == nil || running.generation <= endedGeneration {
+			runGeneration = foreground.allowsItem()
+			if !runGeneration && running != nil {
+				self.stopGeneration()
+			}
+		} else {
+			var stop bool
+			runGeneration, stop = foreground.pauseGeneration()
+			if !runGeneration {
+				if !stop {
+					return
+				}
+				self.stopGeneration()
+				if self.lifecycleState() == SidecarStateOnline {
+					self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: running.generation})
+				}
+				foreground.generationStopped()
+			}
+		}
+	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	restored := self.instance.networkRestored(networkId)
-	if self.runningGeneration() == nil && self.enrollLock.TryLock() {
+	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
 		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
 		self.enrollLock.Unlock()
 		if bound != nil {
@@ -97,18 +121,18 @@ func (self *Sidecar) reconcileOpen() {
 		defer clear(connectIdentitySeed)
 	}
 	self.setIdentity(secrets, record.identity)
-	if self.lifecycleState() == SidecarStateLocked {
-		self.leaveForUnenrolled("")
-	}
 
 	identity := record.identity
 	if identity.Generation <= endedGeneration {
 		// refused: only a re-enrollment, which binds the next generation, goes on (D-CORE-8)
+		if self.lifecycleState() == SidecarStateLocked {
+			self.leaveForUnenrolled("")
+		}
 		self.stopGeneration()
 		return
 	}
 	if running := self.runningGeneration(); running != nil && running.generation == identity.Generation {
-		if running.leg != nil {
+		if running.leg != nil && (foreground == nil || foreground.allowsItem()) {
 			running.leg.reconcileComponents()
 		}
 		return
@@ -122,7 +146,8 @@ func (self *Sidecar) reconcileOpen() {
 		self.leaveForUnenrolled("")
 		return
 	}
-	if _, tokenClientId, ok := sidecarJwtClient(byJwt); !ok || tokenClientId != identity.ClientId {
+	tokenNetworkId, tokenClientId, ok := sidecarJwtClient(byJwt)
+	if !ok || tokenNetworkId != identity.NetworkId || tokenClientId != identity.ClientId {
 		// the identity and its token are written one after the other, so an enrollment a kill cut short can leave
 		// one generation's token beside another's binding: that runs no client
 		self.log.Warningf("[sidecar]the client token is not generation %d's", identity.Generation)
@@ -131,11 +156,18 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	networkRecord, ok := self.networkRecordOf(*networkId)
-	if !ok || networkRecord.ClientId != identity.ClientId || networkRecord.SidecarId != identity.SidecarId {
+	if !ok || identity.NetworkId != *networkId || networkRecord.ClientId != identity.ClientId || networkRecord.SidecarId != identity.SidecarId ||
+		(networkRecord.Generation != 0 && networkRecord.Generation != identity.Generation) {
 		// The keychain and the network record must name the same committed client.
 		self.log.Warningf("[sidecar]an identity with no matching network record does not start")
 		self.stopGeneration()
 		self.leaveForUnenrolled("")
+		return
+	}
+	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
+		if self.runningGeneration() == nil {
+			self.publishPausedEnrollment(identity.Generation)
+		}
 		return
 	}
 	if keepsConnectIdentity && connectIdentitySeed == nil {
@@ -159,6 +191,13 @@ func (self *Sidecar) reconcileOpen() {
 		}
 	}
 	self.stopGeneration()
+	if foreground != nil && !foreground.allowsItem() {
+		self.publishPausedEnrollment(identity.Generation)
+		return
+	}
+	if self.lifecycleState() == SidecarStateLocked {
+		self.leaveForUnenrolled("")
+	}
 	self.startGeneration(&sidecarGenerationArgs{
 		identity:            identity.clone(),
 		networkId:           *networkId,
@@ -170,6 +209,15 @@ func (self *Sidecar) reconcileOpen() {
 		secrets:             secrets,
 		child:               networkRecord.Child,
 	})
+}
+
+// Reports the verified enrollment after the client stopped or before it starts. A cold paused instance moves
+// directly from Locked to Offline, so its host never observes an apparent loss of enrollment.
+func (self *Sidecar) publishPausedEnrollment(generation int64) {
+	if self.lifecycleState() == SidecarStateOffline && self.lifecycleGeneration() == generation {
+		return
+	}
+	self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation, verifiedPausedEnrollment: true})
 }
 
 // The keychain answered err for the generation's connect identity, as it may for the identity record (D-CORE-15):
