@@ -36,13 +36,14 @@ var (
 	ErrHarnessQuestionCap        = errors.New("question limit reached for this prompt: ask in your final message instead")
 )
 
-// HarnessQuestionOption is plain text supplied by the run. The view adds Other.
+// A plain-text choice supplied by the run. The view adds Other.
 type HarnessQuestionOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description"`
 	Preview     string `json:"preview,omitempty"`
 }
 
+// One choice with a short header, the available options, and an optional recommendation.
 type HarnessQuestion struct {
 	Question    string                  `json:"question"`
 	Header      string                  `json:"header"`
@@ -51,7 +52,7 @@ type HarnessQuestion struct {
 	Recommended *int                    `json:"recommended,omitempty"`
 }
 
-// HarnessQuestionRequest is the card raised by one ask_person call.
+// The card raised by one call, with the run's provenance and any deadline.
 type HarnessQuestionRequest struct {
 	Id        Id                `json:"id"`
 	AgentId   Id                `json:"agent"`
@@ -63,7 +64,7 @@ type HarnessQuestionRequest struct {
 	Tainted   bool              `json:"tainted"`
 }
 
-// HarnessQuestionAnswer uses zero-based indices from the request. Only Other
+// Uses zero-based indices from the request. Only Other
 // carries words the person typed. A selection never changes an option's provenance.
 type HarnessQuestionAnswer struct {
 	Question int     `json:"question"`
@@ -71,12 +72,13 @@ type HarnessQuestionAnswer struct {
 	Other    *string `json:"other,omitempty"`
 }
 
+// A person's submitted answers to the card identified by Id.
 type HarnessQuestionResponse struct {
 	Id      Id                      `json:"id"`
 	Answers []HarnessQuestionAnswer `json:"answers"`
 }
 
-// UnmarshalJSON requires the question index even when its value is zero.
+// Requires the question index even when its value is zero.
 func (self *HarnessQuestionResponse) UnmarshalJSON(data []byte) error {
 	var wire struct {
 		Id      Id `json:"id"`
@@ -102,6 +104,7 @@ func (self *HarnessQuestionResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// Where a question's resolution came from.
 type HarnessQuestionSource string
 
 const (
@@ -111,7 +114,7 @@ const (
 	HarnessQuestionCanceled   HarnessQuestionSource = "canceled"
 )
 
-// HarnessQuestionDecision is the run's text for a recommendation it took.
+// Names a recommendation the run took and carries its provenance.
 type HarnessQuestionDecision struct {
 	Question string                `json:"question"`
 	Choice   string                `json:"choice"`
@@ -119,10 +122,12 @@ type HarnessQuestionDecision struct {
 	Tainted  bool                  `json:"tainted"`
 }
 
+// Formats the recommendation for the person's view.
 func (self HarnessQuestionDecision) Text() string {
 	return "Decided for you: " + self.Question + ": " + self.Choice
 }
 
+// A question's recorded outcome, including its source and any automatic decisions.
 type HarnessQuestionResolution struct {
 	Id        Id                        `json:"id"`
 	AgentId   Id                        `json:"agent"`
@@ -133,13 +138,14 @@ type HarnessQuestionResolution struct {
 	Decisions []HarnessQuestionDecision `json:"decided_for_you,omitempty"`
 }
 
-// NewHarnessQuestionEvent publishes run-authored text and its trust explicitly.
+// Builds the event that publishes the run-authored text with its trust.
 func NewHarnessQuestionEvent(request *HarnessQuestionRequest) *HarnessEvent {
 	event := NewHarnessEvent(HarnessEventQuestion)
 	event.fields.set("question", request)
 	return event
 }
 
+// Reads a question card only from a matching event with a valid request.
 func (self *HarnessEvent) Question() *HarnessQuestionRequest {
 	request := &HarnessQuestionRequest{}
 	if self.Type == HarnessEventQuestion && self.Decode("question", request) && request.Id != (Id{}) &&
@@ -149,12 +155,14 @@ func (self *HarnessEvent) Question() *HarnessQuestionRequest {
 	return nil
 }
 
+// Builds the event that reports how a question was resolved.
 func NewHarnessQuestionAnsweredEvent(resolution *HarnessQuestionResolution) *HarnessEvent {
 	event := NewHarnessEvent(HarnessEventQuestionAnswered)
 	event.fields.set("answer", resolution)
 	return event
 }
 
+// Reads the outcome from a matching event with a recognized resolution source.
 func (self *HarnessEvent) QuestionAnswered() *HarnessQuestionResolution {
 	resolution := &HarnessQuestionResolution{}
 	if self.Type != HarnessEventQuestionAnswered || !self.Decode("answer", resolution) || resolution.Id == (Id{}) ||
@@ -169,11 +177,13 @@ func (self *HarnessEvent) QuestionAnswered() *HarnessQuestionResolution {
 	}
 }
 
+// Registers terminal rendering for the question and resolution events.
 func init() {
 	RegisterHarnessEventType(HarnessEventQuestion, renderHarnessQuestion)
 	RegisterHarnessEventType(HarnessEventQuestionAnswered, renderHarnessQuestionAnswered)
 }
 
+// Renders an attended question with its provenance and available choices.
 func renderHarnessQuestion(event *HarnessEvent) ([]string, error) {
 	request := event.Question()
 	if request == nil {
@@ -215,6 +225,7 @@ func renderHarnessQuestion(event *HarnessEvent) ([]string, error) {
 	return lines, nil
 }
 
+// Reports the end of an attended wait in the terminal.
 func renderHarnessQuestionAnswered(event *HarnessEvent) ([]string, error) {
 	answer := event.QuestionAnswered()
 	if answer == nil {
@@ -232,6 +243,7 @@ func renderHarnessQuestionAnswered(event *HarnessEvent) ([]string, error) {
 	}
 }
 
+// Checks question and option counts, text bounds, and reserved or repeated labels.
 func validateHarnessQuestions(questions []HarnessQuestion) error {
 	if len(questions) < 1 || len(questions) > 4 {
 		return fmt.Errorf("%w: give one to four questions", ErrHarnessQuestionInvalid)
@@ -260,6 +272,7 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 	return nil
 }
 
+// Normalizes decorative formatting before comparing choice labels.
 func harnessQuestionLabelKey(label string) string {
 	plain := strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) {
@@ -274,6 +287,7 @@ func harnessQuestionLabelKey(label string) string {
 	return label
 }
 
+// Checks nonblank UTF-8 text against its character limit and permitted line breaks.
 func validHarnessQuestionText(text string, maxChars int, multiline bool) bool {
 	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > maxChars {
 		return false
@@ -286,6 +300,7 @@ func validHarnessQuestionText(text string, maxChars int, multiline bool) bool {
 	}) < 0
 }
 
+// Checks each answer against its question and returns the answers in request order.
 func checkHarnessQuestionAnswers(questions []HarnessQuestion, answers []HarnessQuestionAnswer) ([]HarnessQuestionAnswer, error) {
 	if len(answers) != len(questions) {
 		return nil, ErrHarnessQuestionAnswer
@@ -323,8 +338,10 @@ func checkHarnessQuestionAnswers(questions []HarnessQuestion, answers []HarnessQ
 	return ordered, nil
 }
 
+// The context key for a turn's question admission.
 type harnessQuestionTurnKey struct{}
 
+// Binds a tool batch to its original prompt, active mode, and any recovered call.
 type harnessQuestionTurn struct {
 	id        string
 	prompt    harnessQuestionPromptPosition
@@ -333,6 +350,7 @@ type harnessQuestionTurn struct {
 	recovered *harnessQuestionRecord
 }
 
+// Returns the question call limit for the active mode.
 func (self harnessQuestionTurn) limit() int {
 	if self.mode == HarnessModeLean {
 		return 5
@@ -340,6 +358,7 @@ func (self harnessQuestionTurn) limit() int {
 	return 3
 }
 
+// One active question whose persisted outcome wakes the waiting tool.
 type harnessQuestionWait struct {
 	request          HarnessQuestionRequest
 	prompt           harnessQuestionPromptPosition
@@ -352,6 +371,7 @@ type harnessQuestionWait struct {
 	answer           *HarnessQuestionResolution // written before closing done
 }
 
+// Coordinates question admission, durable outcomes, and person-text provenance.
 type harnessQuestions struct {
 	stateLock sync.Mutex
 	harness   *Harness
@@ -360,11 +380,12 @@ type harnessQuestions struct {
 	active    map[Id]*harnessQuestionWait // one sequential ask per run
 }
 
+// Starts a broker with the run's question store and access to safety inputs.
 func newHarnessQuestions(harness *Harness, openRuns HarnessOpenRuns, safety func() (*SafetyInputs, error)) *harnessQuestions {
 	return &harnessQuestions{harness: harness, journal: newHarnessQuestionJournal(openRuns), safety: safety, active: map[Id]*harnessQuestionWait{}}
 }
 
-// PendingQuestions reads the question currently waiting on this exact run.
+// Returns a detached copy of the question currently waiting on this exact run.
 func (self *Harness) PendingQuestions(agentId Id, runId Id) []*HarnessQuestionRequest {
 	self.questions.stateLock.Lock()
 	defer self.questions.stateLock.Unlock()
@@ -385,8 +406,8 @@ func (self *Harness) PendingQuestions(agentId Id, runId Id) []*HarnessQuestionRe
 	return []*HarnessQuestionRequest{&request}
 }
 
-// AnswerQuestion is for an authenticated person's view of this exact agent and
-// run. It has no path to the approval gate or disclosure broker.
+// Accepts an authenticated person's answer for this exact agent and run.
+// Its authority is limited to resolving that question.
 func (self *Harness) AnswerQuestion(agentId Id, runId Id, response *HarnessQuestionResponse) error {
 	if response == nil || response.Id == (Id{}) {
 		return ErrHarnessQuestionAnswer
@@ -406,6 +427,7 @@ func (self *Harness) AnswerQuestion(agentId Id, runId Id, response *HarnessQuest
 	return broker.resolve(wait, HarnessQuestionPerson, answers)
 }
 
+// Opens the question, publishes its state, and returns its recorded outcome.
 func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn harnessQuestionTurn, questions []HarnessQuestion) (*HarnessQuestionResolution, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -450,6 +472,7 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 	return answer, nil
 }
 
+// Waits for a durable outcome and retries failed timeout writes.
 func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harnessQuestionWait) (*HarnessQuestionResolution, error) {
 	var timedOut <-chan struct{}
 	stop := func() bool { return false }
@@ -492,6 +515,7 @@ func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harness
 	}
 }
 
+// Stops accepting answers while the cancellation or stop is being recorded.
 func (self *harnessQuestions) stopWaiting(ctx context.Context, wait *harnessQuestionWait) (*HarnessQuestionResolution, error) {
 	self.stateLock.Lock()
 	wait.stopping = true
@@ -586,20 +610,24 @@ func (self *harnessQuestions) stopPaused(ctx context.Context, prompt harnessQues
 	}
 }
 
+// Publishes an event from the native question broker.
 func (self *harnessQuestions) emit(agentId Id, event *HarnessEvent) {
 	if _, err := self.harness.publishEvent(agentId, event, nil); err != nil {
 		self.harness.log.Warningf("[harness]a question event did not emit: %v", err)
 	}
 }
 
+// Identifies question and decision metadata reserved for native publication.
 func harnessOwnsQuestionEvent(event *HarnessEvent) bool {
 	return event != nil && (event.Type == HarnessEventQuestion || event.Type == HarnessEventQuestionAnswered || event.fields.has(harnessQuestionDecisionsMember))
 }
 
+// Starts an outcome with the request's identity and the source that settled it.
 func (self *HarnessQuestionRequest) resolution(now time.Time, source HarnessQuestionSource) *HarnessQuestionResolution {
 	return &HarnessQuestionResolution{Id: self.Id, AgentId: self.AgentId, RunId: self.RunId, Source: source, At: now}
 }
 
+// Applies any recommended choices to an automatic outcome.
 func (self *HarnessQuestionRequest) recommend(now time.Time, source HarnessQuestionSource) *HarnessQuestionResolution {
 	answer := self.resolution(now, source)
 	if source == HarnessQuestionCanceled {
@@ -619,6 +647,7 @@ func (self *HarnessQuestionRequest) recommend(now time.Time, source HarnessQuest
 	return answer
 }
 
+// Produces the model-facing answer and the typed outcome for the journal.
 func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
 	type modelAnswer struct {
 		HarnessQuestionAnswer
@@ -640,6 +669,7 @@ func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
 	return &HarnessToolResult{Text: string(text), Details: details, Trust: HarnessToolTrusted}
 }
 
+// Collects each automatic decision once from the run's question tool results.
 func harnessQuestionDecisions(messages []*HarnessPiMessage) []HarnessQuestionDecision {
 	var decisions []HarnessQuestionDecision
 	seen := map[Id]bool{}

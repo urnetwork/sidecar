@@ -211,6 +211,7 @@ func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
 	})
 }
 
+// Reports a Harness ancestor on any hosted network, failing closed if the peer's network binding cannot be verified.
 func harnessDaemonHostedAncestor(ctx context.Context, call *DaemonCall, hosted func() []DaemonNetwork,
 	ancestor func(*Sidecar, context.Context, int) bool) bool {
 	if call == nil || call.Sidecar == nil || call.Hello == nil || call.Hello.PeerPid <= 0 ||
