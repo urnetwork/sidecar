@@ -685,10 +685,11 @@ func harnessRgPrintBufferedLines(
 // A true multiline search checks a fixed prefix and then only selected and context spans.
 // The standard sink records a match before stopping an explicitly named binary file.
 type harnessRgMultilineBinary struct {
-	printer  rgPrintLineOutput
-	explicit bool
-	binaryAt int
-	matched  bool
+	printer              rgPrintLineOutput
+	explicit             bool
+	binaryAt             int
+	matched              bool
+	afterContextDeferred bool
 }
 
 // Detects binary data at the next span the reference would send to the standard sink.
@@ -711,15 +712,33 @@ func (self *harnessRgMultilineBinary) breakBefore(start int) bool {
 	return true
 }
 
-// Supplies owed context up to the next selected group or the end of the text.
-func (self *harnessRgMultilineBinary) afterContext(upto int, limited bool) bool {
+// Supplies owed context. At a proved frontier, a record that can change when
+// the raw match quota is reached waits for the next selection or the end of search.
+func (self *harnessRgMultilineBinary) afterContext(upto int, limited, quotaPending bool) bool {
 	printer := &self.printer
+	self.afterContextDeferred = false
 	for 0 < printer.afterContextLeft && printer.lastLine.text.End < upto {
 		if printer.ctx.Err() != nil {
 			return false
 		}
 		line := rgPatternLineAt(printer.text[:upto], printer.lastLine.text.End, printer.lastLine.number+1)
-		if self.detect(line.text) || !printer.afterContextLine(line, limited) {
+		if self.detect(line.text) {
+			return false
+		}
+		if quotaPending && (printer.args.OnlyMatching || printer.args.LineNumber || printer.pathPrefixByteCount > 0) {
+			// The reference classifies limited context with a match on one line without its LF.
+			text := bytes.TrimSuffix(printer.text[line.text.Start:line.text.End], []byte{'\n'})
+			_, found, err := printer.machine().find(printer.ctx, text, 0)
+			if err != nil {
+				printer.err = err
+				return false
+			}
+			if found != printer.compiled.invertMatch {
+				self.afterContextDeferred = true
+				return true
+			}
+		}
+		if !printer.afterContextLine(line, limited) {
 			return false
 		}
 	}
@@ -754,7 +773,12 @@ func (self *harnessRgMultilineBinary) beforeContext(group rgPatternLine) bool {
 
 // Checks the full selected span for binary data before admitting individual output records.
 func (self *harnessRgMultilineBinary) selected(group rgPatternLine, limited bool) bool {
-	if !self.afterContext(group.text.Start, limited) || !self.beforeContext(group) {
+	if !self.afterContext(group.text.Start, limited, false) || !self.beforeContext(group) {
+		// A capped context record can stop before a known clean selection is rendered.
+		if self.printer.counts.Stopped && self.binaryAt < 0 &&
+			bytes.IndexByte(self.printer.text[group.text.Start:group.text.End], 0) < 0 {
+			self.matched = true
+		}
 		return false
 	}
 	binary := self.detect(group.text)
@@ -813,10 +837,13 @@ func harnessRgPrintMultilineBinary(
 	if !compiled.invertMatch {
 		unselectedLine = func(line rgPatternLine) bool {
 			// A proved nonselected line ends the preceding group before the matcher advances.
+			if binary.afterContextDeferred {
+				return true
+			}
 			if !settleGroup(false) {
 				return false
 			}
-			keepGoing = binary.afterContext(line.text.End, false)
+			keepGoing = binary.afterContext(line.text.End, false, compiled.hasMaxCount)
 			return keepGoing
 		}
 	}
@@ -841,7 +868,7 @@ func harnessRgPrintMultilineBinary(
 		return binary.matched, binary.binaryAt, err
 	}
 	if keepGoing && ctx.Err() == nil && settleGroup(limited) {
-		binary.afterContext(len(text), limited)
+		binary.afterContext(len(text), limited, false)
 	}
 	return binary.matched, binary.binaryAt, binary.printer.scanError()
 }

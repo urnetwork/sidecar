@@ -904,6 +904,20 @@ func TestHarnessRgWorkspaceTrueMultilineBinaryStopsBeforeTail(t *testing.T) {
 	}
 	harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
 
+	quotaCtx, cancelQuota := context.WithCancel(t.Context())
+	defer cancelQuota()
+	quotaScan := &rgPrintLineTestScanContext{Context: quotaCtx, cancel: cancelQuota, checksLeft: 1024}
+	quotaCall := &HarnessPiToolCall{
+		Id: "rg-frontier-quota", Name: HarnessToolRg,
+		Arguments: []byte(`{"args":["-Unom2","-A1","hit|\nq","late"]}`),
+	}
+	result = agent.runCall(quotaScan, nil, quotaCall)
+	if result.isError || quotaCtx.Err() != nil || result.text != want {
+		t.Fatalf("rg at the exact frontier cap with a finite match quota produced %q with context error %v, want %q",
+			result.text, quotaCtx.Err(), want)
+	}
+	harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
+
 	open := harnessRgTestAgent(t, workspace, nil)
 	ctx, cancel = context.WithCancel(t.Context())
 	defer cancel()
@@ -917,4 +931,72 @@ func TestHarnessRgWorkspaceTrueMultilineBinaryStopsBeforeTail(t *testing.T) {
 		t.Errorf("rg after its match quota produced %q, want %q", limited.text, want)
 	}
 	harnessRgTestStatus(t, limited, 0, "")
+}
+
+// A later raw hit can reclassify the preceding group's owed context under the -m quota.
+// Receipts 8a0bd7eac458c8765bf57426d7310728c71d954d16dcd1821bcf9a4060db0de8
+// and 5883caede2c88ac5bb9b1d027cd8f34ac3eeccc78e7ac7f1c5ea6f186cd6094f.
+func TestHarnessRgWorkspaceTrueMultilineBinaryContextQuota(t *testing.T) {
+	const prefix = "hit\ncontext\nspacer\nhit\n"
+	tail := strings.Repeat("x", 70000) + "\x00\n"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"two":   prefix + tail,
+		"three": prefix + "spacer\nhit\n" + tail,
+	})
+	agent := harnessRgTestAgent(t, workspace, nil)
+	for _, cell := range []struct {
+		flag string
+		path string
+		text string
+	}{
+		{"-Unm2", "two", "1:hit\n2:context\n--\n4:hit\n" +
+			`binary file matches (found "\0" byte around offset 70023)` + "\n"},
+		{"-Unm3", "two", "1:hit\n2-context\n--\n4:hit\n" +
+			`binary file matches (found "\0" byte around offset 70023)` + "\n"},
+		{"-Unm3", "three", "1:hit\n2:context\n--\n4:hit\n5-spacer\n6:hit\n" +
+			`binary file matches (found "\0" byte around offset 70034)` + "\n"},
+		{"-Unm4", "three", "1:hit\n2-context\n--\n4:hit\n5-spacer\n6:hit\n" +
+			`binary file matches (found "\0" byte around offset 70034)` + "\n"},
+	} {
+		result := harnessRgTestCall(t, agent, cell.flag, "-A1", "hit|\\Acontext|\nq", cell.path)
+		if result.text != cell.text {
+			t.Errorf("rg %s on %s returned %q, want %q", cell.flag, cell.path, result.text, cell.text)
+		}
+		harnessRgTestStatus(t, result, 0, "")
+	}
+}
+
+// Preserves the known match status when before-context fills the output cap.
+// The selected NUL control has no admitted match. Receipt
+// c64ee5fcb686a00b218629f2b3353dcf53494b93ee83088a501d7dbb648eca38.
+func TestHarnessRgWorkspaceTrueMultilineContextCapStatus(t *testing.T) {
+	const prefix = "ctx\nhit\nmore\n"
+	tail := strings.Repeat("x", 70000)
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"clean":         prefix + tail + "\n",
+		"unobserved":    prefix + tail + "\x00\n",
+		"selected/data": strings.Repeat("x\n", 35000) + "ctx\nhit\x00more\n",
+	})
+	for _, cell := range []struct {
+		path string
+		text string
+		exit int
+	}{
+		{"clean", "1-ctx\n", 0},
+		{"unobserved", "1-ctx\n", 0},
+		{"selected", "selected/data-35001-ctx\n", 1},
+	} {
+		settings := DefaultHarnessSettings()
+		settings.OutputByteCount = harnessRgResultFooterBytes + len(cell.text)
+		agent := harnessRgTestAgent(t, workspace, settings)
+		result := harnessRgTestCall(t, agent, "-UnB1", "hit|\nq", cell.path)
+		want := cell.text + harnessRgStopPrefix + harnessRgOutputLimit + harnessRgStopSuffix
+		if cell.exit == 1 {
+			want += harnessRgNoMatch
+		}
+		if result.text != want {
+			t.Errorf("rg capped before-context on %s produced %q, want %q", cell.path, result.text, want)
+		}
+		harnessRgTestStatus(t, result, cell.exit, harnessRgOutputLimit)
+	}
 }
