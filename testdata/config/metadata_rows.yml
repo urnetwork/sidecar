@@ -155,17 +155,17 @@ IndexerSet.sealed_services: {number: 5, type: bytes, row: api-7, sees: "indexer 
 IndexerSet.store: {number: 6, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 
 RecoveryBind.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
-RecoveryBind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
-RecoveryBind.prev_sha256: {number: 3, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
-RecoveryBind.ed25519_public_key_sha256: {number: 4, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
+RecoveryBind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
+RecoveryBind.prev_sha256: {number: 3, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
+RecoveryBind.ed25519_public_key_sha256: {number: 4, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
 RecoveryBind.sealed_body: {number: 5, type: bytes, row: api-7, sees: "the rest, X-Wing key and genesis signature included, sealed"}
 
 RecoveryRebind.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
-RecoveryRebind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
-RecoveryRebind.prev_sha256: {number: 3, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
-RecoveryRebind.ed25519_public_key_sha256: {number: 4, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
+RecoveryRebind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
+RecoveryRebind.prev_sha256: {number: 3, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
+RecoveryRebind.ed25519_public_key_sha256: {number: 4, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
 RecoveryRebind.sealed_body: {number: 5, type: bytes, row: api-7, sees: "the rest, X-Wing key and genesis signature included, sealed"}
-RecoveryRebind.reason: {number: 6, type: RecoveryRebindReason, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
+RecoveryRebind.reason: {number: 6, type: RecoveryRebindReason, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
 
 KeyRegister.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
 KeyRegister.member_id: {number: 2, type: bytes, row: api-7, sees: "registered presence and SSH public keys with member and purpose"}

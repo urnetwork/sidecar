@@ -34,6 +34,8 @@ barrier agents_enclave.takeover.after agents_enclave.go
 barrier agents_enclave.takeover.before agents_enclave.go
 barrier agents_status.write.after agents_status.go
 barrier agents_status.write.before agents_status.go
+barrier agents_team.ensure.after agents_team.go
+barrier agents_team.ensure.before agents_team.go
 barrier agents_thread.deposit.after agents_thread.go
 barrier agents_thread.deposit.before agents_thread.go
 barrier api.clock_offset.after api_client.go
@@ -822,6 +824,7 @@ barrier oauth_egress.keep_exit.after oauth_egress.go
 barrier oauth_egress.keep_exit.before oauth_egress.go
 barrier oauth_egress_direct.dial.after oauth_egress_direct.go
 barrier oauth_egress_direct.dial.before oauth_egress_direct.go
+barrier oauth_seal.repos.snapshot oauth_seal_ask.go
 barrier oauth_seal.write.after oauth_seal_ask.go
 barrier oauth_seal.write.before oauth_seal_ask.go
 barrier oauth_service_call.send.before oauth_service_call.go

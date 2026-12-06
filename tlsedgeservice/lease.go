@@ -34,15 +34,23 @@ var (
 	errTlsLeaseSpent = errors.New("the network is spent")
 )
 
+// The optional exact-write accounting of the production quota lease. Each reservation is completed once,
+// even after Close when a payer changes while its admitted write is still in progress.
+type tlsEdgeWriteLease interface {
+	ReserveWrite(byteCount int64) bool
+	CompleteWrite(reservedByteCount int64, carriedByteCount int64)
+}
+
 // One network's lease in this process and the connections sharing it.
 type tlsEdgeLease struct {
 	networkId sidecar.Id
 	// closed once the Lease call has answered
 	ready chan struct{}
 	// set before ready closes, and not changed after
-	lease sidecar.QuotaLease
-	err   error
-	// a Spend refused: every holder resets
+	lease      sidecar.QuotaLease
+	writeLease tlsEdgeWriteLease
+	err        error
+	// admission refused, so every holder's payer must change or reset
 	spent atomic.Bool
 
 	// under tlsEdgeLeases.stateLock
@@ -116,6 +124,7 @@ func (self *tlsEdgeLeases) Acquire(networkId sidecar.Id) (*tlsEdgeLease, error) 
 				lease.err = errTlsLeaseSpent
 			default:
 				lease.lease = quotaLease
+				lease.writeLease, _ = quotaLease.(tlsEdgeWriteLease)
 			}
 		}()
 	} else {
@@ -162,27 +171,37 @@ func (self *tlsEdgeLeases) Release(lease *tlsEdgeLease) {
 	}
 }
 
-// Spends a chunk's bytes before they move. False when the lease has run out: the chunk is not sent, and
+// Reserves a chunk's bytes before they move. False when the lease has run out: the chunk is not sent, and
 // every connection the network pays for ends as resetSpent ends it (charge_payer.go). No I/O.
-func (self *tlsEdgeLeases) Spend(lease *tlsEdgeLease, byteCount int) bool {
-	spent, firstOut := self.spend(lease, byteCount)
+func (self *tlsEdgeLeases) Reserve(lease *tlsEdgeLease, byteCount int) bool {
+	reserved, firstOut := self.reserve(lease, byteCount)
 	if firstOut {
 		self.spent(lease.networkId)
 	}
-	return spent
+	return reserved
 }
 
-// Spend's accounting without its notice: whether the bytes were spent, and whether this call found the lease
-// run out first, when the caller calls the spent function once it holds no lock (a connection's payer lock is
-// held across a visitor lease's spend, and the notice takes it). No I/O.
-func (self *tlsEdgeLeases) spend(lease *tlsEdgeLease, byteCount int) (spent bool, firstOut bool) {
+// Reserve without the spent notice, which the payer calls outside its lock. Older site-only leases still
+// take their capacity through Spend. A visitor binding requires the exact-write lease.
+func (self *tlsEdgeLeases) reserve(lease *tlsEdgeLease, byteCount int) (reserved bool, firstOut bool) {
 	if lease.spent.Load() {
 		return false, false
 	}
-	if !lease.lease.Spend(int64(byteCount)) {
-		return false, !lease.spent.Swap(true)
+	if lease.writeLease != nil {
+		reserved = lease.writeLease.ReserveWrite(int64(byteCount))
+	} else {
+		reserved = lease.lease.Spend(int64(byteCount))
 	}
-	// only a closed batcher refuses, and then the engine is ending and nothing more is billed
-	self.usage.AddTransfer(connect.Id(lease.networkId), sidecar.QuotaMeterTls, int64(byteCount))
-	return true, false
+	return reserved, !reserved && !lease.spent.Swap(true)
+}
+
+// Finalizes the reservation, then gives only carried bytes to the usage batcher.
+func (self *tlsEdgeLeases) Complete(lease *tlsEdgeLease, reservedByteCount int, carriedByteCount int) {
+	if lease.writeLease != nil {
+		lease.writeLease.CompleteWrite(int64(reservedByteCount), int64(carriedByteCount))
+	}
+	if 0 < carriedByteCount {
+		// Only a closed batcher refuses, when the engine is ending.
+		self.usage.AddTransfer(connect.Id(lease.networkId), sidecar.QuotaMeterTls, int64(carriedByteCount))
+	}
 }
