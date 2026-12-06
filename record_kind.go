@@ -101,6 +101,10 @@ const (
 	RecordKindAutoVerdict RecordKind = 56
 	// DESIGN-COMPUTE.md §11.12's (M14): one event of an enclave's life, in its sponsor's vault.
 	RecordKindEnclave RecordKind = 57
+	// DESIGN-COMPUTE.md §29.13's owner-bound manifests, schedules and shares.
+	RecordKindProgram         RecordKind = 58
+	RecordKindProgramSchedule RecordKind = 59
+	RecordKindProgramShare    RecordKind = 60
 
 	// 64 to 79: derived names, from M10, in search alone: a run card or D's run announcement, and D's worker and
 	// repo announcements.
@@ -267,8 +271,11 @@ var recordKindRows = map[RecordKind]recordKindRow{
 		name: "session_blob", class: RecordClassBulk, bodyApart: true,
 		body: func() proto.Message { return &protocol.SessionBlobBody{} },
 	},
-	RecordKindAutoVerdict: {name: "auto_verdict", class: RecordClassAction, body: func() proto.Message { return &protocol.AutoVerdictBody{} }},
-	RecordKindEnclave:     {name: "enclave", class: RecordClassAction, body: func() proto.Message { return &protocol.EnclaveEntryBody{} }},
+	RecordKindAutoVerdict:     {name: "auto_verdict", class: RecordClassAction, body: func() proto.Message { return &protocol.AutoVerdictBody{} }},
+	RecordKindEnclave:         {name: "enclave", class: RecordClassAction, body: func() proto.Message { return &protocol.EnclaveEntryBody{} }},
+	RecordKindProgram:         {name: "program", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramBody{} }},
+	RecordKindProgramSchedule: {name: "program_schedule", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramScheduleBody{} }},
+	RecordKindProgramShare:    {name: "program_share", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramShareBody{} }},
 
 	// Derived names hold no class: no header carries one.
 	RecordKindRun:    {name: "run"},

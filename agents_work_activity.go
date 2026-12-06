@@ -566,6 +566,33 @@ func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferReque
 	if err != nil {
 		return err
 	}
+	self.relayInferenceWork(events, activity, receive)
+	return nil
+}
+
+// Opens an already rendered request through the native router under its selected model.
+func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution,
+	activity string, receive func(*InferEvent)) error {
+	if request == nil || expected == nil || expected.Entry == nil {
+		return newInferError(InferErrorModelRefused, "the Harness call needs its rendered request and selected model")
+	}
+	if expected.Name == "" || request.Model != expected.Name {
+		return newInferError(InferErrorModelRefused, "the rendered request must name the selected model")
+	}
+	router, ok := self.harness.router.(*harnessSidecarRouter)
+	if !ok || router == nil {
+		return newInferError(InferErrorModelRefused, "the Harness router cannot bind the selected model")
+	}
+	events, err := router.infer(ctx, request, expected)
+	if err != nil {
+		return err
+	}
+	self.relayInferenceWork(events, activity, receive)
+	return nil
+}
+
+// Measures and forwards an accepted inference stream.
+func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity string, receive func(*InferEvent)) {
 	var operation *agentWorkOperation
 	for event := range events {
 		switch event.Kind {
@@ -583,7 +610,6 @@ func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferReque
 	if operation != nil {
 		operation.finish()
 	}
-	return nil
 }
 
 // Detaches a closed agent and hands off its immutable terminal projection.

@@ -1,0 +1,83 @@
+syntax = "proto3";
+package urnetwork.sidecar;
+
+option go_package = "github.com/urnetwork/sidecar/protocol";
+
+// DESIGN-COMPUTE.md §29.13 (QD-1516): class action, sealed in the member's vault.
+message ProgramBody {
+  bytes program_id = 1;
+  bytes replaces = 2;  // the prior entry id, empty on the first version
+  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived
+  string name = 4;
+  string description = 5;
+  bytes parent = 6;  // the source program id of a derived program
+  string source = 7;
+  string entry = 8;
+  repeated ProgramAgentBody agents = 9;
+  repeated ProgramEdgeBody edges = 10;
+  repeated ProgramInputBody inputs = 11;
+  bool trusted = 12;
+  bool favorite = 13;
+  bytes manifest_sha256 = 14;
+}
+
+message ProgramAgentBody {
+  bytes spec_json = 1;  // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
+  string role = 2;
+}
+
+message ProgramEdgeBody {
+  string from = 1;
+  string to = 2;
+  string kind = 3;
+}
+
+message ProgramInputBody {
+  string name = 1;
+  string kind = 2;
+  string prompt = 3;
+}
+
+message ProgramScheduleBody {
+  bytes schedule_id = 1;
+  bytes program_id = 2;
+  bytes replaces = 3;
+  string trigger = 4;
+  string zone = 5;
+  bytes runner_sidecar_id = 6;
+  uint32 catch_up_minutes = 7;
+  uint32 pause_limit_minutes = 8;
+  bytes approval_id = 9;
+  bytes manifest_sha256 = 10;
+  uint32 state = 11;  // 1 active, 2 paused, 3 off
+  string off_reason = 12;
+  bytes last_run_id = 13;
+  string last_outcome = 14;
+  int64 last_time_millis = 15;
+}
+
+message ProgramShareBody {
+  bytes share_id = 1;
+  bytes program_id = 2;
+  bytes replaces = 3;
+  string host = 4;
+  uint32 piece = 5;  // 1 whole, 2 for a goal
+  bool history = 6;
+  bytes agentx_sha256 = 7;
+  uint64 agentx_size = 8;
+  repeated bytes blob_entry_ids = 9;
+  string description = 10;
+  int64 created_millis = 11;
+  int64 revoked_millis = 12;
+}
+
+// QD-1675: a device-only action's complete review text and the exact bytes its effect sends.
+message DeviceActionFields {
+  string tool = 1;
+  string target = 2;
+  string title = 3;
+  repeated string lines = 4;
+  bytes body = 5;
+  bytes body_sha256 = 6;
+  repeated string taint_reasons = 7;
+}

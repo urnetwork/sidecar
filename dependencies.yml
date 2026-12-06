@@ -439,6 +439,10 @@ modules:
     spdx: BSD-3-Clause
     reason: connect's and quic-go's system calls
     leg: [client, engine, cli, test]
+  - module: golang.org/x/term
+    spdx: BSD-3-Clause
+    reason: v0.48.0, native terminal mode snapshots, raw mode and viewport size for the Harness Console (§7.11)
+    leg: [cli]
   - module: golang.org/x/text
     spdx: BSD-3-Clause
     reason: normalizer 1 of §11.14, pinned to one version on every leg
