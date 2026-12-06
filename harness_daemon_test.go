@@ -439,24 +439,151 @@ func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 	if line, err := json.Marshal(empty); err != nil || string(line) != `{"events":[],"next":0}` {
 		t.Fatalf("the unreported reply changed: %s, %v", line, err)
 	}
-	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Private review","steps":[]}`})
-	for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
-		restricted := &HarnessEventsReply{}
-		if err := caller.call(method, params, restricted); err != nil {
-			t.Fatal(err)
-		}
-		if restricted.Work != nil || restricted.Activity != nil || restricted.WorkEstimate != nil {
-			t.Fatalf("private work appeared in a restricted view: %+v", restricted)
+	checkRestricted := func() {
+		t.Helper()
+		for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
+			restricted := &HarnessEventsReply{}
+			if err := caller.call(method, params, restricted); err != nil {
+				t.Fatal(err)
+			}
+			if restricted.Work != nil || restricted.Activity != nil || restricted.WorkEstimate != nil {
+				t.Fatalf("private work appeared in a restricted view: %+v", restricted)
+			}
 		}
 	}
+	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Private review","steps":[]}`})
+	checkRestricted()
 	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	checkRestricted()
 	cleared := &HarnessEventsReply{}
 	if err := person.call(method, params, cleared); err != nil {
 		t.Fatal(err)
 	}
-	if cleared.Work == nil || cleared.Work.Revision != 2 || cleared.Work.Work != nil || cleared.Activity != nil || cleared.WorkEstimate != nil {
-		t.Fatalf("the cleared plan was indistinguishable from an unreported run: %+v", cleared)
+	if cleared.Work == nil || cleared.Work.Revision != 2 || cleared.Work.Work != nil || cleared.WorkEstimate != nil ||
+		cleared.Activity == nil || cleared.Activity.Busy != AgentStateIdle || cleared.Activity.NeedsYou != 0 {
+		t.Fatalf("the cleared plan lost its revision or measured activity: %+v", cleared)
 	}
+}
+
+// A confirmed view still measures admitted tools and human waits after a journaled clear.
+func TestHarnessDaemonWorkClearKeepsMeasuredActivity(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	const readName, askName, readCallId = "clear_read_test", "clear_question_test", "read-call"
+	started, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseRead := sync.OnceFunc(func() { close(release) })
+	requests := make(chan *HarnessUiRequest, 1)
+	read := &harnessTestTool{name: readName, tier: HarnessToolTierRead,
+		execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			close(started)
+			select {
+			case <-release:
+				return &HarnessToolResult{Text: "Checked.", Trust: HarnessToolTrusted}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}
+	ask := &harnessTestTool{name: askName, tier: HarnessToolTierWrite,
+		execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			call, _ := HarnessCallFromContext(ctx)
+			_, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Message: "Proceed?"})
+			return &HarnessToolResult{Text: "Answered.", Trust: HarnessToolTrusted}, err
+		}}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		readName:          harnessTestSpec(read, false, HarnessProfileLocal),
+		askName:           harnessTestSpec(ask, false, HarnessProfileLocal),
+	}, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		switch event.Type {
+		case HarnessEventUiRequest:
+			requests <- event.UiRequest()
+		case HarnessEventToolExecutionEnd:
+			var callId string
+			if event.Decode("toolCallId", &callId) && callId == readCallId {
+				close(ended)
+			}
+		}
+	}})
+	agent := world.agent(t, nil)
+	t.Cleanup(releaseRead)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[]}`},
+		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	methods := newTestHarnessDaemonMethods(world, nil)
+	session := make(chan struct{})
+	t.Cleanup(func() { close(session) })
+	person := &testHarnessCaller{pid: 100, confirmed: true, session: session}
+	params := &HarnessEventsParams{Agent: agent.Id().String()}
+	poll := func() *HarnessEventsReply {
+		t.Helper()
+		reply := &HarnessEventsReply{}
+		if err := person.call(methods[HarnessDaemonMethodEvents], params, reply); err != nil {
+			t.Fatal(err)
+		}
+		params.After = reply.Next
+		return reply
+	}
+	initial := poll()
+	if initial.Work == nil || initial.Work.RunId != agent.Run().Id() || initial.Work.Revision != 2 ||
+		initial.Work.Work != nil || initial.Activity == nil || initial.Activity.Busy != AgentStateIdle ||
+		initial.Activity.NeedsYou != 0 || !world.harness.UiBroker().Attached(agent.Run().Id()) {
+		t.Fatalf("the confirmed view did not recover an idle cleared run: %+v", initial)
+	}
+
+	world.router.script(harnessToolsCall([3]string{readCallId, readName, "{}"}, [3]string{"ask-call", askName, "{}"}),
+		harnessTextCall("Finished."))
+	if err := person.call(methods[HarnessDaemonMethodPrompt],
+		&HarnessPromptParams{Agent: params.Agent, Text: "Check the entries and ask before proceeding."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	await := func(signal <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-signal:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	await(started)
+	var request *HarnessUiRequest
+	select {
+	case request = <-requests:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if request == nil {
+		t.Fatal("no question from the admitted tool")
+	}
+	check := func(busy AgentState, pending bool) {
+		t.Helper()
+		reply := poll()
+		activity := reply.Activity
+		if activity == nil || activity.Busy != busy || reply.WorkEstimate != nil {
+			t.Fatalf("wanted %s with no plan estimate, got activity %+v, estimate %+v", busy, activity, reply.WorkEstimate)
+		}
+		if pending {
+			if activity.NeedsYou != 1 || activity.Oldest == nil ||
+				activity.Oldest.Id != request.Id || activity.Oldest.Kind != AgentWorkAttentionQuestion {
+				t.Fatalf("missing exact question: %+v", activity)
+			}
+		} else if activity.NeedsYou != 0 || activity.Oldest != nil {
+			t.Fatalf("the resolved question remained in the view: %+v", activity)
+		}
+	}
+	check(AgentStateWorking, true)
+	releaseRead()
+	await(ended)
+	check(AgentStateWaiting, true)
+	yes := true
+	if err := person.call(methods[HarnessDaemonMethodRespondUi], &HarnessRespondUiParams{
+		Agent: params.Agent, Response: &HarnessUiResponse{Id: request.Id, Confirmed: &yes},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(AgentStateIdle, false)
 }
 
 // History pages require the person's confirmation and an exact agent/run pair.

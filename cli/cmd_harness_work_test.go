@@ -119,6 +119,39 @@ func TestUrHarnessWorkPollRendersPlanAndTerminal(t *testing.T) {
 	}
 }
 
+// A known clear still shows current activity on subsequent caught-up polls.
+func TestUrHarnessWorkClearShowsMeasuredActivity(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	fake.replies <- &sidecar.HarnessEventsReply{
+		Next: 1, Work: &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2},
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking, NeedsYou: 1},
+	}
+	stdout, _, wait := testUrHarnessWorkCommand(t, fake)
+	working := "Work · Working · Needs you (1) · No goal"
+	stdout.awaitContains(t, working)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWaiting, NeedsYou: 1}}
+	waiting := "Work · Waiting · Needs you (1) · No goal"
+	stdout.awaitContains(t, waiting)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle}}
+	idle := "Work · Idle · No goal"
+	stdout.awaitContains(t, idle)
+	fake.queue(1, true)
+	wait()
+	output := stdout.String()
+	after := -1
+	for _, line := range []string{working, waiting, idle, "Work · No goal"} {
+		line += "\n"
+		at := strings.Index(output, line)
+		if at <= after || strings.Count(output, line) != 1 {
+			t.Fatalf("expected one %q at the next transition in %q", line, output)
+		}
+		after = at
+	}
+}
+
 // A caught-up reply can refresh the estimate without a new event or plan.
 func TestUrHarnessWorkPollRefreshesMatchingEstimate(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
@@ -343,13 +376,19 @@ func TestUrHarnessWorkJsonKeepsWireEvents(t *testing.T) {
 	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Work: update, Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle},
 		Events: []json.RawMessage{raw}}
 	left := int64(600)
-	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Closed: true, WorkEstimate: &sidecar.HarnessWorkEstimateSample{
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, WorkEstimate: &sidecar.HarnessWorkEstimateSample{
 		RunId: runId, Revision: 2, ProgressRevision: 1, SampledAt: update.Work.UpdatedAt, TimeLeftS: &left,
 	}}
+	clear := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
+	rawClear := testUrHarnessWorkEvent(t, fake.agent.Agent, 2, clear)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 2, Closed: true, Work: clear,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWaiting, NeedsYou: 1},
+		Events:   []json.RawMessage{rawClear}}
 	stdout, _, wait := testUrHarnessWorkCommand(t, fake, "--json")
 	wait()
-	if got := stdout.String(); got != string(raw)+"\n" {
-		t.Fatalf("JSON stream: %q, want %q", got, string(raw)+"\n")
+	want := string(raw) + "\n" + string(rawClear) + "\n"
+	if got := stdout.String(); got != want {
+		t.Fatalf("JSON stream: %q, want %q", got, want)
 	}
 }
 

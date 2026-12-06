@@ -119,10 +119,9 @@ func (self *urHarnessWorkView) showStatus(notice func(string)) {
 	if self.latest == nil {
 		return
 	}
-	plan := self.latest.Work
-	line := "Work · No goal"
-	if plan != nil {
-		progress := plan.Progress
+	var progress *sidecar.AgentWorkProgress
+	if plan := self.latest.Work; plan != nil {
+		progress = plan.Progress
 		if progress == nil {
 			// An older native view supplies plan counts without a timed sample.
 			fallback := sidecar.ProjectAgentWorkRun(self.runId, self.agentId, []sidecar.AgentWorkMember{{
@@ -130,8 +129,8 @@ func (self *urHarnessWorkView) showStatus(notice func(string)) {
 			}}, nil)
 			progress = &fallback.Progress
 		}
-		line = urHarnessWorkStatus(self.activity, progress)
 	}
+	line := urHarnessWorkStatus(self.activity, progress)
 	if self.lastStatus != line {
 		notice(line)
 		self.lastStatus = line
@@ -289,6 +288,9 @@ func urHarnessWorkStatus(activity *sidecar.AgentWorkActivity, progress *sidecar.
 		if activity.NeedsYou > 0 {
 			parts = append(parts, fmt.Sprintf("Needs you (%d)", activity.NeedsYou))
 		}
+	}
+	if progress == nil {
+		return strings.Join(append(parts, "No goal"), " · ")
 	}
 	parts = append(parts, urHarnessWorkBar(progress))
 	if progress.Failed > 0 {
