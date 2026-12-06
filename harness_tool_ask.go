@@ -45,6 +45,7 @@ const harnessAskPersonDescription = "Read first. Ask only when blocked on a choi
 	"Otherwise, take a sensible default and name it. When a recommendation is taken for an unattended or timed-out question, " +
 	"say what was decided in the result. An answer grants no approval or disclosure authority."
 
+// Registers the built-in question tool for the local profile.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     HarnessToolAskPerson,
@@ -56,16 +57,23 @@ func init() {
 	})
 }
 
+// A tool that settles choices through the Harness's question broker.
 type harnessAskPersonTool struct {
 	harness *Harness
 }
 
+// Returns the tool name as it appears to the model.
 func (*harnessAskPersonTool) Name() string        { return HarnessToolAskPerson }
+// Describes when to ask and the limits of a response.
 func (*harnessAskPersonTool) Description() string { return harnessAskPersonDescription }
+// Returns the argument schema for the model.
 func (*harnessAskPersonTool) Schema() []byte      { return []byte(harnessAskPersonSchema) }
+// Runs the call in sequence with the other tools in its batch.
 func (*harnessAskPersonTool) Mode() string        { return HarnessToolSequential }
+// Requests a choice without writing to a tool's target or taking an outward action.
 func (*harnessAskPersonTool) Tier() string        { return HarnessToolTierRead }
 
+// Binds the call to its verified prompt and returns the resolution from the broker.
 func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil || call.ToolName() != HarnessToolAskPerson || call.ToolCallId() != callId {
@@ -91,6 +99,7 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 	return resolution.toolResult(), nil
 }
 
+// Reads a single bounded UTF-8 argument object and checks every question.
 func decodeHarnessQuestions(args []byte) ([]HarnessQuestion, error) {
 	// The maximum valid text, even if encoded using Unicode escapes, fits here.
 	if len(args) > 256*1024 || !utf8.Valid(args) {

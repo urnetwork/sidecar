@@ -33,11 +33,13 @@ var harnessQuestionOperations = struct {
 	runs map[Id]*harnessQuestionOperation
 }{runs: map[Id]*harnessQuestionOperation{}}
 
+// Serializes one run's question store operations while a caller is using or waiting for the lock.
 type harnessQuestionOperation struct {
 	serial sync.Mutex
 	users  int
 }
 
+// Locks one run's question operations and returns its release function.
 func lockHarnessQuestionRun(runId Id) func() {
 	harnessQuestionOperations.Lock()
 	operation := harnessQuestionOperations.runs[runId]
@@ -59,6 +61,7 @@ func lockHarnessQuestionRun(runId Id) func() {
 	}
 }
 
+// Pairs the Pi key with the node and hashes from the signed session record.
 type harnessQuestionEntryIdentity struct {
 	Key         string            `json:"key"`
 	NodeId      Id                `json:"node_id"`
@@ -66,15 +69,18 @@ type harnessQuestionEntryIdentity struct {
 	ChainSha256 [sha256.Size]byte `json:"chain_sha256"`
 }
 
+// Checks that every part of a signed entry's identity is present.
 func (self harnessQuestionEntryIdentity) valid() bool {
 	return self.Key != "" && self.NodeId != (Id{}) && self.ItemSha256 != ([sha256.Size]byte{}) && self.ChainSha256 != ([sha256.Size]byte{})
 }
 
+// Identifies an original user prompt and its ordinal among prompts in the run.
 type harnessQuestionPromptPosition struct {
 	Entry harnessQuestionEntryIdentity `json:"entry"`
 	Order uint64                       `json:"order"`
 }
 
+// Provides authenticated session entry identities to the question broker.
 type harnessQuestionIdentityJournal interface {
 	questionEntryIdentity(ctx context.Context, runId Id, key string) harnessQuestionEntryIdentity
 }
@@ -84,6 +90,7 @@ type harnessQuestionPathJournal interface {
 	questionPath(runId Id, leaf string) ([]*HarnessJournalNode, error)
 }
 
+// Takes the live journal path ending at the requested leaf.
 func (self *harnessSessionJournal) questionPath(runId Id, leaf string) ([]*HarnessJournalNode, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -98,6 +105,7 @@ func (self *harnessSessionJournal) questionPath(runId Id, leaf string) ([]*Harne
 	return nodes, nil
 }
 
+// Looks up an entry once its native session record has been signed.
 func (self *harnessSessionJournal) questionEntryIdentity(ctx context.Context, runId Id, key string) harnessQuestionEntryIdentity {
 	held := func() *harnessSessionNode {
 		self.stateLock.Lock()
@@ -135,6 +143,7 @@ func (self *harnessSessionJournal) questionEntryIdentity(ctx context.Context, ru
 	return harnessQuestionEntryIdentity{}
 }
 
+// Looks up a signed identity through journals that support question admission.
 func harnessQuestionEntryOf(ctx context.Context, journal HarnessContextJournal, runId Id, key string) harnessQuestionEntryIdentity {
 	if identified, ok := journal.(harnessQuestionIdentityJournal); ok {
 		return identified.questionEntryIdentity(ctx, runId, key)
@@ -142,6 +151,7 @@ func harnessQuestionEntryOf(ctx context.Context, journal HarnessContextJournal, 
 	return harnessQuestionEntryIdentity{}
 }
 
+// Takes the verified identity of an entry read back for reopen.
 func harnessQuestionRecordedEntry(journal HarnessContextJournal, node *HarnessJournalNode) harnessQuestionEntryIdentity {
 	if node.untrustedAccounting {
 		return harnessQuestionEntryIdentity{}
@@ -156,16 +166,19 @@ func harnessQuestionRecordedEntry(journal HarnessContextJournal, node *HarnessJo
 	return harnessQuestionEntryOf(context.Background(), journal, node.RunId, node.Entry.Id())
 }
 
+// Advances the original prompt count and records the prompt's signed identity when held.
 func (self *harnessAgent) startQuestionPrompt(ctx context.Context, entry *HarnessPiEntry) {
 	self.questionPrompt.Order++
 	self.questionPrompt.Entry = harnessQuestionEntryOf(ctx, self.harness.journal, self.run.Id(), entry.Id())
 	self.questionPrompt.Entry.Key = entry.Id()
 }
 
+// Supplies proof that the batch has no later local entry that would prevent it from continuing.
 type harnessQuestionContinuationJournal interface {
 	questionContinuationClear(ctx context.Context, tail *HarnessJournalNode, stop *harnessQuestionStopProof) (bool, error)
 }
 
+// Resolves the native journal and record used to verify question entries.
 func (self *harnessSessionJournal) questionSession() (*SessionJournal, *SidecarRecord, error) {
 	store, err := self.store()
 	if err != nil {
@@ -307,6 +320,7 @@ type harnessQuestionJournal struct {
 	memory    map[Id]map[string][]byte
 }
 
+// The stored questions for one verified prompt.
 type harnessQuestionPrompt struct {
 	Version int                           `json:"version"`
 	Prompt  harnessQuestionPromptPosition `json:"prompt"`
@@ -317,6 +331,7 @@ type harnessQuestionPrompt struct {
 // later sequential tool in its batch.
 const harnessQuestionJournalVersion = 2
 
+// One admitted question call, with its signed turn and winning outcome once settled.
 type harnessQuestionRecord struct {
 	Turn       harnessQuestionEntryIdentity `json:"turn"`
 	TurnCount  int                          `json:"turn_count"`
@@ -325,11 +340,13 @@ type harnessQuestionRecord struct {
 	Resolution *HarnessQuestionResolution   `json:"resolution,omitempty"`
 }
 
+// Uses the device's sealed registry when available and memory for other Harness hosts.
 func newHarnessQuestionJournal(openRuns HarnessOpenRuns) *harnessQuestionJournal {
 	open, _ := openRuns.(*harnessStoreOpenRuns)
 	return &harnessQuestionJournal{open: open, memory: map[Id]map[string][]byte{}}
 }
 
+// Opens the sealed question directory under the run registry.
 func (self *harnessQuestionJournal) store() (SidecarStore, error) {
 	store, err := self.open.store()
 	if err != nil {
@@ -338,14 +355,17 @@ func (self *harnessQuestionJournal) store() (SidecarStore, error) {
 	return store.Directory("questions", "")
 }
 
+// Names a prompt file by its run, ordinal, and signed node.
 func harnessQuestionPromptName(runId Id, prompt harnessQuestionPromptPosition) string {
 	return fmt.Sprintf("%s%020d-%s", harnessQuestionRunPrefix(runId), prompt.Order, prompt.Entry.NodeId.String())
 }
 
+// Returns the common file prefix for questions in one run.
 func harnessQuestionRunPrefix(runId Id) string {
 	return "run-" + runId.String() + "-"
 }
 
+// Reads the prompt's document or returns an empty one when it has no saved questions.
 func (self *harnessQuestionJournal) load(runId Id, prompt harnessQuestionPromptPosition) (*harnessQuestionPrompt, error) {
 	if !prompt.Entry.valid() || prompt.Order == 0 {
 		return nil, ErrHarnessQuestionInvalid
@@ -363,6 +383,7 @@ func (self *harnessQuestionJournal) load(runId Id, prompt harnessQuestionPromptP
 	return document, nil
 }
 
+// Reads a bounded prompt document and validates each request and resolution.
 func (self *harnessQuestionJournal) read(runId Id, name string) (*harnessQuestionPrompt, error) {
 	var encoded []byte
 	if self.open != nil {
@@ -409,6 +430,7 @@ func (self *harnessQuestionJournal) read(runId Id, name string) (*harnessQuestio
 	return &document, nil
 }
 
+// Checks a stored resolution against its request and the rules for its source.
 func (self *harnessQuestionRecord) validResolution() bool {
 	request, answer := &self.Request, self.Resolution
 	if answer == nil {
@@ -430,6 +452,7 @@ func (self *harnessQuestionRecord) validResolution() bool {
 	}
 }
 
+// Commits a complete replacement of the prompt's question document.
 func (self *harnessQuestionJournal) save(runId Id, document *harnessQuestionPrompt) error {
 	encoded, err := json.Marshal(document)
 	if err != nil {
@@ -459,6 +482,7 @@ func (self *harnessQuestionJournal) save(runId Id, document *harnessQuestionProm
 	return writer.Commit()
 }
 
+// Admits a signed call within the prompt's limit or takes up its exact recovered question.
 func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn harnessQuestionTurn, questions []HarnessQuestion) (*harnessQuestionWait, *harnessQuestionRecord, error) {
 	runId := call.Run().Id()
 	unlock := lockHarnessQuestionRun(runId)
@@ -592,10 +616,12 @@ func (self *harnessQuestions) commitResolution(wait *harnessQuestionWait, answer
 	return nil, false, ErrHarnessQuestionNotPending
 }
 
+// Recognizes the reserved session note for a stopped question.
 func harnessQuestionStoppedEntry(entry *HarnessPiEntry) bool {
 	return entry != nil && entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessQuestionStopType
 }
 
+// Recognizes an assistant message ending in error or abort.
 func harnessQuestionTerminalEntry(entry *HarnessPiEntry) bool {
 	if entry == nil {
 		return false
@@ -605,6 +631,7 @@ func harnessQuestionTerminalEntry(entry *HarnessPiEntry) bool {
 		(message.StopReason() == HarnessPiStopError || message.StopReason() == HarnessPiStopAborted)
 }
 
+// Identifies entries that can establish a stopped batch when authenticated.
 func harnessQuestionStopControl(entry *HarnessPiEntry) bool {
 	return harnessQuestionStoppedEntry(entry) || harnessQuestionTerminalEntry(entry)
 }
@@ -625,6 +652,7 @@ type harnessQuestionStopProof struct {
 	parents map[string]harnessQuestionEntryIdentity
 }
 
+// Derives the stop note key from the question and its collision slot.
 func harnessQuestionStopKey(id Id, slot uint64) string {
 	key := "question-stop-" + id.String()
 	if slot != 0 {
@@ -633,6 +661,7 @@ func harnessQuestionStopKey(id Id, slot uint64) string {
 	return key
 }
 
+// Verifies the stop's session parent and chain hash against an entry in the batch.
 func (self harnessQuestionStopProof) matchesParent(entry *HarnessPiEntry, identity harnessQuestionEntryIdentity, recordedParent []byte) bool {
 	if entry == nil || identity.Key != entry.Id() || !identity.valid() {
 		return false
@@ -643,6 +672,7 @@ func (self harnessQuestionStopProof) matchesParent(entry *HarnessPiEntry, identi
 		sessionChainSha256(parent.ChainSha256[:], identity.ItemSha256[:]) == identity.ChainSha256
 }
 
+// Checks the stop's parent and the exact question and turn it names.
 func (self harnessQuestionStopProof) matches(entry *HarnessPiEntry, identity harnessQuestionEntryIdentity, recordedParent []byte) bool {
 	if !self.matchesParent(entry, identity, recordedParent) {
 		return false
@@ -671,12 +701,14 @@ func (self harnessQuestionStopProof) matchesControl(header *protocol.RecordHeade
 	return harnessQuestionObservedHeader(header, writerId, self.witness.RunId, self.witness.AgentId) && self.matchesBody(entry, body)
 }
 
+// Checks that an authenticated header names the local writer, run, and agent.
 func harnessQuestionObservedHeader(header *protocol.RecordHeader, writerId, runId, agentId Id) bool {
 	return RecordKind(header.GetKind()) == RecordKindSessionEntry && RecordSource(header.GetSource()) == RecordSourceObserved &&
 		bytes.Equal(header.GetWriterSidecarId(), writerId[:]) && bytes.Equal(header.GetRunId(), runId[:]) &&
 		bytes.Equal(header.GetAgentId(), agentId[:])
 }
 
+// Checks a stop entry's body, provenance, and signed link to its parent.
 func (self harnessQuestionStopProof) matchesBody(entry *HarnessPiEntry, body *protocol.SessionEntryBody) bool {
 	if !harnessQuestionStopControl(entry) || body.GetType() != uint32(SessionNodeTypeOfPi(entry.Type())) {
 		return false
@@ -702,6 +734,7 @@ func (self harnessQuestionStopProof) matchesBody(entry *HarnessPiEntry, body *pr
 	return self.matches(entry, identity, body.GetParentNodeId())
 }
 
+// Records a signed stop away from the model's path and reuses a matching note on retry.
 func (self *harnessQuestions) journalQuestionStop(ctx context.Context, native *harnessWorkContext, wait *harnessQuestionWait, at time.Time) error {
 	if native == nil {
 		return ErrHarnessRunInvalid
@@ -783,6 +816,7 @@ func (self *harnessQuestions) journalQuestionStop(ctx context.Context, native *h
 	return nil
 }
 
+// Returns the current safety inputs if the host can supply them.
 func (self *harnessQuestions) safetyInputs() *SafetyInputs {
 	if self.safety != nil {
 		if inputs, err := self.safety(); err == nil {
@@ -792,6 +826,7 @@ func (self *harnessQuestions) safetyInputs() *SafetyInputs {
 	return nil
 }
 
+// Applies committed person text in order along the run's selected path.
 func (self *harnessQuestions) replayPersonWords(answer *HarnessQuestionResolution) {
 	inputs := self.safetyInputs()
 	agent, exists := self.harness.agentOf(answer.AgentId)
@@ -830,6 +865,7 @@ func (self *harnessQuestions) replayPersonWords(answer *HarnessQuestionResolutio
 	}
 }
 
+// Records exact Other text from the person with its durable prompt and call order.
 func noteHarnessQuestionPersonWords(inputs *SafetyInputs, answer *HarnessQuestionResolution, prompt uint64, call int) {
 	if inputs == nil || answer == nil || answer.Source != HarnessQuestionPerson {
 		return
@@ -843,6 +879,7 @@ func noteHarnessQuestionPersonWords(inputs *SafetyInputs, answer *HarnessQuestio
 	inputs.questionPersonWords(answer.RunId, prompt, call, words)
 }
 
+// An assistant entry paired with its original prompt on the selected path.
 type harnessQuestionPathTurn struct {
 	node   *HarnessJournalNode
 	prompt harnessQuestionPromptPosition
@@ -923,6 +960,7 @@ func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, 
 	return self.resumeQuestionTail(ctx, agent, current, path, nodes)
 }
 
+// Checks that the sealed question belongs to exactly one native call on the prompt's path.
 func matchesHarnessQuestionOnPath(agent *harnessAgent, position harnessQuestionPromptPosition, record *harnessQuestionRecord,
 	turn harnessQuestionPathTurn, identify func(*HarnessJournalNode) harnessQuestionEntryIdentity) bool {
 	if turn.node == nil || turn.prompt != position || record.Request.AgentId != agent.id ||
@@ -938,8 +976,10 @@ func matchesHarnessQuestionOnPath(agent *harnessAgent, position harnessQuestionP
 	return matched == 1
 }
 
+// The context key for checking a detached stop during reopen.
 type harnessQuestionReopenKey struct{}
 
+// Verifies whether an unindexed stop can be omitted from model context.
 type harnessQuestionReopenCheck func(*HarnessJournalNode) bool
 
 // The local snapshot must stay complete while a missing stop index is checked.
@@ -969,6 +1009,7 @@ func (self *RecordReader) questionWriterHead(vaultId, writerId Id) (RecordChainH
 	return RecordChainHead{Seq: chain.head, Leaf: chain.seqLeafs[chain.head]}, log.searchRevision, true
 }
 
+// Captures a complete local vault view and the writer state used to check it.
 func (self *harnessSessionJournal) questionReopenVault(runId Id) *harnessQuestionReopenVault {
 	_, record, err := self.questionSession()
 	if err != nil {
@@ -991,6 +1032,7 @@ func (self *harnessSessionJournal) questionReopenVault(runId Id) *harnessQuestio
 	return &harnessQuestionReopenVault{record: record, view: view, revision: revision, readerHead: readerHead, writerState: writerState}
 }
 
+// Checks that the reader and writer still match the captured snapshot.
 func (self *harnessQuestionReopenVault) stable() bool {
 	writerState, err := self.record.writer.workProofState(self.view.LogId)
 	readerHead, revision, complete := self.record.reader.questionWriterHead(self.view.LogId, self.record.writer.sidecarId)
@@ -1265,6 +1307,7 @@ func (self *harnessQuestions) reopenedQuestionStopProof(agent *harnessAgent, wit
 	return nil
 }
 
+// Finds the assistant call and its recorded results at the end of the run's selected path.
 func (self *harnessQuestions) resumeQuestionTail(ctx context.Context, agent *harnessAgent, prompt *harnessQuestionPrompt, path, nodes []*HarnessJournalNode) error {
 	var finished []*HarnessPiMessage
 	tailKeys := map[string]*HarnessJournalNode{}
@@ -1293,6 +1336,7 @@ func (self *harnessQuestions) resumeQuestionTail(ctx context.Context, agent *har
 	return nil
 }
 
+// Checks the recorded results and prepares the unfinished calls when recovery is unambiguous.
 func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *harnessAgent, prompt *harnessQuestionPrompt, node *HarnessJournalNode,
 	message *HarnessPiMessage, finished []*HarnessPiMessage, tailKeys map[string]*HarnessJournalNode, tail *HarnessJournalNode, nodes []*HarnessJournalNode) error {
 	records := map[string]*harnessQuestionRecord{}
@@ -1396,6 +1440,7 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 	return nil
 }
 
+// Adds the question's prompt and turn identity to the batch context.
 func harnessQuestionBatchTurn(ctx context.Context, message *HarnessPiMessage, prompt harnessQuestionPromptPosition,
 	mode HarnessMode, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
 	id := message.object.str(harnessQuestionTurnIdMember)

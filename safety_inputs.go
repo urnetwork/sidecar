@@ -448,6 +448,7 @@ func (self *SafetyInputs) questionPersonWords(runId Id, prompt uint64, call int,
 	}
 }
 
+// Keeps the newest person text within the run's byte budget. The caller holds the state lock.
 func (self *SafetyInputs) personWordsWithLock(state *safetyRunState, text string) {
 	state.personWords = append(state.personWords, text)
 	state.personWordsByteCount += len(text)
