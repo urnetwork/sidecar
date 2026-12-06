@@ -118,6 +118,8 @@ type BridgeDiscoveryArgs struct {
 	RoutePorts func(address netip.Addr) (all bool, ports []string)
 	Clock      Clock
 	Log        Logger
+	// The daemon's private ring. Nil drops these outcomes.
+	SupportLog SupportLogWriter
 	// Nil is DefaultBridgeDiscoverySettings.
 	Settings *BridgeDiscoverySettings
 }
@@ -145,6 +147,8 @@ type BridgeDiscoveryComponent struct {
 	viewWake *connect.Monitor
 	// the host's view the watch handler waits on; never nil after construction
 	hostView *connect.MonitorValue[*bridgeDiscoveryHostView]
+	// Whether the last settled view had instances to publish. Guarded by hostView.Update.
+	reportedPublishing bool
 	// removes the routes callback
 	removeRoutesCallback func()
 
@@ -322,8 +326,8 @@ func (self *BridgeDiscoveryComponent) types() []string {
 	return BridgeDiscoveryEffectiveTypes(block)
 }
 
-// What the host's publishing reads now.
-func (self *BridgeDiscoveryComponent) hostInput() *bridgeDiscoveryHostInput {
+// What the host's publishing reads now, and whether its sealed settings are in hand.
+func (self *BridgeDiscoveryComponent) hostInput() (*bridgeDiscoveryHostInput, bool) {
 	input := &bridgeDiscoveryHostInput{types: self.types()}
 	if self.args.Routes != nil {
 		input.routes = self.args.Routes()
@@ -338,7 +342,7 @@ func (self *BridgeDiscoveryComponent) hostInput() *bridgeDiscoveryHostInput {
 	defer self.stateLock.Unlock()
 	input.gathered = self.gathered
 	input.state = self.stateWithLock().clone()
-	return input
+	return input, self.store != nil && self.state != nil && self.stateErr == nil
 }
 
 // Whether a host serves: it would publish something, its own services, a listed entry or a share, whatever its LAN
@@ -439,13 +443,13 @@ func (self *BridgeDiscoveryComponent) run() {
 
 // Recomputes what the host publishes at now and swaps it in where it moved; answers what it read and published.
 func (self *BridgeDiscoveryComponent) refresh(now time.Time) (*bridgeDiscoveryHostInput, bool, []*bridgeDiscoveryPublished) {
-	input := self.hostInput()
+	input, settingsRead := self.hostInput()
 	serving := bridgeDiscoveryServes(input)
 	published := bridgeDiscoveryPublish(input, now, self.settings)
 	if !serving {
 		published = nil
 	}
-	self.publish(serving, published)
+	self.publish(serving, published, settingsRead)
 	return input, serving, published
 }
 
@@ -490,13 +494,19 @@ func (self *BridgeDiscoveryComponent) gatheredReport(gatherCtx context.Context) 
 }
 
 // Swaps in a new host view where what it publishes, or the hook's generation, moved, one version past the last.
-func (self *BridgeDiscoveryComponent) publish(serving bool, published []*bridgeDiscoveryPublished) {
+func (self *BridgeDiscoveryComponent) publish(serving bool, published []*bridgeDiscoveryPublished, settingsRead bool) {
 	var generation uint64
 	if self.args.ReachGeneration != nil {
 		generation = self.args.ReachGeneration()
 	}
 	digest := bridgeDiscoveryPublishedDigest(published)
+	var startedPublishing bool
 	self.hostView.Update(func(previous *bridgeDiscoveryHostView) *bridgeDiscoveryHostView {
+		if settingsRead {
+			publishing := serving && 0 < len(published)
+			startedPublishing = publishing && !self.reportedPublishing
+			self.reportedPublishing = publishing
+		}
 		if previous.serving == serving && previous.generation == generation && previous.digest == digest {
 			return previous
 		}
@@ -508,6 +518,9 @@ func (self *BridgeDiscoveryComponent) publish(serving bool, published []*bridgeD
 			digest:     digest,
 		}
 	})
+	if startedPublishing {
+		SupportLogOrNone(self.args.SupportLog).Event(SupportLogCodeDiscoveryPublished)
+	}
 }
 
 // DNS_SD_WATCH's handler (the file's watch row): the view for the viewer, at once where it differs from since, else at

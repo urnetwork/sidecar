@@ -334,6 +334,7 @@ func bridgeDiscoveryHideOf(value string) (device bool, portKey string, instanceK
 // the set holds, one past a limit since lowered included.
 func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide bool) error {
 	var edit func(state *bridgeDiscoveryState) error
+	var hidden bool
 	switch {
 	case setting == DaemonBridgeDiscoveryOwn || setting == DaemonBridgeDiscoveryProxy:
 		if unhide || (value != DaemonBridgeDiscoveryOn && value != DaemonBridgeDiscoveryOff) {
@@ -354,6 +355,7 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 			return err
 		}
 		edit = func(state *bridgeDiscoveryState) error {
+			heldDevice := state.HiddenDevice
 			heldCount := len(state.HiddenPorts) + len(state.HiddenInstances)
 			switch {
 			case device:
@@ -364,9 +366,11 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 				state.HiddenInstances = bridgeDiscoveryToggle(state.HiddenInstances, instanceKey, !unhide)
 			}
 			// the limit bounds what a hide adds: a refusal here writes nothing (commitStateIf)
-			if nextCount := len(state.HiddenPorts) + len(state.HiddenInstances); heldCount < nextCount && self.settings.HideCount < nextCount {
+			nextCount := len(state.HiddenPorts) + len(state.HiddenInstances)
+			if heldCount < nextCount && self.settings.HideCount < nextCount {
 				return fmt.Errorf("%w: the hide set holds its limit", ErrBridgeDiscoveryRefused)
 			}
+			hidden = self.store != nil && ((!heldDevice && state.HiddenDevice) || heldCount < nextCount)
 			return nil
 		}
 	default:
@@ -382,6 +386,9 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 	if err != nil {
 		// nothing was written, so there is nothing for the listeners to read again
 		return err
+	}
+	if hidden {
+		SupportLogOrNone(self.args.SupportLog).Event(SupportLogCodeDiscoveryHidden)
 	}
 	if setting == DaemonBridgeDiscoveryHide && self.args.HidesChanged != nil {
 		// the listeners read this one hide set (DESIGN-COMPUTE.md §26.6, D-LSTN-12): their list is built again at once
@@ -432,7 +439,7 @@ func (self *BridgeDiscoveryComponent) PendingNotice() string {
 func (self *BridgeDiscoveryComponent) Devices() *DaemonBridgeDevicesReply {
 	self.demand(true)
 	now := self.clock.Now()
-	input := self.hostInput()
+	input, _ := self.hostInput()
 	reply := &DaemonBridgeDevicesReply{
 		Notice:       self.PendingNotice(),
 		Own:          !input.state.OwnOff,
