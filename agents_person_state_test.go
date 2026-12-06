@@ -1,0 +1,203 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The member's registered agent and the other device watching its state.
+type testAgentsPersonStateEnv struct {
+	t       *testing.T
+	ctx     context.Context
+	world   *testAgentCardsWorld
+	writer  *AgentsClient
+	reader  *AgentsClient
+	changed chan struct{}
+	passed  chan error
+}
+
+func newTestAgentsPersonStateEnv(t *testing.T) *testAgentsPersonStateEnv {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(15*time.Second))
+	t.Cleanup(cancel)
+	world := newTestAgentCardsWorld(t)
+	world.timers = newHarnessTestClock()
+	world.settings.OfflineAfter = time.Hour
+	env := &testAgentsPersonStateEnv{
+		t: t, ctx: ctx, world: world, writer: world.client(world.laptop), reader: world.client(world.phone),
+		changed: make(chan struct{}, 8), passed: make(chan error, 8),
+	}
+	if _, err := env.writer.Register(ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	env.writeStatus()
+	return env
+}
+
+func (self *testAgentsPersonStateEnv) writeStatus() {
+	self.t.Helper()
+	status := &AgentStatus{State: AgentStateWorking, Updated: self.world.now().Add(-time.Hour)}
+	if err := self.writer.WriteStatus(self.ctx, &AgentStatusWrite{Name: "builder", Status: status}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+func (self *testAgentsPersonStateEnv) start() *AgentPersonWatch {
+	self.t.Helper()
+	watch, err := self.reader.WatchPerson(self.ctx, &AgentPersonWatchArgs{
+		Changed: func() { self.changed <- struct{}{} },
+		Passed:  func(err error) { self.passed <- err },
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(watch.Close)
+	return watch
+}
+
+func (self *testAgentsPersonStateEnv) awaitPass(timerCount int) {
+	self.t.Helper()
+	select {
+	case err := <-self.passed:
+		if err != nil {
+			self.t.Fatal(err)
+		}
+	case <-self.ctx.Done():
+		self.t.Fatal("the watch did not finish its pass")
+	}
+	if err := self.world.timers.AwaitTimers(self.ctx, timerCount); err != nil {
+		self.t.Fatalf("waiting for %d timers: %v", timerCount, err)
+	}
+}
+
+func (self *testAgentsPersonStateEnv) requireCount(want int64) {
+	self.t.Helper()
+	state, err := self.reader.State(self.ctx)
+	if err != nil || state == nil || state.ActiveCount != want {
+		self.t.Fatalf("want %d active agents, got %+v, %v", want, state, err)
+	}
+}
+
+func (self *testAgentsPersonStateEnv) awaitChange(want int64) {
+	self.t.Helper()
+	select {
+	case <-self.changed:
+		self.requireCount(want)
+	case <-self.ctx.Done():
+		self.t.Fatal("the watch did not report a change")
+	}
+}
+
+func (self *testAgentsPersonStateEnv) requireQuiet() {
+	self.t.Helper()
+	select {
+	case <-self.changed:
+		self.t.Fatal("the watch reported an extra change")
+	default:
+	}
+}
+
+// The 15-minute edge wakes the person's listener even during the inbox pause, using the verified push time.
+func TestAgentsPersonStateWakesAtExpiry(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	clock := env.world.timers
+	edge := env.world.now().Add(15 * time.Minute)
+	clock.Advance(edge.Sub(clock.Now()) - 100*time.Millisecond)
+	env.start()
+	env.awaitPass(2)
+	clock.Advance(edge.Sub(clock.Now()) - time.Nanosecond)
+	env.requireCount(1)
+	env.requireQuiet()
+	clock.Advance(time.Nanosecond)
+	env.awaitChange(0)
+	if got := clock.TimerCount(); got != 1 {
+		t.Fatalf("the expiry should leave only the inbox pause, got %d timers", got)
+	}
+}
+
+// A new verified push moves the deadline and produces only the ordinary repo change at refresh.
+func TestAgentsPersonStateMovesExpiryOnStatusReplacement(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	clock := env.world.timers
+	env.start()
+	env.awaitPass(1)
+	clock.Advance(14 * time.Minute)
+	env.writeStatus()
+	env.awaitChange(1)
+	env.awaitPass(1)
+	clock.Advance(time.Minute)
+	env.requireCount(1)
+	env.requireQuiet()
+	clock.Advance(14 * time.Minute)
+	env.awaitChange(0)
+	env.requireQuiet()
+}
+
+// A status change queued during the inbox pause and read at the old expiry needs only one notification.
+func TestAgentsPersonStateCoalescesReplacementAtExpiry(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	clock := env.world.timers
+	clock.Advance(15*time.Minute - 100*time.Millisecond)
+	env.start()
+	env.awaitPass(2)
+	clock.Advance(50 * time.Millisecond)
+	env.writeStatus()
+	clock.Advance(50 * time.Millisecond)
+	env.awaitChange(1)
+	if err := clock.AwaitTimers(env.ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(env.world.settings.WatchPassMinInterval - 100*time.Millisecond)
+	env.awaitPass(2)
+	env.requireQuiet()
+}
+
+// Closing retires the status timer and the normal inbox pause and leaves no callback or subscription.
+func TestAgentsPersonStateCloseStopsExpiry(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	watch := env.start()
+	env.awaitPass(2)
+	watch.Close()
+	if got := env.world.timers.TimerCount(); got != 0 {
+		t.Fatalf("the closed watch left %d timers", got)
+	}
+	if got := env.world.watcherCount(env.world.agentsRepo().repoId); got != 0 {
+		t.Fatalf("the closed watch left %d agents repo subscriptions", got)
+	}
+	env.world.timers.Advance(15 * time.Minute)
+	env.requireQuiet()
+}
+
+// A caller can read after registration while the first asynchronous watch pass still waits to take its baseline.
+func TestAgentsPersonStateWakesForExpiryDuringStartup(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	entered, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	var first sync.Once
+	store := env.reader.args.Store
+	env.reader.args.Store = func() (SidecarStore, error) {
+		first.Do(func() {
+			close(entered)
+			<-release
+		})
+		return store()
+	}
+	env.start()
+	defer resume()
+	select {
+	case <-entered:
+	case <-env.ctx.Done():
+		t.Fatal("the watch did not start its baseline")
+	}
+	env.requireCount(1)
+	env.world.timers.Advance(15 * time.Minute)
+	resume()
+	env.awaitPass(0)
+	env.awaitChange(0)
+}

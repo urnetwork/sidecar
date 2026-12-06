@@ -13,7 +13,7 @@
 //	          a notification's payload whose sender and subject this device read from the message and its push's
 //	          provenance (AgentNotification), never from a wake push (§20.7: "never carried in the push"); the person's
 //	          own words and support's notices notify nothing here
-//	changed   a card, status or summary changed: the view reads the list and the graph again
+//	changed   a card, status or summary changed, or the active count moved at a status's freshness deadline
 //	baseline  a device's first view takes what stands as seen, telling none of it, so a new phone is not flooded
 //
 // Passes run at most once a SkillSettings.WatchPassMinInterval, and again after WatchRetryWait where one fails.
@@ -62,7 +62,7 @@ type AgentNotification struct {
 type AgentPersonWatchArgs struct {
 	// Each new message of the member's threads, in order, with its notification where it gives one. Nil for none.
 	Message func(message *AgentThreadMessage, notification *AgentNotification)
-	// A card, a status or a summary changed. Nil for none.
+	// A card, a status or a summary changed, or the active count needs another read. Nil for none.
 	Changed func()
 	// Called after each pass with its error: a test's. Nil for none.
 	Passed func(err error)
@@ -76,6 +76,12 @@ type AgentPersonWatch struct {
 	cancel context.CancelFunc
 	wake   chan struct{}
 	done   chan struct{}
+
+	// The active count observation and its next deadline, owned by the watch's goroutine.
+	stateStartedAt   time.Time
+	stateCheckAt     time.Time
+	stateObserved    bool
+	stateObservation *agentsStateObservation
 
 	stopTeamChanges func()
 	stateLock       sync.Mutex
@@ -94,6 +100,9 @@ func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatc
 	watchCtx, cancel := context.WithCancel(context.Background())
 	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
 		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}}
+	if args.Changed != nil {
+		watch.stateStartedAt = self.clock.Now()
+	}
 	if self.args.teamChanges != nil {
 		watch.stopTeamChanges = self.args.teamChanges(watch.signal)
 	}
@@ -136,17 +145,12 @@ func (self *AgentPersonWatch) run() {
 		defer self.stopTeamChanges()
 	}
 	settings := self.client.settings
-	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
-	// end
-	for self.ctx.Err() == nil {
-		select {
-		case <-self.ctx.Done():
-		case <-self.wake:
-		}
-		if self.ctx.Err() != nil {
-			return
-		}
+	for self.wait(self.wake) {
 		err := self.pass()
+		if self.args.Changed != nil && !self.stateObserved && self.ctx.Err() == nil {
+			// The inbox can fail before it reaches the count. Start the freshness watch independently.
+			self.refreshState(nil)
+		}
 		if self.args.Passed != nil {
 			self.args.Passed(err)
 		}
@@ -163,12 +167,94 @@ func (self *AgentPersonWatch) run() {
 		if 0 < wait {
 			paused := make(chan struct{})
 			stop := self.client.clock.AfterFunc(wait, func() { close(paused) })
-			select {
-			case <-self.ctx.Done():
-			case <-paused:
-			}
+			resumed := self.wait(paused)
 			stop()
+			if !resumed {
+				return
+			}
 		}
+	}
+}
+
+// Waits for a normal inbox pass or the end of its pause. A freshness deadline rereads only the count, even during
+// the inbox pause. The timer closes its own channel and the watch serializes every callback.
+func (self *AgentPersonWatch) wait(ready <-chan struct{}) bool {
+	for self.ctx.Err() == nil {
+		var stateReady <-chan struct{}
+		stop := func() bool { return false }
+		if !self.stateCheckAt.IsZero() {
+			due := make(chan struct{})
+			stop = ClockAfterFuncAt(self.client.clock, self.stateCheckAt, func() { close(due) })
+			stateReady = due
+		}
+		select {
+		case <-self.ctx.Done():
+			stop()
+			return false
+		case <-ready:
+			stop()
+			return self.ctx.Err() == nil
+		case <-stateReady:
+			stop()
+			if self.ctx.Err() != nil {
+				return false
+			}
+			// Coalesce changes already known when the reread starts. A later change stays queued.
+			changed := self.takeChanged()
+			self.tellChanged(self.refreshState(nil) || changed)
+		}
+	}
+	return false
+}
+
+// Reads the current verified count after leasing the member's repo. The first read ages the status at registration
+// so an expiry during asynchronous startup still has a deadline. An unresolved count is retried on the watch clock.
+func (self *AgentPersonWatch) refreshState(place *agentsPlace) bool {
+	var err error
+	if place == nil {
+		place, err = self.client.placeWithRepo()
+	}
+	var observation *agentsStateObservation
+	if err == nil {
+		self.lease(place.agentsRepoId, place.agentsRepo, true)
+		observation, err = self.client.observeState(self.ctx, place, self.stateStartedAt)
+	}
+	if self.ctx.Err() != nil {
+		return false
+	}
+	if err != nil {
+		observation = nil
+	}
+	previous, observed := self.stateObservation, self.stateObserved
+	self.stateObservation, self.stateObserved = observation, true
+	self.stateStartedAt, self.stateCheckAt = time.Time{}, time.Time{}
+	if observation != nil {
+		self.stateCheckAt = observation.expiresAt
+	} else if wait := self.client.settings.WatchRetryWait; 0 < wait {
+		self.stateCheckAt = self.client.clock.Now().Add(wait)
+	}
+	if !observed {
+		return false
+	}
+	if previous == nil || observation == nil {
+		return (previous == nil) != (observation == nil)
+	}
+	return previous.state.ActiveCount != observation.state.ActiveCount
+}
+
+// Takes the outstanding repo change, leaving later changes for the next read.
+func (self *AgentPersonWatch) takeChanged() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	changed := self.changed
+	self.changed = false
+	return changed
+}
+
+// Invalidates the person's view while its watch is open.
+func (self *AgentPersonWatch) tellChanged(changed bool) {
+	if changed && self.args.Changed != nil && self.ctx.Err() == nil {
+		self.args.Changed()
 	}
 }
 
@@ -309,16 +395,11 @@ func (self *AgentPersonWatch) pass() error {
 		}
 		writer.Close()
 	}
-	changed := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		changed := self.changed
-		self.changed = false
-		return changed
-	}()
-	if changed && self.args.Changed != nil {
-		self.args.Changed()
+	changed := self.takeChanged()
+	if self.args.Changed != nil && (!self.stateObserved || changed) && ctx.Err() == nil {
+		changed = self.refreshState(place) || changed
 	}
+	self.tellChanged(changed)
 	return firstErr
 }
 

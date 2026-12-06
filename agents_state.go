@@ -7,12 +7,19 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // The bot's versioned count across the member's harnesses.
 type AgentsState struct {
 	Version     int   `json:"v"`
 	ActiveCount int64 `json:"active_count"`
+}
+
+// The count and its first possible change due to age alone.
+type agentsStateObservation struct {
+	state     AgentsState
+	expiresAt time.Time
 }
 
 // The source could not verify an exact count of the member's active agents.
@@ -24,6 +31,15 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 	if err != nil {
 		return nil, err
 	}
+	observation, err := self.observeState(ctx, place, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	return &observation.state, nil
+}
+
+// Reads the verified count and nearest expiry at now. A zero time samples the clock after listing the names.
+func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, now time.Time) (*agentsStateObservation, error) {
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
 		return nil, err
@@ -32,10 +48,12 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 	if max(self.settings.CardListMaxCount, 1) <= len(names) {
 		return nil, errAgentsStateIncomplete
 	}
-	now := self.clock.Now()
+	if now.IsZero() {
+		now = self.clock.Now()
+	}
 	// Q-UI-12 uses the fixed 15-minute rule across readers. A host can tune its offline display separately.
 	maxStatusAge := DefaultSkillSettings().OfflineAfter
-	state := &AgentsState{Version: 1}
+	observation := &agentsStateObservation{state: AgentsState{Version: 1}}
 	alarm := func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) }
 	for _, name := range names {
 		card, err := self.readCard(ctx, place, name)
@@ -57,10 +75,14 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 			return nil, errAgentsStateIncomplete
 		}
 		if status.Status != nil && status.Age < maxStatusAge {
-			state.ActiveCount += 1
+			observation.state.ActiveCount += 1
+			expiresAt := status.Time.Add(maxStatusAge)
+			if observation.expiresAt.IsZero() || expiresAt.Before(observation.expiresAt) {
+				observation.expiresAt = expiresAt
+			}
 		}
 	}
-	return state, nil
+	return observation, nil
 }
 
 // Captures the history used by one status read for the count's completeness check.
