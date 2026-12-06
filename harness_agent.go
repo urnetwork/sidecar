@@ -816,6 +816,8 @@ func (self *harnessAgent) Close() {
 		if self.closed {
 			return nil
 		}
+		// A confirmed close can still select this agent while its cleanup runs.
+		self.workCloseReportLocked()
 		self.closed = true
 		self.closeWorkDone = make(chan struct{})
 		return self.closeWorkDone

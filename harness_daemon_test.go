@@ -327,12 +327,29 @@ func TestHarnessDaemonWorkCloseRecoversExplicitClear(t *testing.T) {
 // A close admitted during cleanup reads the same report even after the live
 // plan's recently finished steps would have aged out.
 func TestHarnessDaemonWorkCloseSharesFrozenReport(t *testing.T) {
+	testHarnessDaemonWorkCloseSharesFrozenReport(t, false)
+}
+
+// The native close also preserves the final report for an overlapping
+// confirmed close when no Work observer was present at shutdown.
+func TestHarnessDaemonWorkCloseSharesNativeFrozenReport(t *testing.T) {
+	testHarnessDaemonWorkCloseSharesFrozenReport(t, true)
+}
+
+func testHarnessDaemonWorkCloseSharesFrozenReport(t *testing.T, nativeFirst bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
 	defer cancel()
 	world, agent := newHarnessWorkEventWorld(t, nil)
 	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan,
 		`{"goal":"Keep the queue moving","open_ended":true,"steps":[{"id":"sample","title":"First sample","state":"done"}]}`})
 	native := agent.(*harnessAgent)
+	native.stateLock.Lock()
+	requestedBeforeClose := native.workCloseReport != nil
+	native.stateLock.Unlock()
+	if requestedBeforeClose {
+		t.Fatal("the fixture started with a requested close report")
+	}
 	native.workspace.stateLock.Lock()
 	releaseWorkspace := sync.OnceFunc(native.workspace.stateLock.Unlock)
 	defer releaseWorkspace()
@@ -366,8 +383,21 @@ func TestHarnessDaemonWorkCloseSharesFrozenReport(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	first, second := &HarnessCloseReply{}, &HarnessCloseReply{}
-	firstDone := closeRun(first)
+	second := &HarnessCloseReply{}
+	replies := []*HarnessCloseReply{second}
+	var firstDone <-chan error
+	if nativeFirst {
+		closed := make(chan error, 1)
+		go func() {
+			native.Close()
+			closed <- nil
+		}()
+		firstDone = closed
+	} else {
+		first := &HarnessCloseReply{}
+		replies = append(replies, first)
+		firstDone = closeRun(first)
+	}
 	wait(harnessAgentDone(agent))
 	native.stateLock.Lock()
 	published := native.closeWorkDone
@@ -378,7 +408,7 @@ func TestHarnessDaemonWorkCloseSharesFrozenReport(t *testing.T) {
 	read(closeRun(second))
 	releaseWorkspace()
 	read(firstDone)
-	for _, reply := range []*HarnessCloseReply{first, second} {
+	for _, reply := range replies {
 		final := reply.Work
 		if reply.WorkRunId != agent.Run().Id() || final == nil || final.RunId != reply.WorkRunId || final.Revision != 1 ||
 			final.Work == nil || len(final.Work.Steps) != 1 || final.Work.Steps[0].Title != "First sample" ||

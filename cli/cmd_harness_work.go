@@ -59,23 +59,24 @@ func urHarnessWorkEnded(update *sidecar.HarnessWorkUpdate) bool {
 	return update != nil && update.Work != nil && update.Work.Progress != nil && update.Work.Progress.Ended != nil
 }
 
-// The existing close response, with the plan's wire value kept to recognize an explicit clear.
+// The optional snapshot is decoded after the close has been accepted.
 type urHarnessCloseReply struct {
-	WorkRunId sidecar.Id `json:"work_run"`
-	Work      *struct {
-		sidecar.HarnessWorkUpdate
-		Plan json.RawMessage `json:"work"`
-	} `json:"work"`
+	WorkRunId sidecar.Id      `json:"work_run"`
+	Work      json.RawMessage `json:"work"`
 }
 
 // A close fallback can carry an ended plan or an explicit clear. The view
 // still checks the run, revision, and order against its drained events.
 func (self *urHarnessCloseReply) finalWork() *sidecar.HarnessWorkUpdate {
-	if self.Work == nil || self.Work.Plan == nil {
+	var wire struct {
+		sidecar.HarnessWorkUpdate
+		Plan json.RawMessage `json:"work"`
+	}
+	if err := json.Unmarshal(self.Work, &wire); err != nil || wire.Plan == nil {
 		return nil
 	}
-	update := self.Work.HarnessWorkUpdate
-	if err := json.Unmarshal(self.Work.Plan, &update.Work); err != nil {
+	update := wire.HarnessWorkUpdate
+	if err := json.Unmarshal(wire.Plan, &update.Work); err != nil {
 		return nil
 	}
 	if !urHarnessWorkEnded(&update) && (update.Work != nil || update.ProgressRevision != 0) {

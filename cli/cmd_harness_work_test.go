@@ -304,29 +304,25 @@ func TestUrHarnessWorkCloseRecoversMissingClear(t *testing.T) {
 // or invalid. It never substitutes a clear from another run or invalid cursor.
 func TestUrHarnessWorkCloseIgnoresInvalidClear(t *testing.T) {
 	runId := sidecar.NewId()
-	t.Run("missing work member", func(t *testing.T) {
-		wire := fmt.Sprintf(`{"work_run":%q,"work":{"run":%q,"revision":3}}`, runId.String(), runId.String())
-		var reply urHarnessCloseReply
-		if err := json.Unmarshal([]byte(wire), &reply); err != nil {
-			t.Fatal(err)
-		}
-		if update := reply.finalWork(); update != nil {
-			t.Fatalf("an omitted work member cleared the plan: %+v", update)
-		}
-	})
 	for _, test := range []struct {
 		name  string
-		clear *sidecar.HarnessWorkUpdate
+		clear any
 	}{
 		{"legacy envelope", nil},
 		{"foreign run", &sidecar.HarnessWorkUpdate{RunId: sidecar.NewId(), Revision: 3}},
 		{"zero revision", &sidecar.HarnessWorkUpdate{RunId: runId}},
 		{"progress without plan", &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3, ProgressRevision: 4}},
+		{"missing work member", json.RawMessage(fmt.Sprintf(`{"run":%q,"revision":3}`, runId.String()))},
+		{"string revision", json.RawMessage(fmt.Sprintf(`{"run":%q,"revision":"3","work":null}`, runId.String()))},
+		{"non-object snapshot", json.RawMessage(`["invalid"]`)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fake := newTestUrHarnessDaemon()
 			fake.agent.Run = runId.String()
-			fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: test.clear}
+			fake.closeReply = struct {
+				WorkRunId sidecar.Id `json:"work_run"`
+				Work      any        `json:"work,omitempty"`
+			}{WorkRunId: runId, Work: test.clear}
 			fake.holdCloseEvents = true
 			stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
 			fake.await(t, sidecar.HarnessDaemonMethodEvents)
