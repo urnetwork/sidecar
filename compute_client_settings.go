@@ -14,6 +14,8 @@ package sidecar
 
 import (
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // DESIGN-COMPUTE §9, the device's compute client: the balance, purchases, auto-renew and the spend view
@@ -52,8 +54,11 @@ type ComputeClientSettings struct {
 	PromoCodeMinCharacterCount int
 	PromoCodeMaxCharacterCount int
 
-	// The spend view's recent window (§9.13, Q-BAL-8): today so far and the 6 UTC days before it, 7.
+	// The omitted-width spend view's recent window (§9.13), 7 UTC days by default.
 	SpendDayCount int
+	// The successful explicit app spend reply's byte limit, up to the protocol's 16 MiB ceiling. Zero takes
+	// that ceiling. Refusals and omitted-width requests use the ordinary API limit.
+	SpendRecentAnswerMaxByteCount int64
 	// A label is shown only within this many characters, else as unknown: 96, the bound §9.13 and §6.3 set for a
 	// label no signed source vouches for, which holds a signed one too, so no answer reaches a model unbounded.
 	LabelMaxCharacterCount int
@@ -80,26 +85,28 @@ type ComputeClientSettings struct {
 
 // The component's defaults, the only place one is set.
 func DefaultComputeClientSettings() *ComputeClientSettings {
+	spend := protocol.DefaultComputeSpendSettings()
 	return &ComputeClientSettings{
-		BalancePollInterval:        1 * time.Hour,
-		BalanceReadMinInterval:     5 * time.Second,
-		BalanceRetryFirstInterval:  30 * time.Second,
-		BalanceRetryMaxInterval:    15 * time.Minute,
-		BalanceRetryMaxCount:       6,
-		RequestTimeout:             30 * time.Second,
-		StripePackCredits:          []int64{10, 25, 50, 100, 250, 500},
-		MonthlyPlanCredits:         []int64{10, 25, 50, 100, 250},
-		CheckoutHosts:              []string{"checkout.stripe.com"},
-		CheckoutUrlMaxByteCount:    2 * 1024,
-		PromoCodeMinCharacterCount: 8,
-		PromoCodeMaxCharacterCount: 32,
-		SpendDayCount:              7,
-		LabelMaxCharacterCount:     96,
-		AgentNameMaxByteCount:      48,
-		ChargesPageRowCount:        100,
-		CursorMaxByteCount:         256,
-		AnswerMaxRowCount:          10000,
-		TermsTextMaxByteCount:      64 * 1024,
-		BudgetRaiseCapMultiple:     2,
+		BalancePollInterval:           1 * time.Hour,
+		BalanceReadMinInterval:        5 * time.Second,
+		BalanceRetryFirstInterval:     30 * time.Second,
+		BalanceRetryMaxInterval:       15 * time.Minute,
+		BalanceRetryMaxCount:          6,
+		RequestTimeout:                30 * time.Second,
+		StripePackCredits:             []int64{10, 25, 50, 100, 250, 500},
+		MonthlyPlanCredits:            []int64{10, 25, 50, 100, 250},
+		CheckoutHosts:                 []string{"checkout.stripe.com"},
+		CheckoutUrlMaxByteCount:       2 * 1024,
+		PromoCodeMinCharacterCount:    8,
+		PromoCodeMaxCharacterCount:    32,
+		SpendDayCount:                 spend.LegacyDayCount,
+		SpendRecentAnswerMaxByteCount: spend.MemberAnswerMaxByteCount,
+		LabelMaxCharacterCount:        96,
+		AgentNameMaxByteCount:         48,
+		ChargesPageRowCount:           100,
+		CursorMaxByteCount:            256,
+		AnswerMaxRowCount:             10000,
+		TermsTextMaxByteCount:         64 * 1024,
+		BudgetRaiseCapMultiple:        2,
 	}
 }

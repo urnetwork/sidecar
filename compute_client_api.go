@@ -12,8 +12,8 @@
 //	POST /compute/auto-renew     one mode's change, a mode turned on naming a card the person turning it on saved
 //	GET  /compute/charges        per-request charges, a page at a time (§9.10's roles, filtered server-side)
 //	GET  /compute/statement      a month's day rows and the lots bought or redeemed (§9.13)
-//	GET  /compute/spend          §9.13's spend view: each charge kind's total since the first charge day and its last
-//	                             7 UTC days, net of refunds with the refunds apart, broken down by one dimension
+//	GET  /compute/spend          §9.13's spend view: each charge kind's total since the first charge day and its recent
+//	                             UTC days, net of refunds with the refunds apart, broken down by one dimension
 //	POST /compute/refund         a Stripe lot's unspent part, within 30 days of its purchase (§9.12)
 //	POST /compute/promo/redeem   one promotion code (§9.11)
 //
@@ -33,13 +33,17 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The routes, as errors name them.
@@ -492,8 +496,8 @@ func (self *ComputeSpendFigures) add(other *ComputeSpendFigures) *ComputeSpendFi
 	}
 }
 
-// One line of the spend view: one charge kind's total since the network's first charge day, each of its last 7 UTC
-// days, and its rows by the view's dimension.
+// One line of the spend view: one charge kind's total since the network's first charge day, its recent UTC days,
+// and its rows by the view's dimension.
 type ComputeSpendLine struct {
 	Kind  ComputeChargeKind      `json:"kind"`
 	Total *ComputeSpendFigures   `json:"total"`
@@ -1098,35 +1102,73 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 	return statement, nil
 }
 
-// One spend figure's body.
-type computeSpendFiguresAnswer struct {
-	AmountNanoUsd   *int64       `json:"amount_nano_usd"`
-	RefundedNanoUsd int64        `json:"refunded_nano_usd"`
-	Count           int64        `json:"count"`
-	Units           ComputeUnits `json:"units"`
+// A decoded Spend field whose value keeps the ordinary JSON behavior for legacy readers.
+type computeSpendField[T any] struct {
+	value       T
+	seen        bool
+	presentOnce bool
 }
 
-// The figures, refusing an absent amount or a negative refund or count.
-func (self *computeSpendFiguresAnswer) read() (*ComputeSpendFigures, bool) {
-	if self == nil || self.AmountNanoUsd == nil || self.RefundedNanoUsd < 0 || self.Count < 0 {
+// UnmarshalJSON keeps the usual value on null for scalars and merges repeated objects. The explicit view
+// separately requires its fields to have appeared exactly once with a non-null value.
+func (self *computeSpendField[T]) UnmarshalJSON(encoded []byte) error {
+	self.presentOnce = !self.seen && string(encoded) != "null"
+	self.seen = true
+	return json.Unmarshal(encoded, &self.value)
+}
+
+// The six unit counters emitted in every Spend figure.
+type computeSpendUnitsAnswer struct {
+	InputTokens  computeSpendField[int64] `json:"input_tokens"`
+	OutputTokens computeSpendField[int64] `json:"output_tokens"`
+	CachedTokens computeSpendField[int64] `json:"cached_tokens"`
+	Seconds      computeSpendField[int64] `json:"seconds"`
+	EgressBytes  computeSpendField[int64] `json:"egress_bytes"`
+	Searches     computeSpendField[int64] `json:"searches"`
+}
+
+// One Spend figure's body, including which fields the explicit view can validate.
+type computeSpendFiguresAnswer struct {
+	AmountNanoUsd   computeSpendField[*int64]                  `json:"amount_nano_usd"`
+	RefundedNanoUsd computeSpendField[int64]                   `json:"refunded_nano_usd"`
+	Count           computeSpendField[int64]                   `json:"count"`
+	Units           computeSpendField[computeSpendUnitsAnswer] `json:"units"`
+}
+
+// Explicit requests require every field the server emits. Legacy answers allow sparse figures.
+func (self *computeSpendFiguresAnswer) read(requireComplete bool) (*ComputeSpendFigures, bool) {
+	if self == nil || self.AmountNanoUsd.value == nil || self.RefundedNanoUsd.value < 0 || self.Count.value < 0 {
+		return nil, false
+	}
+	units := &self.Units.value
+	if requireComplete && (!self.AmountNanoUsd.presentOnce || !self.RefundedNanoUsd.presentOnce || !self.Count.presentOnce || !self.Units.presentOnce ||
+		!units.InputTokens.presentOnce || !units.OutputTokens.presentOnce || !units.CachedTokens.presentOnce ||
+		!units.Seconds.presentOnce || !units.EgressBytes.presentOnce || !units.Searches.presentOnce) {
 		return nil, false
 	}
 	return &ComputeSpendFigures{
-		AmountNanoUsd:   *self.AmountNanoUsd,
-		RefundedNanoUsd: self.RefundedNanoUsd,
-		Count:           self.Count,
-		Units:           self.Units,
+		AmountNanoUsd:   *self.AmountNanoUsd.value,
+		RefundedNanoUsd: self.RefundedNanoUsd.value,
+		Count:           self.Count.value,
+		Units: ComputeUnits{
+			InputTokens:  units.InputTokens.value,
+			OutputTokens: units.OutputTokens.value,
+			CachedTokens: units.CachedTokens.value,
+			Seconds:      units.Seconds.value,
+			EgressBytes:  units.EgressBytes.value,
+			Searches:     units.Searches.value,
+		},
 	}, true
 }
 
-// A line's days, exactly dayCount of them.
-func computeSpendDaysOf(days []*computeSpendFiguresAnswer, dayCount int) ([]*ComputeSpendFigures, bool) {
+// The figures for exactly dayCount days.
+func computeSpendDaysOf(days []*computeSpendFiguresAnswer, dayCount int, requireComplete bool) ([]*ComputeSpendFigures, bool) {
 	if len(days) != dayCount {
 		return nil, false
 	}
 	figures := make([]*ComputeSpendFigures, 0, dayCount)
 	for _, day := range days {
-		figure, ok := day.read()
+		figure, ok := day.read(requireComplete)
 		if !ok {
 			return nil, false
 		}
@@ -1156,7 +1198,8 @@ type computeSpendLineAnswer struct {
 
 // The row by by, held to its key: by provider a code alone, by model a catalog id or none, by enclave an enclave or
 // none, by member a member or the network's own line, by agent an agent or none with its member, and no total.
-func (self *computeSpendRowAnswer) read(by ComputeSpendBy, dayCount int, settings *ComputeClientSettings) (*ComputeSpendRow, bool) {
+func (self *computeSpendRowAnswer) read(by ComputeSpendBy, dayCount int, settings *ComputeClientSettings,
+	requireComplete bool) (*ComputeSpendRow, bool) {
 	if self == nil {
 		return nil, false
 	}
@@ -1199,13 +1242,13 @@ func (self *computeSpendRowAnswer) read(by ComputeSpendBy, dayCount int, setting
 		return nil, false
 	}
 	if by != ComputeSpendByAgent {
-		total, ok := self.Total.read()
+		total, ok := self.Total.read(requireComplete)
 		if !ok {
 			return nil, false
 		}
 		row.Total = total
 	}
-	days, ok := computeSpendDaysOf(self.Days, dayCount)
+	days, ok := computeSpendDaysOf(self.Days, dayCount, requireComplete)
 	if !ok {
 		return nil, false
 	}
@@ -1217,38 +1260,83 @@ func (self *computeSpendRowAnswer) read(by ComputeSpendBy, dayCount int, setting
 // SpendDayCount consecutive UTC days, oldest first; each line a charge kind at most once, with a total, a figure for
 // each day, and rows by by.
 func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*ComputeSpend, error) {
+	return self.computeSpend(ctx, by, "", nil)
+}
+
+// A bound app request selects the 30-day window and can resend once against an older server.
+func (self *SidecarApi) computeSpend(ctx context.Context, by ComputeSpendBy, bearer string, checkScope func() error) (*ComputeSpend, error) {
 	settings := self.computeSettings()
 	if _, err := ParseComputeSpendBy(string(by)); err != nil {
 		return nil, computeArgsError(computeSpendRoute, "a breakdown is provider, model, enclave, member or agent")
 	}
-	var query url.Values
+	query := url.Values{}
 	if by != ComputeSpendByNone {
-		query = url.Values{"by": []string{string(by)}}
+		query.Set("by", string(by))
 	}
+	request := &sidecarApiRequest{
+		route:          computeSpendRoute,
+		operation:      "compute_spend",
+		method:         http.MethodGet,
+		bearer:         true,
+		bearerOverride: bearer,
+		beforeSend:     checkScope,
+	}
+	explicit := checkScope != nil
+	defaults := protocol.DefaultComputeSpendSettings()
+	dayCount := settings.SpendDayCount
+	legacyRefusal := false
+	if explicit {
+		dayCount = defaults.DayCount
+		query.Set("days", strconv.Itoa(dayCount))
+		request.responseMaxByteCount = defaults.MemberAnswerMaxByteCount
+		if limit := settings.SpendRecentAnswerMaxByteCount; 0 < limit {
+			request.responseMaxByteCount = min(limit, request.responseMaxByteCount)
+		}
+		// The pre-window route refuses the unrecognized query key after authorizing the caller. The request's
+		// refusal reader is called only with a complete bounded body. The normal typed refusal still stands.
+		request.refusal = func(status int, body []byte) error {
+			if status == http.StatusBadRequest {
+				var refusal struct {
+					Code computeSpendField[string] `json:"code"`
+				}
+				legacyRefusal = json.Unmarshal(body, &refusal) == nil && refusal.Code.presentOnce && refusal.Code.value == "bad_request"
+			}
+			return nil
+		}
+	}
+	request.url = self.computeUrl("/compute/spend", query)
 	answer := struct {
 		By             *ComputeSpendBy           `json:"by"`
 		Days           []string                  `json:"days"`
-		FirstChargeDay string                    `json:"first_charge_day"`
+		FirstChargeDay computeSpendField[string] `json:"first_charge_day"`
 		HeldNanoUsd    *int64                    `json:"held_nano_usd"`
 		UpdateTimeMs   *int64                    `json:"update_time_ms"`
 		Lines          []*computeSpendLineAnswer `json:"lines"`
 	}{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
-		route:     computeSpendRoute,
-		operation: "compute_spend",
-		method:    "GET",
-		url:       self.computeUrl("/compute/spend", query),
-		bearer:    true,
-	}, nil, &answer)
-	if err != nil {
-		return nil, err
+	if err := self.sendJson(ctx, request, nil, &answer); err != nil {
+		var refusal *SidecarApiError
+		if !legacyRefusal || !errors.As(err, &refusal) || refusal.Route != computeSpendRoute ||
+			refusal.Status != http.StatusBadRequest || refusal.Code != "bad_request" || refusal.QuotaRefusal != nil || refusal.RetryAfterMs != 0 {
+			return nil, err
+		}
+		query.Del("days")
+		request.url = self.computeUrl("/compute/spend", query)
+		request.responseMaxByteCount = 0
+		request.refusal = nil
+		if err := self.sendJson(ctx, request, nil, &answer); err != nil {
+			return nil, err
+		}
+		explicit = false
+		if len(answer.Days) == defaults.LegacyDayCount {
+			dayCount = defaults.LegacyDayCount
+		}
 	}
 	if answer.By == nil || *answer.By != by || answer.HeldNanoUsd == nil || *answer.HeldNanoUsd < 0 ||
 		answer.UpdateTimeMs == nil || *answer.UpdateTimeMs < 0 || answer.Lines == nil {
 		return nil, computeReplyError(computeSpendRoute, "another breakdown, or a required field absent or negative")
 	}
-	if len(answer.Days) != settings.SpendDayCount {
-		return nil, computeReplyError(computeSpendRoute, "%d days, not %d", len(answer.Days), settings.SpendDayCount)
+	if len(answer.Days) != dayCount {
+		return nil, computeReplyError(computeSpendRoute, "%d days, not %d", len(answer.Days), dayCount)
 	}
 	for index, day := range answer.Days {
 		if !computeDayValid(day) {
@@ -1261,7 +1349,11 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 			}
 		}
 	}
-	if answer.FirstChargeDay != "" && !computeDayValid(answer.FirstChargeDay) {
+	if explicit && !answer.FirstChargeDay.presentOnce {
+		return nil, computeReplyError(computeSpendRoute, "the first charge day must appear once")
+	}
+	firstChargeDay := answer.FirstChargeDay.value
+	if firstChargeDay != "" && !computeDayValid(firstChargeDay) {
 		return nil, computeReplyError(computeSpendRoute, "the first charge day is not a UTC day")
 	}
 	rowCount := 0
@@ -1276,7 +1368,7 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 	spend := &ComputeSpend{
 		By:             by,
 		Days:           slices.Clone(answer.Days),
-		FirstChargeDay: answer.FirstChargeDay,
+		FirstChargeDay: firstChargeDay,
 		HeldNanoUsd:    *answer.HeldNanoUsd,
 		UpdateTime:     computeTimeOf(*answer.UpdateTimeMs),
 		Lines:          []*ComputeSpendLine{},
@@ -1287,11 +1379,14 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 			return nil, computeReplyError(computeSpendRoute, "line %d's kind is absent, unknown or repeated", index)
 		}
 		kinds = append(kinds, *line.Kind)
-		total, ok := line.Total.read()
+		if explicit && line.Rows == nil {
+			return nil, computeReplyError(computeSpendRoute, "line %d's rows are absent", index)
+		}
+		total, ok := line.Total.read(explicit)
 		if !ok {
 			return nil, computeReplyError(computeSpendRoute, "line %d's total", index)
 		}
-		days, ok := computeSpendDaysOf(line.Days, settings.SpendDayCount)
+		days, ok := computeSpendDaysOf(line.Days, dayCount, explicit)
 		if !ok {
 			return nil, computeReplyError(computeSpendRoute, "line %d's days", index)
 		}
@@ -1300,7 +1395,7 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 		}
 		rows := []*ComputeSpendRow{}
 		for rowIndex, rowAnswer := range line.Rows {
-			row, ok := rowAnswer.read(by, settings.SpendDayCount, settings)
+			row, ok := rowAnswer.read(by, dayCount, settings, explicit)
 			if !ok {
 				return nil, computeReplyError(computeSpendRoute, "line %d's row %d is not a %s row", index, rowIndex, by)
 			}

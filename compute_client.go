@@ -58,6 +58,8 @@ var (
 	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, or an amount not
 	// above the current one.
 	ErrComputeBudgetRaiseInvalid = errors.New("budget raise refused")
+	// The running identity or bearer of an app spend read is no longer current.
+	errComputeSpendScope = errors.New("compute spend scope changed")
 )
 
 // Registers the client, which every Sidecar on a compute leg then constructs.
@@ -419,6 +421,98 @@ func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*Compu
 		return nil, err
 	}
 	return self.labeler(ctx).SpendView(spend), nil
+}
+
+// SpendRecent reads the app's 30 UTC days and all-time totals under one live Sidecar credential. An older server
+// that rejects the day query can answer its omitted-width window under the same credential.
+func (self *ComputeClient) SpendRecent(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
+	api, err := self.api()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := self.bounded(ctx)
+	defer cancel()
+	stopOnClose := context.AfterFunc(self.ctx, cancel)
+	defer stopOnClose()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	identity := self.host.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	bearer, epoch := api.currentBearer()
+	if bearer == "" {
+		return nil, ErrSidecarApiNoToken
+	}
+	// The token's claims only check consistency with the enrolled identity. The route verifies the bearer and
+	// enforces its caller's role and spend consent on every attempt.
+	network, client, ok := sidecarJwtClient(bearer)
+	if !ok || network != identity.NetworkId || client != identity.ClientId || identity.SidecarId == (Id{}) || identity.Generation <= 0 {
+		return nil, errComputeSpendScope
+	}
+	core, _ := self.host.(*Sidecar)
+	var generation *sidecarGeneration
+	if core != nil {
+		generation = core.runningGeneration()
+		if generation == nil || !computeSpendIdentityMatches(identity, generation.identity) {
+			return nil, errComputeSpendScope
+		}
+		stopOnGenerationEnd := context.AfterFunc(generation.ctx, cancel)
+		defer stopOnGenerationEnd()
+	}
+	checkScope := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if self.isClosed() {
+			return ErrComputeClientClosed
+		}
+		// Pairing can commit a newer identity to the keychain before the run loop cancels this generation.
+		if core != nil {
+			enrolledNetwork := core.enrolledNetworkId()
+			if core.instance == nil || enrolledNetwork == nil || *enrolledNetwork != identity.NetworkId {
+				return errComputeSpendScope
+			}
+			record, err := loadSidecarIdentity(core.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace))
+			if err != nil {
+				return errComputeSpendScope
+			}
+			record.keys.erase()
+			if !computeSpendIdentityMatches(identity, record.identity) {
+				return errComputeSpendScope
+			}
+			core.stateLock.Lock()
+			live := !core.closed && core.generation == generation && core.endedGeneration < generation.generation
+			core.stateLock.Unlock()
+			if !live || generation.ctx.Err() != nil {
+				return errComputeSpendScope
+			}
+		}
+		current := self.host.currentIdentity()
+		_, currentEpoch := api.currentBearer()
+		if !computeSpendIdentityMatches(identity, current) || currentEpoch != epoch {
+			return errComputeSpendScope
+		}
+		return ctx.Err()
+	}
+	spend, err := api.computeSpend(ctx, by, bearer, checkScope)
+	if scopeErr := checkScope(); scopeErr != nil {
+		return nil, scopeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	view := self.labeler(ctx).SpendView(spend)
+	if err := checkScope(); err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
+	return current != nil && current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
+		current.ClientId == expected.ClientId && current.Generation == expected.Generation
 }
 
 // Refunds a Stripe lot's unspent part (§9.12): an Owner's or a Billing admin's act, which the daemon takes only

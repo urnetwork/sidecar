@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -165,6 +166,290 @@ func testComputeSevenDays(amount int64) string {
 
 // The window the spend answers name: 2026-11-18 to 2026-11-24.
 const testComputeSpendDays = `["2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23","2026-11-24"]`
+
+func testRecentComputeSpendWindow(dayCount int) []string {
+	lastDay := time.Date(2026, time.November, 24, 0, 0, 0, 0, time.UTC)
+	days := make([]string, dayCount)
+	for i := range days {
+		days[i] = lastDay.AddDate(0, 0, i-dayCount+1).Format(computeDayLayout)
+	}
+	return days
+}
+
+func testRecentComputeSpendBody(t *testing.T, by ComputeSpendBy, dayCount int, lines ...*ComputeSpendLine) string {
+	t.Helper()
+	if lines == nil {
+		lines = []*ComputeSpendLine{}
+	}
+	body, err := json.Marshal(struct {
+		By             ComputeSpendBy      `json:"by"`
+		Days           []string            `json:"days"`
+		FirstChargeDay string              `json:"first_charge_day"`
+		HeldNanoUsd    int64               `json:"held_nano_usd"`
+		UpdateTimeMs   int64               `json:"update_time_ms"`
+		Lines          []*ComputeSpendLine `json:"lines"`
+	}{by, testRecentComputeSpendWindow(dayCount), "2026-01-02", 17, 1, lines})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func newTestRecentComputeClient(t *testing.T, transport *scriptedApiTransport) (*ComputeClient, *testComputeHost, string) {
+	t.Helper()
+	host := newTestComputeHost(t, transport)
+	identity := host.currentIdentity()
+	token := testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, identity.NetworkId, identity.ClientId))
+	host.api.SetByJwt(token)
+	return newTestComputeClient(t, host, nil), host, token
+}
+
+func TestComputeSpendRecentWindow(t *testing.T) {
+	for _, by := range []ComputeSpendBy{ComputeSpendByMember, ComputeSpendByAgent} {
+		t.Run(string(by), func(t *testing.T) {
+			days := make([]*ComputeSpendFigures, 30)
+			for i := range days {
+				days[i] = &ComputeSpendFigures{}
+			}
+			days[2] = &ComputeSpendFigures{AmountNanoUsd: -3, RefundedNanoUsd: 3}
+			days[29] = &ComputeSpendFigures{AmountNanoUsd: 11, Count: 1, Units: ComputeUnits{Searches: 1}}
+			lifetime := &ComputeSpendFigures{AmountNanoUsd: 41, RefundedNanoUsd: 3, Count: 4}
+			member, agent := NewId(), NewId()
+			row := &ComputeSpendRow{MemberId: &member, Total: lifetime, Days: days}
+			if by == ComputeSpendByAgent {
+				row.AgentId, row.Total = &agent, nil
+			}
+			line := &ComputeSpendLine{Kind: ComputeChargeKindWebSearch, Total: lifetime, Days: days, Rows: []*ComputeSpendRow{row}}
+			transport := answerWith(http.StatusOK, testRecentComputeSpendBody(t, by, len(days), line))
+			client, host, token := newTestRecentComputeClient(t, transport)
+			host.api.settings.Compute.SpendDayCount = 14
+			view, err := client.SpendRecent(t.Context(), by)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if view.By != by || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) || len(view.AllDays) != 30 ||
+				view.WindowStart.Format(time.RFC3339) != "2026-10-26T00:00:00Z" || view.WindowEnd.Format(time.RFC3339) != "2026-11-25T00:00:00Z" ||
+				view.FirstChargeDay != "2026-01-02" || view.HeldNanoUsd != 17 || *view.AllTotal != *lifetime ||
+				*view.AllDays[2] != *days[2] || *view.AllDays[29] != *days[29] {
+				t.Fatal("the UTC window, holds, sparse figures, or lifetime total changed")
+			}
+			if len(view.Lines) != 1 || view.Lines[0].Kind != line.Kind || len(view.Lines[0].Rows) != 1 {
+				t.Fatal("the breakdown lost its charge kind or its row")
+			}
+			actual := view.Lines[0].Rows[0].Row
+			if actual.MemberId == nil || *actual.MemberId != member || len(actual.Days) != 30 ||
+				(by == ComputeSpendByAgent && (actual.AgentId == nil || *actual.AgentId != agent || actual.Total != nil)) ||
+				(by == ComputeSpendByMember && (actual.AgentId != nil || actual.Total == nil || *actual.Total != *lifetime)) {
+				t.Fatal("the breakdown's key or totals changed")
+			}
+			req, body := transport.onlyRequest(t)
+			if req.Method != http.MethodGet || req.URL.Path != "/compute/spend" || req.URL.RawQuery != "by="+string(by)+"&days=30" ||
+				len(body) != 0 || req.Header.Get("Authorization") != "Bearer "+token {
+				t.Fatal("the request did not select the bound authenticated 30-day route")
+			}
+		})
+	}
+}
+
+func TestComputeSpendRecentNegotiatesOlderServer(t *testing.T) {
+	for _, width := range []int{7, 30, 14} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			answer := testRecentComputeSpendBody(t, ComputeSpendByMember, width)
+			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+				computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
+					if request.URL.Query().Has("days") {
+						return http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":0}`
+					}
+					return http.StatusOK, answer
+				},
+			})
+			client, _, token := newTestRecentComputeClient(t, transport)
+			view, err := client.SpendRecent(t.Context(), ComputeSpendByMember)
+			if width == 14 {
+				if !errors.Is(err, ErrSidecarApiReply) || view != nil {
+					t.Fatalf("unexpected omitted-width answer: %v", err)
+				}
+			} else if err != nil || view == nil || len(view.Days) != width || view.FirstChargeDay != "2026-01-02" {
+				t.Fatalf("compatible omitted-width answer: %v", err)
+			}
+			if transport.requestCount() != 2 || transport.requests[0].URL.RawQuery != "by=member&days=30" ||
+				transport.requests[1].URL.RawQuery != "by=member" ||
+				transport.requests[0].Header.Get("Authorization") != "Bearer "+token ||
+				transport.requests[1].Header.Get("Authorization") != "Bearer "+token {
+				t.Fatal("only the day key may change on the single retry")
+			}
+		})
+	}
+}
+
+func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
+	valid := testRecentComputeSpendBody(t, ComputeSpendByMember, 30)
+	figures := make([]*ComputeSpendFigures, 30)
+	for i := range figures {
+		figures[i] = &ComputeSpendFigures{}
+	}
+	line := &ComputeSpendLine{Kind: ComputeChargeKindInference, Total: &ComputeSpendFigures{}, Days: figures, Rows: []*ComputeSpendRow{}}
+	withLine := testRecentComputeSpendBody(t, ComputeSpendByMember, 30, line)
+	line.Rows = []*ComputeSpendRow{{Total: &ComputeSpendFigures{}, Days: figures[:29]}}
+	withShortRow := testRecentComputeSpendBody(t, ComputeSpendByMember, 30, line)
+	for _, c := range []struct {
+		name   string
+		status int
+		body   string
+		calls  int
+	}{
+		{"denied consent", http.StatusForbidden, `{"code":"consent_required"}`, 1},
+		{"authentication", http.StatusUnauthorized, `{"code":"bad_request"}`, 1},
+		{"invalid explicit width", http.StatusBadRequest, `{"code":"invalid_day_count"}`, 1},
+		{"malformed refusal", http.StatusBadRequest, `{"code":"bad_request"} trailing`, 1},
+		{"ambiguous refusal", http.StatusBadRequest, `{"code":"invalid_day_count","code":"bad_request"}`, 1},
+		{"retry delay", http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":1000}`, 1},
+		{"answer too large", http.StatusRequestEntityTooLarge, `{"code":"too_large"}`, 1},
+		{"unavailable", http.StatusServiceUnavailable, `{"code":"bad_request"}`, 1},
+		{"still refused after retry", http.StatusBadRequest, `{"code":"bad_request"}`, 2},
+		{"explicit answer has seven days", http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByMember, 7), 1},
+		{"another breakdown", http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByAgent, 30), 1},
+		{"missing first charge day", http.StatusOK, strings.Replace(valid, `"first_charge_day":"2026-01-02",`, "", 1), 1},
+		{"non-consecutive dates", http.StatusOK, strings.Replace(valid, "2026-10-27", "2026-10-28", 1), 1},
+		{"short breakdown row", http.StatusOK, withShortRow, 1},
+		{"missing refunded amount", http.StatusOK, strings.Replace(withLine, `"refunded_nano_usd":0,`, "", 1), 1},
+		{"repeated settlement amount", http.StatusOK, strings.Replace(withLine, `"amount_nano_usd":0`, `"amount_nano_usd":1,"amount_nano_usd":0`, 1), 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			transport := answerWith(c.status, c.body)
+			client, _, _ := newTestRecentComputeClient(t, transport)
+			view, err := client.SpendRecent(t.Context(), ComputeSpendByMember)
+			if view != nil || transport.requestCount() != c.calls {
+				t.Fatalf("received a view or sent %d requests", transport.requestCount())
+			}
+			var refusal *SidecarApiError
+			if c.status == http.StatusOK {
+				if !errors.Is(err, ErrSidecarApiReply) {
+					t.Fatalf("malformed successful frame: %v", err)
+				}
+			} else if !errors.As(err, &refusal) || refusal.Status != c.status || refusal.Route != computeSpendRoute {
+				t.Fatalf("typed refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
+	for _, change := range []string{"cancel", "replace bearer", "bearer ABA", "commit new generation", "late success"} {
+		t.Run(change, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var host *testComputeHost
+			var token string
+			want := errComputeSpendScope
+			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+				computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
+					switch change {
+					case "cancel":
+						cancel()
+						want = context.Canceled
+					case "replace bearer":
+						host.api.SetByJwt("replacement")
+					case "bearer ABA":
+						host.api.SetByJwt("replacement")
+						host.api.SetByJwt(token)
+					case "commit new generation", "late success":
+						host.stateLock.Lock()
+						identity := *host.identity
+						identity.Generation++
+						host.identity = &identity
+						host.stateLock.Unlock()
+					}
+					if change == "late success" {
+						return http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByMember, 30)
+					}
+					return http.StatusBadRequest, `{"code":"bad_request"}`
+				},
+			})
+			var client *ComputeClient
+			client, host, token = newTestRecentComputeClient(t, transport)
+			view, err := client.SpendRecent(ctx, ComputeSpendByMember)
+			if view != nil || !errors.Is(err, want) || transport.requestCount() != 1 {
+				t.Fatalf("obsolete scope returned a view or sent another request: %v, %d calls", err, transport.requestCount())
+			}
+			req, _ := transport.onlyRequest(t)
+			if req.Header.Get("Authorization") != "Bearer "+token {
+				t.Fatal("the initial request missed its original bearer")
+			}
+		})
+	}
+	t.Run("a bearer for another member is never sent", func(t *testing.T) {
+		transport := answerWith(http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByMember, 30))
+		client, host, _ := newTestRecentComputeClient(t, transport)
+		host.api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, host.networkId, NewId())))
+		view, err := client.SpendRecent(t.Context(), ComputeSpendByMember)
+		if view != nil || !errors.Is(err, errComputeSpendScope) || transport.requestCount() != 0 {
+			t.Fatalf("mismatched credential reached the route or returned a view: %v", err)
+		}
+	})
+}
+
+func TestComputeSpendRecentResponseLimits(t *testing.T) {
+	const wideCounter = 912345678901234
+	figure := &ComputeSpendFigures{AmountNanoUsd: wideCounter, Count: wideCounter, RefundedNanoUsd: wideCounter,
+		Units: ComputeUnits{InputTokens: wideCounter, OutputTokens: wideCounter, CachedTokens: wideCounter,
+			Seconds: wideCounter, EgressBytes: wideCounter, Searches: wideCounter}}
+	days := make([]*ComputeSpendFigures, 30)
+	for i := range days {
+		days[i] = figure
+	}
+	rows := make([]*ComputeSpendRow, 500)
+	for i := range rows {
+		member := NewId()
+		rows[i] = &ComputeSpendRow{MemberId: &member, Total: figure, Days: days}
+	}
+	line := &ComputeSpendLine{Kind: ComputeChargeKindInference, Total: figure, Days: days, Rows: rows}
+	wide := testRecentComputeSpendBody(t, ComputeSpendByMember, 30, line)
+	client, host, _ := newTestRecentComputeClient(t, answerWith(http.StatusOK, wide))
+	genericLimit := host.api.settings.ApiResponseByteCount
+	if int64(len(wide)) <= genericLimit || int64(len(wide)) > protocol.DefaultComputeSpendSettings().MemberAnswerMaxByteCount {
+		t.Fatal("the 500-row fixture does not exercise the explicit response budget")
+	}
+	view, err := client.SpendRecent(t.Context(), ComputeSpendByMember)
+	if err != nil || view == nil || len(view.Lines) != 1 || len(view.Lines[0].Rows) != len(rows) {
+		t.Fatalf("wide explicit view: %v", err)
+	}
+	host.api.settings.Compute.SpendRecentAnswerMaxByteCount = int64(len(wide)) - 1
+	if view, err := client.SpendRecent(t.Context(), ComputeSpendByMember); view != nil || !errors.Is(err, ErrSidecarApiReply) {
+		t.Fatalf("explicit answer one byte beyond its cap: %v", err)
+	}
+
+	padPastGenericLimit := func(body string) string {
+		return body + strings.Repeat(" ", int(genericLimit)-len(body)) + " "
+	}
+	legacy := padPastGenericLimit(testRecentComputeSpendBody(t, ComputeSpendByMember, 7))
+	balance := padPastGenericLimit(testComputeBalanceBody(ComputeAccountStateActive, 1, ""))
+	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
+			if request.URL.Query().Has("days") {
+				return http.StatusBadRequest, `{"code":"bad_request"}`
+			}
+			return http.StatusOK, legacy
+		},
+		computeBalanceRoute: func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, balance
+		},
+	})
+	client, _, _ = newTestRecentComputeClient(t, transport)
+	if _, err := client.SpendRecent(t.Context(), ComputeSpendByMember); !errors.Is(err, ErrSidecarApiReply) || transport.requestCount() != 2 {
+		t.Fatalf("fallback must use the ordinary reply limit: %v", err)
+	}
+	if _, err := client.Balance(t.Context()); !errors.Is(err, ErrSidecarApiReply) {
+		t.Fatalf("another route must use the ordinary reply limit: %v", err)
+	}
+	transport = answerWith(http.StatusBadRequest, padPastGenericLimit(`{"code":"bad_request"}`)+"trailing")
+	client, _, _ = newTestRecentComputeClient(t, transport)
+	var refusal *SidecarApiError
+	if _, err := client.SpendRecent(t.Context(), ComputeSpendByMember); !errors.As(err, &refusal) || refusal.Status != http.StatusBadRequest ||
+		transport.requestCount() != 1 {
+		t.Fatalf("a truncated refusal must keep its status and forbid a retry: %v", err)
+	}
+}
 
 // Each route: its method, path and query as sent, its body, the jwt as bearer, and its answer read into the client's
 // types. RaiseBudget's kind 21 is its own test, since it reaches the gate, not a route.
