@@ -277,6 +277,70 @@ func TestUrHarnessWorkCloseRecoversMissingTerminal(t *testing.T) {
 	testUrHarnessWorkCloseGap(t, "missing")
 }
 
+// An authoritative clear in the close reply fills an empty closed gap.
+func TestUrHarnessWorkCloseRecoversMissingClear(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	plan := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, Work: testUrHarnessWorkSnapshot(t)}
+	clear := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
+	fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: clear}
+	fake.holdCloseEvents = true
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Gap: true, Work: plan,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking}}
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+	stdout.awaitContains(t, "Work reported by the agent · "+plan.Work.Goal)
+	tty.lines <- "/close"
+	stdout.awaitContains(t, "Waiting for the final work update.")
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 2, Gap: true, Closed: true}
+	wait()
+	output := stdout.String()
+	clearAt, closedAt := strings.Index(output, "Work · No goal"), strings.Index(output, "the run is closed")
+	if clearAt < 0 || closedAt <= clearAt || strings.Count(output, "No goal") != 1 {
+		t.Fatalf("close did not render one clear before closing the view: %q", output)
+	}
+}
+
+// A known work run can still drain when its optional close snapshot is absent
+// or invalid. It never substitutes a clear from another run or invalid cursor.
+func TestUrHarnessWorkCloseIgnoresInvalidClear(t *testing.T) {
+	runId := sidecar.NewId()
+	t.Run("missing work member", func(t *testing.T) {
+		wire := fmt.Sprintf(`{"work_run":%q,"work":{"run":%q,"revision":3}}`, runId.String(), runId.String())
+		var reply urHarnessCloseReply
+		if err := json.Unmarshal([]byte(wire), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if update := reply.finalWork(); update != nil {
+			t.Fatalf("an omitted work member cleared the plan: %+v", update)
+		}
+	})
+	for _, test := range []struct {
+		name  string
+		clear *sidecar.HarnessWorkUpdate
+	}{
+		{"legacy envelope", nil},
+		{"foreign run", &sidecar.HarnessWorkUpdate{RunId: sidecar.NewId(), Revision: 3}},
+		{"zero revision", &sidecar.HarnessWorkUpdate{RunId: runId}},
+		{"progress without plan", &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3, ProgressRevision: 4}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := newTestUrHarnessDaemon()
+			fake.agent.Run = runId.String()
+			fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: test.clear}
+			fake.holdCloseEvents = true
+			stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+			fake.await(t, sidecar.HarnessDaemonMethodEvents)
+			tty.lines <- "/close"
+			stdout.awaitContains(t, "Waiting for the final work update.")
+			fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Gap: true, Closed: true}
+			wait()
+			if output := stdout.String(); strings.Contains(output, "No goal") || !strings.Contains(output, "the run is closed") {
+				t.Fatalf("an unavailable clear changed the closed view: %q", output)
+			}
+		})
+	}
+}
+
 // A clear delivered during closed-gap recovery wins over the close reply.
 func TestUrHarnessWorkCloseGapKeepsNewerClear(t *testing.T) {
 	testUrHarnessWorkCloseGap(t, "cleared")
@@ -327,7 +391,9 @@ func TestUrHarnessWorkCloseWithoutPlanDoesNotDrain(t *testing.T) {
 
 // A close reply for a different run leaves this view without work to drain.
 func TestUrHarnessWorkCloseOnlyDrainsMatchingRun(t *testing.T) {
-	testUrHarnessWorkCloseWithoutDrain(t, &sidecar.HarnessCloseReply{WorkRunId: sidecar.NewId()}, nil)
+	foreign := sidecar.NewId()
+	testUrHarnessWorkCloseWithoutDrain(t, &sidecar.HarnessCloseReply{WorkRunId: foreign,
+		Work: &sidecar.HarnessWorkUpdate{RunId: foreign, Revision: 3}}, nil)
 }
 
 // A failed close leaves the input and event view running until quit.
@@ -348,8 +414,8 @@ func testUrHarnessWorkCloseWithoutDrain(t *testing.T, reply *sidecar.HarnessClos
 		tty.lines <- "/quit"
 	}
 	wait()
-	if strings.Contains(stdout.String(), "Waiting for the final work update.") {
-		t.Fatalf("a close without a matching work run started to drain: %q", stdout.String())
+	if output := stdout.String(); strings.Contains(output, "Waiting for the final work update.") || strings.Contains(output, "No goal") {
+		t.Fatalf("a close without a matching work run rendered final work: %q", output)
 	}
 }
 

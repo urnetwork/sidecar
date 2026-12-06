@@ -257,6 +257,140 @@ func TestHarnessDaemonWorkCloseRecoversUnobservedTerminal(t *testing.T) {
 	}
 }
 
+// The confirmed reply carries the exact clear even though the view drops it.
+func TestHarnessDaemonWorkCloseRecoversExplicitClear(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	settings := DefaultHarnessSettings()
+	settings.DaemonViewEventCount = 0
+	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{Settings: settings})
+	world.harness.OpenView(agent.Id())
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Prior goal"}`},
+		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
+	closeMethod := methods[HarnessDaemonMethodClose]
+	params := &HarnessCloseParams{Agent: agent.Id().String()}
+	for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
+		if err := caller.call(closeMethod, params, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("a restricted close reached the cleared run: %v", err)
+		}
+	}
+	before := world.harness.stamper.seqOf(agent.Id())
+	var wire json.RawMessage
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	closed := make(chan error, 1)
+	go func() {
+		closed <- person.call(closeMethod, params, &wire)
+	}()
+	select {
+	case <-harnessAgentDone(agent):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	interval := settings.WorkUpdateMinInterval
+	world.clock.Advance(interval - time.Millisecond)
+	select {
+	case err := <-closed:
+		t.Fatalf("close returned before the clear was published: %s, %v", wire, err)
+	default:
+	}
+	world.clock.Advance(time.Millisecond)
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var reply HarnessCloseReply
+	if err := json.Unmarshal(wire, &reply); err != nil {
+		t.Fatal(err)
+	}
+	final, runId := reply.Work, agent.Run().Id()
+	if reply.WorkRunId != runId || final == nil || final.RunId != runId || final.Revision != 2 ||
+		final.Work != nil || final.ProgressRevision != 0 || !strings.Contains(string(wire), `"work":null`) {
+		t.Fatalf("close did not carry the explicit clear: %s", wire)
+	}
+	last := world.harness.stamper.seqOf(agent.Id())
+	view := &HarnessEventsReply{}
+	if err := person.call(methods[HarnessDaemonMethodEvents], &HarnessEventsParams{Agent: params.Agent}, view); err != nil {
+		t.Fatal(err)
+	}
+	if last <= before || !view.Closed || !view.Gap || view.Next != last || len(view.Events) != 0 || view.Work != nil {
+		t.Fatalf("the final publication did not leave a closed gap: %+v", view)
+	}
+}
+
+// A close admitted during cleanup reads the same report even after the live
+// plan's recently finished steps would have aged out.
+func TestHarnessDaemonWorkCloseSharesFrozenReport(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Keep the queue moving","open_ended":true,"steps":[{"id":"sample","title":"First sample","state":"done"}]}`})
+	native := agent.(*harnessAgent)
+	native.workspace.stateLock.Lock()
+	releaseWorkspace := sync.OnceFunc(native.workspace.stateLock.Unlock)
+	defer releaseWorkspace()
+
+	closeMethod := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodClose]
+	params := &HarnessCloseParams{Agent: agent.Id().String()}
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	closeRun := func(reply *HarnessCloseReply) <-chan error {
+		closed := make(chan error, 1)
+		go func() {
+			closed <- person.call(closeMethod, params, reply)
+		}()
+		return closed
+	}
+	wait := func(done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	read := func(closed <-chan error) {
+		t.Helper()
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	first, second := &HarnessCloseReply{}, &HarnessCloseReply{}
+	firstDone := closeRun(first)
+	wait(harnessAgentDone(agent))
+	native.stateLock.Lock()
+	published := native.closeWorkDone
+	native.stateLock.Unlock()
+	wait(published)
+
+	world.clock.Advance(world.harness.workSettings().FinishedStepWindow + time.Second)
+	read(closeRun(second))
+	releaseWorkspace()
+	read(firstDone)
+	for _, reply := range []*HarnessCloseReply{first, second} {
+		final := reply.Work
+		if reply.WorkRunId != agent.Run().Id() || final == nil || final.RunId != reply.WorkRunId || final.Revision != 1 ||
+			final.Work == nil || len(final.Work.Steps) != 1 || final.Work.Steps[0].Title != "First sample" ||
+			final.Work.Progress == nil || final.Work.Progress.Ended == nil {
+			t.Fatalf("a close lost the original frozen report: %+v", reply)
+		}
+	}
+	if err := person.call(closeMethod, params, nil); !errors.Is(err, ErrHarnessAgentUnknown) {
+		t.Fatalf("a new close reached the removed agent: %v", err)
+	}
+}
+
 // Two steps finish while under one measured minute. A later, eventless poll
 // observes the new ETA on the same report and progress cursor after waiting.
 func TestHarnessDaemonWorkEstimateAfterCaughtUpWait(t *testing.T) {

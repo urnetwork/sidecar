@@ -287,9 +287,7 @@ func (self *urHarnessView) run(ctx context.Context) error {
 				return nil
 			case urHarnessDrainClose:
 				finishClose := func(err error) error {
-					if snapshot := closeReply.Work; urHarnessWorkEnded(snapshot) {
-						self.work.accept(snapshot, self.notice)
-					}
+					self.work.accept(closeReply.Work, self.notice)
 					return ended(err)
 				}
 				select {
@@ -453,14 +451,16 @@ func (self *urHarnessView) line(ctx context.Context, line string, closeReply *si
 		return urHarnessContinue, self.earlierWork(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/work earlier")))
 	case trimmed == "/close":
 		params := &sidecar.HarnessCloseParams{Network: self.network, Agent: agentId}
+		wire := &urHarnessCloseReply{}
 		var result any
 		if self.work != nil {
-			result = closeReply
+			result = wire
 		}
 		if err := self.call(ctx, sidecar.HarnessDaemonMethodClose, params, result); err != nil {
 			return urHarnessContinue, err
 		}
-		if self.work != nil && closeReply.WorkRunId == self.work.runId {
+		if self.work != nil && wire.WorkRunId == self.work.runId {
+			*closeReply = sidecar.HarnessCloseReply{WorkRunId: wire.WorkRunId, Work: wire.finalWork()}
 			return urHarnessDrainClose, nil
 		}
 		return urHarnessLeave, nil

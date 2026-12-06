@@ -16,7 +16,39 @@ type HarnessWorkObservation struct {
 
 // The immutable final report, published by the agent's existing close signal.
 type harnessWorkCloseReport struct {
-	event *HarnessEvent
+	// Retains the run's drain marker when its terminal projection is unavailable.
+	reported bool
+	event    *HarnessEvent
+}
+
+// With stateLock held, admits a final read or shares one from the same close.
+func (self *harnessAgent) workCloseReportLocked() *harnessWorkCloseReport {
+	if self.workCloseReport == nil && !self.closed {
+		self.workCloseReport = &harnessWorkCloseReport{}
+	}
+	return self.workCloseReport
+}
+
+// Closes the agent already selected by the confirmed daemon call and reads
+// its report after publication. Overlapping closes share the same report.
+func (self *harnessAgent) closeWithWorkReport() (*HarnessWorkUpdate, bool) {
+	self.stateLock.Lock()
+	report := self.workCloseReportLocked()
+	self.stateLock.Unlock()
+	self.Close()
+	if report == nil {
+		return nil, false
+	}
+	self.waitWorkClosed()
+	return report.update(), report.reported
+}
+
+// Decodes an independent copy after the close signal publishes this report.
+func (self *harnessWorkCloseReport) update() *HarnessWorkUpdate {
+	if self.event == nil {
+		return nil
+	}
+	return self.event.WorkUpdate()
 }
 
 // Registers an exact local agent's Work listener before reading its initial
@@ -41,10 +73,7 @@ func (self *Harness) ObserveWork(ctx context.Context, agentId, runId Id, listene
 		cancel()
 		return nil, nil, nil, ErrHarnessAgentUnknown
 	}
-	if agent.workCloseReport == nil {
-		agent.workCloseReport = &harnessWorkCloseReport{}
-	}
-	report := agent.workCloseReport
+	report := agent.workCloseReportLocked()
 	unsubscribe := agent.Subscribe(func(event *HarnessEvent) {
 		if ctx.Err() == nil && event.Type == HarnessEventWorkUpdate && event.Agent == agentText {
 			if update := event.WorkUpdate(); update != nil && update.RunId == runId {
@@ -98,10 +127,7 @@ func (self *HarnessWorkObservation) Final() (*HarnessWorkUpdate, bool) {
 	default:
 		return nil, false
 	}
-	var update *HarnessWorkUpdate
-	if event := self.report.event; event != nil {
-		update = event.WorkUpdate()
-	}
+	update := self.report.update()
 	if self.ctx.Err() != nil {
 		return nil, false
 	}
@@ -113,7 +139,6 @@ func (self *HarnessWorkObservation) Final() (*HarnessWorkUpdate, bool) {
 func (self *harnessAgent) captureClosedWork() {
 	self.stateLock.Lock()
 	report, terminal := self.workCloseReport, self.closedWorkProgress
-	self.workCloseReport = nil
 	self.stateLock.Unlock()
 	if report == nil {
 		return
@@ -123,6 +148,7 @@ func (self *harnessAgent) captureClosedWork() {
 	if update == nil {
 		return
 	}
+	report.reported = true
 	if update.Work != nil {
 		if !terminal.matches(update.Work) || terminal.progress.Ended == nil {
 			return

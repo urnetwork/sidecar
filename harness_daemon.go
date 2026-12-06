@@ -24,7 +24,7 @@
 //	harness.respond_ui  {agent, response}: a select, confirm or input's answer, or a disclosure's decline, the person's
 //	                    alone; a disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
 //	harness.close       {agent}: ends the agent's run for good, its card staying (§20.7), the person's alone. The
-//	                    reply names the closed work run and can carry its final plan if the view missed its events
+//	                    reply names the closed work run and can carry its final plan or clear if the view missed its events
 //
 // Nothing here carries a secret, so every reply passes the reply walk. Safe for concurrent use.
 
@@ -166,7 +166,7 @@ type HarnessCloseParams struct {
 	Agent   string `json:"agent"`
 }
 
-// A planned close leaves a terminal work view to drain for this exact run.
+// A reported run leaves a terminal work view to drain for this exact run.
 type HarnessCloseReply struct {
 	WorkRunId Id                 `json:"work_run"`
 	Work      *HarnessWorkUpdate `json:"work,omitempty"`
@@ -253,13 +253,6 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 	}
 }
 
-// Whether the run still has a current reported plan.
-func harnessDaemonHasWorkPlan(run *HarnessRun) bool {
-	run.work.stateLock.Lock()
-	defer run.work.stateLock.Unlock()
-	return run.work.current != nil
-}
-
 // Measures a reported run and indicates whether it still has a plan to estimate.
 func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) (*AgentWorkActivity, bool) {
 	run := agent.Run()
@@ -293,24 +286,14 @@ func harnessDaemonWorkEstimate(harness *Harness, agent HarnessAgent) *HarnessWor
 	}
 }
 
-// Reads this agent's frozen terminal work after its close, even if it was
+// Closes this agent and returns its frozen terminal work, even if it was
 // already settled before the view began keeping events.
-func harnessDaemonClosedWork(harness *Harness, agent *harnessAgent, run *HarnessRun) *HarnessCloseReply {
-	if !harnessDaemonHasWorkPlan(run) {
+func harnessDaemonClosedWork(agent *harnessAgent) *HarnessCloseReply {
+	update, reported := agent.closeWithWorkReport()
+	if !reported {
 		return nil
 	}
-	agent.waitWorkClosed()
-	at := harness.clock.Now()
-	update := run.workUpdate(at, harness.workSettings())
-	if update == nil || update.Work == nil {
-		return nil
-	}
-	reply := &HarnessCloseReply{WorkRunId: run.Id()}
-	update.ProgressRevision = agent.projectWorkSnapshot(update.Work, at)
-	if update.Work.Progress != nil && update.Work.Progress.Ended != nil {
-		reply.Work = update
-	}
-	return reply
+	return &HarnessCloseReply{WorkRunId: agent.Run().Id(), Work: update}
 }
 
 // The methods over source.
@@ -586,12 +569,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				run := agent.Run()
-				agent.Close()
 				if native, ok := agent.(*harnessAgent); ok {
-					if reply := harnessDaemonClosedWork(harness, native, run); reply != nil {
+					if reply := harnessDaemonClosedWork(native); reply != nil {
 						return reply, nil
 					}
+				} else {
+					agent.Close()
 				}
 				return nil, nil
 			},

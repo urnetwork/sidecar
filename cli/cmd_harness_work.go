@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -56,6 +57,31 @@ func urHarnessWorkSample(update *sidecar.HarnessWorkUpdate) time.Time {
 // Whether the update carries a frozen terminal projection.
 func urHarnessWorkEnded(update *sidecar.HarnessWorkUpdate) bool {
 	return update != nil && update.Work != nil && update.Work.Progress != nil && update.Work.Progress.Ended != nil
+}
+
+// The existing close response, with the plan's wire value kept to recognize an explicit clear.
+type urHarnessCloseReply struct {
+	WorkRunId sidecar.Id `json:"work_run"`
+	Work      *struct {
+		sidecar.HarnessWorkUpdate
+		Plan json.RawMessage `json:"work"`
+	} `json:"work"`
+}
+
+// A close fallback can carry an ended plan or an explicit clear. The view
+// still checks the run, revision, and order against its drained events.
+func (self *urHarnessCloseReply) finalWork() *sidecar.HarnessWorkUpdate {
+	if self.Work == nil || self.Work.Plan == nil {
+		return nil
+	}
+	update := self.Work.HarnessWorkUpdate
+	if err := json.Unmarshal(self.Work.Plan, &update.Work); err != nil {
+		return nil
+	}
+	if !urHarnessWorkEnded(&update) && (update.Work != nil || update.ProgressRevision != 0) {
+		return nil
+	}
+	return &update
 }
 
 // A closed poll may omit activity because the agent was removed. Keep its
