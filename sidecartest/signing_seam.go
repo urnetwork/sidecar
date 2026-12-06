@@ -1,0 +1,28 @@
+// The signing seam (SIGNATURES-821.md §2 step 2) for sidecartest's fakes: the few names its worlds sign and size
+// decision 821's keys through (identity, recovery, Delegation, forwarding and share keys), so a switch track changes
+// them here, not at each fake. Keys outside decision 821 (the ClientKey, DPoP, SSH, TLS, DKIM, ticket and receipt keys)
+// stay on crypto/ed25519 and never come here.
+
+package sidecartest
+
+import (
+	"crypto/ed25519"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The seam key of a fixture's identity, recovery, Delegation, forwarding or share key, which exported fixtures still
+// hold as an ed25519.PrivateKey because tests outside sidecartest build them; byte-identical to signing with key
+// itself until a switch track moves the fixture to *bridge.SigningSeamKey.
+func SigningKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	seamKey, err := bridge.SigningKeyFromSeed(key.Seed())
+	if err != nil {
+		panic(err)
+	}
+	return seamKey
+}
+
+// A fixed seam key for a fixture, from a label (bridge.TestSigningKey).
+func TestSigningKey(label string) *bridge.SigningSeamKey {
+	return bridge.TestSigningKey(label)
+}

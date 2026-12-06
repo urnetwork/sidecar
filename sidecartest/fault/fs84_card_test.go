@@ -286,7 +286,7 @@ func (self *authorWorld) fi25File(item *sidecar.DirectoryItem) error {
 			if repoItem {
 				signedType = bridge.SignedType_SIGNED_DIRECTORY_REPO
 			}
-			if err := bridge.VerifySigned(signed, sidecar.DirectorySignedPurpose, signedType, bridge.SignedKeyAlgEd25519, key); err != nil {
+			if err := bridge.VerifySigned(signed, sidecar.DirectorySignedPurpose, signedType, bridge.SignedKeyAlgSigning, key); err != nil {
 				return fmt.Errorf("FI-25: %q shows from a file whose signature does not verify: %w", title, err)
 			}
 			for _, each := range held {
