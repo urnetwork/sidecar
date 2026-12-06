@@ -46,6 +46,9 @@ func (self *storageServiceTestEngine) Ready() bool { return self.ready.Load() }
 func (self *storageServiceTestEngine) Drain()      { self.drains.Add(1) }
 func (self *storageServiceTestEngine) Close()      { self.closes.Add(1) }
 
+// The repo's hint topic, its id in its one string form.
+var storageServiceTestTopic = "evs:" + sidecar.Id(connect.NewId()).String()
+
 func storageServiceTestKey(version uint64) string {
 	return fmt.Sprintf("log/%s/%s/%020d", storageTestRepo, storageTestRef, version)
 }
@@ -76,7 +79,7 @@ func (self *storageServiceTestEngine) Handler() http.Handler {
 			return
 		}
 		peer, _ := sidecar.StoragePeerOf(request.Context())
-		hint := &sidecar.ClientHint{Topic: "evs:" + storageTestRepo, Version: version}
+		hint := &sidecar.ClientHint{Topic: storageServiceTestTopic, Version: version}
 		if err := self.host.Push.Hint(request.Context(), []connect.Id{connect.Id(peer.ClientId)}, hint); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
@@ -239,7 +242,7 @@ func TestStorageServicePushReadAndHintEndToEnd(t *testing.T) {
 		t.Fatalf("push: %d %s", code, reply)
 	}
 	frame, err = reader.Next()
-	if err != nil || frame.Hint == nil || frame.Hint.GetTopic() != "evs:"+storageTestRepo || frame.Hint.GetVersion() != 7 || frame.Hint.GetSeq() != 1 {
+	if err != nil || frame.Hint == nil || frame.Hint.GetTopic() != storageServiceTestTopic || frame.Hint.GetVersion() != 7 || frame.Hint.GetSeq() != 1 {
 		t.Fatalf("hint: %v, %v", frame, err)
 	}
 	if code, reply := storageServiceTestDo(t, client, http.MethodGet, "/evs/v1/read?v=7", nil, nil); code != http.StatusOK || reply != "sealed bytes" {
