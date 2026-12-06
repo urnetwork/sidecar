@@ -539,7 +539,7 @@ func (self *recordExportOut) writeTo(w io.Writer) error {
 	reader := NewBlobReader(self.body)
 	defer reader.Close()
 	chunk := make([]byte, blobChunkByteCount)
-	if _, err := io.CopyBuffer(encoder, struct{ io.Reader }{reader}, chunk); err != nil {
+	if _, err := io.CopyBuffer(encoder, struct{ io.Reader }{Reader: reader}, chunk); err != nil {
 		return err
 	}
 	if err := encoder.Close(); err != nil {

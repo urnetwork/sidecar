@@ -345,10 +345,10 @@ func TestRecordOpenStreamVersionsRefuseEachOther(t *testing.T) {
 		version, signAs uint32
 		want            RecordAgentProvenance
 	}{
-		{"version 3", recordEntryVersionAgentHash, recordEntryVersionAgentHash, RecordAgentProvenanceVerified},
-		{"version 2", recordEntryVersionAgent, recordEntryVersionAgent, RecordAgentProvenanceVerified},
-		{"version 3 read as 2", recordEntryVersionAgent, recordEntryVersionAgentHash, RecordAgentProvenanceInvalid},
-		{"version 2 read as 3", recordEntryVersionAgentHash, recordEntryVersionAgent, RecordAgentProvenanceInvalid},
+		{name: "version 3", version: recordEntryVersionAgentHash, signAs: recordEntryVersionAgentHash, want: RecordAgentProvenanceVerified},
+		{name: "version 2", version: recordEntryVersionAgent, signAs: recordEntryVersionAgent, want: RecordAgentProvenanceVerified},
+		{name: "version 3 read as 2", version: recordEntryVersionAgent, signAs: recordEntryVersionAgentHash, want: RecordAgentProvenanceInvalid},
+		{name: "version 2 read as 3", version: recordEntryVersionAgentHash, signAs: recordEntryVersionAgent, want: RecordAgentProvenanceInvalid},
 	} {
 		entry := world.entry(t, RecordKindSessionBlob, c.version, c.signAs, stored)
 		alarms := []SidecarRecordAlarm{}
