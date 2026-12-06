@@ -24,12 +24,14 @@ import (
 )
 
 // A source of fixed credentials, or a fixed error, counting its reads and keeping each copy it returned.
+// An optional callback places a lifetime or registration change inside a read.
 type testComputeCustodySource struct {
 	stateLock   sync.Mutex
 	credentials [][]byte
 	err         error
 	reads       int
 	returned    [][]byte
+	afterRead   func()
 }
 
 func (self *testComputeCustodySource) CustodyCredentials(ctx context.Context) ([][]byte, error) {
@@ -41,6 +43,9 @@ func (self *testComputeCustodySource) CustodyCredentials(ctx context.Context) ([
 		copies = append(copies, bytes.Clone(credential))
 	}
 	self.returned = append(self.returned, copies...)
+	if self.afterRead != nil {
+		self.afterRead()
+	}
 	return copies, self.err
 }
 
@@ -264,6 +269,105 @@ func TestComputeCustodySourceFailsClosed(t *testing.T) {
 	}
 	if _, err := sidecar.RegisterComputeCustody(ComputeCustodyKindSshKey, nil); !errors.Is(err, ErrComputeCustodyRefused) {
 		t.Errorf("a nil source: %v", err)
+	}
+}
+
+// Closing the Sidecar refuses a matcher even when a reader returns no error, while preserving a reader's safe error.
+func TestComputeCustodyRefusesClosedLifetime(t *testing.T) {
+	const detail = "synthetic source detail"
+	for _, c := range []struct {
+		stage       string
+		sourceCount int
+		closeAt     int
+		reads       int
+		sourceFails bool
+	}{
+		{stage: "closed with no sources", closeAt: -1},
+		{stage: "closed before the first read", sourceCount: 2, closeAt: -1},
+		{stage: "closed before the next read", sourceCount: 2, closeAt: 0, reads: 1},
+		{stage: "closed during the final read", sourceCount: 2, closeAt: 1, reads: 2},
+		{stage: "source fails while closing", sourceCount: 2, closeAt: 0, reads: 1, sourceFails: true},
+	} {
+		t.Logf("checking custody %s", c.stage)
+		sidecar := newTestComputeCustodySidecar(t)
+		sidecar.ctx, sidecar.cancel = context.WithCancel(t.Context())
+		t.Cleanup(sidecar.Close)
+		var sourceErr error
+		if c.sourceFails {
+			sourceErr = fmt.Errorf("%s: %w", detail, ErrSidecarStoreLocked)
+		}
+		var sources []*testComputeCustodySource
+		for index := range c.sourceCount {
+			source := &testComputeCustodySource{credentials: [][]byte{testComputeCustodyBinary(byte(index + 0x31))}}
+			if index == c.closeAt {
+				source.afterRead = sidecar.Close
+				source.err = sourceErr
+			}
+			if _, err := sidecar.RegisterComputeCustody(ComputeCustodyKindConnectionCredential, source); err != nil {
+				t.Fatal(err)
+			}
+			sources = append(sources, source)
+		}
+		if c.closeAt < 0 {
+			sidecar.Close()
+		}
+		matcher, err := sidecar.SecretMatcher()
+		want := ErrSidecarClosed
+		if c.sourceFails {
+			want = ErrSidecarStoreLocked
+		}
+		if matcher != nil || !errors.Is(err, ErrComputeCustodyUnavailable) || !errors.Is(err, want) {
+			t.Fatalf("closed lifetime: matcher returned %t, custody refusal %t, expected reason %t",
+				matcher != nil, errors.Is(err, ErrComputeCustodyUnavailable), errors.Is(err, want))
+		}
+		if c.sourceFails && (strings.Contains(err.Error(), detail) || errors.Is(err, sourceErr) ||
+			!strings.Contains(err.Error(), ComputeCustodyKindConnectionCredential.String())) {
+			t.Fatal("the source refusal lost its kind or retained private source details")
+		}
+		for index, source := range sources {
+			if index < c.reads {
+				if source.reads != 1 || !source.returnedCleared() {
+					t.Errorf("source %d read %d times or left its returned credential uncleared", index, source.reads)
+				}
+			} else if source.reads != 0 {
+				t.Errorf("source %d read after close", index)
+			}
+		}
+	}
+}
+
+// A registration added during a read belongs to the next matcher and an open Sidecar can finish the current one.
+func TestComputeCustodyReadKeepsRegistrationSnapshot(t *testing.T) {
+	sidecar := newTestComputeCustodySidecar(t)
+	sidecar.ctx, sidecar.cancel = context.WithCancel(t.Context())
+	t.Cleanup(sidecar.Close)
+	firstCanary, nextCanary := testComputeCustodyBinary(0x4b), testComputeCustodyBinary(0x6d)
+	next := &testComputeCustodySource{credentials: [][]byte{nextCanary}}
+	first := &testComputeCustodySource{credentials: [][]byte{firstCanary}}
+	added := false
+	first.afterRead = func() {
+		if added {
+			return
+		}
+		unregister, err := sidecar.RegisterComputeCustody(ComputeCustodyKindConnectionCredential, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(unregister)
+		added = true
+	}
+	unregister, err := sidecar.RegisterComputeCustody(ComputeCustodyKindConnectionCredential, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unregister)
+	matcher, err := sidecar.SecretMatcher()
+	if err != nil || matcher == nil || !matcher.Matches(firstCanary) || matcher.Matches(nextCanary) || !added || next.reads != 0 {
+		t.Fatal("an in-flight registration changed or failed the original matcher")
+	}
+	matcher, err = sidecar.SecretMatcher()
+	if err != nil || matcher == nil || !matcher.Matches(firstCanary) || !matcher.Matches(nextCanary) || next.reads != 1 {
+		t.Fatal("the next matcher did not pick up the added source")
 	}
 }
 

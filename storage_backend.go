@@ -96,6 +96,8 @@ type StorageBackendSettings struct {
 	// How a request waits for its key, given the wait to make. Nil makes it as it is. A wait for a key passes no
 	// barrier, so a test whose schedule runs one actor at a time hands its turn on here for as long as it takes.
 	Blocking func(wait func())
+	// The optional writer of this store's field-free support events.
+	SupportLog SupportLogWriter
 }
 
 // A store's values on any device, a fresh value each call.
@@ -165,6 +167,7 @@ type StorageBackend struct {
 	held        io.Closer
 	clock       Clock
 	settings    *StorageBackendSettings
+	supportLog  SupportLogWriter
 	locks       *storageLocks
 	directories *storageDirectories
 	intents     *storageIntents
@@ -196,10 +199,16 @@ type storageCounting struct {
 // defaults. ErrStorageHeld while another process, or another open store of this one, has it; ErrStorageFormat for a
 // directory that is no store, or one a later release wrote. Nothing in the store is served until everything the last
 // process left under way is durable.
-func OpenStorageBackend(storageFs StorageFs, directory string, clock Clock, settings *StorageBackendSettings) (*StorageBackend, error) {
+func OpenStorageBackend(storageFs StorageFs, directory string, clock Clock, settings *StorageBackendSettings) (_ *StorageBackend, err error) {
 	if settings == nil {
 		settings = DefaultStorageBackendSettings()
 	}
+	supportLog := SupportLogOrNone(settings.SupportLog)
+	defer func() {
+		if err != nil {
+			supportLog.Event(SupportLogCodeStorageOpenFailed)
+		}
+	}()
 	if err := settings.validate(); err != nil {
 		return nil, err
 	}
@@ -214,13 +223,14 @@ func OpenStorageBackend(storageFs StorageFs, directory string, clock Clock, sett
 		return nil, err
 	}
 	self := &StorageBackend{
-		root:     root,
-		held:     held,
-		clock:    clockOrReal(clock),
-		settings: settings,
-		locks:    newStorageLocks(),
-		intents:  newStorageIntents(root, settings.IntentSlotByteCount),
-		closing:  make(chan struct{}),
+		root:       root,
+		held:       held,
+		clock:      clockOrReal(clock),
+		settings:   settings,
+		supportLog: supportLog,
+		locks:      newStorageLocks(),
+		intents:    newStorageIntents(root, settings.IntentSlotByteCount),
+		closing:    make(chan struct{}),
 	}
 	self.directories = newStorageDirectories(root, settings.DurableDirectoryCount, self.fail)
 	if err := self.open(); err != nil {
@@ -262,6 +272,7 @@ func (self *StorageBackend) open() error {
 			return err
 		}
 	} else if !isNew {
+		self.supportLog.Event(SupportLogCodeStorageFullRecoveryScan)
 		if err := self.syncDirectoryTree(".", 0); err != nil {
 			return err
 		}
@@ -457,10 +468,13 @@ func (self *StorageBackend) Failure() error {
 // Fails the store for good, by a directory sync that failed.
 func (self *StorageBackend) fail(err error) {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.failure == nil {
-		self.failure = err
+	if self.failure != nil {
+		self.stateLock.Unlock()
+		return
 	}
+	self.failure = err
+	self.stateLock.Unlock()
+	self.supportLog.Event(SupportLogCodeStorageDirectorySyncFailed)
 }
 
 // Whether the store may still be used.

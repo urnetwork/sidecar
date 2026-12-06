@@ -9,6 +9,7 @@
 //	late      auth on this chain, at or past gen/<g>'s (R2); gen/<g>'s time_ms <= time_ms <= this clock + 60 s, a
 //	          later one waiting (ErrGkmTimeAhead); the recipient in KeyHolders(R, auth, time_ms); the signer in it or
 //	          covered by a Delegation in it, standing and not read_only
+//	signer    both kinds refuse an agents' enclave's signature at the delivery's auth pin
 //	judged    at the delivery's auth, a STAGED one's being gen/<g>'s: above the tip waits, off the chain is invalid
 //	          and a fork, before what is retained is not judged and counts against no one
 //	history   a delivery valid at its own state stays valid after its recipient's or signer's revocation, a key
@@ -156,9 +157,12 @@ func CheckDelivery(view GkmAuthView, args *GkmDeliveryCheckArgs) (GkmVerdict, er
 		return gkmRefuse(GkmRefusalMalformed, "wrap type %d", delivery.Type), nil
 	}
 
-	// a LATE delivery's signer: any holder, or one a Delegation among them covers, but a read_only one
+	signerRow := stateAt.SidecarRow(delivery.SignerId)
+	if configRowEnclave(signerRow) {
+		return gkmRefuse(GkmRefusalDelivery, "a delivery signed by an agents' enclave"), nil
+	}
+	// A LATE delivery also requires a standing signer that holds the key or is covered by a Delegation.
 	if late {
-		signerRow := stateAt.SidecarRow(delivery.SignerId)
 		if !gkmRowStanding(signerRow) || gkmRowReadOnly(signerRow) {
 			return gkmRefuse(GkmRefusalDelivery, "a LATE delivery by a signer that is revoked, parked, read_only or unadmitted"), nil
 		}

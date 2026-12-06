@@ -60,6 +60,8 @@ type SessionReadNode struct {
 	Invalid error
 	// Flagged, or written by a tagged sidecar other than the member's own enclave (the file header's trust row).
 	Untrusted bool
+	// A different writer whose native Harness accounting this device cannot trust.
+	untrustedAccounting bool
 	// Each part's bytes assembled from its pieces and checked, by pointer; a part omitted or not held is absent.
 	PartBytes map[string][]byte
 }
@@ -206,7 +208,9 @@ func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunVie
 				EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(),
 				TimeMillis: header.GetTimeMillis(), State: entry.State, Flagged: entry.Flagged, Source: RecordSource(header.GetSource()),
 			}
-			node.Untrusted = sessionNodeUntrusted(auth, sidecarId, node)
+			taggedOther := recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
+			node.Untrusted = node.Flagged || taggedOther
+			node.untrustedAccounting = node.Source != RecordSourceObserved || (node.WriterSidecarId != sidecarId && taggedOther)
 			switch {
 			case entry.BodyInvalid:
 				node.Invalid = fmt.Errorf("%w: a body that does not open or commit", ErrSessionNodeInvalid)
@@ -247,14 +251,6 @@ func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunVie
 	}
 	self.check(view)
 	return view, nil
-}
-
-// Whether a node is untrusted to this device (the file header's trust row).
-func sessionNodeUntrusted(auth RecordAuthView, sidecarId Id, node *SessionReadNode) bool {
-	if node.Flagged {
-		return true
-	}
-	return recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
 }
 
 // The run's writer (the file header's writers row): the writer of its model calls, else of its most nodes, a tie to

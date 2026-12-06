@@ -580,7 +580,7 @@ D['D-QUOTA-15'] = ("Holder and paired-device traffic is sidecar↔sidecar: relay
                    "nothing; local stores send no batches.")
 D['D-QUOTA-19'] = ("A lapse's mail deposits pass only under the storage limit it had while paying; past it, senders "
                    "retry.")
-D['D-TEST-10'] = ("Deterministic fault schedules FS-1 to FS-149 test every state machine of §7-§21 against FI-1 to FI-35, "
+D['D-TEST-10'] = ("Deterministic fault schedules FS-1 to FS-150 test every state machine of §7-§21 against FI-1 to FI-35, "
                   "beside TLA+ and Porcupine.")
 D['D-PHASE-13'] = ("Islands and graces land at M2, network store and listeners list at M5, the apps' bar and wizard at "
                    "M8.")
@@ -626,19 +626,40 @@ assert Q['Q-DNS-3'][1] == _a, Q['Q-DNS-3'][1]
 Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], 'ur.io/app on the main bringyour.com services; recurd.dev, deprecated, redirects there; '
                 'no dedicated keys.')
 
-# Owner decisions 827-854 (2026-11-25 to 2026-11-30): DESIGN-UI.md's rows for this design, folded by the nineteenth
+# Owner decision 821 (2026-12-03): double signatures, and what else rests on a 256-bit elliptic curve.
+for _k in ('D-TRUST-14', 'D-REPO-12', 'D-CORE-28', 'D-PROTO-27', 'D-PROTO-28', 'D-PROTO-29', 'D-TEAM-43', 'D-TEAM-44',
+           'D-SOCK-23', 'D-TLS-17', 'D-MCP-43'):
+    assert _k not in D, (_k, 'row exists')
+D['D-TRUST-14'] = "Nothing rests on a 256-bit curve alone but what §2.6's Algorithms lists, each with its risk."
+D['D-REPO-12'] = "Releases carry RSA-4096 and ML-DSA-65 signatures; `install.sh` checks the first, `ur` both."
+D['D-CORE-28'] = "Every signing key but agent subkeys is one 32-byte seed deriving an Ed25519 and an ML-DSA-65 half."
+D['D-PROTO-27'] = "Every `Signed` is a double signature, Ed25519 and ML-DSA-65; layouts hold the key's hash."
+D['D-PROTO-28'] = "A `Hello` carries the identity key's signature over the session's exporter, for that epoch."
+D['D-PROTO-29'] = "Between URnetwork's own ends, X25519MLKEM768 alone, and services' certificate chains RSA or P-384."
+D['D-TEAM-43'] = "api's tokens and `rev/` objects carry RSA-3072 and ML-DSA-65, both of which must verify."
+D['D-TEAM-44'] = "Rows, pins and links hold a signing key's hash; the whole key is kept once, fetched by hash."
+D['D-SOCK-23'] = "A ticket is admitted on an HMAC under the listener's lease key; its signature is evidence."
+D['D-TLS-17'] = "Device certificates, the mail host's and ACME account keys are ECDSA P-384."
+D['D-MCP-43'] = "A `presence` decision is an identity key's double signature with the presence key's countersignature beside it."
+for _k, _a, _b in [
+        ('D-SOCK-4', 'Ed25519 tickets', 'tickets'),
+        ('D-TLS-6', 'own P-256 key', 'own P-384 key')]:
+    assert D[_k].count(_a) == 1, (_k, D[_k])
+    D[_k] = D[_k].replace(_a, _b)
+
+# Owner decisions 907-934 (2026-11-25 to 2026-11-30): DESIGN-UI.md's rows for this design, folded by the nineteenth
 # fold: roles as RBAC (D-TEAM-3), the conversion in place (D-TEAM-2, Q-TEAM-2) and Team's plans and price (Q-QUOTA-1).
-# Q-DNS-3's recurd.dev is owner decision 820's, above, which supersedes 851's ur.io/bot.
+# Q-DNS-3's recurd.dev is owner decision 820's, above, which supersedes 931's ur.io/bot.
 assert D['D-TEAM-2'].startswith('admin_user_id stays immutable'), 'D-TEAM-2 row moved'
 D['D-TEAM-2'] = "admin_user_id moves once, at a team's creation or a conversion, to a synthetic owner-of-record, then stays."
 assert D['D-TEAM-3'].startswith('Seven roles'), 'D-TEAM-3 row moved'
 D['D-TEAM-3'] = ("Seven built-in roles beside a team's own, compiled into the policy, several a person; unmapped "
                  "routes owner-only.")
 assert Q['Q-TEAM-2'][1].startswith('(a) no'), 'Q-TEAM-2 row moved'
-Q['Q-TEAM-2'] = (Q['Q-TEAM-2'][0], "(a) no, amended by owner decision 854: yes, a personal network converts in place.")
+Q['Q-TEAM-2'] = (Q['Q-TEAM-2'][0], "(a) no, amended by owner decision 934: yes, a personal network converts in place.")
 assert Q['Q-QUOTA-1'][1].startswith("PLAN's quotas"), 'Q-QUOTA-1 row moved'
 Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "Local on Community, 100 GB, Pro's a Team seat; three seats $10; existing overage rates.")
-# The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 854 supersedes.
+# The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 934 supersedes.
 assert Q['Q-CTX-3'][1].startswith('A new team network'), 'Q-CTX-3 row moved'
-Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 854), beside members' "
+Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 934), beside members' "
                 "personal networks.")

@@ -626,7 +626,7 @@ func (self *CalendarComponent) outcome(use *calendarUse, receipts map[uint32]*Ca
 
 // A receipt of index's event in state, appended and fsynced: its code, or its write's revision and reference.
 func (self *CalendarComponent) result(ledger *ApprovalLedger, use *calendarUse, index uint32, event *protocol.CalendarEventAction,
-	state CalendarReceiptState, code CalendarErrorCode, written *CalendarWritten, answer string) (*CalendarReceipt, error) {
+	state CalendarReceiptState, code CalendarErrorCode, recorded *calendarRecordedResponse, answer string) (*CalendarReceipt, error) {
 	receipt := &CalendarReceipt{
 		ActionId:   slices.Clone(use.actionId[:]),
 		Index:      index,
@@ -639,8 +639,8 @@ func (self *CalendarComponent) result(ledger *ApprovalLedger, use *calendarUse, 
 		Answer:     answer,
 		Millis:     self.clock.Now().UnixMilli(),
 	}
-	if written != nil {
-		receipt.Revision, receipt.Ref = written.Revision, written.Ref
+	if recorded != nil {
+		receipt.Revision, receipt.Ref = recorded.revision, recorded.ref
 	}
 	if err := ledger.Append(use.approvalId, receipt); err != nil {
 		return nil, err
@@ -673,7 +673,11 @@ func (self *CalendarComponent) send(ctx context.Context, ledger *ApprovalLedger,
 	if again && (code == CalendarCodeConflict || code == CalendarCodeNotFound || code == CalendarCodeDeleted) {
 		return sending, true, nil
 	}
-	receipt, err := self.result(ledger, use, index, event, state, code, written, answer)
+	var recorded *calendarRecordedResponse
+	if state == CalendarReceiptDone {
+		recorded = calendarRecordedResponseOf(call.call.opened, written, self.settings.ResponseMaxByteCount)
+	}
+	receipt, err := self.result(ledger, use, index, event, state, code, recorded, answer)
 	testHookBarrier(calendarDispatchResultAfter, key)
 	return receipt, false, err
 }
@@ -960,8 +964,9 @@ func (self *CalendarComponent) settle(ctx context.Context, ledger *ApprovalLedge
 		}
 		switch calendarSettledOf(event, read, call.zone) {
 		case calendarSettledDone:
-			return self.result(ledger, use, index, event, CalendarReceiptDone, "",
-				&CalendarWritten{Uid: read.Uid, Revision: read.Revision, Ref: read.Ref}, receipt.Answer)
+			written := &CalendarWritten{Revision: read.Revision, Ref: read.Ref}
+			recorded := calendarRecordedResponseOf(call.call.opened, written, self.settings.ResponseMaxByteCount)
+			return self.result(ledger, use, index, event, CalendarReceiptDone, "", recorded, receipt.Answer)
 		case calendarSettledConflict:
 			return self.result(ledger, use, index, event, CalendarReceiptConflict, CalendarCodeConflict, nil, receipt.Answer)
 		case calendarSettledAgain:

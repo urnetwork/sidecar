@@ -167,6 +167,8 @@ type GkmGroupClientArgs struct {
 	// nil is real time.
 	Clock Clock
 	Log   Logger
+	// Foreground-only hosts park the actual hint work between operations.
+	beforeWork sidecarWorkWait
 }
 
 // One sidecar's group flows. See the file header.
@@ -286,10 +288,10 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	default:
 	}
 	if ctx != nil && self.KeyDeliveryOnly() && self.args.ReaderRepoIds != nil {
-		go self.syncNewReaderRepos(ctx, before)
+		go self.runHintItem(ctx, func() { self.syncNewReaderRepos(ctx, before) })
 	}
 	if ctx != nil && self.KeyDeliveryOnly() && before != nil {
-		go self.deliverAdmittedFirstWraps(ctx, before, state)
+		go self.runHintItem(ctx, func() { self.deliverAdmittedFirstWraps(ctx, before, state) })
 	}
 }
 
@@ -1396,25 +1398,30 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 	if hints == nil {
 		return
 	}
+	hints.setWorkWait(self.args.beforeWork)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.hintsCtx = ctx
 	}()
 	pending := func(repoId Id) {
-		self.hintWork(ctx, "pending", repoId, func() {
-			changes, granting, err := self.Pending(ctx, repoId)
-			if err != nil || changes.Empty() {
-				// nothing this device sees to do; what gkm holds past its epoch is still processed
-				granting = true
+		self.hintTask(ctx, "pending", repoId, func() {
+			var granting bool
+			if !self.runHintItem(ctx, func() {
+				changes, isGranting, err := self.Pending(ctx, repoId)
+				// With no changes of its own, this device still processes what gkm holds past its epoch.
+				granting = err != nil || changes.Empty() || isGranting
+			}) {
+				return
 			}
 			if self.wait(ctx, self.PendingCommitWait(granting)) != nil {
 				return
 			}
-			self.logFlowError("pending", self.RunPending(ctx, repoId))
-			// a pending run rotates only past ScheduleInterval, and a drop key with under DropKeyRenewBefore left
-			// renews whatever the generation's age (QD-065)
-			self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
+			self.runHintItem(ctx, func() {
+				self.logFlowError("pending", self.RunPending(ctx, repoId))
+				// A drop key nearing expiry renews whatever the generation's age (QD-065).
+				self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
+			})
 		})
 	}
 	if self.args.Mls == nil {
@@ -1441,18 +1448,22 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 			}
 		}
 		pendingDelivery := func(ctx context.Context, repoId Id) {
-			self.hintWork(ctx, "pending", repoId, func() {
-				pending, granting, err := self.KeyDeliveryPending(ctx, repoId)
-				if err != nil || !pending {
-					// nothing this device hands on: what the wake brought it was taken, and the rest runs at once
-					granting = true
+			self.hintTask(ctx, "pending", repoId, func() {
+				var granting bool
+				if !self.runHintItem(ctx, func() {
+					pending, isGranting, err := self.KeyDeliveryPending(ctx, repoId)
+					granting = err != nil || !pending || isGranting
+				}) {
+					return
 				}
 				if self.wait(ctx, self.PendingCommitWait(granting)) != nil {
 					return
 				}
-				self.logFlowError("sync", self.SyncRepo(ctx, repoId))
-				self.logFlowError("pending", self.RunPending(ctx, repoId))
-				self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
+				self.runHintItem(ctx, func() {
+					self.logFlowError("sync", self.SyncRepo(ctx, repoId))
+					self.logFlowError("pending", self.RunPending(ctx, repoId))
+					self.logFlowError("drop key renewal", self.RenewDropKey(ctx, repoId))
+				})
 			})
 		}
 		// each readable repo this device holds no group of: what a pending wake about a group it does not hold may
@@ -1631,10 +1642,27 @@ func (self *GkmGroupClient) noteAgentRepoRefused(repoId Id, version uint64) bool
 	return true
 }
 
-// Coalesce work by repo. A native sync or pending wake arriving during a pass may carry the first delivery for a
+// Runs a dispatched hint's finite work under the active generation's permission.
+func (self *GkmGroupClient) runHintItem(ctx context.Context, work func()) bool {
+	release, err := self.args.beforeWork.begin(ctx)
+	if err != nil {
+		return false
+	}
+	defer release()
+	work()
+	return true
+}
+
+// Starts a finite hint operation. The worker takes admission after dispatch, on its own goroutine.
+func (self *GkmGroupClient) hintWork(ctx context.Context, kind string, repoId Id, work func()) {
+	self.hintTask(ctx, kind, repoId, func() { self.runHintItem(ctx, work) })
+}
+
+// Coalesces work by repo. A native sync or pending wake arriving during a pass may carry the first delivery for a
 // device that was still waiting at that pass, so run it once more; and so does the look for a hinted group's repo,
 // since a group queued as its pass ends would otherwise wait for the next hint (followHintedGroups).
-func (self *GkmGroupClient) hintWork(ctx context.Context, kind string, repoId Id, work func()) {
+// A task that waits for a clock takes admission around each actual operation.
+func (self *GkmGroupClient) hintTask(ctx context.Context, kind string, repoId Id, work func()) {
 	key := kind + ":" + gkmPathId(repoId)
 	self.stateLock.Lock()
 	if _, running := self.hintWorkKeys[key]; running {
@@ -1697,20 +1725,25 @@ func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.T
 		return
 	}
 	testHookBarrier(gkmBarrierLateAskFollow, gkmPathId(repoId))
-	self.hintWork(ctx, "late-ask", repoId, func() {
+	self.hintTask(ctx, "late-ask", repoId, func() {
 		defer testHookBarrier(gkmBarrierLateAskFollowEnd, gkmPathId(repoId))
 		for {
 			if self.wait(ctx, self.settings.LateAskInterval) != nil {
 				return
 			}
-			if followAge < self.clock.Now().Sub(since) {
+			var pending bool
+			if !self.runHintItem(ctx, func() {
+				if followAge < self.clock.Now().Sub(since) {
+					return
+				}
+				top, err := self.newestHeldGeneration(repoId)
+				pending = err == nil && top.key == nil && !top.poisoned
+				if pending {
+					self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("late ask", self.SyncRepo(ctx, repoId)) })
+				}
+			}) || !pending {
 				return
 			}
-			if top, err := self.newestHeldGeneration(repoId); err != nil || top.key != nil || top.poisoned {
-				// a delivery opened it, or nothing this device holds is to be asked for
-				return
-			}
-			self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("late ask", self.SyncRepo(ctx, repoId)) })
 		}
 	})
 }
