@@ -6,7 +6,7 @@
 // at each use (attest_policy_support.go), and the disclosure's state CTRUST's acknowledgments (disclosure_check.go), so
 // a message waits for support:urnetwork's current version. The network's settings come from its verified compute block
 // (support_sources_compute.go). The token and secret sources start unset. The release switch
-// SupportSettings.ServiceEnabled keeps feedback requests and the push topic disabled until G-SUP-service passes (§28.21).
+// SupportSettings.ServiceEnabled keeps message submission and the push topic disabled until G-SUP-service passes (§28.21).
 
 package sidecar
 
