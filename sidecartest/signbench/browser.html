@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Signature measurements</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 1.5rem auto; max-width: 70rem; padding: 0 1rem; }
+  table { border-collapse: collapse; }
+  td, th { border-bottom: 1px solid #bbb; padding: 0.4rem; text-align: left; }
+  td:not(:first-child), th:not(:first-child) { text-align: right; }
+  .table { overflow-x: auto; }
+  pre { overflow: auto; }
+</style>
+<h1>Signature measurements</h1>
+<p>Measures synthetic Ed25519, ML-DSA-65 and double signatures in this browser.</p>
+<button id="run" type="button">Run measurements</button>
+<p id="status" role="status"></p>
+<div class="table">
+  <table>
+    <thead><tr><th>Operation</th><th>Round</th><th>p50 (ms)</th><th>p99 (ms)</th><th>Allocs/op</th><th>Extra heap sampled (bytes)</th></tr></thead>
+    <tbody id="summary"></tbody>
+  </table>
+</div>
+<details><summary>Raw measurements</summary><pre id="raw"></pre></details>
+<script>
+{{WASM_EXEC}}
+</script>
+<script id="wasm" type="application/octet-stream">{{WASM_BINARY}}</script>
+<script>
+const run = document.getElementById("run");
+const statusText = document.getElementById("status");
+const raw = document.getElementById("raw");
+const summary = document.getElementById("summary");
+const capture = location.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(location.hostname) && location.search === "?capture";
+
+async function measure() {
+  run.disabled = true;
+  statusText.textContent = "Measuring in this browser…";
+  summary.replaceChildren();
+  raw.textContent = "";
+  const reports = [];
+  const log = console.log;
+  let exitCode;
+  let result;
+  try {
+    const go = new Go();
+    go.argv = ["signbench", "-test.run=^TestSignBench$", "-test.v"];
+    go.env = {
+      SIDECAR_SIGNBENCH: "1",
+      SIDECAR_LEG: capture ? "headless Chrome sidecar_http js/wasm" : "browser sidecar_http js/wasm"
+    };
+    go.exit = (code) => { exitCode = code; };
+    console.log = (message, ...args) => {
+      log.call(console, message, ...args);
+      for (const line of String(message).split("\n")) {
+        const marker = line.indexOf("SIGNBENCH ");
+        if (marker >= 0) {
+          reports.push(JSON.parse(line.slice(marker + "SIGNBENCH ".length)));
+        }
+      }
+    };
+    const wasm = Uint8Array.from(atob(document.getElementById("wasm").textContent), (c) => c.charCodeAt(0));
+    const { instance } = await WebAssembly.instantiate(wasm, go.importObject);
+    await go.run(instance);
+    if (exitCode !== 0 || reports.length !== 2) {
+      throw new Error("Go test exit " + exitCode + ", measurement rounds " + reports.length);
+    }
+    for (const report of reports) {
+      for (const operation of report.operations) {
+        const row = summary.insertRow();
+        for (const value of [operation.operation, report.round, (operation.p50_ns / 1e6).toFixed(3),
+          (operation.p99_ns / 1e6).toFixed(3), operation.allocs_per_op.toFixed(2), operation.peak_sampled_extra_heap_bytes]) {
+          row.insertCell().textContent = value;
+        }
+      }
+    }
+    result = { reports };
+    statusText.textContent = "Two rounds measured. The owner’s stop rule is pending.";
+  } catch (error) {
+    result = { error: String(error), reports };
+    statusText.textContent = result.error;
+  } finally {
+    console.log = log;
+    run.disabled = false;
+    raw.textContent = JSON.stringify(result, null, 2);
+  }
+  if (capture) {
+    await fetch("/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(result) });
+  }
+}
+
+run.addEventListener("click", measure);
+if (capture) {
+  measure();
+}
+</script>
+</html>

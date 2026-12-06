@@ -14,11 +14,12 @@ import (
 
 // §5.4's Storage settings. Every number is positive but the two settings:"zero" byte counts, whose zero is unbounded.
 type SidecarStorageSettings struct {
-	// settings:"zero": 0, the default, leaves a held store unbounded, limited only by its disk; at a cap the service
-	// refuses the pushes that add payload, as §20.7's over-limit list does (§11.13.1).
+	// settings:"zero": Zero means none: the default leaves a held store unbounded, limited only by its disk; at a cap
+	// the service refuses the pushes that add payload, as §20.7's over-limit list does (§11.13.1).
 	CapByteCount int64 `settings:"zero"`
-	// settings:"zero": 0, unbounded, on daemon hosts; 2 GiB on app hosts and every js leg: Community's cache of a store
-	// another device holds, evicting least recently used clean, unpinned content, never a queued write (§11.11).
+	// settings:"zero": Zero means unbounded, the default on daemon hosts; 2 GiB on app hosts and every js leg:
+	// Community's cache of a store another device holds, evicting least recently used clean, unpinned content, never a
+	// queued write (§11.11).
 	CacheByteCount int64 `settings:"zero"`
 	// 64 MiB on daemon hosts, 4 MiB on app hosts and every js leg: a held store's in-process state (leases, the push
 	// sequence, hints, the head cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs.
@@ -52,6 +53,8 @@ type SidecarStorageSettings struct {
 	Cache *SidecarStorageCacheSettings
 	// The write queue for a holder that is away (§11.11): storage-queue fills it.
 	Queue *SidecarStorageQueueSettings
+	// The storage component's own (storage-daemon-core): its status events and its cached limits.
+	Device *SidecarStorageDeviceSettings
 }
 
 // The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps.
@@ -74,6 +77,16 @@ type SidecarStorageCacheSettings struct {
 type SidecarStorageQueueSettings struct {
 }
 
+// The storage component's settings (§5.4's storage event, §20.5's limits).
+type SidecarStorageDeviceSettings struct {
+	// 5 s: a storage event that changes only Queued, the quiet sync status, is raised at most once in it; any other
+	// change raises one at once, carrying the queue count too.
+	StatusEventInterval time.Duration
+	// 15 min: how often the component asks api GET /sidecar/limits again while a generation runs, its last answer
+	// cached for the store's quota and StorageMode with no I/O.
+	LimitsRefreshInterval time.Duration
+}
+
 // D-CORE-24's defaults for this leg: a daemon's, but on the phone legs and js, which are app hosts and browsers, a
 // 2 GiB cache and 4 MiB of in-process state. A desktop app host applies the same where its leg does not
 // (ApplyAppHostStorageSettings).
@@ -94,6 +107,10 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Migrate:                &SidecarStorageMigrateSettings{},
 		Cache:                  &SidecarStorageCacheSettings{},
 		Queue:                  &SidecarStorageQueueSettings{},
+		Device: &SidecarStorageDeviceSettings{
+			StatusEventInterval:   5 * time.Second,
+			LimitsRefreshInterval: 15 * time.Minute,
+		},
 	}
 	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {
 		ApplyAppHostStorageSettings(settings)

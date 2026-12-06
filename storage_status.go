@@ -1,0 +1,303 @@
+// Where a network's content lives, as this device sees it (§5.4's SidecarStorageState and storage event; owner decision
+// 816; D-CORE-21): one state, assembled afresh from the sources registered on the Sidecar, each filling its own fields,
+// so the service, engine, cache, queue, dialer, quota and cloud tracks add a source and never edit this file.
+//
+//	StorageStatus          the state now: the mode and holder this file derives (StorageMode, storage_limits.go), then
+//	                       each source in the order it registered
+//	RegisterStorageStatusSource
+//	                       a source; the answer removes it. A source runs with no Sidecar lock held and must not block
+//	StorageChanged         a source's fields changed: the state is assembled again and, where it differs from the last
+//	                       one raised, a storage event carries it. A change of Queued alone, the quiet sync status,
+//	                       raises at most one event a Storage.Device.StatusEventInterval, on the Sidecar's clock; any
+//	                       other change raises one at once, carrying the newest count too, and takes the place of one
+//	                       waiting. Calls in a burst coalesce: the event carries the state as it is when it is raised
+//
+// Every leg links this file: the sidecar_http leg runs no store, and its state reads hosted or the last mode
+// storage.state kept.
+
+package sidecar
+
+import (
+	"slices"
+	"sync"
+	"time"
+)
+
+// Where a network's content lives, as this device sees it (owner decision 816), which §18.5's Storage().Status() also
+// answers. Exactly §5.4's.
+type SidecarStorageState struct {
+	// hosted (Pro, Team); network: a store indexer holds the network store; island: Community with no store indexer,
+	// this device holding its own.
+	Mode string
+	// network: the store indexer's config device name; island: this device's; hosted: "".
+	Holder string
+	// The holder's sidecar_id; nil when hosted.
+	HolderId *Id
+	// This device holds the current store.
+	HolderThis bool
+	// The holder is the network's indexer enclave (DESIGN-COMPUTE.md §11.10).
+	HolderEnclave bool
+	// An enclave holder's provider, which the storage screen names; else "".
+	HolderProvider string
+	// A provider enclave holder stopped for its compute balance: its 72-hour grace's end, when the adapter deletes its
+	// volume; never a cloud VM's, which its own cloud bills; else zero.
+	HolderEnd time.Time
+	// gcp | aws: the holder is a VM in the person's own cloud account, made by the apps' cloud wizard (owner decision
+	// 817); else "".
+	HolderCloud string
+	// That GCP project or AWS account, which the storage screen names.
+	HolderAccount string
+	// "": none; chosen (a chosen downgrade: 30 days) or lapse (90 days, its mail deposits still landing), the hosted
+	// store read-only meanwhile; paying restores all (§20.7).
+	GraceKind string
+	// When the hosted copies are deleted; else zero.
+	GraceEnd time.Time
+	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 before a lapse's; else zero.
+	GraceWarning time.Time
+	// A browser holds this island, which the browser may clear (§18.8).
+	Clearable bool
+	// A phone's island rides its iCloud or Google backup, sealed objects only (OsBackup).
+	Backup bool
+	// The member's recovery binding stands, so a restored island opens with the code.
+	BackupRecovery bool
+	// The current store's bytes, as its holder last reported them.
+	StoreBytes int64
+	// The holder's cap; 0: none, the store unbounded.
+	CapBytes int64
+	// The holder's disk, or an enclave's volume, as the holder last reported it.
+	DiskBytes int64
+	// Its free space then.
+	FreeBytes int64
+	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
+	Full bool
+	// This device's cache of a Community store another device holds (§11.11).
+	CacheBytes int64
+	// 0: unbounded.
+	CacheCapBytes int64
+	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
+	// bar.
+	Queued int
+	// The holder answered within Storage.HolderRetryInterval.
+	HolderReachable bool
+	// Local content outside the current store, which the migration bar shows; 0: no bar.
+	MigrationBytes int64
+	// Migrations listed (5.8's storage.migrations), the bar's count.
+	Migrations int
+	// The newest's state: "": none; pending, running, paused, clash (waiting on a person's choice), done or failed (its
+	// STORAGE_ or EVS_ code in storage.migrations).
+	Migration string
+	// island: devices paired with it for reach alone (5.8's storage.pairings; §7.9's pairing); 0 on Pro, Team and a
+	// network store, whose designation retires them.
+	Paired int
+	// A pairing waits for the person to compare its safety number on both devices.
+	PairingPending bool
+}
+
+// §5.4's modes.
+const (
+	StorageModeHosted  StorageMode = "hosted"
+	StorageModeNetwork StorageMode = "network"
+	StorageModeIsland  StorageMode = "island"
+)
+
+// Where a network's content lives: hosted, network or island (§5.4's SidecarStorageState.Mode).
+type StorageMode string
+
+// A copy, nil for nil.
+func (self *SidecarStorageState) clone() *SidecarStorageState {
+	if self == nil {
+		return nil
+	}
+	state := *self
+	if self.HolderId != nil {
+		holderId := *self.HolderId
+		state.HolderId = &holderId
+	}
+	return &state
+}
+
+// Whether two states read the same, Queued aside.
+func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	left, right := *a, *b
+	left.Queued, right.Queued = 0, 0
+	if (left.HolderId == nil) != (right.HolderId == nil) || (left.HolderId != nil && *left.HolderId != *right.HolderId) {
+		return false
+	}
+	left.HolderId, right.HolderId = nil, nil
+	return left == right
+}
+
+// Whether two states read the same.
+func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
+	return a != nil && b != nil && a.Queued == b.Queued && storageStatesEqualButQueued(a, b)
+}
+
+// Fills the fields its track owns into state, which the mode and holder already hold. With no I/O and no Sidecar
+// lock held; it must not block or call StorageChanged.
+type StorageStatusSource func(state *SidecarStorageState)
+
+// One registered source.
+type storageStatusSourceEntry struct {
+	id     uint64
+	name   string
+	source StorageStatusSource
+}
+
+// The device half's state: the sources, the last event's state, and the queue-only event waiting.
+type sidecarStorageDevice struct {
+	stateLock sync.Mutex
+	nextId    uint64
+	sources   []*storageStatusSourceEntry
+	// the state the last storage event carried, nil before the first
+	raised *SidecarStorageState
+	// when it was raised
+	raisedAt time.Time
+	// stops the queue-only event waiting; nil while none waits
+	stopWaiting func() bool
+
+	limits storageLimitsCache
+	record storageStateCache
+	// serializes storage.state's writes, outside stateLock
+	recordLock sync.Mutex
+	// the network the store components were last told is open; the run loop's alone
+	openedFor *Id
+}
+
+// Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer
+// removes it. Each change of what it fills is the source's to announce with StorageChanged.
+func (self *Sidecar) RegisterStorageStatusSource(name string, source StorageStatusSource) func() {
+	if source == nil {
+		return func() {}
+	}
+	device := &self.storage
+	device.stateLock.Lock()
+	device.nextId += 1
+	id := device.nextId
+	device.sources = append(device.sources, &storageStatusSourceEntry{id: id, name: name, source: source})
+	device.stateLock.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			device.stateLock.Lock()
+			device.sources = slices.DeleteFunc(device.sources, func(entry *storageStatusSourceEntry) bool {
+				return entry.id == id
+			})
+			device.stateLock.Unlock()
+			self.StorageChanged()
+		})
+	}
+}
+
+// The network's storage as this device sees it now (§5.4): the mode and holder, then each source's fields.
+func (self *Sidecar) StorageStatus() *SidecarStorageState {
+	state := self.storageBaseState()
+	self.storage.stateLock.Lock()
+	sources := slices.Clone(self.storage.sources)
+	self.storage.stateLock.Unlock()
+	for _, entry := range sources {
+		entry.source(state)
+	}
+	return state
+}
+
+// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps.
+func (self *Sidecar) storageBaseState() *SidecarStorageState {
+	mode, holderId, holderName := self.storageModeAndHolder()
+	state := &SidecarStorageState{Mode: string(mode)}
+	if mode == StorageModeHosted {
+		return state
+	}
+	if holderId != nil {
+		id := *holderId
+		state.HolderId = &id
+		if identity := self.currentIdentity(); identity != nil && identity.SidecarId == id {
+			state.HolderThis = true
+		}
+	}
+	state.Holder = holderName
+	if record, err := self.storageStateRecord(); err == nil {
+		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
+	}
+	if mode == StorageModeIsland && sidecarPhoneLeg {
+		state.Backup = self.storageBackupOn()
+	}
+	if mode == StorageModeIsland && sidecarSettingsLeg == sidecarLegWorker {
+		state.Clearable = true
+	}
+	return state
+}
+
+// The interval a queue-only event waits out.
+func (self *Sidecar) storageStatusEventInterval() time.Duration {
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.StatusEventInterval {
+		return storage.Device.StatusEventInterval
+	}
+	return DefaultSidecarStorageSettings().Device.StatusEventInterval
+}
+
+// A source's fields changed (see the file's comment): raises a storage event now, later for a change of Queued alone,
+// or not at all when nothing a person sees moved.
+func (self *Sidecar) StorageChanged() {
+	state := self.StorageStatus()
+	now := self.clock.Now()
+	interval := self.storageStatusEventInterval()
+	device := &self.storage
+	raise := false
+	func() {
+		device.stateLock.Lock()
+		defer device.stateLock.Unlock()
+		switch {
+		case storageStatesEqual(device.raised, state):
+			// nothing moved
+		case device.raised != nil && storageStatesEqualButQueued(device.raised, state) && now.Sub(device.raisedAt) < interval:
+			// the queue count alone: one event at the interval's end, carrying the count as it is then
+			if device.stopWaiting == nil {
+				device.stopWaiting = self.clock.AfterFunc(interval-now.Sub(device.raisedAt), self.storageWaitedOut)
+			}
+		default:
+			raise = true
+			self.storageRaisedWithLock(state, now)
+		}
+	}()
+	if raise {
+		self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
+	}
+}
+
+// Notes state as raised at now and drops the queue-only event waiting, which state's count overtakes.
+func (self *Sidecar) storageRaisedWithLock(state *SidecarStorageState, now time.Time) {
+	device := &self.storage
+	device.raised = state.clone()
+	device.raisedAt = now
+	if device.stopWaiting != nil {
+		device.stopWaiting()
+		device.stopWaiting = nil
+	}
+}
+
+// The queue-only event's interval ended: raises the state as it is now, unless an event raised meanwhile carried it.
+func (self *Sidecar) storageWaitedOut() {
+	state := self.StorageStatus()
+	device := &self.storage
+	raise := false
+	func() {
+		device.stateLock.Lock()
+		defer device.stateLock.Unlock()
+		if device.stopWaiting == nil {
+			// an event raised meanwhile took its place
+			return
+		}
+		device.stopWaiting = nil
+		if storageStatesEqual(device.raised, state) {
+			return
+		}
+		raise = true
+		self.storageRaisedWithLock(state, self.clock.Now())
+	}()
+	if raise {
+		self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
+	}
+}
