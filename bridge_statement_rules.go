@@ -365,6 +365,13 @@ type BridgeLedgerReader struct {
 	FormedThrough uint64
 	// Nil is the defaults.
 	Settings *BridgeLedgerSettings
+	// The network whose addresses §17.4's Community derivation binds within the store (D-BRIDGE-30, QD-1681): a claim
+	// that is no derivation of its claimant's sidecar_id in the network (CommunityBridgeDerivationOf) is refused, as
+	// a claim another took first is. Every reader of a store must agree on it, or two would fold one log apart, so it
+	// is set only from a signed Community marker every reader verifies; no signed record carries one yet
+	// (.stack/questions/storage-bridge-derive-community-marker.md), so nothing sets it and within a store the first
+	// claim wins, the derivation checked on cross-island inputs alone (CheckCommunityBridgeClaim). Nil checks none.
+	CommunityNetworkId *Id
 }
 
 // One overlay address, live or a tombstone.
@@ -849,6 +856,11 @@ func (self *BridgeLedger) applyAddress(entry *BridgeLedgerEntry) error {
 	}
 	if !bridgeHostBitsValid(hostBits) {
 		return errors.New("no host address: in the block's services, or ending in 0 or 255")
+	}
+	if networkId := self.reader.CommunityNetworkId; networkId != nil {
+		if _, err := CommunityBridgeDerivationOf(*networkId, statement.Subject, hostBits); err != nil {
+			return errors.New("on Community an address is a derivation of its sidecar's id")
+		}
 	}
 	if !self.hostBitsFree(hostBits, statement) {
 		return errors.New("the address is held or a tombstone: the first claim in log order wins")

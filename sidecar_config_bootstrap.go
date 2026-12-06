@@ -164,6 +164,8 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 			return running.Sign(purpose, signedType, body, nil)
 		},
 		Publisher: logClient, Projection: logClient,
+		// an island's first head takes the network's derived block (bridge_address_policy.go)
+		Community: island,
 		First: &ConfigFirstHead{
 			Initialize: func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error) {
 				if len(draft.SignedPush) != 0 {

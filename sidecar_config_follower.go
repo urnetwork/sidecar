@@ -819,7 +819,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 			},
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
-			BridgeBlock: WithBridgeBlock,
+			BridgeBlock: self.sidecar.withBridgeBlock,
 		}
 		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
 			args.BridgeFold = judge.Fold
