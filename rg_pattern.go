@@ -103,12 +103,13 @@ type rgPatternHit struct {
 // An immutable compiled pattern set. The syntax is retained for conservative
 // candidate extraction. Synthetic captures only carry assertions or byte classes.
 type rgCompiledPatterns struct {
-	expression  *syntax.Regexp
-	program     *rgPatternProgram
-	multiline   bool
-	invertMatch bool
-	hasMaxCount bool
-	maxCount    uint64
+	expression      *syntax.Regexp
+	program         *rgPatternProgram
+	multiline       bool
+	invertMatch     bool
+	hasMaxCount     bool
+	maxCount        uint64
+	maxCountByMatch bool
 }
 
 // One scoped Rust-dialect flag set.
@@ -210,9 +211,28 @@ func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSett
 		return nil, err
 	}
 	compiled := &rgCompiledPatterns{expression: expression, program: executable, multiline: args.Multiline, invertMatch: args.InvertMatch}
+	// Ripgrep's multiline strategy treats LF as possible if a match can
+	// consume it or the pattern contains a line or text anchor.
+	usesMultilineQuota := func() bool {
+		for _, instruction := range executable.instructions {
+			switch instruction.op {
+			case rgPatternByte:
+				if instruction.byteRange.lo <= '\n' && '\n' <= instruction.byteRange.hi {
+					return true
+				}
+			case rgPatternAssert:
+				switch instruction.assertion {
+				case rgAssertBeginText, rgAssertEndText, rgAssertBeginLine, rgAssertEndLine, rgAssertBeginCrLf, rgAssertEndCrLf:
+					return true
+				}
+			}
+		}
+		return false
+	}
 	if args.MaxCount != nil {
 		compiled.hasMaxCount = true
 		compiled.maxCount = *args.MaxCount
+		compiled.maxCountByMatch = args.Multiline && !args.InvertMatch && usesMultilineQuota()
 	}
 	return compiled, nil
 }
@@ -1784,7 +1804,7 @@ func (self *rgCompiledPatterns) scanMultiline(ctx context.Context, machine *rgPa
 		return true
 	}
 
-	for {
+	for !self.maxCountByMatch || count < self.maxCount {
 		span, ok, err := matches.take(ctx)
 		if err != nil {
 			return err
@@ -1804,7 +1824,9 @@ func (self *rgCompiledPatterns) scanMultiline(ctx context.Context, machine *rgPa
 			continue
 		}
 		newSelection := coveredEnd <= first.text.Start
-		if newSelection {
+		// The match quota precedes grouping. A later match can extend the
+		// selected lines even when it starts within a previous selection.
+		if self.maxCountByMatch || newSelection {
 			if self.hasMaxCount && count == self.maxCount {
 				return nil
 			}

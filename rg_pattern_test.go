@@ -340,6 +340,72 @@ func TestRgPatternMultilineSelection(t *testing.T) {
 	if !slices.Equal(hits, want) {
 		t.Errorf("multiline inversion returned %+v, want %+v", hits, want)
 	}
+	hits = rgTestPatternHits(t, rgTestCompilePatterns(t, "-Uvm1", "a\\nb"), "first\na\nb\n")
+	want = []rgPatternHit{{LineNumber: 1, Text: rgPatternSpan{Start: 0, End: 6}, StartsSelection: true}}
+	if !slices.Equal(hits, want) {
+		t.Errorf("inverted multiline max count returned %+v, want %+v", hits, want)
+	}
+}
+
+// Ripgrep 15.2.0 charges the overlapping match before coalescing its lines.
+// The first admitted match selects one line, while the second extends the
+// same selection to the next line.
+func TestRgPatternTrueMultilineMatchLimit(t *testing.T) {
+	const text = "x a\nb\n"
+	const pattern = "x|a\nb"
+	all := []rgPatternHit{
+		{LineNumber: 1, Text: rgPatternSpan{Start: 0, End: 4}, Match: rgPatternSpan{Start: 0, End: 1}, HasMatch: true, StartsSelection: true},
+		{LineNumber: 1, Text: rgPatternSpan{Start: 0, End: 6}, Match: rgPatternSpan{Start: 2, End: 5}, HasMatch: true},
+	}
+	cases := []struct {
+		flags    string
+		hitCount int
+	}{
+		{flags: "-Unm0", hitCount: 0},
+		{flags: "-Unm1", hitCount: 1},
+		{flags: "-Unm2", hitCount: 2},
+		{flags: "-Unom1", hitCount: 1},
+		{flags: "-Unom2", hitCount: 2},
+		{flags: "-Un", hitCount: 2},
+	}
+	for _, cell := range cases {
+		hits := rgTestPatternHits(t, rgTestCompilePatterns(t, cell.flags, pattern, "input"), text)
+		if want := all[:cell.hitCount]; !slices.Equal(hits, want) {
+			t.Errorf("%s returned %+v, want %+v", cell.flags, hits, want)
+		}
+	}
+}
+
+// -U keeps one quota unit per selected line when the regex can rule out
+// LF. The strategy still depends on the expression when its LF branch
+// never matches the file.
+func TestRgPatternMultilineFlagLimitStrategy(t *testing.T) {
+	const text = "x x\nx\n"
+	firstLine := rgPatternSpan{Start: 0, End: 4}
+	all := []rgPatternHit{
+		{LineNumber: 1, Text: firstLine, Match: rgPatternSpan{Start: 0, End: 1}, HasMatch: true, StartsSelection: true},
+		{LineNumber: 1, Text: firstLine, Match: rgPatternSpan{Start: 2, End: 3}, HasMatch: true},
+	}
+	cases := []struct {
+		flags    string
+		pattern  string
+		hitCount int
+	}{
+		{flags: "-m1", pattern: "x|^z", hitCount: 2},
+		{flags: "-Um1", pattern: "x", hitCount: 2},
+		{flags: "-Um1", pattern: "x|z.b", hitCount: 2},
+		{flags: "-Um1", pattern: "x|z\\nb", hitCount: 1},
+		{flags: "-Um1", pattern: "x|z(?-u:[\\n])b", hitCount: 1},
+		{flags: "-Um1", pattern: "x|z(?s:.)b", hitCount: 1},
+		{flags: "-Um1", pattern: "x|^z", hitCount: 1},
+		{flags: "-Um1", pattern: "x|\\Az", hitCount: 1},
+	}
+	for _, cell := range cases {
+		hits := rgTestPatternHits(t, rgTestCompilePatterns(t, cell.flags, cell.pattern, "input"), text)
+		if want := all[:cell.hitCount]; !slices.Equal(hits, want) {
+			t.Errorf("%s %q returned %+v, want %+v", cell.flags, cell.pattern, hits, want)
+		}
+	}
 }
 
 // Syntax and unsupported data produce typed errors with the original argument position.
