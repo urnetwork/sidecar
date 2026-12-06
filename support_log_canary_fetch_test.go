@@ -63,13 +63,14 @@ func TestWebFetchSupportLogTracksUnavailableClient(t *testing.T) {
 	if page != nil || FetchCodeOf(err) != FetchCodeUnreachable || !errors.Is(err, ErrComputeComponentUnavailable) {
 		t.Fatalf("the missing client returned page %v, error %v", page, err)
 	}
-	events := testSupportLogBundle(t, log, nil).Document.Events
-	if len(events) != 1 {
-		t.Fatalf("the ring holds %d events, want one fetch outcome", len(events))
+	document := testSupportLogBundle(t, log, nil).Document
+	opened := testSupportLogEvents(document, "support_log.opened")
+	if len(document.Events) != 2 || len(opened) != 1 {
+		t.Fatalf("the ring holds %d events and %d openings, want one opening and one fetch outcome", len(document.Events), len(opened))
 	}
-	event := events[0]
-	if event.Component != "fetch" || event.Code != "unavailable" || len(event.Fields) != 0 {
-		t.Fatalf("the ring holds %+v, want field-free fetch.unavailable", event)
+	outcomes := testSupportLogEvents(document, "fetch.unavailable")
+	if len(outcomes) != 1 || len(outcomes[0].Fields) != 0 {
+		t.Fatal("the ring must hold one field-free fetch.unavailable outcome")
 	}
 }
 
