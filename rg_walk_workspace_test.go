@@ -199,3 +199,46 @@ func TestRgWalkWorkspaceProtectedPathsAndLinks(t *testing.T) {
 		}
 	}
 }
+
+// A root-level body reader expires even when the workspace and search context are both still live.
+func TestRgWalkWorkspaceReadExpiresAfterEarlyStop(t *testing.T) {
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"visible": "body\n"})
+	var escaped func(int64) ([]byte, error)
+	ctx := t.Context()
+	result, err := rgWalkWorkspace(ctx, workspace, nil, rgWalkOptions{NoIgnore: true}, rgWalkTestSettings(), func(file rgWalkFile) bool {
+		escaped = file.read
+		return false
+	}, nil)
+	if err != nil || result.Stop != rgWalkVisitorStopped || result.FileCount != 1 || escaped == nil || ctx.Err() != nil || workspace.usable() != nil {
+		t.Fatalf("walk result %+v, %v", result, err)
+	}
+	if content, err := escaped(16); len(content) != 0 || !errors.Is(err, errRgWalkFileReadClosed) {
+		t.Errorf("escaped workspace reader returned %q, %v", content, err)
+	}
+}
+
+// Metadata-only traversal reports workspace removal even with unvisited names buffered after the first callback.
+func TestRgWalkWorkspaceRemovalStopsFileListing(t *testing.T) {
+	args, display, err := rgParseArgs([]string{"--files"}, defaultRgArgsSettings())
+	if err != nil || display != rgArgsDisplayNone || args == nil || args.Mode != rgArgsModeFiles {
+		t.Fatalf("arguments: %+v, %v, %v", args, display, err)
+	}
+	for _, keepGoing := range []bool{true, false} {
+		workspace := rgWalkWorkspaceFixture(t, map[string]string{"a": "first\n", "b": "second\n"})
+		var names []string
+		result, err := rgWalkWorkspace(t.Context(), workspace, args.Paths, rgWalkOptions{Hidden: args.Hidden, NoIgnore: args.NoIgnore},
+			rgWalkTestSettings(), func(file rgWalkFile) bool {
+				names = append(names, file.Path)
+				if err := workspace.Remove(); err != nil {
+					t.Error(err)
+				}
+				return keepGoing
+			}, func(issue rgWalkIssue) bool {
+				t.Errorf("unexpected issue %v", issue)
+				return false
+			})
+		if !errors.Is(err, ErrHarnessWorkspaceRemoved) || result.FileCount != 1 || !slices.Equal(names, []string{"a"}) {
+			t.Errorf("keepGoing=%v, names %q, result %+v, %v", keepGoing, names, result, err)
+		}
+	}
+}

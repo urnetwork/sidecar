@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Limits owned by one search. Directory counts include entries that filters subsequently skip.
@@ -31,6 +32,7 @@ type rgWalkOptions struct {
 
 // A bounded, authorized directory handle. Entry names are single components.
 type rgWalkDirectory interface {
+	usable(context.Context) error
 	entry(context.Context, string) (rgWalkEntry, error)
 	entries(context.Context, int) ([]rgWalkEntry, error)
 	openDirectory(context.Context, rgWalkEntry) (rgWalkDirectory, error)
@@ -53,7 +55,7 @@ type rgWalkOperand struct {
 	err           error
 }
 
-// A file offered by the walker. Its read function is available during the visitor call.
+// A file offered by the walker. The visitor's return closes the reader and cancels outstanding reads.
 type rgWalkFile struct {
 	Path        string
 	DisplayPath string
@@ -82,6 +84,7 @@ const (
 )
 
 // Counts describe the directories fully listed and the file visits begun before the stop.
+// A complete walk also requires a nil error from its source.
 type rgWalkResult struct {
 	Stop            rgWalkStop
 	ListedCount     int
@@ -94,16 +97,19 @@ var (
 	errRgWalkReadLimit      = errors.New("rg: file byte limit reached")
 	errRgWalkIrregular      = errors.New("rg: expected a regular file or directory")
 	errRgWalkChanged        = errors.New("rg: workspace entry changed during the walk")
+	errRgWalkFileReadClosed = errors.New("rg: the file visit has ended")
 )
 
 // Holds the budget and visitors for one walk.
 type rgWalker struct {
 	ctx        context.Context
+	root       rgWalkDirectory
 	settings   rgWalkSettings
 	options    rgWalkOptions
 	visitFile  func(rgWalkFile) bool
 	visitIssue func(rgWalkIssue) bool
 	result     rgWalkResult
+	terminal   error
 }
 
 // Offers each eligible file in operand order, walking directories in byte-sorted depth-first order.
@@ -112,7 +118,7 @@ func rgWalk(ctx context.Context, root rgWalkDirectory, operands []rgWalkOperand,
 		settings.MaxIgnoreFileByteCount < 0 || settings.MaxIgnoreByteCount < 0 || visitFile == nil {
 		return rgWalkResult{}, errors.New("rg: invalid walk limits or visitor")
 	}
-	self := rgWalker{ctx: ctx, settings: settings, options: options, visitFile: visitFile, visitIssue: visitIssue}
+	self := rgWalker{ctx: ctx, root: root, settings: settings, options: options, visitFile: visitFile, visitIssue: visitIssue}
 	if len(operands) == 0 {
 		operands = []rgWalkOperand{{path: "."}}
 	}
@@ -120,14 +126,21 @@ func rgWalk(ctx context.Context, root rgWalkDirectory, operands []rgWalkOperand,
 		if !self.active() {
 			break
 		}
-		self.operand(root, operand, len(operands) > 1)
+		self.operand(operand, len(operands) > 1)
 	}
-	return self.result, ctx.Err()
+	if self.terminal == nil {
+		self.terminal = root.usable(ctx)
+	}
+	return self.result, self.terminal
 }
 
-// Checks the context and any limit or visitor stop before another directory operation.
+// Rechecks the source lifetime before using directory entries already in memory.
 func (self *rgWalker) active() bool {
-	return self.result.Stop == rgWalkComplete && self.ctx.Err() == nil
+	if self.result.Stop != rgWalkComplete || self.terminal != nil {
+		return false
+	}
+	self.terminal = self.root.usable(self.ctx)
+	return self.terminal == nil
 }
 
 // Reports a recoverable traversal error without exposing an unauthorized path.
@@ -138,13 +151,13 @@ func (self *rgWalker) issue(issue rgWalkIssue) {
 }
 
 // Resolves an operand one component at a time. An explicit file bypasses discovery filters.
-func (self *rgWalker) operand(root rgWalkDirectory, operand rgWalkOperand, prefixFile bool) {
+func (self *rgWalker) operand(operand rgWalkOperand, prefixFile bool) {
 	if operand.err != nil {
 		self.issue(rgWalkIssue{Err: operand.err})
 		return
 	}
-	directory := root
-	directories := []rgWalkDirectory{root}
+	directory := self.root
+	directories := []rgWalkDirectory{self.root}
 	defer func() {
 		for index := len(directories) - 1; index > 0; index -= 1 {
 			directories[index].close()
@@ -292,28 +305,69 @@ func (self *rgWalker) directory(directory rgWalkDirectory, scope rgWalkIgnore, p
 			self.issue(rgWalkIssue{Path: childDisplay, Err: err})
 			continue
 		}
-		childScope := self.enter(scope, child, entry.name, childDisplay)
-		self.directory(child, childScope, childPath, childDisplay, depth+1)
-		child.close()
+		func() {
+			defer child.close()
+			childScope := self.enter(scope, child, entry.name, childDisplay)
+			self.directory(child, childScope, childPath, childDisplay, depth+1)
+		}()
 	}
 }
 
-// Offers a regular file with a reader tied to its parent directory's lifetime.
+// Offers a reader for this visit and drains its admitted reads before releasing the directory.
 func (self *rgWalker) file(directory rgWalkDirectory, entry rgWalkEntry, path string, display string, explicit bool, prefix bool) {
 	if !self.active() {
 		return
 	}
 	self.result.FileCount += 1
+	var stateLock sync.Mutex
+	var activeReads sync.WaitGroup
+	var readContext context.Context
+	var cancelReads context.CancelFunc
+	closed := false
 	file := rgWalkFile{
 		Path: path, DisplayPath: display, Explicit: explicit, PrefixPath: prefix,
 		read: func(limit int64) ([]byte, error) {
-			if err := self.ctx.Err(); err != nil {
+			ctx, err := func() (context.Context, error) {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				if closed {
+					return nil, errRgWalkFileReadClosed
+				}
+				if err := self.ctx.Err(); err != nil {
+					return nil, err
+				}
+				if readContext == nil {
+					readContext, cancelReads = context.WithCancel(self.ctx)
+				}
+				activeReads.Add(1)
+				return readContext, nil
+			}()
+			if err != nil {
 				return nil, err
 			}
-			return directory.readFile(self.ctx, entry.name, limit)
+			defer activeReads.Done()
+			content, err := directory.readFile(ctx, entry.name, limit)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return content, err
 		},
 	}
-	if !self.visitFile(file) {
+	keepGoing := func() bool {
+		defer func() {
+			func() {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				closed = true
+				if cancelReads != nil {
+					cancelReads()
+				}
+			}()
+			activeReads.Wait()
+		}()
+		return self.visitFile(file)
+	}()
+	if !keepGoing {
 		self.result.Stop = rgWalkVisitorStopped
 	}
 }
