@@ -143,10 +143,11 @@ func echoMcpMode(daemon *sidecar.Daemon) {
 	})
 }
 
-// Bare ur on a terminal prints help and reaches no daemon (owner decision 57).
+// Bare ur on fully terminal streams prints help while the console entry is unavailable.
 func TestBareUrHelpsOnPty(t *testing.T) {
 	cli, stdout, _ := newTestUrCli(filepath.Join(shortTestDirectory(t), "none"))
 	cli.stdinIsTerminal = func() bool { return true }
+	cli.stdoutIsTerminal = func() bool { return true }
 	dialed := false
 	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
 		dialed = true

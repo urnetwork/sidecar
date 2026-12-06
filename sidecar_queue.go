@@ -45,6 +45,7 @@ type sidecarComponentQueue struct {
 	byteCount    int64
 	counters     *sidecarQueueCounters
 	log          Logger
+	boundary     sidecarWorkBoundary
 	// one slot: the worker's wake, which an offer fills and never waits on
 	notify chan struct{}
 	done   chan struct{}
@@ -57,7 +58,7 @@ type sidecarComponentQueue struct {
 
 // A running queue that holds at most messageCount items and byteCount bytes, its worker running each item with a
 // ctx that ends with ctx or closeAndWait.
-func newSidecarComponentQueue(ctx context.Context, messageCount int, byteCount int64, counters *sidecarQueueCounters, log Logger) *sidecarComponentQueue {
+func newSidecarComponentQueue(ctx context.Context, messageCount int, byteCount int64, counters *sidecarQueueCounters, log Logger, boundaries ...sidecarWorkBoundary) *sidecarComponentQueue {
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &sidecarComponentQueue{
 		ctx:          cancelCtx,
@@ -68,6 +69,9 @@ func newSidecarComponentQueue(ctx context.Context, messageCount int, byteCount i
 		log:          log,
 		notify:       make(chan struct{}, 1),
 		done:         make(chan struct{}),
+	}
+	if len(boundaries) != 0 {
+		self.boundary = boundaries[0]
 	}
 	go self.run()
 	return self
@@ -82,6 +86,9 @@ func (self *sidecarComponentQueue) offer(byteCount int, run func(ctx context.Con
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed || self.messageCount <= len(self.items) || self.byteCount < self.queuedByteCount+itemByteCount {
+			return false
+		}
+		if self.boundary != nil && !self.boundary.allowsItem() {
 			return false
 		}
 		self.items = append(self.items, sidecarQueueItem{byteCount: itemByteCount, run: run})
@@ -137,6 +144,15 @@ func (self *sidecarComponentQueue) run() {
 
 // Runs one item, keeping a panic to it.
 func (self *sidecarComponentQueue) runItem(item sidecarQueueItem) {
+	if self.boundary != nil {
+		release, allowed := self.boundary.beginItem()
+		if !allowed {
+			self.counters.droppedCount.Add(1)
+			self.counters.droppedByteCount.Add(uint64(item.byteCount))
+			return
+		}
+		defer release()
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			self.counters.panicCount.Add(1)
