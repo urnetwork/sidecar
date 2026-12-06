@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime/pprof"
 	"slices"
 	"testing"
 	"time"
@@ -55,6 +56,28 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 	})
 
 	world, engines, writer, reader := newDaemonHarnessBenchWorld(t, appVersion)
+	var agent sidecar.HarnessAgent
+	// Join the writer and its Harness before testing cancels the world and the engine services unregister.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), urTestTimeout)
+		defer cancel()
+		if agent != nil {
+			agent.Abort()
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Errorf("the agent did not settle before writer close: %v", err)
+			}
+			// The recorder observes work updates. Let the settled turn's final update publish on the fixture clock
+			// before Harness.Close joins that delivery.
+			world.net.Clock().Advance(sidecar.DefaultHarnessSettings().WorkUpdateMinInterval)
+		}
+		if err := writer.CloseAndWait(ctx); err != nil {
+			var stacks bytes.Buffer
+			if dumpErr := pprof.Lookup("goroutine").WriteTo(&stacks, 2); dumpErr != nil {
+				t.Errorf("capture goroutines waiting during writer close: %v", dumpErr)
+			}
+			t.Errorf("the native writer did not close: %v\n%s", err, stacks.String())
+		}
+	}()
 	writerId, readerId := writer.Identity().SidecarId, reader.Identity().SidecarId
 	memberId := world.networks[0].Owner().MemberId
 	keys, err := urDaemonGkmClient(writer)
@@ -123,7 +146,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := harness.NewAgent(world.ctx, &sidecar.HarnessAgentSpec{
+	agent, err = harness.NewAgent(world.ctx, &sidecar.HarnessAgentSpec{
 		Name: "bench-cut-planner", Model: computetest.ScriptedModelDefaultName, Tools: []string{sidecar.AgentToolWorkPlan},
 	})
 	if err != nil {
@@ -215,6 +238,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 	if !reflect.DeepEqual(later.ModelCalls[:2], before.ModelCalls) || later.ModelCalls[2].Entry.Seq <= cut.Last.Seq {
 		t.Fatal("the new cutoff did not retain the two original model calls and add the later call")
 	}
+	t.Logf("verified two calls and the signed tool evidence at the original cutoff %d, and three calls at the later cutoff %d", cut.Last.Seq, laterCut.Last.Seq)
 }
 
 // Starts two native devices with independent stores and one owner's signed admission log.
