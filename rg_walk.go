@@ -59,7 +59,7 @@ type rgWalkFile struct {
 	DisplayPath string
 	Explicit    bool
 	PrefixPath  bool
-	read        func(context.Context, int64) ([]byte, error)
+	read        func(int64) ([]byte, error)
 }
 
 // One traversal error or an ignore-file issue. Ignore issues are warnings.
@@ -163,7 +163,7 @@ func (self *rgWalker) operand(root rgWalkDirectory, operand rgWalkOperand, prefi
 			self.issue(rgWalkIssue{Path: operand.display, Err: err})
 			return
 		}
-		if !entry.mode.IsDir() {
+		if entry.mode.Type() != fs.ModeDir {
 			if index == len(components)-1 && !operand.directoryOnly && entry.mode.IsRegular() {
 				self.file(directory, entry, operand.path, operand.display, true, prefixFile)
 			} else {
@@ -269,7 +269,7 @@ func (self *rgWalker) directory(directory rgWalkDirectory, scope rgWalkIgnore, p
 		if !self.active() {
 			return
 		}
-		isDirectory := entry.mode.IsDir()
+		isDirectory := entry.mode.Type() == fs.ModeDir
 		if !isDirectory && !entry.mode.IsRegular() {
 			continue
 		}
@@ -306,8 +306,11 @@ func (self *rgWalker) file(directory rgWalkDirectory, entry rgWalkEntry, path st
 	self.result.FileCount += 1
 	file := rgWalkFile{
 		Path: path, DisplayPath: display, Explicit: explicit, PrefixPath: prefix,
-		read: func(ctx context.Context, limit int64) ([]byte, error) {
-			return directory.readFile(ctx, entry.name, limit)
+		read: func(limit int64) ([]byte, error) {
+			if err := self.ctx.Err(); err != nil {
+				return nil, err
+			}
+			return directory.readFile(self.ctx, entry.name, limit)
 		},
 	}
 	if !self.visitFile(file) {

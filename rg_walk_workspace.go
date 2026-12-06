@@ -110,7 +110,7 @@ func (self *rgWalkWorkspaceDirectory) openDirectory(ctx context.Context, entry r
 	if err != nil {
 		return nil, harnessWorkspaceError(err)
 	}
-	if !before.IsDir() {
+	if before.Mode().Type() != fs.ModeDir {
 		return nil, errRgWalkChanged
 	}
 	// Resolving the name as a directory component also refuses special files during the open.
@@ -203,7 +203,7 @@ func (self *rgWalkWorkspaceDirectory) gitRoot() bool {
 		return false
 	}
 	info, err := self.root.Lstat(".git")
-	return err == nil && (info.IsDir() || info.Mode().IsRegular())
+	return err == nil && (info.Mode().Type() == fs.ModeDir || info.Mode().IsRegular())
 }
 
 // Releases an owned subdirectory handle.

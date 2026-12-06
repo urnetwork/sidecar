@@ -203,6 +203,9 @@ func TestRgWalkCancellationReleasesOpenedDirectory(t *testing.T) {
 	defer cancel()
 	result, err := rgWalk(ctx, root, nil, rgWalkOptions{NoIgnore: true}, rgWalkTestSettings(), func(file rgWalkFile) bool {
 		cancel()
+		if content, err := file.read(16); len(content) != 0 || !errors.Is(err, context.Canceled) {
+			t.Errorf("read after cancellation returned %q, %v", content, err)
+		}
 		return true
 	}, nil)
 	if !errors.Is(err, context.Canceled) || result.FileCount != 1 || !slices.Equal(log, []string{"list ", "open a", "list a", "close a"}) {

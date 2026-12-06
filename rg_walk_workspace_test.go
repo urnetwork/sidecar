@@ -118,12 +118,12 @@ func TestRgWalkWorkspaceComposesMatcherAndLineOutput(t *testing.T) {
 		var stdout []byte
 		result, err := rgWalkWorkspace(t.Context(), workspace, args.Paths, rgWalkOptions{Hidden: args.Hidden, NoIgnore: args.NoIgnore},
 			rgWalkTestSettings(), func(file rgWalkFile) bool {
-				content, err := file.read(t.Context(), int64(len("miss\nhit\n")))
+				content, err := file.read(int64(len("miss\nhit\n")))
 				if err != nil {
 					t.Errorf("%s read: %v", file.DisplayPath, err)
 					return false
 				}
-				if short, err := file.read(t.Context(), int64(len(content))-1); !errors.Is(err, errRgWalkReadLimit) || len(short) != 0 {
+				if short, err := file.read(int64(len(content)) - 1); !errors.Is(err, errRgWalkReadLimit) || len(short) != 0 {
 					t.Errorf("short read of %s: %q, %v", file.DisplayPath, short, err)
 				}
 				_, err = rgPrintLines(t.Context(), args, compiled, content, rgPrintLineOptions{Path: file.DisplayPath, PrefixPath: file.PrefixPath},
@@ -177,7 +177,7 @@ func TestRgWalkWorkspaceProtectedPathsAndLinks(t *testing.T) {
 			if err := workspace.root.Symlink(target, "safe"); err != nil {
 				t.Fatal(err)
 			}
-			if content, err := file.read(t.Context(), 128); !errors.Is(err, errRgWalkIrregular) || len(content) != 0 {
+			if content, err := file.read(128); !errors.Is(err, errRgWalkIrregular) || len(content) != 0 {
 				t.Errorf("replaced path read %q, %v", content, err)
 			}
 			return true
