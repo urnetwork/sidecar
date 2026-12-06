@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build sidecar_testhooks && !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // The storage service (storage_service.go) on T2's fake disk (FS-127's service clauses, FS-128's island): two engines
 // a test host builds through SidecarStorageEngines over the ServiceHost the service fills, reached through DialStream
