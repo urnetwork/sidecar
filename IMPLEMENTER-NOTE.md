@@ -11,13 +11,13 @@ The goal now is to build the newest Harness pieces (rg over EVS and the intent a
   RG-INTENT-*HANDOFF.md; design only, no Harness code yet). The integration test checkpoint is 16070137 to ca3c9938.
 - mmm `site/minimal-hero-1204` 3dae19b1d and `site/ripple-heading-1205` b54624f14: both on main (3f566edf0, 58b5c2d56),
   approved by the owner. The outbound focus d7e496bd4 is on main as 410cd422f.
-- mmm `site/own-ur-peace-1205` de088f781 (pushed, not merged): the heading reads "Privacy Rebuilt" in six languages, the
-  badge is gone, the cap is back to 15vw, and the renderer is vivid at the top, with thinner outlines, the white, light
-  blue, light yellow and magenta palette, and refraction (?refract=).
+- mmm `site/own-ur-peace-1205` de088f781 and 256573c5f, on main as f4317734e (the owner: "the default is good. let's
+  ship this one"): the heading reads "Privacy Rebuilt" in six languages, the badge is gone, the cap is back to 15vw,
+  vivid at the top, outlines at half width, the white, light blue, light yellow and magenta palette, REFRACT 0.3 em.
 
 ## Left, in order
-1. The owner reviews de088f781 and picks the refraction length. Only the owner merges it to mmm main. Then refresh
-   tests/hero-baseline (node tests/hero-scroll-parity.mjs --update) and FOCUS-SITE-HANDOFF.md, which describes the old hero.
+1. The new hero ships with the next ur.io roll. Refresh tests/hero-baseline (node tests/hero-scroll-parity.mjs
+   --update) and FOCUS-SITE-HANDOFF.md, which still describes the old hero.
 2. Build ur.io/cli: DESIGN-UI.md "CLI page", mock w-cli in design/mocks/ui-site.html. The 10x and 5x points carry no
    numbers until the bench has measured them (Q-UI-109; SITE-7 checks this).
 3. outbound: bring outbound/lib/deck.mjs to the new focus, then run `node build.mjs deck` (DECPLAN.html).
@@ -31,8 +31,8 @@ The goal now is to build the newest Harness pieces (rg over EVS and the intent a
   compare with competitors. `grep` is an alias of rg with grep's syntax, and search gets a regex mode. `ask_person`
   offers a recommended answer, and plan first works per prompt and per program.
 - Open: Q-REPO-6 (Linux updates without apt or yum); HANDOFF.md §1's Q-SDK-7 and Q-BRIDGE-8 are now decided (215, 216, 484).
-  Also open: a baseline for "10x value per API dollar", a definition of "deviations", mmm/outbound/PLAN.md §2's two
-  owner items, and the hero's refraction length.
+  Also open: a baseline for "10x value per API dollar", a definition of "deviations", and mmm/outbound/PLAN.md §2's
+  two owner items.
 
 ## Run and check
 - sidecar: ./test.sh (merge cadence: race, testhooks, leak), then make check.
@@ -40,6 +40,6 @@ The goal now is to build the newest Harness pieces (rg over EVS and the intent a
   plain. Then run node --test tests/locales.test.mjs (15/15 on de088f781) and node tests/hero-scroll-parity.mjs.
 
 ## Risks
-- de088f781 is a snapshot taken while the renderer was still being tuned. Check the worktree before building on it.
+- de088f781 was a snapshot taken mid-tuning; 256573c5f is the approved state (the ?palette= and ?refract= switches are gone).
 - WebGL cost on weak desktops. Native speakers should check the five translations of "Privacy Rebuilt".
 - rg must print the same with the index on and off, and every change must show in the next search (FIND-4).
