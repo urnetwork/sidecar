@@ -143,6 +143,8 @@ func (self *EvsEngine) reseedRoutes() []*EvsRoute {
 type reseedAttempt struct {
 	// The unrestored RepoDelete a restorable repo's repo/ names while it takes its history; nil for a live repo.
 	deletion *EvsRepoDeletionFacts
+	// A migration's take row (migrate.go): the repo arriving, and 5c's storage limit kept (owner decision 816).
+	migration bool
 	// Each new segment's object size on the segment cluster, by id, read once per attempt; one seg/ does not hold has
 	// no entry.
 	segments     map[[32]byte]int64
@@ -555,6 +557,8 @@ func (self *pushAttempt) checkReseed() *EvsCheckRefusal {
 		},
 		self.checkReseedRepo,
 		checkRefTable,
+		// a migration keeps the quota gate, which a recovery's re-seed skips (QD-084)
+		self.checkMigrationStorageLimit,
 		// format 2's gate and 5c (reseed_format2.go); a format-1 push passes
 		self.checkReseedFormat2,
 		checkReseedPins,
@@ -618,6 +622,19 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 	repo := view.Repo
 	if repo == nil {
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, "no repo/ read")
+	}
+	if self.reseed.migration {
+		// the take row's: arriving alone, which the route read first and 5c reads again on the attempt's own repo/
+		if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+			if refusal := checkMigrationState(repo); refusal != nil {
+				return refusal
+			}
+			return checkRepoState(repo, view.InstanceFormat)
+		}
+		if view.InstanceFormat < repo.GetFormat() {
+			return newEvsCheckRefusal(EvsCheckReasonRepoFormat, fmt.Sprintf("a repo of format %d at an instance of format %d", repo.GetFormat(), view.InstanceFormat))
+		}
+		return nil
 	}
 	if repo.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED {
 		deletion := self.reseed.deletion
@@ -1255,4 +1272,13 @@ func reseedStatementFrame(refId sidecar.Id, statement []byte) *protocol.EvsReadF
 		Id:   refId.Bytes(),
 		Body: statement,
 	}}
+}
+
+// 5c's storage limit for a migration's push (migrate.go): the push route's own check, judged on the network the
+// destination's token names; nil for a recovery's re-seed, which passes at the limit (QD-084).
+func (self *pushAttempt) checkMigrationStorageLimit(view *PushView) *EvsCheckRefusal {
+	if !self.reseed.migration {
+		return nil
+	}
+	return checkStorageLimit(view)
 }
