@@ -218,6 +218,19 @@ func (self *RecordReadEntry) BodySource() BlobSource {
 	return nil
 }
 
+// The body as stored, whole: Body, or BodyBlob read whole for a caller that parses it as a message anyway, such as
+// session_reader.go's pieces. Nil where neither holds it or the blob's read fails.
+func (self *RecordReadEntry) BodyBytes() []byte {
+	if self.BodyBlob == nil {
+		return self.Body
+	}
+	body, err := RecordStreamBytes(self.BodyBlob)
+	if err != nil {
+		return nil
+	}
+	return body
+}
+
 // The bytes body_commitment opens with beside Salt (§16.8's disclosure row): the body as stored, and for an
 // agent-signed entry, version 2 or 3, the AgentSignedBody holding it. What an Opening, a packet or an export with bodies carries; nil without the
 // key and once erased. The reader's own bytes: a caller copies before it keeps them.

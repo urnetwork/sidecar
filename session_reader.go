@@ -235,9 +235,9 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			switch {
 			case entry.BodyInvalid:
 				node.Invalid = fmt.Errorf("%w: a body that does not open or commit", ErrSessionNodeInvalid)
-			case entry.Body != nil:
+			case entry.BodySource() != nil:
 				body := &protocol.SessionEntryBody{}
-				if err := proto.Unmarshal(entry.Body, body); err != nil {
+				if err := proto.Unmarshal(entry.BodyBytes(), body); err != nil {
 					node.Invalid = fmt.Errorf("%w: a body that does not parse", ErrSessionNodeInvalid)
 				} else {
 					node.Body = body
@@ -249,18 +249,18 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			view.Nodes = append(view.Nodes, node)
 		case RecordKindSessionBlob:
 			blob := &SessionReadBlob{EntryId: entry.EntryId, State: entry.State}
-			if entry.Body != nil && !entry.BodyInvalid {
+			if entry.BodySource() != nil && !entry.BodyInvalid {
 				body := &protocol.SessionBlobBody{}
-				if proto.Unmarshal(entry.Body, body) == nil {
+				if proto.Unmarshal(entry.BodyBytes(), body) == nil {
 					blob.Body = body
 				}
 			}
 			view.Blobs[entry.EntryId] = blob
 		case RecordKindModelCall:
 			call := &SessionReadCall{EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(), TimeMillis: header.GetTimeMillis()}
-			if entry.Body != nil && !entry.BodyInvalid {
+			if entry.BodySource() != nil && !entry.BodyInvalid {
 				body := &protocol.ModelCallBody{}
-				if proto.Unmarshal(entry.Body, body) == nil {
+				if proto.Unmarshal(entry.BodyBytes(), body) == nil {
 					call.Body = body
 				}
 			}
