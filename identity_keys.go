@@ -79,11 +79,11 @@ type sidecarIdentityKeys struct {
 
 // Fresh keys for a new sidecar: a new identity key and its first ClientKey, drawn from random.
 func newSidecarIdentityKeys(random io.Reader) (*sidecarIdentityKeys, error) {
-	identitySeed, err := newSidecarKeySeed(random, "identity_key")
+	identitySeed, err := newSidecarKeySeed(random, "identity_key", bridge.SigningSeedByteCount)
 	if err != nil {
 		return nil, err
 	}
-	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey")
+	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey", ed25519.SeedSize)
 	if err != nil {
 		clear(identitySeed)
 		return nil, err
@@ -93,16 +93,17 @@ func newSidecarIdentityKeys(random io.Reader) (*sidecarIdentityKeys, error) {
 
 // The same identity key with a new ClientKey, for generation n+1: re-enrollment, pairing, fallback (§5.5, §5.8).
 func (self *sidecarIdentityKeys) withNewClientKey(random io.Reader) (*sidecarIdentityKeys, error) {
-	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey")
+	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey", ed25519.SeedSize)
 	if err != nil {
 		return nil, err
 	}
 	return &sidecarIdentityKeys{identitySeed: bytes.Clone(self.identitySeed), clientKeySeed: clientKeySeed}, nil
 }
 
-// A new Ed25519 seed from random, reported to the privacy harness as the key kind names it.
-func newSidecarKeySeed(random io.Reader, kind string) ([]byte, error) {
-	seed := make([]byte, ed25519.SeedSize)
+// A new key seed of seedByteCount bytes from random, reported to the privacy harness as the key kind names it.
+// The identity key's seed is the signing seam's; the ClientKey and agent subkeys stay Ed25519 seeds.
+func newSidecarKeySeed(random io.Reader, kind string, seedByteCount int) ([]byte, error) {
+	seed := make([]byte, seedByteCount)
 	if _, err := io.ReadFull(random, seed); err != nil {
 		return nil, fmt.Errorf("no randomness for a key: %w", err)
 	}

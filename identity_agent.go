@@ -331,7 +331,7 @@ func (self *Sidecar) mintAgentSubkeyWithLock(secrets SidecarSecrets, identity *S
 	if identityRecord.identity.SidecarId != identity.SidecarId {
 		return nil, nil, fmt.Errorf("agent subkey: %w", errSidecarIdentityFormat)
 	}
-	seed, err := newSidecarKeySeed(rand.Reader, "agent_subkey")
+	seed, err := newSidecarKeySeed(rand.Reader, "agent_subkey", ed25519.SeedSize)
 	if err != nil {
 		return nil, nil, err
 	}
