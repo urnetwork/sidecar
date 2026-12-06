@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,31 +21,86 @@ func testHarnessAskTools() map[string]*HarnessToolSpec {
 
 // Supplies checked identities for the fsynced test journal used by the scripted loop.
 func (self *harnessTestJournal) questionEntryIdentity(_ context.Context, runId Id, key string) harnessQuestionEntryIdentity {
-	node := self.node(runId, key)
-	if node == nil {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.questionEntryIdentityWithLock(runId, key)
+}
+
+func (self *harnessTestJournal) questionEntryIdentityWithLock(runId Id, key string) harnessQuestionEntryIdentity {
+	path, err := self.questionPathWithLock(runId, key)
+	if err != nil || len(path) == 0 {
 		return harnessQuestionEntryIdentity{}
 	}
-	encoded, err := node.Entry.Json()
-	if err != nil {
+	leaf := path[len(path)-1]
+	if leaf.RunId != runId || leaf.untrustedAccounting {
 		return harnessQuestionEntryIdentity{}
 	}
-	item := sha256.Sum256(encoded)
-	chain := sha256.Sum256(append([]byte(runId.String()+key), encoded...))
+	var item, chain [sha256.Size]byte
+	for _, node := range path {
+		encoded, err := node.Entry.Json()
+		if err != nil {
+			return harnessQuestionEntryIdentity{}
+		}
+		item = sha256.Sum256(encoded)
+		chain = sessionChainSha256(chain[:], item[:])
+	}
 	var id Id
 	copy(id[:], item[:])
 	return harnessQuestionEntryIdentity{Key: key, NodeId: id, ItemSha256: item, ChainSha256: chain}
 }
 
-func (self *harnessTestJournal) questionContinuationClear(ctx context.Context, tail *HarnessJournalNode) (bool, error) {
+func (self *harnessTestJournal) questionPath(runId Id, leaf string) ([]*HarnessJournalNode, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.questionPathWithLock(runId, leaf)
+}
+
+func (self *harnessTestJournal) questionPathWithLock(runId Id, leaf string) ([]*HarnessJournalNode, error) {
+	var path []*HarnessJournalNode
+	seen := map[string]bool{}
+	for key := leaf; key != ""; {
+		if seen[key] {
+			return nil, ErrSessionRenderRefused
+		}
+		node := self.runNodes[runId][key]
+		if node == nil {
+			for _, entries := range self.runNodes {
+				if node = entries[key]; node != nil {
+					break
+				}
+			}
+		}
+		if node == nil {
+			return nil, ErrSessionRenderRefused
+		}
+		seen[key] = true
+		path = append(path, node)
+		key, _ = node.Entry.ParentId()
+	}
+	slices.Reverse(path)
+	return path, nil
+}
+
+func (self *harnessTestJournal) questionContinuationClear(ctx context.Context, tail *HarnessJournalNode, stop *harnessQuestionStopProof) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for i := len(self.order) - 1; i >= 0; i-- {
-		if latest := self.runNodes[tail.RunId][self.order[i]]; latest != nil {
-			return latest.Entry.Id() == tail.Entry.Id(), nil
+		latest := self.runNodes[tail.RunId][self.order[i]]
+		if latest == nil {
+			continue
 		}
+		if latest.Entry.Id() == tail.Entry.Id() {
+			return true, nil
+		}
+		if stop != nil && harnessQuestionStoppedEntry(latest.Entry) &&
+			(latest.Untrusted || latest.AgentId != stop.witness.AgentId ||
+				!stop.matches(latest.Entry, self.questionEntryIdentityWithLock(tail.RunId, latest.Entry.Id()), nil)) {
+			continue
+		}
+		return false, nil
 	}
 	return false, nil
 }

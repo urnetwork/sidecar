@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -289,7 +291,7 @@ func TestHarnessAskPersonRecoveryRejectsMismatchedOrDuplicateResults(t *testing.
 	if batch == nil || result == nil {
 		t.Fatal("original call or result missing")
 	}
-	tail := map[string]bool{batch.Entry.Id(): true, result.Entry.Id(): true}
+	tail := map[string]*HarnessJournalNode{batch.Entry.Id(): batch, result.Entry.Id(): result}
 	forged := result.Entry.Message()
 	forged.object.set("details", &HarnessQuestionResolution{Id: NewId()})
 	if err := broker.resumeQuestionBatch(t.Context(), agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{forged}, tail, result, nodes); !errors.Is(err, ErrHarnessQuestionInvalid) {
@@ -299,6 +301,93 @@ func TestHarnessAskPersonRecoveryRejectsMismatchedOrDuplicateResults(t *testing.
 	if err := broker.resumeQuestionBatch(t.Context(), agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{result.Entry.Message()}, tail, result, duplicate); !errors.Is(err, ErrHarnessQuestionInvalid) {
 		t.Fatalf("a duplicated result was accepted: %v", err)
 	}
+}
+
+func TestHarnessAskPersonRecoveryIgnoresInvalidStopNotes(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	runId := agent.run.Id()
+	t.Cleanup(world.harness.UiBroker().AttachPerson(runId))
+	world.router.script(harnessToolsCall([3]string{"stop-note-binding", HarnessToolAskPerson, testHarnessAskArguments}),
+		harnessTextCall("Continued."))
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil {
+		t.Fatal("missing question")
+	}
+	broker := world.harness.questions
+	document, err := broker.journal.load(runId, agent.questionPrompt)
+	if err != nil || len(document.Records) != 1 {
+		t.Fatalf("sealed question: %+v, %v", document, err)
+	}
+	turn := document.Records[0].Turn
+	path, err := world.journal.questionPath(runId, turn.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	genuine := harnessQuestionStopWitness{RunId: runId, AgentId: agent.id, Question: request.Id, Prompt: document.Prompt.Entry, Turn: turn}
+	proof := harnessQuestionStopProof{witness: genuine, parents: map[string]harnessQuestionEntryIdentity{turn.Key: turn}}
+	key := harnessQuestionStopKey(request.Id)
+	makeEntry := func(key string, witness harnessQuestionStopWitness) *HarnessPiEntry {
+		data, err := json.Marshal(witness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewHarnessPiCustomEntry(key, turn.Key, world.clock.Now(), harnessQuestionStopType, data)
+	}
+	witnessBody := func(entry *HarnessPiEntry) *protocol.SessionEntryBody {
+		encoded, err := entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := sessionItemSha256(encoded)
+		chain := sessionChainSha256(turn.ChainSha256[:], item[:])
+		id := NewId()
+		return &protocol.SessionEntryBody{NodeId: id[:], ParentNodeId: turn.NodeId[:], Type: uint32(SessionNodeCustom),
+			ItemSha256: item[:], ChainSha256: chain[:], Item: encoded}
+	}
+	valid := makeEntry(key, genuine)
+	if !proof.matchesBody(valid, witnessBody(valid)) {
+		t.Fatal("a correctly scoped note did not match")
+	}
+	wrongPrompt, wrongTurn, wrongRun, wrongAgent, wrongQuestion := genuine, genuine, genuine, genuine, genuine
+	wrongPrompt.Prompt.NodeId, wrongTurn.Turn.NodeId = NewId(), NewId()
+	wrongRun.RunId, wrongAgent.AgentId, wrongQuestion.Question = NewId(), NewId(), NewId()
+	for name, candidate := range map[string]*HarnessPiEntry{
+		"prompt":   makeEntry(key, wrongPrompt),
+		"turn":     makeEntry(key, wrongTurn),
+		"run":      makeEntry(key, wrongRun),
+		"agent":    makeEntry(key, wrongAgent),
+		"question": makeEntry(key, wrongQuestion),
+		"key":      makeEntry(NewHarnessPiEntryId(), genuine),
+		"hook":     SessionHarnessEntryWithTrust(valid, true, "test-hook"),
+	} {
+		if proof.matchesBody(candidate, witnessBody(candidate)) {
+			t.Errorf("the %s note passed the signed scope check", name)
+		}
+	}
+	wrongParent := witnessBody(valid)
+	parentId := NewId()
+	wrongParent.ParentNodeId = parentId[:]
+	if proof.matchesBody(valid, wrongParent) {
+		t.Fatal("a note with another signed parent passed")
+	}
+	malformed := &HarnessJournalNode{RunId: runId, AgentId: agent.id, Entry: makeEntry(key, wrongPrompt)}
+	if err := world.journal.Journal(t.Context(), malformed); err != nil {
+		t.Fatal(err)
+	}
+	probe := &harnessAgent{id: agent.id, run: agent.run, toolSet: agent.toolSet}
+	if err := broker.restore(t.Context(), probe, path, append(slices.Clone(path), malformed)); err != nil || probe.paused == nil ||
+		len(probe.paused.remaining) != 1 || probe.paused.remaining[0].Id != "stop-note-binding" {
+		t.Fatalf("the malformed note suppressed the genuine pending question: %v", err)
+	}
+	personAnswer := &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{0}}}}
+	if err := world.harness.AnswerQuestion(agent.id, runId, personAnswer); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
 }
 
 func TestHarnessAskPersonReopenDoesNotContinueACompletedOrLaterPrompt(t *testing.T) {
@@ -414,7 +503,7 @@ func TestHarnessAskPersonNativeUnsealedAndPendingEntries(t *testing.T) {
 	}
 	prompt.recordSequence = sealed.Entry.Seq
 	prompt.recorded = &sessionRecordedNode{NodeId: sealed.NodeId, ItemSha256: sealed.ItemSha256, ChainSha256: sealed.ChainSha256}
-	if clear, _ := journal.questionContinuationClear(t.Context(), prompt); clear {
+	if clear, _ := journal.questionContinuationClear(t.Context(), prompt, nil); clear {
 		t.Fatal("unsealed spool was taken as absence of later work")
 	}
 	locked.Store(false)
@@ -424,7 +513,7 @@ func TestHarnessAskPersonNativeUnsealedAndPendingEntries(t *testing.T) {
 	if !journal.questionEntryIdentity(t.Context(), runId, assistantKey).valid() {
 		t.Fatal("the same native entry stayed unavailable after it was signed")
 	}
-	if clear, err := journal.questionContinuationClear(t.Context(), prompt); clear || err != nil {
+	if clear, err := journal.questionContinuationClear(t.Context(), prompt, nil); clear || err != nil {
 		t.Fatalf("a later local pending entry was missed: clear=%t %v", clear, err)
 	}
 }

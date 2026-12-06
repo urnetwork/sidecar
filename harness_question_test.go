@@ -277,6 +277,95 @@ func TestHarnessAskPersonObserversCannotChangeQuestionOrDecisions(t *testing.T) 
 	}
 }
 
+func TestHarnessAskPersonOrdinaryCallbacksCannotForgeQuestionEvents(t *testing.T) {
+	request := &HarnessQuestionRequest{Id: NewId()}
+	mutate := func(event *HarnessEvent) {
+		switch event.Type {
+		case HarnessEventAgentStart:
+			event.Type = HarnessEventQuestion
+			event.fields.set("question", request)
+		case HarnessEventAgentEnd:
+			event.fields.set(harnessQuestionDecisionsMember, []HarnessQuestionDecision{{Question: "Spoofed", Choice: "Wrong"}})
+		}
+	}
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) { mutate(event) }})
+	agent := world.agent(t, nil)
+	request.AgentId, request.RunId = agent.Id(), agent.Run().Id()
+	view := world.harness.viewLog()
+	before := world.harness.stamper.seqOf(agent.Id())
+	view.open(agent.Id(), before)
+	mutated := make(chan struct{}, 2)
+	t.Cleanup(agent.Subscribe(func(event *HarnessEvent) {
+		mutate(event)
+		mutated <- struct{}{}
+	}))
+	observed := make(chan *HarnessEvent, 2)
+	t.Cleanup(world.harness.Subscribe(func(event *HarnessEvent) { observed <- event }))
+	for _, event := range []*HarnessEvent{NewHarnessAgentStartEvent(), NewHarnessAgentEndEvent(nil, false)} {
+		if err := world.harness.Emit(agent.Id(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for range 2 {
+		select {
+		case <-mutated:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	read := view.read(agent.Id(), before, 4, 4096)
+	if len(read.events) != 2 {
+		t.Fatalf("event history: %+v", read)
+	}
+	for i, kind := range []HarnessEventType{HarnessEventAgentStart, HarnessEventAgentEnd} {
+		var live *HarnessEvent
+		select {
+		case live = <-observed:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		var retained HarnessEvent
+		if err := json.Unmarshal(read.events[i], &retained); err != nil || retained.Type != kind || live.Type != kind ||
+			harnessOwnsQuestionEvent(&retained) || harnessOwnsQuestionEvent(live) {
+			t.Fatalf("callback escalation reached the view: live %+v, retained %s, %v", live, read.events[i], err)
+		}
+	}
+}
+
+func TestHarnessAskPersonAbortAtSiblingStartDoesNotExecuteIt(t *testing.T) {
+	var writes atomic.Int64
+	tools := testHarnessAskTools()
+	tools["write_sibling"] = harnessLoopTool("write_sibling", HarnessToolParallel, HarnessToolTierWrite,
+		func(context.Context, []byte) (*HarnessToolResult, error) {
+			writes.Add(1)
+			return &HarnessToolResult{Text: "Wrote.", Trust: HarnessToolTrusted}, nil
+		})
+	var agent HarnessAgent
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		if event.Type == HarnessEventToolExecutionStart && event.fields.str("toolCallId") == "stopped-sibling" {
+			agent.Abort()
+		}
+	}})
+	agent = world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"ask-with-sibling", HarnessToolAskPerson, testHarnessAskArguments},
+		[3]string{"stopped-sibling", "write_sibling", `{}`}))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventAgentSettled)
+	if harnessStopReason(events[len(events)-1]) != HarnessStopAborted || writes.Load() != 0 || len(world.router.made()) != 1 {
+		t.Fatalf("abort at sibling start ran %d writes or continued the turn", writes.Load())
+	}
+	nodes, err := (&harnessTestRunReader{journal: world.journal}).Nodes(t.Context(), agent.Run().Id())
+	if err != nil || slices.ContainsFunc(nodes, func(node *HarnessJournalNode) bool {
+		message := node.Entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleToolResult && message.ToolCallId() == "stopped-sibling"
+	}) {
+		t.Fatalf("a canceled sibling received an ordinary result: %v", err)
+	}
+}
+
 func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
 	var available atomic.Bool
@@ -286,10 +375,10 @@ func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 		}
 		return inputs, nil
 	}})
-	agent := world.agent(t, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
 	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 	log := harnessCollect(t, agent)
-	words := []string{"  First exact words. ", "Second exact words."}
+	words := []string{"  First exact words. ", "Second exact words.", "Third exact words."}
 	for i, text := range words {
 		world.router.script(harnessToolsCall([3]string{"ask-for-person-words", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Done."))
 		harnessPromptIdle(t, agent, "Prepare the report.")
@@ -307,11 +396,58 @@ func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 			if got := inputs.RunInputs(agent.Run().Id()).PersonWords; len(got) != 0 {
 				t.Fatalf("a source that was unavailable supplied words: %q", got)
 			}
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			testHarnessAskPrivateBranch(t, world, agent)
 			available.Store(true)
 		}
 	}
 	if got := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(got, words) {
 		t.Fatalf("person-word catch-up got %q, want %q", got, words)
+	}
+}
+
+func testHarnessAskPrivateBranch(t *testing.T, world *harnessTestWorld, agent *harnessAgent) {
+	t.Helper()
+	now, runId := world.clock.Now(), agent.run.Id()
+	agent.stateLock.Lock()
+	parent := agent.leafNodeId
+	agent.stateLock.Unlock()
+	journal := func(key string, message *HarnessPiMessage) harnessQuestionEntryIdentity {
+		if err := world.journal.Journal(t.Context(), &HarnessJournalNode{
+			RunId: runId, AgentId: agent.id, Entry: NewHarnessPiMessageEntry(key, parent, now, message),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		parent = key
+		return world.journal.questionEntryIdentity(t.Context(), runId, key)
+	}
+	var prompt harnessQuestionEntryIdentity
+	for range 2 {
+		user := NewHarnessPiUserMessage("This prompt belongs to the alternate branch.", nil, now.UnixMilli())
+		user.object.set(harnessQuestionStartsPrompt, true)
+		prompt = journal(NewHarnessPiEntryId(), user)
+	}
+	const callId = "alternate-branch-question"
+	assistant := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(&HarnessPiToolCall{
+		Id: callId, Name: HarnessToolAskPerson, Arguments: []byte(testHarnessAskArguments),
+	})}, StopReason: HarnessPiStopToolUse, TimestampMs: now.UnixMilli()})
+	assistant.object.set(harnessQuestionPromptIdMember, prompt.Key)
+	turn := journal(NewHarnessPiEntryId(), assistant)
+	questions, err := decodeHarnessQuestions([]byte(testHarnessAskArguments))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := HarnessQuestionRequest{Id: NewId(), AgentId: agent.id, RunId: runId, Questions: questions, Attended: true, AskedAt: now}
+	answer := request.resolution(now, HarnessQuestionPerson)
+	private := "This belongs to another branch."
+	answer.Answers = []HarnessQuestionAnswer{{Question: 0, Other: &private}}
+	document := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion,
+		Prompt:  harnessQuestionPromptPosition{Entry: prompt, Order: agent.questionPrompt.Order + 2},
+		Records: []harnessQuestionRecord{{Turn: turn, TurnCount: 1, CallId: callId, Request: request, Resolution: answer}}}
+	if err := world.harness.questions.journal.save(runId, document); err != nil {
+		t.Fatal(err)
 	}
 }
 

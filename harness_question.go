@@ -545,8 +545,10 @@ func (self *harnessQuestions) stopReturned(ctx context.Context, result *harnessC
 	}
 	proofCtx := context.WithoutCancel(ctx)
 	wait.turn = harnessQuestionEntryOf(proofCtx, self.harness.journal, answer.RunId, turn.id)
+	wait.turn.Key = turn.id
 	if !wait.prompt.Entry.valid() {
 		wait.prompt.Entry = harnessQuestionEntryOf(proofCtx, self.harness.journal, answer.RunId, turn.prompt.Entry.Key)
+		wait.prompt.Entry.Key = turn.prompt.Entry.Key
 	}
 	close(wait.done)
 	_, _ = self.stopWaiting(ctx, wait)

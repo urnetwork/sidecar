@@ -360,11 +360,14 @@ func (self *harnessSubscribers) hasListeners() bool {
 }
 
 // Hands event to each subscriber without waiting: a full queue drops a message_update, and a subscriber whose queue is
-// full for anything else is dropped. A native Calendar notice gives each view its own value.
-func (self *harnessSubscribers) deliver(event *HarnessEvent, cloneEvent bool) {
+// full for anything else is dropped. Each subscriber owns its copy.
+func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 	subscribers := func() map[int]*harnessSubscriber {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if len(self.idSubs) == 0 {
+			return nil
+		}
 		copied := make(map[int]*harnessSubscriber, len(self.idSubs))
 		for id, subscriber := range self.idSubs {
 			copied[id] = subscriber
@@ -372,11 +375,7 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent, cloneEvent bool) {
 		return copied
 	}()
 	for id, subscriber := range subscribers {
-		shown := event
-		if cloneEvent {
-			shown = event.Clone()
-		}
-		if subscriber.offer(shown) || event.Type == HarnessEventMessageUpdate {
+		if subscriber.offer(event.Clone()) || event.Type == HarnessEventMessageUpdate {
 			continue
 		}
 		func() {
@@ -572,13 +571,14 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 		return 0, err
 	}
 	seq := event.Seq
-	cloneEvent := calendarNotice || harnessOwnsQuestionEvent(event)
 	if self.observer != nil {
-		observed := event
-		if cloneEvent {
-			observed = event.Clone()
-		}
-		self.observer(agentId, observed)
+		observed := *event
+		observed.fields = event.fields.clone()
+		self.observer(agentId, &observed)
+		// The synchronous recorder still consumes its private turn receipt.
+		// Public event fields stay exactly as the Harness stamped them.
+		event.turnReceipt = observed.turnReceipt
+		event.turnReceiptHandled = observed.turnReceiptHandled
 	}
 	if view := self.view.Load(); view != nil {
 		view.add(agentId, event)
@@ -589,13 +589,13 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 		return self.agents[agentId]
 	}()
 	if agent != nil {
-		agent.subscribers.deliver(event, cloneEvent)
+		agent.subscribers.deliver(event)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {
-			ancestor.subscribers.deliver(event, cloneEvent)
+			ancestor.subscribers.deliver(event)
 		}
 	}
-	self.subscribers.deliver(event, cloneEvent)
+	self.subscribers.deliver(event)
 	return seq, nil
 }
 

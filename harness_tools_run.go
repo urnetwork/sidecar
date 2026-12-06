@@ -154,8 +154,12 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		self.emit(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
 			result.durationMs))
 	}
-	if self.batchSequential(toolCalls) {
+	_, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
+	if questionBatch || self.batchSequential(toolCalls) {
 		for i, toolCall := range toolCalls {
+			if questionBatch && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if !self.foreground() {
 				self.pause(message, toolCalls[i:], done, turnCount)
 				return nil, errHarnessBackgrounded
@@ -164,6 +168,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			var resultMessage *HarnessPiMessage
 			var err error
 			tool, _, _ := self.toolSet.tool(toolCall.Name)
+			if questionBatch && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if work, ok := tool.(*harnessWorkTool); ok {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
