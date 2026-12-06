@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -40,6 +41,27 @@ type ProgramVersion struct {
 	Source          RecordSource
 }
 
+// The verified definitions of one member's vault in program-id order, with their local reader revision.
+type ProgramDefinitionSnapshot struct {
+	Versions []*ProgramVersion
+	Cursor   ProgramDefinitionCursor
+}
+
+// Identifies a definition view within one opened program store and vault.
+type ProgramDefinitionCursor struct {
+	storeId  Id
+	scope    programVaultScope
+	revision uint64
+}
+
+// Orders revisions if both cursors came from the same store, member and vault.
+func (self ProgramDefinitionCursor) Compare(other ProgramDefinitionCursor) (int, bool) {
+	if self.storeId == (Id{}) || self.storeId != other.storeId || self.scope != other.scope {
+		return 0, false
+	}
+	return cmp.Compare(self.revision, other.revision), true
+}
+
 // One version to append. The first prompt supplies a missing name only when its program starts.
 type ProgramPutArgs struct {
 	Program     *Program
@@ -51,8 +73,9 @@ type ProgramPutArgs struct {
 
 // The member's program view over their verified vault record.
 type ProgramStore struct {
-	record   *SidecarRecord
-	settings ProgramSettings
+	record            *SidecarRecord
+	settings          ProgramSettings
+	definitionStoreId Id
 }
 
 // Opens a view over the record. The current member's vault is resolved each time it is used.
@@ -63,7 +86,7 @@ func NewProgramStore(record *SidecarRecord, settings *ProgramSettings) (*Program
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
-	return &ProgramStore{record: record, settings: *settings}, nil
+	return &ProgramStore{record: record, settings: *settings, definitionStoreId: NewId()}, nil
 }
 
 // Opens a program view with this device's record and settings.
@@ -125,7 +148,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	history, complete, err := self.readProgramHistory(ctx, vaultId, pending)
+	history, complete, err := self.readProgramHistory(ctx, vaultId, pending, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +262,7 @@ func (self *ProgramStore) pendingJournal(vaultId Id) (*programJournal, error) {
 
 // Reads the newest definition of id with a proved and unambiguous lineage.
 func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, error) {
-	vaultId, newest, err := self.versions(ctx, &id)
+	scope, newest, err := self.versions(ctx, &id, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +271,7 @@ func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, erro
 	if version == nil {
 		lookupErr = ErrProgramNotFound
 	}
-	if err := self.checkReadVault(ctx, vaultId); err != nil {
+	if err := self.checkReadVault(ctx, scope.vaultId); err != nil {
 		return nil, err
 	}
 	return version, lookupErr
@@ -256,18 +279,52 @@ func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, erro
 
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
-	vaultId, newest, err := self.versions(ctx, nil)
+	scope, newest, err := self.versions(ctx, nil, nil)
 	if err != nil {
 		return nil, err
 	}
+	versions := programVersionsInOrder(newest)
+	if err := self.checkReadVault(ctx, scope.vaultId); err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
+
+// Reads the complete verified definition view of the current member's vault at the local reader's revision.
+func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
+	var view programDefinitionView
+	scope, newest, err := self.versions(ctx, nil, &view)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := &ProgramDefinitionSnapshot{
+		Versions: programVersionsInOrder(newest),
+		Cursor:   ProgramDefinitionCursor{storeId: self.definitionStoreId, scope: scope, revision: view.revision},
+	}
+	reader := self.record.Reader()
+	reader.stateLock.Lock()
+	current := reader.logs[scope.vaultId]
+	sameView := current != nil && current == view.log && current.complete && current.searchRevision == view.revision
+	reader.stateLock.Unlock()
+	if !sameView {
+		return nil, ErrProgramVaultUnavailable
+	}
+	if current, err := self.readableVaultScope(); err != nil || current != scope {
+		return nil, ErrProgramVaultUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+// Orders the selected versions as the native definition list exposes them.
+func programVersionsInOrder(newest map[Id]*ProgramVersion) []*ProgramVersion {
 	versions := make([]*ProgramVersion, 0, len(newest))
 	for _, id := range slices.SortedFunc(maps.Keys(newest), Id.Cmp) {
 		versions = append(versions, newest[id])
 	}
-	if err := self.checkReadVault(ctx, vaultId); err != nil {
-		return nil, err
-	}
-	return versions, nil
+	return versions
 }
 
 // Subscribes to changes of the current vault. The listener can read the new view and remove itself. The returned
@@ -317,16 +374,28 @@ func (self *ProgramStore) AddListener(listener func()) (func(), error) {
 
 // Resolves the member's own vault and checks its current read rights.
 func (self *ProgramStore) readableVault() (Id, error) {
+	scope, err := self.readableVaultScope()
+	return scope.vaultId, err
+}
+
+// Holds the member and vault selected by one authorization view.
+type programVaultScope struct {
+	memberId Id
+	vaultId  Id
+}
+
+// Samples current membership, ownership, vault consent and read permission together.
+func (self *ProgramStore) readableVaultScope() (programVaultScope, error) {
 	writer := self.record.writer
 	auth := writer.auth()
 	memberId, member := auth.Member(writer.sidecarId)
 	if member {
 		vaultId, ok := auth.Vault(memberId)
 		if ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, writer.sidecarId) && auth.Reads(vaultId, writer.sidecarId) {
-			return vaultId, nil
+			return programVaultScope{memberId: memberId, vaultId: vaultId}, nil
 		}
 	}
-	return Id{}, ErrProgramVaultUnavailable
+	return programVaultScope{}, ErrProgramVaultUnavailable
 }
 
 // Checks the original vault and the caller's context after the read result has been assembled.
@@ -338,21 +407,25 @@ func (self *ProgramStore) checkReadVault(ctx context.Context, vaultId Id) error 
 }
 
 // Captures and syncs the current vault, then selects the newest version of each linked program in it.
-func (self *ProgramStore) versions(ctx context.Context, id *Id) (Id, map[Id]*ProgramVersion, error) {
-	vaultId, err := self.readableVault()
+func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDefinitionView) (programVaultScope, map[Id]*ProgramVersion, error) {
+	scope, err := self.readableVaultScope()
 	if err != nil {
-		return Id{}, nil, err
+		return programVaultScope{}, nil, err
 	}
 	reader := self.record.Reader()
-	if err := reader.Sync(ctx, vaultId); err != nil {
-		return Id{}, nil, err
+	if err := reader.Sync(ctx, scope.vaultId); err != nil {
+		return programVaultScope{}, nil, err
 	}
-	if current, err := self.readableVault(); err != nil || current != vaultId {
-		return Id{}, nil, ErrProgramVaultUnavailable
+	if current, err := self.readableVaultScope(); err != nil || current.vaultId != scope.vaultId ||
+		(view != nil && current.memberId != scope.memberId) {
+		return programVaultScope{}, nil, ErrProgramVaultUnavailable
 	}
-	history, _, err := self.readProgramHistory(ctx, vaultId, nil)
+	history, _, err := self.readProgramHistory(ctx, scope.vaultId, nil, view)
 	if err != nil {
-		return Id{}, nil, err
+		return programVaultScope{}, nil, err
+	}
+	if view != nil && view.log == nil {
+		return programVaultScope{}, nil, ErrProgramVaultUnavailable
 	}
 	byWriter := map[Id]map[Id]*ProgramVersion{}
 	for _, entry := range programVersionLineage(history) {
@@ -381,7 +454,7 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id) (Id, map[Id]*Pro
 			}
 		}
 	}
-	return vaultId, newest, nil
+	return scope, newest, nil
 }
 
 // A verified definition, or the signed header that remains after its body has been erased or expired.
@@ -408,9 +481,15 @@ type programHistory struct {
 	journalPinned bool
 }
 
+// The reader log and revision sampled with a complete definition history.
+type programDefinitionView struct {
+	log      *recordReadLog
+	revision uint64
+}
+
 // Reads program entries and completeness atomically. A verified disposition, including an erasure or fork, takes
-// precedence over a journal copy captured before the sync.
-func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending *programJournal) (
+// precedence over a journal copy captured before the sync. A definition view additionally requires pinned linkage.
+func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending *programJournal, view *programDefinitionView) (
 	programHistory, bool, error) {
 	history := programHistory{entries: map[Id]*programHistoryEntry{}}
 	complete := false
@@ -433,9 +512,15 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 					}
 				}
 			}
+			if view != nil && (mayHaveMissingEntries || !programDefinitionChainsComplete(log)) {
+				return
+			}
 			for _, entry := range log.ordered {
 				if entry.Kind() != RecordKindProgram {
 					continue
+				}
+				if view != nil && !entry.State.KeyGone() && (entry.State.BodyAway() || entry.BodyInvalid) {
+					return
 				}
 				id := entry.EntryId
 				writer := recordIdOf(entry.Header.Header.GetWriterSidecarId())
@@ -446,6 +531,9 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 					continue
 				}
 				history.entries[id] = self.programHistoryEntry(entry, false)
+			}
+			if view != nil {
+				*view = programDefinitionView{log: log, revision: log.searchRevision}
 			}
 		}
 		if pending != nil {
@@ -470,6 +558,23 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 		}
 	})
 	return history, complete, err
+}
+
+// Rechecks the links through each writer's pinned head. Seeing all sequence numbers alone cannot prove their links.
+func programDefinitionChainsComplete(log *recordReadLog) bool {
+	if log.pins == nil {
+		return false
+	}
+	for writerId, chain := range log.writerChains {
+		if len(chain.forkedLeafs) != 0 {
+			return false
+		}
+		head := programVerifiedHead(log, chain, RecordChainHead{})
+		if head.Seq != uint64(len(chain.seqLeafs)) || log.pins.writerHeads[writerId] != head {
+			return false
+		}
+	}
+	return true
 }
 
 // Extends the verified writer chain in journal order. A gap or fork cannot vouch for a later pending record,
