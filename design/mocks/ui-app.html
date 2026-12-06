@@ -282,6 +282,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
 <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.8-4.6-7.8-10.4A4.4 4.4 0 0 1 12 7.1a4.4 4.4 0 0 1 7.8 2.5C19.8 15.4 12 20 12 20z"/></symbol>
 <symbol id="i-dial" viewBox="0 0 24 24"><path d="M6 4v5M6 13v7M12 4v2M12 10v10M18 4v9M18 17v3"/><circle cx="6" cy="11" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="18" cy="15" r="2"/></symbol>
 <symbol id="i-pin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.6"/></symbol>
+<symbol id="i-ask" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><path d="M9.5 9.6a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.1-2.5 3.8M12 17h.01"/></symbol>
 </defs>
 </svg>
 
@@ -292,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (12)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (19)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -1237,13 +1238,60 @@ details.tbl td:last-child,details.tbl th:last-child{text-align:right}
 .ml .d{font-size:12px;color:var(--muted);margin-top:4px}
 .ml .l .nm{font:13.5px var(--f-mono)}
 .free{font-size:12.5px;color:var(--muted);padding:10px 14px;border-top:1px solid var(--rule)}
+/* a question, what I understood (CO-65) */
+.hdot{width:8px;height:8px;border-radius:50%;box-shadow:inset 0 0 0 1.6px var(--amber);flex:0 0 auto}
+.sesbar .chip{height:22px;font-size:12px}
+.ask{background:#1c1720;border-radius:16px;padding:13px;margin:12px 0 8px;box-shadow:inset 0 0 0 1px rgba(237,143,255,.32)}
+.ask .h{display:flex;align-items:center;gap:7px;color:var(--pink);font-size:13px;font-weight:600}
+.ask .h svg{width:17px;height:17px}
+.ask .h .htag{margin-left:auto;font-weight:400}
+.ask .h .htag svg{width:12px;height:12px}
+.ask .qh{margin-top:10px;font:600 11px/1 var(--f-text);letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.ask .qq{font-size:15px;line-height:1.45;margin:5px 0 2px;color:var(--ink)}
+.ask .ch{background:var(--card-2);border-radius:12px;padding:9px 11px;margin-top:8px}
+.ask .ch .cl{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--ink)}
+.ask .ch .cl .chip{height:20px;font-size:11px;padding:0 7px;margin-left:auto}
+.ask .ch .cd{font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.4}
+.ask .pv{margin:7px 0 1px;padding:6px 9px;border-radius:8px;background:#0a0a0a;font:11.5px/1.5 var(--f-mono);color:var(--ink-2);white-space:pre-wrap;word-break:break-word}
+.ask .oth{display:flex;align-items:center;gap:8px;min-height:40px;margin-top:8px;padding:0 11px;border-radius:12px;box-shadow:inset 0 0 0 1.5px var(--rule-2);font-size:14.5px;color:var(--ink)}
+.ask .oth .ph{color:var(--muted)}
+.ask .f{font-size:12px;color:var(--muted);margin-top:9px;line-height:1.4}
+.ask .got{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:15px;color:var(--ink)}
+.ask .got svg{width:18px;height:18px;color:var(--pink);stroke-width:2.4;flex:0 0 auto}
+.ask .got .chip{height:20px;font-size:11px;padding:0 7px;margin-left:auto}
+.ask.done{background:var(--card);box-shadow:inset 0 0 0 1px var(--rule-2)}
+.ask.done .h{color:var(--ink-2)}
+.ask.done .h>svg{color:var(--pink)}
+.ask.done .qq{font-size:14px;color:var(--ink-2)}
+.ticks li.dc svg{color:var(--pink)}
+.intent{background:var(--card);border-radius:14px;padding:11px 13px 12px;margin:10px 0;box-shadow:inset 0 0 0 1px var(--rule-2)}
+.intent .ih{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--ink-2)}
+.intent .ih svg{width:17px;height:17px;color:var(--pink);flex:0 0 auto}
+.intent .ih .st{margin-left:auto;color:var(--blue);font-weight:400;font-size:14px}
+.intent .ih .cv{color:var(--faint);stroke-width:2.2}
+.intent .ig{font-size:15px;line-height:1.45;color:var(--ink);margin-top:6px}
+.intent .k{font:600 11px/1 var(--f-text);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:13px 0 5px}
+.intent .v{font-size:14px;line-height:1.45;color:var(--ink-2)}
+.intent .v.you{font:13px/1.45 var(--f-mono);color:var(--ink)}
+.intent .it{display:flex;gap:8px;align-items:baseline;font-size:14px;line-height:1.4;color:var(--ink-2);margin-top:5px}
+.intent .it .tag{flex:0 0 auto;min-width:40px;text-align:center}
+.intent .un{font-size:14px;line-height:1.4;color:var(--ink-2);margin-top:6px}
+.intent .un small{display:block;font-size:12.5px;color:var(--muted);margin-top:1px}
+.intent .un small.q{color:var(--pink)}
+.intent .stp{display:flex;gap:9px;font-size:14px;line-height:1.4;color:var(--ink-2);margin-top:5px}
+.intent .stp .no{font:600 12px/19px var(--f-mono);color:var(--muted);width:12px;flex:0 0 auto}
+.intent .fold{display:flex;align-items:center;gap:6px;margin-top:11px;padding-top:10px;border-top:1px solid var(--rule);font-size:13.5px;color:var(--ink-2)}
+.intent .fold .link{margin-left:auto}
+.intent .r3{display:flex;gap:8px;margin-top:12px}
+.intent .r3 .btn{height:42px;font-size:15px}
+.intent .f{font-size:12px;color:var(--muted);margin-top:8px}
 </style>
 
 <!-- ============================== BOT ============================== -->
 <section class="tab" id="bot">
 <header>
   <h2>Bot</h2>
-  <p>The Harness as a CLI made for a phone. Four pills across the top: the current harness, the current model, the agent count and the compute balance. Each opens its own screen: harnesses (switch, or create a remote one), models (modes, names and cost), the agents' feed (every agent's updates, with a chat that can @mention one agent or speak to all) and where the balance went (30 days and all time). Each agent is tagged with its harness, the device or client name it runs on, and its card shows its IP, email address and public TLS names (UI-4). The person and every agent can search the web without an account, through Parallel (UI-17; Q-OB-18). A session pill shows the current session and opens every session, by recency, with the harnesses using each; a harness can switch into a session no harness is using, sessions can be shared by several harnesses, started and compacted (UI-8, UI-9).</p>
+  <p>The Harness as a CLI made for a phone. Four pills across the top: the current harness, the current model, the agent count and the compute balance. Each opens its own screen: harnesses (switch, or create a remote one), models (modes, names and cost), the agents' feed (every agent's updates, with a chat that can @mention one agent or speak to all) and where the balance went (30 days and all time). Each agent is tagged with its harness, the device or client name it runs on, and its card shows its IP, email address and public TLS names (UI-4). The person and every agent can search the web without an account, through Parallel (UI-17; Q-OB-18). A session pill shows the current session and opens every session, by recency, with the harnesses using each; a harness can switch into a session no harness is using, sessions can be shared by several harnesses, started and compacted (UI-8, UI-9). Agents ask the person when a choice is theirs, say what they understood before they write, and start every run with the person's own instructions (CO-65).</p>
 </header>
 <div class="shots">
 
@@ -1657,6 +1705,255 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
   <nav class="tabs" data-on="bot"></nav><i class="home"></i>
 </div></div>
 <figcaption><b><span class="id">T7</span>Where the balance went</b>The balance pill opens the balance with Add credit and auto-renew, then spending for the last 30 days or all time: a daily chart (hover or tap a bar for its day), and the same total by service, by agent and by model, as far as the person's role sees.<span class="src">UI-1 (30 days, all time) · COMPUTE §9.5, §9.8, §9.10, §9.13 and R-BAL-9 (which say 7 days: see Q-UI-13)</span></figcaption>
+</figure>
+
+<!-- T32 a question: waiting -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="pills">
+    <span class="pl"><svg class="i"><use href="#i-chip"/></svg><span class="n">build1</span></span>
+    <span class="pl sh"><svg class="i" style="color:var(--green)"><use href="#i-shield"/></svg><span class="n">qwen3.8-27b</span></span>
+    <span class="pl"><svg class="i"><use href="#i-users"/></svg>5<span class="bd"></span></span>
+    <span class="pl money"><svg class="i"><use href="#i-wallet"/></svg>$12.40</span>
+  </div>
+  <div class="pills p2"><span class="pl sess"><svg class="i"><use href="#i-note"/></svg><span class="n">Fix the flaky limiter test</span><span class="xx"><span class="meter"><i style="width:41%"></i></span>41%<svg class="i"><use href="#i-chevd"/></svg></span></span></div>
+  <div class="sesbar"><span class="hdot"></span><span class="st">Waiting</span><span class="chip a">Needs you 1</span><span class="ctxm"><span class="meter"><i style="width:25%"></i></span>1 of 4</span></div>
+  <div class="tx" data-bottom>
+    <div class="runhd"><span class="chip k">limiter-fix</span><span class="htag"><svg class="i"><use href="#i-chip"/></svg>build1</span>started 10:31</div>
+    <div class="prm"><span class="g">›</span><span>fix the flaky limiter test and open a PR</span></div>
+    <div class="intent"><div class="ih"><svg class="i"><use href="#i-pin"/></svg>What I understood<span class="st">Steer</span><svg class="i cv"><use href="#i-chevd"/></svg></div><div class="ig">TestBurst passes every time, with the cause fixed in the limiter, in a PR for you to review</div></div>
+    <div class="tc"><div class="th"><b>bash</b><span class="cmd">go test ./limiter/... -run TestBurst -count=20</span><span class="st bad">exit 1 · 2.1s</span></div>
+<pre>--- FAIL: TestBurst (0.03s)
+    limiter_test.go:88: got 11 tokens, want 10
+FAIL  3 of 20 runs</pre></div>
+    <div class="say">The refill reads the wall clock while the test moves a fake one.</div>
+    <div class="ask">
+      <div class="h"><svg class="i"><use href="#i-ask"/></svg>limiter-fix asks<span class="htag"><svg class="i"><use href="#i-chip"/></svg>enclave build1</span></div>
+      <div class="qh">Scope</div>
+      <div class="qq">The quota and backoff packages read the wall clock too. Fix them in this PR?</div>
+      <div class="ch"><div class="cl">Fix all three<span class="chip k">Recommended</span></div><div class="cd">One cause, one PR.</div>
+<pre class="pv">quota/window.go
+-  now := time.Now()
++  now := w.clock.Now()
+backoff/backoff.go
+-  start := time.Now()
++  start := b.clock.Now()</pre></div>
+      <div class="ch"><div class="cl">Only the limiter</div><div class="cd">A smaller PR that names the other two.</div></div>
+      <div class="oth">Other<span class="ph">· type a short answer</span></div>
+      <div class="f">Answer from any of your devices; it approves nothing.</div>
+    </div>
+  </div>
+  <div class="cmds"><span>/new</span><span>/sessions</span><span>/compact</span><span>/model</span></div>
+  <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to limiter-fix</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
+  <nav class="tabs" data-on="bot"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T32</span>A question: waiting</b>An agent's <span class="mono">ask_person</span> is a card in the run: the question's header, the question, and its choices, the recommended one first and marked Recommended, with a preview where it has one, then Other for a short typed answer. One tap answers. While it waits the dot under the session pill is hollow, Needs you counts it, and the person's other devices get a notification that opens it; any of them may answer, since an answer approves nothing. A question from an enclave's agent names the enclave. The card never offers Approve: approvals keep their own card (T1).<span class="src">CO-65 · COMPUTE §33.5 (up to 4 questions of 2 to 4 choices, Other added; the run waits as on an approval; a remote Harness's question labeled with its enclave and agent), §7.6 (question events) · the dot and Needs you: DESIGN-UI "Program progress and activity"</span></figcaption>
+</figure>
+
+<!-- T32 a question: answered -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="pills">
+    <span class="pl"><svg class="i"><use href="#i-chip"/></svg><span class="n">build1</span></span>
+    <span class="pl sh"><svg class="i" style="color:var(--green)"><use href="#i-shield"/></svg><span class="n">qwen3.8-27b</span></span>
+    <span class="pl"><svg class="i"><use href="#i-users"/></svg>5</span>
+    <span class="pl money"><svg class="i"><use href="#i-wallet"/></svg>$12.40</span>
+  </div>
+  <div class="pills p2"><span class="pl sess"><svg class="i"><use href="#i-note"/></svg><span class="n">Fix the flaky limiter test</span><span class="xx"><span class="meter"><i style="width:52%"></i></span>52%<svg class="i"><use href="#i-chevd"/></svg></span></span></div>
+  <div class="sesbar"><span class="live"></span><span class="st">Working</span><span class="ctxm"><span class="meter"><i style="width:50%"></i></span>2 of 4</span></div>
+  <div class="tx" data-bottom>
+    <div class="runhd"><span class="chip k">limiter-fix</span><span class="htag"><svg class="i"><use href="#i-chip"/></svg>build1</span>started 10:31</div>
+    <div class="prm"><span class="g">›</span><span>fix the flaky limiter test and open a PR</span></div>
+    <div class="intent"><div class="ih"><svg class="i"><use href="#i-pin"/></svg>What I understood<span class="st">Steer</span><svg class="i cv"><use href="#i-chevd"/></svg></div><div class="ig">TestBurst passes every time, with the cause fixed in the limiter, in a PR for you to review</div></div>
+    <div class="tc"><div class="th"><b>bash</b><span class="cmd">go test ./limiter/... -run TestBurst -count=20</span><span class="st bad">exit 1 · 2.1s</span></div>
+<pre>--- FAIL: TestBurst (0.03s)
+    limiter_test.go:88: got 11 tokens, want 10
+FAIL  3 of 20 runs</pre></div>
+    <div class="say">The refill reads the wall clock while the test moves a fake one.</div>
+    <div class="ask done">
+      <div class="h"><svg class="i"><use href="#i-ask"/></svg>limiter-fix asked<span class="htag"><svg class="i"><use href="#i-chip"/></svg>enclave build1</span></div>
+      <div class="qh">Scope</div>
+      <div class="qq">The quota and backoff packages read the wall clock too. Fix them in this PR?</div>
+      <div class="got"><svg class="i"><use href="#i-check"/></svg>Fix all three</div>
+      <div class="f">You answered on sam-laptop at 10:36.</div>
+    </div>
+    <div class="tc"><div class="th"><b>edit</b><span class="cmd">limiter/limiter.go</span><span class="st">+1 −1</span></div></div>
+    <div class="tc"><div class="th"><b>edit</b><span class="cmd">quota/window.go</span><span class="st">+1 −1</span></div></div>
+    <div class="tc"><div class="th"><b>edit</b><span class="cmd">backoff/backoff.go</span><span class="st">+1 −1</span></div></div>
+    <div class="tc"><div class="th"><b>bash</b><span class="cmd">go test ./limiter/... ./quota/... ./backoff/... -race -count=50</span><span class="st">ok · 9.8s</span></div>
+<pre>ok   example.dev/api/limiter   6.412s
+ok   example.dev/api/quota     2.108s
+ok   example.dev/api/backoff   1.270s</pre></div>
+  </div>
+  <div class="cmds"><span>/new</span><span>/sessions</span><span>/compact</span><span>/model</span></div>
+  <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to limiter-fix</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
+  <nav class="tabs" data-on="bot"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T32</span>A question: answered</b>Answered from this phone or another of the person's devices, the card keeps the question and shows the choice, and the run goes on at once with what the answer changed. Needs you clears and the dot pulses again. The answer is the person's own words, kept in the record with the question.<span class="src">CO-65 · COMPUTE §33.5 (the answer, trusted; <span class="mono">question_answered</span>), §24.4 (the record)</span></figcaption>
+</figure>
+
+<!-- T32 a question: decided for you -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="pills">
+    <span class="pl"><svg class="i"><use href="#i-chip"/></svg><span class="n">build1</span></span>
+    <span class="pl sh"><svg class="i" style="color:var(--green)"><use href="#i-shield"/></svg><span class="n">qwen3.8-27b</span></span>
+    <span class="pl"><svg class="i"><use href="#i-users"/></svg>5</span>
+    <span class="pl money"><svg class="i"><use href="#i-wallet"/></svg>$12.40</span>
+  </div>
+  <div class="pills p2"><span class="pl sess"><svg class="i"><use href="#i-note"/></svg><span class="n">Update the Go modules</span><span class="xx"><span class="meter"><i style="width:18%"></i></span>18%<svg class="i"><use href="#i-chevd"/></svg></span></span></div>
+  <div class="sesbar"><span class="sd s-i"></span><span class="st">Idle</span><span>active 3 h ago</span><span class="ctxm"><span class="meter"><i style="width:100%"></i></span>Done</span></div>
+  <div class="tx" data-bottom>
+    <div class="runhd"><span class="chip k">deps-update</span><span class="htag"><svg class="i"><use href="#i-chip"/></svg>build1</span>scheduled · 06:00</div>
+    <div class="prm"><span class="g">›</span><span>update the Go modules, run the tests and open a PR</span></div>
+    <div class="tc"><div class="th"><b>bash</b><span class="cmd">go get -u ./... &amp;&amp; go mod tidy</span><span class="st">ok · 14s</span></div></div>
+    <div class="ask done">
+      <div class="h"><svg class="i"><use href="#i-ask"/></svg>deps-update asked<span class="htag"><svg class="i"><use href="#i-chip"/></svg>enclave build1</span></div>
+      <div class="qh">Major update</div>
+      <div class="qq">quarry.sh/log has a new major version, v2, which changes its API. Move to it in this PR?</div>
+      <div class="got"><svg class="i"><use href="#i-check"/></svg>Not in this PR<span class="chip k">Decided for you</span></div>
+      <div class="f">No one was attending this scheduled run, so it took the recommended choice and went on.</div>
+    </div>
+    <div class="say">Updated 6 modules and opened PR #418. I can move quarry.sh/log to v2 in its own PR.</div>
+    <ul class="ticks" style="margin-top:2px">
+      <li class="ok"><svg class="i"><use href="#i-checkc"/></svg>Checked: tests pass</li>
+      <li class="dc"><svg class="i"><use href="#i-ask"/></svg>Decided for you: Major update: Not in this PR</li>
+    </ul>
+    <div class="meta"><span class="tee ap"><svg class="i"><use href="#i-chip"/></svg>Chutes · AP: provider trusted</span><span>this run $0.03</span></div>
+  </div>
+  <div class="cmds"><span>/new</span><span>/sessions</span><span>/compact</span><span>/model</span></div>
+  <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to deps-update</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
+  <nav class="tabs" data-on="bot"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T32</span>A question: decided for you</b>A run no one attends, here a scheduled program's, takes the recommended choice at once and goes on. The card says Decided for you with that choice, and the run's result lists it beside its check, so the person sees what was chosen for them. A program can be set to wait for the person instead.<span class="src">CO-65 · COMPUTE §33.5 (alone: "Decided for you: &lt;question&gt;: &lt;choice&gt;"), §31.7 (the check), §33.10 (the final message) · DESIGN-UI Amplifiers ("Understands your goal")</span></figcaption>
+</figure>
+
+<!-- T33 what I understood: collapsed -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="pills">
+    <span class="pl"><svg class="i"><use href="#i-chip"/></svg><span class="n">build1</span></span>
+    <span class="pl sh"><svg class="i" style="color:var(--green)"><use href="#i-shield"/></svg><span class="n">qwen3.8-27b</span></span>
+    <span class="pl"><svg class="i"><use href="#i-users"/></svg>5</span>
+    <span class="pl money"><svg class="i"><use href="#i-wallet"/></svg>$12.40</span>
+  </div>
+  <div class="pills p2"><span class="pl sess"><svg class="i"><use href="#i-note"/></svg><span class="n">Fix the flaky limiter test</span><span class="xx"><span class="meter"><i style="width:34%"></i></span>34%<svg class="i"><use href="#i-chevd"/></svg></span></span></div>
+  <div class="tx" data-bottom>
+    <div class="runhd"><span class="chip k">limiter-fix</span><span class="htag"><svg class="i"><use href="#i-chip"/></svg>build1</span>started 10:31</div>
+    <div class="prm"><span class="g">›</span><span>fix the flaky limiter test and open a PR</span></div>
+    <div class="say">First I'll see where the code reads the clock.</div>
+    <div class="tc"><div class="th"><b>rg</b><span class="cmd">-n "time\.Now\(\)" --type go</span><span class="st">3 matches</span></div>
+<pre>limiter/limiter.go:41:  now := time.Now()
+quota/window.go:57:  now := time.Now()
+backoff/backoff.go:33:  start := time.Now()</pre></div>
+    <div class="intent"><div class="ih"><svg class="i"><use href="#i-pin"/></svg>What I understood<span class="st">Steer</span><svg class="i cv"><use href="#i-chevd"/></svg></div><div class="ig">TestBurst passes every time, with the cause fixed in the limiter, in a PR for you to review</div></div>
+    <div class="say">Now I'll reproduce it.</div>
+    <div class="tc"><div class="th"><b>bash</b><span class="cmd">go test ./limiter/... -run TestBurst -count=20</span><span class="st bad">exit 1 · 2.1s</span></div>
+<pre>--- FAIL: TestBurst (0.03s)
+    limiter_test.go:88: got 11 tokens, want 10
+FAIL  3 of 20 runs</pre></div>
+  </div>
+  <div class="cmds"><span>/new</span><span>/plan</span><span>/sessions</span><span>/compact</span></div>
+  <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to limiter-fix</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
+  <nav class="tabs" data-on="bot"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T33</span>What I understood: collapsed</b>In guided mode, before its first write on a new prompt, the agent says what it understood; it may read first. The card sits in the run collapsed to the goal, and the run goes on. A tap opens it, and Steer opens a message to the agent.<span class="src">CO-65 · COMPUTE §33.6 (the intent note in <span class="mono">work_plan</span>; until it, the first write answers "write what you understood first"), §7.4 (guided mode)</span></figcaption>
+</figure>
+
+<!-- T33 what I understood: open -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="pills">
+    <span class="pl"><svg class="i"><use href="#i-chip"/></svg><span class="n">build1</span></span>
+    <span class="pl sh"><svg class="i" style="color:var(--green)"><use href="#i-shield"/></svg><span class="n">qwen3.8-27b</span></span>
+    <span class="pl"><svg class="i"><use href="#i-users"/></svg>5</span>
+    <span class="pl money"><svg class="i"><use href="#i-wallet"/></svg>$12.40</span>
+  </div>
+  <div class="pills p2"><span class="pl sess"><svg class="i"><use href="#i-note"/></svg><span class="n">Fix the flaky limiter test</span><span class="xx"><span class="meter"><i style="width:34%"></i></span>34%<svg class="i"><use href="#i-chevd"/></svg></span></span></div>
+  <div class="tx" data-bottom>
+    <div class="runhd"><span class="chip k">limiter-fix</span><span class="htag"><svg class="i"><use href="#i-chip"/></svg>build1</span>started 10:31</div>
+    <div class="prm"><span class="g">›</span><span>fix the flaky limiter test and open a PR</span></div>
+    <div class="say">First I'll see where the code reads the clock.</div>
+    <div class="tc"><div class="th"><b>rg</b><span class="cmd">-n "time\.Now\(\)" --type go</span><span class="st">3 matches</span></div></div>
+    <div class="intent">
+      <div class="ih"><svg class="i"><use href="#i-pin"/></svg>What I understood<span class="st">Steer</span><svg class="i cv" style="transform:rotate(180deg)"><use href="#i-chevd"/></svg></div>
+      <div class="k">You asked</div><div class="v you">fix the flaky limiter test and open a PR</div>
+      <div class="k">Goal</div><div class="v" style="color:var(--ink)">TestBurst passes every time, with the cause fixed in the limiter, in a PR for you to review</div>
+      <div class="k">Done when</div><div class="v">TestBurst passes 50 runs in a row under -race, and the PR says what caused the flake.</div>
+      <div class="k">Also</div>
+      <div class="it"><span class="tag">do</span>Run all the limiter's tests under -race</div>
+      <div class="it"><span class="tag">do</span>Tell docs-sync when the PR is open</div>
+      <div class="it"><span class="tag cat">offer</span>Add a line to CHANGELOG</div>
+      <div class="k">Not settled</div>
+      <div class="un">How the limiter handles a clock jump<small>Default: unchanged; only the race is fixed</small></div>
+      <div class="un">quota and backoff read the wall clock too<small class="q">I'll ask you: fix them in this PR?</small></div>
+    </div>
+  </div>
+  <div class="cmds"><span>/new</span><span>/plan</span><span>/sessions</span><span>/compact</span></div>
+  <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to limiter-fix</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
+  <nav class="tabs" data-on="bot"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T33</span>What I understood: open</b>Open, the card shows the person's words, the goal, what done looks like, what else the agent will do or offer, and what isn't settled, each with the default it takes or the question it will ask (T32). Checks and the reviewer test the result against these and the person's words, and a program's bar shows the same goal.<span class="src">CO-65 · COMPUTE §33.6 (<span class="mono">ask</span>, <span class="mono">goal</span>, <span class="mono">done</span>, <span class="mono">also</span> marked do or offer, <span class="mono">unclear</span>), §33.10 (checking against the goal) · UI-27</span></figcaption>
+</figure>
+
+<!-- T33 what I understood: with /plan -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="pills">
+    <span class="pl"><svg class="i"><use href="#i-chip"/></svg><span class="n">build1</span></span>
+    <span class="pl sh"><svg class="i" style="color:var(--green)"><use href="#i-shield"/></svg><span class="n">qwen3.8-27b</span></span>
+    <span class="pl"><svg class="i"><use href="#i-users"/></svg>5</span>
+    <span class="pl money"><svg class="i"><use href="#i-wallet"/></svg>$12.40</span>
+  </div>
+  <div class="pills p2"><span class="pl sess"><svg class="i"><use href="#i-note"/></svg><span class="n">Fix the flaky limiter test</span><span class="xx"><span class="meter"><i style="width:31%"></i></span>31%<svg class="i"><use href="#i-chevd"/></svg></span></span></div>
+  <div class="tx" data-bottom>
+    <div class="prm"><span class="g">›</span><span>/plan fix the flaky limiter test and open a PR</span></div>
+    <div class="intent">
+      <div class="ih"><svg class="i"><use href="#i-pin"/></svg>What I understood</div>
+      <div class="k">Goal</div><div class="v" style="color:var(--ink)">TestBurst passes every time, with the cause fixed in the limiter, in a PR for you to review</div>
+      <div class="k">Done when</div><div class="v">TestBurst passes 50 runs in a row under -race, and the PR says what caused the flake.</div>
+      <div class="k">Plan</div>
+      <div class="stp"><span class="no">1</span>Reproduce TestBurst, 20 runs</div>
+      <div class="stp"><span class="no">2</span>Refill from the injected clock</div>
+      <div class="stp"><span class="no">3</span>Run the limiter's tests under -race, 50 times</div>
+      <div class="stp"><span class="no">4</span>Push fix/limiter-burst and open a PR</div>
+      <div class="fold">Also 3 · Not settled 2<span class="link">Show</span></div>
+      <div class="r3"><div class="btn">Go</div><div class="btn s">Steer</div><div class="btn s">Stop</div></div>
+      <div class="f">Nothing is written until you tap Go.</div>
+    </div>
+  </div>
+  <div class="cmds"><span>/new</span><span>/plan</span><span>/sessions</span><span>/compact</span></div>
+  <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to limiter-fix</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
+  <nav class="tabs" data-on="bot"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T33</span>What I understood: with /plan</b><span class="mono">/plan</span> before a prompt runs it with read-only tools until the agent writes its plan, then stops at this card: the goal, what done looks like and the steps, with the rest a tap away, and Go, Steer and Stop. Go lets the run write; Steer sends the agent a message, and it plans again. It is a choice per prompt, off by default, never a mode.<span class="src">CO-65 · COMPUTE §33.11 (plan first; also <span class="mono">ur harness --plan</span> and a program's <span class="mono">plan_first</span>) · UI-36 (a key does one thing)</span></figcaption>
+</figure>
+
+<!-- T34 instructions -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav"><span class="bk"><svg class="i"><use href="#i-back"/></svg>Agents</span><span class="tt">Instructions</span><span class="rt">Edit</span></div>
+  <div class="sc">
+    <div class="lbl">Yours<span style="text-transform:none;letter-spacing:0;font-weight:400">0.2 of 8 KiB</span></div>
+    <div class="card">
+      <div class="notes">Run the tests before you call a change done.<br>Every bug fix gets a test that fails without it.<br>Keep PRs small; list what you left out.<br>Ask me before changing anything in billing/.<br>Write commit messages in the imperative.</div>
+      <div class="free">Changed Nov 22 on sam-laptop · <span class="link">History</span></div>
+    </div>
+    <p class="muted small" style="margin:8px 4px 0">Every run of yours starts with these, on any of your devices or enclaves.</p>
+    <div class="lbl">In repositories</div>
+    <div class="card"><div class="row"><span class="ic"><svg class="i"><use href="#i-file"/></svg></span><div class="m"><div class="t mono" style="font-size:14px">AGENTS.md</div><div class="d wrap">Read too, when an agent works in the repository. Trusted only when every version came from your own devices or clean runs; otherwise read as untrusted text.</div></div></div></div>
+    <div class="disc"><svg class="i"><use href="#i-info"/></svg><span>Your instructions and preferences go to each run's model, under its label: a provider without a TEE reads them. Preferences are in Settings › Memory.</span></div>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T34</span>Instructions</b>Settings › Agents › Instructions, under Account: the person's own text, up to 8 KiB, which every run of theirs starts with, with when it last changed and its history. A repository's AGENTS.md is read too, trusted only when every version came from the person's own devices or clean runs. The last line says that instructions and preferences reach each run's model under its label.<span class="src">CO-65 · COMPUTE §33.7 (the person's instructions, repositories' AGENTS.md by provenance), §33.13 (who sees what) · preferences: T30</span></figcaption>
 </figure>
 
 </div>
