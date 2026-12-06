@@ -909,6 +909,7 @@ func requireCheckpointError(t *testing.T, reader *sidecar.SidecarRecord, checkpo
 	}
 }
 
+// The latest eligible coverage reproduces the explicit checkpoint with later pushes and leaves present.
 func TestReadAtCutSelectsLatestCoverage(t *testing.T) {
 	world := newCheckpointWorld(t)
 	first := world.checkpoint(world.coverage(0, 0))
@@ -954,10 +955,14 @@ func TestReadAtCutSelectsLatestCoverage(t *testing.T) {
 	}
 }
 
+// The signed annotation in a later push binds every field of the caller's cutoff.
 func TestReadAtCutBindsExactCutoff(t *testing.T) {
-	world := newCheckpointWorld(t)
-	first := world.checkpoint(world.coverage(0, 0))
-	cut := world.writerCut(world.cost(sidecar.RecordSourceObserved))
+	newCut := func() (*checkpointWorld, Checkpoint, WriterCut) {
+		world := newCheckpointWorld(t)
+		first := world.checkpoint(world.coverage(0, 0))
+		return world, first, world.writerCut(world.cost(sidecar.RecordSourceObserved))
+	}
+	world, first, cut := newCut()
 	if cut.Last.Version <= first.Coverage.Version {
 		t.Fatal("fixture must pin a cost annotation in a later push")
 	}
@@ -973,24 +978,23 @@ func TestReadAtCutBindsExactCutoff(t *testing.T) {
 		change func(*WriterCut)
 		want   error
 	}{
-		{"vault", func(cut *WriterCut) { cut.LogId = sidecar.NewId() }, ErrCheckpointInvalid},
-		{"run", func(cut *WriterCut) { cut.RunId = sidecar.NewId() }, ErrCheckpointIncomplete},
-		{"writer", func(cut *WriterCut) { cut.WriterSidecarId = sidecar.NewId() }, ErrCheckpointIncomplete},
-		{"ref", func(cut *WriterCut) { cut.StreamRefId = sidecar.NewId() }, ErrCheckpointInvalid},
-		{"entry id", func(cut *WriterCut) { cut.Last.EntryId = sidecar.NewId() }, ErrCheckpointInvalid},
-		{"sequence", func(cut *WriterCut) { cut.Last.Seq++ }, ErrCheckpointInvalid},
-		{"push version", func(cut *WriterCut) { cut.Last.Version++ }, ErrCheckpointInvalid},
-		{"missing leaf", func(cut *WriterCut) { cut.Last.Leaf[0] ^= 0xff }, ErrCheckpointIncomplete},
-		{"missing cutoff", func(cut *WriterCut) { cut.Last = EntryRef{} }, ErrCheckpointInvalid},
+		{name: "vault", change: func(cut *WriterCut) { cut.LogId = sidecar.NewId() }, want: ErrCheckpointInvalid},
+		{name: "run", change: func(cut *WriterCut) { cut.RunId = sidecar.NewId() }, want: ErrCheckpointIncomplete},
+		{name: "writer", change: func(cut *WriterCut) { cut.WriterSidecarId = sidecar.NewId() }, want: ErrCheckpointIncomplete},
+		{name: "ref", change: func(cut *WriterCut) { cut.StreamRefId = sidecar.NewId() }, want: ErrCheckpointInvalid},
+		{name: "entry id", change: func(cut *WriterCut) { cut.Last.EntryId = sidecar.NewId() }, want: ErrCheckpointInvalid},
+		{name: "sequence", change: func(cut *WriterCut) { cut.Last.Seq++ }, want: ErrCheckpointInvalid},
+		{name: "push version", change: func(cut *WriterCut) { cut.Last.Version++ }, want: ErrCheckpointInvalid},
+		{name: "missing leaf", change: func(cut *WriterCut) { cut.Last.Leaf[0] ^= 0xff }, want: ErrCheckpointIncomplete},
+		{name: "missing cutoff", change: func(cut *WriterCut) { cut.Last = EntryRef{} }, want: ErrCheckpointInvalid},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			changed := cut
-			test.change(&changed)
-			requireCutError(t, world.reader, changed, test.want, "")
-		})
+		world, _, changed := newCut()
+		test.change(&changed)
+		requireCutError(t, test.name, world.reader, changed, test.want, "")
 	}
 }
 
+// A later authorization pin can make the view partial even when the cutoff was previously verified.
 func TestReadAtCutRejectsPartialVaultView(t *testing.T) {
 	world := newCheckpointWorld(t)
 	coverage := world.coverage(0, 0)
@@ -1007,37 +1011,38 @@ func TestReadAtCutRejectsPartialVaultView(t *testing.T) {
 	if err := world.writer.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	requireCutError(t, world.reader, cut, ErrCheckpointIncomplete, "complete view")
+	requireCutError(t, "partial vault view", world.reader, cut, ErrCheckpointIncomplete, "complete view")
 }
 
+// Same-run records after coverage make it stale unless the recorder supplied one adjacent annotation.
 func TestReadAtCutRejectsStaleCoverage(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		append func(*checkpointWorld) *sidecar.RecordEntryRef
 	}{
-		{"tool call", func(world *checkpointWorld) *sidecar.RecordEntryRef {
+		{name: "tool call", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
 			return world.append(&sidecar.RecordDraft{
 				Kind: sidecar.RecordKindToolCall, Source: sidecar.RecordSourceObserved,
 				Body: &protocol.ToolCallBody{ToolUseId: "late", ToolName: testToolName},
 			})
 		}},
-		{"model call", func(world *checkpointWorld) *sidecar.RecordEntryRef {
+		{name: "model call", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
 			return world.append(&sidecar.RecordDraft{
 				Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved,
 				Body: &protocol.ModelCallBody{Model: testModel, Provider: testProvider},
 			})
 		}},
-		{"session entry", func(world *checkpointWorld) *sidecar.RecordEntryRef {
+		{name: "session entry", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
 			return world.message("", world.assistant("late", json.RawMessage("{}")), 0).Entry
 		}},
-		{"non-native cost", func(world *checkpointWorld) *sidecar.RecordEntryRef {
+		{name: "non-native cost", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
 			return world.cost(sidecar.RecordSourceHook)
 		}},
-		{"second cost", func(world *checkpointWorld) *sidecar.RecordEntryRef {
+		{name: "second cost", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
 			world.cost(sidecar.RecordSourceObserved)
 			return world.cost(sidecar.RecordSourceObserved)
 		}},
-		{"non-adjacent cost", func(world *checkpointWorld) *sidecar.RecordEntryRef {
+		{name: "non-adjacent cost", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
 			otherRun := sidecar.NewId()
 			world.append(&sidecar.RecordDraft{
 				Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved, RunId: &otherRun,
@@ -1046,55 +1051,53 @@ func TestReadAtCutRejectsStaleCoverage(t *testing.T) {
 			return world.cost(sidecar.RecordSourceObserved)
 		}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newCheckpointWorld(t)
-			coverage := world.coverage(0, 0)
-			cut := world.writerCut(test.append(world), coverage)
-			requireCutError(t, world.reader, cut, ErrCheckpointInvalid, "same-run material")
-		})
+		world := newCheckpointWorld(t)
+		coverage := world.coverage(0, 0)
+		cut := world.writerCut(test.append(world), coverage)
+		requireCutError(t, test.name, world.reader, cut, ErrCheckpointInvalid, "same-run material")
 	}
 }
 
+// The latest same-run coverage must verify even when the earlier coverage remains readable.
 func TestReadAtCutRejectsInvalidLatestCoverage(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		change func(*sidecar.RecordDraft, *protocol.Coverage)
 	}{
-		{"signed source", func(draft *sidecar.RecordDraft, _ *protocol.Coverage) {
+		{name: "signed source", change: func(draft *sidecar.RecordDraft, _ *protocol.Coverage) {
 			draft.Source = sidecar.RecordSourceHook
 		}},
-		{"harness label", func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
+		{name: "harness label", change: func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
 			body.Harness = "fixture-lookalike"
 		}},
-		{"body provenance", func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
+		{name: "body provenance", change: func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
 			body.Sources = []string{sidecar.RecordCoverageSourceHooks}
 		}},
-		{"body run", func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
+		{name: "body run", change: func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
 			body.RunId = sidecar.NewId().Bytes()
 		}},
-		{"body bounds", func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
+		{name: "body bounds", change: func(_ *sidecar.RecordDraft, body *protocol.Coverage) {
 			body.LastSeq = 100
 		}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newCheckpointWorld(t)
-			first := world.checkpoint(world.coverage(0, 0))
-			body := &protocol.Coverage{
-				RunId: world.runId.Bytes(), Harness: sidecar.HarnessRunHarnessName, Version: testHarnessVersion,
-				Sources: []string{sidecar.RecordCoverageSourceHarness},
-			}
-			draft := &sidecar.RecordDraft{Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved, Body: body}
-			test.change(draft, body)
-			world.append(draft)
-			cut := world.writerCut(world.cost(sidecar.RecordSourceObserved))
-			requireCutError(t, world.reader, cut, ErrCheckpointInvalid, "")
-			if _, err := Read(t.Context(), world.reader, first); err != nil {
-				t.Fatal(err)
-			}
-		})
+		world := newCheckpointWorld(t)
+		first := world.checkpoint(world.coverage(0, 0))
+		body := &protocol.Coverage{
+			RunId: world.runId.Bytes(), Harness: sidecar.HarnessRunHarnessName, Version: testHarnessVersion,
+			Sources: []string{sidecar.RecordCoverageSourceHarness},
+		}
+		draft := &sidecar.RecordDraft{Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved, Body: body}
+		test.change(draft, body)
+		world.append(draft)
+		cut := world.writerCut(world.cost(sidecar.RecordSourceObserved))
+		requireCutError(t, test.name, world.reader, cut, ErrCheckpointInvalid, "")
+		if _, err := Read(t.Context(), world.reader, first); err != nil {
+			t.Fatalf("%s: read the earlier coverage: %v", test.name, err)
+		}
 	}
 }
 
+// Erasing the latest coverage body leaves a signed header and an incomplete cutoff.
 func TestReadAtCutRejectsUnavailableLatestCoverage(t *testing.T) {
 	world := newCheckpointWorld(t)
 	first := world.checkpoint(world.coverage(0, 0))
@@ -1115,12 +1118,13 @@ func TestReadAtCutRejectsUnavailableLatestCoverage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	requireCutError(t, world.reader, cut, ErrCheckpointIncomplete, "material body")
+	requireCutError(t, "erased coverage body", world.reader, cut, ErrCheckpointIncomplete, "material body")
 	if _, err := Read(t.Context(), world.reader, first); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// The signed run scope governs selection even when a coverage body names the requested run.
 func TestReadAtCutRejectsUnrelatedCoverage(t *testing.T) {
 	world := newCheckpointWorld(t)
 	otherRun := sidecar.NewId()
@@ -1131,9 +1135,10 @@ func TestReadAtCutRejectsUnrelatedCoverage(t *testing.T) {
 			Sources: []string{sidecar.RecordCoverageSourceHarness},
 		},
 	})
-	requireCutError(t, world.reader, world.writerCut(other), ErrCheckpointIncomplete, "no same-run coverage")
+	requireCutError(t, "unrelated coverage", world.reader, world.writerCut(other), ErrCheckpointIncomplete, "no same-run coverage")
 }
 
+// The cutoff preserves omissions and blocked attempts while keeping synthetic arguments private.
 func TestReadAtCutPreservesUncertaintyAndArgumentPrivacy(t *testing.T) {
 	world := newCheckpointWorld(t)
 	const canary = "fixture-cut-private-argument"
@@ -1171,7 +1176,8 @@ func TestReadAtCutPreservesUncertaintyAndArgumentPrivacy(t *testing.T) {
 	}
 
 	stale := world.message(blocked.Key, world.assistant("late", arguments), sidecar.HarnessMarkPrivate)
-	readErr := requireCutError(t, world.reader, world.writerCut(stale.Entry), ErrCheckpointInvalid, "same-run material")
+	readErr := requireCutError(t, "stale coverage with arguments", world.reader, world.writerCut(stale.Entry),
+		ErrCheckpointInvalid, "same-run material")
 	encoded, err := json.Marshal(actual)
 	if err != nil {
 		t.Fatal(err)
@@ -1190,17 +1196,19 @@ func TestReadAtCutPreservesUncertaintyAndArgumentPrivacy(t *testing.T) {
 	}
 }
 
-// Cancels while the authorized reader is fetching the first selected body.
+// The stream binding that interrupts the authorized reader's body fetch.
 type cancelCutBodyRead struct {
 	sidecar.RecordStreams
 	cancel context.CancelFunc
 }
 
+// Cancels the caller as the first selected body reaches the stream binding.
 func (self cancelCutBodyRead) ReadBody(ctx context.Context, _, _ sidecar.Id, _ uint64, _ string) (*sidecar.Blob, error) {
 	self.cancel()
 	return nil, ctx.Err()
 }
 
+// Cancellation during the material fetch discards the partial read.
 func TestReadAtCutCancellationReturnsNoObservation(t *testing.T) {
 	world := newCheckpointWorld(t)
 	node := world.message("", world.assistant("cancelled", json.RawMessage("{}")), 0)
@@ -1215,12 +1223,12 @@ func TestReadAtCutCancellationReturnsNoObservation(t *testing.T) {
 	}
 }
 
-// Failures through the cut never return facts from a partially checked prefix.
-func requireCutError(t *testing.T, reader *sidecar.SidecarRecord, cut WriterCut, want error, detail string) error {
+// Checks the cutoff failure class and the absence of an observation.
+func requireCutError(t *testing.T, name string, reader *sidecar.SidecarRecord, cut WriterCut, want error, detail string) error {
 	t.Helper()
 	actual, err := ReadAtCut(t.Context(), reader, cut)
 	if actual != nil || !errors.Is(err, want) || !strings.Contains(err.Error(), detail) {
-		t.Fatalf("cut returned observation=%t, err=%v, want %s containing %q", actual != nil, err, want, detail)
+		t.Fatalf("%s: cut returned observation=%t, err=%v, want %s containing %q", name, actual != nil, err, want, detail)
 	}
 	return err
 }

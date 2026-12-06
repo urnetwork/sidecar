@@ -196,7 +196,7 @@ func Read(ctx context.Context, source *sidecar.SidecarRecord, checkpoint Checkpo
 	return result, nil
 }
 
-// ReadAtCut observes the latest same-run native coverage at or before the exact signed writer cut.
+// Observes the latest same-run native coverage at or before the exact signed writer cutoff.
 // The caller joins task-owned work and flushes its authorized vault before capturing the cut.
 func ReadAtCut(ctx context.Context, source *sidecar.SidecarRecord, cut WriterCut) (*Observation, error) {
 	if source == nil || cut.LogId == (sidecar.Id{}) || cut.RunId == (sidecar.Id{}) ||
