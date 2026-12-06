@@ -19,11 +19,16 @@ import (
 // One device's identity key, which signs its outbox entries as Sidecar.Sign does.
 type testMailOutboxSigner struct {
 	sidecarId Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 }
 
 func newTestMailOutboxSigner(sidecarId Id) *testMailOutboxSigner {
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	// a fresh key each call, as before the seam: two signers of one id are two devices
+	seed := make([]byte, bridge.SigningSeedByteCount)
+	if _, err := rand.Read(seed); err != nil {
+		panic(err)
+	}
+	key, err := bridge.SigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}
@@ -34,13 +39,13 @@ func (self *testMailOutboxSigner) sign(purpose string, signedType bridge.SignedT
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
 
 func (self *testMailOutboxSigner) publicKey() ed25519.PublicKey {
-	return self.key.Public().(ed25519.PublicKey)
+	return self.key.PublicKey()
 }
 
 // 32 random bytes, as D-MCP-11's keys are.
