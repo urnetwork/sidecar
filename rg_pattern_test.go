@@ -653,6 +653,40 @@ func TestRgPatternStopsAtVisitorOrCancellation(t *testing.T) {
 	}
 }
 
+// A visitor that cancels can end the legacy scan deliberately or continue
+// and let the search return the context error.
+func TestRgPatternVisitorStopWithCancellation(t *testing.T) {
+	cases := []struct {
+		argv []string
+		text string
+	}{
+		{argv: []string{"hit"}, text: "hit\n"},
+		{argv: []string{"-v", "miss"}, text: "hit\n"},
+		{argv: []string{"-U", "hit|\nX"}, text: "hit\n"},
+	}
+	for _, c := range cases {
+		compiled := rgTestCompilePatterns(t, c.argv...)
+		for _, keepGoing := range []bool{false, true} {
+			ctx, cancel := context.WithCancel(t.Context())
+			visits := 0
+			err := compiled.scan(ctx, []byte(c.text), func(hit rgPatternHit) bool {
+				visits++
+				cancel()
+				return keepGoing
+			})
+			cancel()
+			var wantErr error
+			if keepGoing {
+				wantErr = context.Canceled
+			}
+			if !errors.Is(err, wantErr) || visits != 1 {
+				t.Errorf("rg %q continued %v after cancellation: %d visits, error %v, want one visit and %v",
+					c.argv, keepGoing, visits, err, wantErr)
+			}
+		}
+	}
+}
+
 // Cancellation is observed when an inverted visitor selects the last line.
 func TestRgPatternInvertedFinalHitCancellation(t *testing.T) {
 	compiled := rgTestCompilePatterns(t, "-v", "needle")
