@@ -54,14 +54,14 @@ func TestSupportStateReadsThePersonsGatesWithoutRequestingAToken(t *testing.T) {
 		paused  bool
 		reason  SupportStateReason
 	}{
-		{false, false, false, SupportEgressOff, true, SupportStateReleaseOff},
-		{true, false, false, SupportEgressOn, false, SupportStateNoHost},
-		{true, true, false, SupportEgressOn, false, SupportStateNoToken},
-		{true, true, true, SupportEgressOff, false, SupportStateOff},
-		{true, true, true, SupportEgressAutoOnly, false, SupportStateOff},
-		{true, true, true, SupportEgressOff, true, SupportStatePaused},
-		{true, true, true, SupportEgressPersons, false, ""},
-		{true, true, true, SupportEgressOn, false, ""},
+		{release: false, host: false, token: false, egress: SupportEgressOff, paused: true, reason: SupportStateReleaseOff},
+		{release: true, host: false, token: false, egress: SupportEgressOn, paused: false, reason: SupportStateNoHost},
+		{release: true, host: true, token: false, egress: SupportEgressOn, paused: false, reason: SupportStateNoToken},
+		{release: true, host: true, token: true, egress: SupportEgressOff, paused: false, reason: SupportStateOff},
+		{release: true, host: true, token: true, egress: SupportEgressAutoOnly, paused: false, reason: SupportStateOff},
+		{release: true, host: true, token: true, egress: SupportEgressOff, paused: true, reason: SupportStatePaused},
+		{release: true, host: true, token: true, egress: SupportEgressPersons, paused: false, reason: ""},
+		{release: true, host: true, token: true, egress: SupportEgressOn, paused: false, reason: ""},
 	} {
 		world.client.settings.ServiceEnabled = test.release
 		world.sources.network = &SupportNetworkSettings{Egress: test.egress, Paused: test.paused}

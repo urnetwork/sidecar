@@ -150,10 +150,12 @@ func (self *testIndexWriterViewClock) Now() time.Time {
 
 // The installed vault index writer checks its identity after the view is read, before planning its head.
 func TestIndexWriterRefusesIdentityLossAfterView(t *testing.T) {
+	// The member's vault control-file path from DESIGN §16.7.
+	const configPath = "harness/config.json"
 	writer := newEvsTestWriter(t)
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
 	writer.world.autoRefs = true
-	writer.server.know(MemberHarnessConfigPath)
+	writer.server.know(configPath)
 	client := writer.test.client
 	client.SetFormat2Source(func() bool { return true })
 	client.EnableFormat2Reader()
@@ -184,7 +186,7 @@ func TestIndexWriterRefusesIdentityLossAfterView(t *testing.T) {
 		return writer.repo.PlanWrite(t.Context(), &EvsPlanArgs{
 			RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
 			Writes: []*EvsPathWrite{{
-				Path: MemberHarnessConfigPath, Content: strings.NewReader("{\"approvals\":{\"mode\":\"ask\"}}\n"),
+				Path: configPath, Content: strings.NewReader("{\"approvals\":{\"mode\":\"ask\"}}\n"),
 			}},
 		})
 	}
