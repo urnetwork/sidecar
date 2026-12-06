@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,10 +23,27 @@ import (
 // How long a test waits on a daemon before calling itself broken. Every wait is on a channel; this bounds a hang.
 var urTestTimeout = sidecartest.Scaled(30 * time.Second)
 
-// A short directory for a socket, since a test's temp directory can pass sun_path's 104 bytes on macOS.
+// A private directory short enough for the daemon socket. The test runner can set an absolute temp root.
 func shortTestDirectory(t *testing.T) string {
 	t.Helper()
-	directory, err := os.MkdirTemp("/tmp", "ur-test-")
+	const tempPrefix = "ur-test-"
+	const tempRootEnvironment = "SIDECAR_TEST_SHORT_TEMP_DIR"
+	tempRoot := "/tmp"
+	if configuredRoot, ok := os.LookupEnv(tempRootEnvironment); ok {
+		if !filepath.IsAbs(configuredRoot) {
+			t.Fatalf("%s must name an absolute directory", tempRootEnvironment)
+		}
+		tempRoot = filepath.Clean(configuredRoot)
+		if runtime.GOOS != "windows" {
+			// Reserve room for the longest decimal uint32 MkdirTemp appends, the socket name and its terminating NUL.
+			longestSocketPath := filepath.Join(tempRoot, tempPrefix+"4294967295", "s")
+			maxSocketPathByteCount := len(syscall.RawSockaddrUnix{}.Path) - 1
+			if maxSocketPathByteCount < len(longestSocketPath) {
+				t.Fatalf("%s would make the daemon test socket longer than %d bytes", tempRootEnvironment, maxSocketPathByteCount)
+			}
+		}
+	}
+	directory, err := os.MkdirTemp(tempRoot, tempPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
