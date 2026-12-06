@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -240,5 +241,42 @@ func TestRgWalkWorkspaceRemovalStopsFileListing(t *testing.T) {
 		if !errors.Is(err, ErrHarnessWorkspaceRemoved) || result.FileCount != 1 || !slices.Equal(names, []string{"a"}) {
 			t.Errorf("keepGoing=%v, names %q, result %+v, %v", keepGoing, names, result, err)
 		}
+	}
+}
+
+// Removes the real workspace after its provider reads the body, before the visitor can receive the bytes.
+type rgWalkWorkspaceRemovedReader struct {
+	*rgWalkWorkspaceDirectory
+	readBytes []byte
+}
+
+// Delivers the condition from a body read that lost its workspace authority in flight.
+func (self *rgWalkWorkspaceRemovedReader) readFile(ctx context.Context, name string, limit int64) ([]byte, error) {
+	content, err := self.rgWalkWorkspaceDirectory.readFile(ctx, name, limit)
+	if err != nil {
+		return nil, err
+	}
+	self.readBytes = content
+	if err := self.workspace.Remove(); err != nil {
+		return nil, err
+	}
+	return content, ErrHarnessWorkspaceRemoved
+}
+
+// Workspace removal withholds bytes already read while the active visitor and search context remain live.
+func TestRgWalkWorkspaceRemovalWithholdsBody(t *testing.T) {
+	const body = "body\n"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"visible": body})
+	root := &rgWalkWorkspaceRemovedReader{rgWalkWorkspaceDirectory: &rgWalkWorkspaceDirectory{workspace: workspace, root: workspace.root}}
+	ctx := t.Context()
+	result, err := rgWalk(ctx, root, nil, rgWalkOptions{NoIgnore: true}, rgWalkTestSettings(), func(file rgWalkFile) bool {
+		content, err := file.read(16)
+		if len(content) != 0 || !errors.Is(err, ErrHarnessWorkspaceRemoved) {
+			t.Errorf("revoked read returned %q, %v", content, err)
+		}
+		return true
+	}, nil)
+	if !errors.Is(err, ErrHarnessWorkspaceRemoved) || result.FileCount != 1 || ctx.Err() != nil || string(root.readBytes) != body {
+		t.Errorf("revoked walk result %+v, %v, context %v, acquired %q", result, err, ctx.Err(), root.readBytes)
 	}
 }

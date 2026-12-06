@@ -347,7 +347,7 @@ func (self *rgWalker) file(directory rgWalkDirectory, entry rgWalkEntry, path st
 			}
 			defer activeReads.Done()
 			content, err := directory.readFile(ctx, entry.name, limit)
-			if err := ctx.Err(); err != nil {
+			if err := directory.usable(ctx); err != nil {
 				return nil, err
 			}
 			return content, err

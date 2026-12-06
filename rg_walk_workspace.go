@@ -143,10 +143,16 @@ func (self *rgWalkWorkspaceDirectory) verifyOpen(name string, before fs.FileInfo
 }
 
 // Reads a regular file within the requested buffer limit and the workspace's own capacity.
-func (self *rgWalkWorkspaceDirectory) readFile(ctx context.Context, name string, limit int64) ([]byte, error) {
+// The delivery check withholds accumulated bytes if the workspace closes during the read.
+func (self *rgWalkWorkspaceDirectory) readFile(ctx context.Context, name string, limit int64) (content []byte, err error) {
 	if err := self.usable(ctx); err != nil {
 		return nil, err
 	}
+	defer func() {
+		if lifetimeErr := self.usable(ctx); lifetimeErr != nil {
+			content, err = nil, lifetimeErr
+		}
+	}()
 	limit = min(limit, self.workspace.CapByteCount())
 	if limit < 0 {
 		return nil, errRgWalkReadLimit
@@ -177,7 +183,7 @@ func (self *rgWalkWorkspaceDirectory) readFile(ctx context.Context, name string,
 	if opened.Size() > limit {
 		return nil, errRgWalkReadLimit
 	}
-	content, err := io.ReadAll(io.LimitReader(rgWalkWorkspaceReader{ctx: ctx, file: file}, limit))
+	content, err = io.ReadAll(io.LimitReader(rgWalkWorkspaceReader{ctx: ctx, file: file}, limit))
 	if err != nil {
 		return content, harnessWorkspaceError(err)
 	}
@@ -190,9 +196,6 @@ func (self *rgWalkWorkspaceDirectory) readFile(ctx context.Context, name string,
 	}
 	if ending.Size() != int64(len(content)) || !ending.ModTime().Equal(opened.ModTime()) {
 		return content, errRgWalkChanged
-	}
-	if err := self.usable(ctx); err != nil {
-		return content, err
 	}
 	return content, nil
 }
