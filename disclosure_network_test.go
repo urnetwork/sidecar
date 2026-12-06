@@ -277,7 +277,7 @@ func TestDisclosureAckStatementRoundTrip(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(seed)
 	signedBytes := bridge.SignedBytes(ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, made)
 	signedBytesSha256 := sha256.Sum256(signedBytes)
-	madeSigned := &bridge.Signed{Body: made, SignerId: ids["sidecar"].Bytes(), Signature: ed25519.Sign(key, signedBytes),
+	madeSigned := &bridge.Signed{Body: made, SignerId: ids["sidecar"].Bytes(), Signature: testRecordSigningKey(key).SignMessage(signedBytes),
 		Type: uint32(bridge.SignedType_SIGNED_DISCLOSURE_ACK)}
 	statement, err := encodeComputeDisclosureAckStatement(madeSigned)
 	if err != nil {
