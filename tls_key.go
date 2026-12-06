@@ -1,6 +1,6 @@
 //go:build !sidecar_http
 
-// §13.8's device TLS key (R-TLS-4, D-TLS-6): one P-256 key per device and network, made on this device and sealed in
+// §13.8's device TLS key (R-TLS-4, D-TLS-6): one ECDSA P-384 key per device and network (D-TLS-17), made on this device and sealed in
 // the network's keychain.ur under the tls component's namespace (§5.9), so it never reaches evs, a component's store
 // or a server (I-1). The keychain holds the key; the tls component's store holds only certificates (TLS-M5-18).
 //
@@ -26,6 +26,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	cryptorand "crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
@@ -43,12 +44,13 @@ const tlsSecretsNamespace = "tls"
 const tlsDeviceKeyRecordName = "device-key"
 
 // The record's format values: magic, version, the current key's entry, a byte saying whether a pending entry follows,
-// then that entry. An entry is the key's creation time in Unix milliseconds, the reason it was made and its P-256
-// scalar, integers big endian.
+// then that entry. An entry is the key's creation time in Unix milliseconds, the reason it was made and its P-384
+// scalar, integers big endian. Version 2 is the P-384 record (owner decision 821, D-TLS-17); nothing migrates, so a
+// version 1 record does not decode.
 const (
 	tlsDeviceKeyRecordMagic   = "URTK"
-	tlsDeviceKeyRecordVersion = 1
-	tlsDeviceKeyScalarSize    = 32
+	tlsDeviceKeyRecordVersion = 2
+	tlsDeviceKeyScalarSize    = 48
 )
 
 var (
@@ -91,7 +93,7 @@ type TlsDeviceKey struct {
 	spki []byte
 }
 
-// The public half, a *ecdsa.PublicKey on P-256, as crypto.Signer answers it. A copy, sharing nothing with the key.
+// The public half, a *ecdsa.PublicKey on P-384, as crypto.Signer answers it. A copy, sharing nothing with the key.
 func (self *TlsDeviceKey) Public() crypto.PublicKey {
 	publicKey := self.privateKey.PublicKey
 	return &publicKey
@@ -136,10 +138,10 @@ type tlsDeviceKeys struct {
 	pending *TlsDeviceKey
 }
 
-// A new P-256 key, made at now for reason, reported to the privacy harness. Since Go 1.26 GenerateKey draws from the
+// A new P-384 key (§13.8, D-TLS-17), made at now for reason, reported to the privacy harness. Since Go 1.26 GenerateKey draws from the
 // system's secure source whatever reader it is given.
 func newTlsDeviceKey(now time.Time, reason TlsKeyRotationReason) (*TlsDeviceKey, error) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	privateKey, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("no tls key: %w", err)
 	}
@@ -208,7 +210,7 @@ func takeTlsDeviceKeyEntry(cursor *wrapCursor) (*TlsDeviceKey, error) {
 	scalar = bytes.Clone(scalar)
 	defer clear(scalar)
 	testHookSecret("tls_device_key", scalar)
-	privateKey, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+	privateKey, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar)
 	if err != nil {
 		return nil, errTlsDeviceKeyFormat
 	}
@@ -332,4 +334,42 @@ func promoteTlsDeviceKey(secrets SidecarSecrets, spkiSha256 [sha256.Size]byte) (
 		return nil, err
 	}
 	return promoted, nil
+}
+
+// Whether publicKey is ECDSA on P-384: what a device key, the mail host's key, a CSR certs takes and an ACME account
+// key are (§13.8, §15.5, D-TLS-17).
+func TlsKeyIsP384(publicKey crypto.PublicKey) bool {
+	ecdsaKey, ok := publicKey.(*ecdsa.PublicKey)
+	return ok && ecdsaKey.Curve == elliptic.P384()
+}
+
+// Whether publicKey may sit anywhere in a device certificate's chain: ECDSA P-384 or P-521, or RSA of 2,048 bits or
+// more, so a key on a 256-bit curve vouches for nothing (owner decision 821, D-TLS-17, D-PROTO-29).
+func TlsChainKeyAccepted(publicKey crypto.PublicKey) bool {
+	switch key := publicKey.(type) {
+	case *ecdsa.PublicKey:
+		return key.Curve == elliptic.P384() || key.Curve == elliptic.P521()
+	case *rsa.PublicKey:
+		return 2048 <= key.N.BitLen()
+	}
+	return false
+}
+
+// Whether every certificate of chain, leaf first, is on a key TlsChainKeyAccepted takes and is signed by one: the
+// certificate's own key, and the algorithm its issuer signed with, which for the last link names the key of an
+// issuer the chain leaves out.
+func TlsChainKeysAccepted(chain []*x509.Certificate) bool {
+	for _, certificate := range chain {
+		if !TlsChainKeyAccepted(certificate.PublicKey) {
+			return false
+		}
+		switch certificate.SignatureAlgorithm {
+		case x509.ECDSAWithSHA384, x509.ECDSAWithSHA512,
+			x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA,
+			x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS:
+		default:
+			return false
+		}
+	}
+	return len(chain) != 0
 }

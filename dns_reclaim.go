@@ -11,7 +11,7 @@
 // its 16 bytes. The domain keeps the signature from passing as any TLS one, whose contexts differ, and the lengths
 // keep two tuples from encoding alike. A signature over one name, network or incident fits no other.
 //
-// The key is a device's TLS key, ECDSA P-256 (§13.8), signing SHA-256 of the bytes in ASN.1 form, as crypto.Signer
+// The key is a device's TLS key, ECDSA P-384 (§13.8, D-TLS-17), signing SHA-384 of the bytes in ASN.1 form, as crypto.Signer
 // does: Sidecar.TlsSignLabelReclaim (TLS-M5-18) signs with it, and api and the dns block verify through
 // VerifyDnsReclaimProof, so both ends read one encoding. On every leg but the ios_extension legs, with no connect
 // import.
@@ -24,6 +24,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
@@ -45,7 +46,7 @@ const (
 var (
 	// A proof whose parts cannot be encoded: an empty or overlong name, or a zero id.
 	ErrDnsReclaimProofInvalid = errors.New("dns reclaim proof invalid")
-	// A leaf, key or signature that does not prove the tuple: not P-256, not naming the name, or not verifying.
+	// A leaf, key or signature that does not prove the tuple: not P-384, not naming the name, or not verifying.
 	ErrDnsReclaimRefused = errors.New("dns reclaim refused")
 )
 
@@ -78,19 +79,18 @@ func (self *DnsReclaimProof) SignedBytes() ([]byte, error) {
 	return signedBytes, nil
 }
 
-// The proof signed by signer, an ECDSA P-256 key: an ASN.1 signature over SHA-256 of SignedBytes. What
+// The proof signed by signer, an ECDSA P-384 key: an ASN.1 signature over SHA-384 of SignedBytes. What
 // Sidecar.TlsSignLabelReclaim runs with the device's TLS key.
 func (self *DnsReclaimProof) Sign(signer crypto.Signer) ([]byte, error) {
-	publicKey, ok := signer.Public().(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("%w: the key is not ECDSA P-256", ErrDnsReclaimRefused)
+	if !TlsKeyIsP384(signer.Public()) {
+		return nil, fmt.Errorf("%w: the key is not ECDSA P-384", ErrDnsReclaimRefused)
 	}
 	signedBytes, err := self.SignedBytes()
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(signedBytes)
-	return signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	digest := sha512.Sum384(signedBytes)
+	return signer.Sign(rand.Reader, digest[:], crypto.SHA384)
 }
 
 // SHA-256 of a leaf certificate's DER, as the CT replay records it.
@@ -99,7 +99,7 @@ func DnsReclaimLeafSha256(leafDer []byte) [sha256.Size]byte {
 }
 
 // Whether leafDer is a certificate naming proof's name, exactly or as the wildcard one level above, on an ECDSA
-// P-256 key whose signature over the proof's bytes is signature. It checks no chain or time: the CT replay's record
+// P-384 key whose signature over the proof's bytes is signature. It checks no chain or time: the CT replay's record
 // of the leaf's hash is what vouches for the certificate, and a lapsed certificate's key still proves who held the
 // name. Refusals wrap ErrDnsReclaimRefused or ErrDnsReclaimProofInvalid.
 func VerifyDnsReclaimProof(proof *DnsReclaimProof, leafDer []byte, signature []byte) error {
@@ -120,10 +120,10 @@ func VerifyDnsReclaimProof(proof *DnsReclaimProof, leafDer []byte, signature []b
 		return fmt.Errorf("%w: the leaf does not name %s", ErrDnsReclaimRefused, name)
 	}
 	publicKey, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
-		return fmt.Errorf("%w: the leaf's key is not ECDSA P-256", ErrDnsReclaimRefused)
+	if !ok || publicKey.Curve != elliptic.P384() {
+		return fmt.Errorf("%w: the leaf's key is not ECDSA P-384", ErrDnsReclaimRefused)
 	}
-	digest := sha256.Sum256(signedBytes)
+	digest := sha512.Sum384(signedBytes)
 	if !ecdsa.VerifyASN1(publicKey, digest[:], signature) {
 		return fmt.Errorf("%w: the signature does not verify", ErrDnsReclaimRefused)
 	}

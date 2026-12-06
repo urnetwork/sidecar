@@ -47,8 +47,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -850,8 +848,8 @@ func tlsAriCertificateId(leaf *x509.Certificate) string {
 }
 
 // Checks chain as a certificate for key and exactly identifierSet at now, and answers its entry. Each certificate
-// must be signed by the next, the leaf must be on key, and its names must be the set and nothing else. It checks no
-// trust root: which CAs may issue is CAA's and the CT watch's to hold (D-TLS-8), and a visitor's own.
+// must be signed by the next, every key P-384, P-521 or RSA and every signature one of theirs (TlsChainKeysAccepted;
+// D-TLS-17), the leaf must be on key, and its names must be the set and nothing else. It checks no trust root: which CAs may issue is CAA's and the CT watch's to hold (D-TLS-8), and a visitor's own.
 func (self *TlsCertManager) checkChain(chain [][]byte, key *TlsDeviceKey, identifierSet []string, now time.Time) (*tlsCertEntry, error) {
 	if len(chain) == 0 || self.settings.CertChainMaxCount < len(chain) {
 		return nil, fmt.Errorf("%w: its length", ErrTlsCertChain)
@@ -868,6 +866,9 @@ func (self *TlsCertManager) checkChain(chain [][]byte, key *TlsDeviceKey, identi
 		if err := certificates[index].CheckSignatureFrom(certificates[index+1]); err != nil {
 			return nil, fmt.Errorf("%w: a link is not signed by the next", ErrTlsCertChain)
 		}
+	}
+	if !TlsChainKeysAccepted(certificates) {
+		return nil, fmt.Errorf("%w: a key or signature on a 256-bit curve", ErrTlsCertChain)
 	}
 	leaf := certificates[0]
 	if sha256.Sum256(leaf.RawSubjectPublicKeyInfo) != key.SpkiSha256() {
@@ -1081,13 +1082,12 @@ func (self *TlsCertManager) placeOrderWithPass(ctx context.Context, key *TlsDevi
 	if err != nil {
 		return nil, err
 	}
-	publicKey, ok := key.Public().(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("%w: the device key is not P-256", ErrTlsCertChain)
+	if !TlsKeyIsP384(key.Public()) {
+		return nil, fmt.Errorf("%w: the device key is not P-384", ErrTlsCertChain)
 	}
 	csr, err := x509.CreateCertificateRequest(cryptorand.Reader, &x509.CertificateRequest{
 		DNSNames:           slices.Sorted(slices.Values(identifierSet)),
-		SignatureAlgorithm: x509.ECDSAWithSHA256,
+		SignatureAlgorithm: x509.ECDSAWithSHA384,
 	}, key)
 	if err != nil {
 		return nil, errors.New("tls certificate order: the request does not build")

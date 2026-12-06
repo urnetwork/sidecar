@@ -7,9 +7,13 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	cryptorand "crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
+	"math/big"
 	"reflect"
 	"sync"
 	"testing"
@@ -117,7 +121,7 @@ func TestTlsDeviceKeyIsAP256Signer(t *testing.T) {
 	}
 	key := keys.current
 	publicKey, ok := key.Public().(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
+	if !ok || publicKey.Curve != elliptic.P384() {
 		t.Fatalf("public key %T", key.Public())
 	}
 	var signer crypto.Signer = key
@@ -424,14 +428,14 @@ func TestTlsDeviceKeyRecordRefusesWhatIsNotOne(t *testing.T) {
 	if _, err := decodeTlsDeviceKeys(append(bytes.Clone(encoded), 0)); !errors.Is(err, errTlsDeviceKeyFormat) {
 		t.Errorf("a trailing byte: %v", err)
 	}
-	// offsets: magic 4, version 1, then the current entry's time 8, reason 1 and scalar 32, then the flag
+	// offsets: magic 4, version 1, then the current entry's time 8, reason 1 and scalar 48, then the flag
 	flagOffset := len(tlsDeviceKeyRecordMagic) + 1 + 8 + 1 + tlsDeviceKeyScalarSize
 	for _, mutation := range []struct {
 		name   string
 		mutate func(record []byte)
 	}{
 		{name: "magic", mutate: func(record []byte) { record[0] = 'X' }},
-		{name: "version", mutate: func(record []byte) { record[4] = 2 }},
+		{name: "version", mutate: func(record []byte) { record[4] = 1 }},
 		{name: "zero time", mutate: func(record []byte) { clear(record[5:13]) }},
 		{name: "reason", mutate: func(record []byte) { record[13] = 9 }},
 		{name: "zero scalar", mutate: func(record []byte) { clear(record[14 : 14+tlsDeviceKeyScalarSize]) }},
@@ -488,5 +492,63 @@ func TestTlsDeviceKeyConcurrentFirstCallsMakeOneKey(t *testing.T) {
 	}
 	if len(seen) != 1 {
 		t.Errorf("%d keys made", len(seen))
+	}
+}
+
+// A device chain is P-384, P-521 or RSA throughout (D-TLS-17): a P-256 leaf is refused, and so is a P-384 leaf under
+// a P-256 issuer, whether the issuer is in the chain or only its signature is; an RSA or P-384 issuer passes.
+func TestTlsChainKeysAcceptedRefusesA256BitCurve(t *testing.T) {
+	now := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+	serial := int64(0)
+	issue := func(subjectKey crypto.PublicKey, issuer *x509.Certificate, issuerKey crypto.Signer, isCa bool) *x509.Certificate {
+		t.Helper()
+		template := &x509.Certificate{SerialNumber: big.NewInt(serial + 1), Subject: pkix.Name{CommonName: "chain test"}, NotBefore: now, NotAfter: now.Add(time.Hour), IsCA: isCa, BasicConstraintsValid: true, DNSNames: []string{"a.root.example"}}
+		serial += 1
+		if issuer == nil {
+			issuer = template
+		}
+		der, err := x509.CreateCertificate(cryptorand.Reader, template, issuer, subjectKey, issuerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certificate, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return certificate
+	}
+	p384Ca, _ := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
+	p256Ca, _ := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	rsaCa, err := rsa.GenerateKey(cryptorand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p384Leaf, _ := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
+	p256Leaf, _ := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	p384Root := issue(&p384Ca.PublicKey, nil, p384Ca, true)
+	p256Root := issue(&p256Ca.PublicKey, nil, p256Ca, true)
+	rsaRoot := issue(&rsaCa.PublicKey, nil, rsaCa, true)
+
+	for name, chain := range map[string][]*x509.Certificate{
+		"a P-384 leaf under a P-384 issuer": {issue(&p384Leaf.PublicKey, p384Root, p384Ca, false), p384Root},
+		"a P-384 leaf under an RSA issuer":  {issue(&p384Leaf.PublicKey, rsaRoot, rsaCa, false), rsaRoot},
+		"a P-384 leaf, its issuer left out": {issue(&p384Leaf.PublicKey, p384Root, p384Ca, false)},
+	} {
+		if !TlsChainKeysAccepted(chain) {
+			t.Errorf("%s refused", name)
+		}
+	}
+	for name, chain := range map[string][]*x509.Certificate{
+		"a P-256 leaf":                         {issue(&p256Leaf.PublicKey, p384Root, p384Ca, false), p384Root},
+		"a P-256 issuer":                       {issue(&p384Leaf.PublicKey, p256Root, p256Ca, false), p256Root},
+		"a P-256 issuer's signature, left out": {issue(&p384Leaf.PublicKey, p256Root, p256Ca, false)},
+		"an empty chain":                       {},
+	} {
+		if TlsChainKeysAccepted(chain) {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if !TlsKeyIsP384(&p384Leaf.PublicKey) || TlsKeyIsP384(&p256Leaf.PublicKey) || TlsKeyIsP384(&rsaCa.PublicKey) {
+		t.Error("TlsKeyIsP384")
 	}
 }
