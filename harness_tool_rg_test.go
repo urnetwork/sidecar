@@ -395,3 +395,73 @@ func TestHarnessRgWorkspaceEncodingBudgets(t *testing.T) {
 		harnessRgTestStatus(t, result, cell.exit, cell.stop)
 	}
 }
+
+// Expansion, including a replacement for the odd tail, fits the decoder's first allocation.
+// UTF-8 input continues to borrow the original file buffer.
+func TestHarnessRgWorkspaceEncodingAllocation(t *testing.T) {
+	for _, cell := range []struct {
+		name string
+		unit uint16
+		text string
+	}{
+		{"three-byte scalar", 0x20ac, "€"},
+		{"unpaired low surrogate", 0xdc00, "�"},
+	} {
+		units := make([]uint16, 4096)
+		for index := range units {
+			units[index] = cell.unit
+		}
+		input := []byte(harnessRgTestUTF16(binary.LittleEndian, units, "\xff"))
+		want := strings.Repeat(cell.text, len(units)) + "�"
+		var decoded []byte
+		var err error
+		allocations := testing.AllocsPerRun(10, func() {
+			decoded, err = harnessRgDecodeText(input)
+		})
+		if err != nil || string(decoded) != want {
+			t.Errorf("%s expansion produced %d bytes and error %v", cell.name, len(decoded), err)
+		}
+		if allocations != 1 {
+			t.Errorf("%s expansion used %g allocations, want 1", cell.name, allocations)
+		}
+	}
+
+	bom := []byte("\ufeffraw\xff")
+	raw := bom[3:]
+	for _, input := range [][]byte{raw, bom} {
+		decoded, err := harnessRgDecodeText(input)
+		if err != nil || len(decoded) != len(raw) || &decoded[0] != &raw[0] {
+			t.Fatalf("UTF-8 input did not reuse the raw text bytes: %q, %v", decoded, err)
+		}
+	}
+}
+
+// Raw pipe bytes are retained internally. Each complete result must fit in the Harness model text.
+func TestHarnessRgWorkspaceInvalidUTF8OutputBudget(t *testing.T) {
+	badBytes := strings.Repeat("\xff", 128)
+	const valid = "€�😀"
+	rawLine := "x" + badBytes + valid + "\n"
+	modelLine := "x" + strings.Repeat("�", len(badBytes)) + valid + "\n"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"raw": "\ufeff" + rawLine})
+	rawRecord := "raw:" + rawLine
+	modelRecord := "raw:" + modelLine
+	tail := harnessRgStopPrefix + harnessRgOutputLimit + harnessRgStopSuffix
+	for _, cell := range []struct {
+		budget int
+		raw    string
+		model  string
+	}{
+		{len(modelRecord), rawRecord + tail, modelRecord + tail},
+		{len(modelRecord) - 1, tail, tail},
+	} {
+		settings := DefaultHarnessSettings()
+		settings.OutputByteCount = harnessRgResultFooterBytes + cell.budget
+		result := harnessRgTestCall(t, harnessRgTestAgent(t, workspace, settings), "x", "raw", "missing")
+		model := result.message(0, true).Text()
+		if result.text != cell.raw || model != cell.model || len(model) > settings.OutputByteCount {
+			t.Errorf("rg at %d record bytes produced %q (model %q), want %q (%q)",
+				cell.budget, result.text, model, cell.raw, cell.model)
+		}
+		harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -209,10 +210,35 @@ type harnessRgOutput struct {
 	stop           string
 }
 
-// Checks a whole record before copying it. Exact exhaustion ends the walk.
-func (self *harnessRgOutput) take(count uint64) bool {
+// Counts the extra bytes after Harness JSON replaces each malformed UTF-8 byte.
+func harnessRgReplacementBytes[Text string | []byte](text Text, decodeRune func(Text) (rune, int)) uint64 {
+	var extra uint64
+	for len(text) != 0 {
+		if text[0] < utf8.RuneSelf {
+			text = text[1:]
+			continue
+		}
+		scalar, width := decodeRune(text)
+		if scalar == utf8.RuneError && width == 1 {
+			extra += uint64(utf8.RuneLen(utf8.RuneError) - 1)
+		}
+		text = text[width:]
+	}
+	return extra
+}
+
+// Refuses a whole record once even its known lower bound cannot fit.
+func (self *harnessRgOutput) fits(count uint64) bool {
 	if count > uint64(self.remaining) {
 		self.stop = harnessRgOutputLimit
+		return false
+	}
+	return true
+}
+
+// Reserves space for a complete model-visible record. Exact exhaustion ends the walk.
+func (self *harnessRgOutput) take(count uint64) bool {
+	if !self.fits(count) {
 		return false
 	}
 	self.remaining -= int(count)
@@ -228,6 +254,13 @@ func (self *harnessRgOutput) diagnostic(failed bool, parts ...string) bool {
 	var count uint64
 	for _, part := range parts {
 		count += uint64(len(part))
+	}
+	if !self.fits(count) {
+		return false
+	}
+	// Diagnostic fragments join at text boundaries, with a delimiter around any raw path.
+	for _, part := range parts {
+		count += harnessRgReplacementBytes(part, utf8.DecodeRuneInString)
 	}
 	if self.take(count) {
 		for _, part := range parts {
@@ -399,9 +432,9 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 
 // Interprets the reference's initial BOMs before the matcher or binary check uses the text.
 // The caller charges the authorized raw input and budgets output records after decoding.
-func harnessRgDecodeText(content []byte) []byte {
+func harnessRgDecodeText(content []byte) ([]byte, error) {
 	if rest, ok := bytes.CutPrefix(content, []byte{0xef, 0xbb, 0xbf}); ok {
-		return rest
+		return rest, nil
 	}
 	var order binary.ByteOrder
 	switch {
@@ -410,7 +443,7 @@ func harnessRgDecodeText(content []byte) []byte {
 	case bytes.HasPrefix(content, []byte{0xfe, 0xff}):
 		order = binary.BigEndian
 	default:
-		return content
+		return content, nil
 	}
 
 	// The BOM sniffer and the UTF-16 decoder each consume one leading marker of this encoding.
@@ -418,7 +451,14 @@ func harnessRgDecodeText(content []byte) []byte {
 	if len(content) >= 2 && order.Uint16(content) == 0xfeff {
 		content = content[2:]
 	}
-	text := make([]byte, 0, len(content))
+	// One UTF-16 unit or trailing byte emits at most three UTF-8 bytes.
+	// A surrogate pair consumes two units and emits at most four.
+	const maxUTF8BytesPerCodeUnit = 3
+	codeUnitCount := len(content)/2 + len(content)%2
+	if codeUnitCount > math.MaxInt/maxUTF8BytesPerCodeUnit {
+		return nil, errors.New("decoded UTF-16 text exceeds the address space")
+	}
+	text := make([]byte, 0, codeUnitCount*maxUTF8BytesPerCodeUnit)
 	for len(content) >= 2 {
 		scalar := rune(order.Uint16(content))
 		content = content[2:]
@@ -436,7 +476,7 @@ func harnessRgDecodeText(content []byte) []byte {
 	if len(content) != 0 {
 		text = utf8.AppendRune(text, utf8.RuneError)
 	}
-	return text
+	return text, nil
 }
 
 // Visits each file once and stops before offering the next file when a byte budget is exhausted.
@@ -451,7 +491,8 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 	visit := func(file rgWalkFile) bool {
 		if args.Mode == rgArgsModeFiles {
 			output.matched = true
-			if output.take(uint64(len(file.DisplayPath)) + 1) {
+			count := uint64(len(file.DisplayPath)) + 1
+			if output.fits(count) && output.take(count+harnessRgReplacementBytes(file.DisplayPath, utf8.DecodeRuneInString)) {
 				output.stdout = append(output.stdout, file.DisplayPath...)
 				output.stdout = append(output.stdout, '\n')
 			}
@@ -471,11 +512,13 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 			output.stop = harnessRgReadLimit
 			return false
 		}
+		if err == nil {
+			content, err = harnessRgDecodeText(content)
+		}
 		if err != nil {
 			output.walkIssue(rgWalkIssue{Path: file.DisplayPath, Err: err})
 			return output.afterRead(readRemaining)
 		}
-		content = harnessRgDecodeText(content)
 		if bytes.IndexByte(content, 0) >= 0 {
 			output.diagnostic(true, "rg: ", file.DisplayPath, ": binary search is unavailable in workspace rg\n")
 			return output.afterRead(readRemaining)
@@ -488,6 +531,11 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 			if betweenFiles {
 				count += uint64(len(rgPrintLineContextBreak))
 			}
+			if !output.fits(count) {
+				return rgPrintLineReject
+			}
+			count += harnessRgReplacementBytes(record.prefix, utf8.DecodeRune)
+			count += harnessRgReplacementBytes(record.contents, utf8.DecodeRune)
 			if !output.take(count) {
 				return rgPrintLineReject
 			}
