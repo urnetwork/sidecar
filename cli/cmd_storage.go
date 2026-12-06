@@ -82,12 +82,6 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 }
 
-// A string option, "" for none.
-func urOptionString(options docopt.Opts, key string) string {
-	value, _ := options.String(key)
-	return value
-}
-
 // ur storage cap: the person's yes on /dev/tty, then the confirmed call.
 func runUrStorageCap(ctx context.Context, cli *urCli, network string, size string) error {
 	params := &sidecar.DaemonStorageCapParams{Network: network, Cap: "none"}

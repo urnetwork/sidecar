@@ -226,7 +226,7 @@ func TestNativeHostRelaysStorageStatusAndRefusesCap(t *testing.T) {
 	daemon := startTestStorageDaemon(t, storage)
 	stdout, _, code := runTestNativeHost(t, daemon.socketPath, nil, []string{"chrome-extension://" + testNativeHostChromeId + "/"},
 		`{"jsonrpc":"2.0","id":1,"method":"storage.status"}`,
-		`{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"},"ur_confirmed":true}`,
+		`{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"}}`,
 	)
 	if code != urExitOk {
 		t.Fatalf("exit %d", code)
