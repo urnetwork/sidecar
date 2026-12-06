@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/legs"
 )
 
@@ -94,7 +93,7 @@ func TestSignBenchLegs(t *testing.T) {
 	}
 	settings.RunPattern = "^TestSignBench$"
 	settings.Environment = []string{signBenchEnabled + "=1"}
-	settings.TestTimeout = sidecartest.Scaled(settings.TestTimeout)
+	settings.TestTimeout = signBenchScaled(t, settings.TestTimeout)
 	all := legs.DefaultLegs()
 	native := legs.Leg{
 		Name:   "native " + runtime.GOOS + "/" + runtime.GOARCH,

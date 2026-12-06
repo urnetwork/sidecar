@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 const (
@@ -34,7 +32,7 @@ func TestSignBenchIosSimulator(t *testing.T) {
 	if err != nil {
 		t.Skipf("iOS simulator SDK lookup unavailable: %v", err)
 	}
-	watchdog := sidecartest.Scaled(15 * time.Minute)
+	watchdog := signBenchScaled(t, 15*time.Minute)
 	ctx, cancel := context.WithTimeout(t.Context(), watchdog)
 	defer cancel()
 	sdk := exec.CommandContext(ctx, xcrun, "--sdk", "iphonesimulator", "--show-sdk-path")

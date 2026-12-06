@@ -19,8 +19,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 const signBenchBrowserLeg = "headless Chrome sidecar_http js/wasm"
@@ -69,7 +67,7 @@ func TestSignBenchBrowser(t *testing.T) {
 	if goCommand == "" {
 		t.Fatal("set SIDECAR_SIGNBENCH_GO to the pinned lowgo wrapper")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), sidecartest.Scaled(15*time.Minute))
+	ctx, cancel := context.WithTimeout(t.Context(), signBenchScaled(t, 15*time.Minute))
 	defer cancel()
 	page := buildBrowserPage(t, ctx, goCommand)
 	if pagePath != "" {
@@ -108,17 +106,25 @@ func TestSignBenchBrowser(t *testing.T) {
 	}))
 	defer server.Close()
 	var browserOutput bytes.Buffer
-	command := exec.CommandContext(ctx, chrome,
-		"--headless", "--user-data-dir="+t.TempDir(), "--no-first-run", "--no-default-browser-check",
+	chromeArgs := []string{
+		"--headless", "--enable-logging=stderr", "--user-data-dir=" + t.TempDir(), "--no-first-run", "--no-default-browser-check",
 		"--disable-background-networking", "--disable-component-update", "--disable-crash-reporter",
 		"--disable-sync", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND",
-		server.URL+"/?capture",
-	)
+	}
+	// Hosts that disable unprivileged user namespaces cannot start Chrome's
+	// sandbox. The page is synthetic, served on loopback, with every other host
+	// unresolvable and a throwaway profile, so the caller may opt out of it.
+	if os.Getenv("SIDECAR_SIGNBENCH_CHROME_NO_SANDBOX") == "1" {
+		chromeArgs = append(chromeArgs, "--no-sandbox")
+		t.Log("Chrome sandbox disabled by SIDECAR_SIGNBENCH_CHROME_NO_SANDBOX")
+	}
+	chromeArgs = append(chromeArgs, server.URL+"/?capture")
+	command := exec.CommandContext(ctx, chrome, chromeArgs...)
 	command.Stdout = &browserOutput
 	command.Stderr = &browserOutput
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGTERM) }
-	command.WaitDelay = sidecartest.Scaled(5 * time.Second)
+	command.WaitDelay = signBenchScaled(t, 5*time.Second)
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
