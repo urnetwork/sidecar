@@ -962,10 +962,14 @@ func TestDefaultSocketSettingsMatchDesign(t *testing.T) {
 		ReceiverMaxStreams:      16,
 	}
 	got := *DefaultSidecarSettings().Sockets
-	forward, share := got.Forward, got.Share
-	got.Forward, got.Share = nil, nil
+	forward, share, listeners := got.Forward, got.Share, got.Listeners
+	got.Forward, got.Share, got.Listeners = nil, nil, nil
 	if got != want {
 		t.Errorf("%+v, want %+v", got, want)
+	}
+	// the listeners list's readings (socket_listeners.go)
+	if listeners == nil || *listeners != *DefaultSidecarSocketListenersSettings() {
+		t.Errorf("listeners %+v", listeners)
 	}
 	// the daemon's forwards and ur share: §9.9's 24 h and owner decision 74's 30 days, and readings beside them
 	wantForward := SidecarSocketForwardSettings{

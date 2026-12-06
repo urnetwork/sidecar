@@ -44,6 +44,9 @@ type StreamOpenRequest struct {
 	// The destination is a platform client in urnetwork-edge, which shows no binding: the open runs no
 	// Hello, and the stream takes its frames only from a Service-mode source (§6.4, §14.4).
 	Edge bool
+	// The open means a pre-admission target, which a peer holding D-PROTO-25's restricted session may take:
+	// toward such a peer an open without it is refused PERMISSION_DENIED here (rpc_restricted.go).
+	Restricted bool
 }
 
 // Opens a stream to clientId and waits for its answer, until ctx ends and at most DefaultCallTimeout. An
@@ -87,6 +90,9 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 				return nil, helloTime, openFailure(err)
 			}
 			helloTime, _ = self.sessionTime(peerId)
+			if refusal := self.restrictedOpenRefusal(peerId, request); refusal != nil {
+				return nil, helloTime, refusal
+			}
 		}
 		openCtx, cancelOpen := self.clockContextAt(ctx, deadline)
 		stopOnClose := context.AfterFunc(self.ctx, cancelOpen)

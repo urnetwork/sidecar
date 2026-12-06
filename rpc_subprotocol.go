@@ -100,6 +100,10 @@ type SubprotocolEnv struct {
 	// must be its SidecarAdmit's, and a sidecar not itself admitted takes no peer. Nil keeps M1's
 	// first-use pins (§2.8 EX6), which only a dispatcher with no state behind it runs on.
 	Admissions SubprotocolAdmissions
+	// D-PROTO-25's predicate (rpc_restricted.go): true on Community, where a peer whose admission does not
+	// stand, or any peer while this side holds no state, holds a restricted session rather than being refused.
+	// Nil or false keeps Pro and Team as they were.
+	RestrictedSessions func() bool
 	// The dispatcher's side of §6.10.1 (stream_edge.go): a sidecar, the zero value, or an edge's engine,
 	// which runs no Hello and no HeadCheck and needs no Store, Binding or NetworkId.
 	Role SubprotocolRole
@@ -164,6 +168,9 @@ type Subprotocol struct {
 	pins      identityPinSource
 	// what the admission check reads; nil under M1's first-use pins
 	admissions SubprotocolAdmissions
+	// D-PROTO-25's predicate and the restricted peers' first-use pins (rpc_restricted.go)
+	restrictedSessions func() bool
+	restrictedPins     *restrictedIdentityPins
 	// core's live raise of the secure floor, 0 for none (QD-032)
 	raisedSecureFloor atomic.Uint32
 	// mutating handlers' answers (rpc_idempotency.go)
@@ -248,6 +255,8 @@ type subprotocolStats struct {
 	closedDroppedCount atomic.Uint64
 	queuedCount        atomic.Uint64
 	dispatchedCount    atomic.Uint64
+	// frames from a restricted peer that step 5b refused or dropped (rpc_restricted.go)
+	restrictedRefusedCount atomic.Uint64
 	// requests of a type nothing registered, answered UNIMPLEMENTED
 	unimplementedCount atomic.Uint64
 	// complete envelopes nothing takes and nothing answers: responses with no response dispatch, pushes
@@ -432,6 +441,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		event:                 env.Event,
 		pins:                  seams.pins,
 		admissions:            env.Admissions,
+		restrictedSessions:    env.RestrictedSessions,
 		idempotency:           newIdempotencyCache(env.Settings, env.Budget, clock),
 		role:                  env.Role,
 		streams: subprotocolStreams{
@@ -442,6 +452,9 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		streamClientId:       seams.clientId,
 		streamPressureOf:     seams.streamPressure,
 		streamKeepaliveArmed: NewMonitorValue(time.Time{}),
+	}
+	if env.Store != nil {
+		self.restrictedPins = newRestrictedIdentityPins(env.Store)
 	}
 	if store := env.Store; self.streams.reserveIds == nil && store != nil {
 		self.streams.reserveIds = func(context.Context) (uint64, error) {
@@ -606,6 +619,24 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 			}
 			refuse(protocol.ErrorCode_ERR_UNAUTHENTICATED)
 			return
+		}
+		// (5b) a restricted session (D-PROTO-25, rpc_restricted.go): only its list crosses; a stream's own frames
+		// passed step 5 above under the key the stream opened with, and edges hold none
+		if peer.ProvideMode != connectprotocol.ProvideMode_Service && self.role != SubprotocolRoleEdge &&
+			(!streamMessageType(envelope.Type) || protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN) {
+			switch self.restrictedGate(sourceId, envelope.Type, envelope.Flags) {
+			case restrictedRefuse:
+				self.stats.restrictedRefusedCount.Add(1)
+				refuse(protocol.ErrorCode_ERR_PERMISSION_DENIED)
+				return
+			case restrictedRejectStream:
+				self.stats.restrictedRefusedCount.Add(1)
+				self.offerReply(streamRejectReply(sourceId, peer.TransferKey, envelope.StreamId, protocol.StreamRejectCode_SR_INVALID))
+				return
+			case restrictedDrop:
+				self.stats.restrictedRefusedCount.Add(1)
+				return
+			}
 		}
 		// (6) the contract class C13 sealed, read from this frame's Peer (rpc_contract_class.go): on
 		// control, or unset, only §6.4's list and SEARCH at a sidecar serving it; other requests
