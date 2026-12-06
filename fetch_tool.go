@@ -271,7 +271,30 @@ func (self *webFetchSidecarFetcher) Fetch(ctx context.Context, rawUrl string, ro
 	if err != nil {
 		return nil, fetchRefusal(FetchCodeUnreachable, err, "no fetcher on this device")
 	}
-	return client.GetOpening(ctx, rawUrl, self.sidecar.fetchSessionOpener(route))
+	page, err := client.GetOpening(ctx, rawUrl, self.sidecar.fetchSessionOpener(route))
+	// One outcome for this fetch. Cached reads and stored effects do not enter this path.
+	supportLog := SupportLogOrNone(self.sidecar.settings.SupportLog)
+	if err == nil {
+		supportLog.Event(SupportLogCodeFetchCompleted)
+		return page, nil
+	}
+	switch FetchCodeOf(err) {
+	case FetchCodeUrlRefused, FetchCodeRedirectRefused, FetchCodeRobotsDisallowed,
+		string(SidecarEgressCodeAddressRefused), string(SidecarEgressCodePortRefused), string(SidecarEgressCodeNameRefused):
+		supportLog.Event(SupportLogCodeFetchRefused)
+	case FetchCodeTimeout:
+		supportLog.Event(SupportLogCodeFetchTimeout)
+	case FetchCodeRateLimited:
+		supportLog.Event(SupportLogCodeFetchRateLimited)
+	case FetchCodeTooLarge, FetchCodeUnsupportedContent:
+		supportLog.Event(SupportLogCodeFetchContentRefused)
+	case FetchCodeRobotsUnavailable, FetchCodeUnreachable, string(SidecarEgressCodeUnavailable),
+		string(SidecarEgressCodeExitUnknown), string(SidecarEgressCodeNetworkUnknown), string(SidecarEgressCodeBusy), string(SidecarEgressCodeNoSuchHost):
+		supportLog.Event(SupportLogCodeFetchUnavailable)
+	default:
+		supportLog.Event(SupportLogCodeFetchFailed)
+	}
+	return page, err
 }
 
 // See HarnessTool.
