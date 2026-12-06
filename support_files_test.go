@@ -100,8 +100,8 @@ func TestSupportCallerRunIsTheNearestAncestors(t *testing.T) {
 	table.add(50, 10, 500, "ur")
 	ctx := context.Background()
 	ingest := DefaultSidecarSettings().Ingest
-	outer := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 10, ProcessStartMillis: 100, Worktree: "/outer"}
-	inner := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 200, Worktree: "/inner",
+	outer := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 10, ProcessStartMillis: 100, Worktree: "/outer"}
+	inner := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200, Worktree: "/inner",
 		Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData}}
 	for _, run := range []*RunFile{outer, inner} {
 		if err := runs.Create(ctx, run); err != nil {

@@ -26,9 +26,13 @@ type testUrHarnessCall struct {
 // The daemon's harness methods as a test fakes them: harness.agent answers one agent, harness.events answers the
 // replies the test queues in order, and every call is recorded with its confirmation; harness.close queues closed.
 type testUrHarnessDaemon struct {
-	agent   *sidecar.HarnessAgentReply
-	replies chan *sidecar.HarnessEventsReply
-	called  chan testUrHarnessCall
+	agent           *sidecar.HarnessAgentReply
+	earlier         *sidecar.HarnessWorkEarlierReply
+	closeReply      *sidecar.HarnessCloseReply
+	closeError      error
+	holdCloseEvents bool
+	replies         chan *sidecar.HarnessEventsReply
+	called          chan testUrHarnessCall
 
 	stateLock sync.Mutex
 	calls     []testUrHarnessCall
@@ -99,6 +103,7 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 			return &sidecar.HarnessPromptReply{Disposition: sidecar.HarnessPromptStarted, Untrusted: !call.Confirmed}, nil
 		}),
 		{Name: sidecar.HarnessDaemonMethodEvents, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			self.record(sidecar.HarnessDaemonMethodEvents, call)
 			select {
 			case reply := <-self.replies:
 				return reply, nil
@@ -108,12 +113,17 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 				return nil, ctx.Err()
 			}
 		}},
+		answered(sidecar.HarnessDaemonMethodWorkEarlier, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return self.earlier, nil
+		}),
 		answered(sidecar.HarnessDaemonMethodRespondUi, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			return nil, nil
 		}),
 		answered(sidecar.HarnessDaemonMethodClose, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			self.replies <- &sidecar.HarnessEventsReply{Events: []json.RawMessage{}, Closed: true}
-			return nil, nil
+			if !self.holdCloseEvents {
+				self.replies <- &sidecar.HarnessEventsReply{Events: []json.RawMessage{}, Closed: true}
+			}
+			return self.closeReply, self.closeError
 		}),
 	}
 	for _, method := range methods {

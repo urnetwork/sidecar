@@ -29,12 +29,13 @@ const harnessCompactionInstruction = "Summarize the conversation above for your 
 // The customType of the node holding a compaction call's instruction.
 const harnessCompactionCustomType = "ur-harness-compaction"
 
-// Identifies a detached summary request or the salt patch it parents.
+// Identifies the detached summary request, its salt patch or its usage.
 func harnessIsCompactionBranch(entry *HarnessPiEntry, parent func() *HarnessPiEntry) bool {
 	isRequest := func(entry *HarnessPiEntry) bool {
 		return entry != nil && entry.Type() == HarnessPiEntryCustomMessage && entry.object.str("customType") == harnessCompactionCustomType
 	}
-	return isRequest(entry) || (sessionHarnessIsSystem(entry) && isRequest(parent()))
+	return isRequest(entry) || (sessionHarnessIsSystem(entry) && isRequest(parent())) ||
+		(entry.Type() == HarnessPiEntryUsage && entry.object.str("kind") == harnessCompactionUsageKind)
 }
 
 // No message can be compacted: the context is all kept.
@@ -225,16 +226,26 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 	}
 	text := strings.Builder{}
 	var failure *InferError
+	var usage *InferUsage
 	err = self.inferWithWork(ctx, rendered, "compacting context", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventText:
 			text.WriteString(event.Text)
 		case InferEventUsage:
-			self.addCharge(event.Usage.ChargeNanoUsd)
+			usage = event.Usage
 		case InferEventError:
 			failure = event.Error
 		}
 	})
+	if usage != nil {
+		self.countUsage(usage, false)
+		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
+			harnessCompactionUsageKind, "", model, harnessPiUsageOf(usage))
+		ent.object.set(harnessResponseUsageMember, usage)
+		if journalErr := journal(ent); journalErr != nil {
+			self.harness.log.Warningf("[harness]a compaction's usage did not journal: %v", journalErr)
+		}
+	}
 	if err != nil {
 		return "", err
 	}

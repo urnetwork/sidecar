@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -147,8 +148,8 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
-	// what the run's calls were charged, in nano-USD
-	chargeNanoUsd uint64
+	// The run's aggregate usage and the meter's elapsed-time clock.
+	meter harnessMeterAccounting
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	depth  int
@@ -234,6 +235,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
 	}
+	// Own the initial tool ceiling before startup callbacks.
+	toolCeiling := slices.Clone(spec.Tools)
 	profile := spec.Profile
 	if profile == "" {
 		profile = HarnessProfileLocal
@@ -266,7 +269,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, spec.Tools, skillText,
+	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -298,6 +301,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		maxTurns = self.settings.MaxTurnCount
 	}
 	specCopy := *spec
+	specCopy.Tools = toolCeiling
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
 		harness:      self,
@@ -414,11 +418,22 @@ func harnessSystemSkillText(message *HarnessPiMessage) (string, bool) {
 
 // The tokens an entry's context takes, estimated as Pi does.
 func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
+	var meterBytes int
+	if message := entry.Message(); message != nil && (message.Field(harnessResponseUsageMember) != nil ||
+		message.Field(harnessTurnMeterMember) != nil) {
+		entry = entry.Clone()
+		if meter := message.TurnMeter(); meter != nil {
+			meterBytes = 1 + len(meter.Text())
+		}
+		message.object.remove(harnessResponseUsageMember)
+		message.object.remove(harnessTurnMeterMember)
+		entry.object.set("message", message)
+	}
 	encoded, err := entry.Json()
 	if err != nil {
 		return 0
 	}
-	return harnessEstimateTokens(self.harness.settings, len(encoded))
+	return harnessEstimateTokens(self.harness.settings, len(encoded)+meterBytes)
 }
 
 // Journals entry as the run's next node, hanging from the leaf (its parent set at its build), and makes it the leaf.
@@ -578,6 +593,11 @@ func (self *harnessAgent) Running() bool {
 func (self *harnessAgent) startRun() (context.Context, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.startRunWithLock()
+}
+
+// Marks the agent running with stateLock held, so Resume can claim its pause in the same operation.
+func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	switch {
 	case self.closed:
 		return nil, ErrHarnessAgentClosed
@@ -856,8 +876,9 @@ type harnessInput struct {
 	origin *HarnessOrigin
 }
 
-// An item boundary the loop stopped at when the app left the foreground: the tool calls its turn had left.
+// A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
+	turnCount int
 	message   *HarnessPiMessage
 	remaining []*HarnessPiToolCall
 	results   []*HarnessPiMessage

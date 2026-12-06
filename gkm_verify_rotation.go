@@ -3,8 +3,8 @@
 //
 //	judged    at the statement's auth pin (R1): above the tip waits, off the chain is a fork, before what is retained
 //	          is not judged
-//	signer    a key holder at (auth, time), or covered by a Delegation among them; standing and not read_only; and a
-//	          writer at auth or, in the config and directory groups, any such holder (below)
+//	signer    a key holder at (auth, time), or covered by a Delegation among them; standing, without read_only or
+//	          enclave capabilities; and a writer at auth or, in the config and directory groups, any such holder (below)
 //	chain     generation g names its repo, and parent_commitment is gen/<g-1>'s C; generation 1 has no parent
 //	floors    auth and time at or past the parent's (R2), so holders only shrink along the chain
 //	holders   holders_sha256 equals this device's recomputation of KeyHolders at (auth, time); every STAGED delivery
@@ -133,6 +133,9 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 	signerRow := at.SidecarRow(signerId)
 	if !gkmRowStanding(signerRow) || gkmRowReadOnly(signerRow) {
 		return poison(GkmRefusalSigner, "a signer that is revoked, parked, read_only or unadmitted")
+	}
+	if configRowEnclave(signerRow) {
+		return poison(GkmRefusalSigner, "a rotation signed by an agents' enclave")
 	}
 	if !gkmHolderOrCovered(at, holders, args.RepoId, signerId, rotateTime) {
 		return poison(GkmRefusalSigner, "a signer that holds no key at its pin")

@@ -46,12 +46,22 @@ type configRetainedRowsSource struct {
 
 // The kept rows, else the next source's.
 func (self configRetainedRowsSource) Rows(networkId Id, rowsSha256 []byte) ([]byte, error) {
+	rows, kept, err := self.rawRows(networkId, rowsSha256)
+	if kept {
+		rows = bytes.Clone(rows)
+	}
+	return rows, err
+}
+
+// The borrowed rows and whether they came from the retained map.
+func (self configRetainedRowsSource) rawRows(networkId Id, rowsSha256 []byte) ([]byte, bool, error) {
 	if len(rowsSha256) == sha256.Size {
 		if rows, found := self.rows[[sha256.Size]byte(rowsSha256)]; found {
-			return bytes.Clone(rows), nil
+			return rows, true, nil
 		}
 	}
-	return self.next.Rows(networkId, rowsSha256)
+	rows, err := self.next.Rows(networkId, rowsSha256)
+	return rows, false, err
 }
 
 // The next source's check.
@@ -165,7 +175,7 @@ func (self *ConfigLog) restore(retained *ConfigRetained, rowsSource ConfigRowsSo
 // Builds S(b) for the base at baseIndex (DESIGN-DETAILS 5.2.4's StartAtBase): its checks and, for a full reader, its
 // anchor; its rows; the kept entries before it chained to its prev_chain; the tail among folded_through+1..b-1
 // re-applied by its tail_verdicts; and b's own shrinks as its shrunk_repo_ids name them (QD-746). Publishes S(b).
-func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256.Size]byte, entryBytes [][]byte, baseIndex int, rowsSource ConfigRowsSource, floor *bridge.AuthPin) error {
+func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256.Size]byte, entryBytes [][]byte, baseIndex int, rowsSource configRetainedRowsSource, floor *bridge.AuthPin) error {
 	baseEntry := entries[baseIndex]
 	baseN := baseEntry.GetN()
 	signed, header, err := configParseBase(baseEntry)
@@ -183,7 +193,16 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 		return fmt.Errorf("%w: the kept entries start at %d, after base %d's tail from %d", ErrConfigEntryMalformed,
 			entries[0].GetN(), baseN, tailFrom)
 	}
-	rowsBytes, err := rowsSource.Rows(self.networkId, header.GetRowsSha256())
+	lookupRowsSha256 := header.GetRowsSha256()
+	hasRowsSha256 := len(lookupRowsSha256) == sha256.Size
+	var expectedRowsSha256 [sha256.Size]byte
+	if hasRowsSha256 {
+		// A source can reuse its lookup buffer. Keep the parsed header and the expected digest separate from it.
+		expectedRowsSha256 = [sha256.Size]byte(lookupRowsSha256)
+		lookup := expectedRowsSha256
+		lookupRowsSha256 = lookup[:]
+	}
+	rowsBytes, _, err := rowsSource.rawRows(self.networkId, lookupRowsSha256)
 	if err != nil {
 		return fmt.Errorf("%w: base %d's rows: %w", ErrConfigFork, baseN, err)
 	}
@@ -200,6 +219,22 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 		}
 		previousBase = &configBase{n: entries[i].GetN(), chain: chains[i], timeMs: entries[i].GetTimeMs(), header: previousHeader}
 		break
+	}
+
+	rowsByteCount := len(rowsBytes)
+	if configRowsMaxByteCount < rowsByteCount {
+		return fmt.Errorf("%w: base %d: %w: rows of %d bytes exceed the %d-byte limit", ErrConfigFork,
+			baseN, bridge.ErrBaseRefused, rowsByteCount, configRowsMaxByteCount)
+	}
+	if uint32(rowsByteCount) != header.GetRowsByteCount() {
+		return fmt.Errorf("%w: base %d: %w: rows of %d bytes do not match rows_byte_count %d", ErrConfigFork,
+			baseN, bridge.ErrBaseRefused, rowsByteCount, header.GetRowsByteCount())
+	}
+	// Scan, rebuild and verify from the same bounded copy even if the source later reuses its rows buffer.
+	rowsBytes = bytes.Clone(rowsBytes)
+	rowsSha256 := sha256.Sum256(rowsBytes)
+	if !hasRowsSha256 || rowsSha256 != expectedRowsSha256 {
+		return fmt.Errorf("%w: base %d: %w: rows do not hash to rows_sha256", ErrConfigFork, baseN, bridge.ErrBaseRefused)
 	}
 
 	// what b lands on, as far as a reader that starts here knows it: S(0)'s genesis with b's rows
@@ -269,7 +304,7 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 	if !signerJudge.IsConfigWriter(signerId) {
 		return fmt.Errorf("%w: base %d's signer is no config writer at %d, b's rows with its tail re-applied", ErrConfigFork, baseN, baseN-1)
 	}
-	if _, err := bridge.VerifyBaseKeyless(baseEntry, signerJudge.IdentityKey(signerId), rowsBytes, previousHeader); err != nil {
+	if _, err := bridge.VerifyBaseKeylessDigest(baseEntry, signerJudge.IdentityKey(signerId), rowsSha256[:], int64(rowsByteCount), previousHeader); err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
 
