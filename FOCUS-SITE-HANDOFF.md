@@ -30,7 +30,8 @@ Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` 
 
 Merged to mmm's main as 3f566edf0 (owner approved, 2026-12-05), from the branch `site/minimal-hero-1204` (3dae19b1d).
 
-- **Home:** the hero keeps its badge, "The Privacy Network" and "Get connected". The subtitle, the audit badge and the platform icons are gone.
+- **Home:** the hero is the heading and "Get connected". The subtitle, the audit badge and the platform icons are gone. Later the same day the owner changed the heading to **"Privacy Rebuilt"**, translated in all six languages, and removed the badge above it: on mmm's main as f4317734e, from the branch `site/own-ur-peace-1205` (256573c5f).
+- **Search and share text** follows the heading: the home page's title "URnetwork: Privacy Rebuilt — Free VPN Alternative", its description ("We're rebuilding the internet as a privacy network, …", which keeps "privacy network" as a plain description), the link-preview image's text and the /install video's name, with the title and description translated and restamped. On the branch `site/seo-privacy-rebuilt-1205`, not yet merged. `llms-full.txt` and `index.md` regenerate from these at build time.
 - **/install:** the audit badge moves here, under the hero's subtitle, still linking to the scoped /audit page. It reuses the existing `home.auditBadge` string, so no new translations are needed.
 
 ## Rules
@@ -45,5 +46,5 @@ Merged to mmm's main as 3f566edf0 (owner approved, 2026-12-05), from the branch 
 
 - README.md and design/pitch6 already lead with the focus.
 - The console's welcome says "Get more from your AI" (DESIGN-COMPUTE.md §7.11).
-- The heading "The Privacy Network" is now drawn as waves of brand light on desktop layouts (781 px and wider), and stays the site's plain white heading in the mobile layout (780 px and under). It's on mmm's main as 58b5c2d56, from the branch `site/ripple-heading-1205` (b54624f14). Its values are named constants in `ur.io/react/src/components/rippleHeadingRenderer.js`.
+- The heading is drawn as waves of light inside the letters on desktop layouts (781 px and wider), and stays the site's plain white heading in the mobile layout (780 px and under). At the top of the page the light is turned up, and it eases back as the painting opens. Its colors are white, light blue, light yellow and magenta (the owner's pick, 2026-12-05); the letters' outline is thin; and where the light blends with the painting, the painting is drawn bent: the brighter the light, the further from straight under it the painting is taken from. First merged as 58b5c2d56 (`site/ripple-heading-1205`), now as shipped in f4317734e. Its values are named constants in `ur.io/react/src/components/rippleHeadingRenderer.js`.
 - Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.
