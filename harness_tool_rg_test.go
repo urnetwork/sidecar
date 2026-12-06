@@ -242,6 +242,8 @@ func TestHarnessRgOutputLimitStopsBeforeNextOperand(t *testing.T) {
 	}
 }
 
+// Preserves matches from the last admitted body and stops before the next operand.
+// Binary warning oracle 359a7a0ed04c854b17b777ccabc30cbee0c55c0f148f1cbdabd86f7a544b6070.
 func TestHarnessRgReadLimitStopsBeforeNextOperand(t *testing.T) {
 	workspace := rgWalkWorkspaceFixture(t, map[string]string{"plain": "needle\n", "binary": "needle\x00"})
 	for _, fixture := range []struct {
@@ -252,15 +254,19 @@ func TestHarnessRgReadLimitStopsBeforeNextOperand(t *testing.T) {
 	}{
 		{"plain", 7, "plain:needle\n", 0},
 		{"plain", 6, "", 1},
-		{"binary", 7, "rg: binary: binary search is unavailable in workspace rg\n", 2},
+		{"binary", 7, `binary: binary file matches (found "\0" byte around offset 6)` + "\n", 0},
+		{"binary", 6, "", 1},
 	} {
 		agent := harnessRgTestAgent(t, workspace, nil)
 		tool, _, _ := agent.harness.Tools().Tool(HarnessToolRg, HarnessProfileLocal)
 		tool.(*harnessRgTool).search.readByteCount = fixture.limit
 		result := harnessRgTestCall(t, agent, "needle", fixture.file, "missing")
-		if !strings.HasPrefix(result.text, fixture.prefix+harnessRgStopPrefix+harnessRgReadLimit+harnessRgStopSuffix) ||
-			strings.Contains(result.text, "missing") {
-			t.Errorf("rg read stop at %d bytes for %s = %q", fixture.limit, fixture.file, result.text)
+		want := fixture.prefix + harnessRgStopPrefix + harnessRgReadLimit + harnessRgStopSuffix
+		if fixture.exit == 1 {
+			want += harnessRgNoMatch
+		}
+		if result.text != want {
+			t.Errorf("rg read stop at %d bytes for %s = %q, want %q", fixture.limit, fixture.file, result.text, want)
 		}
 		harnessRgTestStatus(t, result, fixture.exit, harnessRgReadLimit)
 	}
