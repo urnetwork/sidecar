@@ -48,9 +48,9 @@ func (self *FakePlanIssuer) serveDevice(w http.ResponseWriter, request *http.Req
 	}
 	now := self.oauth.now()
 	deviceCode := self.oauth.drawWithLock("plan device code")
-	userCode := strings.ToUpper(hex.EncodeToString(fakeBytes(self.oauth.seed, deviceCode, self.settings.DeviceUserCodeBytes)))
-	if self.userCodes[userCode] != nil {
-		fakePlanWriteError(w, http.StatusInternalServerError, FakeOauthServerError, "computetest: duplicate user code")
+	userCode := self.allocateUserCodeWithLock(deviceCode, now)
+	if userCode == "" {
+		fakePlanWriteError(w, http.StatusServiceUnavailable, FakeOauthTemporarilyUnavailable, "computetest: no free user code within the fixture bound")
 		return
 	}
 	code := &fakePlanDeviceCode{
@@ -64,6 +64,35 @@ func (self *FakePlanIssuer) serveDevice(w http.ResponseWriter, request *http.Req
 		"verification_uri_complete": verify + "?" + url.Values{"user_code": {userCode}}.Encode(),
 		"expires_in":                int64(self.settings.DeviceCodeLife / time.Second), "interval": int64(code.interval / time.Second),
 	})
+}
+
+// Frees expired user codes and searches from the seeded candidate up to the
+// configured attempt bound. The opaque device code keeps its expiry response.
+func (self *FakePlanIssuer) allocateUserCodeWithLock(deviceCode string, now time.Time) string {
+	for userCode, issued := range self.userCodes {
+		if !now.Before(issued.expires) {
+			delete(self.userCodes, userCode)
+		}
+	}
+	first := fakeBytes(self.oauth.seed, deviceCode, self.settings.DeviceUserCodeBytes)
+	candidate := slices.Clone(first)
+	for range self.settings.DeviceUserCodeMaxAttempts {
+		userCode := strings.ToUpper(hex.EncodeToString(candidate))
+		if self.userCodes[userCode] == nil {
+			return userCode
+		}
+
+		for i := len(candidate) - 1; 0 <= i; i-- {
+			candidate[i]++
+			if candidate[i] != 0 {
+				break
+			}
+		}
+		if slices.Equal(candidate, first) {
+			break
+		}
+	}
+	return ""
 }
 
 func (self *FakePlanIssuer) answerDeviceWithLock(w http.ResponseWriter, form url.Values) {

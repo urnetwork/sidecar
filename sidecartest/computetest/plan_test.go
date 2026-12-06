@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -158,10 +159,17 @@ func testFakePlanBrowserTokens(t *testing.T, issuer *FakePlanIssuer, client *htt
 
 func testFakePlanRefresh(t *testing.T, issuer *FakePlanIssuer, client *http.Client, clientId string, token string, status int) testFakePlanTokens {
 	t.Helper()
+	return testFakePlanRefreshScope(t, issuer, client, clientId, token, "", status)
+}
+
+func testFakePlanRefreshScope(t *testing.T, issuer *FakePlanIssuer, client *http.Client, clientId string, token string, scope string, status int) testFakePlanTokens {
+	t.Helper()
 	result := testFakePlanTokens{}
-	testFakePlanPost(t, client, issuer.TokenEndpoint(), url.Values{
-		"grant_type": {FakeOauthGrantRefreshToken}, "client_id": {clientId}, "refresh_token": {token},
-	}, status, &result)
+	form := url.Values{"grant_type": {FakeOauthGrantRefreshToken}, "client_id": {clientId}, "refresh_token": {token}}
+	if scope != "" {
+		form.Set("scope", scope)
+	}
+	testFakePlanPost(t, client, issuer.TokenEndpoint(), form, status, &result)
 	return result
 }
 
@@ -245,13 +253,26 @@ func TestFakePlanIssuerRegistersOncePerPerson(t *testing.T) {
 func TestFakePlanIssuerReuseEndsLogin(t *testing.T) {
 	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
 	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	if err := issuer.AddPerson("another-person"); err != nil {
+		t.Fatal(err)
+	}
+	otherClient := testFakePlanRegister(t, issuer, client, "another-person", "first-host", http.StatusCreated)
 	first := testFakePlanBrowserTokens(t, issuer, client, clientId)
+	const invalidScope = "fixture_ungranted"
+	invalid := testFakePlanRefreshScope(t, issuer, client, clientId, first.Refresh, invalidScope, http.StatusBadRequest)
+	if invalid.Error != FakeOauthInvalidScope || !issuer.CheckAccessToken(first.Access) {
+		t.Fatal("invalid scope ended a login using an unspent token")
+	}
 	rotated := testFakePlanRefresh(t, issuer, client, clientId, first.Refresh, http.StatusOK)
 	if rotated.Refresh == "" || rotated.Refresh == first.Refresh || rotated.Access == first.Access ||
 		!issuer.CheckAccessToken(first.Access) || !issuer.CheckAccessToken(rotated.Access) {
 		t.Fatal("strict renewal did not rotate the token and keep the login")
 	}
-	reused := testFakePlanRefresh(t, issuer, client, clientId, first.Refresh, http.StatusBadRequest)
+	foreign := testFakePlanRefreshScope(t, issuer, client, otherClient, first.Refresh, invalidScope, http.StatusBadRequest)
+	if foreign.Error != FakeOauthInvalidGrant || !issuer.CheckAccessToken(rotated.Access) {
+		t.Fatal("another client could end the login with the consumed token")
+	}
+	reused := testFakePlanRefreshScope(t, issuer, client, clientId, first.Refresh, invalidScope, http.StatusBadRequest)
 	if reused.Error != FakePlanRefreshTokenReused || issuer.CheckAccessToken(first.Access) || issuer.CheckAccessToken(rotated.Access) {
 		t.Fatalf("refresh replay [%s] did not end the login", reused.Error)
 	}
@@ -314,6 +335,71 @@ func TestFakeDeviceCodePaceAndLapse(t *testing.T) {
 	testFakePlanAnswerCode(t, client, device, "approve", http.StatusBadRequest)
 }
 
+func TestFakeDeviceCodeCollisionRetryAndReclaim(t *testing.T) {
+	settings := DefaultFakePlanIssuerSettings()
+	settings.DeviceUserCodeBytes = 1
+	const codeSpace = 1 << 8
+	settings.DeviceUserCodeMaxAttempts = codeSpace
+	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanGrok, settings, nil)
+
+	userCodes := make(map[string]bool, codeSpace)
+	var first testFakePlanDevice
+	retried := false
+	for range codeSpace {
+		device := testFakePlanIssueCode(t, issuer, client)
+		if userCodes[device.UserCode] {
+			t.Fatalf("duplicate live user code %q", device.UserCode)
+		}
+		if len(userCodes) == 0 {
+			first = device
+		}
+		candidate := strings.ToUpper(hex.EncodeToString(fakeBytes("plan-test", device.DeviceCode, settings.DeviceUserCodeBytes)))
+		if userCodes[candidate] {
+			retried = true
+		}
+		userCodes[device.UserCode] = true
+	}
+	if !retried {
+		t.Fatal("the fixture did not exercise a collision with the seeded candidate")
+	}
+	full := testFakePlanTokens{}
+	testFakePlanPost(t, client, issuer.DeviceCodeEndpoint(), url.Values{
+		"client_id": {issuer.DeviceClientId()},
+	}, http.StatusServiceUnavailable, &full)
+	if full.Error != FakeOauthTemporarilyUnavailable {
+		t.Fatalf("an exhausted user-code space answered %q", full.Error)
+	}
+
+	clock.Advance(settings.DeviceCodeLife)
+	replacement := testFakePlanIssueCode(t, issuer, client)
+	if !userCodes[replacement.UserCode] || replacement.DeviceCode == first.DeviceCode {
+		t.Fatal("expiry did not release a user code for a distinct device code")
+	}
+	if expired := testFakePlanPoll(t, issuer, client, first, http.StatusBadRequest); expired.Error != "expired_token" {
+		t.Fatalf("reclaim changed the prior device code's expiry result: %q", expired.Error)
+	}
+	testFakePlanAnswerCode(t, client, replacement, "approve", http.StatusNoContent)
+	clock.Advance(settings.DevicePollInterval)
+	accepted := testFakePlanPoll(t, issuer, client, replacement, http.StatusOK)
+	if !issuer.CheckAccessToken(accepted.Access) {
+		t.Fatal("the device grant using the reclaimed user code did not complete")
+	}
+}
+
+func TestFakeDeviceCodeRejectsImpossiblePolling(t *testing.T) {
+	settings := DefaultFakePlanIssuerSettings()
+	for _, interval := range []time.Duration{settings.DeviceCodeLife, settings.DeviceCodeLife + time.Second} {
+		settings.DevicePollInterval = interval
+		issuer, err := NewFakePlanIssuer(&FakePlanIssuerArgs{Kind: FakePlanGrok, Settings: settings})
+		if issuer != nil {
+			issuer.Close()
+		}
+		if !errors.Is(err, ErrFakePlanArgs) {
+			t.Fatalf("poll interval %s with code life %s returned %v", interval, settings.DeviceCodeLife, err)
+		}
+	}
+}
+
 func TestFakePlanDeviceConsentAndTier(t *testing.T) {
 	settings := DefaultFakePlanIssuerSettings()
 	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanGrok, settings, nil)
@@ -348,7 +434,10 @@ func TestFakePlanDeviceConsentAndTier(t *testing.T) {
 	if rotated.Refresh == "" || rotated.Refresh == tokens.Refresh {
 		t.Fatal("the tier refusal consumed the original refresh token")
 	}
-	reuse := testFakePlanRefresh(t, issuer, client, issuer.DeviceClientId(), tokens.Refresh, http.StatusBadRequest)
+	if err := issuer.SetTierAllowed(fakePlanTestPerson, false); err != nil {
+		t.Fatal(err)
+	}
+	reuse := testFakePlanRefreshScope(t, issuer, client, issuer.DeviceClientId(), tokens.Refresh, "fixture_ungranted", http.StatusBadRequest)
 	if reuse.Error != FakeOauthInvalidGrant || issuer.CheckAccessToken(rotated.Access) {
 		t.Fatal("device refresh replay did not end the login")
 	}
@@ -567,6 +656,65 @@ func TestExitRecorderSeesOneAddress(t *testing.T) {
 	if string(recorded.Body) != raw || recorded.Header.Get("X-Forwarded-For") != "203.0.113.250" {
 		t.Fatal("the returned observations were mutable")
 	}
+}
+
+func TestFakePlanIssuerDiscoveryDescribesMode(t *testing.T) {
+	browser, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
+	device, _, _ := newTestFakePlanIssuer(t, FakePlanGrok, nil, browser)
+	scopes := []string{"openid", "profile", "email", "offline_access", "fixture_plan"}
+	for _, test := range []struct {
+		issuer *FakePlanIssuer
+		fields map[string]string
+		grants []string
+		absent []string
+	}{
+		{
+			issuer: browser,
+			fields: map[string]string{
+				"authorization_endpoint": browser.AuthorizationEndpoint(),
+				"registration_endpoint":  browser.RegistrationEndpoint(),
+				"revocation_endpoint":    browser.RevocationEndpoint(),
+			},
+			grants: []string{FakeOauthGrantAuthorizationCode, FakeOauthGrantRefreshToken},
+			absent: []string{"device_authorization_endpoint"},
+		},
+		{
+			issuer: device,
+			fields: map[string]string{"device_authorization_endpoint": device.DeviceCodeEndpoint()},
+			grants: []string{fakePlanDeviceGrant, FakeOauthGrantRefreshToken},
+			absent: []string{
+				"authorization_endpoint", "authorization_response_iss_parameter_supported",
+				"registration_endpoint", "revocation_endpoint", "response_modes_supported",
+				"response_types_supported", "code_challenge_methods_supported",
+			},
+		},
+	} {
+		response := testFakePlanRequest(t, client, http.MethodGet, test.issuer.DiscoveryUrl(), "", "", "")
+		document := map[string]json.RawMessage{}
+		if err := json.Unmarshal(testFakePlanRead(t, response, http.StatusOK), &document); err != nil {
+			t.Fatal(err)
+		}
+		test.fields["token_endpoint"] = test.issuer.TokenEndpoint()
+		for key, want := range test.fields {
+			var received string
+			if err := json.Unmarshal(document[key], &received); err != nil || received != want {
+				t.Fatalf("%s discovery gives %q for %s, want %q (%v)", test.issuer.kind, received, key, want, err)
+			}
+		}
+		for key, want := range map[string][]string{"grant_types_supported": test.grants, "scopes_supported": scopes} {
+			var received []string
+			if err := json.Unmarshal(document[key], &received); err != nil || !slices.Equal(received, want) {
+				t.Fatalf("%s discovery gives %v for %s, want %v (%v)", test.issuer.kind, received, key, want, err)
+			}
+		}
+		for _, key := range test.absent {
+			if _, exists := document[key]; exists {
+				t.Fatalf("%s discovery advertised %s", test.issuer.kind, key)
+			}
+		}
+	}
+	browserEndpoint := testFakePlanRequest(t, client, http.MethodGet, device.oauth.AuthorizationEndpoint(), "", "", "")
+	testFakePlanRead(t, browserEndpoint, http.StatusNotFound)
 }
 
 func TestFakesUseExampleHostsOnly(t *testing.T) {

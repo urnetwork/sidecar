@@ -58,19 +58,22 @@ type FakePlanIssuerSettings struct {
 	DevicePollInterval  time.Duration
 	DeviceSlowDown      time.Duration
 	DeviceUserCodeBytes int
+	// Maximum candidates examined for a free short code at issuance.
+	DeviceUserCodeMaxAttempts int
 }
 
 // DefaultFakePlanIssuerSettings applies the draft design and device-code bounds.
 func DefaultFakePlanIssuerSettings() *FakePlanIssuerSettings {
 	return &FakePlanIssuerSettings{
-		BodyMaxByteCount:    64 * 1024,
-		BrowserAccessLife:   time.Hour,
-		BrowserRefreshLife:  30 * 24 * time.Hour,
-		DeviceAccessLife:    6 * time.Hour,
-		DeviceCodeLife:      15 * time.Minute,
-		DevicePollInterval:  5 * time.Second,
-		DeviceSlowDown:      5 * time.Second,
-		DeviceUserCodeBytes: 4,
+		BodyMaxByteCount:          64 * 1024,
+		BrowserAccessLife:         time.Hour,
+		BrowserRefreshLife:        30 * 24 * time.Hour,
+		DeviceAccessLife:          6 * time.Hour,
+		DeviceCodeLife:            15 * time.Minute,
+		DevicePollInterval:        5 * time.Second,
+		DeviceSlowDown:            5 * time.Second,
+		DeviceUserCodeBytes:       4,
+		DeviceUserCodeMaxAttempts: 256,
 	}
 }
 
@@ -94,13 +97,14 @@ type FakePlanRegistration struct {
 // A fake plan issuer. Its users, registrations, device codes and grants share the
 // OAuth fake's state lock, so issuing, rotating and reusing tokens are ordered.
 type FakePlanIssuer struct {
-	kind       FakePlanKind
-	host       string
-	oauth      *FakeOauthIssuer
-	settings   FakePlanIssuerSettings
-	tokenPath  string
-	revokePath string
-	recorder   *ExitRecorder
+	kind              FakePlanKind
+	host              string
+	oauth             *FakeOauthIssuer
+	settings          FakePlanIssuerSettings
+	authorizationPath string
+	tokenPath         string
+	revokePath        string
+	recorder          *ExitRecorder
 
 	registrations map[string]FakePlanRegistration
 	deviceCodes   map[string]*fakePlanDeviceCode
@@ -124,21 +128,31 @@ func NewFakePlanIssuer(args *FakePlanIssuerArgs) (*FakePlanIssuer, error) {
 			return nil, fmt.Errorf("%w: a wire lifetime or polling interval must be whole positive seconds", ErrFakePlanArgs)
 		}
 	}
+	if settings.DevicePollInterval >= settings.DeviceCodeLife {
+		return nil, fmt.Errorf("%w: the device poll interval must precede code expiry", ErrFakePlanArgs)
+	}
 	if settings.BodyMaxByteCount <= 0 || settings.BrowserRefreshLife <= 0 || settings.DeviceUserCodeBytes <= 0 ||
-		oauthSettings.TokenByteCount < settings.DeviceUserCodeBytes {
+		oauthSettings.TokenByteCount < settings.DeviceUserCodeBytes || settings.DeviceUserCodeMaxAttempts <= 0 {
 		return nil, fmt.Errorf("%w: a refresh lifetime or size bound is invalid", ErrFakePlanArgs)
 	}
 	host := "auth." + string(args.Kind) + ".plan.example"
 	base := "https://" + host
 	oauthSettings.BodyMaxByteCount = settings.BodyMaxByteCount
 	oauthSettings.AccessTokenLife = settings.BrowserAccessLife
-	discovery := map[string]any{"registration_endpoint": base + fakePlanRegisterPath}
-	if args.Kind == FakePlanGrok {
+	scopes := []string{"openid", "profile", "email", "offline_access", "fixture_plan"}
+	discovery := map[string]any{"scopes_supported": scopes}
+	if args.Kind == FakePlanChatGpt {
+		discovery["registration_endpoint"] = base + fakePlanRegisterPath
+	} else {
 		oauthSettings.AccessTokenLife = settings.DeviceAccessLife
-		discovery = map[string]any{
-			"device_authorization_endpoint": base + fakePlanDevicePath,
-			"grant_types_supported":         []string{fakePlanDeviceGrant, FakeOauthGrantRefreshToken},
-			"revocation_endpoint":           nil,
+		discovery["device_authorization_endpoint"] = base + fakePlanDevicePath
+		discovery["grant_types_supported"] = []string{fakePlanDeviceGrant, FakeOauthGrantRefreshToken}
+		for _, member := range []string{
+			"authorization_endpoint", "authorization_response_iss_parameter_supported",
+			"response_types_supported", "response_modes_supported", "code_challenge_methods_supported",
+			"revocation_endpoint",
+		} {
+			discovery[member] = nil
 		}
 	}
 	var beside *FakeOauthIssuer
@@ -152,7 +166,7 @@ func NewFakePlanIssuer(args *FakePlanIssuerArgs) (*FakePlanIssuer, error) {
 	oauth, err := NewFakeOauthIssuer(&FakeOauthIssuerArgs{
 		Mode: FakeOauthIssuerStrict, Settings: oauthSettings, Clock: clock, Seed: args.Seed,
 		Host: host, Realm: "plans", Beside: beside, Discovery: discovery,
-		Scopes: []string{"openid", "profile", "email", "offline_access", "fixture_plan"},
+		Scopes: scopes,
 	})
 	if err != nil {
 		return nil, err
@@ -163,7 +177,8 @@ func NewFakePlanIssuer(args *FakePlanIssuerArgs) (*FakePlanIssuer, error) {
 	}
 	self := &FakePlanIssuer{
 		kind: args.Kind, host: host, oauth: oauth, settings: *settings, recorder: recorder,
-		tokenPath: strings.TrimPrefix(oauth.TokenEndpoint(), base), revokePath: strings.TrimPrefix(oauth.RevocationEndpoint(), base),
+		authorizationPath: strings.TrimPrefix(oauth.AuthorizationEndpoint(), base),
+		tokenPath:         strings.TrimPrefix(oauth.TokenEndpoint(), base), revokePath: strings.TrimPrefix(oauth.RevocationEndpoint(), base),
 		registrations: map[string]FakePlanRegistration{}, deviceCodes: map[string]*fakePlanDeviceCode{},
 		userCodes: map[string]*fakePlanDeviceCode{}, tierDenied: map[string]bool{},
 	}
@@ -329,6 +344,11 @@ func (self *FakePlanIssuer) serveHttp(w http.ResponseWriter, incoming *http.Requ
 				return
 			}
 		}
+	case self.authorizationPath:
+		if self.kind == FakePlanChatGpt {
+			self.oauth.serveHttp(w, request)
+			return
+		}
 	case self.tokenPath:
 		if request.Method == http.MethodPost {
 			self.servePlanToken(w, request)
@@ -454,26 +474,32 @@ func (self *FakePlanIssuer) refreshWithLock(client *fakeOauthClient, form url.Va
 	token := form.Get("refresh_token")
 	presentation := self.oauth.presentWithLock(FakeOauthEndpointToken, FakeOauthRefreshToken, token, client.args.Id, connectionId)
 	refresh := self.oauth.refreshTokens[token]
-	if refresh != nil && refresh.grant.clientId == client.args.Id {
+	if refresh != nil && refresh.grant.clientId == client.args.Id && !refresh.grant.ended {
 		grant := refresh.grant
 		presentation.GrantId, presentation.Generation = grant.id, refresh.generation
-		if !grant.ended && !refresh.consumed && self.tierDenied[grant.user] {
+		// Reuse by the owning client ends the grant before considering this request's scope or tier.
+		if refresh.consumed {
+			self.oauth.endGrantWithLock(grant, FakeOauthGrantReused)
+			code := FakeOauthInvalidGrant
+			if self.kind == FakePlanChatGpt {
+				code = FakePlanRefreshTokenReused
+			}
+			presentation.Error = code
+			return nil, &fakeOauthError{status: http.StatusBadRequest, code: code,
+				description: "computetest: the refresh token was used already, and the grant is revoked"}
+		}
+		if self.tierDenied[grant.user] {
 			presentation.Error = FakePlanNotAllowed
 			return nil, &fakeOauthError{status: http.StatusForbidden, code: FakePlanNotAllowed}
 		}
-		if self.kind == FakePlanChatGpt && !grant.ended && !refresh.consumed &&
-			!self.oauth.now().Before(refresh.issued.Add(self.settings.BrowserRefreshLife)) {
+		if self.kind == FakePlanChatGpt && !self.oauth.now().Before(refresh.issued.Add(self.settings.BrowserRefreshLife)) {
 			self.oauth.endGrantWithLock(grant, FakeOauthGrantIdle)
 			presentation.Error = FakeOauthInvalidGrant
 			return nil, &fakeOauthError{status: http.StatusBadRequest, code: FakeOauthInvalidGrant}
 		}
 	}
-	reused := refresh != nil && !refresh.grant.ended && refresh.consumed
 	body, refusal := self.oauth.refreshWithLock(client, form, presentation)
 	if refusal != nil {
-		if self.kind == FakePlanChatGpt && reused && refresh.grant.endReason == FakeOauthGrantReused {
-			refusal.code = FakePlanRefreshTokenReused
-		}
 		presentation.Error = refusal.code
 	} else {
 		presentation.Accepted = true
