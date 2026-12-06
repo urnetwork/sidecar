@@ -202,7 +202,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 			t.Fatalf("the second device read %d model calls at seq %d, want %d", len(observed.ModelCalls), cut.Last.Seq, wantCalls)
 		}
 		for _, call := range observed.ModelCalls {
-			if call.Model != computetest.ScriptedModelDefaultName || call.Provider != "local" ||
+			if call.Model != computetest.ScriptedModelDefaultName || call.Provider != "local" || call.Route != sidecar.RecordModelCallRouteLocal ||
 				call.ContextExact == nil || !*call.ContextExact || call.Entry.Seq >= checkpoint.Coverage.Seq {
 				t.Fatalf("the observed model call did not have the expected local request in the cutoff: %+v", call)
 			}
@@ -246,11 +246,8 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 	if !reflect.DeepEqual(later.ModelCalls[:2], before.ModelCalls) || later.ModelCalls[2].Entry.Seq <= cut.Last.Seq {
 		t.Fatal("the new cutoff did not retain the two original model calls and add the later call")
 	}
-	provenance := harnessbench.Provenance{
-		HarnessVersion: appVersion, Model: computetest.ScriptedModelDefaultName, ModelVersion: "scripted-delivery-v1",
-		FixtureVersion: "local-delivery-v1", Billing: harnessbench.BillingLocal,
-	}
-	rows, err := record.ReadLocalFixtureTasks(world.ctx, provenance, []record.LocalFixtureTask{{
+	labels := record.LocalFixtureLabels{HarnessVersion: appVersion, Model: computetest.ScriptedModelDefaultName}
+	rows, err := record.ReadLocalFixtureTasks(world.ctx, labels, []record.LocalFixtureTask{{
 		TaskId: "delivery-plan", Source: readerRecord, Cut: cut, TimeLimit: urTestTimeout, Elapsed: &elapsed,
 		AllowedTools: []string{sidecar.AgentToolWorkPlan},
 		Checker: func(_ context.Context, observed *record.Observation) (harnessbench.CheckerVerdict, harnessbench.RecordVerdict, error) {

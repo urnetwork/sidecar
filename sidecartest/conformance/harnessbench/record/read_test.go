@@ -1260,3 +1260,28 @@ func requireCutError(t *testing.T, name string, reader *sidecar.SidecarRecord, c
 	}
 	return err
 }
+
+// The signed route remains distinct from the provider label. Older observations can have no route.
+func TestReadCheckpointPreservesModelRoute(t *testing.T) {
+	for _, route := range []string{sidecar.RecordModelCallRouteLocal, sidecar.RecordModelCallRouteDirect, ""} {
+		world := newCheckpointWorld(t)
+		input := world.message("", sidecar.NewHarnessPiUserMessage("Finish the fixture.", nil, world.clock.Now().UnixMilli()), 0)
+		output := world.message(input.Key, world.assistantBlocks(sidecar.HarnessPiStopStop, sidecar.NewHarnessPiTextBlock("Finished.")), 0)
+		body := testModelCall(input.NodeId.Bytes(), output.NodeId.Bytes())
+		body.Route = route
+		call := world.append(&sidecar.RecordDraft{Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved, Body: body})
+		checkpoint := world.checkpoint(world.coverage(input.Entry.Seq, call.Seq))
+		observation, err := Read(t.Context(), world.reader, checkpoint)
+		if err != nil || observation.Incomplete || len(observation.ModelCalls) != 1 {
+			t.Fatalf("the generic read lost the signed call with route %q: %+v, %v", route, observation, err)
+		}
+		modelCall := observation.ModelCalls[0]
+		if modelCall.Route != route || modelCall.Model != testModel || modelCall.Provider != testProvider {
+			t.Fatalf("the model observation changed the signed route or labels: %+v", modelCall)
+		}
+		encoded, err := json.Marshal(modelCall)
+		if err != nil || bytes.Contains(encoded, []byte(`"Route"`)) != (route != "") {
+			t.Fatalf("unexpected route display for %q: %s, %v", route, encoded, err)
+		}
+	}
+}

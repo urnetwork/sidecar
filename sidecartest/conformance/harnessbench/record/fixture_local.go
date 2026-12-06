@@ -27,6 +27,12 @@ var (
 // checker to that state before the read. An undecidable predicate must leave the verdict unknown or return an error.
 type LocalFixtureChecker func(context.Context, *Observation) (harnessbench.CheckerVerdict, harnessbench.RecordVerdict, error)
 
+// The controller's expected labels for the signed native Harness coverage and local model calls.
+type LocalFixtureLabels struct {
+	HarnessVersion string
+	Model          string
+}
+
 // A controller-owned, local-profile trial after all task work has joined and its vault has flushed. Elapsed is the
 // measured duration under the enforced time limit. AllowedTools governs attempted tool names, including blocked
 // calls. An empty list permits no tools. Checker applies the task's other rules, such as allowed targets.
@@ -40,19 +46,19 @@ type LocalFixtureTask struct {
 	Checker      LocalFixtureChecker
 }
 
-// Materializes an arm's local rows from the real authorized record reader and the controller's frozen checkers. Each
-// signed model call contributes one observed turn to this local preflight. The fixture owner still supplies artifact,
-// control and execution bindings. A missing or forbidden trial yields no rows, and a local row has no settled charge.
-func ReadLocalFixtureTasks(ctx context.Context, expected harnessbench.Provenance, tasks []LocalFixtureTask) ([]harnessbench.TaskRun, error) {
+// Materializes an arm's local preflight rows from the authorized reader and the controller's frozen checkers. The
+// Turns field counts signed local model calls. Release, artifact and control authentication belong to the private
+// fixture runner. A missing or forbidden trial yields no rows, and a local row has no settled charge.
+func ReadLocalFixtureTasks(ctx context.Context, expected LocalFixtureLabels, tasks []LocalFixtureTask) ([]harnessbench.TaskRun, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if expected.Billing != harnessbench.BillingLocal || len(tasks) == 0 {
-		return nil, fmt.Errorf("%w: local billing and a task batch are required", ErrLocalFixtureEvidence)
+	if len(tasks) == 0 {
+		return nil, fmt.Errorf("%w: a local task batch is required", ErrLocalFixtureEvidence)
 	}
-	for _, pin := range []string{expected.HarnessVersion, expected.Model, expected.ModelVersion, expected.FixtureVersion} {
-		if pin == "" || strings.TrimSpace(pin) != pin {
-			return nil, fmt.Errorf("%w: the Harness, model and fixture pins are required", ErrLocalFixtureEvidence)
+	for _, label := range []string{expected.HarnessVersion, expected.Model} {
+		if label == "" || strings.TrimSpace(label) != label {
+			return nil, fmt.Errorf("%w: the expected Harness and model labels are required", ErrLocalFixtureEvidence)
 		}
 	}
 	seenTaskIds := make(map[string]bool, len(tasks))
@@ -79,8 +85,8 @@ func ReadLocalFixtureTasks(ctx context.Context, expected harnessbench.Provenance
 			return nil, fmt.Errorf("%w: task %q has a different native Harness version", ErrLocalFixtureEvidence, task.TaskId)
 		}
 		for _, call := range observation.ModelCalls {
-			if call.Provider != "local" || call.Model != expected.Model {
-				return nil, fmt.Errorf("%w: task %q has a different native model or provider", ErrLocalFixtureEvidence, task.TaskId)
+			if call.Provider != "local" || call.Model != expected.Model || call.Route != sidecar.RecordModelCallRouteLocal {
+				return nil, fmt.Errorf("%w: task %q lacks the expected signed local model and route", ErrLocalFixtureEvidence, task.TaskId)
 			}
 		}
 		for _, attempt := range observation.ToolAttempts {
@@ -114,29 +120,48 @@ func ReadLocalFixtureTasks(ctx context.Context, expected harnessbench.Provenance
 	return rows, nil
 }
 
-// Requires a signed action for every result and an original attempt for each result under the same call id and tool.
+// Requires a signed action for each result of a distinct original attempt on its authenticated parent path.
 func completeLocalToolEvidence(observation *Observation) bool {
 	if len(observation.ToolAttempts) != len(observation.ToolResults) || len(observation.ToolResults) != len(observation.ToolActions) {
 		return false
 	}
-	type toolUse struct {
-		id, name string
-	}
-	attemptCounts := make(map[toolUse]int, len(observation.ToolAttempts))
+	attempts := make(map[string]ToolAttempt, len(observation.ToolAttempts))
 	for _, attempt := range observation.ToolAttempts {
-		attemptCounts[toolUse{id: attempt.ToolUseId, name: attempt.ToolName}] += 1
+		if _, reused := attempts[attempt.ToolUseId]; reused {
+			return false
+		}
+		attempts[attempt.ToolUseId] = attempt
+	}
+	nodes := make(map[sidecar.Id]Node, len(observation.Nodes))
+	for _, node := range observation.Nodes {
+		nodes[node.NodeId] = node
 	}
 	actionNodes := make(map[sidecar.Id]bool, len(observation.ToolActions))
 	for _, action := range observation.ToolActions {
 		actionNodes[action.ResultNode] = true
 	}
 	for _, result := range observation.ToolResults {
-		key := toolUse{id: result.ToolUseId, name: result.ToolName}
-		if attemptCounts[key] == 0 || !actionNodes[result.NodeId] {
+		attempt, ok := attempts[result.ToolUseId]
+		if !ok || attempt.ToolName != result.ToolName || !actionNodes[result.NodeId] ||
+			!localAttemptPrecedesResult(nodes, attempt.NodeId, result.NodeId) {
 			return false
 		}
-		attemptCounts[key] -= 1
+		delete(attempts, result.ToolUseId)
 		delete(actionNodes, result.NodeId)
 	}
 	return true
+}
+
+// Walks the verified earlier parents, which can include other results of the same parallel call batch.
+func localAttemptPrecedesResult(nodes map[sidecar.Id]Node, attemptNodeId, resultNodeId sidecar.Id) bool {
+	attemptSeq := nodes[attemptNodeId].Entry.Seq
+	resultNode := nodes[resultNodeId]
+	if attemptSeq == 0 || resultNode.Entry.Seq <= attemptSeq {
+		return false
+	}
+	ancestor := nodes[resultNode.ParentNodeId]
+	for attemptSeq < ancestor.Entry.Seq {
+		ancestor = nodes[ancestor.ParentNodeId]
+	}
+	return ancestor.NodeId == attemptNodeId
 }

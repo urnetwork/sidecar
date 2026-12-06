@@ -99,12 +99,13 @@ type ToolAction struct {
 	ResultNode sidecar.Id
 }
 
-// The model and provider labels as recorded by the native writer. If present, ContextExact is the signed
-// assertion about whether the recorded request matches the request that was sent.
+// The model, provider and route as recorded by the native writer. Older bodies may omit the route.
+// If present, ContextExact is the signed assertion that the recorded request matches the request that was sent.
 type ModelCall struct {
 	Entry        EntryRef
 	Model        string
 	Provider     string
+	Route        string `json:"Route,omitempty"`
 	ContextExact *bool
 }
 
@@ -740,7 +741,7 @@ func (self *observedPrefix) observeModelCall(entry *sidecar.RecordReadEntry, ref
 	if proto.Unmarshal(entry.Body, body) != nil {
 		return fmt.Errorf("%w: model call body", ErrCheckpointInvalid)
 	}
-	fact := ModelCall{Entry: ref, Model: body.GetModel(), Provider: body.GetProvider()}
+	fact := ModelCall{Entry: ref, Model: body.GetModel(), Provider: body.GetProvider(), Route: body.GetRoute()}
 	if callContext := body.GetContext(); callContext != nil {
 		nodeIds := [][]byte{callContext.GetInputNodeId()}
 		if len(callContext.GetSystemNodeId()) != 0 {
