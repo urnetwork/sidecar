@@ -101,7 +101,7 @@ func VerifyTlsKeyAttestation(
 		signed,
 		TlsKeyAttestationPurpose,
 		bridge.SignedType_SIGNED_TLS_KEY_ATTESTATION,
-		bridge.SignedKeyAlgEd25519,
+		bridge.SignedKeyAlgSigning,
 		identityPublicKey,
 	)
 	if err != nil {
