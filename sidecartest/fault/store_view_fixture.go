@@ -45,7 +45,7 @@ func storeViewFixtureSign(sidecarId sidecar.Id, identityKey ed25519.PrivateKey) 
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  sidecarId[:],
-			Signature: sidecartest.SigningKeyOf(identityKey).Sign(purpose, signedType, body),
+			Signature: signingKeyOf(identityKey).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
