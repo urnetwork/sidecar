@@ -70,6 +70,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	}
 }
 
+// The component's name, "storage" (§5.4).
 func (self *storageComponent) Name() string {
 	return storageComponentName
 }
@@ -81,6 +82,7 @@ func (self *storageComponent) Attach(env *SidecarEnv) error {
 	return nil
 }
 
+// At each Open transition, before the first generation: opens the store this device holds.
 func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	networkId := env.NetworkId
 	self.stateLock.Lock()
@@ -89,6 +91,7 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	self.reconcile()
 }
 
+// At Lock: drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
@@ -96,6 +99,7 @@ func (self *storageComponent) Locked() {
 	self.closeStore()
 }
 
+// At the Sidecar's close: as at Lock.
 func (self *storageComponent) Close() {
 	self.stateLock.Lock()
 	self.closed = true

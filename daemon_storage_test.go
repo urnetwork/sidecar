@@ -72,9 +72,9 @@ func TestDaemonStorageCapRefusedUnconfirmedAndFromAHook(t *testing.T) {
 		mode string
 		line string
 	}{
-		{DaemonModeControl, `{"jsonrpc":"2.0","id":1,"method":"storage.cap","params":{"cap":"none"}}`},
-		{DaemonModeHook, `{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"},"ur_confirmed":true}`},
-		{DaemonModeMcp, `{"jsonrpc":"2.0","id":3,"method":"storage.cap","params":{"cap":"none"},"ur_confirmed":true}`},
+		{mode: DaemonModeControl, line: `{"jsonrpc":"2.0","id":1,"method":"storage.cap","params":{"cap":"none"}}`},
+		{mode: DaemonModeHook, line: `{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"},"ur_confirmed":true}`},
+		{mode: DaemonModeMcp, line: `{"jsonrpc":"2.0","id":3,"method":"storage.cap","params":{"cap":"none"},"ur_confirmed":true}`},
 	} {
 		response := dispatchTest(daemon, c.mode, c.line)
 		if response.Error == nil || response.Error.Code != DaemonRpcConfirmationRequired {

@@ -64,6 +64,7 @@ type StorageRefusalError struct {
 	Message string
 }
 
+// The refusal's code and message.
 func (self *StorageRefusalError) Error() string {
 	if self.Message == "" {
 		return self.Code

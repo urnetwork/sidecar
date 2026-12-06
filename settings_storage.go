@@ -14,11 +14,12 @@ import (
 
 // §5.4's Storage settings. Every number is positive but the two settings:"zero" byte counts, whose zero is unbounded.
 type SidecarStorageSettings struct {
-	// settings:"zero": 0, the default, leaves a held store unbounded, limited only by its disk; at a cap the service
-	// refuses the pushes that add payload, as §20.7's over-limit list does (§11.13.1).
+	// settings:"zero": Zero means none: the default leaves a held store unbounded, limited only by its disk; at a cap
+	// the service refuses the pushes that add payload, as §20.7's over-limit list does (§11.13.1).
 	CapByteCount int64 `settings:"zero"`
-	// settings:"zero": 0, unbounded, on daemon hosts; 2 GiB on app hosts and every js leg: Community's cache of a store
-	// another device holds, evicting least recently used clean, unpinned content, never a queued write (§11.11).
+	// settings:"zero": Zero means unbounded, the default on daemon hosts; 2 GiB on app hosts and every js leg:
+	// Community's cache of a store another device holds, evicting least recently used clean, unpinned content, never a
+	// queued write (§11.11).
 	CacheByteCount int64 `settings:"zero"`
 	// 64 MiB on daemon hosts, 4 MiB on app hosts and every js leg: a held store's in-process state (leases, the push
 	// sequence, hints, the head cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs.
