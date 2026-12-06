@@ -40,16 +40,21 @@ type rgUnicodeCatalog struct {
 	scriptOverrides []rgRuneRange
 }
 
+// A resolved Unicode class holds its canonical family and name and records
+// whether the property comparison inverts membership.
 type rgNamedUnicodeClass struct {
 	family   string
 	name     string
 	inverted bool
 }
 
+// A cursor over the remaining bytes of a catalog or range table.
 type rgUnicodeDataReader struct {
 	data []byte
 }
 
+// Advances past the requested bytes and returns a view of them.
+// Panics if the length falls outside the remaining data.
 func (self *rgUnicodeDataReader) take(length int) []byte {
 	if length < 0 || len(self.data) < length {
 		panic("rg: truncated Unicode table")
@@ -59,6 +64,7 @@ func (self *rgUnicodeDataReader) take(length int) []byte {
 	return value
 }
 
+// Reads an unsigned varint, panicking if it is malformed or too large for an int.
 func (self *rgUnicodeDataReader) number() int {
 	value, size := binary.Uvarint(self.data)
 	if size <= 0 || int(value) < 0 || uint64(int(value)) != value {
@@ -68,6 +74,7 @@ func (self *rgUnicodeDataReader) number() int {
 	return int(value)
 }
 
+// Reads a byte slice prefixed by its length as an unsigned varint.
 func (self *rgUnicodeDataReader) field() []byte {
 	return self.take(self.number())
 }
@@ -148,6 +155,8 @@ func rgUnicodeName(name string) string {
 	return result
 }
 
+// Resolves a normalized general category alias, including any, ascii and assigned.
+// An unknown alias returns an empty string.
 func (self *rgUnicodeCatalog) category(name string) string {
 	switch name {
 	case "any":
@@ -178,6 +187,8 @@ func (self *rgUnicodeCatalog) bareClass(name string) rgNamedUnicodeClass {
 	return rgNamedUnicodeClass{}
 }
 
+// Resolves a bare class name or property comparison, recording inequality as
+// inversion. An unsupported property or value returns a diagnostic.
 func (self *rgUnicodeCatalog) lookup(spelling string) (rgNamedUnicodeClass, string) {
 	property, value, unequal := strings.Cut(spelling, "!=")
 	found := unequal
@@ -217,6 +228,8 @@ func (self *rgUnicodeCatalog) lookup(spelling string) (rgNamedUnicodeClass, stri
 	return class, rgUnicodeValueNotFound
 }
 
+// Reads inclusive rune ranges from a count followed by each range's gap and span.
+// Panics if bytes remain after the final range.
 func rgDecodeUnicodeRanges(data []byte) []rgRuneRange {
 	reader := rgUnicodeDataReader{data: data}
 	ranges := make([]rgRuneRange, reader.number())
