@@ -8,7 +8,6 @@ package evsservice
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -420,8 +419,8 @@ func TestReadReceiptsBudget(t *testing.T) {
 	fixture.check.auth = fixture.check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows: rows,
 		IdentityKeys: map[sidecar.Id][]byte{
-			fixture.check.signerId: fixture.check.signingKey.Public().(ed25519.PublicKey),
-			fixture.check.otherId:  fixture.check.otherKey.Public().(ed25519.PublicKey),
+			fixture.check.signerId: checkTestPublicKey(fixture.check.signingKey),
+			fixture.check.otherId:  checkTestPublicKey(fixture.check.otherKey),
 		},
 		RepoReaders: map[sidecar.Id][]sidecar.Id{fixture.check.repoId: {fixture.check.signerId, fixture.check.otherId}},
 		RepoWriters: map[sidecar.Id][]sidecar.Id{fixture.check.repoId: {fixture.check.signerId}},

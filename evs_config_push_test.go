@@ -10,7 +10,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -83,7 +82,7 @@ func newEvsConfigPushWorld(t *testing.T, sidecarId Id) *evsConfigPushWorld {
 			return &bridge.Signed{
 				Body:      body,
 				SignerId:  owner.sidecarId.Bytes(),
-				Signature: ed25519.Sign(owner.key, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: evsTestSeamKeyOf(owner.key).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		},
@@ -186,7 +185,7 @@ func TestEvsPrepareConfigHeadSealsTheFirstHeadBeforeBaseOne(t *testing.T) {
 	if auth := evsPush.GetAuth(); auth.GetVersion() != 0 || !bytes.Equal(auth.GetChain(), world.net.statesAt[0].Pin().GetChain()) {
 		t.Fatalf("the first push's auth pin: %v", auth)
 	}
-	if err := bridge.VerifySigned(statement.Signed, evsPushPurpose, bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgEd25519, world.net.owner.publicKey()); err != nil {
+	if err := bridge.VerifySigned(statement.Signed, evsPushPurpose, bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgSigning, world.net.owner.publicKey()); err != nil {
 		t.Fatalf("the push's signature under the Genesis's owner key: %v", err)
 	}
 	pushId, err := IdFromBytes(evsPush.GetPushId())
