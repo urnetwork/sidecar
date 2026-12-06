@@ -48,4 +48,5 @@ message HarnessAttachOrigin {
   bytes exchange_hash = 5;              // this SSH session's exchange hash, its session id
   HarnessAttachMode mode = 6;
   HarnessOrigin origin = 7;             // carried's one origin; absent when stamped
+  bytes device_sidecar_id = 8;          // the target device, with enclave_id and incarnation unset
 }

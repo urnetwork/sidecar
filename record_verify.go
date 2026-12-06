@@ -121,6 +121,12 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, key); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
+	if recordProgramKind(header.Kind()) {
+		vaultId, ok := recordProgramVault(judged, writerId)
+		if !ok || vaultId != logId || arrival.StreamSidecarId != writerId {
+			return nil, fmt.Errorf("%w: a program record outside its member's own vault stream", ErrRecordEntryRefused)
+		}
+	}
 	return &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}, nil
 }
 

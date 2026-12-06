@@ -78,7 +78,7 @@ func TestRecordQueryFilters(t *testing.T) {
 	start := world.clock.Now().UnixMilli()
 	actionId := bytes.Repeat([]byte{7}, 32)
 	agentId := sidecar.NewId()
-	context := testRecordDraftAt(sidecar.RecordKindContext, &runA, start, &protocol.ContextBody{Stage: 1, Harness: "claude-code", AgentLabel: "builder"})
+	context := testRecordDraftAt(sidecar.RecordKindContext, &runA, start, &protocol.ContextBody{Stage: 1, Harness: "claude", AgentLabel: "builder"})
 	context.Source = sidecar.RecordSourceHook
 	testRecordAppend(t, record, context)
 	noteA := testRecordDraftAt(sidecar.RecordKindNote, &runA, start+1000, &protocol.CoordinationBody{Text: "a's note"})
@@ -407,7 +407,7 @@ func TestRunCoverageRows(t *testing.T) {
 	start := world.clock.Now().UnixMilli()
 	coverage := func(runId *sidecar.Id, millis int64, gaps []string) *sidecar.RecordDraft {
 		draft := testRecordDraftAt(sidecar.RecordKindCoverage, runId, millis, &protocol.Coverage{
-			RunId: runId.Bytes(), Harness: "claude-code", Version: "2.1", Sources: []string{"hooks"}, Gaps: gaps, FirstSeq: 1, LastSeq: 3,
+			RunId: runId.Bytes(), Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: gaps, FirstSeq: 1, LastSeq: 3,
 		})
 		draft.Source = sidecar.RecordSourceObserved
 		return draft
@@ -429,7 +429,7 @@ func TestRunCoverageRows(t *testing.T) {
 	for _, row := range page.Rows {
 		byRun[row.RunId] = row
 	}
-	if row := byRun[runs[0]]; row == nil || !row.Ended || row.Open || row.Harness != "claude-code" || row.LastSeq != 3 {
+	if row := byRun[runs[0]]; row == nil || !row.Ended || row.Open || row.Harness != "claude" || row.LastSeq != 3 {
 		t.Fatalf("the ended run: %+v", row)
 	}
 	if row := byRun[runs[1]]; row == nil || row.Ended || row.Open || len(row.Gaps) != 1 {

@@ -880,7 +880,8 @@ func TestInferCatalogJson(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(decoded.Entries) != 4 || decoded.Entries[0].Label != ComputeLabelLocal || decoded.Entries[0].Local == nil ||
-		decoded.Entries[2].Unavailable == "" || decoded.Entries[0].ToolBudget != 8*1024 {
+		decoded.Entries[2].Unavailable == "" || decoded.Entries[0].ToolBudget != 8*1024 ||
+		decoded.Entries[0].HarnessMode != HarnessModeGuided {
 		t.Fatalf("the catalog's JSON: %s", data)
 	}
 	none := testInferLocalCatalog(t, testInferManifest(), testInferDevice("darwin/amd64", InferDeviceClassLaptop, 12, false))
@@ -890,5 +891,76 @@ func TestInferCatalogJson(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `"local_unavailable":"no local engine is built for darwin/amd64`) {
 		t.Fatalf("the reason is not in the JSON: %s", data)
+	}
+}
+
+// The manifest embedded in a signed release gives a model its mode. An older entry with no value runs guided.
+func TestInferCatalogHarnessModeUsesReleaseManifest(t *testing.T) {
+	fixture := testInferManifest()
+	fixture.Models[0].HarnessMode = HarnessModeLean
+	fixture.Models[1].HarnessMode = HarnessModeGuided
+	release := inferManifestJson
+	inferManifestJson = testInferManifestJson(t, fixture)
+	t.Cleanup(func() { inferManifestJson = release })
+
+	manifest, err := InferReleaseManifest(DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Models[1].HarnessMode != HarnessModeGuided || manifest.Models[2].HarnessMode != "" {
+		t.Fatal("the release manifest lost the distinction between measured guided and omitted mode")
+	}
+	catalog := testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
+	for _, model := range []struct {
+		name string
+		mode HarnessMode
+	}{
+		{name: "local-gemma-4-e2b-off", mode: HarnessModeLean},
+		{name: "local-gemma-4-e4b", mode: HarnessModeGuided},
+		{name: "local-gemma-4-12b-off", mode: HarnessModeGuided},
+	} {
+		resolution, err := catalog.Resolve(model.name, "")
+		if err != nil || resolution.Entry.HarnessMode != model.mode {
+			t.Fatalf("%s should resolve in %s mode, got %+v, %v", model.name, model.mode, resolution, err)
+		}
+	}
+	manifest.Models[0].HarnessMode = HarnessModeGuided
+	entries := catalog.Entries()
+	entries[0].HarnessMode = HarnessModeGuided
+	if got := catalog.Entries()[0].HarnessMode; got != HarnessModeLean {
+		t.Fatalf("a copy changed the catalog's mode to %s", got)
+	}
+}
+
+// A present release manifest mode must name a mode, even if a caller supplies a built manifest instead of JSON.
+func TestInferCatalogHarnessModeRefusesMalformedManifest(t *testing.T) {
+	settings := DefaultInferSettings()
+	manifest := testInferManifest()
+	legacy := string(testInferManifestJson(t, manifest))
+	const model = `"model":"gemma-4-e2b",`
+	for _, members := range []string{
+		`"harness_mode":""`,
+		`"harness_mode":"LEAN"`,
+		`"harness_mode":"auto"`,
+		`"harness_mode":null`,
+		`"harness_mode":3`,
+		`"harness_mode":"guided","harness_mode":"lean"`,
+		`"HARNESS_MODE":"lean"`,
+		`"harne\u017fs_mode":"lean"`,
+		`"harness_mode":"guided","HARNESS_MODE":"lean"`,
+		`"HARNESS_MODE":"lean","harness_mode":"guided"`,
+	} {
+		data := strings.Replace(legacy, model, model+members+`,`, 1)
+		if _, err := ParseInferManifest([]byte(data), settings); !errors.Is(err, ErrInferManifestInvalid) {
+			t.Errorf("release manifest with %s: %v", members, err)
+		}
+	}
+	legacyCase := strings.Replace(legacy, model, `"MODEL":"gemma-4-e2b",`, 1)
+	if _, err := ParseInferManifest([]byte(legacyCase), settings); err != nil {
+		t.Errorf("the legacy spelling of an unrelated field stopped reading: %v", err)
+	}
+	manifest.Models[0].HarnessMode = HarnessMode("unknown")
+	if _, err := NewInferLocalCatalog(manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false), settings); !errors.Is(err, ErrInferManifestInvalid) {
+		t.Errorf("local catalog with a malformed manifest mode: %v", err)
 	}
 }
