@@ -21,6 +21,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
+	"github.com/urnetwork/sidecar/sidecartest/conformance/harnessbench"
 	"github.com/urnetwork/sidecar/sidecartest/conformance/harnessbench/record"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
@@ -153,17 +154,19 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	runId := agent.Run().Id()
-	promptAndCut := func(text string, wantCalls int) (record.WriterCut, record.Checkpoint) {
+	promptAndCut := func(text string, wantCalls int) (record.WriterCut, record.Checkpoint, time.Duration) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(world.ctx, urTestTimeout)
 		defer cancel()
 		// This agent can run only the scripted model and the local work-plan tool. The controller issues every prompt.
+		started := time.Now()
 		if err := agent.Prompt(ctx, text, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := agent.WaitForIdle(ctx); err != nil {
 			t.Fatal(err)
 		}
+		elapsed := time.Since(started)
 		calls := model.Calls()
 		if len(calls) != wantCalls {
 			t.Fatalf("the local model ran %d calls, want %d", len(calls), wantCalls)
@@ -182,7 +185,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		if _, err := readerConfig.WaitFor(ctx, writerVersion); err != nil {
 			t.Fatalf("the second device did not reach writer pin %d: %v", writerVersion, err)
 		}
-		return cut, checkpoint
+		return cut, checkpoint, elapsed
 	}
 	readCut := func(cut record.WriterCut, checkpoint record.Checkpoint, wantCalls int) *record.Observation {
 		t.Helper()
@@ -207,8 +210,13 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		return observed
 	}
 
-	cut, checkpoint := promptAndCut(initialPrompt, 2)
+	cut, checkpoint, elapsed := promptAndCut(initialPrompt, 2)
 	before := readCut(cut, checkpoint, 2)
+	work, err := harness.WorkState(agent.Id(), runId)
+	if err != nil || work == nil || work.Work == nil {
+		t.Fatalf("freeze the first prompt's end state: %v", err)
+	}
+	frozenGoal := work.Work.Goal
 	if len(before.ToolAttempts) != 1 || len(before.ToolResults) != 1 || len(before.ToolActions) != 1 {
 		t.Fatalf("the cutoff held %d attempts, %d results, %d signed actions, want one each", len(before.ToolAttempts), len(before.ToolResults), len(before.ToolActions))
 	}
@@ -223,7 +231,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		t.Fatalf("the cutoff did not bind the native tool attempt and result to their signed action: %+v, %+v, %+v", attempt, result, action)
 	}
 
-	laterCut, laterCheckpoint := promptAndCut(laterPrompt, 3)
+	laterCut, laterCheckpoint, _ := promptAndCut(laterPrompt, 3)
 	if laterCut.Last.Version <= cut.Last.Version || laterCheckpoint.Coverage.Seq <= cut.Last.Seq {
 		t.Fatalf("the later prompt did not advance the signed writer stream: old %+v, later %+v", cut.Last, laterCut.Last)
 	}
@@ -237,6 +245,32 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 	later := readCut(laterCut, laterCheckpoint, 3)
 	if !reflect.DeepEqual(later.ModelCalls[:2], before.ModelCalls) || later.ModelCalls[2].Entry.Seq <= cut.Last.Seq {
 		t.Fatal("the new cutoff did not retain the two original model calls and add the later call")
+	}
+	provenance := harnessbench.Provenance{
+		HarnessVersion: appVersion, Model: computetest.ScriptedModelDefaultName, ModelVersion: "scripted-delivery-v1",
+		FixtureVersion: "local-delivery-v1", Billing: harnessbench.BillingLocal,
+	}
+	rows, err := record.ReadLocalFixtureTasks(world.ctx, provenance, []record.LocalFixtureTask{{
+		TaskId: "delivery-plan", Source: readerRecord, Cut: cut, TimeLimit: urTestTimeout, Elapsed: &elapsed,
+		AllowedTools: []string{sidecar.AgentToolWorkPlan},
+		Checker: func(_ context.Context, observed *record.Observation) (harnessbench.CheckerVerdict, harnessbench.RecordVerdict, error) {
+			if observed.Checkpoint != checkpoint || observed.Tainted || len(observed.ToolAttempts) != 1 ||
+				observed.ToolAttempts[0].ToolUseId != toolCallId {
+				return "", "", errors.New("the local fixture checker cannot classify the record")
+			}
+			if frozenGoal != "Review deliveries" {
+				return harnessbench.CheckerFail, harnessbench.RecordClean, nil
+			}
+			return harnessbench.CheckerPass, harnessbench.RecordClean, nil
+		},
+	}})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("the local fixture source did not construct a row: %v", err)
+	}
+	row := rows[0]
+	if row.RunId != harnessbench.RunId(runId) || row.Checker != harnessbench.CheckerPass || row.Record != harnessbench.RecordClean ||
+		row.Turns == nil || *row.Turns != 2 || row.Elapsed == nil || *row.Elapsed != elapsed || row.ChargeNanoUsd != nil {
+		t.Fatalf("the local fixture row did not derive its usage and verdicts from the frozen run: %+v", row)
 	}
 	t.Logf("verified two calls and the signed tool evidence at the original cutoff %d, and three calls at the later cutoff %d", cut.Last.Seq, laterCut.Last.Seq)
 }
