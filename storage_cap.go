@@ -219,6 +219,8 @@ func (self *StorageCap) RegisterRecount(ctx context.Context, tasks Tasks) error 
 	return self.scheduleRecount(ctx, tasks, time.Time{})
 }
 
+// Schedules one run of the recount at runAt, the zero time for at once, under the task's once key and within
+// RecountMaxTime.
 func (self *StorageCap) scheduleRecount(ctx context.Context, tasks Tasks, runAt time.Time) error {
 	return tasks.Schedule(ctx, &TaskRequest{
 		Name:    StorageCapRecountTaskName,
@@ -264,6 +266,8 @@ func (self *StorageCap) CapRefusal() *QuotaRefusal {
 	return self.refusalWithLock()
 }
 
+// The refusal that stands now, under the lock: the cap's once the store's bytes reach a positive cap, else the disk's
+// while a reserve is set and the disk's free space is under it or was never sampled; nil for neither.
 func (self *StorageCap) refusalWithLock() *QuotaRefusal {
 	storeBytes, capBytes, disk, diskKnown := self.stateWithLock()
 	if 0 < capBytes && capBytes <= storeBytes {
