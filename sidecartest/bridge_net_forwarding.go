@@ -624,7 +624,7 @@ func (self *BridgeNet) StartAppHost(hostDevice *BridgeNetDevice, settings *Bridg
 		NetworkId:           self.NetworkId().Bytes(),
 		GenesisSha256:       genesisChain[:],
 		SidecarId:           hostDevice.SidecarId().Bytes(),
-		IdentityPublicKey:   hostDevice.Device.PublicKey(),
+		IdentityKeySha256:   SigningKeyHashOf(hostDevice.Device.PublicKey()),
 		ForwardDelegationId: bytes.Clone(app.forwarding.DelegationId),
 	}
 	if err := host.startForwarder(nil); err != nil {

@@ -40,7 +40,7 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	compiled, _ := testBridgeCompile(t, net.view(), net.local())
 	for _, device := range []testConfigDevice{net.peer, net.other} {
 		identity := testBridgeCompileIdentity(compiled.State, device.sidecarId)
-		if identity == nil || len(identity.GetForwardDelegationId()) != 0 || len(identity.GetForwardPublicKey()) != 0 {
+		if identity == nil || len(identity.GetForwardDelegationId()) != 0 || len(identity.GetForwardKeySha256()) != 0 {
 			t.Fatalf("a subject with no forwarding Delegation: %v", identity)
 		}
 	}
@@ -48,8 +48,8 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	first := net.forward(net.peer, "peer first")
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
 	identity := testBridgeCompileIdentity(compiled.State, net.peer.sidecarId)
-	if !bytes.Equal(identity.GetForwardDelegationId(), first.id) || !bytes.Equal(identity.GetForwardPublicKey(), bridgeTestSeamKeyOf(first.key).PublicKey()) {
-		t.Fatalf("the live Delegation's fields: %x and %x", identity.GetForwardDelegationId(), identity.GetForwardPublicKey())
+	if !bytes.Equal(identity.GetForwardDelegationId(), first.id) || !bytes.Equal(identity.GetForwardKeySha256(), testSigningKeyHash(bridgeTestSeamKeyOf(first.key).PublicKey())) {
+		t.Fatalf("the live Delegation's fields: %x and %x", identity.GetForwardDelegationId(), identity.GetForwardKeySha256())
 	}
 	if other := testBridgeCompileIdentity(compiled.State, net.other.sidecarId); len(other.GetForwardDelegationId()) != 0 {
 		t.Fatal("another subject took the peer's forwarding Delegation")
@@ -59,7 +59,7 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	second := net.forward(net.peer, "peer second")
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
 	identity = testBridgeCompileIdentity(compiled.State, net.peer.sidecarId)
-	if !bytes.Equal(identity.GetForwardDelegationId(), second.id) || !bytes.Equal(identity.GetForwardPublicKey(), bridgeTestSeamKeyOf(second.key).PublicKey()) {
+	if !bytes.Equal(identity.GetForwardDelegationId(), second.id) || !bytes.Equal(identity.GetForwardKeySha256(), testSigningKeyHash(bridgeTestSeamKeyOf(second.key).PublicKey())) {
 		t.Fatalf("after a supersession: %x", identity.GetForwardDelegationId())
 	}
 
@@ -67,7 +67,7 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	net.mustPost(net.peer, bridge.SignedType_SIGNED_DELEGATION_REVOKE, net.delegationRevoke(second.id, 0))
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
 	identity = testBridgeCompileIdentity(compiled.State, net.peer.sidecarId)
-	if identity == nil || len(identity.GetForwardDelegationId()) != 0 || len(identity.GetForwardPublicKey()) != 0 {
+	if identity == nil || len(identity.GetForwardDelegationId()) != 0 || len(identity.GetForwardKeySha256()) != 0 {
 		t.Fatalf("after its revocation: %v", identity)
 	}
 }

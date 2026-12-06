@@ -532,12 +532,17 @@ func (self *AdmissionNet) CheckAgreement() {
 // A device's signer for BootstrapNetwork and the writer: its identity key under the purpose given.
 func (self *AdmissionNet) signFunction(device *AdmissionDevice) sidecar.ConfigSignFunction {
 	return func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-		return &bridge.Signed{
+		signed := &bridge.Signed{
 			Body:      body,
 			SignerId:  device.SidecarId.Bytes(),
 			Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
-		}, nil
+		}
+		if sidecar.SignedCarriesSignerKey(signedType) {
+			// as Sidecar.Sign writes it (QD-1732)
+			signed.PublicKey = SigningKeyOf(device.Key).PublicKey()
+		}
+		return signed, nil
 	}
 }
 
@@ -722,12 +727,17 @@ func (self *AdmissionNet) SignedBy(device *AdmissionDevice, signedType bridge.Si
 	if !ok {
 		self.t.Fatalf("%s is no config statement", signedType)
 	}
-	return &bridge.Signed{
+	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  device.SidecarId.Bytes(),
 		Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
+	if sidecar.SignedCarriesSignerKey(signedType) {
+		// the device role holds the signer's key hash alone (QD-1732)
+		signed.PublicKey = SigningKeyOf(device.Key).PublicKey()
+	}
+	return signed
 }
 
 // body signed by device's identity key, as a Signed's bytes.

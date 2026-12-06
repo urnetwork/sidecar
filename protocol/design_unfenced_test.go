@@ -1241,12 +1241,6 @@ var testOwner821Fields = []struct {
 	current string
 	track   string
 }{
-	{"BridgeState", testFenceField{name: "base_signer_identity_key_sha256", number: 10, typeName: "bytes"}, "base_signer_identity_public_key", "sig-rows-bridge"},
-	{"BridgeIdentity", testFenceField{name: "identity_key_sha256", number: 2, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
-	{"BridgeIdentity", testFenceField{name: "forward_key_sha256", number: 7, typeName: "bytes"}, "forward_public_key", "sig-rows-bridge"},
-	{"BridgeShareKey", testFenceField{name: "key_sha256", number: 2, typeName: "bytes"}, "public_key", "sig-rows-bridge"},
-	{"Pending", testFenceField{name: "identity_key_sha256", number: 4, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
-	{"BridgeShareGrant", testFenceField{name: "share_key_sha256", number: 3, typeName: "bytes"}, "share_public_key", "sig-rows-bridge"},
 	{"RecoveryBind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},
 	{"RecoveryBindBody", testFenceField{name: "signing_public_key", number: 2, typeName: "bytes"}, "ed25519_public_key", "sig-switch-recovery"},
 	{"RecoveryRebind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},

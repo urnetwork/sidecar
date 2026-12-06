@@ -100,7 +100,7 @@ func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 		}
 	}
 	keys := compiled.State.GetShareKeys()
-	if len(keys) != 1 || !bytes.Equal(keys[0].GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(keys[0].GetPublicKey(), sharePublicKey) {
+	if len(keys) != 1 || !bytes.Equal(keys[0].GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(keys[0].GetKeySha256(), testSigningKeyHash(sharePublicKey)) {
 		t.Fatalf("the state's share keys: %v", keys)
 	}
 	// the device role takes the rules as compiled

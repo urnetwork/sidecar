@@ -157,7 +157,8 @@ func BridgeStateDigest(state *bridge.BridgeState) ([sha256.Size]byte, error) {
 }
 
 // The Pending that anchors a device role to the network the state is of (legacy -> pending, §18.6): the network, A_0,
-// and the sidecar's id and identity key. Nil for a nil state or identity.
+// and the sidecar's id and its identity key's hash (bridge.SigningKeyHash; D-TEAM-44), under which its own SidecarRevoke,
+// carrying the key in Signed.public_key, verifies. Nil for a nil state or identity.
 func CompileBridgePending(state *ConfigState, identity *SidecarIdentity) *bridge.Pending {
 	if state == nil || identity == nil {
 		return nil
@@ -166,8 +167,17 @@ func CompileBridgePending(state *ConfigState, identity *SidecarIdentity) *bridge
 		NetworkId:         state.NetworkId().Bytes(),
 		GenesisSha256:     bytes.Clone(state.genesisChain[:]),
 		SidecarId:         identity.SidecarId.Bytes(),
-		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
+		IdentityKeySha256: bridgeCompileKeyHash(identity.IdentityPublicKey),
 	}
+}
+
+// The bridge.SigningKeyHash of a key, as the bridge's rows hold it, or nil for no key.
+func bridgeCompileKeyHash(publicKey []byte) []byte {
+	if len(publicKey) == 0 {
+		return nil
+	}
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }
 
 // A view over a state and the head its base names: a daemon's ConfigClient backs it so, and tests do. Its ledger files
@@ -613,7 +623,7 @@ func (self *bridgeCompiler) finish(rules *bridge.BridgeRules) error {
 		Identities:                  self.identities(rules),
 		ShareKeys:                   self.shareKeys,
 		DaemonListeners:             slices.Clone(self.local.DaemonListeners),
-		BaseSignerIdentityPublicKey: bridgeCompileBaseSignerKey(self.state),
+		BaseSignerIdentityKeySha256: bridgeCompileKeyHash(bridgeCompileBaseSignerKey(self.state)),
 	}
 	digest, err := BridgeStateDigest(state)
 	if err != nil {
@@ -689,8 +699,10 @@ func (self *bridgeCompiler) names() map[string]uint32 {
 	return names
 }
 
-// Each subject's identity: its SidecarRow's key, admission, revocation and suspension, and its live forwarding
-// Delegation's id and key (owner decision 197; DESIGN-DETAILS 4.7).
+// Each subject's identity: its SidecarRow's key hash, admission, revocation and suspension, and its live forwarding
+// Delegation's id and key hash (owner decision 197; DESIGN-DETAILS 4.7; D-TEAM-44). Each hash is of a key the state
+// finds (IdentityKey, ForwardingKey), so a key the store cannot find leaves its hash empty and the host admits nothing
+// under it.
 func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.BridgeIdentity {
 	identities := []*bridge.BridgeIdentity{}
 	for _, subject := range rules.GetSubjects() {
@@ -698,13 +710,13 @@ func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.Brid
 		row := self.state.SidecarRow(sidecarId)
 		identity := &bridge.BridgeIdentity{
 			SidecarId:         sidecarId.Bytes(),
-			IdentityPublicKey: bytes.Clone(self.state.IdentityKey(sidecarId)),
+			IdentityKeySha256: bridgeCompileKeyHash(self.state.IdentityKey(sidecarId)),
 			AdmittedAt:        row.GetAdmittedAt(),
 			Revoked:           row.GetRevokedAt() != 0,
 			Suspended:         self.state.Suspended(sidecarId),
 		}
 		if delegationId, publicKey, ok := self.state.ForwardingKey(sidecarId); ok {
-			identity.ForwardDelegationId, identity.ForwardPublicKey = delegationId, publicKey
+			identity.ForwardDelegationId, identity.ForwardKeySha256 = delegationId, bridgeCompileKeyHash(publicKey)
 		}
 		identities = append(identities, identity)
 	}

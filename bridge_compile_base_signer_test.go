@@ -178,7 +178,7 @@ func (self testBridgeCompileLaterSave) compileOnEveryReader(t testing.TB) *Bridg
 		if !state.GetHasDocument() || testBridgeCompileSubject(rules, self.signer.sidecarId) != nil || testBridgeStateNames(state, self.signer.sidecarId) {
 			t.Fatalf("%s: has_document %t, or the save's signer a subject or named", reader.name, state.GetHasDocument())
 		}
-		if key := state.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, self.signer.publicKey()) || !net.baseVerifiesUnder(self.saved, key) {
+		if key := state.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(self.signer.publicKey())) || !net.baseVerifiesUnder(self.saved, self.signer.publicKey()) {
 			t.Errorf("%s: the state names %x", reader.name, key)
 		}
 		if present == nil {
@@ -195,13 +195,13 @@ func (self testBridgeCompileLaterSave) compileOnEveryReader(t testing.TB) *Bridg
 func TestCompileNamesTheKeyItsNewestBaseVerifiedUnder(t *testing.T) {
 	net := newTestBridgeCompileNet(t)
 	compiled, _ := testBridgeCompile(t, net.view(), net.local())
-	if key := compiled.State.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, net.owner.publicKey()) || !net.baseVerifiesUnder(1, key) {
+	if key := compiled.State.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(net.owner.publicKey())) || !net.baseVerifiesUnder(1, net.owner.publicKey()) {
 		t.Fatalf("on base 1 the state names %x", key)
 	}
 	net.foldLedger(net.n, nil)
 	folded := net.n
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
-	if key := compiled.State.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, net.owner.publicKey()) || !net.baseVerifiesUnder(folded, key) {
+	if key := compiled.State.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(net.owner.publicKey())) || !net.baseVerifiesUnder(folded, net.owner.publicKey()) {
 		t.Fatalf("on the fold the state names %x", key)
 	}
 	if key := bridgeCompileBaseSignerKey(net.statesAt[0]); key != nil {
@@ -255,7 +255,7 @@ func TestTheForwardersStateNamesTheKeyOfALaterWritersSave(t *testing.T) {
 		t.Fatalf("the sink was handed %d states: %v", len(handed), world.events.list())
 	}
 	state := handed[0]
-	if key := state.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, second.publicKey()) || !net.baseVerifiesUnder(saved, key) || testBridgeStateNames(state, second.sidecarId) {
+	if key := state.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(second.publicKey())) || !net.baseVerifiesUnder(saved, second.publicKey()) || testBridgeStateNames(state, second.sidecarId) {
 		t.Errorf("the handed state names %x", key)
 	}
 	if !slices.Contains(world.events.list(), fmt.Sprintf("state %d of %d entries", net.n, net.n-saved+1)) {

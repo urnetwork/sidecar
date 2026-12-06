@@ -66,7 +66,7 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 		share := &bridge.BridgeRuleShare{
 			ShareId:            shareId.Bytes(),
 			AcceptingNetworkId: acceptingNetworkId.Bytes(),
-			SharePublicKey:     bytes.Clone(grant.GetSharePublicKey()),
+			SharePublicKey:     bytes.Clone(opened.SharePublicKey),
 			GrantId:            bytes.Clone(grant.GetGrantId()),
 			Expires:            rule.expiresMs,
 		}
@@ -94,7 +94,7 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 			continue
 		}
 		shares = append(shares, share)
-		keys = append(keys, &bridge.BridgeShareKey{ShareId: shareId.Bytes(), PublicKey: bytes.Clone(grant.GetSharePublicKey())})
+		keys = append(keys, &bridge.BridgeShareKey{ShareId: shareId.Bytes(), KeySha256: bytes.Clone(grant.GetShareKeySha256())})
 	}
 	return shares, keys
 }

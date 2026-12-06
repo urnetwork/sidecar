@@ -279,7 +279,7 @@ func (self *postureFixture) tick() uint64 {
 // The Pending this device's sidecar role sends.
 func (self *postureFixture) pending() *bridge.Pending {
 	return &bridge.Pending{
-		NetworkId: self.networkId, GenesisSha256: self.anchor[:], SidecarId: self.self.id, IdentityPublicKey: self.self.publicKey(),
+		NetworkId: self.networkId, GenesisSha256: self.anchor[:], SidecarId: self.self.id, IdentityKeySha256: postureFixtureKeyHash(self.self.publicKey()),
 	}
 }
 

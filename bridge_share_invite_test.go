@@ -822,7 +822,7 @@ func TestActivateWritesItsPinsWithItsGrant(t *testing.T) {
 	record, _ := world.filer.shareInvite(invite.ShareId)
 	row := world.server.row(invite.ShareId)
 	if !bytes.Equal(pin.GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(pin.GetGrantId(), filing.GrantId) ||
-		!bytes.Equal(pin.GetSharePublicKey(), sharePublicKey) || !bytes.Equal(pin.GetTableKey(), record.TableKey) ||
+		!bytes.Equal(pin.GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) || !bytes.Equal(pin.GetTableKey(), record.TableKey) ||
 		!bytes.Equal(pin.GetAcceptingNetworkId(), world.other.Bytes()) ||
 		!bytes.Equal(pin.GetTargetTableSha256(), BridgeShareTableSha256(row.TargetTable)) ||
 		!bytes.Equal(pin.GetAliasTableSha256(), BridgeShareTableSha256(row.AliasTable)) ||

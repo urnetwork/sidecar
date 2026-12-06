@@ -172,12 +172,29 @@ func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []b
 	if agentId != nil && self.log.V(2).Enabled() {
 		self.log.Infof("[identity]signed type %#x for agent %s", int32(signedType), agentId.String())
 	}
-	return &bridge.Signed{
+	signed := &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  record.identity.SidecarId.Bytes(),
 		Signature: signature,
 		Type:      uint32(signedType),
-	}, nil
+	}
+	if SignedCarriesSignerKey(signedType) {
+		signed.PublicKey = identityKey.PublicKey()
+	}
+	return signed, nil
+}
+
+// Whether a statement of signedType carries its signer's identity key in Signed.public_key: those the device role
+// checks by itself while it holds only the key's hash (question sig-plan-device-key-source, QD-1732): base headers, a
+// SidecarRevoke, Suspend, Unsuspend and GrantRevoke, and a WindowDelegation, which a host checks under the subject's
+// BridgeIdentity.identity_key_sha256 (§17.9's verify; D-TEAM-44).
+func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
+	switch signedType {
+	case bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_SUSPEND,
+		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_WINDOW_DELEGATION:
+		return true
+	}
+	return false
 }
 
 // This sidecar's identity, a copy, or nil before the keychain holds one.

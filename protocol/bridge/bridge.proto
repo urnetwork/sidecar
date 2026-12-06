@@ -46,7 +46,7 @@ message BridgeState {
   repeated BridgeIdentity identities = 7;  // the subjects its rules let reach this host (17.9), ~64 B each
   repeated BridgeShareKey share_keys = 8;  // the shares this host serves (17.9)
   repeated string daemon_listeners = 9;    // rule 0 (17.6): the daemon's listener binds, host:port
-  bytes base_signer_identity_public_key = 10;  // the key the newest base verified under, Ed25519, 32 B (QD-1200):
+  bytes base_signer_identity_key_sha256 = 10;  // bridge.SigningKeyHash of the key the newest base verified under (QD-1200):
                                            //   its signer's identity key at S(b-1), b the newest base at or below
                                            //   auth, which the posture tries for that signer under this state past
                                            //   the rows' writers and identities (QD-1193); empty before base 1
@@ -54,18 +54,18 @@ message BridgeState {
 
 message BridgeIdentity {
   bytes sidecar_id = 1;
-  bytes identity_public_key = 2;
+  bytes identity_key_sha256 = 2;        // bridge.SigningKeyHash of its identity key, 32 B; the whole key is the posture's, by hash
   uint64 admitted_at = 3;
   bool revoked = 4;
   bool suspended = 5;
   bytes forward_delegation_id = 6;       // the subject's forwarding Delegation live at the state, 32 B; empty none
                                          //   (owner decision 197; DESIGN-DETAILS 4.2.2)
-  bytes forward_public_key = 7;          // its Ed25519 key, 32 B
+  bytes forward_key_sha256 = 7;          // bridge.SigningKeyHash of its key, 32 B
 }
 
-message BridgeShareKey {                 // the pinned ShareKey, Ed25519
+message BridgeShareKey {                 // the pinned ShareKey's hash
   bytes share_id = 1;
-  bytes public_key = 2;
+  bytes key_sha256 = 2;                  // bridge.SigningKeyHash of the ShareKey, 32 B
 }
 
 // legacy -> pending. The sidecar's id and identity key, stored with the anchor, are how the device role knows its own
@@ -75,7 +75,7 @@ message Pending {
   bytes network_id = 1;
   bytes genesis_sha256 = 2;
   bytes sidecar_id = 3;
-  bytes identity_public_key = 4;         // Ed25519, 32 B
+  bytes identity_key_sha256 = 4;         // bridge.SigningKeyHash of its identity key, under which that SidecarRevoke verifies
   bytes forward_delegation_id = 5;       // the forwarding Delegation this component's keys are named in
 }
 
@@ -413,7 +413,7 @@ message BridgeAliasBody {
 message BridgeShareGrant {
   bytes share_id = 1;
   bytes grant_id = 2;                  // the share's GrantActivate; the file counts only while that grant is live
-  bytes share_public_key = 3;          // Y's ShareKey, Ed25519
+  bytes share_key_sha256 = 3;          // bridge.SigningKeyHash of Y's ShareKey (QD-1730)
   bytes target_table_sha256 = 4;       // SHA-256 of the sealed target table as network_bridge_share stores it
   bytes table_key = 5;                 // K
   bytes accepting_network_id = 6;      // Y

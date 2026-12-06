@@ -1152,6 +1152,7 @@ func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forward
 		KeyId:     bytes.Clone(keyId),
 		Signature: SigningKeyOf(forwarding.Key).Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
+		PublicKey: SigningKeyOf(forwarding.Key).PublicKey(),
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -2496,6 +2497,7 @@ func (self *BridgeNet) SignDelegation(delegation *bridge.WindowDelegation, key e
 			SignerId:  bytes.Clone(delegation.GetSubjectSidecarId()),
 			Signature: SigningKeyOf(key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
+			PublicKey: SigningKeyOf(key).PublicKey(),
 		}, nil
 	}, nil)
 	if err != nil {

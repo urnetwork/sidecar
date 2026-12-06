@@ -20,7 +20,7 @@ import (
 // this host, and which says its newest base verified under baseSignerKey.
 func (self *postureLaterWriterFixture) stateWithBaseSigner(n uint64, hasDocument bool, baseSignerKey []byte, sidecars ...*postureFixtureSidecar) *bridge.BridgeState {
 	state := self.stateNaming(n, hasDocument, sidecars...)
-	state.BaseSignerIdentityPublicKey = baseSignerKey
+	state.BaseSignerIdentityKeySha256 = postureFixtureKeyHash(baseSignerKey)
 	return state
 }
 
@@ -55,7 +55,7 @@ func TestAStateTakesALaterAdminsSaveWhoseSignerNoRuleLetsReachTheHost(t *testing
 		t.Errorf("after the state: base %d, waiting %v, untaken %d", posture.held.base.entry.GetN(), decision.Waiting, posture.held.untakenBaseN)
 	}
 	manifest, err := decodePostureManifest(store.record(postureManifestName))
-	if err != nil || !bytes.Equal(manifest.baseSignerPublicKey, fixture.second.publicKey()) {
+	if err != nil || !bytes.Equal(manifest.baseSignerKeySha256, postureFixtureKeyHash(fixture.second.publicKey())) {
 		t.Fatalf("the manifest keeps no signer key for the save: %v", err)
 	}
 	_, restored := NewPosture(store.survivor(), settings)
@@ -125,7 +125,7 @@ func TestAStateTakesABaseByAWriterTheTailPromoted(t *testing.T) {
 	if err != nil || decision.State != PostureEnforcingDocument || decision.Pin.GetVersion() != promoted || posture.held.base.entry.GetN() != promoted {
 		t.Fatalf("the state naming the promoted writer's key: %v, %v, %v, %v", err, decision.State, decision.Pin, decision.Alarms)
 	}
-	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || !bytes.Equal(manifest.baseSignerPublicKey, fixture.aliceLaptop.publicKey()) {
+	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || !bytes.Equal(manifest.baseSignerKeySha256, postureFixtureKeyHash(fixture.aliceLaptop.publicKey())) {
 		t.Errorf("the manifest keeps no signer key for the base: %v", err)
 	}
 	if _, restored := NewPosture(store.survivor(), settings); len(restored.Alarms) != 0 || postureDecisionSays(restored) != postureDecisionSays(decision) {
