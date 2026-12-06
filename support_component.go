@@ -4,9 +4,9 @@
 // Sidecar starts, on its local store's support directory and its host's support log, and closed as it ends. Of its
 // sources beyond the Sidecar (support_sources.go), the policy's support line is the attest component's store's, read
 // at each use (attest_policy_support.go), and the disclosure's state CTRUST's acknowledgments (disclosure_check.go), so
-// a message waits for support:urnetwork's current version; the rest start unset, so until their owners land nothing is
-// posted; and the release's switch, SupportSettings.ServiceEnabled, is off until G-SUP-service passes, so every surface
-// answers ErrSupportUnavailable meanwhile (§28.21).
+// a message waits for support:urnetwork's current version. The network's settings come from its verified compute block
+// (support_sources_compute.go). The token and secret sources start unset. The release switch
+// SupportSettings.ServiceEnabled keeps feedback requests and the push topic disabled until G-SUP-service passes (§28.21).
 
 package sidecar
 
@@ -39,6 +39,7 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 			Policy: &computePolicySupportSource{sidecar: sidecar},
 			// CTRUST's acknowledgments of support:urnetwork (disclosure_check.go)
 			Disclosures: &computeDisclosureSupportSource{sidecar: sidecar},
+			Network:     &computeNetworkSupportSource{sidecar: sidecar},
 		},
 	})
 	if err != nil {
