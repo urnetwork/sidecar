@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -200,4 +201,100 @@ func TestAgentsPersonStateWakesForExpiryDuringStartup(t *testing.T) {
 	resume()
 	env.awaitPass(0)
 	env.awaitChange(0)
+}
+
+type testAgentsPersonStateLease struct {
+	AgentsRepoAccess
+	beforeLease func()
+}
+
+func (self testAgentsPersonStateLease) Subscribe(ctx context.Context, args *EvsSubscribeArgs) (*EvsSubscription, error) {
+	self.beforeLease()
+	return self.AgentsRepoAccess.(agentsRepoSubscriber).Subscribe(ctx, args)
+}
+
+// A replacement can land after WatchPerson returns while no lease can report it and both versions count as active.
+func TestAgentsPersonStateReconcilesReplacementBeforeLease(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	entered, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	beforeLease := sync.OnceFunc(func() {
+		close(entered)
+		select {
+		case <-release:
+		case <-env.ctx.Done():
+		}
+	})
+	repo := env.reader.args.Repo
+	agentsRepoId := env.world.agentsRepo().repoId
+	env.reader.args.Repo = func(repoId Id) AgentsRepoAccess {
+		access := repo(repoId)
+		if repoId == agentsRepoId {
+			return testAgentsPersonStateLease{AgentsRepoAccess: access, beforeLease: beforeLease}
+		}
+		return access
+	}
+	env.start()
+	defer resume()
+	select {
+	case <-entered:
+	case <-env.ctx.Done():
+		t.Fatal("the watch did not start its lease")
+	}
+	env.requireCount(1)
+	before, err := env.reader.Status(env.ctx, "builder")
+	if err != nil || before == nil || before.Status == nil {
+		t.Fatalf("the initial accepted status: %+v, %v", before, err)
+	}
+	if got := env.world.watcherCount(agentsRepoId); got != 0 {
+		t.Fatalf("the repo should have no lease yet, got %d", got)
+	}
+	env.world.timers.Advance(time.Minute)
+	env.writeStatus()
+	after, err := env.reader.Status(env.ctx, "builder")
+	if err != nil || after == nil || after.Status == nil || after.Version <= before.Version {
+		t.Fatalf("the accepted replacement: %+v, %v", after, err)
+	}
+	env.requireCount(1)
+	env.requireQuiet()
+	resume()
+	env.awaitChange(1)
+	env.awaitPass(1)
+	env.requireQuiet()
+}
+
+// A failed inbox baseline neither consumes the next status push nor delays its freshness timer to the inbox retry.
+func TestAgentsPersonStateDoesNotWaitForInboxRetry(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchRetryWait = 30 * time.Minute
+	env.reader.args.Store = func() (SidecarStore, error) { return nil, ErrAgentsOutboxUnavailable }
+	clock := env.world.timers
+	clock.Advance(15 * time.Minute)
+	env.start()
+	select {
+	case err := <-env.passed:
+		if !errors.Is(err, ErrAgentsOutboxUnavailable) {
+			t.Fatalf("the inbox pass returned %v", err)
+		}
+	case <-env.ctx.Done():
+		t.Fatal("the watch did not report the failed inbox pass")
+	}
+	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	env.requireCount(0)
+	env.requireQuiet()
+	env.writeStatus()
+	env.awaitChange(1)
+	if err := clock.AwaitTimers(env.ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(15 * time.Minute)
+	env.awaitChange(0)
+	select {
+	case err := <-env.passed:
+		t.Fatalf("the inbox retried before the expiry, returned %v", err)
+	default:
+	}
 }

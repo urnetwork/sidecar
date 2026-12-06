@@ -78,9 +78,8 @@ type AgentPersonWatch struct {
 	done   chan struct{}
 
 	// The active count observation and its next deadline, owned by the watch's goroutine.
-	stateStartedAt   time.Time
+	stateStarting    bool
 	stateCheckAt     time.Time
-	stateObserved    bool
 	stateObservation *agentsStateObservation
 
 	stopTeamChanges func()
@@ -94,14 +93,17 @@ func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatc
 	if args == nil {
 		return nil, fmt.Errorf("%w: a person's watch", errInvalidSettings)
 	}
-	if _, err := self.placeWithRepo(); err != nil {
+	place, err := self.placeWithRepo()
+	if err != nil {
 		return nil, err
 	}
 	watchCtx, cancel := context.WithCancel(context.Background())
 	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
 		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}}
 	if args.Changed != nil {
-		watch.stateStartedAt = self.clock.Now()
+		// Reconcile the member's accepted state after the lease starts. A push in between must still invalidate it.
+		watch.stateObservation, _ = self.observeState(ctx, place, true)
+		watch.stateStarting = true
 	}
 	if self.args.teamChanges != nil {
 		watch.stopTeamChanges = self.args.teamChanges(watch.signal)
@@ -145,12 +147,20 @@ func (self *AgentPersonWatch) run() {
 		defer self.stopTeamChanges()
 	}
 	settings := self.client.settings
-	for self.wait(self.wake) {
-		err := self.pass()
-		if self.args.Changed != nil && !self.stateObserved && self.ctx.Err() == nil {
-			// The inbox can fail before it reaches the count. Start the freshness watch independently.
-			self.refreshState(nil)
+	for self.wait(self.wake, nil) {
+		place, err := self.client.placeWithRepo()
+		if err == nil {
+			if self.args.Changed != nil {
+				self.lease(place.agentsRepoId, place.agentsRepo, true)
+			}
+			err = self.pass(place)
 		}
+		// A failing inbox must still drain the member's repo changes and reconcile the startup snapshot.
+		changed := self.takeChanged()
+		if self.args.Changed != nil && (self.stateStarting || changed) && self.ctx.Err() == nil {
+			changed = self.refreshState(place) || changed
+		}
+		self.tellChanged(changed)
 		if self.args.Passed != nil {
 			self.args.Passed(err)
 		}
@@ -159,26 +169,32 @@ func (self *AgentPersonWatch) run() {
 			return
 		}
 		wait := settings.WatchPassMinInterval
+		var changes <-chan struct{}
 		if err != nil {
 			// the next pass tries again, after the retry wait
 			wait = settings.WatchRetryWait
-			self.signal()
+			if self.args.Changed != nil {
+				changes = self.wake
+			}
 		}
 		if 0 < wait {
 			paused := make(chan struct{})
 			stop := self.client.clock.AfterFunc(wait, func() { close(paused) })
-			resumed := self.wait(paused)
+			resumed := self.wait(paused, changes)
 			stop()
 			if !resumed {
 				return
 			}
 		}
+		if err != nil {
+			self.signal()
+		}
 	}
 }
 
-// Waits for a normal inbox pass or the end of its pause. A freshness deadline rereads only the count, even during
-// the inbox pause. The timer closes its own channel and the watch serializes every callback.
-func (self *AgentPersonWatch) wait(ready <-chan struct{}) bool {
+// Waits for a normal inbox pass or the end of its pause. A freshness deadline or a repo wake during an inbox retry
+// can reread the count without an inbox pass. The watch serializes every callback.
+func (self *AgentPersonWatch) wait(ready, changes <-chan struct{}) bool {
 	for self.ctx.Err() == nil {
 		var stateReady <-chan struct{}
 		stop := func() bool { return false }
@@ -194,6 +210,15 @@ func (self *AgentPersonWatch) wait(ready <-chan struct{}) bool {
 		case <-ready:
 			stop()
 			return self.ctx.Err() == nil
+		case <-changes:
+			stop()
+			if self.ctx.Err() != nil {
+				return false
+			}
+			if self.takeChanged() {
+				self.refreshState(nil)
+				self.tellChanged(true)
+			}
 		case <-stateReady:
 			stop()
 			if self.ctx.Err() != nil {
@@ -207,17 +232,19 @@ func (self *AgentPersonWatch) wait(ready <-chan struct{}) bool {
 	return false
 }
 
-// Reads the current verified count after leasing the member's repo. The first read ages the status at registration
-// so an expiry during asynchronous startup still has a deadline. An unresolved count is retried on the watch clock.
+// Reads the current verified count after leasing the member's repo. Startup reconciliation also detects a new
+// accepted push that left the count unchanged. An unresolved count is retried on the watch clock.
 func (self *AgentPersonWatch) refreshState(place *agentsPlace) bool {
 	var err error
 	if place == nil {
 		place, err = self.client.placeWithRepo()
+		if err == nil {
+			self.lease(place.agentsRepoId, place.agentsRepo, true)
+		}
 	}
 	var observation *agentsStateObservation
 	if err == nil {
-		self.lease(place.agentsRepoId, place.agentsRepo, true)
-		observation, err = self.client.observeState(self.ctx, place, self.stateStartedAt)
+		observation, err = self.client.observeState(self.ctx, place, self.stateStarting)
 	}
 	if self.ctx.Err() != nil {
 		return false
@@ -225,21 +252,19 @@ func (self *AgentPersonWatch) refreshState(place *agentsPlace) bool {
 	if err != nil {
 		observation = nil
 	}
-	previous, observed := self.stateObservation, self.stateObserved
-	self.stateObservation, self.stateObserved = observation, true
-	self.stateStartedAt, self.stateCheckAt = time.Time{}, time.Time{}
+	previous, starting := self.stateObservation, self.stateStarting
+	self.stateObservation, self.stateStarting = observation, false
+	self.stateCheckAt = time.Time{}
 	if observation != nil {
 		self.stateCheckAt = observation.expiresAt
 	} else if wait := self.client.settings.WatchRetryWait; 0 < wait {
 		self.stateCheckAt = self.client.clock.Now().Add(wait)
 	}
-	if !observed {
-		return false
-	}
 	if previous == nil || observation == nil {
 		return (previous == nil) != (observation == nil)
 	}
-	return previous.state.ActiveCount != observation.state.ActiveCount
+	return previous.state.ActiveCount != observation.state.ActiveCount ||
+		(starting && !slices.Equal(previous.revisions, observation.revisions))
 }
 
 // Takes the outstanding repo change, leaving later changes for the next read.
@@ -326,15 +351,10 @@ func (self *AgentPersonWatch) baselined() (bool, SidecarStore, error) {
 	return true, directory, nil
 }
 
-// One pass: every thread of the member's repos read, each message not seen yet told (or, at the baseline, only taken
-// as seen), then the view's change told where one landed.
-func (self *AgentPersonWatch) pass() error {
+// An inbox pass reads every thread of the member's repos. Their new messages are told or, at baseline, marked seen.
+func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 	ctx := self.ctx
 	client := self.client
-	place, err := client.placeWithRepo()
-	if err != nil {
-		return err
-	}
 	baselined, directory, err := self.baselined()
 	if err != nil {
 		return err
@@ -351,7 +371,9 @@ func (self *AgentPersonWatch) pass() error {
 		if repo == nil {
 			continue
 		}
-		self.lease(repoId, repo, repoId == place.agentsRepoId)
+		if self.args.Changed == nil || repoId != place.agentsRepoId {
+			self.lease(repoId, repo, repoId == place.agentsRepoId)
+		}
 		threads, err := client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			firstErr = errors.Join(firstErr, err)
@@ -395,11 +417,6 @@ func (self *AgentPersonWatch) pass() error {
 		}
 		writer.Close()
 	}
-	changed := self.takeChanged()
-	if self.args.Changed != nil && (!self.stateObserved || changed) && ctx.Err() == nil {
-		changed = self.refreshState(place) || changed
-	}
-	self.tellChanged(changed)
 	return firstErr
 }
 

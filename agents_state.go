@@ -20,6 +20,14 @@ type AgentsState struct {
 type agentsStateObservation struct {
 	state     AgentsState
 	expiresAt time.Time
+	revisions []agentsStateStatusRevision
+}
+
+// The accepted status pushes in a listener's startup snapshot, in card name order.
+type agentsStateStatusRevision struct {
+	name    AgentName
+	agentId Id
+	pushId  Id
 }
 
 // The source could not verify an exact count of the member's active agents.
@@ -31,15 +39,21 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 	if err != nil {
 		return nil, err
 	}
-	observation, err := self.observeState(ctx, place, time.Time{})
+	observation, err := self.observeState(ctx, place, false)
 	if err != nil {
 		return nil, err
 	}
 	return &observation.state, nil
 }
 
-// Reads the verified count and nearest expiry at now. A zero time samples the clock after listing the names.
-func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, now time.Time) (*agentsStateObservation, error) {
+// Reads the verified count and nearest expiry. A startup snapshot also takes the accepted status revisions from a
+// fresh ref head.
+func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, snapshot bool) (*agentsStateObservation, error) {
+	if snapshot {
+		fresh := *place
+		fresh.agentsRepo = agentsStateFreshListing{place.agentsRepo}
+		place = &fresh
+	}
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
 		return nil, err
@@ -48,9 +62,7 @@ func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, 
 	if max(self.settings.CardListMaxCount, 1) <= len(names) {
 		return nil, errAgentsStateIncomplete
 	}
-	if now.IsZero() {
-		now = self.clock.Now()
-	}
+	now := self.clock.Now()
 	// Q-UI-12 uses the fixed 15-minute rule across readers. A host can tune its offline display separately.
 	maxStatusAge := DefaultSkillSettings().OfflineAfter
 	observation := &agentsStateObservation{state: AgentsState{Version: 1}}
@@ -74,7 +86,16 @@ func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, 
 		if !source.resolved(status) {
 			return nil, errAgentsStateIncomplete
 		}
-		if status.Status != nil && status.Age < maxStatusAge {
+		if status.Status == nil {
+			continue
+		}
+		if snapshot {
+			version := source.history.Versions[len(status.PassedOver)]
+			observation.revisions = append(observation.revisions, agentsStateStatusRevision{
+				name: name, agentId: card.Card.AgentId, pushId: version.PushId,
+			})
+		}
+		if status.Age < maxStatusAge {
 			observation.state.ActiveCount += 1
 			expiresAt := status.Time.Add(maxStatusAge)
 			if observation.expiresAt.IsZero() || expiresAt.Before(observation.expiresAt) {
@@ -83,6 +104,17 @@ func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, 
 		}
 	}
 	return observation, nil
+}
+
+// The card listing establishes a verified fresh ref floor for the subsequent path reads of a startup snapshot.
+type agentsStateFreshListing struct {
+	AgentsRepoAccess
+}
+
+func (self agentsStateFreshListing) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	fresh := *args
+	fresh.Fresh = true
+	return self.AgentsRepoAccess.List(ctx, &fresh)
 }
 
 // Captures the history used by one status read for the count's completeness check.
