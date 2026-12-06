@@ -128,7 +128,7 @@ type DnsClientArgs struct {
 }
 
 // Installed by the native leg. The page leg uses the same write path with no support-log event.
-var dnsRecordWriteSupport func(log SupportLogWriter, err error)
+var dnsRecordWriteSupport func(log SupportLogWriter, status int, answer []byte, err error)
 
 // The client. See the file header.
 type DnsClient struct {
@@ -197,14 +197,14 @@ func (self *DnsClient) Labels() *NetworkLabelTable {
 	return self.labels
 }
 
-// One call to the block: its answer's body for a 2xx, a *DnsApiError for a refusal, or the transport's error. dns's
+// One call to the block returns the final HTTP status, its answer's body for a 2xx, and the error on failure. dns's
 // first 401 drops the token it refused and goes once more at once, the same request under a token minted after it, and
 // that request's answer stands, a 401 included (see the file header).
-func (self *DnsClient) do(ctx context.Context, route string, method string, path string, body []byte, header http.Header) ([]byte, error) {
-	answer, err := self.doOnce(ctx, route, method, path, body, header)
+func (self *DnsClient) do(ctx context.Context, route string, method string, path string, body []byte, header http.Header) ([]byte, int, error) {
+	answer, status, err := self.doOnce(ctx, route, method, path, body, header)
 	var apiError *DnsApiError
 	if err == nil || !errors.As(err, &apiError) || apiError.Status != http.StatusUnauthorized {
-		return answer, err
+		return answer, status, err
 	}
 	// dns's guard refused the token before any route ran, which a new token may mend
 	if self.forgetServiceToken != nil {
@@ -216,7 +216,7 @@ func (self *DnsClient) do(ctx context.Context, route string, method string, path
 // One request to the block, under its own RequestTimeout. A token that could not be had is read by why, asked again
 // within the settings' bound where that may change, and sends nothing (see the file header); its error wraps the token
 // keeper's.
-func (self *DnsClient) doOnce(ctx context.Context, route string, method string, path string, body []byte, header http.Header) ([]byte, error) {
+func (self *DnsClient) doOnce(ctx context.Context, route string, method string, path string, body []byte, header http.Header) ([]byte, int, error) {
 	callCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := self.clock.AfterFunc(self.settings.RequestTimeout, cancel)
@@ -231,9 +231,9 @@ func (self *DnsClient) doOnce(ctx context.Context, route string, method string, 
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		}
-		return nil, fmt.Errorf("dns %s: no service token: %w", route, err)
+		return nil, 0, fmt.Errorf("dns %s: no service token: %w", route, err)
 	}
 	var bodyReader io.Reader
 	if body != nil {
@@ -241,7 +241,7 @@ func (self *DnsClient) doOnce(ctx context.Context, route string, method string, 
 	}
 	request, err := http.NewRequestWithContext(callCtx, method, self.baseUrl+path, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("dns %s: a request that does not build", route)
+		return nil, 0, fmt.Errorf("dns %s: a request that does not build", route)
 	}
 	for name, values := range header {
 		for _, value := range values {
@@ -255,28 +255,28 @@ func (self *DnsClient) doOnce(ctx context.Context, route string, method string, 
 	response, err := self.transport.RoundTrip(request)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		}
-		return nil, fmt.Errorf("dns %s: %w", route, err)
+		return nil, 0, fmt.Errorf("dns %s: %w", route, err)
 	}
 	defer response.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, self.settings.ReplyMaxByteCount+1))
 	if err != nil || self.settings.ReplyMaxByteCount < int64(len(answer)) {
-		return nil, fmt.Errorf("%w: %s: an answer cut short or past its bound", ErrDnsClientReply, route)
+		return nil, response.StatusCode, fmt.Errorf("%w: %s: an answer cut short or past its bound", ErrDnsClientReply, route)
 	}
 	if response.StatusCode/100 == 2 {
-		return answer, nil
+		return answer, response.StatusCode, nil
 	}
 	retryAfter := time.Duration(0)
 	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && 0 < seconds {
 		retryAfter = time.Duration(seconds) * time.Second
 	}
-	return nil, ParseDnsApiError(response.StatusCode, answer, retryAfter)
+	return nil, response.StatusCode, ParseDnsApiError(response.StatusCode, answer, retryAfter)
 }
 
 // GET /dns/zone now, kept and fed to the label table.
 func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
-	answer, err := self.do(ctx, "GET "+DnsZonePath, http.MethodGet, DnsZonePath, nil, nil)
+	answer, _, err := self.do(ctx, "GET "+DnsZonePath, http.MethodGet, DnsZonePath, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -353,15 +353,11 @@ func (self *DnsClient) WatchVersion() (uint64, chan struct{}) {
 
 // POST /dns/records with request, under the decision of approval with effectKey when one is set. Marks the cache
 // stale on success so the next read can pick up any zone change.
-func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, effectKey []byte) (_ []byte, err error) {
-	var receivedVersion bool
+func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, effectKey []byte) (answer []byte, err error) {
+	var status int
 	if dnsRecordWriteSupport != nil && self.supportLog != nil {
 		defer func() {
-			outcome := err
-			if outcome == nil && !receivedVersion {
-				outcome = ErrDnsClientReply
-			}
-			dnsRecordWriteSupport(self.supportLog, outcome)
+			dnsRecordWriteSupport(self.supportLog, status, answer, err)
 		}()
 	}
 	body, err := json.Marshal(request)
@@ -372,19 +368,14 @@ func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, ef
 	if len(effectKey) != 0 {
 		header.Set(DnsIdempotencyKeyHeader, base64.RawURLEncoding.EncodeToString(effectKey))
 	}
-	answer, err := self.do(ctx, "POST "+DnsRecordsPath, http.MethodPost, DnsRecordsPath, body, header)
+	answer, status, err = self.do(ctx, "POST "+DnsRecordsPath, http.MethodPost, DnsRecordsPath, body, header)
 	if err != nil {
 		return nil, err
 	}
-	// A successful response includes a version, even when the records already matched or an effect was replayed.
-	// A missing version leaves the diagnostic unconfirmed while preserving the existing reply behavior.
-	var parsed struct {
-		Version *uint64 `json:"version"`
-	}
-	if err := json.Unmarshal(answer, &parsed); err != nil {
+	parsed := &DnsRecordsAnswer{}
+	if err := json.Unmarshal(answer, parsed); err != nil {
 		return nil, fmt.Errorf("%w: POST %s", ErrDnsClientReply, DnsRecordsPath)
 	}
-	receivedVersion = parsed.Version != nil
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

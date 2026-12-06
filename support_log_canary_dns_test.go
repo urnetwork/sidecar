@@ -79,16 +79,24 @@ func TestDnsRecordWriteSupportOutcomes(t *testing.T) {
 		reason  string
 	}{
 		{name: "confirmed", status: http.StatusOK, body: "{\"version\":12}", version: 12, code: "records_confirmed"},
+		{name: "unknown_reply_fields", status: http.StatusOK, body: "{\"version\":12,\"meta\":{\"version\":14}}", version: 12, code: "records_confirmed"},
 		{name: "zero_version", status: http.StatusOK, body: "{\"version\":0}", remove: true, code: "records_confirmed"},
 		{name: "renewed_token", status: http.StatusOK, body: "{\"version\":5}", version: 5, retry: true, code: "records_confirmed"},
+		{name: "accepted_after_token_refresh", status: http.StatusAccepted, body: "{\"version\":5}", version: 5, retry: true, code: "records_unconfirmed", reason: "invalid_reply"},
 		{name: "refused_token", status: http.StatusUnauthorized, retry: true, wantErr: true, code: "records_refused", reason: "authorization"},
 		{name: "conflict", status: http.StatusConflict, wantErr: true, code: "records_refused", reason: "conflict"},
 		{name: "quota", status: http.StatusTooManyRequests, wantErr: true, code: "records_refused", reason: "quota"},
 		{name: "unknown_http_error", status: http.StatusServiceUnavailable, wantErr: true, code: "records_unconfirmed", reason: "unavailable"},
 		{name: "lost_answer", err: privateError, wantErr: true, code: "records_unconfirmed", reason: "unavailable"},
+		{name: "typed_transport_error", err: &DnsApiError{Status: http.StatusConflict}, wantErr: true, code: "records_unconfirmed", reason: "unavailable"},
 		{name: "canceled", err: context.Canceled, wantErr: true, code: "records_unconfirmed", reason: "canceled"},
 		{name: "malformed_reply", status: http.StatusOK, body: "{\"version\":", wantErr: true, code: "records_unconfirmed", reason: "invalid_reply"},
 		{name: "missing_version", status: http.StatusOK, body: "{}", code: "records_unconfirmed", reason: "invalid_reply"},
+		{name: "null_version", status: http.StatusOK, body: "{\"version\":null}", code: "records_unconfirmed", reason: "invalid_reply"},
+		{name: "wrong_case", status: http.StatusOK, body: "{\"VERSION\":12}", version: 12, code: "records_unconfirmed", reason: "invalid_reply"},
+		{name: "exact_and_alias", status: http.StatusOK, body: "{\"version\":12,\"VERSION\":14}", version: 14, code: "records_unconfirmed", reason: "invalid_reply"},
+		{name: "duplicate_version", status: http.StatusOK, body: "{\"version\":12,\"version\":14}", version: 14, code: "records_unconfirmed", reason: "invalid_reply"},
+		{name: "identical_duplicate_version", status: http.StatusOK, body: "{\"version\":12,\"version\":12}", version: 12, code: "records_unconfirmed", reason: "invalid_reply"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())

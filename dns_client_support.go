@@ -3,9 +3,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 )
 
 func init() {
@@ -13,15 +16,19 @@ func init() {
 }
 
 // Logs the outcome of the logical DNS write once, after any token retry and reply validation.
-func logDnsRecordWrite(log SupportLogWriter, err error) {
+func logDnsRecordWrite(log SupportLogWriter, status int, answer []byte, err error) {
 	if err == nil {
-		log.Event(SupportLogCodeDnsRecordsConfirmed)
+		if status == http.StatusOK && dnsRecordReplyHasVersion(answer) {
+			log.Event(SupportLogCodeDnsRecordsConfirmed)
+		} else {
+			log.Event(SupportLogCodeDnsRecordsUnconfirmed, SupportLogFieldDnsWriteReason(SupportLogDnsWriteReasonInvalidReply))
+		}
 		return
 	}
 	var apiError *DnsApiError
-	if errors.As(err, &apiError) && apiError != nil && apiError.Status/100 == 4 {
+	if status/100 == 4 && errors.As(err, &apiError) && apiError != nil {
 		reason := SupportLogDnsWriteReasonRequest
-		switch apiError.Status {
+		switch status {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			reason = SupportLogDnsWriteReasonAuthorization
 		case http.StatusConflict, http.StatusPreconditionFailed:
@@ -40,4 +47,35 @@ func logDnsRecordWrite(log SupportLogWriter, err error) {
 		reason = SupportLogDnsWriteReasonInvalidReply
 	}
 	log.Event(SupportLogCodeDnsRecordsUnconfirmed, SupportLogFieldDnsWriteReason(reason))
+}
+
+// The caller already decoded the response. A diagnostic additionally needs one exact, non-null version key.
+func dnsRecordReplyHasVersion(answer []byte) bool {
+	decoder := json.NewDecoder(bytes.NewReader(answer))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return false
+	}
+	var version *uint64
+	var ignored json.RawMessage
+	for decoder.More() {
+		member, err := decoder.Token()
+		name, objectKey := member.(string)
+		if err != nil || !objectKey {
+			return false
+		}
+		if !strings.EqualFold(name, "version") {
+			if err := decoder.Decode(&ignored); err != nil {
+				return false
+			}
+			continue
+		}
+		if name != "version" || version != nil {
+			return false
+		}
+		if err := decoder.Decode(&version); err != nil || version == nil {
+			return false
+		}
+	}
+	return version != nil
 }
