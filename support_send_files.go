@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
-// On-disk attachment input for app support messages (AN-39). The caller owns the authorized storage root and keeps it
-// open across both reads. The check consumes a bounded stream and records its identity and SHA-256. The next read
-// checks the identity again and verifies the bytes before the caller can commit them.
+// On-disk attachment input for app support messages (AN-39). The caller keeps its authorized storage root open
+// across both reads. The check records the identity and SHA-256 of the bounded stream. Readback writes into a private
+// SidecarStoreWriter and commits only after verifying the source and contents.
 
 package sidecar
 
@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -24,11 +23,10 @@ type supportSendFile struct {
 	sha256   [sha256.Size]byte
 }
 
-// Checks the bytes a caller consumes under its app storage root. The consumer reads within the call and must finish
-// the stream before returning success. The support settings limit the file's position in the message and its size.
-func checkSupportSendFile(root *os.Root, relative string, index int, settings *SupportSettings, consume func(io.Reader) error) (*supportSendFile, error) {
-	// On JavaScript os.Root cannot enforce containment during concurrent filesystem changes.
-	if runtime.GOOS == "js" || root == nil || settings == nil || index < 0 || settings.FileMaxCount <= index || !filepath.IsLocal(relative) {
+// Checks a file under the authorized storage root, within the support settings' file count and size.
+func checkSupportSendFile(root *os.Root, relative string, index int, settings *SupportSettings) (*supportSendFile, error) {
+	if root == nil || settings == nil || index < 0 || settings.FileMaxCount <= index ||
+		supportSendFilePathMaxByteCount < len(relative) || !filepath.IsLocal(relative) {
 		return nil, supportFileRefused(index)
 	}
 	// Cleaning a parent component could hide a link or a missing directory in the supplied path.
@@ -41,12 +39,16 @@ func checkSupportSendFile(root *os.Root, relative string, index int, settings *S
 	if !ok {
 		return nil, supportFileRefused(index)
 	}
-	input := &supportSendFile{root: root, relative: relative, index: index}
-	input.info = input.namedInfo()
-	if input.info == nil || input.info.Size() < 0 || settings.FileMaxByteCount < input.info.Size() {
+	file, info := openSupportSendFile(root, relative)
+	if file == nil {
 		return nil, supportFileRefused(index)
 	}
-	sum, err := input.consume(consume)
+	defer file.Close()
+	if info.Size() < 0 || settings.FileMaxByteCount < info.Size() {
+		return nil, supportFileRefused(index)
+	}
+	input := &supportSendFile{root: root, relative: relative, index: index, info: info}
+	sum, err := input.copyFrom(file, io.Discard)
 	if err != nil {
 		return nil, err
 	}
@@ -54,34 +56,29 @@ func checkSupportSendFile(root *os.Root, relative string, index int, settings *S
 	return input, nil
 }
 
-// Reads the checked file back into the caller's staging destination. The caller discards the destination on failure
-// and commits it only after the digest and final path checks succeed.
-func (self *supportSendFile) read(consume func(io.Reader) error) error {
-	sum, err := self.consume(consume)
+// Owns one new, private sealed writer. It closes the writer on every path and commits only after the entire
+// readback matches the check. Close discards an uncommitted write.
+func (self *supportSendFile) seal(stage SidecarStoreWriter) error {
+	if stage == nil {
+		return ErrSidecarStoreFailed
+	}
+	defer stage.Close()
+	file, info := openSupportSendFile(self.root, self.relative)
+	if file == nil {
+		return supportFileRefused(self.index)
+	}
+	defer file.Close()
+	if !self.sameFile(info) {
+		return supportFileRefused(self.index)
+	}
+	sum, err := self.copyFrom(file, stage)
 	if err != nil {
 		return err
 	}
 	if sum != self.sha256 {
 		return supportFileRefused(self.index)
 	}
-	return nil
-}
-
-// The named regular file, with every directory component checked for links. The open itself stays under os.Root.
-func (self *supportSendFile) namedInfo() os.FileInfo {
-	directory := "."
-	for part := range strings.SplitSeq(filepath.Dir(self.relative), string(filepath.Separator)) {
-		directory = filepath.Join(directory, part)
-		info, err := self.root.Lstat(directory)
-		if err != nil || !info.IsDir() {
-			return nil
-		}
-	}
-	info, err := self.root.Lstat(self.relative)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
-	return info
+	return stage.Commit()
 }
 
 // Whether this is still the regular file and metadata that the check began with.
@@ -90,35 +87,31 @@ func (self *supportSendFile) sameFile(info os.FileInfo) bool {
 		self.info.Size() == info.Size() && self.info.ModTime().Equal(info.ModTime())
 }
 
-// Consumes up to the checked size, then looks for a trailing byte and rechecks the opened and named file.
-func (self *supportSendFile) consume(consume func(io.Reader) error) ([sha256.Size]byte, error) {
+// Streams up to the checked size, then looks for a trailing byte and reopens the name without following links.
+func (self *supportSendFile) copyFrom(file *os.File, destination io.Writer) ([sha256.Size]byte, error) {
 	var sum [sha256.Size]byte
-	if consume == nil || !self.sameFile(self.namedInfo()) {
-		return sum, supportFileRefused(self.index)
-	}
-	file, err := self.root.Open(self.relative)
-	if err != nil {
-		return sum, supportFileRefused(self.index)
-	}
-	defer file.Close()
-	if info, err := file.Stat(); err != nil || !self.sameFile(info) || !self.sameFile(self.namedInfo()) {
-		return sum, supportFileRefused(self.index)
-	}
-
-	limited := &io.LimitedReader{R: file, N: self.info.Size()}
+	stream := io.LimitReader(supportSendFileStream{file: file, index: self.index}, self.info.Size())
 	digest := sha256.New()
-	stream := &supportSendFileStream{reader: io.TeeReader(limited, digest), index: self.index}
-	if err := consume(stream); err != nil {
+	count, err := io.Copy(io.MultiWriter(digest, destination), stream)
+	if err != nil {
 		return sum, err
 	}
-	if stream.refusal != nil || limited.N != 0 {
+	if count != self.info.Size() {
 		return sum, supportFileRefused(self.index)
 	}
 	var extra [1]byte
 	if count, err := file.Read(extra[:]); count != 0 || err != io.EOF {
 		return sum, supportFileRefused(self.index)
 	}
-	if info, err := file.Stat(); err != nil || !self.sameFile(info) || !self.sameFile(self.namedInfo()) {
+	if info, err := file.Stat(); err != nil || !self.sameFile(info) {
+		return sum, supportFileRefused(self.index)
+	}
+	named, info := openSupportSendFile(self.root, self.relative)
+	if named == nil {
+		return sum, supportFileRefused(self.index)
+	}
+	defer named.Close()
+	if !self.sameFile(info) {
 		return sum, supportFileRefused(self.index)
 	}
 	digest.Sum(sum[:0])
@@ -127,20 +120,15 @@ func (self *supportSendFile) consume(consume func(io.Reader) error) ([sha256.Siz
 
 // Reports a source read failure by file index without exposing a filesystem error's path.
 type supportSendFileStream struct {
-	reader  io.Reader
-	index   int
-	refusal *SupportRefusalError
+	file  *os.File
+	index int
 }
 
-// Supplies bytes to the check or staging destination, keeping a read failure for the entire pass.
-func (self *supportSendFileStream) Read(data []byte) (int, error) {
-	if self.refusal != nil {
-		return 0, self.refusal
-	}
-	count, err := self.reader.Read(data)
+// Supplies bytes to the check or the sealed staging writer.
+func (self supportSendFileStream) Read(data []byte) (int, error) {
+	count, err := self.file.Read(data)
 	if err != nil && err != io.EOF {
-		self.refusal = supportFileRefused(self.index)
-		return count, self.refusal
+		return count, supportFileRefused(self.index)
 	}
 	return count, err
 }
