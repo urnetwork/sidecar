@@ -102,7 +102,7 @@ func rgPrintLines(
 		output.pathPrefixByteCount = len(options.Path) + 1
 		output.prefix = append([]byte(options.Path), 0)
 	}
-	return output.run(scanner.scan)
+	return output.run()
 }
 
 // The last line tracks logical coverage even when a multiline match printed
@@ -120,34 +120,23 @@ type rgPrintLineOutput struct {
 	counts              rgPrintLineCounts
 	err                 error
 	lastLine            rgPatternLine
-	lastMatch           rgPatternSpan
+	multilineSelection  rgPatternLine
 	afterContextLeft    uint64
-	selectionCount      uint64
 	printMachine        *rgPatternMachine
 }
 
 // Stops immediately on a visitor decision or cancellation and finishes only
 // the context still owed by the last selection.
-func (self *rgPrintLineOutput) run(
-	scan func(context.Context, []byte, func(rgPatternHit) bool) error,
-) (rgPrintLineCounts, error) {
-	if err := scan(self.ctx, self.text, self.hit); err != nil {
+func (self *rgPrintLineOutput) run() (rgPrintLineCounts, error) {
+	var unselectedLine func(rgPatternLine) bool
+	if 0 < self.args.AfterContextLineCount || self.options.Multiline && self.args.OnlyMatching {
+		unselectedLine = self.unselectedLine
+	}
+	limited, err := self.compiled.scanWithProgress(self.ctx, self.text, self.hit, unselectedLine)
+	if err != nil {
 		return self.counts, err
 	}
-	if self.err == nil && !self.counts.Stopped && self.ctx.Err() == nil {
-		limited := self.compiled.hasMaxCount && self.selectionCount == self.compiled.maxCount
-		if self.counts.Matched && limited && self.options.Multiline && self.args.OnlyMatching && !self.compiled.invertMatch {
-			// A limited scan can stop before other matching text in a line
-			// it already selected. The printer can still report that text.
-			next := self.lastMatch.End
-			if self.lastMatch.Start == next && next < self.lastLine.text.End {
-				next++
-			}
-			_, keepGoing := self.multilineLineMatches(self.lastLine, next, self.lastMatch.End)
-			if !keepGoing {
-				return self.counts, self.scanError()
-			}
-		}
+	if self.err == nil && !self.counts.Stopped && self.ctx.Err() == nil && self.flushMultilineSelection() {
 		self.afterContext(len(self.text), limited)
 	}
 	return self.counts, self.scanError()
@@ -169,25 +158,36 @@ func (self *rgPrintLineOutput) hit(hit rgPatternHit) bool {
 	}
 	if hit.StartsSelection {
 		self.counts.Matched = true
-		self.selectionCount++
 	}
 
-	lastEnd := self.lastLine.text.End
+	if self.multilineSelection.number != 0 && hit.Text.Start <= self.multilineSelection.text.End {
+		self.multilineSelection.text.End = max(self.multilineSelection.text.End, hit.Text.End)
+		return true
+	}
+	if !self.flushMultilineSelection() {
+		return false
+	}
+	if self.lastLine.text.End < hit.Text.Start && !self.gap(hit.Text.Start, hit.LineNumber) {
+		return false
+	}
+	if self.options.Multiline && self.args.OnlyMatching {
+		self.multilineSelection = rgPatternLine{number: hit.LineNumber, text: hit.Text}
+		// The positive multiline searcher groups adjacent selections. The
+		// inverted searcher sends its selected lines individually.
+		return !self.compiled.invertMatch || self.flushMultilineSelection()
+	}
+
 	onlyMatch := self.args.OnlyMatching && hit.HasMatch
 	if onlyMatch {
-		self.lastMatch = hit.Match
-	}
-	if onlyMatch && hit.Match.Start == hit.Text.End {
-		// The printer ignores a span starting at the end of its input
-		// range. Without any other spans it prints the selected line.
-		onlyMatch = !hit.StartsSelection ||
-			self.options.Multiline && self.lastLine.number != 0 && lastEnd == hit.Text.Start
-	}
-	if lastEnd < hit.Text.Start && !self.gap(hit.Text.Start, hit.LineNumber) {
-		return false
-	}
-	if onlyMatch && !self.onlyMatch(hit) {
-		return false
+		if hit.Match.Start < hit.Text.End {
+			if !self.line(rgPrintLineMatch, hit.LineNumber, hit.Match) {
+				return false
+			}
+		} else if hit.StartsSelection {
+			// The span starts at the end of the printer's range. With no
+			// other spans, the printer falls back to the whole line.
+			onlyMatch = false
+		}
 	}
 
 	start, number := hit.Text.Start, hit.LineNumber
@@ -210,26 +210,19 @@ func (self *rgPrintLineOutput) hit(hit rgPatternHit) bool {
 	return true
 }
 
-// Emits the raw match immediately, splitting a multiline span where each
-// fragment needs its own prefix and line terminator.
-func (self *rgPrintLineOutput) onlyMatch(hit rgPatternHit) bool {
-	if hit.Match.Start == hit.Text.End {
+// Prints a complete selected multiline region and then opens its after-context
+// window. Only the current region's coordinates are held across matcher calls.
+func (self *rgPrintLineOutput) flushMultilineSelection() bool {
+	if self.multilineSelection.number == 0 {
 		return true
 	}
-	if !self.options.Multiline {
-		return self.line(rgPrintLineMatch, hit.LineNumber, hit.Match)
+	line, keepGoing := self.printMultilineSelection(self.multilineSelection)
+	if keepGoing {
+		self.multilineSelection = rgPatternLine{}
+		self.lastLine = line
+		self.afterContextLeft = self.args.AfterContextLineCount
 	}
-	for start, number := hit.Match.Start, hit.LineNumber; start < hit.Match.End; number++ {
-		if self.ctx.Err() != nil {
-			return false
-		}
-		part := rgPatternLineAt(self.text[:hit.Match.End], start, number)
-		if !self.matchFragment(part.number, part.text) {
-			return false
-		}
-		start = part.text.End
-	}
-	return true
+	return keepGoing
 }
 
 // Fills the edges of a gap in output order. The still uncovered middle, if
@@ -268,17 +261,34 @@ func (self *rgPrintLineOutput) gap(upto int, nextNumber uint64) bool {
 	return true
 }
 
+// The matcher has settled this line and any preceding multiline selection.
+// Offer available records before the search advances to later input.
+func (self *rgPrintLineOutput) unselectedLine(line rgPatternLine) bool {
+	if !self.flushMultilineSelection() {
+		return false
+	}
+	return self.afterContextLeft == 0 || self.afterContextLine(line, false)
+}
+
 // After reaching -m, matches in the fixed final after-context window retain
 // their match formatting. This window never grows or starts another group.
 func (self *rgPrintLineOutput) afterContext(upto int, limited bool) bool {
 	for 0 < self.afterContextLeft && self.lastLine.text.End < upto {
 		line := rgPatternLineAt(self.text[:upto], self.lastLine.text.End, self.lastLine.number+1)
-		if !self.contextLine(line, limited) {
+		if !self.afterContextLine(line, limited) {
 			return false
 		}
-		self.lastLine = line
-		self.afterContextLeft--
 	}
+	return true
+}
+
+// Advances the fixed context window after the visitor accepts the line.
+func (self *rgPrintLineOutput) afterContextLine(line rgPatternLine, limited bool) bool {
+	if !self.contextLine(line, limited) {
+		return false
+	}
+	self.lastLine = line
+	self.afterContextLeft--
 	return true
 }
 
@@ -306,26 +316,26 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 	if limited && found != self.compiled.invertMatch {
 		kind = rgPrintLineMatch
 	}
-	if !self.args.OnlyMatching || kind == rgPrintLineMatch && self.compiled.invertMatch {
+	if !self.args.OnlyMatching {
 		return self.line(kind, line.number, line.text)
 	}
-	if self.options.Multiline && limited {
-		if kind == rgPrintLineMatch {
-			found, keepGoing := self.multilineLineMatches(line, line.text.Start, -1)
-			if found || !keepGoing {
-				return keepGoing
-			}
+	if kind == rgPrintLineMatch {
+		if self.options.Multiline {
+			_, keepGoing := self.printMultilineSelection(line)
+			return keepGoing
+		}
+		if self.compiled.invertMatch {
 			return self.line(kind, line.number, line.text)
 		}
-		if invertedOnlyMatching && len(matchText) < len(content) {
-			// The multiline printer can see the LF on a context line
-			// even though classification excludes it.
-			matches = rgPatternMatches{machine: self.machine(), text: content, prevEnd: -1}
-			match, found, err = matches.take(self.ctx)
-			if err != nil {
-				self.err = err
-				return false
-			}
+	}
+	if self.options.Multiline && limited && invertedOnlyMatching && len(matchText) < len(content) {
+		// The multiline printer can see the LF on a context line
+		// even though classification excludes it.
+		matches = rgPatternMatches{machine: self.machine(), text: content, prevEnd: -1}
+		match, found, err = matches.take(self.ctx)
+		if err != nil {
+			self.err = err
+			return false
 		}
 	}
 	if !found || len(content) <= match.Start {
@@ -345,39 +355,56 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 	return true
 }
 
-// Rediscovers only the target line's remaining match spans. The reference
-// printer lets matches see up to 128 bytes past their selected range.
-func (self *rgPrintLineOutput) multilineLineMatches(line rgPatternLine, next int, previousEnd int) (found bool, keepGoing bool) {
-	if line.text.End <= next {
-		return false, true
-	}
+// Rediscovers spans for one selected group. Matches may see the reference
+// printer's fixed lookahead, but only fragments inside the group are printed.
+func (self *rgPrintLineOutput) printMultilineSelection(selection rgPatternLine) (rgPatternLine, bool) {
 	const rgPrintLineLookAhead = 128
-	end := line.text.End + min(rgPrintLineLookAhead, len(self.text)-line.text.End)
-	matches := rgPatternMatches{machine: self.machine(), text: self.text[:end], next: next, prevEnd: previousEnd}
-	for matches.next < line.text.End {
-		match, ok, err := matches.take(self.ctx)
-		if err != nil {
-			self.err = err
-			return found, false
-		}
-		if !ok || line.text.End <= match.Start {
-			break
-		}
-		found = true
-		match.End = min(match.End, line.text.End)
-		if !self.matchFragment(line.number, match) {
-			return found, false
-		}
+	end := selection.text.End + min(rgPrintLineLookAhead, len(self.text)-selection.text.End)
+	matches := rgPatternMatches{
+		machine: self.machine(), text: self.text[:end], next: selection.text.Start, prevEnd: -1,
 	}
-	return found, true
-}
+	match, found, err := matches.take(self.ctx)
+	if err != nil {
+		self.err = err
+		return rgPatternLine{}, false
+	}
+	hasMatches := found && match.Start < selection.text.End
+	var line rgPatternLine
+	for start, number := selection.text.Start, selection.number; start < selection.text.End; start, number = line.text.End, number+1 {
+		if self.ctx.Err() != nil {
+			return rgPatternLine{}, false
+		}
+		line = rgPatternLineAt(self.text[:selection.text.End], start, number)
+		if !hasMatches {
+			if !self.line(rgPrintLineMatch, number, line.text) {
+				return rgPatternLine{}, false
+			}
+			continue
+		}
 
-// A multiline match contributes only nonempty intersections with line bodies.
-func (self *rgPrintLineOutput) matchFragment(number uint64, span rgPatternSpan) bool {
-	if span.Start < span.End && self.text[span.End-1] == '\n' {
-		span.End--
+		for found && match.Start < line.text.End {
+			part := rgPatternSpan{Start: max(match.Start, line.text.Start), End: min(match.End, line.text.End)}
+			if part.Start < part.End && self.text[part.End-1] == '\n' {
+				part.End--
+			}
+			if part.Start < part.End && !self.line(rgPrintLineMatch, number, part) {
+				return rgPatternLine{}, false
+			}
+			if line.text.End < match.End {
+				break
+			}
+			if selection.text.End <= matches.next {
+				found = false
+				break
+			}
+			match, found, err = matches.take(self.ctx)
+			if err != nil {
+				self.err = err
+				return rgPatternLine{}, false
+			}
+		}
 	}
-	return span.Start == span.End || self.line(rgPrintLineMatch, number, span)
+	return line, true
 }
 
 // Grants rematching code scratch space independent of the active scan.

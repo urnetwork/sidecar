@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -144,45 +145,29 @@ func TestRgPrintLinesLimitContextOracle(t *testing.T) {
 	}
 }
 
-// The scanner supplies selected regions. The printer can find additional text
-// in their last line after a limit. The ripgrep 15.2.0 receipt has SHA-256
+// The printer can find additional matching text in a line selected before
+// the limit. The ripgrep 15.2.0 receipt has SHA-256
 // d7e39da9022e42ffd26bb67238fad3a9b6f29d2615205e6ff16c678158730fb8.
-// The one-match cases supply the ranges the held matcher has yet to produce.
 func TestRgPrintLinesMultilineLimitedRange(t *testing.T) {
+	const text = "x a\nb\n"
 	cases := []struct {
 		flag       string
 		stdout     string
 		matchCount uint64
-		twoHits    bool
 	}{
 		{flag: "-Unm1", stdout: "1:x a\n", matchCount: 1},
-		{flag: "-Unm2", stdout: "1:x a\n2:b\n", matchCount: 2, twoHits: true},
+		{flag: "-Unm2", stdout: "1:x a\n2:b\n", matchCount: 2},
 		{flag: "-Unom1", stdout: "1:x\n1:a\n", matchCount: 2},
-		{flag: "-Unom2", stdout: "1:x\n1:a\n2:b\n", matchCount: 3, twoHits: true},
+		{flag: "-Unom2", stdout: "1:x\n1:a\n2:b\n", matchCount: 3},
 	}
 	for _, c := range cases {
 		args, compiled := rgTestCompileLinePrinter(t, []string{c.flag, "x|a\nb", "input"})
 		var stdout []byte
-		output := rgPrintLineOutput{
-			ctx: t.Context(), args: args, compiled: compiled, text: []byte("x a\nb\n"),
-			options: rgPrintLineOptions{Multiline: true},
-			visit: func(record rgPrintLineRecord) rgPrintLineDecision {
+		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{Multiline: true},
+			func(record rgPrintLineRecord) rgPrintLineDecision {
 				stdout = rgTestAppendLineRecord(t, stdout, record)
 				return rgPrintLineAccept
-			},
-		}
-		counts, err := output.run(func(_ context.Context, _ []byte, visit func(rgPatternHit) bool) error {
-			if visit(rgPatternHit{
-				LineNumber: 1, Text: rgPatternSpan{Start: 0, End: 4}, Match: rgPatternSpan{Start: 0, End: 1},
-				HasMatch: true, StartsSelection: true,
-			}) && c.twoHits {
-				visit(rgPatternHit{
-					LineNumber: 1, Text: rgPatternSpan{Start: 0, End: 6}, Match: rgPatternSpan{Start: 2, End: 5},
-					HasMatch: true,
-				})
-			}
-			return nil
-		})
+			})
 		wantCounts := rgPrintLineCounts{Matched: true, MatchRecordCount: c.matchCount}
 		if err != nil || string(stdout) != c.stdout || counts != wantCounts {
 			t.Errorf("rg %s = (%q, %+v, %v), want (%q, %+v, nil)", c.flag, stdout, counts, err, c.stdout, wantCounts)
@@ -296,5 +281,158 @@ func TestRgPrintLinesCancellation(t *testing.T) {
 	wantCounts := rgPrintLineCounts{Matched: true, MatchRecordCount: 1, ContextRecordCount: 1}
 	if !errors.Is(err, context.Canceled) || string(stdout) != "1:hit\n2-after\n" || counts != wantCounts {
 		t.Fatalf("canceled rg = (%q, %+v, %v), want one match and one context record", stdout, counts, err)
+	}
+}
+
+// Cancels at a deterministic search checkpoint after the first two short lines.
+type rgPrintLineTestScanContext struct {
+	context.Context
+	cancel     context.CancelFunc
+	checksLeft int
+}
+
+// The matcher checks the context as it advances through input bytes.
+func (self *rgPrintLineTestScanContext) Err() error {
+	self.checksLeft--
+	if self.checksLeft == 0 {
+		self.cancel()
+	}
+	return self.Context.Err()
+}
+
+// The after-context record must reach the visitor before the search advances
+// through the no-match tail. It can exhaust the budget or survive cancellation.
+func TestRgPrintLinesAfterContextBeforeTail(t *testing.T) {
+	cases := []struct {
+		argv         []string
+		multiline    bool
+		stdout       string
+		contextCount uint64
+	}{
+		{argv: []string{"-nA1", "hit"}, stdout: "1:hit\n2-context\n", contextCount: 1},
+		{argv: []string{"-UnA1", "hit|\nq"}, multiline: true, stdout: "1:hit\n2-context\n", contextCount: 1},
+		{argv: []string{"-UnoA1", "hit|\nq"}, multiline: true, stdout: "1:hit\n2-context\n", contextCount: 1},
+		{argv: []string{"-Uno", "hit|\nq"}, multiline: true, stdout: "1:hit\n"},
+	}
+	text := []byte("hit\ncontext\n" + strings.Repeat("x", 16*1024))
+	for _, c := range cases {
+		args, compiled := rgTestCompileLinePrinter(t, c.argv)
+		for _, useExactCap := range []bool{true, false} {
+			ctx, cancel := context.WithCancel(t.Context())
+			scanCtx := &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
+			var stdout []byte
+			counts, err := rgPrintLines(scanCtx, args, compiled, text, rgPrintLineOptions{Multiline: c.multiline},
+				func(record rgPrintLineRecord) rgPrintLineDecision {
+					if useExactCap && uint64(len(c.stdout))-uint64(len(stdout)) < record.byteCount() {
+						return rgPrintLineReject
+					}
+					stdout = rgTestAppendLineRecord(t, stdout, record)
+					if useExactCap && len(stdout) == len(c.stdout) {
+						return rgPrintLineAcceptAndStop
+					}
+					return rgPrintLineAccept
+				})
+			cancel()
+			wantCounts := rgPrintLineCounts{
+				Matched: true, Stopped: useExactCap, MatchRecordCount: 1, ContextRecordCount: c.contextCount,
+			}
+			var wantErr error
+			if !useExactCap {
+				wantErr = context.Canceled
+			}
+			if !errors.Is(err, wantErr) || string(stdout) != c.stdout || counts != wantCounts {
+				t.Errorf("rg %q exact cap %v: got (%q, %+v, %v), want (%q, %+v, %v)",
+					c.argv, useExactCap, stdout, counts, err, c.stdout, wantCounts, wantErr)
+			}
+		}
+	}
+}
+
+// The producer can spend two quota units on one multiline selection. The
+// printer uses that exhausted state to classify only the fixed after window.
+// The ripgrep 15.2.0 receipt has SHA-256
+// 9ec8ecc5db27f2fc677ebd9985470a5753e655dc844fdec64b4fd98bf403910d.
+func TestRgPrintLinesMultilineQuotaFromProducer(t *testing.T) {
+	const text = "a a\na\noutside\n"
+	cases := []struct {
+		flag         string
+		stdout       string
+		matchCount   uint64
+		contextCount uint64
+	}{
+		{flag: "-Unm1", stdout: "1:a a\n2:a\n", matchCount: 2},
+		{flag: "-Unm2", stdout: "1:a a\n2:a\n", matchCount: 2},
+		{flag: "-Unm3", stdout: "1:a a\n2:a\n3-outside\n", matchCount: 2, contextCount: 1},
+		{flag: "-Unom2", stdout: "1:a\n1:a\n2:a\n", matchCount: 3},
+	}
+	for _, c := range cases {
+		args, compiled := rgTestCompileLinePrinter(t, []string{c.flag, "-A1", "a|\nq", "input"})
+		var stdout []byte
+		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{Multiline: true},
+			func(record rgPrintLineRecord) rgPrintLineDecision {
+				stdout = rgTestAppendLineRecord(t, stdout, record)
+				return rgPrintLineAccept
+			})
+		wantCounts := rgPrintLineCounts{
+			Matched: true, MatchRecordCount: c.matchCount, ContextRecordCount: c.contextCount,
+		}
+		if err != nil || string(stdout) != c.stdout || counts != wantCounts {
+			t.Errorf("rg %s -A1 = (%q, %+v, %v), want (%q, %+v, nil)", c.flag, stdout, counts, err, c.stdout, wantCounts)
+		}
+	}
+}
+
+// The printable spans can differ from primary matches because the printer
+// searches with a fixed lookahead. The ripgrep 15.2.0 receipt has SHA-256
+// 9ec1fd9b7fcd301ea81ae7146c9a9c3e3af7e612ef53302e7af24c0d1171f22d.
+func TestRgPrintLinesMultilineLookahead(t *testing.T) {
+	args, compiled := rgTestCompileLinePrinter(t, []string{"-Uno", "x|a(?s:.*)Y\\z"})
+	for _, repeat := range []int{126, 127, 128, 129} {
+		text := []byte("x a\n" + strings.Repeat("q", repeat) + "Y!\n")
+		var stdout []byte
+		counts, err := rgPrintLines(t.Context(), args, compiled, text, rgPrintLineOptions{Multiline: true},
+			func(record rgPrintLineRecord) rgPrintLineDecision {
+				stdout = rgTestAppendLineRecord(t, stdout, record)
+				return rgPrintLineAccept
+			})
+		want := "1:x\n"
+		wantCounts := rgPrintLineCounts{Matched: true, MatchRecordCount: 1}
+		if repeat == 127 {
+			want = "1:x\n1:a\n"
+			wantCounts.MatchRecordCount = 2
+		}
+		if err != nil || string(stdout) != want || counts != wantCounts {
+			t.Errorf("%d q bytes: got (%q, %+v, %v), want (%q, %+v, nil)", repeat, stdout, counts, err, want, wantCounts)
+		}
+	}
+}
+
+// A raw match limit can leave lines selected by inversion that still have
+// printable regex spans. The ripgrep 15.2.0 receipt has SHA-256
+// 0b9303c0e64ef91db54e6e3beeab449f57cc05cbed203e95c7b3321909c23b70.
+func TestRgPrintLinesInvertedMultilineLookahead(t *testing.T) {
+	const text = "x\npre a\nb\n"
+	cases := []struct {
+		flag       string
+		stdout     string
+		matchCount uint64
+	}{
+		{flag: "-Unvom1", stdout: "2:a\n3:b\n", matchCount: 2},
+		{flag: "-Unvm1", stdout: "2:pre a\n3:b\n", matchCount: 2},
+		{flag: "-Unvom2"},
+		{flag: "-Unvo"},
+	}
+	for _, c := range cases {
+		args, compiled := rgTestCompileLinePrinter(t, []string{c.flag, "x|a\nb", "input"})
+		var stdout []byte
+		counts, err := rgPrintLines(t.Context(), args, compiled, []byte(text), rgPrintLineOptions{Multiline: true},
+			func(record rgPrintLineRecord) rgPrintLineDecision {
+				stdout = rgTestAppendLineRecord(t, stdout, record)
+				return rgPrintLineAccept
+			})
+		wantCounts := rgPrintLineCounts{Matched: 0 < c.matchCount, MatchRecordCount: c.matchCount}
+		if err != nil || string(stdout) != c.stdout || counts != wantCounts {
+			t.Errorf("rg %s = (%q, %+v, %v), want (%q, %+v, nil)", c.flag, stdout, counts, err, c.stdout, wantCounts)
+		}
 	}
 }
