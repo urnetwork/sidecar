@@ -252,7 +252,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.hooks(func(hook HarnessTurnHook) { hook.TurnStart(self) })
 				if !self.foreground() {
 					// the item boundary before the model call: Resume starts the turn again from here
-					self.pause(nil, nil, nil, turnCount, nil)
+					self.pause(ctx, nil, nil, nil, turnCount, nil)
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1

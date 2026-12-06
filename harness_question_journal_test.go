@@ -109,9 +109,10 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 	// neither the former coordinator nor a journaled ordinary tool result.
 	newOpenRuns := &harnessStoreOpenRuns{store: openStore}
 	restoredSafety := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
+	foreground := &harnessTestForeground{}
 	restarted, err := NewHarness(&HarnessArgs{
 		Router: world.router, Clock: world.clock, Journal: world.journal, Skill: world.skill, Runs: world.runs,
-		Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
+		Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), Foreground: foreground,
 		OpenRuns: newOpenRuns, RunReader: &harnessTestRunReader{journal: world.journal},
 		QuestionSafetyInputs: func() (*SafetyInputs, error) { return restoredSafety, nil },
 	})
@@ -130,6 +131,15 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	restored := reopened[0].(*harnessAgent)
+	if err := restored.WaitForIdle(ctx); err != nil || restored.lastStopReason != HarnessStopBackgrounded ||
+		followingWrites.Load() != 0 || len(world.router.made()) != 1 {
+		t.Fatalf("backgrounded recovery did not park its batch: %v", err)
+	}
+	foreground.set(true)
+	if err := restored.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := reopened[0].WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -152,12 +162,22 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 
 func TestHarnessAskPersonAbortRecoveredQuestionPreventsSecondReplay(t *testing.T) {
 	for _, abortEvent := range []HarnessEventType{"", HarnessEventAgentStart, HarnessEventToolExecutionStart} {
-		testHarnessAbortRecoveredQuestion(t, abortEvent, true)
+		testHarnessAbortRecoveredQuestion(t, abortEvent, true, false)
 	}
-	testHarnessAbortRecoveredQuestion(t, HarnessEventToolExecutionStart, false)
+	testHarnessAbortRecoveredQuestion(t, HarnessEventToolExecutionStart, false, false)
 }
 
-func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType, personWon bool) {
+func TestHarnessAskPersonAbortDuringRecoveredForegroundCheck(t *testing.T) {
+	testHarnessAbortRecoveredQuestion(t, "", true, true)
+}
+
+type harnessQuestionForegroundFunc func() bool
+
+func (self harnessQuestionForegroundFunc) Foreground() bool {
+	return self()
+}
+
+func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType, personWon bool, abortDuringForeground bool) {
 	t.Helper()
 	backend, _ := newTestOsBackend(t)
 	instance, _, _ := newTestRunStoreOn(t, backend)
@@ -223,12 +243,12 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 	world.journal.gate = nil
 	world.journal.stateLock.Unlock()
 	reader := &harnessTestRunReader{journal: world.journal}
-	newHost := func(observer func(Id, *HarnessEvent)) *Harness {
+	newHost := func(observer func(Id, *HarnessEvent), foreground HarnessForeground) *Harness {
 		settings := DefaultHarnessSettings()
 		settings.AgentConcurrentCount = 1
 		harness, err := NewHarness(&HarnessArgs{Settings: settings, Router: world.router, Clock: world.clock, Journal: world.journal,
 			Skill: world.skill, Runs: world.runs, Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
-			OpenRuns: newOpenRuns(), RunReader: reader, Observer: observer})
+			OpenRuns: newOpenRuns(), RunReader: reader, Observer: observer, Foreground: foreground})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,6 +257,19 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 	}
 	var firstRecovery *Harness
 	var stopped atomic.Bool
+	var foreground HarnessForeground
+	foregroundEntered := make(chan struct{})
+	foregroundReleased := make(chan struct{})
+	releaseForeground := sync.OnceFunc(func() { close(foregroundReleased) })
+	defer releaseForeground()
+	if abortDuringForeground {
+		enterForeground := sync.OnceFunc(func() { close(foregroundEntered) })
+		foreground = harnessQuestionForegroundFunc(func() bool {
+			enterForeground()
+			<-foregroundReleased
+			return false
+		})
+	}
 	firstRecovery = newHost(func(agentId Id, event *HarnessEvent) {
 		if event.Type != abortEvent || abortEvent == HarnessEventToolExecutionStart && event.fields.str("toolCallId") != askId {
 			return
@@ -245,8 +278,8 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 			stopped.Store(true)
 			recovering.Abort()
 		}
-	})
-	if abortEvent == "" {
+	}, foreground)
+	if abortEvent == "" && !abortDuringForeground {
 		firstRecovery.workSlots <- struct{}{}
 		defer func() { <-firstRecovery.workSlots }()
 	}
@@ -254,17 +287,25 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 	if len(reopened) != 1 || err != nil {
 		t.Fatalf("first reopen during %q: %d, %v", abortEvent, len(reopened), err)
 	}
+	if abortDuringForeground {
+		select {
+		case <-foregroundEntered:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
 	if abortEvent == "" {
 		stopped.Store(true)
 		reopened[0].Abort()
 	}
+	releaseForeground()
 	recovering := reopened[0].(*harnessAgent)
-	if err := recovering.WaitForIdle(ctx); err != nil || !stopped.Load() || recovering.lastStopReason != HarnessStopAborted {
+	if err := recovering.WaitForIdle(ctx); err != nil || !stopped.Load() || recovering.lastStopReason != HarnessStopAborted || recovering.paused != nil {
 		t.Fatalf("first replay during %q did not abort: %v", abortEvent, err)
 	}
 	// Leave a model response available so a replay regression can run through a write.
 	world.router.script(harnessTextCall("An unexpected second replay."))
-	secondRecovery := newHost(nil)
+	secondRecovery := newHost(nil, nil)
 	reopened, err = secondRecovery.Reopen(ctx)
 	if len(reopened) != 1 || err != nil {
 		t.Fatalf("second reopen during %q: %d, %v", abortEvent, len(reopened), err)
@@ -696,7 +737,10 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	record := recordWorld.recordWith(t, recordStore, func(args *SidecarRecordArgs) {
 		args.Clock, args.Runs, args.Streams, args.Spool = clock, sessionGatewayRunStore{runs: runs}, streams, spool
 	})
-	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: sessionStore, Redactor: spool.Redactor(), Clock: clock, Ingest: ingest})
+	var failIndex atomic.Bool
+	index := &harnessQuestionFailingStore{SidecarStore: sessionStore, fail: &failIndex}
+	sessionArgs := &SessionJournalArgs{Record: record, Store: index, Redactor: spool.Redactor(), Clock: clock, Ingest: ingest}
+	sessions, err := NewSessionJournal(sessionArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -757,6 +801,16 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	broker := newHarnessQuestions(&Harness{journal: journal}, nil, nil)
 	wait := &harnessQuestionWait{request: HarnessQuestionRequest{Id: witness.Question, RunId: runId, AgentId: agentId},
 		prompt: harnessQuestionPromptPosition{Entry: witness.Prompt, Order: 1}, turn: witness.Turn}
+	stopKey := harnessQuestionStopKey(witness.Question, 1)
+	failIndex.Store(true)
+	err = broker.journalQuestionStop(ctx, &harnessWorkContext{agent: agent}, wait, now)
+	failIndex.Store(false)
+	if !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("the stop did not encounter the injected session index failure: %v", err)
+	}
+	if _, _, indexed := sessions.Node(runId, stopKey); indexed {
+		t.Fatal("the stop has a session index despite the injected failure")
+	}
 	for range 2 {
 		if err := broker.journalQuestionStop(ctx, &harnessWorkContext{agent: agent}, wait, now); err != nil {
 			t.Fatal(err)
@@ -776,12 +830,31 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	validStops := 0
 	for _, node := range view.Nodes {
 		entry := sessionContinueEntryOf(node.Body.GetItem())
-		if harnessQuestionStoppedEntry(entry) && entry.Id() == harnessQuestionStopKey(witness.Question, 1) {
+		if harnessQuestionStoppedEntry(entry) && entry.Id() == stopKey {
 			validStops++
 		}
 	}
 	if validStops != 1 {
 		t.Fatalf("retries wrote %d stops after the collision", validStops)
+	}
+	restoredSessions, err := NewSessionJournal(sessionArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := newHarnessSessionJournal(func() (harnessSessionStore, error) { return restoredSessions, nil })
+	nodes, err := harnessNodesFromSessionView(view, record.writer.sidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.Reopened(ctx, runId, nodes); err != nil {
+		t.Fatalf("the signed stop's missing index prevented reopening the run: %v", err)
+	}
+	path, err := restored.questionPath(runId, tailKey)
+	if err != nil || len(path) != 2 || path[len(path)-1].Entry.Id() != tailKey {
+		t.Fatalf("the reopened model path changed: %d nodes, %v", len(path), err)
+	}
+	if clear, err := restored.questionContinuationClear(ctx, path[len(path)-1], proof); clear || err != nil {
+		t.Fatalf("the reopened journal lost the signed stop: %t, %v", clear, err)
 	}
 }
 

@@ -964,6 +964,14 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 		key := node.Entry.Id()
 		nodeId, chain, ok := store.Node(runId, key)
 		if !ok {
+			if harnessQuestionStoppedEntry(node.Entry) && !slices.ContainsFunc(nodes, func(candidate *HarnessJournalNode) bool {
+				parent, _ := candidate.Entry.ParentId()
+				return parent == key
+			}) {
+				// A detached question stop is checked in the signed record,
+				// even when its separate session index did not write.
+				continue
+			}
 			if node.recorded == nil {
 				return fmt.Errorf("%w: a node of the run is not in the journal's state", ErrHarnessReopenUnread)
 			}

@@ -162,8 +162,11 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, ctx.Err()
 			}
 			if !self.foreground() {
-				self.pause(message, toolCalls[i:], done, turnCount, turn.recovered)
-				return nil, errHarnessBackgrounded
+				err := self.pause(ctx, message, toolCalls[i:], done, turnCount, turn.recovered)
+				if err != errHarnessBackgrounded {
+					self.harness.questions.stopCall(ctx, turn, toolCall, nil)
+				}
+				return nil, err
 			}
 			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
 			var resultMessage *HarnessPiMessage
@@ -203,8 +206,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return done, nil
 	}
 	if !self.foreground() {
-		self.pause(message, toolCalls, done, turnCount, nil)
-		return nil, errHarnessBackgrounded
+		return nil, self.pause(ctx, message, toolCalls, done, turnCount, nil)
 	}
 	for _, toolCall := range toolCalls {
 		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
@@ -318,9 +320,21 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 }
 
 // Keeps the prompt's turn count and any unfinished tool calls together for Resume.
-func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int,
-	recoveredQuestion *harnessQuestionRecord) {
+func (self *harnessAgent) pause(ctx context.Context, message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int,
+	recoveredQuestion *harnessQuestionRecord) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if recoveredQuestion != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Abort and the recovered batch's park use this same lock. Once
+		// parked, it has no active run until Resume claims it again.
+		if self.cancelRun != nil {
+			self.cancelRun()
+			self.cancelRun = nil
+		}
+	}
 	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
+	return errHarnessBackgrounded
 }
