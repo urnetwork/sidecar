@@ -93,6 +93,8 @@ type SidecarSettings struct {
 	Alarms *SidecarAlarmSettings
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
 	AclWriter *SidecarAclWriterSettings
+	// Community's storage service and cache (§5.4; owner decision 816; D-CORE-24): settings_storage.go.
+	Storage *SidecarStorageSettings
 
 	// The compute components' settings (DESIGN-COMPUTE §3.3; CARCH-M11-01, CONTRACTS C-38), one field a component, each
 	// its area's to fill in its own file, so this file is not edited for them again. Their names are the API apps and
@@ -1339,6 +1341,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
 		},
+		Storage: DefaultSidecarStorageSettings(),
 
 		Harness:       DefaultHarnessSettings(),
 		Session:       DefaultSessionSettings(),
