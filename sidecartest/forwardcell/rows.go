@@ -222,3 +222,12 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 	}
 	return rows, nil
 }
+
+// The seam key of an identity or forwarding key still held as an ed25519.PrivateKey; byte-identical to signing with key.
+func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	seamKey, err := bridge.SigningKeyFromSeed(key.Seed())
+	if err != nil {
+		panic(err)
+	}
+	return seamKey
+}

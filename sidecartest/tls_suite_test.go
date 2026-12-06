@@ -223,7 +223,7 @@ func (self *tlsSuiteWorld) edgeRegistrationIn(caller *socketSuiteSidecar, name s
 	}
 	signed := &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(caller.device.Key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: sidecartest.SigningKeyOf(caller.device.Key).Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	}
 	claim, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -1149,7 +1149,7 @@ func (self *tlsSuiteCerts) issue(device *sidecartest.AdmissionDevice, networkId 
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  device.SidecarId.Bytes(),
-			Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: sidecartest.SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	})

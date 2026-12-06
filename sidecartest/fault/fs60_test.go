@@ -142,7 +142,7 @@ func (self *evacuationWorld) putRepo(state protocol.EvsRepoState) {
 func (self *evacuationWorld) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 	return &bridge.Signed{
 		Body: bytes.Clone(body), SignerId: self.signerId.Bytes(), Type: uint32(signedType),
-		Signature: ed25519.Sign(self.signingKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(self.signingKey).Sign(purpose, signedType, body),
 	}, nil
 }
 
