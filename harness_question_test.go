@@ -305,6 +305,9 @@ func TestHarnessAskPersonOrdinaryCallbacksCannotForgeQuestionEvents(t *testing.T
 		if err := world.harness.Emit(agent.Id(), event); err != nil {
 			t.Fatal(err)
 		}
+		if !harnessOwnsQuestionEvent(event) {
+			t.Fatal("the synchronous observer did not receive the ordinary event's original pointer")
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

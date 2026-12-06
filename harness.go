@@ -572,13 +572,16 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 	}
 	seq := event.Seq
 	if self.observer != nil {
-		observed := *event
-		observed.fields = event.fields.clone()
-		self.observer(agentId, &observed)
-		// The synchronous recorder still consumes its private turn receipt.
-		// Public event fields stay exactly as the Harness stamped them.
-		event.turnReceipt = observed.turnReceipt
-		event.turnReceiptHandled = observed.turnReceiptHandled
+		if calendarNotice || harnessOwnsQuestionEvent(event) {
+			self.observer(agentId, event.Clone())
+		} else {
+			// The synchronous observer receives the stamped original and the
+			// recorder consumes its private receipt there. Freeze the outward
+			// event before a callback can add protected fields or change its type.
+			published := event.Clone()
+			self.observer(agentId, event)
+			event = published
+		}
 	}
 	if view := self.view.Load(); view != nil {
 		view.add(agentId, event)

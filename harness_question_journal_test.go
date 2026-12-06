@@ -795,6 +795,14 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 		}
 	}
 	flush()
+	baseline, err := record.SessionReader().Open(ctx, sealed.Entry.LogId, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedTail, ok := baseline.Node(tail.recorded.NodeId)
+	if !ok || verifiedTail.Invalid != nil || verifiedTail.Seq != tail.recordSequence || !tail.recorded.matches(verifiedTail.Body) {
+		t.Fatal("the real signed tail and its body must be held before testing later pending entries")
+	}
 	witness := harnessQuestionStopWitness{RunId: runId, AgentId: agentId, Question: NewId(),
 		Prompt: journal.questionEntryIdentity(ctx, runId, prompt.Entry.Id()), Turn: journal.questionEntryIdentity(ctx, runId, turnKey)}
 	proof := &harnessQuestionStopProof{witness: witness,
@@ -1144,6 +1152,7 @@ func (self *harnessQuestionRecordStreams) Append(_ context.Context, _ Id, push *
 	copyPush := *push
 	copyPush.Entries = nil
 	copyPush.SlotRows = nil
+	copyPush.Bodies = nil
 	for _, entry := range push.Entries {
 		content, err := RecordStreamBytes(entry.Entry)
 		if err != nil {
@@ -1153,6 +1162,13 @@ func (self *harnessQuestionRecordStreams) Append(_ context.Context, _ Id, push *
 	}
 	for _, row := range push.SlotRows {
 		copyPush.SlotRows = append(copyPush.SlotRows, &RecordSlotRow{KeyIndex: row.KeyIndex, Row: bytes.Clone(row.Row)})
+	}
+	for _, body := range push.Bodies {
+		content, err := RecordStreamBytes(body.Body)
+		if err != nil {
+			return nil, err
+		}
+		copyPush.Bodies = append(copyPush.Bodies, &RecordStreamBody{Path: body.Path, Body: BlobOf(content)})
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1186,6 +1202,9 @@ func (self *harnessQuestionRecordStreams) ReadStream(_ context.Context, _ Id, wr
 			}
 			held.Entries = append(held.Entries, &RecordStreamEntry{Path: entry.Path, Entry: BlobOf(content)})
 		}
+		for _, body := range push.Bodies {
+			held.Bodies = append(held.Bodies, &RecordStreamBodyFile{Path: body.Path, PaddedByteCount: EvsPadme(uint64(body.Body.Size()))})
+		}
 		versions = append(versions, held)
 	}
 	return versions, nil
@@ -1204,6 +1223,24 @@ func (self *harnessQuestionRecordStreams) ReadSlot(_ context.Context, _ Id, slot
 		}
 	}
 	return nil, errors.New("the slot is not held")
+}
+
+func (self *harnessQuestionRecordStreams) ReadBody(_ context.Context, _ Id, writerId Id, version uint64, path string) (*Blob, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if version == 0 || version > uint64(len(self.pushes)) || self.pushes[version-1].WriterSidecarId != writerId {
+		return nil, errors.New("the body version is not held")
+	}
+	for _, body := range self.pushes[version-1].Bodies {
+		if body.Path == path {
+			content, err := RecordStreamBytes(body.Body)
+			if err != nil {
+				return nil, err
+			}
+			return BlobOf(content), nil
+		}
+	}
+	return nil, errors.New("the sealed body is not held")
 }
 
 func (self *harnessQuestionRecordStreams) ReadErasures(_ context.Context, _ Id, _ uint64) ([]*RecordStreamErasure, error) {
