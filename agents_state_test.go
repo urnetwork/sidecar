@@ -165,6 +165,35 @@ func TestAgentsStateRequiresVerifiedStatusPrefix(t *testing.T) {
 			resolved: true,
 		},
 		{
+			name:     "creation followed by its removal and earlier file",
+			versions: []*EvsHistoryVersion{{Version: 4, Created: true}, {Version: 3, Removed: true}, {Version: 2}},
+			read:     &AgentStatusRead{Status: status, Version: 2, PassedOver: []uint64{4, 3}},
+			resolved: true,
+		},
+		{
+			name:     "creation followed by a file instead of a removal",
+			versions: []*EvsHistoryVersion{{Version: 3, Created: true}, {Version: 2}},
+			read:     &AgentStatusRead{Status: status, Version: 2, PassedOver: []uint64{3}},
+		},
+		{
+			name:     "newest status above a gap",
+			versions: []*EvsHistoryVersion{{Version: 3, Created: true}, {Version: 1}},
+			read:     &AgentStatusRead{Status: status, Version: 3},
+			resolved: true,
+		},
+		{
+			name:     "replacement followed by a removal instead of a file",
+			versions: []*EvsHistoryVersion{{Version: 4}, {Version: 3, Removed: true}, {Version: 2}},
+			read:     &AgentStatusRead{Status: status, Version: 2, PassedOver: []uint64{4, 3}},
+		},
+		{
+			name:     "whole history across a creation with a newer base",
+			versions: []*EvsHistoryVersion{{Version: 4, Created: true}, {Version: 2, Removed: true}, {Version: 1, Created: true}},
+			whole:    true,
+			read:     &AgentStatusRead{Status: status, Version: 1, PassedOver: []uint64{4, 2}},
+			resolved: true,
+		},
+		{
 			name:     "gap above the selected status",
 			versions: []*EvsHistoryVersion{{Version: 3}, {Version: 1}},
 			read:     &AgentStatusRead{Status: status, Version: 1, PassedOver: []uint64{3}},

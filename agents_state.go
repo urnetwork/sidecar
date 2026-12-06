@@ -94,7 +94,18 @@ func (self *agentsStateStatusRepo) resolved(status *AgentStatusRead) bool {
 	if self.history.Whole {
 		return true
 	}
-	// Each version above the selected one must have been passed over, with successive version numbers.
-	newestVersion := versions[0].Version
-	return status.Version <= newestVersion && newestVersion-status.Version == uint64(len(status.PassedOver))
+	selectedIndex := len(status.PassedOver)
+	if len(versions) <= selectedIndex {
+		return false
+	}
+	// Partial history omits the creation's signed base. Require adjacent versions through the selected status.
+	for i, passedVersion := range status.PassedOver {
+		newer, older := versions[i], versions[i+1]
+		// A creation steps back to the previous life's removal. A replacement or removal steps back to a file.
+		if newer.Version != passedVersion || newer.Version == 0 || older.Version != newer.Version-1 ||
+			newer.Created != older.Removed {
+			return false
+		}
+	}
+	return versions[selectedIndex].Version == status.Version
 }
