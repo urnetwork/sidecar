@@ -177,9 +177,8 @@ func harnessRgHelp() string {
 	help.WriteString("rg workspace\n\nUsage\n  rg [OPTIONS] PATTERN [PATH ...]\n  rg --files [OPTIONS] [PATH ...]\n\n" +
 		"Paths are relative to the run's workspace. Omit paths to search from its root. " +
 		"Use -- to end options. Standard input is unavailable. Use ./- for a file named -. " +
-		"Line search recognizes UTF-8 and UTF-16 byte-order marks. Binary line searches support UTF-8 or raw bytes. " +
-		"Use a separate call for binary files that follow a large UTF-16 file. " +
-		"True multiline binary searches are unavailable.\n\nOptions\n")
+		"Search recognizes UTF-8 and UTF-16 byte-order marks. Multiline binary searches use decoded text. " +
+		"Binary line searches support UTF-8 or raw bytes. In line mode, use a separate call for binary files that follow a large UTF-16 file.\n\nOptions\n")
 	for _, flag := range rgArgsFlags {
 		if harnessRgHasFlag(flag) {
 			help.WriteString("  " + flag.usage() + "\n")
@@ -601,6 +600,19 @@ func (self *harnessRgLineBuffer) advance(end int) (rgPatternSpan, bool) {
 	return rgPatternSpan{Start: start, End: end}, start < end
 }
 
+// Sets up the shared record formatter for a workspace file.
+func harnessRgLinePrinter(
+	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, file rgWalkFile,
+	text []byte, visit func(rgPrintLineRecord) rgPrintLineDecision,
+) rgPrintLineOutput {
+	printer := rgPrintLineOutput{ctx: ctx, args: args, compiled: compiled, text: text, visit: visit}
+	if file.PrefixPath {
+		printer.pathPrefixByteCount = len(file.DisplayPath) + 1
+		printer.prefix = append([]byte(file.DisplayPath), 0)
+	}
+	return printer
+}
+
 // Reuses the line-mode matcher and renderer across reference fills without copying the input.
 func harnessRgPrintBufferedLines(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, file rgWalkFile,
@@ -608,20 +620,13 @@ func harnessRgPrintBufferedLines(
 ) (bool, error) {
 	patterns := *compiled
 	matched := false
-	printer := rgPrintLineOutput{
-		ctx: ctx, args: args, compiled: &patterns, text: buffer.text,
-		visit: func(record rgPrintLineRecord) rgPrintLineDecision {
-			if buffer.binarySeen && record.Kind != rgPrintLineBreak {
-				matched = matched || record.Kind == rgPrintLineMatch
-				return rgPrintLineReject
-			}
-			return visit(record)
-		},
-	}
-	if file.PrefixPath {
-		printer.pathPrefixByteCount = len(file.DisplayPath) + 1
-		printer.prefix = append([]byte(file.DisplayPath), 0)
-	}
+	printer := harnessRgLinePrinter(ctx, args, &patterns, file, buffer.text, func(record rgPrintLineRecord) rgPrintLineDecision {
+		if buffer.binarySeen && record.Kind != rgPrintLineBreak {
+			matched = matched || record.Kind == rgPrintLineMatch
+			return rgPrintLineReject
+		}
+		return visit(record)
+	})
 	machine := newRgPatternMachine(patterns.program)
 	buffer.keepContext = args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0
 	var lineNumberBase uint64
@@ -677,6 +682,187 @@ func harnessRgPrintBufferedLines(
 	return matched, printer.scanError()
 }
 
+// A true multiline search checks a fixed prefix and then only selected and context spans.
+// The standard sink records a match before stopping an explicitly named binary file.
+type harnessRgMultilineBinary struct {
+	printer      rgPrintLineOutput
+	output       *harnessRgOutput
+	explicit     bool
+	binaryAt     int
+	matched      bool
+	writingGroup bool
+}
+
+// Detects binary data at the next span the reference would send to the standard sink.
+func (self *harnessRgMultilineBinary) detect(span rgPatternSpan) bool {
+	if self.binaryAt < 0 {
+		if offset := bytes.IndexByte(self.printer.text[span.Start:span.End], 0); offset >= 0 {
+			self.binaryAt = span.Start + offset
+		}
+	}
+	return self.binaryAt >= 0
+}
+
+// Commits the whole group or rolls back its tentative records if the byte allowance runs out.
+func (self *harnessRgMultilineBinary) writeGroup(write func() bool) bool {
+	size, remaining := len(self.output.stdout), self.output.remaining
+	self.writingGroup = true
+	complete := write()
+	self.writingGroup = false
+	if !complete && self.output.stop == harnessRgOutputLimit {
+		self.output.stdout = self.output.stdout[:size]
+		self.output.remaining = remaining
+	}
+	return complete && self.output.stop == ""
+}
+
+// Emits the separator when context leaves a gap after an earlier sunk line.
+func (self *harnessRgMultilineBinary) breakBefore(start int) bool {
+	printer := &self.printer
+	hasContext := printer.args.BeforeContextLineCount > 0 || printer.args.AfterContextLineCount > 0
+	if hasContext && printer.lastLine.number != 0 && printer.lastLine.text.End < start {
+		return printer.emit(rgPrintLineRecord{Kind: rgPrintLineBreak, contents: []byte(rgPrintLineContextBreak)})
+	}
+	return true
+}
+
+// Supplies owed context up to the next selected group or the end of the text.
+func (self *harnessRgMultilineBinary) afterContext(upto int, limited bool) bool {
+	printer := &self.printer
+	for 0 < printer.afterContextLeft && printer.lastLine.text.End < upto {
+		if printer.ctx.Err() != nil {
+			return false
+		}
+		line := rgPatternLineAt(printer.text[:upto], printer.lastLine.text.End, printer.lastLine.number+1)
+		if self.detect(line.text) || !self.writeGroup(func() bool { return printer.afterContextLine(line, limited) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// Supplies before-context in physical line order, stopping before any binary line is printed.
+func (self *harnessRgMultilineBinary) beforeContext(group rgPatternLine) bool {
+	printer := &self.printer
+	start, number := group.text.Start, group.number
+	lower := printer.lastLine.text.End
+	for left := printer.args.BeforeContextLineCount; left > 0 && lower < start; left-- {
+		if printer.ctx.Err() != nil {
+			return false
+		}
+		start = lower + bytes.LastIndexByte(printer.text[lower:start-1], '\n') + 1
+		number--
+	}
+	for start < group.text.Start {
+		if printer.ctx.Err() != nil {
+			return false
+		}
+		line := rgPatternLineAt(printer.text[:group.text.Start], start, number)
+		if self.detect(line.text) {
+			// The standard before-context separator precedes the detected line.
+			self.breakBefore(start)
+			return false
+		}
+		if !self.writeGroup(func() bool { return self.breakBefore(start) && printer.contextLine(line, false) }) {
+			return false
+		}
+		printer.lastLine = line
+		start, number = line.text.End, number+1
+	}
+	return true
+}
+
+// Tests the complete selected group before handing its records to the output allowance.
+func (self *harnessRgMultilineBinary) selected(group rgPatternLine, limited bool) bool {
+	if !self.afterContext(group.text.Start, limited) || !self.beforeContext(group) {
+		return false
+	}
+	if self.detect(group.text) {
+		if self.explicit && self.breakBefore(group.text.Start) {
+			self.matched = true
+		}
+		return false
+	}
+
+	self.matched = true
+	printer := &self.printer
+	return self.writeGroup(func() bool {
+		if !self.breakBefore(group.text.Start) {
+			return false
+		}
+		if printer.args.OnlyMatching && !printer.compiled.invertMatch {
+			last, complete := printer.printMultilineSelection(group)
+			if !complete {
+				return false
+			}
+			printer.lastLine = last
+		} else {
+			for start, number := group.text.Start, group.number; start < group.text.End; number++ {
+				line := rgPatternLineAt(printer.text[:group.text.End], start, number)
+				if !printer.line(rgPrintLineMatch, number, line.text) {
+					return false
+				}
+				printer.lastLine = line
+				start = line.text.End
+			}
+		}
+		printer.afterContextLeft = printer.args.AfterContextLineCount
+		return true
+	})
+}
+
+// Drives the shared multiline matcher and merges adjacent positive selections before sinking a group.
+func harnessRgPrintMultilineBinary(
+	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, file rgWalkFile, text []byte,
+	firstNUL int, output *harnessRgOutput, visit func(rgPrintLineRecord) rgPrintLineDecision,
+) (bool, int, error) {
+	binary := harnessRgMultilineBinary{output: output, explicit: file.Explicit, binaryAt: -1}
+	if 0 <= firstNUL && firstNUL < harnessRgReferenceLineBufferBytes {
+		if !file.Explicit {
+			return false, firstNUL, ctx.Err()
+		}
+		binary.binaryAt = firstNUL
+	}
+	binary.printer = harnessRgLinePrinter(ctx, args, compiled, file, text, func(record rgPrintLineRecord) rgPrintLineDecision {
+		decision := visit(record)
+		if binary.writingGroup && decision == rgPrintLineAcceptAndStop {
+			// The current group must still prove that this was its final record.
+			return rgPrintLineAccept
+		}
+		return decision
+	})
+	var group rgPatternLine
+	var rawMatches uint64
+	keepGoing := true
+	limited, err := compiled.scanWithProgress(ctx, text, func(hit rgPatternHit) bool {
+		next := rgPatternLine{number: hit.LineNumber, text: hit.Text}
+		if compiled.invertMatch {
+			keepGoing = binary.selected(next, false)
+			return keepGoing
+		}
+		rawMatches++
+		if group.number != 0 {
+			if next.text.Start <= group.text.End {
+				group.text.End = max(group.text.End, next.text.End)
+				return true
+			}
+			if !binary.selected(group, compiled.hasMaxCount && rawMatches >= compiled.maxCount) {
+				keepGoing = false
+				return false
+			}
+		}
+		group = next
+		return true
+	}, nil)
+	if err != nil {
+		return binary.matched, binary.binaryAt, err
+	}
+	if keepGoing && ctx.Err() == nil && (group.number == 0 || binary.selected(group, limited)) {
+		binary.afterContext(len(text), limited)
+	}
+	return binary.matched, binary.binaryAt, binary.printer.scanError()
+}
+
 // Visits each file once and stops before offering the next file when a byte budget is exhausted.
 func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace, args *rgArgs, compiled *rgCompiledPatterns, output *harnessRgOutput) (*HarnessToolResult, error) {
 	fileLimit := min(self.settings.GrepFileByteCount, workspace.CapByteCount())
@@ -726,12 +912,10 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 			// The UTF-16 decoder has distinct short reads that can change the reusable capacity.
 			lineBufferCapacityKnown = false
 		}
-		if binaryAt >= 0 && (!lineBuffered || utf16Input || !lineBufferCapacityKnown) {
+		if binaryAt >= 0 && lineBuffered && (utf16Input || !lineBufferCapacityKnown) {
 			reason := "binary search after a large UTF-16 file is unavailable in workspace rg"
-			if !lineBuffered {
-				reason = "binary search with multiline patterns is unavailable in workspace rg"
-			} else if utf16Input {
-				reason = "binary search is unavailable in workspace rg"
+			if utf16Input {
+				reason = "binary line search is unavailable for UTF-16 in workspace rg"
 			}
 			output.diagnostic(true, "rg: ", file.DisplayPath, ": ", reason, "\n")
 			return output.afterRead(readRemaining)
@@ -763,17 +947,21 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 		}
 		mayHaveLaterFiles := len(args.Paths) != 1 || !file.Explicit
 		var matched bool
-		if binaryAt >= 0 || (lineBuffered && !utf16Input && lineBufferCapacityKnown &&
-			mayHaveLaterFiles && len(content) >= lineBufferCapacity) {
+		warningAt := -1
+		switch {
+		case binaryAt >= 0 && !lineBuffered:
+			matched, warningAt, err = harnessRgPrintMultilineBinary(ctx, args, compiled, file, content, binaryAt, output, printRecord)
+		case binaryAt >= 0 || (lineBuffered && !utf16Input && lineBufferCapacityKnown &&
+			mayHaveLaterFiles && len(content) >= lineBufferCapacity):
 			buffer := harnessRgLineBuffer{
 				text: content, capacity: &lineBufferCapacity, firstRead: firstRead,
 				binaryAt: binaryAt, explicit: file.Explicit,
 			}
 			matched, err = harnessRgPrintBufferedLines(ctx, args, compiled, file, &buffer, printRecord)
-			if err == nil && matched && buffer.binarySeen && output.stop == "" {
-				output.binaryWarning(file, binaryAt)
+			if buffer.binarySeen {
+				warningAt = binaryAt
 			}
-		} else {
+		default:
 			options := rgPrintLineOptions{Path: file.DisplayPath, PrefixPath: file.PrefixPath}
 			var counts rgPrintLineCounts
 			counts, err = rgPrintLines(ctx, args, compiled, content, options, printRecord)
@@ -784,6 +972,9 @@ func (self *harnessRgTool) walk(ctx context.Context, workspace *harnessWorkspace
 			return false
 		}
 		output.matched = output.matched || matched
+		if matched && warningAt >= 0 && output.stop == "" {
+			output.binaryWarning(file, warningAt)
+		}
 		return output.afterRead(readRemaining)
 	}
 	result, err := rgWalkWorkspace(ctx, workspace, args.Paths, rgWalkOptions{Hidden: args.Hidden, NoIgnore: args.NoIgnore},

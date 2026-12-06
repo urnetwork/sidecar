@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -353,7 +354,7 @@ func TestHarnessRgWorkspaceEncodingReference(t *testing.T) {
 		{argv: []string{"-F", "needle", "utf8-double-bom"}, text: "\ufeffneedle\n"},
 		{argv: []string{"-F", "needle", "utf8-raw-octets"}, text: "needle\xff\xfe\n", wire: "needle��\n"},
 		{argv: []string{"-F", "needle", "raw-octets"}, text: "needle\xff\xfe\n", wire: "needle��\n"},
-		{argv: []string{"a", "decoded-nul"}, text: "rg: decoded-nul: binary search is unavailable in workspace rg\nexit 2\n", exit: 2},
+		{argv: []string{"a", "decoded-nul"}, text: "rg: decoded-nul: binary line search is unavailable for UTF-16 in workspace rg\nexit 2\n", exit: 2},
 	} {
 		result := harnessRgTestCall(t, agent, cell.argv...)
 		wire := cell.wire
@@ -568,11 +569,11 @@ func TestHarnessRgWorkspaceBinaryLineReference(t *testing.T) {
 	}
 
 	multiline := harnessRgTestCall(t, agent, "-U", "hit first\nq", "raw-late")
-	const scoped = "rg: raw-late/data: binary search with multiline patterns is unavailable in workspace rg\nexit 2\n"
-	if multiline.text != scoped {
-		t.Errorf("rg did not report the true multiline binary limit: %q", multiline.text)
+	const want = "raw-late/data:hit first\nraw-late/data:q\n"
+	if multiline.text != want {
+		t.Errorf("rg reported an unmatched NUL outside the multiline selection: %q", multiline.text)
 	}
-	harnessRgTestStatus(t, multiline, 2, "")
+	harnessRgTestStatus(t, multiline, 0, "")
 }
 
 // Warnings are complete stdout records and the only file bytes charged are the authorized raw body.
@@ -633,7 +634,7 @@ func TestHarnessRgWorkspaceBinaryAnchorEligibility(t *testing.T) {
 		{[]string{"-nU", `^needle$`, "big", "other"}, "big:2:needle\n", 0},
 		{[]string{"-nU", `needle\z`, "big", "only-last"}, "only-last:2:needle\n", 0},
 		{[]string{"-nU", `\bneedle\b`, "first-binary"}, "1:needle\nbinary file matches (found \"\\0\" byte around offset 72007)\n", 0},
-		{[]string{"-nU", `\Aneedle`, "first-binary"}, "rg: first-binary: binary search with multiline patterns is unavailable in workspace rg\nexit 2\n", 2},
+		{[]string{"-nU", `\Aneedle`, "first-binary"}, "1:needle\n", 0},
 	} {
 		result := harnessRgTestCall(t, agent, cell.argv...)
 		if result.text != cell.text {
@@ -725,4 +726,134 @@ func TestHarnessRgWorkspaceBinaryAfterLargeUTF16(t *testing.T) {
 		t.Errorf("standalone rg returned %q, want %q", direct.text, want)
 	}
 	harnessRgTestStatus(t, direct, 0, "")
+}
+
+// Verifies the true multiline probe and the exact scope of selected and context span checks.
+// Receipts 7a71203c250711d65bfb6c21126f5defc174da97f8599b104cf59167bc076fb9
+// and e441d1f6c609eae6dcbb8fca30134accf90ef35627fa6695737eaa4e78ad07e0.
+func TestHarnessRgWorkspaceTrueMultilineBinaryReference(t *testing.T) {
+	filler := strings.Repeat("q\n", 36000)
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"early/data":            "quiet\nneedle\nsecond\nq\x00q\n",
+		"early-first/data":      "needle\nsecond\nq\x00q\n",
+		"late-gap/data":         "needle\nsecond\n" + filler + "q\x00q\nneedle\nsecond\n",
+		"late-selected/data":    "needle\nsecond\n" + filler + "text\x00needle\nsecond\n",
+		"late-second-only/data": filler + "text\x00needle\nsecond\n",
+		"late-context/data":     filler + "q\x00q\nneedle\nsecond\n",
+		"late-after/data":       filler + "needle\nsecond\nq\x00q\n",
+		"late-group/data":       filler + "needle\nsecond\nneedle\nsecond\x00text\n",
+		"second-nul/data":       filler + "q\x00q\ntext\x00needle\nsecond\n",
+		"inverted/data":         "before\n" + strings.Repeat("Q", 65537) + "\nneedle\nsecond\nx\x00z\nlast\n",
+		"utf16-true/data": harnessRgTestUTF16(binary.BigEndian,
+			utf16.Encode([]rune(filler+"q\x00q\nneedle\nsecond\n")), ""),
+		"utf16-early/data": harnessRgTestUTF16(binary.LittleEndian, utf16.Encode([]rune("quiet\nneedle\nsecond\nq\x00q\n")), ""),
+	})
+	agent := harnessRgTestAgent(t, workspace, nil)
+	const needle = "needle\nsecond"
+	convert := func(offset string) string {
+		return `binary file matches (found "\0" byte around offset ` + offset + ")\n"
+	}
+	quit := func(path, offset string) string {
+		return path + `: WARNING: stopped searching binary file after match (found "\0" byte around offset ` + offset + ")\n"
+	}
+	for _, cell := range []struct {
+		argv   []string
+		stdout string
+		exit   int
+	}{
+		{[]string{"-nU", needle, "early"}, "", 1},
+		{[]string{"-nU", needle, "early/data"}, convert("21"), 0},
+		{[]string{"-nU", "-C1", needle, "early/data"}, "", 1},
+		{[]string{"-nU", "-C1", needle, "early-first/data"}, convert("15"), 0},
+		{[]string{"-nU", needle, "late-gap"}, "late-gap/data:1:needle\nlate-gap/data:2:second\nlate-gap/data:36004:needle\nlate-gap/data:36005:second\n", 0},
+		{[]string{"-noU", needle, "late-gap/data"}, "1:needle\n2:second\n36004:needle\n36005:second\n", 0},
+		{[]string{"-nU", needle, "late-selected/data"}, "1:needle\n2:second\n" + convert("72018"), 0},
+		{[]string{"-noU", needle, "late-selected"}, "late-selected/data:1:needle\nlate-selected/data:2:second\n" + quit("late-selected/data", "72018"), 0},
+		{[]string{"-nUm1", needle, "late-selected/data"}, "1:needle\n2:second\n", 0},
+		{[]string{"-nU", needle, "late-second-only"}, "", 1},
+		{[]string{"-nU", needle, "late-second-only/data"}, convert("72004"), 0},
+		{[]string{"-nU", needle, "late-context/data"}, "36002:needle\n36003:second\n", 0},
+		{[]string{"-nU", "-C1", needle, "late-context"}, "", 1},
+		{[]string{"-nU", "-C1", needle, "late-context/data"}, "", 1},
+		{[]string{"-nU", "-C1", needle, "late-after"}, "late-after/data-36000-q\nlate-after/data:36001:needle\nlate-after/data:36002:second\n" + quit("late-after/data", "72015"), 0},
+		{[]string{"-nUm1", "-A1", needle, "late-after/data"}, "36001:needle\n36002:second\n" + convert("72015"), 0},
+		{[]string{"-nU", needle, "late-group"}, "", 1},
+		{[]string{"-nU", needle, "late-group/data"}, convert("72027"), 0},
+		{[]string{"-nU", needle, "second-nul/data"}, convert("72008"), 0},
+		{[]string{"-nvU", "(?m)^Q.*$|needle\nsecond", "inverted/data"}, "1:before\n" + convert("65560"), 0},
+		{[]string{"-nvU", "(?m)^Q.*$|needle\nsecond", "inverted"}, "inverted/data:1:before\n" + quit("inverted/data", "65560"), 0},
+		{[]string{"-nU", needle, "utf16-true"}, "utf16-true/data:36002:needle\nutf16-true/data:36003:second\n", 0},
+		{[]string{"-nU", "-C1", needle, "utf16-true/data"}, "", 1},
+		{[]string{"-nU", needle, "utf16-early"}, "", 1},
+		{[]string{"-nU", needle, "utf16-early/data"}, convert("21"), 0},
+		{[]string{"-nU", "-C1", needle, "utf16-early/data"}, "", 1},
+	} {
+		result := harnessRgTestCall(t, agent, cell.argv...)
+		want := cell.stdout
+		if cell.exit != 0 {
+			want += harnessRgNoMatch
+		}
+		if result.text != want {
+			t.Errorf("rg %q produced %q, want %q with no stderr", cell.argv, result.text, want)
+		}
+		harnessRgTestStatus(t, result, cell.exit, "")
+	}
+}
+
+// The probe measures decoded UTF-8 bytes even if their UTF-16 source occupied more than 64 KiB.
+// Receipt 6825b4647ec31ac03285e5d0a46523a9ad345536846d09d73b04c89ae2d970b0.
+func TestHarnessRgWorkspaceTrueMultilineDecodedProbe(t *testing.T) {
+	const prefix = "é😀\nneedle\nsecond\n"
+	files := make(map[string]string)
+	for _, offset := range []int{65535, 65536} {
+		left := offset - len(prefix)
+		text := prefix + strings.Repeat("q\n", left/2) + strings.Repeat("q", left%2) + "\x00q\n"
+		path := fmt.Sprintf("edge-%d/data", offset)
+		files[path] = harnessRgTestUTF16(binary.LittleEndian, utf16.Encode([]rune(text)), "")
+	}
+	agent := harnessRgTestAgent(t, rgWalkWorkspaceFixture(t, files), nil)
+	for _, cell := range []struct {
+		path string
+		text string
+		exit int
+	}{
+		{"edge-65535", harnessRgNoMatch, 1},
+		{"edge-65535/data", `binary file matches (found "\0" byte around offset 65535)` + "\n", 0},
+		{"edge-65536", "edge-65536/data:2:needle\nedge-65536/data:3:second\n", 0},
+		{"edge-65536/data", "2:needle\n3:second\n", 0},
+	} {
+		result := harnessRgTestCall(t, agent, "-nU", "needle\nsecond", cell.path)
+		if result.text != cell.text {
+			t.Errorf("decoded probe for %s returned %q, want %q", cell.path, result.text, cell.text)
+		}
+		harnessRgTestStatus(t, result, cell.exit, "")
+	}
+}
+
+// Preserves an earlier file's output while admitting the selected multiline group as a unit.
+func TestHarnessRgWorkspaceTrueMultilineBinaryGroupBudget(t *testing.T) {
+	const pattern = "needle\nsecond"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"prior": pattern + "\n",
+		"data":  strings.Repeat("q\n", 36000) + pattern + "\nq\x00q\n",
+	})
+	const prior = "prior:1:needle\nprior:2:second\n"
+	const group = "data:36001:needle\ndata:36002:second\n"
+	for _, cell := range []struct {
+		available int
+		text      string
+	}{
+		{len(group), prior + group},
+		{len(group) - 1, prior},
+	} {
+		settings := DefaultHarnessSettings()
+		settings.OutputByteCount = harnessRgResultFooterBytes + len(prior) + cell.available
+		agent := harnessRgTestAgent(t, workspace, settings)
+		result := harnessRgTestCall(t, agent, "-nU", pattern, "prior", "data", "missing")
+		want := cell.text + harnessRgStopPrefix + harnessRgOutputLimit + harnessRgStopSuffix
+		if result.text != want || len(result.message(0, true).Text()) > settings.OutputByteCount {
+			t.Errorf("rg at %d group bytes emitted %q, want %q", cell.available, result.text, want)
+		}
+		harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
+	}
 }
