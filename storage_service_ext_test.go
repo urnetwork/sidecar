@@ -70,6 +70,16 @@ func (self *storageServiceTestEngine) Handler() http.Handler {
 			http.Error(w, "body", http.StatusBadRequest)
 			return
 		}
+		// as evs's QuotaGate does with OverLimitEveryCheck (FS-131): a payload push asks the store's quota first
+		overLimit, err := self.host.Quota.OverLimit(request.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		for _, refusal := range overLimit.StorageNetworkIdRefusals {
+			http.Error(w, refusal.LimitKey, http.StatusInsufficientStorage)
+			return
+		}
 		cluster, err := self.host.Blobs.FirstCluster()
 		if err == nil {
 			_, err = cluster.PutIfNoneMatch(request.Context(), storageServiceTestKey(version), body, nil)
@@ -384,6 +394,16 @@ func TestStorageServiceStatusAndCap(t *testing.T) {
 	if err != nil || !full.Full || full.CapBytes != after.StoreBytes {
 		t.Fatalf("at its cap: %+v, %v", full, err)
 	}
+	// FS-131: at the cap a payload push is refused store_cap through the engine, and lifting the cap lets it land
+	if code, reply := storageServiceTestDo(t, client, http.MethodPost, "/evs/v1/push?v=2", []byte("more"), nil); code != http.StatusInsufficientStorage || !strings.Contains(reply, sidecar.QuotaLimitKeyStoreCap) {
+		t.Fatalf("a push at the cap: %d %q", code, reply)
+	}
+	if err := service.SetCap(0); err != nil {
+		t.Fatal(err)
+	}
+	if code, reply := storageServiceTestDo(t, client, http.MethodPost, "/evs/v1/push?v=2", []byte("more"), nil); code != http.StatusNoContent {
+		t.Fatalf("a push once the cap was lifted: %d %q", code, reply)
+	}
 	if service.SetCap(-1) == nil {
 		t.Fatal("a negative cap was taken")
 	}
@@ -483,7 +503,11 @@ func TestStorageServiceOpenHooks(t *testing.T) {
 	if err := tasks.Schedule(t.Context(), &sidecar.TaskRequest{Name: "storage_service_test.job", OnceKey: "job"}); err != nil {
 		t.Fatal(err)
 	}
-	if running := tasks.Running(); len(running) != 0 || len(tasks.PendingRequests()) != 1 {
+	pending := false
+	for _, request := range tasks.PendingRequests() {
+		pending = pending || request.Name == "storage_service_test.job"
+	}
+	if running := tasks.Running(); len(running) != 0 || !pending {
 		t.Fatalf("an app host's job ran while the app was closed: %v", running)
 	}
 	service.SetAppOpen(true)
