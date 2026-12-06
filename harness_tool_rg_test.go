@@ -830,30 +830,91 @@ func TestHarnessRgWorkspaceTrueMultilineDecodedProbe(t *testing.T) {
 	}
 }
 
-// Preserves an earlier file's output while admitting the selected multiline group as a unit.
-func TestHarnessRgWorkspaceTrueMultilineBinaryGroupBudget(t *testing.T) {
+// An unobserved NUL elsewhere does not change the cap for complete records in a selected group.
+// Receipt 2d292424b3ff2ab7c9c9cb45b29614098c5321195b345e351a691f04391522b6.
+func TestHarnessRgWorkspaceTrueMultilineBinaryRecordBudget(t *testing.T) {
 	const pattern = "needle\nsecond"
+	first := strings.Repeat("q\n", 36000) + pattern + "\n"
 	workspace := rgWalkWorkspaceFixture(t, map[string]string{
-		"prior": pattern + "\n",
-		"data":  strings.Repeat("q\n", 36000) + pattern + "\nq\x00q\n",
+		"text": first + "qqq\n",
+		"data": first + "q\x00q\n",
 	})
-	const prior = "prior:1:needle\nprior:2:second\n"
-	const group = "data:36001:needle\ndata:36002:second\n"
-	for _, cell := range []struct {
-		available int
-		text      string
-	}{
-		{len(group), prior + group},
-		{len(group) - 1, prior},
-	} {
-		settings := DefaultHarnessSettings()
-		settings.OutputByteCount = harnessRgResultFooterBytes + len(prior) + cell.available
-		agent := harnessRgTestAgent(t, workspace, settings)
-		result := harnessRgTestCall(t, agent, "-nU", pattern, "prior", "data", "missing")
-		want := cell.text + harnessRgStopPrefix + harnessRgOutputLimit + harnessRgStopSuffix
+	const record = "36001:needle\n"
+	settings := DefaultHarnessSettings()
+	settings.OutputByteCount = harnessRgResultFooterBytes + len(record)
+	agent := harnessRgTestAgent(t, workspace, settings)
+	for _, path := range []string{"text", "data"} {
+		result := harnessRgTestCall(t, agent, "-nU", pattern, path)
+		want := record + harnessRgStopPrefix + harnessRgOutputLimit + harnessRgStopSuffix
 		if result.text != want || len(result.message(0, true).Text()) > settings.OutputByteCount {
-			t.Errorf("rg at %d group bytes emitted %q, want %q", cell.available, result.text, want)
+			t.Errorf("rg on %s at one record emitted %q, want %q", path, result.text, want)
 		}
 		harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
 	}
+}
+
+// Only-matching rediscovery still applies to selections made by multiline inversion.
+// Receipt f4ef6cb036a20896cca3670560a204eb27721a96dd4594c661c5bf727c9186a9.
+func TestHarnessRgWorkspaceTrueMultilineBinaryInvertedOnlyMatching(t *testing.T) {
+	const text = "x\npre a\nb\n"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"clean":       text,
+		"binary/data": text + strings.Repeat("q", 65536) + "\x00\n",
+	})
+	agent := harnessRgTestAgent(t, workspace, nil)
+	for _, cell := range []struct {
+		path string
+		text string
+	}{
+		{"clean", "2:a\n3:b\n"},
+		{"binary/data", "2:a\n3:b\n" + `binary file matches (found "\0" byte around offset 65546)` + "\n"},
+		{"binary", "binary/data:2:a\nbinary/data:3:b\n" + `binary/data: WARNING: stopped searching binary file after match (found "\0" byte around offset 65546)` + "\n"},
+	} {
+		result := harnessRgTestCall(t, agent, "-Unvom1", "x|a\nb", cell.path)
+		if result.text != cell.text {
+			t.Errorf("inverted only-matching rg on %s produced %q, want %q", cell.path, result.text, cell.text)
+		}
+		harnessRgTestStatus(t, result, 0, "")
+	}
+}
+
+// Settles the selected group and its after-context before searching a long nonmatching tail.
+// Receipt e2593a82b73a5432d8899bfb83abf882b77924395337b5a46d6b8a256b464afe.
+func TestHarnessRgWorkspaceTrueMultilineBinaryStopsBeforeTail(t *testing.T) {
+	tail := strings.Repeat("x", 70000) + "\x00"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{
+		"late":    "hit\ncontext\n" + tail,
+		"limited": "hit\nsecond\n" + tail,
+	})
+	const stdout = "1:hit\n2-context\n"
+	settings := DefaultHarnessSettings()
+	settings.OutputByteCount = harnessRgResultFooterBytes + len(stdout)
+	agent := harnessRgTestAgent(t, workspace, settings)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	scanCtx := &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
+	call := &HarnessPiToolCall{
+		Id: "rg-frontier", Name: HarnessToolRg,
+		Arguments: []byte(`{"args":["-UnoA1","hit|\nq","late"]}`),
+	}
+	result := agent.runCall(scanCtx, nil, call)
+	want := stdout + harnessRgStopPrefix + harnessRgOutputLimit + harnessRgStopSuffix
+	if result.isError || ctx.Err() != nil || result.text != want {
+		t.Fatalf("rg at the exact frontier cap produced %q with context error %v, want %q", result.text, ctx.Err(), want)
+	}
+	harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
+
+	open := harnessRgTestAgent(t, workspace, nil)
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	scanCtx = &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
+	if result := open.runCall(scanCtx, nil, call); !result.isError || !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("the uncapped control did not reach the late cancellation: %+v, %v", result, ctx.Err())
+	}
+
+	limited := harnessRgTestCall(t, open, "-Uno", "-m1", "-A1", "hit|second|\nq", "limited")
+	if want := "1:hit\n2:second\n"; limited.text != want {
+		t.Errorf("rg after its match quota produced %q, want %q", limited.text, want)
+	}
+	harnessRgTestStatus(t, limited, 0, "")
 }
