@@ -131,6 +131,7 @@ type calendarNativeWriteEffect struct {
 	attempt   *calendarWriteAttempt
 }
 
+// Wraps a native Calendar Add's effect when the Sidecar has a stock approval gate.
 func newCalendarNativeWriteEffect(sidecar *Sidecar, effect SidecarEffect) *calendarNativeWriteEffect {
 	calendar, ok := effect.(*CalendarWriteEffect)
 	if sidecar == nil || !ok {
