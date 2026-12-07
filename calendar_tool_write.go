@@ -842,6 +842,16 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 		item.answer.State = CalendarStatePending
 	}
 	effect := self.writeEffect()
+	var nativeAdd bool
+	var sidecar *Sidecar
+	var nativeEffect *calendarNativeWriteEffect
+	if result.Tool == CalendarToolAdd {
+		sidecar, nativeAdd = calendarNativeAddSidecar(ctx, env)
+		nativeEffect = newCalendarNativeWriteEffect(sidecar, effect)
+		if nativeEffect != nil {
+			effect = nativeEffect
+		}
+	}
 	outcome, err := env.Authorize(ctx, &HarnessAuthorizeRequest{
 		Kind:           SidecarActionCalendarWrite,
 		Action:         stored,
@@ -862,18 +872,15 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	// each event's answer from the use's receipts, as the component's dispatch left them (the action's events are the
 	// live items, in order)
 	var verified *CalendarWriteAnswers
-	if result.Tool == CalendarToolAdd {
-		sidecar, native := calendarNativeAddSidecar(ctx, env)
-		if native {
-			if sidecar != nil {
-				verified = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, effect)
+	if nativeAdd {
+		if nativeEffect != nil {
+			verified = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
+		}
+		if verified == nil {
+			for _, item := range live {
+				item.answer.State = CalendarStateUncertain
 			}
-			if verified == nil {
-				for _, item := range live {
-					item.answer.State = CalendarStateUncertain
-				}
-				return calendarToolWriteResult(result)
-			}
+			return calendarToolWriteResult(result)
 		}
 	}
 	answers := verified

@@ -838,7 +838,11 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 		if err := approval.gate.Authorize(ctx, action, nil); err != nil {
 			return nil, err
 		}
-		effectRan = request.Effect.(*CalendarWriteEffect).Answers() != nil
+		effect, ok := request.Effect.(*calendarNativeWriteEffect)
+		if !ok || effect.runCount > 1 {
+			t.Fatal("the stock gate did not receive one native effect")
+		}
+		effectRan = effect.runCount == 1
 		nativeOutcome = action.Outcome
 		return nativeOutcome, nil
 	}
@@ -848,6 +852,14 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 		result.Events[4].State != CalendarStateUncertain {
 		t.Fatal("the live effect confused a decline with a conflict or an unresolved write")
 	}
+	unresolved := nativeOutcome
+	unbound, result := write(ctx, func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+		return unresolved, nil
+	})
+	if unbound.calendarProposals != nil || result.Events[2].State != CalendarStateUncertain {
+		t.Fatal("an unresolved outcome without this caller's live attempt showed a decline")
+	}
+
 	settledReceipt := *savedReceipts[2]
 	settledReceipt.State, settledReceipt.Answer = CalendarReceiptDone, CalendarReceiptAnswerApplied
 	if err := approval.ledger.Append(approvalId, &settledReceipt); err != nil {
@@ -1003,8 +1015,8 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	}
 }
 
-// A second approver's choice comes too late to change the saved first attempt. On a later outcome whose signer set
-// is ambiguous, the first approval's selected but unsent item can be uncertain, while its actual decline stays.
+// Earlier unresolved outcomes cannot lend their key to another caller. The actual later stock effect has both signed
+// selections and can show the second member's decline. An unbound recovery still requires an unambiguous selection.
 func TestCalendarDeclineEvidenceUsesRecordedAttempt(t *testing.T) {
 	approval := newTestApprovalWorld(t)
 	approval.states.approvers = append(approval.states.approvers, approval.spend.other)
@@ -1055,17 +1067,56 @@ func TestCalendarDeclineEvidenceUsesRecordedAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	component := &CalendarComponent{}
-	check := func(want string) {
+	forbidden := errors.New("a saved Calendar use should need no link or provider")
+	component, err := NewCalendarComponent(&CalendarComponentArgs{
+		Links:     func() (CalendarToolLinks, error) { return nil, forbidden },
+		Transport: func() (*CalendarTransport, error) { return nil, forbidden },
+		Ledger:    func() (*ApprovalLedger, error) { return approval.ledger, nil },
+		Clock:     approval.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUnbound := func() {
 		t.Helper()
 		state := approval.state(approvalId)
-		answers := component.calendarAnswersFromLedger(stored, asked, state, state.FindReserve(actionId[:]), state.Outcome(actionId[:]))
-		if answers == nil || len(answers.Events) != 3 || answers.Events[0].State != string(CalendarReceiptSending) ||
-			answers.Events[1].State != want || answers.Events[2].State != calendarWriteDeclined {
-			t.Fatalf("the recorded attempt did not keep the item %s and its distinct decline: %+v", want, answers)
+		if component.calendarAnswersFromLedger(stored, asked, state, state.FindReserve(actionId[:]), state.Outcome(actionId[:]), nil) != nil {
+			t.Fatal("an unbound unresolved attempt gained a result from a later signer")
 		}
 	}
-	check(calendarWriteUnsent)
+	checkUnbound()
 	record()
-	check(string(CalendarReceiptUncertain))
+	checkUnbound()
+
+	if err := approval.ledger.Append(approvalId, &CalendarReceipt{ActionId: actionId[:], Index: 0,
+		Operation: event.GetOperation(), Uid: event.GetUid(), State: CalendarReceiptDone}); err != nil {
+		t.Fatal(err)
+	}
+	effect := &calendarNativeWriteEffect{gate: approval.gate, component: component}
+	action := approval.action(stored)
+	action.Effect = effect
+	if err := approval.gate.Authorize(ctx, action, nil); err != nil || action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
+		t.Fatalf("the actual two-signer spend failed: %v", err)
+	}
+	state := approval.state(approvalId)
+	reserve, recorded := state.FindReserve(actionId[:]), state.Outcome(actionId[:])
+	attempt := effect.attemptFor(state, recorded, key[:])
+	if attempt == nil || effect.runCount != 1 || len(attempt.spend.Decisions) != 2 {
+		t.Fatal("the two-signer effect did not retain exactly one native attempt")
+	}
+	answers := component.calendarAnswersFromLedger(stored, asked, state, reserve, recorded, attempt)
+	if answers == nil || len(answers.Events) != 3 || answers.Events[0].State != string(CalendarReceiptDone) ||
+		answers.Events[1].State != calendarWriteDeclined || answers.Events[2].State != calendarWriteDeclined {
+		t.Fatal("the bound native attempt lost the later signer's actual decline")
+	}
+	legacy := component.calendarAnswersFromLedger(stored, asked, state, reserve, recorded, nil)
+	if legacy == nil || len(legacy.Events) != 3 || legacy.Events[0].State != string(CalendarReceiptDone) ||
+		legacy.Events[1].State != string(CalendarReceiptUncertain) || legacy.Events[2].State != calendarWriteDeclined {
+		t.Fatal("restoring the final result lost its proved write or asserted an ambiguous decline")
+	}
+	record()
+	later := approval.state(approvalId)
+	if effect.attemptFor(later, later.Outcome(actionId[:]), key[:]) != nil {
+		t.Fatal("the live witness survived a competing outcome row")
+	}
 }

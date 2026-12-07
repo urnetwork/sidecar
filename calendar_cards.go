@@ -9,9 +9,11 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -111,12 +113,84 @@ func calendarNativeAddSidecar(ctx context.Context, env *CalendarToolEnv) (*Sidec
 	return sidecar, true
 }
 
+// The private witness of one native effect invocation, before the stock gate records its outcome.
+type calendarWriteAttempt struct {
+	spend            *ApprovalSpend
+	effectKey        []byte
+	nextOutcomeIndex int
+	answers          []byte
+}
+
+// Passes the stock gate's call through to the Calendar effect. Its temporary witness belongs to this caller alone.
+type calendarNativeWriteEffect struct {
+	gate      *ApprovalGate
+	component *CalendarComponent
+
+	stateLock sync.Mutex
+	runCount  int
+	attempt   *calendarWriteAttempt
+}
+
+func newCalendarNativeWriteEffect(sidecar *Sidecar, effect SidecarEffect) *calendarNativeWriteEffect {
+	calendar, ok := effect.(*CalendarWriteEffect)
+	if sidecar == nil || !ok {
+		return nil
+	}
+	gate, err := sidecar.ApprovalGate()
+	if err != nil {
+		return nil
+	}
+	return &calendarNativeWriteEffect{gate: gate, component: calendar.component}
+}
+
+// See SidecarEffect. Delegates one invocation, preserving the answer and error the gate already handles.
+func (self *calendarNativeWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	self.stateLock.Lock()
+	self.runCount += 1
+	self.attempt = nil
+	self.stateLock.Unlock()
+
+	spend, ok := ApprovalSpendFromContext(ctx)
+	if ok {
+		ctx = withApprovalSpend(ctx, spend)
+		spend, _ = ApprovalSpendFromContext(ctx)
+	}
+	effect := self.component.Effect()
+	ref, err := effect.Run(ctx, effectKey)
+	answers := effect.Answers()
+	if !ok || answers == nil {
+		return ref, err
+	}
+	encoded, encodeErr := json.Marshal(answers)
+	state, stateErr := self.gate.args.Ledger.State(spend.ApprovalId)
+	if encodeErr == nil && stateErr == nil {
+		self.stateLock.Lock()
+		if self.runCount == 1 {
+			self.attempt = &calendarWriteAttempt{spend: spend, effectKey: bytes.Clone(effectKey),
+				nextOutcomeIndex: len(state.Outcomes), answers: encoded}
+		}
+		self.stateLock.Unlock()
+	}
+	return ref, err
+}
+
+// One invocation and its exact next outcome. A coalesced caller or a turnover has no live witness here.
+func (self *calendarNativeWriteEffect) attemptFor(state *ApprovalLedgerState, recorded *ApprovalOutcome, key []byte) *calendarWriteAttempt {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	attempt := self.attempt
+	if attempt == nil || attempt.spend.ApprovalId != state.ApprovalId || !bytes.Equal(attempt.effectKey, key) ||
+		len(state.Outcomes) != attempt.nextOutcomeIndex+1 || state.Outcomes[attempt.nextOutcomeIndex] != recorded {
+		return nil
+	}
+	return attempt
+}
+
 // Reads a native Add's saved use and Calendar receipts. The gate's key locates the use, while the decisions and
 // receipts determine its answer. Reading the use can neither run its effect nor open a calendar link.
 func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *CalendarToolEnv, stored *StoredCanonicalAction,
-	outcome *SidecarOutcome, effect SidecarEffect) *CalendarWriteAnswers {
-	calendar, ok := effect.(*CalendarWriteEffect)
-	if !ok || outcome == nil || len(outcome.effectKey) != recordHashByteCount {
+	outcome *SidecarOutcome, effect *calendarNativeWriteEffect) *CalendarWriteAnswers {
+	if effect == nil || outcome == nil || len(outcome.effectKey) != recordHashByteCount {
 		return nil
 	}
 	core, err := sidecar.CalendarTools()
@@ -124,10 +198,10 @@ func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *C
 		return nil
 	}
 	gate, err := sidecar.ApprovalGate()
-	if err != nil {
+	if err != nil || gate != effect.gate {
 		return nil
 	}
-	ledger, err := calendar.component.ledger()
+	ledger, err := effect.component.ledger()
 	if err != nil || ledger != gate.args.Ledger {
 		return nil
 	}
@@ -151,7 +225,8 @@ func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *C
 			recorded == nil || recorded.State != outcome.State {
 			return nil
 		}
-		return calendar.component.calendarAnswersFromLedger(stored, request, state, reserve, recorded)
+		attempt := effect.attemptFor(state, recorded, key[:])
+		return effect.component.calendarAnswersFromLedger(stored, request, state, reserve, recorded, attempt)
 	}
 	return nil
 }
@@ -175,13 +250,27 @@ func calendarLedgerBeforeOutcome(state *ApprovalLedgerState, recorded *ApprovalO
 
 // Rebuilds what the reserved use came to from one ledger read, including which items its approving set left out.
 func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonicalAction, request *StoredApprovalRequest,
-	state *ApprovalLedgerState, reserve *ApprovalReserve, recorded *ApprovalOutcome) *CalendarWriteAnswers {
+	state *ApprovalLedgerState, reserve *ApprovalReserve, recorded *ApprovalOutcome, attempt *calendarWriteAttempt) *CalendarWriteAnswers {
+	if attempt == nil && !recorded.State.final() {
+		return nil
+	}
 	state = calendarLedgerBeforeOutcome(state, recorded)
 	if state == nil {
 		return nil
 	}
 	spend := &ApprovalSpend{ApprovalId: state.ApprovalId, Action: stored.Bytes}
 	kept, _ := approvalKeptDecisions(state)
+	if attempt != nil {
+		if !bytes.Equal(attempt.spend.Action, stored.Bytes) || len(kept) < len(attempt.spend.Decisions) {
+			return nil
+		}
+		for i, decision := range attempt.spend.Decisions {
+			if !bytes.Equal(decision, kept[i].stored) {
+				return nil
+			}
+		}
+		kept = kept[:len(attempt.spend.Decisions)]
+	}
 	for _, decision := range kept {
 		if !decision.decision.Binds(request) {
 			return nil
@@ -206,20 +295,22 @@ func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonical
 	}
 	rebuilt, err := self.outcome(use, receipts)
 	if err != nil || rebuilt.State != recorded.State ||
-		(len(recorded.EffectRef) != 0 && !bytes.Equal(recorded.EffectRef, rebuilt.EffectRef)) {
+		(len(recorded.EffectRef) != 0 && !bytes.Equal(recorded.EffectRef, rebuilt.EffectRef)) ||
+		(attempt != nil && !bytes.Equal(attempt.answers, rebuilt.EffectRef)) {
 		return nil
 	}
 	answers := &CalendarWriteAnswers{}
 	if err := jsonv2.Unmarshal(rebuilt.EffectRef, answers); err != nil {
 		return nil
 	}
-	// The gate includes the first kept approval on every spend. A later approval can narrow its selection while an
-	// effect runs, and the ledger does not record which later decisions the attempt saw. Where only a later choice
-	// excludes an item, the reconstructed selection cannot establish that attempt's decline.
-	firstSelection := kept[0].decision.Decision.GetSelected()
-	for _, answer := range answers.Events {
-		if answer.State == calendarWriteDeclined && slices.Contains(firstSelection, answer.Index) {
-			answer.State = string(CalendarReceiptUncertain)
+	if attempt == nil {
+		// Every spend includes the first kept approval. A later signer can narrow its selection during an effect,
+		// so only the first approval can prove an exclusion when reopening with no live witness.
+		firstSelection := kept[0].decision.Decision.GetSelected()
+		for _, answer := range answers.Events {
+			if answer.State == calendarWriteDeclined && slices.Contains(firstSelection, answer.Index) {
+				answer.State = string(CalendarReceiptUncertain)
+			}
 		}
 	}
 	return answers
