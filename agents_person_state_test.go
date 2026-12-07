@@ -816,10 +816,11 @@ func TestAgentsPersonWatchBaselineWaitsForSilentSeenWrite(t *testing.T) {
 	if err != nil || waiting || claim == nil {
 		t.Fatalf("the silent claim was refused: %+v, %t, %v", claim, waiting, err)
 	}
-	settled := sync.OnceFunc(func() { silent.releaseMessage(key, claim, false) })
+	marked := false
+	settled := sync.OnceFunc(func() { silent.releaseMessage(key, claim, false, marked) })
 	defer settled()
-	if baselined, err := silent.baselineForMessage(directory, claim); err != nil || baselined {
-		t.Fatalf("the message should precede the baseline: %t, %v", baselined, err)
+	if baselined, waiting, err := silent.baselineForMessage(directory, claim); err != nil || baselined || waiting {
+		t.Fatalf("the message should precede the baseline: %t, %t, %v", baselined, waiting, err)
 	}
 	publisher, passed := env.beginDelivery(nil, nil)
 	env.awaitDeliveryPass(passed, nil)
@@ -829,9 +830,145 @@ func TestAgentsPersonWatchBaselineWaitsForSilentSeenWrite(t *testing.T) {
 	if err := seen.Take(agentsPersonSeenName, key.thread, key.message); err != nil {
 		t.Fatal(err)
 	}
+	marked = true
 	settled()
 	env.awaitDeliveryPass(passed, nil)
 	if baselined, _, err := publisher.baselined(); err != nil || !baselined {
 		t.Fatalf("the baseline did not publish after the write: %t, %v", baselined, err)
 	}
+}
+
+type testAgentsPersonBaselineRepo struct {
+	AgentsRepoAccess
+	agentsRepoSubscriber
+	listInbox func(context.Context) bool
+}
+
+func (self testAgentsPersonBaselineRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if args.Path == agentInboxDirectory && !self.listInbox(ctx) {
+		return nil, ErrEvsPathAbsent
+	}
+	return self.AgentsRepoAccess.List(ctx, args)
+}
+
+// A publisher's empty listing cannot clear a silent marker that another watch classified but could not write.
+// It retries that marker by identity after the original watch closes.
+func TestAgentsPersonWatchBaselineRetriesFailedSilentMarker(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	historical, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{To: "builder", Body: "before baseline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoId, err := env.reader.AgentRepo(env.ctx, "builder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadId, err := ParseAgentThreadId(historical.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageId, err := ParseAgentMessageId(historical.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	var firstList, hideHistory atomic.Bool
+	repo := env.reader.args.Repo
+	env.reader.args.Repo = func(id Id) AgentsRepoAccess {
+		access := repo(id)
+		if id != repoId {
+			return access
+		}
+		return testAgentsPersonBaselineRepo{
+			AgentsRepoAccess: access, agentsRepoSubscriber: access.(agentsRepoSubscriber),
+			listInbox: func(ctx context.Context) bool {
+				if firstList.CompareAndSwap(false, true) {
+					close(entered)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+					return false
+				}
+				return !hideHistory.Load()
+			},
+		}
+	}
+
+	commitFailed := errors.New("silent marker commit failed")
+	var allowCommit atomic.Bool
+	var attempts atomic.Int32
+	store := env.reader.args.Store
+	env.reader.args.Store = func() (SidecarStore, error) {
+		current, err := store()
+		if err != nil {
+			return nil, err
+		}
+		return testAgentsPersonSeenStore{SidecarStore: current, name: historical.Thread + ".json", refuse: func() error {
+			attempts.Add(1)
+			if !allowCommit.Load() {
+				return commitFailed
+			}
+			return nil
+		}}, nil
+	}
+
+	received := make(chan string, 4)
+	deliver := func(message *AgentThreadMessage, _ *AgentNotification) error {
+		received <- message.IdHex
+		return nil
+	}
+	publisher, publishing := env.beginDelivery(nil, deliver)
+	select {
+	case <-entered:
+	case <-env.ctx.Done():
+		t.Fatal("the publisher did not read its empty inbox")
+	}
+	original, originalPass := env.beginDelivery(nil, deliver)
+	env.awaitDeliveryPass(originalPass, commitFailed)
+	original.Close()
+	hideHistory.Store(true)
+	resume()
+	env.awaitDeliveryPass(publishing, commitFailed)
+	if baselined, _, err := publisher.baselined(); err != nil || baselined {
+		t.Fatalf("the baseline passed a failed silent marker: %t, %v", baselined, err)
+	}
+	testAgentsPersonExpectMessages(t, received)
+
+	clock := env.world.timers
+	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(env.world.settings.WatchRetryWait - time.Nanosecond)
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("the publisher retried before its backoff elapsed: %d attempts", got)
+	}
+	allowCommit.Store(true)
+	clock.Advance(time.Nanosecond)
+	env.awaitDeliveryPass(publishing, nil)
+	if got := attempts.Load(); got != 3 {
+		t.Fatalf("the absent historical message should have had one successful retry, got %d attempts", got)
+	}
+	seen := &agentsStoreTaken{client: env.reader}
+	if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || !taken {
+		t.Fatalf("the omitted historical marker was not committed: %t, %v", taken, err)
+	}
+	if baselined, _, err := publisher.baselined(); err != nil || !baselined {
+		t.Fatalf("the baseline did not finish after the retry: %t, %v", baselined, err)
+	}
+	hideHistory.Store(false)
+	publisher.Poke()
+	env.awaitDeliveryPass(publishing, nil)
+	testAgentsPersonExpectMessages(t, received)
+
+	fresh, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{To: "builder", Body: "after baseline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.awaitDeliveryPass(publishing, nil)
+	testAgentsPersonExpectMessages(t, received, fresh.Id)
 }
