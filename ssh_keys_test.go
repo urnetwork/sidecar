@@ -7,8 +7,10 @@ package sidecar
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -34,23 +36,15 @@ func TestSshSettingsDefaults(t *testing.T) {
 
 // Reopening or renewing the client keeps the key, and a signing handle ends with its enrollment.
 func TestSshKeyMadeOnceAndKept(t *testing.T) {
-	device, _, _ := newIdentityTestSidecar(t)
-	identity := device.Identity()
-	device.networkId = &identity.NetworkId
+	instance, enrollment := newTestSshLocalEnrollment(t)
+	networkId := enrollment.binding.NetworkId
+	device := newTestSshEnrolledSidecar(t, instance, networkId)
 	keys := testSshComponent(t, device)
 	first, err := keys.Signer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	secrets := device.coreSecrets
-	reopened := newSidecarBase(nil, cheapKeychainSettings())
-	reopened.networkId = &identity.NetworkId
-	if !reopened.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
-		t.Fatal("cannot open the fixture's keychain")
-	}
-	if err := reopened.adoptIdentity(secrets); err != nil {
-		t.Fatal(err)
-	}
+	reopened := newTestSshEnrolledSidecar(t, instance, networkId)
 	device.Close()
 	message := []byte("a synthetic SSH signature check")
 	if signature, err := first.Sign(nil, message); signature != nil || !errors.Is(err, ErrSidecarClosed) {
@@ -68,10 +62,31 @@ func TestSshKeyMadeOnceAndKept(t *testing.T) {
 	if err != nil || second.PublicKey().Verify(message, signature) != nil {
 		t.Fatalf("the kept key could not sign: %v", err)
 	}
-	newOwner := identity.clone()
-	newOwner.ClientId = testConfigId("ssh renewed client")
-	newOwner.Generation++
-	reopened.setIdentity(secrets, newOwner)
+	nextKeys, err := enrollment.keys.withNewClientKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nextKeys.erase()
+	replacement := *enrollment.binding
+	replacement.ClientId = NewId()
+	replacement.Generation++
+	replacement.IssuedAt = reopened.clock.Now()
+	testPersistSshEnrollment(t, enrollment.secrets, nextKeys, &replacement)
+	if err := reopened.adoptIdentity(enrollment.secrets); err != nil {
+		t.Fatal(err)
+	}
+	reopened.publishPausedEnrollment(replacement.Generation)
+	if signer, err := reopenedKeys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("a signer issued before the network record committed: %v", err)
+	}
+	record, ok := reopened.networkRecordOf(networkId)
+	if !ok {
+		t.Fatal("the fixture's network record is absent")
+	}
+	record.ClientId, record.Generation = replacement.ClientId, replacement.Generation
+	if err := instance.RecordNetwork(record); err != nil {
+		t.Fatal(err)
+	}
 	if signature, err := second.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
 		t.Fatalf("an old generation's signing handle gave %v", err)
 	}
@@ -81,21 +96,120 @@ func TestSshKeyMadeOnceAndKept(t *testing.T) {
 	}
 }
 
+// A loaded identity does not authorize creation or signing without its live lifecycle and matching committed token.
+func TestSshKeyRequiresCommittedEnrollment(t *testing.T) {
+	instance, enrollment := newTestSshLocalEnrollment(t)
+	networkId, clientId := enrollment.binding.NetworkId, enrollment.binding.ClientId
+	device := newTestSshEnrolledSidecar(t, instance, networkId)
+	keys := testSshComponent(t, device)
+	for _, token := range []string{
+		testSshTokenOf(networkId, testConfigId("ssh unrelated client"), device.clock.Now(), time.Hour),
+		testSshTokenOf(testConfigId("ssh unrelated network"), clientId, device.clock.Now(), time.Hour),
+		testSshTokenOf(networkId, clientId, device.clock.Now(), -time.Hour),
+	} {
+		if err := persistSidecarByJwt(enrollment.secrets, token); err != nil {
+			t.Fatal(err)
+		}
+		if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+			t.Fatalf("an invalid client token admitted a signer: %v", err)
+		}
+	}
+	if err := enrollment.secrets.Delete(sidecarByJwtRecordName); err != nil {
+		t.Fatal(err)
+	}
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("a missing client token admitted a signer: %v", err)
+	}
+	if err := persistSidecarByJwt(enrollment.secrets, enrollment.token); err != nil {
+		t.Fatal(err)
+	}
+	record, err := enrollment.secrets.Get(sidecarIdentityRecordName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(record)
+	corrupt := bytes.Clone(record)
+	defer clear(corrupt)
+	corrupt[len(corrupt)-1] ^= 1
+	if err := enrollment.secrets.Put(sidecarIdentityRecordName, corrupt); err != nil {
+		t.Fatal(err)
+	}
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("a binding with a corrupted signature admitted a signer: %v", err)
+	}
+	if names, err := enrollment.secrets.List("ssh/client/"); err != nil || len(names) != 0 {
+		t.Fatalf("an incomplete enrollment created an SSH key: %v", err)
+	}
+	if err := enrollment.secrets.Put(sidecarIdentityRecordName, record); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := keys.Signer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := persistSidecarByJwt(enrollment.secrets, testSshTokenOf(networkId, clientId, device.clock.Now(), 2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	message := []byte("synthetic SSH signature after a token refresh")
+	if signature, err := signer.Sign(nil, message); err != nil || signer.PublicKey().Verify(message, signature) != nil {
+		t.Fatalf("a token refresh for the same client ended its signing handle: %v", err)
+	}
+	device.generationRefused(device.Identity().Generation)
+	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("an ended generation signed before the state changed: %v", err)
+	}
+	if !device.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: device.Identity().Generation}) {
+		t.Fatal("cannot suspend the fixture's credential")
+	}
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("an unenrolled cached identity admitted a signer: %v", err)
+	}
+	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("the old handle signed after the credential ended: %v", err)
+	}
+}
+
+// A retained signing handle cannot sign across a lock and unlock, even for the same persisted client.
+func TestSshKeySigningHandleEndsAtKeychainLock(t *testing.T) {
+	instance, enrollment := newTestSshLocalEnrollment(t)
+	device := newTestSshEnrolledSidecar(t, instance, enrollment.binding.NetworkId)
+	keys := testSshComponent(t, device)
+	signer, err := keys.Signer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance.Lock()
+	message := []byte("synthetic SSH signature after keychain reopen")
+	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("an issued handle accessed the locked keychain: %v", err)
+	}
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("an issued handle crossed an ended keychain opening: %v", err)
+	}
+	current, err := keys.Signer()
+	if err != nil || !bytes.Equal(signer.PublicKey().Marshal(), current.PublicKey().Marshal()) {
+		t.Fatalf("an unlocked keychain did not reopen the original SSH key: %v", err)
+	}
+}
+
 // A malformed keychain value is a failed read and does not authorize a replacement.
 func TestSshKeyDoesNotOverwriteCorruptRecord(t *testing.T) {
-	device, _, _ := newIdentityTestSidecar(t)
+	instance, enrollment := newTestSshLocalEnrollment(t)
+	device := newTestSshEnrolledSidecar(t, instance, enrollment.binding.NetworkId)
 	identity := device.Identity()
-	device.networkId = &identity.NetworkId
 	name := "ssh/client/" + identity.SidecarId.String()
 	corrupt := []byte{1, 2, 3}
-	if err := device.coreSecrets.Put(name, corrupt); err != nil {
+	if err := enrollment.secrets.Put(name, corrupt); err != nil {
 		t.Fatal(err)
 	}
 	keys := testSshComponent(t, device)
 	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSidecarStoreFailed) {
 		t.Fatalf("a malformed key record gave %v", err)
 	}
-	if current, err := device.coreSecrets.Get(name); err != nil || !bytes.Equal(current, corrupt) {
+	if current, err := enrollment.secrets.Get(name); err != nil || !bytes.Equal(current, corrupt) {
 		t.Fatalf("a malformed key record was changed: %v", err)
 	}
 }
@@ -112,6 +226,12 @@ func TestSshKeyRegisteredOnce(t *testing.T) {
 	if names, err := device.coreSecrets.List("ssh/client/"); err != nil || len(names) != 0 || len(transport.posts) != 0 {
 		t.Fatalf("an unconfirmed request changed local or signed state: %v", err)
 	}
+	token := device.sidecarApi.currentByJwt()
+	device.sidecarApi.SetByJwt(testSshTokenOf(net.networkId, testConfigId("different installed client"), device.clock.Now(), time.Hour))
+	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); !errors.Is(err, ErrSshKeyRefused) || len(transport.posts) != 0 {
+		t.Fatalf("a credential for another client did not stop a registration: %v, %d posts", err, len(transport.posts))
+	}
+	device.sidecarApi.SetByJwt(token)
 	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -131,22 +251,72 @@ func TestSshKeyRegisteredOnce(t *testing.T) {
 	}
 }
 
-// A lost config post leaves the signed statement for a replacement component to send again.
+// A reply lost after the server applied the signed registration leaves the exact bytes for a retry. The local
+// follower starts behind the committed entry, so it cannot satisfy that retry by reading the local row.
 func TestSshKeyRegistrationRetriesExactPendingBytes(t *testing.T) {
-	device, _, _, transport := newTestSshRegistration(t)
-	transport.lose = true
+	device, net, client, transport := newTestSshRegistration(t)
+	transport.loseReply = true
 	keys := testSshComponent(t, device)
 	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
 		t.Fatalf("the lost reply gave %v", err)
 	}
-	if err := testSshComponent(t, device).Register(t.Context(), SidecarActConfirmed, nil); err != nil {
+	if len(transport.posts) != 1 {
+		t.Fatalf("the first call made %d posts", len(transport.posts))
+	}
+	keyId := newTestSshRegisteredKey(t, transport.posts[0]).GetKeyId()
+	beforeRetry := net.log.Pin()
+	if net.log.State().RegisteredKey(keyId) == nil || client.State().RegisteredKey(keyId) != nil {
+		t.Fatal("the signed row must be committed at the server and absent from the local follower before retry")
+	}
+	device.Close()
+	device.instance.Lock()
+	if err := device.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newTestSshRegistrationSidecar(t, device.instance, client, transport)
+	if err := testSshComponent(t, reopened).Register(t.Context(), SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(transport.posts) != 2 || !bytes.Equal(transport.posts[0], transport.posts[1]) {
 		t.Fatalf("the retry signed different bytes or made the wrong number of posts: %d", len(transport.posts))
 	}
-	if pending, err := device.pendingStatements(); err != nil || len(pending) != 0 {
+	if !proto.Equal(net.log.Pin(), beforeRetry) || client.State().RegisteredKey(keyId) == nil {
+		t.Fatal("retry did not confirm the original entry at the local follower")
+	}
+	if pending, err := reopened.pendingStatements(); err != nil || len(pending) != 0 {
 		t.Fatalf("the applied statement remains pending: %v", err)
+	}
+}
+
+// A locally registered ID cannot report success while the registry sees the public key under two live owners.
+func TestSshKeyRegistrationRejectsAmbiguousOwners(t *testing.T) {
+	device, net, client, transport := newTestSshRegistration(t)
+	keys := testSshComponent(t, device)
+	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(transport.posts) != 1 {
+		t.Fatalf("the first call made %d posts", len(transport.posts))
+	}
+	first := newTestSshRegisteredKey(t, transport.posts[0])
+	other, otherDevice := net.consentedMember("second SSH key owner")
+	secondKeyId := testConfigId("second owner of the same public key")
+	testFileSshKey(net, otherDevice, secondKeyId, first.GetPublicKey())
+	if err := transport.publish(); err != nil {
+		t.Fatal(err)
+	}
+	second := client.State().RegisteredKey(secondKeyId.Bytes())
+	if got := second.GetMemberId(); !bytes.Equal(got, other.Bytes()) ||
+		!bytes.Equal(second.GetSigner(), otherDevice.sidecarId.Bytes()) {
+		t.Fatal("the other signed registration did not apply")
+	}
+	public, err := ssh.NewPublicKey(ed25519.PublicKey(first.GetPublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTestSshUnknownKey(t, NewSshKeyRegistry(client), public)
+	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); !errors.Is(err, ErrSshKeyRefused) || len(transport.posts) != 1 {
+		t.Fatalf("an ambiguous key registration reported success or posted again: %v, %d posts", err, len(transport.posts))
 	}
 }
 
@@ -293,6 +463,92 @@ func testSshComponent(t *testing.T, device *Sidecar) *SshKeys {
 	return nil
 }
 
+// The synthetic binding, its protected token and the keys used to prepare a new client generation.
+type testSshEnrollment struct {
+	binding *SidecarIdentityBinding
+	secrets SidecarSecrets
+	keys    *sidecarIdentityKeys
+	token   string
+}
+
+// An enrollment with the older committed record whose generation appears only in the signed binding.
+func newTestSshLocalEnrollment(t *testing.T) (*SidecarInstance, *testSshEnrollment) {
+	t.Helper()
+	binding := testBindingFields()
+	binding.IssuedAt = time.Now()
+	keys, err := newSidecarIdentityKeys(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTestSshEnrollment(t, binding, keys, 0)
+}
+
+// Commits a signed binding and token to the synthetic instance's network, using the regular persistent records.
+func newTestSshEnrollment(t *testing.T, binding *SidecarIdentityBinding, keys *sidecarIdentityKeys,
+	recordGeneration int64,
+) (*SidecarInstance, *testSshEnrollment) {
+	t.Helper()
+	t.Cleanup(keys.erase)
+	instance, secrets := newIdentityTestSecrets(t, binding.NetworkId)
+	token := testPersistSshEnrollment(t, secrets, keys, binding)
+	if err := instance.RecordNetwork(SidecarNetworkRecord{
+		NetworkId:         binding.NetworkId,
+		SidecarId:         binding.SidecarId,
+		ClientId:          binding.ClientId,
+		ConnectInstanceId: testConfigId("SSH registration connect instance"),
+		Generation:        recordGeneration,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return instance, &testSshEnrollment{binding: binding, secrets: secrets, keys: keys, token: token}
+}
+
+// Seals both parts of an enrollment. The network record commits separately, as it does in enrollment.
+func testPersistSshEnrollment(t *testing.T, secrets SidecarSecrets, keys *sidecarIdentityKeys,
+	binding *SidecarIdentityBinding,
+) string {
+	t.Helper()
+	signed, err := NewSidecarIdentityBinding(binding, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persistSidecarIdentity(secrets, keys, signed); err != nil {
+		t.Fatal(err)
+	}
+	token := testSshTokenOf(binding.NetworkId, binding.ClientId, binding.IssuedAt, time.Hour)
+	if err := persistSidecarByJwt(secrets, token); err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// Reopens the stored client as a verified paused Sidecar without starting a connection or a run loop.
+func newTestSshEnrolledSidecar(t *testing.T, instance *SidecarInstance, networkId Id) *Sidecar {
+	t.Helper()
+	device := newSidecarBase(nil, cheapKeychainSettings())
+	t.Cleanup(device.Close)
+	device.instance = instance
+	device.networkId = &networkId
+	if err := device.adoptIdentity(instance.secrets(networkId, sidecarCoreSecretsNamespace)); err != nil {
+		t.Fatal(err)
+	}
+	identity := device.Identity()
+	if identity == nil {
+		t.Fatal("the fixture did not load its stored identity")
+	}
+	device.publishPausedEnrollment(identity.Generation)
+	if device.lifecycleState() != SidecarStateOffline {
+		t.Fatal("the fixture did not open its committed enrollment")
+	}
+	return device
+}
+
+// A synthetic stored or installed client token, dated against the fixture's clock.
+func testSshTokenOf(networkId Id, clientId Id, now time.Time, lifetime time.Duration) string {
+	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q}`,
+		NewId().String(), now.Add(-2*time.Hour).Unix(), now.Add(lifetime).Unix(), networkId, clientId))
+}
+
 // A confirmed follower over a synthetic, signed config log. No projection transport or follow loop runs.
 func newTestSshConfigClient(t *testing.T, net *testEnclaveNet) *ConfigClient {
 	t.Helper()
@@ -310,51 +566,64 @@ func newTestSshConfigClient(t *testing.T, net *testEnclaveNet) *ConfigClient {
 func newTestSshRegistration(t *testing.T) (*Sidecar, *testEnclaveNet, *ConfigClient, *testSshConfigTransport) {
 	t.Helper()
 	net := newTestEnclaveNet(t)
-	_, secrets := newIdentityTestSecrets(t, net.networkId)
 	binding := testBindingFields()
 	binding.NetworkId = net.networkId
 	binding.SidecarId = net.sponsorDevice.sidecarId
 	binding.IssuedAt = time.UnixMilli(net.timeMs)
 	_, clientSeed := testBindingSeeds()
 	identityKeys := &sidecarIdentityKeys{identitySeed: net.sponsorDevice.key.Seed(), clientKeySeed: clientSeed}
-	t.Cleanup(identityKeys.erase)
-	signed, err := NewSidecarIdentityBinding(binding, identityKeys.identitySeed, identityKeys.clientKeySeed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := persistSidecarIdentity(secrets, identityKeys, signed); err != nil {
-		t.Fatal(err)
-	}
-	device := newSidecarBase(nil, cheapKeychainSettings())
-	device.clock = newTestConfigClock()
-	device.networkId = &binding.NetworkId
-	if !device.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
-		t.Fatal("cannot open the fixture's keychain")
-	}
-	if err := device.adoptIdentity(secrets); err != nil {
-		t.Fatal(err)
-	}
+	instance, _ := newTestSshEnrollment(t, binding, identityKeys, binding.Generation)
 	client := newTestSshConfigClient(t, net)
+	local := net.newReader()
+	client.configLog.Store(local)
+	transport := &testSshConfigTransport{net: net, local: local}
+	return newTestSshRegistrationSidecar(t, instance, client, transport), net, client, transport
+}
+
+// Restores the enrolled client with a fresh API instance. The transport and follower keep their separate pins.
+func newTestSshRegistrationSidecar(t *testing.T, instance *SidecarInstance, client *ConfigClient, transport *testSshConfigTransport) *Sidecar {
+	t.Helper()
+	device := newTestSshEnrolledSidecar(t, instance, client.NetworkId())
+	device.clock = client.clock
 	t.Cleanup(device.InstallAuthority(client.Authority()))
-	transport := &testSshConfigTransport{t: t, net: net}
 	api, err := newSidecarApi(device.settings, transport, device.clock.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	api.SetByJwt("a synthetic credential for the SSH registration fixture")
+	token, err := loadSidecarByJwt(device.coreSecrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt(token)
 	device.sidecarApi = api
-	return device, net, client, transport
+	return device
 }
 
-// The fixture's config POST that applies signed bytes in process or simulates a lost request once.
+// Separate signed server and follower logs, with a one-shot reply loss after the server commits.
 type testSshConfigTransport struct {
-	t     *testing.T
-	net   *testEnclaveNet
-	posts [][]byte
-	lose  bool
+	net       *testEnclaveNet
+	local     *ConfigLog
+	posts     [][]byte
+	committed []byte
+	pin       *bridge.AuthPin
+	loseReply bool
 }
 
-// Applies an actual config statement without opening a socket.
+// Delivers the server's signed entries to the local follower through its verifier.
+func (self *testSshConfigTransport) publish() error {
+	for _, raw := range self.net.entries[self.local.Pin().GetVersion():] {
+		verdict, err := self.local.Apply(raw, self.net.source)
+		if err != nil {
+			return err
+		}
+		if !verdict.Accepted() {
+			return fmt.Errorf("the local follower refused a committed fixture entry: %v", verdict.Refusal)
+		}
+	}
+	return nil
+}
+
+// Applies a signed statement and acknowledges a replay of those same bytes at its original pin.
 func (self *testSshConfigTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	defer request.Body.Close()
 	wire := &sidecarConfigDeltaWire{}
@@ -362,16 +631,22 @@ func (self *testSshConfigTransport) RoundTrip(request *http.Request) (*http.Resp
 		return nil, errors.New("the fixture received no signed config delta")
 	}
 	self.posts = append(self.posts, wire.Signed)
-	if self.lose {
-		self.lose = false
-		return nil, errors.New("the fixture lost the config delta")
+	if !bytes.Equal(wire.Signed, self.committed) {
+		verdict := self.net.push(self.net.makeEntry(bridge.AuthEntryKindStatement, wire.Signed))
+		if !verdict.Accepted() {
+			return nil, fmt.Errorf("the signed fixture statement did not apply: %v", verdict.Refusal)
+		}
+		self.committed = wire.Signed
+		self.pin = self.net.log.Pin()
 	}
-	verdict := self.net.push(self.net.makeEntry(bridge.AuthEntryKindStatement, wire.Signed))
-	if !verdict.Accepted() {
-		self.t.Errorf("the signed fixture statement did not apply: %v", verdict.Refusal)
-		return nil, errors.New("the fixture refused the config delta")
+	if self.loseReply {
+		self.loseReply = false
+		return nil, errors.New("the fixture lost the reply after signed application")
 	}
-	pin := self.net.log.Pin()
+	if err := self.publish(); err != nil {
+		return nil, err
+	}
+	pin := self.pin
 	answer, err := json.Marshal(&sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()})
 	if err != nil {
 		return nil, err
