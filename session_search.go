@@ -133,57 +133,63 @@ type sessionSearchRun struct {
 
 // Retains the reader revision and candidate positions, with no copies of session text.
 type sessionSearchSnapshot struct {
-	log       *recordReadLog
-	revision  uint64
+	sessionSearchWitness
 	runs      []*sessionSearchRun
-	writers   map[Id]bool
 	retention []*RecordReadEntry
+}
+
+// Carries the held log revision and the scan's writer admission decisions through result delivery.
+type sessionSearchWitness struct {
+	log      *recordReadLog
+	revision uint64
+	writers  map[Id]bool
 }
 
 // Checks held text in the selected runs under the session settings' budgets.
 func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFilter) (*SessionSearchResult, error) {
-	return self.search(ctx, filter, nil)
+	result, _, err := self.search(ctx, filter, nil)
+	return result, err
 }
 
 // A member-bound app read supplies the vault and authorization used to admit it.
-func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFilter, scope *sessionSearchScope) (*SessionSearchResult, error) {
+func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFilter, scope *sessionSearchScope) (*SessionSearchResult, sessionSearchWitness, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, sessionSearchWitness{}, err
 	}
 	settings := self.settings
 	if settings.SearchTimeout <= 0 || settings.SearchRunCount <= 0 || settings.SearchEntryCount <= 0 ||
 		settings.SearchBodyByteCount <= 0 || settings.SearchRetentionEntryCount <= 0 ||
 		settings.SearchQueryByteCount <= 0 || settings.SearchQueryRuneCount <= 0 {
-		return nil, errSessionSearchSettings
+		return nil, sessionSearchWitness{}, errSessionSearchSettings
 	}
 	searchCtx, cancel := context.WithTimeout(ctx, settings.SearchTimeout)
 	defer cancel()
 	if filter == nil || len(filter.Query) > settings.SearchQueryByteCount || !utf8.ValidString(filter.Query) ||
 		utf8.RuneCountInString(filter.Query) > settings.SearchQueryRuneCount {
-		return nil, errSessionSearchQuery
+		return nil, sessionSearchWitness{}, errSessionSearchQuery
 	}
 	normalizer, err := indexNewNormalizer(indexLinkedTables())
 	if err != nil {
-		return nil, err
+		return nil, sessionSearchWitness{}, err
 	}
 	query, err := searchParseQuery(filter.Query, normalizer)
 	if err != nil {
-		return nil, err
+		return nil, sessionSearchWitness{}, err
 	}
 	if query.Empty() {
-		return nil, errSessionSearchQuery
+		return nil, sessionSearchWitness{}, errSessionSearchQuery
 	}
 	reader := self.record.SessionReader()
 	if scope == nil {
 		current, err := reader.searchScope()
 		if err != nil {
-			return nil, err
+			return nil, sessionSearchWitness{}, err
 		}
 		scope = &current
 	}
 	result := &SessionSearchResult{Runs: []*SessionRunSize{}}
 	if query.matchesNothing() {
-		return result, nil
+		return result, sessionSearchWitness{}, nil
 	}
 	incomplete := &SessionSearchIncomplete{}
 	record := self.record.reader
@@ -241,7 +247,7 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 		matches, seenText, partial, err := sessionSearchMatch(searchCtx, view, normalizer, query)
 		if err != nil {
 			if searchCtx.Err() == nil {
-				return nil, err
+				return nil, sessionSearchWitness{}, err
 			}
 			incomplete.StoppedEarly = true
 			break
@@ -266,14 +272,14 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, sessionSearchWitness{}, err
 	}
 	if searchCtx.Err() != nil {
 		incomplete.StoppedEarly = true
 	}
 	current, err := reader.searchScope()
 	if err != nil || current.member != scope.member || current.vault != scope.vault {
-		return nil, errSessionSearchVault
+		return nil, sessionSearchWitness{}, errSessionSearchVault
 	}
 	if !snapshot.valid(record, current) {
 		result.Runs = result.Runs[:0]
@@ -281,18 +287,19 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 		incomplete.NotSearched = nil
 		incomplete.PartiallySearched = nil
 		incomplete.HistoryUnavailable = true
+		snapshot.sessionSearchWitness = sessionSearchWitness{}
 	}
 	if incomplete.HistoryUnavailable || incomplete.StoppedEarly ||
 		len(incomplete.NotSearched) > 0 || len(incomplete.PartiallySearched) > 0 {
 		result.Incomplete = incomplete
 	}
-	return result, nil
+	return result, snapshot.sessionSearchWitness, nil
 }
 
 // Collects candidate header positions and the held retention policies. A busy sync is reported immediately.
 func sessionSearchCandidates(ctx context.Context, reader *RecordReader, scope sessionSearchScope, filter *SessionSearchFilter,
 	open map[Id]bool, settings *SessionSettings, remaining *int, incomplete *SessionSearchIncomplete) sessionSearchSnapshot {
-	snapshot := sessionSearchSnapshot{writers: map[Id]bool{}}
+	snapshot := sessionSearchSnapshot{sessionSearchWitness: sessionSearchWitness{writers: map[Id]bool{}}}
 	if !reader.stateLock.TryLock() {
 		incomplete.HistoryUnavailable = true
 		return snapshot
@@ -435,7 +442,7 @@ func (self sessionSearchSnapshot) readRun(ctx context.Context, reader *RecordRea
 }
 
 // Before publication, reject stale results and any change to the admission of a writer used by the scan.
-func (self sessionSearchSnapshot) valid(reader *RecordReader, scope sessionSearchScope) bool {
+func (self sessionSearchWitness) valid(reader *RecordReader, scope sessionSearchScope) bool {
 	if self.log == nil {
 		return true
 	}

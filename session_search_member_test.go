@@ -22,7 +22,8 @@ func TestSessionSearchForMemberUsesTheSignedVault(t *testing.T) {
 	answer, err := world.search(world.net.ownerMemberId)
 	var result SessionSearchResult
 	if err != nil || json.Unmarshal([]byte(answer), &result) != nil || len(result.Runs) != 1 ||
-		result.Runs[0].RunId != world.runId || result.Incomplete != nil || strings.Contains(answer, "held fixture text") {
+		result.Runs[0].RunId != world.runId || result.Runs[0].WriterSidecarId != world.writerId ||
+		result.Incomplete != nil || strings.Contains(answer, "held fixture text") {
 		t.Fatalf("the admitted search returned %q, %v", answer, err)
 	}
 	if answer, err := world.search(world.otherMemberId); answer != "" || !errors.Is(err, errSessionSearchVault) {
@@ -80,6 +81,8 @@ type testSessionMemberSearch struct {
 	core          *Sidecar
 	net           *testConfigNet
 	harness       *Harness
+	vaultId       Id
+	writerId      Id
 	runId         Id
 	otherMemberId Id
 }
@@ -88,6 +91,8 @@ func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 	t.Helper()
 	net := newTestConfigNet(t)
 	otherMemberId, otherDevice := net.consentedMember("other session member")
+	writer := net.device("held session writer", net.ownerMemberId)
+	net.admitDevice(net.owner, writer, 0)
 	ownVaultId, otherVaultId := testConfigId("own session vault"), testConfigId("other session vault")
 	for _, vault := range []struct {
 		id     Id
@@ -108,7 +113,7 @@ func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 			authFunc: func() RecordAuthView { return newConfigRecordAuth(net.log.State(), now) },
 		},
 		reader: &RecordReader{logs: map[Id]*recordReadLog{
-			ownVaultId:   testSessionMemberSearchLog(t, ownVaultId, net.owner.sidecarId, runId, now),
+			ownVaultId:   testSessionMemberSearchLog(t, ownVaultId, writer.sidecarId, runId, now),
 			otherVaultId: testSessionMemberSearchLog(t, otherVaultId, otherDevice.sidecarId, otherRunId, now),
 		}},
 	}
@@ -120,8 +125,24 @@ func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 		registration: &sidecarComputeRegistration{name: harnessComponentName},
 		component:    &sidecarHarness{harness: harness},
 	}}})
-	world := &testSessionMemberSearch{t: t, core: core, net: net, harness: harness, runId: runId, otherMemberId: otherMemberId}
+	world := &testSessionMemberSearch{
+		t: t, core: core, net: net, harness: harness, vaultId: ownVaultId, writerId: writer.sidecarId,
+		runId: runId, otherMemberId: otherMemberId,
+	}
 	world.bind(1, true)
+	replicaCtx, cancelReplica := context.WithCancel(t.Context())
+	t.Cleanup(cancelReplica)
+	followerCtx, cancelFollower := context.WithCancel(t.Context())
+	t.Cleanup(cancelFollower)
+	clientCtx, cancelClient := context.WithCancel(followerCtx)
+	t.Cleanup(cancelClient)
+	config := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, ctx: clientCtx, cancel: cancelClient}
+	config.configLog.Store(net.log)
+	follower := &SidecarConfigFollower{
+		sidecar: core, ctx: followerCtx, cancel: cancelFollower, client: config, state: NewMonitorValue(SidecarConfigFollowerStanding),
+	}
+	core.memberReplica = &MemberReplica{running: core, ctx: replicaCtx, cancel: cancelReplica, identity: *core.identity, follower: follower}
+	core.configFollower.Store(follower)
 	return world
 }
 
@@ -149,7 +170,9 @@ func testSessionMemberSearchLog(t *testing.T, vaultId Id, writerId Id, runId Id,
 			Kind: uint32(RecordKindSessionEntry), Source: uint32(RecordSourceObserved), Seq: 1, TimeMillis: now.UnixMilli(),
 		}},
 	}
-	return &recordReadLog{logId: vaultId, complete: true, ordered: []*RecordReadEntry{entry}}
+	return &recordReadLog{
+		logId: vaultId, complete: true, ordered: []*RecordReadEntry{entry}, erasedEntryIds: map[Id]bool{},
+	}
 }
 
 // Commits a replacement on the same network. The caller can also start its generation.
