@@ -863,7 +863,7 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	// live items, in order)
 	answers := calendarWriteAnswersOf(outcome, effect)
 	for i, item := range live {
-		if answers != nil && i < len(answers.Events) {
+		if answers != nil && i < len(answers.Events) && answers.Events[i] != nil {
 			calendarApplyWriteAnswer(item, answers.Events[i])
 			continue
 		}
@@ -883,7 +883,13 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 			}
 		}
 	}
-	return calendarToolWriteResult(result)
+	answer, err := calendarToolWriteResult(result)
+	if err == nil && result.Tool == CalendarToolAdd {
+		if _, ok := effect.(*CalendarWriteEffect); ok {
+			answer.calendarProposals = calendarDeclinesOf(self, stored, live, answers)
+		}
+	}
+	return answer, err
 }
 
 // The answers a use's dispatch left, from its outcome's reference or the effect this call ran; nil for none.

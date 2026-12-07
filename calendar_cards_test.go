@@ -674,3 +674,231 @@ func TestHarnessCalendarProposalCardsResumeOnce(t *testing.T) {
 		t.Fatalf("the reopened model did not receive both ordinary results: %d", toolResults)
 	}
 }
+
+// The metadata already available to a Calendar write. Any other client operation is outside this fixture.
+type testCalendarDeclinedClient struct{ CalendarClient }
+
+func (testCalendarDeclinedClient) Calendar(context.Context) (*CalendarInfo, error) {
+	return &CalendarInfo{Name: "Private calendar display name"}, nil
+}
+
+func (testCalendarDeclinedClient) Audience(context.Context) (*CalendarAudience, error) {
+	return &CalendarAudience{Reported: true}, nil
+}
+
+// A signed selection and saved receipts yield one declined notice. A conflict or a write awaiting reconciliation is
+// kept as its own outcome, and the native journal and replay never publish the notice early or twice.
+func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
+	host := newTestCalendarProposalHost(t, false)
+	core, err := host.sidecar.CalendarTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval := newTestApprovalWorld(t)
+	component, err := NewCalendarComponent(&CalendarComponentArgs{
+		Links:     core.links,
+		Transport: core.transport,
+		Ledger:    func() (*ApprovalLedger, error) { return approval.ledger, nil },
+		Clock:     approval.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core.component = func() (*CalendarComponent, error) { return component, nil }
+	entry := &CalendarLinkEntry{RepoId: NewId(), Link: &CalendarLink{
+		Label:    "personal",
+		Form:     CalendarLinkFormCaldav,
+		Url:      "https://calendar.example/private-collection/",
+		Account:  "https://calendar.example/private-principal/",
+		Calendar: &CalendarLinkCalendar{Name: "Private calendar display name"},
+		Salt:     make([]byte, calendarLinkSaltByteCount),
+		Writable: true,
+	}}
+	call := &calendarToolCall{entry: entry, client: testCalendarDeclinedClient{}}
+	var live []*calendarWriteItem
+	var actions []*CalendarActionEvent
+	result := &CalendarWriteResult{Kind: "calendar_write", Tool: CalendarToolAdd, Calendar: entry.Link.Label,
+		Events: []*CalendarEventAnswer{{Index: 0, State: CalendarStateExists}}}
+	for i, hour := range []int{9, 10, 11, 12} {
+		action := testCalendarApproveAddition("private-title", hour, "private-description", "invitee@calendar.example")
+		// The first original item was filtered out before filing this batch. The card uses the original index.
+		answer := &CalendarEventAnswer{Index: i + 1, Uid: action.Event.Uid}
+		live = append(live, &calendarWriteItem{index: answer.Index, operation: action.Operation, event: action.Event, answer: answer})
+		actions = append(actions, action)
+		result.Events = append(result.Events, answer)
+	}
+
+	ctx := t.Context()
+	pending := &CalendarToolEnv{Authorize: func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+		return nil, &ApprovalPendingError{ApprovalId: NewId()}
+	}}
+	waiting, err := core.writeOutward(ctx, pending, call, live, actions, result)
+	if err != nil || waiting == nil || waiting.calendarProposals != nil || live[1].answer.State != CalendarStatePending {
+		t.Fatalf("the pending batch proposed a notice or failed: %v", err)
+	}
+	result.ApprovalId = ""
+
+	var stored *StoredCanonicalAction
+	var outcome *SidecarOutcome
+	env := &CalendarToolEnv{Authorize: func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+		if request.Kind != SidecarActionCalendarWrite {
+			t.Fatalf("the Calendar gate received kind %d", request.Kind)
+		}
+		stored = request.Action
+		asked := approval.pendingRequest(approval.gate.Authorize(ctx, approval.action(stored), nil))
+		approvalId := asked.ApprovalId()
+		selected := []uint32{0, 2, 3}
+		decision := testComputeSelectingDecision(t, approval, asked, selected)
+		approval.log.putDecision(approvalId, decision)
+		if err := approval.inbox.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		actionId := stored.ActionId(approvalId)
+		key := ApprovalEffectKey(approvalId, actionId)
+		payload := stored.PayloadSha256()
+		hold := approval.ledger.Hold(approvalId)
+		_, _, err := hold.ReserveUse(stored.Bytes, actionId[:], payload[:], key[:], 1)
+		hold.Release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, saved := range []struct {
+			index uint32
+			state CalendarReceiptState
+			code  CalendarErrorCode
+		}{
+			{index: 0, state: CalendarReceiptDone},
+			{index: 2, state: CalendarReceiptConflict, code: CalendarCodeConflict},
+			{index: 3, state: CalendarReceiptUncertain},
+		} {
+			event := stored.Action.GetCalendarEvents()[saved.index]
+			receipt := &CalendarReceipt{ActionId: actionId[:], Index: saved.index, Operation: event.GetOperation(),
+				Uid: event.GetUid(), State: saved.state, Code: saved.code}
+			if err := approval.ledger.Append(approvalId, receipt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		spend := &ApprovalSpend{ApprovalId: approvalId, Decisions: [][]byte{decision}, Action: stored.Bytes}
+		outcome, err = component.Lookup(withApprovalSpend(ctx, spend), stored.Bytes, key[:])
+		return outcome, err
+	}}
+	answer, err := core.writeOutward(ctx, env, call, live, actions, result)
+	if err != nil || answer == nil || answer.calendarProposals == nil || len(answer.calendarProposals.notices) != 1 {
+		t.Fatalf("the settled batch did not produce one declined notice: %v", err)
+	}
+	if result.Events[0].State != CalendarStateExists || live[0].answer.State != CalendarStateAdded ||
+		live[1].answer.State != CalendarStateDeclined || live[2].answer.Code != CalendarCodeConflict ||
+		live[3].answer.State != CalendarStateUncertain || host.forbidden.Load() != 0 {
+		t.Fatal("the ordinary result or provider behavior changed")
+	}
+	for _, change := range []struct {
+		name string
+		edit func(*CalendarWriteAnswers)
+	}{
+		{name: "missing answer", edit: func(answers *CalendarWriteAnswers) { answers.Events[1] = nil }},
+		{name: "duplicated index", edit: func(answers *CalendarWriteAnswers) { answers.Events[1].Index = 0 }},
+		{name: "wrong event", edit: func(answers *CalendarWriteAnswers) { answers.Events[1].Uid = answers.Events[0].Uid }},
+		{name: "decline contradicts a conflict", edit: func(answers *CalendarWriteAnswers) { answers.Events[1].Code = CalendarCodeConflict }},
+	} {
+		var answers CalendarWriteAnswers
+		if err := json.Unmarshal(outcome.EffectRef, &answers); err != nil {
+			t.Fatal(err)
+		}
+		change.edit(&answers)
+		if calendarDeclinesOf(core, stored, live, &answers) != nil {
+			t.Errorf("%s produced a decline", change.name)
+		}
+	}
+
+	openRuns := newHarnessTestOpenRuns()
+	world := host.world(t, nil, nil, &HarnessArgs{OpenRuns: openRuns})
+	world.router.script(harnessTextCall("Ready."))
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Review the calendar.")
+	waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+	tool, err := newCalendarAddHarnessTool(world.harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolCall := &HarnessPiToolCall{Id: "declined", Name: CalendarToolAdd, Arguments: json.RawMessage(testCalendarProposalArgs)}
+	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(toolCall)},
+		Api: HarnessPiApi, Provider: "engy", Model: harnessTestModel, StopReason: HarnessPiStopToolUse,
+		TimestampMs: world.clock.Now().UnixMilli()})
+	if _, err := agent.journalMessage(ctx, message, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	settled := &harnessCallResult{toolCall: toolCall, text: answer.Text, details: answer.Details, builtIn: true, keep: true}
+	settled.calendarProposals = agent.bindCalendarProposals(tool, settled, answer.calendarProposals)
+	if settled.calendarProposals == nil {
+		t.Fatal("the native Calendar result did not bind")
+	}
+	refusal := errors.New("refuse the result journal")
+	world.journal.stateLock.Lock()
+	world.journal.gate = func(*HarnessJournalNode) error { return refusal }
+	world.journal.stateLock.Unlock()
+	if _, err := agent.persistResult(ctx, settled, nil); !errors.Is(err, refusal) {
+		t.Fatalf("the refused result journal: %v", err)
+	}
+	agent.emit(NewHarnessQueueUpdateEvent(nil, nil))
+	events := log.until(t, HarnessEventQueueUpdate)
+	if len(testCalendarProposalCards(events)) != 0 || len(testCalendarProposalResultEnds(events)) != 0 {
+		t.Fatal("an unjournaled decline or result was published")
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = nil
+	world.journal.stateLock.Unlock()
+	if _, err := agent.persistResult(ctx, settled, nil); err != nil {
+		t.Fatal(err)
+	}
+	agent.emit(NewHarnessQueueUpdateEvent(nil, nil))
+	events = log.until(t, HarnessEventQueueUpdate)
+	ends, cards := testCalendarProposalResultEnds(events), testCalendarProposalCards(events)
+	if len(ends) != 1 || len(cards) != 1 || cards[0].Seq <= ends[0].Seq {
+		t.Fatalf("expected one decline after the result, got %d results and %d cards", len(ends), len(cards))
+	}
+	want := fmt.Sprintf(`{"state":"declined","reason":"declined","index":2,"start":"2026-12-04T10:00:00Z","end":"2026-12-04T11:00:00Z","all_day":false,"result_seq":%d}`, ends[0].Seq)
+	if string(cards[0].Field("card")) != want {
+		t.Fatal("the notice fields, original item index, dates or result stamp differ")
+	}
+	lines, err := HarnessEventTerminalRendering(cards[0].Type)(cards[0])
+	if err != nil || !slices.Equal(lines, []string{"Declined calendar event 2026-12-04T10:00:00Z to 2026-12-04T11:00:00Z"}) {
+		t.Fatalf("the decline rendered as %v, %v", lines, err)
+	}
+	if err := world.harness.Emit(agent.Id(), cards[0].Clone()); !errors.Is(err, ErrHarnessEventInvalid) {
+		t.Fatalf("an old decline could be emitted again: %v", err)
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock,
+		Tools: map[string]*HarnessToolSpec{CalendarToolAdd: harnessToolSpecs[CalendarToolAdd]},
+		TurnHooks: map[string]HarnessTurnHook{}, Network: &harnessSidecarNetwork{sidecar: host.sidecar},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	replay := &harnessEventLog{events: make(chan *HarnessEvent, 64)}
+	t.Cleanup(restarted.Subscribe(func(event *HarnessEvent) { replay.events <- event }))
+	reopened, err := restarted.Reopen(ctx)
+	if err != nil || len(reopened) != 1 || reopened[0].Id() != agent.Id() {
+		t.Fatalf("reopened %d agents: %v", len(reopened), err)
+	}
+	world.router.script(harnessTextCall("Calendar reviewed."))
+	harnessPromptIdle(t, reopened[0], "Read the existing conversation.")
+	events = waitHarnessTurnStop(t, reopened[0], replay, HarnessStopEnded)
+	if len(testCalendarProposalCards(events)) != 0 || host.listCalls.Load() != 0 || host.forbidden.Load() != 0 {
+		t.Fatal("reopening repeated the Calendar call or the decline notice")
+	}
+	requests := world.router.made()
+	resultCount := 0
+	for _, message := range requests[len(requests)-1].Messages {
+		if message.Role == InferRoleTool && message.ToolCallId == toolCall.Id {
+			resultCount++
+		}
+	}
+	if resultCount != 1 {
+		t.Fatalf("the reopened conversation has %d copies of the saved Calendar result", resultCount)
+	}
+}
