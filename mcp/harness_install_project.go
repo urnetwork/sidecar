@@ -37,7 +37,7 @@ type harnessProjectLink struct {
 
 // Opens the project directory that will supply both the preview and the write.
 func openHarnessInstallProject(path string) (*harnessInstallProject, error) {
-	root, err := os.OpenRoot(path)
+	root, err := openHarnessSkillStatusRoot(path)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (self *harnessInstallProject) rememberDirectories(path string) error {
 	if err != nil {
 		return err
 	}
-	root, err := self.root.OpenRoot(path)
+	root, err := self.root.OpenRoot(path + string(filepath.Separator) + ".")
 	if err != nil {
 		return err
 	}
@@ -279,7 +279,7 @@ func (self *harnessInstallProject) directoryForWrite(path string) (*os.Root, err
 	if err != nil || !info.IsDir() {
 		return nil, harnessConfigError("a project directory changed during install")
 	}
-	directory, err := parent.OpenRoot(name)
+	directory, err := parent.OpenRoot(name + string(filepath.Separator) + ".")
 	if err != nil {
 		return nil, err
 	}

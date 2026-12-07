@@ -65,6 +65,65 @@ func TestProjectInstallRejectsConfigDirectory(t *testing.T) {
 	}
 }
 
+// A stable project directory alias receives a normal install through its target directory.
+func TestProjectInstallKeepsDirectoryAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a directory symlink")
+	}
+	parent := t.TempDir()
+	project := filepath.Join(parent, "project")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink("project", alias); err != nil {
+		t.Fatal(err)
+	}
+	args := testHarnessArgs("codex", t.TempDir(), t.TempDir())
+	args.ProjectDirectory = alias
+	args.UrPath = filepath.Join(args.Home, urBinaryName)
+	plan := testInstallHarness(t, args)
+	if plan.Seal.ProjectDirectory != alias {
+		t.Errorf("seal names project %q, want alias %q", plan.Seal.ProjectDirectory, alias)
+	}
+	content, err := os.ReadFile(filepath.Join(project, ".codex", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(content, []byte("[mcp_servers.ur]")) {
+		t.Errorf("project config is missing the MCP entry: %s", content)
+	}
+}
+
+// A regular file cannot stand in for the project or an ancestor of a config file.
+func TestProjectInstallRefusesNondirectoryScope(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		project string
+		file    string
+	}{
+		{name: "project directory", project: "project", file: "project"},
+		{name: "config directory", project: ".", file: ".codex"},
+	} {
+		parent := t.TempDir()
+		if err := os.WriteFile(filepath.Join(parent, test.file), []byte("ordinary file\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := testHarnessArgs("codex", t.TempDir(), t.TempDir())
+		args.ProjectDirectory = filepath.Join(parent, test.project)
+		args.UrPath = filepath.Join(args.Home, urBinaryName)
+		plan, err := PlanHarnessInstall(args)
+		if plan != nil {
+			plan.Close()
+			t.Errorf("%s: unexpected install plan", test.name)
+		}
+		var pathError *os.PathError
+		if !errors.As(err, &pathError) {
+			t.Errorf("%s: wanted a path error, got %v", test.name, err)
+		}
+	}
+}
+
 // A project replaced after its new seal is staged cannot publish that seal.
 func TestProjectSealRechecksScopeBeforePublish(t *testing.T) {
 	if runtime.GOOS == "windows" {
