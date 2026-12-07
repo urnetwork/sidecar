@@ -6,7 +6,7 @@
 //
 //	DialStoreHolder   one stream to holder's evs/store: the Find names the holder, the checks before OPEN hold the
 //	                  verified sidecar to it and its claim to evs/store under the expected mark and store_genesis, no
-//	                  listen grant is asked (socket_dial.go), and the StoreOpen header goes first
+//	                  listen grant is asked, and the StoreOpen header rides the OPEN as its early data (socket_dial.go)
 //	NewStorageTransport  an http.RoundTripper over such streams: Proxy nil, MaxConnsPerHost Storage.StreamCount, idle
 //	                  streams closing after Storage.StreamIdleTimeout, HTTP/2 off, and the base url
 //	                  http://evs-store.invalid, which no resolver answers, since every connection is a dial of the
@@ -16,6 +16,9 @@
 //	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
 //	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
 //	                  retry, redials at once. Any answer from the holder makes it online again
+//	KeepHints         the link's one hints stream (§9.9's count): StoreOpen kind 2 streams through the link's dial,
+//	                  read into a holder lane of the device's push feed and reopened on loss, waiting out the
+//	                  link's offline state (storage_hints.go); Retry passes on to it, and Close ends it
 //
 // Relayed bytes debit transfer through connect's same-network contract as any §6 stream's do (D-QUOTA-15), and a
 // direct path nothing; nothing here counts bytes of its own. Nothing here logs a name or a digest (I-13). Safe for
@@ -42,12 +45,13 @@ var ErrStorageHolderOffline = errors.New("storage holder offline")
 // The host StorageServiceUrl names, the one a storage transport takes.
 const storageServiceHost = "evs-store.invalid"
 
-// One stream to holder's evs/store, its StoreOpen header of kind written: see the file header. settings may be nil.
-// Errors are Dial's.
+// One stream of kind to holder's evs/store, its StoreOpen header sent in the OPEN: see the file header. Errors are
+// Dial's.
 func (self *Sidecar) DialStoreHolder(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind) (net.Conn, error) {
 	return self.dialStoreHolder(ctx, holder, kind, nil)
 }
 
+// DialStoreHolder with settings, nil for the defaults.
 func (self *Sidecar) dialStoreHolder(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind, settings *SocketDialSettings) (net.Conn, error) {
 	opError := func(err error) error {
 		return &net.OpError{Op: "dial", Net: "ur", Err: err}
@@ -59,18 +63,14 @@ func (self *Sidecar) dialStoreHolder(ctx context.Context, holder *StorageHolder,
 	if component == nil {
 		return nil, opError(&SocketCodeError{Err: ErrSocketUnavailable})
 	}
-	conn, err := component.dialStore(ctx, holder, settings)
+	conn, err := component.dialStore(ctx, holder, kind, settings)
 	if err != nil {
-		return nil, opError(err)
-	}
-	if err := WriteStoreOpenHeader(conn, kind); err != nil {
-		conn.Abort()
 		return nil, opError(err)
 	}
 	return conn, nil
 }
 
-// A dial of one stream of kind to the holder, its header written.
+// A dial of one stream of kind to the holder, its StoreOpen header sent.
 type StorageHolderDial func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error)
 
 // What NewStorageTransport carries.
@@ -172,6 +172,8 @@ type StorageHolderLink struct {
 	stopRedial func() bool
 	// closed and replaced at each change of offline
 	changed chan struct{}
+	// the one hints stream's dialer (KeepHints), nil for none
+	hints *StorageHintDialer
 }
 
 // A link to args' holder, online until a dial says otherwise.
@@ -281,7 +283,7 @@ func (self *StorageHolderLink) armRedialWithLock() {
 	})
 }
 
-// A background redial: a hints stream's open, closed at once, since any ACCEPT says the holder is back.
+// A background redial: an http stream's open, closed at once with no request, since any ACCEPT says the holder is back.
 func (self *StorageHolderLink) redial() {
 	if self.ctx.Err() != nil {
 		return
@@ -299,8 +301,14 @@ func (self *StorageHolderLink) redial() {
 }
 
 // Redials at once, at a foreground or the person's retry: nil once the holder answered, ErrStorageHolderOffline while
-// it is still away. A link that is online dials nothing.
+// it is still away. A link that is online dials nothing. The hints stream's dialer ends its wait at once too.
 func (self *StorageHolderLink) Retry(ctx context.Context) error {
+	self.stateLock.Lock()
+	hints := self.hints
+	self.stateLock.Unlock()
+	if hints != nil {
+		hints.Retry()
+	}
 	if !self.Offline() {
 		return nil
 	}
@@ -338,7 +346,42 @@ func (self *StorageHolderLink) Transport() http.RoundTripper {
 	return self.transport
 }
 
-// Ends the background redials and closes the idle streams.
+// The link's one hints stream to its holder (§9.9's count; storage_hints.go), read into lane until ctx ends or the
+// link closes, opened called as each stream's reset completes (StorageHintDialerArgs.Opened). While a dialer runs on
+// lane it is the one answered, its opened kept; a call with another lane, a new generation's, ends it and starts one
+// on the new lane.
+func (self *StorageHolderLink) KeepHints(ctx context.Context, lane *PushHolderLane, opened func()) (*StorageHintDialer, error) {
+	if lane == nil {
+		return nil, errors.New("storage holder link: hints need a lane")
+	}
+	dialer, previous, err := func() (*StorageHintDialer, *StorageHintDialer, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil {
+			return nil, nil, fmt.Errorf("storage holder link: %w", net.ErrClosed)
+		}
+		if self.hints != nil && self.hints.lane == lane && !self.hints.ended() {
+			return self.hints, nil, nil
+		}
+		dialer, err := NewStorageHintDialer(ctx, &StorageHintDialerArgs{Link: self, Lane: lane, Opened: opened})
+		if err != nil {
+			return nil, nil, err
+		}
+		previous := self.hints
+		if previous != nil {
+			// ended before the new one dials far, and waited for below, outside the lock its dials take
+			previous.cancel()
+		}
+		self.hints = dialer
+		return dialer, previous, nil
+	}()
+	if previous != nil {
+		previous.Close()
+	}
+	return dialer, err
+}
+
+// Ends the background redials and the hints stream, and closes the idle streams.
 func (self *StorageHolderLink) Close() {
 	self.stateLock.Lock()
 	self.cancel()
@@ -346,7 +389,12 @@ func (self *StorageHolderLink) Close() {
 		self.stopRedial()
 		self.stopRedial = nil
 	}
+	hints := self.hints
+	self.hints = nil
 	self.stateLock.Unlock()
+	if hints != nil {
+		hints.Close()
+	}
 	if closer, ok := self.transport.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}

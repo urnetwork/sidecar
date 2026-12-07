@@ -3,7 +3,8 @@
 // The store socket's wire as both ends of evs/store check it (§9.9; D-SOCK-17; storage-plan-wire-numbers): the holder
 // a dialer expects, and the claim a holder's registration carries, which names evs/store with the protocol evs-store,
 // the store's mark in app_mode and its Genesis digest in store_genesis. The StoreOpen header a stream opens with is
-// storage_stream.go's; WriteStoreOpenHeader is the dialer's half of it here, since a page Worker's leg dials too.
+// storage_stream.go's to read; the dialer's half is here (storeOpenEarlyData, which the dial sends in its OPEN's early
+// data, and WriteStoreOpenHeader), on every leg that dials, since D-SOCK-18's page Worker will dial too.
 //
 // Nothing here logs a name or a digest (I-13).
 
@@ -93,12 +94,23 @@ func checkSocketStoreClaim(claimBytes []byte, holder *StorageHolder) error {
 	return nil
 }
 
-// Writes the StoreOpen header opening a stream of kind (version 1): what a dialer sends first on evs/store.
-func WriteStoreOpenHeader(writer io.Writer, kind protocol.StoreOpenKind) error {
+// The StoreOpen header opening a stream of kind (version 1), which a dial of evs/store sends as its OPEN's early data
+// (§9.9's header row), or an error for a kind that is neither http nor hints.
+func storeOpenEarlyData(kind protocol.StoreOpenKind) ([]byte, error) {
 	if kind != protocol.StoreOpenKind_STORE_OPEN_HTTP && kind != protocol.StoreOpenKind_STORE_OPEN_HINTS {
-		return fmt.Errorf("store open: kind %d is neither http nor hints", kind)
+		return nil, fmt.Errorf("store open: kind %d is neither http nor hints", kind)
 	}
-	_, err := writer.Write([]byte{storeOpenWireVersion, byte(kind)})
+	return []byte{storeOpenWireVersion, byte(kind)}, nil
+}
+
+// Writes the StoreOpen header opening a stream of kind (version 1) to writer: storeOpenEarlyData's bytes, for a stream
+// that carries them in its first write rather than in its OPEN.
+func WriteStoreOpenHeader(writer io.Writer, kind protocol.StoreOpenKind) error {
+	header, err := storeOpenEarlyData(kind)
+	if err != nil {
+		return err
+	}
+	_, err = writer.Write(header)
 	return err
 }
 

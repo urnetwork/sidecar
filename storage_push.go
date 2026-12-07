@@ -20,14 +20,16 @@
 //	          ErrStorageHintStreamReset, and its client opens another and starts again from a reset, a holder that
 //	          must reset closing the stream (a reading, STORAGE-814.md section 7); so does a client's oldest stream
 //	          past ClientStreamMaxCount, which its client has replaced
-//	batches   a stream's hints wait CoalesceInterval (100 ms) from the first of a batch, as the resident's listener
-//	          coalesces (§6.8's Hints): a hint a later one of its topic in the batch repeats, the same kind and the same
-//	          bytes, is superseded and dropped, the later copy carrying the topic, version and bytes; since a stream
-//	          numbers its hints as it sends them, no gap shows where the resident would send the superseded seq alone.
-//	          Distinct hints each keep their bytes, the newest TopicHintBodyCount (64) of a topic, past which the older
-//	          keep their topic, version and kind and lose their bytes (owner decision 782)
+//	batches   a stream's hints wait CoalesceInterval (100 ms) from the first of a batch, a wait for that time on the
+//	          router's clock (QD-1425), as the resident's listener coalesces (§6.8's Hints): a hint a later one of its
+//	          topic in the batch repeats, the same kind and the same bytes, is superseded and dropped, the later copy
+//	          carrying the topic, version and bytes; since a stream numbers its hints as it sends them, no gap shows
+//	          where the resident would send the superseded seq alone. Distinct hints each keep their bytes, the newest
+//	          TopicHintBodyCount (64) of a topic, past which the older keep their topic, version and kind and lose
+//	          their bytes (owner decision 782)
 //	team      HintTeam carries the store's log position under team (§6.8's Local stores) to every open stream and
-//	          every later reset, never lowered: one log serves every client of the store
+//	          every later reset, never lowered: one log serves every client of the store. LogLanded is the store's
+//	          sequencer's Landed hook, each landed entry's position with the kind api's sequencer gives it (§7.17)
 //	sidecars  HintSidecars, which gkm and the log's sequencer call (§7.9's rows name sidecar_ids), reaches each
 //	          sidecar's current client, the one its newest stream named; a sidecar no stream has named is lost,
 //	          counted, and its hourly resync covers it, as the hosted host's unresolved hint is
@@ -54,9 +56,12 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The router's tunables. HintMaxByteCount and ResetPartVersionMaxCount are §6.8's wire limits, the values
@@ -544,9 +549,13 @@ func (self *StorageHintStream) resetPartWithLock() *protocol.PushReset {
 // The next frame: the reset's parts in order, then each hint with its seq, waiting until one is queued. The stream's
 // end is its error, ErrStorageHintStreamReset or ErrStorageHintStreamClosed, and ctx's end is ctx's error.
 func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, error) {
+	// the wait for the open batch's end, armed once for the batch however often a hint wakes this: a wait for a time,
+	// never a timeout from a reading (QD-1425)
+	var dueAt time.Time
+	var due <-chan time.Time
 	for {
-		// how long the open batch has still to wait, when it waits
-		var wait time.Duration
+		// when the open batch goes, while it waits
+		var batchDue time.Time
 		frame, notify, err := func() (*StorageHintFrame, chan struct{}, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -557,9 +566,8 @@ func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, err
 				return &StorageHintFrame{Reset: self.resetPartWithLock()}, nil, nil
 			}
 			if len(self.ready) == 0 && 0 < len(self.hints) {
-				now := self.router.clock.Now()
-				if now.Before(self.batchDue) {
-					wait = self.batchDue.Sub(now)
+				if self.router.clock.Now().Before(self.batchDue) {
+					batchDue = self.batchDue
 				} else {
 					self.ready = self.hints
 					if 0 < self.router.settings.CoalesceInterval {
@@ -582,13 +590,17 @@ func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, err
 		if frame != nil || err != nil {
 			return frame, err
 		}
-		var due <-chan time.Time
-		if 0 < wait {
-			due = self.router.clock.After(wait)
+		switch {
+		case batchDue.IsZero():
+			due, dueAt = nil, time.Time{}
+		case !batchDue.Equal(dueAt):
+			due, dueAt = ClockAfterAt(self.router.clock, batchDue), batchDue
 		}
 		select {
 		case <-notify:
 		case <-due:
+			// spent: a batch still waiting arms another
+			due, dueAt = nil, time.Time{}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -630,6 +642,39 @@ func coalesceStorageHints(batch []*protocol.PushHint, bodyCount int) []*protocol
 	}
 	slices.Reverse(kept)
 	return kept
+}
+
+// The kind a landed entry's team hint carries, as api's sequencer names it (server's configLogHintKind, §7.17):
+// MEMBERSHIP_CHANGED for a tick's reaps or a statement of who belongs, AUTHORITY_HEAD_CHANGED for every other entry
+// and for bytes that do not decode.
+func storageLogHintKind(entry []byte) uint32 {
+	authEntry := &bridge.AuthEntry{}
+	if proto.Unmarshal(entry, authEntry) != nil {
+		return uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED)
+	}
+	switch authEntry.GetKind() {
+	case bridge.AuthEntryKindTick:
+		return uint32(protocol.MessageType_MEMBERSHIP_CHANGED)
+	case bridge.AuthEntryKindStatement:
+		signed := &bridge.Signed{}
+		if proto.Unmarshal(authEntry.GetBody(), signed) != nil {
+			break
+		}
+		switch bridge.SignedType(signed.GetType()) {
+		case bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
+			bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedType_SIGNED_SIDECAR_REVOKE:
+			return uint32(protocol.MessageType_MEMBERSHIP_CHANGED)
+		}
+	}
+	return uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED)
+}
+
+// The held store's sequencer's Landed hook (ConfigSequencerHooks.Landed): each entry the store's log lands goes out
+// as HintTeam at its position, with the kind api's sequencer gives it, as api's team hint does for a hosted log
+// (§7.17). A pin of another network than the store's is the caller's bug; the router serves one store, so it reads
+// only the position.
+func (self *StorageHintRouter) LogLanded(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
+	self.HintTeam(pin.GetVersion(), storageLogHintKind(entry))
 }
 
 // Carries the store's log position under team (§6.8's Local stores) to every open stream, and into every later

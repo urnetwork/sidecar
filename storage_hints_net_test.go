@@ -1,235 +1,346 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
-// A device's hints stream to its holder end to end over a stream pair (§9.9's kind 2, §22.5's "hints after a
-// reconnect"): the holder's router framed as storage_stream.go frames it, the device's StorageHintDialer reading into
-// its push feed's holder lane, on one fake clock. A commit reaches the device's versions within the batch; a holder
-// that goes away is redialed on HolderRetryInterval doubling, and the reconnect's reset carries what moved meanwhile,
-// team included. The two-sidecar world with the real engine over evs/store waits on storage-socket's dialer and
-// world (sidecartest/storage_socket_world.go).
+// A device's hints stream to its holder on the Net (§9.9's kind 2, §6.8's Local stores, §22.5's "hints after a
+// reconnect"; FS-129's S14 clause, I's hint reaching P on its open hints stream): sidecartest.StorageSocketWorld's real
+// Sidecars, the real sockets engine and the M2 storage service on the holder, whose router is the service's
+// ServiceHost.Push. A device keeps its one hints stream through its StorageHolderLink (KeepHints), read into its
+// generation's push feed through a holder lane (Subprotocol.HolderLane), where its subscribers hear it:
+//
+//   - a lease's commit, through evs's own EvsHintNotifier over the held store's memory, reaches the device's
+//     subscriber at the 100 ms batch's end, under 2 s of the Net's fake clock;
+//   - the holder away and back: a stream dialed while it is away leaves the link offline and the dialer waiting on
+//     it, and the reconnect's reset carries what moved meanwhile, a repo's commit and the log's next position under
+//     team (LogLanded, the sequencer's Landed hook, called here as the storage service's wiring will);
+//   - overflow: StreamQueueMaxCount hints the stream has not taken end it, and the next stream's reset carries the
+//     newest version;
+//   - team never lowered: an older log position gives the device nothing.
+//
+// Every wait is a channel or the fake clock, bounded in real time only as a failure's bound; nothing sleeps.
 
 package sidecar_test
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
-	"net"
-	"sync"
+	"strconv"
 	"testing"
 	"time"
 
-	"github.com/urnetwork/connect"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A holder serving its router's streams to one peer over net.Pipe, as ServeStream's kind 2 does.
-type storageHintTestHolder struct {
-	router *sidecar.StorageHintRouter
-	peer   *sidecar.StoragePeer
-
-	stateLock sync.Mutex
-	away      bool
-	cancels   []func()
-	wait      sync.WaitGroup
+// A component handing over each generation's env as it attaches.
+type storageHintNetComponent struct {
+	envs chan *sidecar.SidecarEnv
 }
 
-var errStorageHintTestAway = errors.New("no listener")
+func (self *storageHintNetComponent) Name() string {
+	return "storage-hints-net"
+}
 
-func (self *storageHintTestHolder) dial(ctx context.Context) (net.Conn, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.away {
-		return nil, errStorageHintTestAway
+func (self *storageHintNetComponent) Attach(env *sidecar.SidecarEnv) error {
+	select {
+	case self.envs <- env:
+	default:
 	}
-	stream, err := self.router.OpenStream(self.peer)
-	if err != nil {
-		return nil, err
-	}
-	client, server := net.Pipe()
-	serveCtx, cancel := context.WithCancel(context.Background())
-	self.cancels = append(self.cancels, func() {
-		cancel()
-		server.Close()
-	})
-	self.wait.Add(1)
-	go func() {
-		defer self.wait.Done()
-		defer server.Close()
-		defer stream.Close()
-		for {
-			frame, err := stream.Next(serveCtx)
-			if err != nil {
-				return
-			}
-			var message proto.Message = frame.Hint
-			if frame.Reset != nil {
-				message = frame.Reset
-			}
-			body, err := proto.Marshal(message)
-			if err != nil {
-				return
-			}
-			out := binary.BigEndian.AppendUint32(nil, uint32(len(body)))
-			if _, err := server.Write(append(out, body...)); err != nil {
-				return
-			}
-		}
-	}()
-	return client, nil
+	return nil
 }
 
-// Goes away, ending every stream it serves.
-func (self *storageHintTestHolder) goAway() {
-	self.stateLock.Lock()
-	self.away = true
-	cancels := self.cancels
-	self.cancels = nil
-	self.stateLock.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
-	self.wait.Wait()
+func (self *storageHintNetComponent) Close() {
 }
 
-func (self *storageHintTestHolder) comeBack() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.away = false
+// A device's hints from its holder: its generation's env and holder lane, the notices of the holder's topics its
+// subscribers hear, its link, and the link's dialer.
+type storageHintNetDevice struct {
+	env     *sidecar.SidecarEnv
+	lane    *sidecar.PushHolderLane
+	notices chan sidecar.PushNotice
+	link    *sidecar.StorageHolderLink
+	dialer  *sidecar.StorageHintDialer
 }
 
-// Waits until the dialer's stats satisfy done, failing after 30 s, which no outcome depends on.
-func storageHintTestAwait(t *testing.T, dialer *sidecar.StorageHintDialer, what string, done func(stats sidecar.StorageHintDialerStats) bool) {
+// device's lane, subscribed to evs: and team, and its link to the holder; its hints stream kept when keep.
+func storageHintNetDeviceOf(t *testing.T, ctx context.Context, world *sidecartest.StorageSocketWorld, device *sidecartest.StorageSocketDevice, keep bool) *storageHintNetDevice {
 	t.Helper()
-	timeout := time.After(30 * time.Second)
+	component := &storageHintNetComponent{envs: make(chan *sidecar.SidecarEnv, 1)}
+	remove, err := device.Sidecar().AddComponent(component)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remove)
+	kept := &storageHintNetDevice{notices: make(chan sidecar.PushNotice, 64)}
+	select {
+	case kept.env = <-component.envs:
+	case <-ctx.Done():
+		t.Fatalf("%s's component never attached", device.Name)
+	}
+	kept.lane, err = kept.env.Subprotocol.HolderLane(world.Holder.Identity.SidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range []string{sidecar.PushTopicEvsPrefix, sidecar.PushTopicTeam} {
+		remove, err := kept.env.Subprotocol.Subscribe(topic, func(notice sidecar.PushNotice) {
+			// a callback must not block: a notice past the buffer is dropped, and the wait for it fails
+			select {
+			case kept.notices <- notice:
+			default:
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(remove)
+	}
+	kept.link, err = world.Link(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(kept.link.Close)
+	if keep {
+		kept.keep(t, ctx)
+	}
+	return kept
+}
+
+// The link's one hints stream, read into the lane until ctx ends.
+func (self *storageHintNetDevice) keep(t *testing.T, ctx context.Context) {
+	t.Helper()
+	dialer, err := self.link.KeepHints(ctx, self.lane, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.dialer = dialer
+}
+
+// The device's client, as the holder's streams name it.
+func (self *storageHintNetDevice) clientIds() []connect.Id {
+	return []connect.Id{connect.Id(self.env.Identity.ClientId)}
+}
+
+// Waits until the dialer's stats satisfy done, failing once ctx ends.
+func (self *storageHintNetDevice) await(t *testing.T, ctx context.Context, what string, done func(stats sidecar.StorageHintDialerStats) bool) sidecar.StorageHintDialerStats {
+	t.Helper()
 	for {
-		stats, changed := dialer.Stats()
+		stats, changed := self.dialer.Stats()
 		if done(stats) {
-			return
+			return stats
 		}
 		select {
 		case <-changed:
-		case <-timeout:
+		case <-ctx.Done():
 			t.Fatalf("no %s: %+v", what, stats)
 		}
 	}
 }
 
-// Waits until count timers are pending.
-func storageHintTestAwaitTimers(t *testing.T, clock *sidecartest.FakeClock, count int) {
+// The next notice, failing once ctx ends.
+func (self *storageHintNetDevice) notice(t *testing.T, ctx context.Context) sidecar.PushNotice {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	if err := clock.AwaitTimers(ctx, count); err != nil {
-		t.Fatalf("no %d timers: %v", count, err)
+	select {
+	case notice := <-self.notices:
+		return notice
+	case <-ctx.Done():
+		t.Fatal("no notice")
+		return sidecar.PushNotice{}
 	}
 }
 
-func TestStorageHintNetDialerReconnectCarriesWhatMoved(t *testing.T) {
-	start := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
-	clock := sidecartest.NewFakeClock(start)
-	settings := sidecar.DefaultSidecarStorageSettings()
-	holder := &storageHintTestHolder{
-		router: sidecar.NewStorageHintRouter(clock, sidecar.StorageHintRouterSettingsOf(settings)),
-		peer:   storageTestAdmittedPeer(sidecar.NewId()),
-	}
-	t.Cleanup(holder.goAway)
-	clientIds := []connect.Id{connect.Id(holder.peer.ClientId)}
-	lane, version := sidecar.NewTestPushHolderLane(t)
-	repoA := sidecar.PushTopicEvs(sidecar.NewId())
-	repoB := sidecar.PushTopicEvs(sidecar.NewId())
-	if err := holder.router.Hint(context.Background(), clientIds, storageTestHint(repoA, 1, "")); err != nil {
-		t.Fatal(err)
-	}
-	holder.router.HintTeam(4, 1)
+// evs's views of the network: a state whose every repo the readers read.
+type storageHintNetViews struct {
+	networkId sidecar.Id
+	readers   []sidecar.Id
+}
 
-	dialer, err := sidecar.NewStorageHintDialer(t.Context(), &sidecar.StorageHintDialerArgs{
-		Dial:     holder.dial,
-		Lane:     lane,
-		Settings: settings,
-		Clock:    clock,
+func (self *storageHintNetViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evsservice.EvsAuthAnswer) {
+	if networkId != self.networkId {
+		return nil, evsservice.EvsAuthDenied
+	}
+	return &storageHintNetReaders{readers: self.readers}, evsservice.EvsAuthAllowed
+}
+
+// The readers of every repo; step 8's match asks the state nothing else.
+type storageHintNetReaders struct {
+	sidecar.GkmAuthView
+	readers []sidecar.Id
+}
+
+func (self *storageHintNetReaders) RepoReaders(repoId sidecar.Id) []sidecar.Id {
+	return self.readers
+}
+
+// evs's step 8 on the holder: its notifier over the held store's memory and router, the device's sidecar the repos'
+// reader, and the device's lease on the whole of repoId, as POST /evs/v1/subscriptions writes it for its client.
+func storageHintNetNotifier(t *testing.T, ctx context.Context, world *sidecartest.StorageSocketWorld, clock sidecar.Clock, device *storageHintNetDevice, repoId sidecar.Id) *evsservice.EvsHintNotifier {
+	t.Helper()
+	holder := sidecar.EvsKeyId(device.env.Identity.ClientId) + "." + sidecar.EvsKeyId(device.env.Identity.SidecarId)
+	now := clock.Now()
+	reply, err := world.Service.Host().Redis.RunScript(ctx, evsservice.LeasePutScript, []string{evsservice.LeaseKey(repoId), evsservice.LeaseVersionKey(repoId)}, []string{
+		strconv.FormatInt(now.UnixMilli(), 10), holder, "1000", strconv.FormatInt(time.Hour.Milliseconds(), 10),
+		holder + "|*|1|", strconv.FormatInt(now.Add(time.Hour).UnixMilli(), 10),
+	})
+	if err != nil || reply.Integer != 1 {
+		t.Fatalf("the lease: %+v, %v", reply, err)
+	}
+	views := &storageHintNetViews{networkId: world.NetworkId, readers: []sidecar.Id{device.env.Identity.SidecarId}}
+	return evsservice.NewEvsHintNotifier(ctx, clock, world.Service.Host().Redis, world.Service.Push(), views, sidecar.NewNoopLogger())
+}
+
+// A commit of refId at version, as step 8 hands it to the notifier: the push sequence it raised.
+func storageHintNetCommit(t *testing.T, ctx context.Context, notifier *evsservice.EvsHintNotifier, world *sidecartest.StorageSocketWorld, clock sidecar.Clock, repoId sidecar.Id, refId sidecar.Id, version uint64) uint64 {
+	t.Helper()
+	sequence, err := notifier.Notify(ctx, &evsservice.EvsCommitted{
+		RepoId:        repoId,
+		RefId:         refId,
+		RepoNetworkId: world.NetworkId,
+		Head:          &evsservice.EvsStoredHead{Head: &protocol.EvsHead{Version: version, PushId: sidecar.NewId().Bytes()}},
+		Statement:     &sidecar.EvsStatement{Push: &protocol.EvsPush{}},
+		SeenAt:        clock.Now(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(dialer.Close)
-	storageHintTestAwait(t, dialer, "first reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 1 })
-	if version(repoA) != 1 || version(sidecar.PushTopicTeam) != 4 {
-		t.Fatalf("after the first reset: repo %d, team %d", version(repoA), version(sidecar.PushTopicTeam))
-	}
+	return sequence
+}
 
-	// a lease's commit reaches the device within the batch
-	if err := holder.router.Hint(context.Background(), clientIds, storageTestHint(repoA, 2, "head")); err != nil {
-		t.Fatal(err)
+// A world on a Net of its own, both closed with t, and the Net's clock.
+func storageHintNetWorld(t *testing.T, members ...string) (*sidecartest.StorageSocketWorld, *sidecartest.FakeClock) {
+	t.Helper()
+	net := sidecartest.NewNet(t.Context(), nil)
+	t.Cleanup(net.Close)
+	world := sidecartest.NewStorageSocketWorld(t, net, &sidecartest.StorageSocketWorldSettings{Members: members})
+	t.Cleanup(world.Close)
+	return world, net.Clock()
+}
+
+func TestStorageHintNetCommitReachesTheSubscriber(t *testing.T) {
+	world, clock := storageHintNetWorld(t, "desktop")
+	ctx := storageSocketNetContext(t)
+	device := storageHintNetDeviceOf(t, ctx, world, world.Device("desktop"), true)
+	device.await(t, ctx, "the reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 1 })
+
+	repoId, refId := sidecar.NewId(), sidecar.NewId()
+	notifier := storageHintNetNotifier(t, ctx, world, clock, device, repoId)
+	committedAt := clock.Now()
+	sequence := storageHintNetCommit(t, ctx, notifier, world, clock, repoId, refId, 1)
+	if sent, _ := notifier.Sent(); sent != 1 {
+		t.Fatalf("the notifier sent %d hints", sent)
 	}
-	storageHintTestAwaitTimers(t, clock, 1)
+	// the stream's batch ends 100 ms on
 	clock.Advance(100 * time.Millisecond)
-	storageHintTestAwait(t, dialer, "the commit's hint", func(stats sidecar.StorageHintDialerStats) bool { return stats.HintCount == 1 })
-	if version(repoA) != 2 {
-		t.Fatalf("after the commit: repo %d", version(repoA))
+	notice := device.notice(t, ctx)
+	if notice.Topic != sidecar.PushTopicEvs(repoId) || notice.Version != sequence || notice.Resync || notice.Kind != uint32(protocol.MessageType_EVS_HEAD_CHANGED) {
+		t.Fatalf("the commit's notice %+v, want %s at %d", notice, sidecar.PushTopicEvs(repoId), sequence)
 	}
-	if elapsed := clock.Now().Sub(start); 2*time.Second <= elapsed {
-		t.Fatalf("the commit took %s", elapsed)
+	delta := &protocol.EvsHeadChanged{}
+	if err := proto.Unmarshal(notice.Hint, delta); err != nil || sidecar.Id(delta.GetRefId()) != refId || delta.GetVersion() != 1 {
+		t.Fatalf("the commit's delta %+v, %v", delta, err)
 	}
-
-	// the holder goes away: the stream is reopened at once, refused, and redialed after 30 s, then 60 s
-	holder.goAway()
-	storageHintTestAwait(t, dialer, "a refused redial", func(stats sidecar.StorageHintDialerStats) bool { return stats.DialErrorCount == 1 })
-	if err := holder.router.Hint(context.Background(), clientIds, storageTestHint(repoB, 5, "")); err != nil {
-		t.Fatal(err)
+	if elapsed := clock.Now().Sub(committedAt); 2*time.Second <= elapsed {
+		t.Fatalf("the commit reached the subscriber in %s", elapsed)
 	}
-	holder.router.HintTeam(9, 1)
-	storageHintTestAwaitTimers(t, clock, 1)
-	if pending := clock.PendingTimers(); pending[0].Sub(clock.Now()) != 30*time.Second {
-		t.Fatalf("the first redial at %s", pending[0].Sub(clock.Now()))
-	}
-	clock.Advance(30 * time.Second)
-	storageHintTestAwait(t, dialer, "a second refused redial", func(stats sidecar.StorageHintDialerStats) bool { return stats.DialErrorCount == 2 })
-	storageHintTestAwaitTimers(t, clock, 1)
-	if pending := clock.PendingTimers(); pending[0].Sub(clock.Now()) != 60*time.Second {
-		t.Fatalf("the second redial at %s", pending[0].Sub(clock.Now()))
-	}
-	holder.comeBack()
-	clock.Advance(60 * time.Second)
-	storageHintTestAwait(t, dialer, "the reconnect's reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 2 })
-	if version(repoB) != 5 || version(sidecar.PushTopicTeam) != 9 || version(repoA) != 2 {
-		t.Fatalf("after the reconnect: repo A %d, repo B %d, team %d", version(repoA), version(repoB), version(sidecar.PushTopicTeam))
-	}
-	if stats, _ := dialer.Stats(); stats.OpenCount != 2 || stats.ReopenCount != 0 {
+	if stats, _ := device.dialer.Stats(); stats.OpenCount != 1 || stats.HintCount != 1 || stats.LostCount != 0 {
 		t.Fatalf("stats %+v", stats)
 	}
 }
 
-func TestStorageHintNetOneStreamPerHolder(t *testing.T) {
-	clock := sidecartest.NewFakeClock(time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC))
-	holder := &storageHintTestHolder{
-		router: sidecar.NewStorageHintRouter(clock, nil),
-		peer:   storageTestAdmittedPeer(sidecar.NewId()),
+func TestStorageHintNetReconnectResetCarriesWhatMoved(t *testing.T) {
+	world, clock := storageHintNetWorld(t, "desktop", "laptop")
+	ctx := storageSocketNetContext(t)
+	router := world.Service.Push()
+	device := storageHintNetDeviceOf(t, ctx, world, world.Device("desktop"), true)
+	device.await(t, ctx, "the first reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 1 })
+	repoId := sidecar.NewId()
+	repo := sidecar.PushTopicEvs(repoId)
+
+	// the device lets its stream go, and the holder goes away
+	device.dialer.Close()
+	world.Unlisten()
+	// what moves meanwhile: a commit of a repo the device leases, and the log's next entry
+	notifier := storageHintNetNotifier(t, ctx, world, clock, device, repoId)
+	sequence := storageHintNetCommit(t, ctx, notifier, world, clock, repoId, sidecar.NewId(), 4)
+	world.Revoke(world.Device("laptop"))
+	tip := world.Store.Tip()
+	router.LogLanded(ctx, world.NetworkId, tip, world.Store.State(), world.Store.Entry(tip.GetVersion()))
+	if router.TeamVersion() != tip.GetVersion() {
+		t.Fatalf("team %d, the log's tip %d", router.TeamVersion(), tip.GetVersion())
 	}
-	t.Cleanup(holder.goAway)
-	lane, _ := sidecar.NewTestPushHolderLane(t)
-	holders := sidecar.NewStorageHintHolders()
-	t.Cleanup(holders.Close)
-	args := &sidecar.StorageHintDialerArgs{Dial: holder.dial, Lane: lane, Clock: clock}
-	first, err := holders.Keep(t.Context(), args)
-	if err != nil {
+
+	// a stream dialed while the holder is away: the link goes offline, and the dialer waits on it
+	changed := device.link.Changed()
+	device.keep(t, ctx)
+	device.await(t, ctx, "the dial while away", func(stats sidecar.StorageHintDialerStats) bool { return stats.DialErrorCount == 1 })
+	select {
+	case <-changed:
+	case <-ctx.Done():
+		t.Fatal("the link never went offline")
+	}
+	if !device.link.Offline() {
+		t.Fatal("the link is online with the holder away")
+	}
+	// back: the person's retry finds it, and the reconnect's reset carries what moved
+	if err := world.Listen(ctx); err != nil {
 		t.Fatal(err)
 	}
-	second, err := holders.Keep(t.Context(), args)
-	if err != nil {
-		t.Fatal(err)
+	if err := device.link.Retry(ctx); err != nil {
+		t.Fatalf("Retry with the holder back: %v", err)
 	}
-	if first != second {
-		t.Fatal("a second dialer for one holder")
+	device.await(t, ctx, "the reconnect's reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 1 })
+	moved := map[string]sidecar.PushNotice{}
+	for range 2 {
+		notice := device.notice(t, ctx)
+		moved[notice.Topic] = notice
 	}
-	storageHintTestAwait(t, first, "the reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 1 })
-	if stats := holder.router.Stats(); stats.StreamCount != 1 {
-		t.Fatalf("the holder serves %d streams", stats.StreamCount)
+	if notice := moved[repo]; notice.Version != sequence || !notice.Resync {
+		t.Fatalf("the reset's %s: %+v, want %d", repo, notice, sequence)
 	}
-	holders.Drop(lane.HolderId())
-	if stats, _ := first.Stats(); stats.OpenCount != 1 {
+	if notice := moved[sidecar.PushTopicTeam]; notice.Version != tip.GetVersion() || !notice.Resync {
+		t.Fatalf("the reset's team: %+v, want %d", notice, tip.GetVersion())
+	}
+
+	// team never lowered: an older position gives nothing, so the next notice is the next commit's
+	router.LogLanded(ctx, world.NetworkId, &bridge.AuthPin{Version: tip.GetVersion() - 1}, nil, nil)
+	clock.Advance(100 * time.Millisecond)
+	next := storageHintNetCommit(t, ctx, notifier, world, clock, repoId, sidecar.NewId(), 5)
+	clock.Advance(100 * time.Millisecond)
+	if notice := device.notice(t, ctx); notice.Topic != repo || notice.Version != next || notice.Resync {
+		t.Fatalf("after an older position: %+v, want %s at %d", notice, repo, next)
+	}
+	if router.TeamVersion() != tip.GetVersion() {
+		t.Fatalf("team %d after an older position, %d before", router.TeamVersion(), tip.GetVersion())
+	}
+}
+
+func TestStorageHintNetOverflowClosesTheStream(t *testing.T) {
+	world, _ := storageHintNetWorld(t, "desktop")
+	ctx := storageSocketNetContext(t)
+	router := world.Service.Push()
+	device := storageHintNetDeviceOf(t, ctx, world, world.Device("desktop"), true)
+	device.await(t, ctx, "the first reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 1 })
+	repo := sidecar.PushTopicEvs(sidecar.NewId())
+
+	// the clock stands, so the batch never goes: the hint past StreamQueueMaxCount ends the stream
+	queueCount := sidecar.DefaultSidecarStorageSettings().Hints.StreamQueueMaxCount
+	for version := uint64(1); version <= uint64(queueCount)+1; version += 1 {
+		if err := router.Hint(ctx, device.clientIds(), &sidecar.ClientHint{Topic: repo, Version: version, Kind: uint32(protocol.MessageType_EVS_HEAD_CHANGED)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats := router.Stats(); stats.ResetCount != 1 {
+		t.Fatalf("router stats %+v", stats)
+	}
+	// the device opens another at once, whose reset carries the newest version
+	device.await(t, ctx, "the next stream's reset", func(stats sidecar.StorageHintDialerStats) bool { return stats.ResetCount == 2 })
+	if notice := device.notice(t, ctx); notice.Topic != repo || notice.Version != uint64(queueCount)+1 || !notice.Resync {
+		t.Fatalf("the next reset's notice %+v", notice)
+	}
+	if stats, _ := device.dialer.Stats(); stats.OpenCount != 2 || stats.LostCount != 1 || stats.HintCount != 0 {
 		t.Fatalf("stats %+v", stats)
 	}
 }

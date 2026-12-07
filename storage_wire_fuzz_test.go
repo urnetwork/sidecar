@@ -30,12 +30,12 @@ func FuzzStoreOpen(f *testing.F) {
 		header []byte
 		claim  []byte
 	}{
-		{[]byte{1, 1}, claim(SocketStoreName, SocketStoreAppModeIsland, genesis)},
-		{[]byte{1, 2}, claim(SocketStoreName, SocketStoreAppModeNetwork, genesis)},
-		{[]byte{1, 3}, claim("smtp/25/mx", SocketStoreAppModeIsland, genesis)},
-		{[]byte{0, 1}, claim(SocketStoreName, SocketStoreAppModeIsland, genesis[:31])},
-		{[]byte{1}, []byte{0xff}},
-		{nil, nil},
+		{header: []byte{1, 1}, claim: claim(SocketStoreName, SocketStoreAppModeIsland, genesis)},
+		{header: []byte{1, 2}, claim: claim(SocketStoreName, SocketStoreAppModeNetwork, genesis)},
+		{header: []byte{1, 3}, claim: claim("smtp/25/mx", SocketStoreAppModeIsland, genesis)},
+		{header: []byte{0, 1}, claim: claim(SocketStoreName, SocketStoreAppModeIsland, genesis[:31])},
+		{header: []byte{1}, claim: []byte{0xff}},
+		{header: nil, claim: nil},
 	} {
 		f.Add(seed.header, seed.claim)
 	}
