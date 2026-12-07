@@ -175,7 +175,7 @@ Status: mockups, 2026-11-25; every question decided by the owner on 2026-11-26 (
 
   | File | What it shows |
   |---|---|
-  | [design/mocks/ui-app.html](design/mocks/ui-app.html) | The apps' five tabs in 53 screens, drawn as the iPhone app: Connect (1), Burner (20), Bot (12), Support (3), Account (4), Account › Team (9) and Account › Bridge (4), then the questions |
+  | [design/mocks/ui-app.html](design/mocks/ui-app.html) | The apps' five tabs in 62 screens, drawn as the iPhone app, with the console's Needs you on a terminal: Connect (1), Burner (20), Bot (21), Support (3), Account (4), Account › Team (9) and Account › Bridge (4), then the questions |
   | [design/mocks/ui-site.html](design/mocks/ui-site.html) | ur.io's header and footer; the Products, Services, CLI, Burner and Bot pages; the web app's Burner and Bot sections; on a phone, the Burner page, the menu and the web app, which refers people to the apps |
 
   Both use the brand faces from the mmm checkout beside this repo when it is there; no font file is copied into this repo. The 1 November phone mockup, design/mocks/urnetwork-mobile.html, is superseded by ui-app.html.
@@ -911,5 +911,5 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 5. Mock UI-25's screens in design/mocks/ui-app.html: the cloud setup wizard, CL1 to CL9, on Google Cloud and on AWS, and CL10; and the cloud entries in B10, ST6, T3, T2, B11 and BR2.
 6. Mock CO-52's screens in design/mocks/ui-app.html: T4's In your harnesses, T19 to T22, and T1 with a harness model in its pill.
 7. Mock UI-27's screens in design/mocks/ui-app.html: T13 and T14 with both indicators in each state (Working, Waiting, Idle, Offline and Needs you; steps, a step with items, open-ended and no goal; done, stopped, failed and ended), T25 in each size tier, T26, T27, T1's bar under the session pill, and the desktop menu's Programs (D4).
-8. Mock the rest of CO-65's screens in design/mocks/ui-app.html: T30 with preferences, and CN6 with a question. T32 to T34 are mocked (2026-12-05): T32's question card waiting, answered and decided for you; T33 collapsed, open and with `/plan`'s Go and Stop; and T34.
+8. CO-65's screens are all mocked in design/mocks/ui-app.html. T32 to T34 (2026-12-05): T32's question card waiting, answered and decided for you; T33 collapsed, open and with `/plan`'s Go and Stop; and T34. T30 and CN6 (2026-12-06): T30 with the person's preferences beside the checked runs' entries, Erase all and the switch; and CN6 with an agent's question, an approval answered in the console and one that names the device to approve on.
 9. Give every list screen its size tiers (UI-28's answer to Q-UI-93): name each list's small, medium and large forms in its row, among them Burner's inboxes, categories and search, Bridge's entries, the agents' feed, a program's graph and the desktop menu's lists, and draw them in the mockups.
