@@ -17,7 +17,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -102,7 +105,7 @@ type testComputeToolConsentWorld struct {
 	host   *testConsentedComputeToolHost
 	config *ConfigClient
 	revoke func()
-	bind   func(int64)
+	bind   func(int64, bool)
 }
 
 func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTransport, sources *ComputeLabelSources) *testComputeToolConsentWorld {
@@ -119,7 +122,7 @@ func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTranspor
 	core.sidecarApi = newTestSidecarApi(t, transport)
 	core.authorities.authority = config.Authority()
 	connectId := NewId()
-	bind := func(generation int64) {
+	bind := func(generation int64, publish bool) {
 		core.enrollLock.Lock()
 		defer core.enrollLock.Unlock()
 		// This fixture signs the same identity into each generation, with real fresh ClientKeys.
@@ -139,6 +142,9 @@ func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTranspor
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !publish {
+			return
+		}
 		if err := instance.RecordNetwork(SidecarNetworkRecord{
 			NetworkId: networkId, SidecarId: device.sidecarId, ClientId: identity.ClientId, Generation: generation,
 			ConnectInstanceId: connectId,
@@ -157,7 +163,7 @@ func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTranspor
 			previous.cancel()
 		}
 	}
-	bind(1)
+	bind(1, true)
 	revoke := func() {
 		world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 			world.net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
@@ -256,13 +262,13 @@ func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
 			if phase == "host consent" {
 				world.host.consent = func() (bool, error) {
 					world.host.consent = nil
-					world.bind(2)
+					world.bind(2, true)
 					return true, nil
 				}
 			} else {
 				world.host.beforeClient = func() {
 					world.host.beforeClient = nil
-					world.bind(2)
+					world.bind(2, true)
 				}
 			}
 			tools := NewComputeTools(world.host)
@@ -286,20 +292,130 @@ func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
 	}
 }
 
+func TestComputeSpendToolRechecksHostAfterBindingWait(t *testing.T) {
+	for _, boundary := range []string{"transport admission", "shaped response release"} {
+		t.Run(boundary, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
+			defer cancel()
+			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
+			world := newTestComputeToolConsentWorld(t, transport, nil)
+			tools := NewComputeTools(world.host)
+			run := func() error {
+				view, err := tools.SpendView(ctx, ComputeSpendByModel)
+				if view != nil {
+					return errors.New("the denied read returned a view")
+				}
+				return err
+			}
+			wantRequests := 0
+			if boundary == "shaped response release" {
+				view, check, err := tools.SpendViewWithReleaseCheck(ctx, ComputeSpendByModel)
+				if err != nil || view == nil || check == nil {
+					t.Fatalf("could not stage the consented result: %v", err)
+				}
+				run, wantRequests = check, 1
+			}
+			var allowed atomic.Bool
+			allowed.Store(true)
+			world.host.consent = func() (bool, error) { return allowed.Load(), nil }
+			instance := world.host.Sidecar.instance
+			instance.stateLock.Lock()
+			unlock := sync.OnceFunc(instance.stateLock.Unlock)
+			// The occupied gate proves the call reached the committed network record read while
+			// the credential and the signed projection both remain live.
+			var readers sync.WaitGroup
+			readers.Add(1)
+			defer func() {
+				unlock()
+				cancel()
+				readers.Wait()
+			}()
+			result := make(chan error, 1)
+			go func() {
+				defer readers.Done()
+				result <- run()
+			}()
+			wake := time.NewTicker(time.Millisecond)
+			defer wake.Stop()
+			for len(world.host.client.spendScopeGate) == 0 {
+				select {
+				case <-wake.C:
+				case err := <-result:
+					t.Fatalf("the read finished before reaching the binding check: %v", err)
+				case <-ctx.Done():
+					t.Fatal("the read did not reach the binding check")
+				}
+			}
+			allowed.Store(false)
+			unlock()
+			select {
+			case err := <-result:
+				if err != ErrComputeSpendNotConsentedDevice || transport.requestCount() != wantRequests {
+					t.Fatalf("the old veto sample admitted the Spend request or result: %v, requests %d", err, transport.requestCount())
+				}
+			case <-ctx.Done():
+				t.Fatal("the read did not observe the withdrawn host consent")
+			}
+		})
+	}
+}
+
+func TestComputeSpendToolPinsTheBindingThroughHostConsent(t *testing.T) {
+	for _, changed := range []string{"committed binding", "signed consent"} {
+		t.Run(changed, func(t *testing.T) {
+			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
+			world := newTestComputeToolConsentWorld(t, transport, nil)
+			tools := NewComputeTools(world.host)
+			view, check, err := tools.SpendViewWithReleaseCheck(t.Context(), ComputeSpendByModel)
+			if err != nil || view == nil || check == nil {
+				t.Fatalf("could not stage the consented result: %v", err)
+			}
+			core := world.host.Sidecar
+			generation := core.runningGeneration()
+			config := world.config.State()
+			_, epoch := core.sidecarApi.currentBearer()
+			world.host.consent = func() (bool, error) {
+				if len(world.host.client.spendScopeGate) != 0 || !core.enrollLock.TryLock() {
+					t.Fatal("the host consent callback must run outside both internal locks")
+				}
+				core.enrollLock.Unlock()
+				if changed == "committed binding" {
+					world.bind(generation.generation+1, false)
+				} else {
+					world.revoke()
+				}
+				return true, nil
+			}
+			wantErr, wantBound, changedConfig := errComputeSpendScope, generation.generation+1, false
+			if changed == "signed consent" {
+				wantErr, wantBound, changedConfig = ErrComputeSpendNotConsentedDevice, generation.generation, true
+			}
+			if err := check(); err != wantErr {
+				t.Fatalf("the callback changed the scope and the old reply was retained: %v", err)
+			}
+			_, currentEpoch := core.sidecarApi.currentBearer()
+			if core.BoundGeneration() != wantBound || (world.config.State() != config) != changedConfig ||
+				core.runningGeneration() != generation || generation.ctx.Err() != nil || epoch != currentEpoch || transport.requestCount() != 1 {
+				t.Fatal("only the committed binding or signed consent should change while the original credential is still running")
+			}
+		})
+	}
+}
+
 type testSpendConfigRefusalLog struct {
 	Logger
 	onRefusal func()
 }
 
 func (self *testSpendConfigRefusalLog) Errorf(format string, args ...any) {
-	if strings.HasPrefix(format, "[config]the network's log is refused,") {
+	if self.onRefusal != nil && strings.HasPrefix(format, "[config]the network's log is refused,") {
 		self.onRefusal()
 	}
 	self.Logger.Errorf(format, args...)
 }
 
 func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
-	for _, retirement := range []string{"managed follower refused", "managed follower closed", "standalone client closed"} {
+	for _, retirement := range []string{"managed fork alarm", "managed follower refused", "managed follower closed", "standalone client closed"} {
 		t.Run(retirement, func(t *testing.T) {
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 			world := newTestComputeToolConsentWorld(t, transport, nil)
@@ -321,7 +437,8 @@ func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 				}
 				remove = core.InstallAuthority(world.config.Authority())
 				follower = &SidecarConfigFollower{
-					ctx: ctx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerStanding),
+					sidecar: core,
+					ctx:     ctx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerStanding),
 					client: world.config, aclEngine: engine, removeAuthority: remove, log: refusalLog,
 				}
 				core.configFollower.Store(follower)
@@ -356,6 +473,20 @@ func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 				}
 			}
 			switch retirement {
+			case "managed fork alarm":
+				removeEvent := core.AddEventCallback(func(event SidecarEvent) {
+					if event.Kind == SidecarEventHeadAlarm && event.HeadAlarm == SidecarHeadAlarmFork {
+						if follower.Status().State != SidecarConfigFollowerStanding {
+							t.Error("the fork alarm should reach subscribers before Standing has been withdrawn")
+						}
+						observe()
+					}
+				})
+				defer removeEvent()
+				anchored := world.config.args.GenesisChain
+				served := anchored
+				served[0] ^= 1
+				follower.refuseGenesis(anchored, served)
 			case "managed follower refused":
 				refusalLog.onRefusal = observe
 				follower.refuse(errors.New("test follower refusal"))

@@ -31,9 +31,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -464,6 +466,29 @@ type computeSpendReadOptions struct {
 	releaseCheck *func() error
 }
 
+// The committed row and the exact keychain record already checked before calling the host.
+type computeSpendBindingPin struct {
+	row       SidecarNetworkRecord
+	byteCount int
+	digest    [sha256.Size]byte
+}
+
+// Rechecks the published store state without opening a keychain, reading a file, or waiting for a lock.
+func (self computeSpendBindingPin) current(instance *SidecarInstance) bool {
+	if !instance.stateLock.TryLock() {
+		return false
+	}
+	defer instance.stateLock.Unlock()
+	document := instance.document
+	opened := instance.networkIdKeychains[self.row.NetworkId]
+	if document == nil || !slices.Contains(document.NetworkRecords, self.row) || opened == nil || !opened.stateLock.TryLock() {
+		return false
+	}
+	defer opened.stateLock.Unlock()
+	encoded := opened.records[sidecarCoreSecretsNamespace+"/"+sidecarIdentityRecordName]
+	return !opened.closed && len(encoded) == self.byteCount && sha256.Sum256(encoded) == self.digest
+}
+
 // Reads and names the recent UTC window under one enrolled scope. Tool-specific consent and the app's
 // encoded reply stay within that scope.
 func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendBy, options computeSpendReadOptions) (*ComputeSpendView, error) {
@@ -513,7 +538,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 	}
 	permission, hostConsent := options.consent, options.hostConsent
 	// checkCurrent reads the committed identity with enrollment excluded on a real Sidecar.
-	checkCurrent := func(checkCtx context.Context) error {
+	checkCurrent := func(checkCtx context.Context, pin *computeSpendBindingPin) error {
 		if err := checkCtx.Err(); err != nil {
 			return err
 		}
@@ -534,6 +559,11 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 			if err != nil {
 				return errComputeSpendScope
 			}
+			if pin != nil {
+				encoded := record.encode()
+				*pin = computeSpendBindingPin{row: row, byteCount: len(encoded), digest: sha256.Sum256(encoded)}
+				clear(encoded)
+			}
 			record.keys.erase()
 			if !computeSpendIdentityMatches(identity, record.identity) {
 				return errComputeSpendScope
@@ -545,7 +575,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				return errComputeSpendScope
 			}
 		}
-		if permission != nil && !permission.current(core, api, identity, epoch) {
+		if permission != nil && !permission.current(core, api, identity, epoch, false) {
 			return ErrComputeSpendNotConsentedDevice
 		}
 		current := self.host.currentIdentity()
@@ -564,12 +594,6 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 	lockScope := func(checkCtx context.Context) (func(), error) {
 		if err := checkCtx.Err(); err != nil {
 			return nil, err
-		}
-		// An owner-backed host can also decline this caller. Ask it before taking either lock.
-		if hostConsent != nil {
-			if err := hostConsent(); err != nil {
-				return nil, err
-			}
 		}
 		release := func() {}
 		if core != nil {
@@ -592,9 +616,32 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				<-self.spendScopeGate
 			}
 		}
-		if err := checkCurrent(checkCtx); err != nil {
+		var pin *computeSpendBindingPin
+		if hostConsent != nil {
+			pin = &computeSpendBindingPin{}
+		}
+		if err := checkCurrent(checkCtx, pin); err != nil {
 			release()
 			return nil, err
+		}
+		if pin != nil {
+			// Wait for and read the committed binding before asking the host. The callback may
+			// withdraw consent or change the binding, and runs with neither internal lock held.
+			release()
+			if err := hostConsent(); err != nil {
+				return nil, err
+			}
+			if err := checkCtx.Err(); err != nil {
+				return nil, err
+			}
+			if !core.enrollLock.TryLock() {
+				return nil, errComputeSpendScope
+			}
+			release = core.enrollLock.Unlock
+			if err := self.checkSpendPublication(checkCtx, generation, instanceChanged, permission, *pin); err != nil {
+				release()
+				return nil, err
+			}
 		}
 		return release, nil
 	}
@@ -643,6 +690,44 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 		}
 	}
 	return view, nil
+}
+
+// Checks the pins sampled before the host's affirmative answer. Admission uses only cached values
+// here. When enrollment or publication cannot be checked immediately, this read fails closed.
+func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation *sidecarGeneration, instanceChanged <-chan struct{}, permission *computeSpendPermission, pin computeSpendBindingPin) error {
+	core, api, identity := permission.owner, permission.api, permission.identity
+	if !self.stateLock.TryLock() {
+		return errComputeSpendScope
+	}
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return ErrComputeClientClosed
+	}
+	if !core.stateLock.TryLock() {
+		return errComputeSpendScope
+	}
+	defer core.stateLock.Unlock()
+	live := !core.closed && core.generation == generation && core.endedGeneration < generation.generation &&
+		core.networkId != nil && *core.networkId == identity.NetworkId && computeSpendIdentityMatches(identity, core.identity)
+	if !live || generation.ctx.Err() != nil || !pin.current(core.instance) {
+		return errComputeSpendScope
+	}
+	if !api.stateLock.TryLock() {
+		return errComputeSpendScope
+	}
+	defer api.stateLock.Unlock()
+	if api.bearerEpoch != permission.epoch {
+		return errComputeSpendScope
+	}
+	if !permission.current(core, api, identity, api.bearerEpoch, true) {
+		return ErrComputeSpendNotConsentedDevice
+	}
+	select {
+	case <-instanceChanged:
+		return errComputeSpendScope
+	default:
+		return ctx.Err()
+	}
 }
 
 func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
