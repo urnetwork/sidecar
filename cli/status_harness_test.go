@@ -21,6 +21,10 @@ func TestStatusNamesFailClosedHarnesses(t *testing.T) {
 	cli.instance = sidecar.DefaultSidecarSettings().Instance
 	state := t.TempDir()
 	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	statusHome := t.TempDir()
+	previousHome := urHarnessHome
+	urHarnessHome = func() (string, error) { return statusHome, nil }
+	t.Cleanup(func() { urHarnessHome = previousHome })
 	install := func(harness string, required bool) {
 		home := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
@@ -87,6 +91,9 @@ func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Remove(filepath.Join(state, "harness", "codex.json")); err != nil {
+		t.Fatal(err)
+	}
 	projectSkill := filepath.Join(project, ".agents", "skills", sidecar.SkillName, "SKILL.md")
 	const edit = "owner's project edit\n"
 	if err := os.WriteFile(projectSkill, []byte(edit), 0o644); err != nil {
@@ -113,5 +120,18 @@ func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
 	}
 	if content, err := os.ReadFile(projectSkill); err != nil || string(content) != edit {
 		t.Fatalf("status changed the edited project skill: got %q, %v", content, err)
+	}
+
+	userSkill := filepath.Join(home, ".agents", "skills", sidecar.SkillName, "SKILL.md")
+	if err := os.WriteFile(userSkill, []byte(edit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "status"}); code != urExitOk {
+		t.Fatalf("status exited %d: %s", code, stderr.String())
+	}
+	const different = "skills:     codex in your own files, 1 installed (sidecar-support), differs from this release (sidecar)\n"
+	if !strings.Contains(stdout.String(), different) {
+		t.Errorf("different plain file: %s", stdout.String())
 	}
 }
