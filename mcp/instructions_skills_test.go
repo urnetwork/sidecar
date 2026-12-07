@@ -54,6 +54,8 @@ func TestInstalledSkillInstructionsBothSurfaces(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
 	server, args := newSkillInstructionsTestServer(t, settings)
 	const claims = McpDirectoryInstructionsAuto
+	const separator = "\n\n"
+	const install = "Run ur install codex to add integration skills. The published integration skills are in urnetwork/skill."
 	server.SetInstructionsFor(func(*McpSession) string { return claims })
 
 	// The installed relay provides no harness label. The daemon picks its text before reading the first request.
@@ -62,12 +64,14 @@ func TestInstalledSkillInstructionsBothSurfaces(t *testing.T) {
 	if response := before.call("ping", map[string]any{}); response.Error != nil {
 		t.Fatalf("ping: %+v", response.Error)
 	}
+	if got := testDiscoverInstructions(t, startTestMcpConn(t, server, hello)); got != install+separator+claims {
+		t.Fatalf("discover before install advertised %q", got)
+	}
 	plan := testInstallHarness(t, args)
 	if plan.Seal.Instance != "" {
 		t.Fatalf("the default instance's normal seal spelled its name: %q", plan.Seal.Instance)
 	}
-	const separator = "\n\n"
-	if got := testInitializeInstructions(t, before, "2025-06-18"); got != mcpCodexInstallSkillInstructions+separator+claims {
+	if got := testInitializeInstructions(t, before, "2025-06-18"); got != install+separator+claims {
 		t.Fatalf("the already-open session changed its instructions: %q", got)
 	}
 

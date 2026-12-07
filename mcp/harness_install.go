@@ -421,7 +421,12 @@ func harnessApplyTemplate(file *harnessFile, content []byte, template *harnessTe
 
 // A file's bytes, nil and false for none, refused past HarnessConfigByteCount.
 func harnessReadFile(path string, ingest *sidecar.SidecarIngestSettings) ([]byte, os.FileMode, bool, error) {
-	file, err := os.Open(path)
+	return harnessReadFileWithOpen(path, ingest, os.Open)
+}
+
+// Reads the bounded bytes and mode of a regular file, using the caller's filesystem scope.
+func harnessReadFileWithOpen(path string, ingest *sidecar.SidecarIngestSettings, open func(string) (*os.File, error)) ([]byte, os.FileMode, bool, error) {
+	file, err := open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, 0, false, nil
 	}
@@ -468,6 +473,7 @@ func (self *HarnessFilePlan) Changed() bool {
 type HarnessInstallPlan struct {
 	args     *HarnessInstallArgs
 	template *harnessTemplate
+	project  *harnessInstallProject
 	Files    []*HarnessFilePlan
 	Seal     *HarnessSeal
 	// What a first --default replaces, written before any file; nil where none is new (harness_install_gateway.go).
@@ -479,8 +485,8 @@ func (self *HarnessInstallPlan) Gateway() *HarnessGateway {
 	return self.template.gateway.clone()
 }
 
-// Plans an install: each file read, the template's entries brought into it by exact edits, and the seal of the
-// template. Writes nothing.
+// Plans an install by reading each file and making exact edits and a seal of the template. Writes nothing.
+// Call Close on an abandoned project plan. Write closes the project scope once it returns.
 func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	adapter, ok := harnessInstallAdapters[args.Harness]
 	if !ok {
@@ -496,6 +502,22 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	}
 	if args.ProjectDirectory != "" && !filepath.IsAbs(args.ProjectDirectory) {
 		return nil, errors.New("the project's directory is not absolute")
+	}
+	plan := &HarnessInstallPlan{args: args}
+	readFile := harnessReadFile
+	planned := false
+	if args.ProjectDirectory != "" {
+		project, err := openHarnessInstallProject(args.ProjectDirectory)
+		if err != nil {
+			return nil, err
+		}
+		plan.project = project
+		readFile = project.readFile
+		defer func() {
+			if !planned {
+				plan.Close()
+			}
+		}()
 	}
 	template := newHarnessTemplate(args.Harness, args.UrPath, args.Agent, args.Instance, McpOutwardToolNames(), args.Ingest)
 	template.recordRequired = args.RecordRequired
@@ -517,10 +539,11 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		return nil, err
 	}
 	template.gateway = gateway
-	plan := &HarnessInstallPlan{args: args, template: template, replaced: replaced}
+	plan.template = template
+	plan.replaced = replaced
 	skills := harnessSkillFiles(adapter.skillDirectory(args.Home, args.ProjectDirectory), args.ProjectDirectory, template)
 	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template, skills...) {
-		filePlan, err := planHarnessFile(file, template, args.Ingest)
+		filePlan, err := planHarnessFileWithRead(file, template, args.Ingest, readFile)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file.path, err)
 		}
@@ -529,7 +552,7 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		plan.Files = append(plan.Files, filePlan)
 	}
 	if args.ProjectDirectory != "" {
-		projectFile, err := planHarnessProjectFile(args)
+		projectFile, err := planHarnessProjectFile(args, readFile)
 		if err != nil {
 			return nil, err
 		}
@@ -542,12 +565,30 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		return nil, err
 	}
 	plan.Seal = seal
+	if plan.project != nil {
+		if err := plan.project.check(); err != nil {
+			return nil, err
+		}
+	}
+	planned = true
 	return plan, nil
+}
+
+// Closes the project's filesystem scope when the install will proceed no further.
+func (self *HarnessInstallPlan) Close() {
+	if self.project != nil {
+		self.project.close()
+	}
 }
 
 // One harness file's plan from its bytes now.
 func planHarnessFile(file *harnessFile, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings) (*HarnessFilePlan, error) {
-	before, mode, existed, err := harnessReadFile(file.path, ingest)
+	return planHarnessFileWithRead(file, template, ingest, harnessReadFile)
+}
+
+// Plans a file using the install's chosen reader, including a rooted project reader.
+func planHarnessFileWithRead(file *harnessFile, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings, read func(string, *sidecar.SidecarIngestSettings) ([]byte, os.FileMode, bool, error)) (*HarnessFilePlan, error) {
+	before, mode, existed, err := read(file.path, ingest)
 	if err != nil {
 		return nil, err
 	}
@@ -563,9 +604,9 @@ func planHarnessFile(file *harnessFile, template *harnessTemplate, ingest *sidec
 
 // §5.8's `.ur` for a project install where none is: the agent, when one is named, so the project's sessions act as it.
 // An existing `.ur` is the project's and stays as it is; nil then.
-func planHarnessProjectFile(args *HarnessInstallArgs) (*HarnessFilePlan, error) {
+func planHarnessProjectFile(args *HarnessInstallArgs, read func(string, *sidecar.SidecarIngestSettings) ([]byte, os.FileMode, bool, error)) (*HarnessFilePlan, error) {
 	path := filepath.Join(args.ProjectDirectory, ".ur")
-	_, _, existed, err := harnessReadFile(path, args.Ingest)
+	_, _, existed, err := read(path, args.Ingest)
 	if err != nil {
 		return nil, err
 	}
@@ -638,6 +679,12 @@ func (self *HarnessInstallPlan) Diff() string {
 // seal. A file the harness rewrote since the plan is planned again from its new bytes, up to
 // Ingest.HarnessInstallRetryCount times. A pair another install sealed since the plan stops the write before any file.
 func (self *HarnessInstallPlan) Write() error {
+	if self.project != nil {
+		defer self.Close()
+		if err := self.project.check(); err != nil {
+			return err
+		}
+	}
 	if telemetry := self.template.telemetry; telemetry != nil {
 		sealed, err := ReadHarnessTelemetry(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
 		switch {
@@ -662,7 +709,13 @@ func (self *HarnessInstallPlan) Write() error {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
 	}
-	return writeHarnessSeal(self.args.StateDirectory, self.Seal)
+	if self.project == nil {
+		return writeHarnessSeal(self.args.StateDirectory, self.Seal)
+	}
+	if err := self.project.check(); err != nil {
+		return err
+	}
+	return writeHarnessSealChecked(self.args.StateDirectory, self.Seal, self.project.check)
 }
 
 // One file's write.
@@ -671,20 +724,24 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 		return nil
 	}
 	ingest := self.args.Ingest
+	readFile, writeFile := harnessReadFile, harnessWriteFile
+	if self.project != nil {
+		readFile, writeFile = self.project.readFile, self.project.writeFile
+	}
 	current := file
 	for range max(1, ingest.HarnessInstallRetryCount) {
-		now, _, existed, err := harnessReadFile(current.Path, ingest)
+		now, _, existed, err := readFile(current.Path, ingest)
 		if err != nil {
 			return err
 		}
 		if existed == current.Existed && bytes.Equal(now, current.Before) {
-			return harnessWriteFile(current.Path, current.After, current.Mode, self.args.ProjectDirectory == "")
+			return writeFile(current.Path, current.After, current.Mode, self.args.ProjectDirectory == "")
 		}
 		if current.file == nil {
 			// a `.ur` that appeared since the plan is the project's: left as it is
 			return nil
 		}
-		replanned, err := planHarnessFile(current.file, self.template, ingest)
+		replanned, err := planHarnessFileWithRead(current.file, self.template, ingest, readFile)
 		if err != nil {
 			return err
 		}
@@ -697,18 +754,27 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 // Writes content to path by a temporary file in its directory, synced and renamed over it, the directory made where
 // missing, private ones for a user install.
 func harnessWriteFile(path string, content []byte, mode os.FileMode, private bool) error {
+	return harnessWriteFileIn(nil, path, content, mode, private, nil)
+}
+
+// Writes by temporary rename under root when one is held, with a final scope check before publication.
+func harnessWriteFileIn(root *os.Root, path string, content []byte, mode os.FileMode, private bool, beforeRename func() error) error {
+	mkdirAll, openFile, rename, remove, open := os.MkdirAll, os.OpenFile, os.Rename, os.Remove, os.Open
+	if root != nil {
+		mkdirAll, openFile, rename, remove, open = root.MkdirAll, root.OpenFile, root.Rename, root.Remove, root.Open
+	}
 	directory := filepath.Dir(path)
 	directoryMode := os.FileMode(0o755)
 	if private {
 		directoryMode = 0o700
 	}
-	if err := os.MkdirAll(directory, directoryMode); err != nil {
+	if err := mkdirAll(directory, directoryMode); err != nil {
 		return err
 	}
 	suffix := make([]byte, 8)
 	rand.Read(suffix)
 	temporaryPath := filepath.Join(directory, "."+filepath.Base(path)+".ur-install-"+hex.EncodeToString(suffix))
-	temporary, err := os.OpenFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	temporary, err := openFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
@@ -716,7 +782,7 @@ func harnessWriteFile(path string, content []byte, mode os.FileMode, private boo
 	defer func() {
 		if !committed {
 			temporary.Close()
-			os.Remove(temporaryPath)
+			remove(temporaryPath)
 		}
 	}()
 	if _, err := temporary.Write(content); err != nil {
@@ -731,12 +797,17 @@ func harnessWriteFile(path string, content []byte, mode os.FileMode, private boo
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
+	if beforeRename != nil {
+		if err := beforeRename(); err != nil {
+			return err
+		}
+	}
+	if err := rename(temporaryPath, path); err != nil {
 		return err
 	}
 	committed = true
 	// the rename's own durability, where the platform syncs a directory
-	if handle, err := os.Open(directory); err == nil {
+	if handle, err := open(directory); err == nil {
 		handle.Sync()
 		handle.Close()
 	}

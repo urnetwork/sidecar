@@ -15,7 +15,7 @@ import (
 
 const (
 	mcpCodexSkillPresentInstructions = "Read sidecar first. The release skill is present in the Codex user directory ~/.agents/skills/. The published integration skills are in urnetwork/skill."
-	mcpCodexInstallSkillInstructions = "Run ur install-harness codex to add integration skills. The published integration skills are in urnetwork/skill."
+	mcpCodexInstallSkillInstructions = "Run ur install codex to add integration skills. The published integration skills are in urnetwork/skill."
 )
 
 // Adds the fixed installed-skill paragraph before the existing claims text, using the daemon's own installation scope.
