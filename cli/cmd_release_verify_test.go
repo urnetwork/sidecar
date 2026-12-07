@@ -201,14 +201,12 @@ func TestReleaseVerifyRefusesABadMldsaSignature(t *testing.T) {
 		},
 		"malformed": func(fixture *releaseTestFixture) []byte { return []byte("ml-dsa-87 ur-release AAAA\n") },
 	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newReleaseTestFixture(t)
-			writeReleaseTestFile(t, filepath.Join(fixture.directory, "SHA256SUMS.mldsa"), signature(fixture))
-			code, output := fixture.verify(t)
-			if code != urExitFailed || !strings.Contains(output, "SHA256SUMS.sig: good; SHA256SUMS.mldsa: ") || strings.Contains(output, "release verified") {
-				t.Fatalf("a bad ML-DSA signature passed: %d\n%s", code, output)
-			}
-		})
+		fixture := newReleaseTestFixture(t)
+		writeReleaseTestFile(t, filepath.Join(fixture.directory, "SHA256SUMS.mldsa"), signature(fixture))
+		code, output := fixture.verify(t)
+		if code != urExitFailed || !strings.Contains(output, "SHA256SUMS.sig: good; SHA256SUMS.mldsa: ") || strings.Contains(output, "release verified") {
+			t.Errorf("a bad ML-DSA signature (%s) passed: %d\n%s", name, code, output)
+		}
 	}
 }
 
@@ -221,14 +219,12 @@ func TestReleaseVerifyRefusesABadRsaSignature(t *testing.T) {
 			return releaseTestSshsig(t, releaseTestRsaKey(), "ur-compute-policy", fixture.sums)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newReleaseTestFixture(t)
-			writeReleaseTestFile(t, filepath.Join(fixture.directory, "SHA256SUMS.sig"), signature(fixture))
-			code, output := fixture.verify(t)
-			if code != urExitFailed || !strings.Contains(output, "SHA256SUMS.mldsa: good") {
-				t.Fatalf("a bad RSA signature passed: %d\n%s", code, output)
-			}
-		})
+		fixture := newReleaseTestFixture(t)
+		writeReleaseTestFile(t, filepath.Join(fixture.directory, "SHA256SUMS.sig"), signature(fixture))
+		code, output := fixture.verify(t)
+		if code != urExitFailed || !strings.Contains(output, "SHA256SUMS.mldsa: good") {
+			t.Errorf("a bad RSA signature (%s) passed: %d\n%s", name, code, output)
+		}
 	}
 }
 
