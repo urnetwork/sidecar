@@ -285,7 +285,11 @@ type PostureSettings struct {
 	// The overlay entries a posture holds between states, 4,096. Past this a denial it verified and cannot hold makes it
 	// pending until a state at or past that denial, which only a compile brings (the file's comment).
 	OverlayMaxCount int
-	// The share certificates a posture keeps.
+	// The share certificates a posture keeps, one a share this host serves, 32. Each is kept verbatim in the manifest,
+	// about 5.4 KB and at most bridge.ShareCertSettings.MaxByteCount since a ShareCert certifies a double key (owner
+	// decision 821), so this many of the largest still fit ManifestMaxByteCount beside the fullest overlay, waiting
+	// list and base entry the other settings allow, and a host that keeps them restarts. Past it a share's first cert is
+	// refused, and with it the contract that carried it.
 	ShareCertMaxCount int
 	// How long a narrowing entry the posture cannot apply waits before the decision reports it Overdue and the
 	// posture raises PostureAlarmCompileOverdue (DESIGN-DETAILS 4.2.5): 10 min, many times a compile's delay. It is
@@ -317,7 +321,7 @@ func DefaultPostureSettings() *PostureSettings {
 		ManifestMaxByteCount:              1024 * 1024,
 		StateMaxByteCount:                 8 * 1024 * 1024,
 		OverlayMaxCount:                   4 * 1024,
-		ShareCertMaxCount:                 1024,
+		ShareCertMaxCount:                 32,
 		NarrowingOverdueTimeout:           10 * time.Minute,
 		NarrowingOverdueRepeatMaxInterval: 24 * time.Hour,
 		WaitingMaxCount:                   1024,
