@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -250,8 +251,10 @@ func TestEvsMovedSeamComparesNoAuthPins(t *testing.T) {
 	if boundary, below := repo.EvsHistoryMovedBelow(history); boundary == nil || boundary.Version != 2 || below != 2 {
 		t.Errorf("%d versions at or below the boundary %+v", below, boundary)
 	}
+	// naming the source store as its directory is named, by its Genesis's first 8 bytes
+	source := evsMovedTestArgs(world, 2, [sha256.Size]byte{}).SourceGenesisSha256
 	lines := repo.EvsHistoryMarkMoved(history, []string{"3", "2", "1"})
-	if len(lines) != 4 || lines[0] != "3" || !strings.HasPrefix(lines[1], "moved from another store at ref version 2 by migration ") || lines[2] != "2" || lines[3] != "1" {
+	if len(lines) != 4 || lines[0] != "3" || !strings.HasPrefix(lines[1], fmt.Sprintf("moved from store %x at ref version 2 by migration ", source[:8])) || lines[2] != "2" || lines[3] != "1" {
 		t.Errorf("the marked log: %q", lines)
 	}
 	if lines := unvouched.client.Repo(world.repoId).EvsHistoryMarkMoved(history, []string{"3", "2", "1"}); len(lines) != 3 {

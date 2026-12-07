@@ -18,8 +18,13 @@
 //	         (StorageMigrateKeysResult.Waiting)
 //	rotate   the first write there waits for a rotation at the destination's pin, cause REMOVE where a source holder
 //	         is no destination holder, else REQUEST (MarkRotation, which GkmGroupClient.EnsureWritable runs:
-//	         gkm_access.go); the mark is kept before any delivery, so the driver's deliveries and its rotation answer
-//	         to the form's pin, the ladder's own pins lying in the source store's log (gkm_rotate.go's movedFloor)
+//	         gkm_access.go); the mark is kept with the form, before the repo's history moves, so a write the cut-over
+//	         queued for the destination, the driver's deliveries and its rotation all answer to the form's pin, the
+//	         ladder's own pins lying in the source store's log (gkm_rotate.go's movedFloor). The deliveries' plan
+//	         raises a REQUEST mark to REMOVE where the source then holds one the destination does not, and never
+//	         lowers one; the rotation takes REMOVE too where this store's holders shrank past the form's pin or one
+//	         expired since the moved generation (gkm_rotate.go). A write that rotated before that plan keeps its
+//	         cause, its wraps having reached this store's holders alone either way
 //	resume   each repo's progress is a record beside the migration's, migrate/<migration>-<repo>.keys in the mover's
 //	         sealed store, saved after each act, so a kill anywhere, between a repo's free and its deliveries among
 //	         them, resumes and delivers each once (Resume runs every repo's a migration left); gkm's create-once PUT
@@ -185,23 +190,53 @@ func (self *StorageMigrateKeys) Groups() StorageMigrationGroupsFunction {
 	}
 }
 
-// The GroupForm and the ladder of repoId (see the file header's merge row).
+// The GroupForm and the ladder of repoId, then the first write's rotation's mark (see the file header's merge and
+// rotate rows).
 func (self *StorageMigrateKeys) Form(ctx context.Context, migrationId Id, repoId Id) error {
 	record, err := self.load(migrationId, repoId)
 	if err != nil {
 		return err
 	}
-	if record.Formed {
+	if record.Formed && record.Marked {
 		return nil
 	}
-	if err := self.api.Form(ctx, repoId); err != nil {
-		return err
+	if !record.Formed {
+		if err := self.api.Form(ctx, repoId); err != nil {
+			return err
+		}
+		record.Formed = true
+		if err := self.save(record); err != nil {
+			return err
+		}
 	}
-	record.Formed = true
-	if err := self.save(record); err != nil {
+	if err := self.mark(ctx, record); err != nil {
 		return err
 	}
 	return self.stop(StorageMigrateBarrierKeysForm, migrationId, repoId)
+}
+
+// The first write's rotation's mark, kept once: the record's cause, or, before any plan, one planned now from the two
+// stores' holders.
+func (self *StorageMigrateKeys) mark(ctx context.Context, record *storageMigrateKeysRecord) error {
+	if record.Marked {
+		return nil
+	}
+	if record.Cause == 0 {
+		source, err := self.api.SourceHolders(ctx, record.RepoId)
+		if err != nil {
+			return err
+		}
+		destination, err := self.api.DestinationHolders(ctx, record.RepoId)
+		if err != nil {
+			return err
+		}
+		record.Cause = uint32(PlanStorageMigrateKeys(source, destination).Cause)
+	}
+	if err := self.api.MarkRotation(ctx, record.RepoId, GkmCause(record.Cause)); err != nil {
+		return err
+	}
+	record.Marked = true
+	return self.save(record)
 }
 
 // The deliveries, recovery wraps and the rotation's mark of a moved repo, after its free (see the file header's
@@ -227,21 +262,19 @@ func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, rep
 		record.Deliver = storageMigrateHolderNames(plan.Deliver)
 		record.Recovery = storageMigrateHolderNames(plan.Recovery)
 		record.Behind = storageMigrateHolderNames(plan.Behind)
-		record.Cause = uint32(plan.Cause)
+		// the form's mark stands unless this plan finds a source holder the destination does not hold: REMOVE raises
+		// it, and nothing lowers it
+		if record.Cause == 0 || plan.Cause == GkmCauseRemove && GkmCause(record.Cause) != GkmCauseRemove {
+			record.Cause, record.Marked = uint32(plan.Cause), false
+		}
 		record.Planned = true
 		if err := self.save(record); err != nil {
 			return nil, err
 		}
 	}
-	// the mark first: the driver's own deliveries and its rotation answer to the form's pin from here on
-	if !record.Marked {
-		if err := self.api.MarkRotation(ctx, repoId, GkmCause(record.Cause)); err != nil {
-			return nil, err
-		}
-		record.Marked = true
-		if err := self.save(record); err != nil {
-			return nil, err
-		}
+	// the mark before any delivery: the driver's own deliveries and its rotation answer to the form's pin
+	if err := self.mark(ctx, record); err != nil {
+		return nil, err
 	}
 	waiting := 0
 	for _, name := range record.Deliver {

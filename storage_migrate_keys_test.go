@@ -43,7 +43,9 @@ type storageMigrateKeysFake struct {
 	// what a recovery wrap answers, and how many were written
 	failRecovery error
 	recoveries   int
-	marked       sidecar.GkmCause
+	// the newest mark's cause, and how many marks were kept
+	marked sidecar.GkmCause
+	marks  int
 	// a delivery asked before the rotation's mark was kept
 	deliveredUnmarked bool
 }
@@ -77,7 +79,61 @@ func (self *storageMigrateKeysFake) RecoveryWrap(ctx context.Context, repoId sid
 }
 func (self *storageMigrateKeysFake) MarkRotation(ctx context.Context, repoId sidecar.Id, cause sidecar.GkmCause) error {
 	self.marked = cause
+	self.marks += 1
 	return nil
+}
+
+// The first write's rotation is marked with the form, before the repo's history moves, so a write the destination
+// takes before the deliveries rotates first; a rerun marks nothing again, and the deliveries' plan raises a REQUEST
+// mark to REMOVE where the source then holds one the destination does not, and never lowers a REMOVE.
+func TestStorageMigrateKeysMarksWithTheForm(t *testing.T) {
+	store := sidecartest.NewFakeStore().Root()
+	leaf := storageMigrateKeysHolder(sidecar.GkmHolderLeaf)
+	fake := &storageMigrateKeysFake{source: sidecar.GkmHolders{leaf}, destination: sidecar.GkmHolders{leaf}}
+	keys, err := sidecar.NewStorageMigrateKeys(store, fake, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationId, repoId := sidecar.NewId(), sidecar.NewId()
+	groups := keys.Groups()
+	for range 2 {
+		if err := groups(t.Context(), migrationId, sidecar.StorageStoreRef{}, sidecar.StorageStoreRef{}, repoId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fake.forms != 1 || fake.marks != 1 || fake.marked != sidecar.GkmCauseRequest || fake.deliveries != 0 {
+		t.Fatalf("the form: formed %d, marked %d times with %d, delivered %d", fake.forms, fake.marks, fake.marked, fake.deliveries)
+	}
+	// the source admitted one more holder before the free, which the destination never did
+	fake.source = append(fake.source, storageMigrateKeysHolder(sidecar.GkmHolderAgent))
+	for range 2 {
+		result, err := keys.Deliver(t.Context(), migrationId, repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Cause != sidecar.GkmCauseRemove || result.Behind != 1 || result.Delivered != 1 {
+			t.Fatalf("the carry: %+v", result)
+		}
+	}
+	if fake.marks != 2 || fake.marked != sidecar.GkmCauseRemove || fake.deliveredUnmarked {
+		t.Fatalf("the raised mark: marked %d times with %d", fake.marks, fake.marked)
+	}
+
+	// a REMOVE the form planned stands through a plan that would ask for REQUEST
+	otherRepoId := sidecar.NewId()
+	gone := storageMigrateKeysHolder(sidecar.GkmHolderAgent)
+	fake.source, fake.destination = sidecar.GkmHolders{leaf, gone}, sidecar.GkmHolders{leaf}
+	if err := keys.Form(t.Context(), migrationId, otherRepoId); err != nil {
+		t.Fatal(err)
+	}
+	fake.destination = sidecar.GkmHolders{leaf, gone}
+	result, err := keys.Deliver(t.Context(), migrationId, otherRepoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Cause != sidecar.GkmCauseRemove || fake.marks != 3 || fake.marked != sidecar.GkmCauseRemove {
+		t.Fatalf("a lowered mark: %+v, marked %d times with %d", result, fake.marks, fake.marked)
+	}
 }
 
 func TestStorageMigrateKeysResumesFromItsRecord(t *testing.T) {

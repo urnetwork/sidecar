@@ -320,3 +320,41 @@ func TestStorageMigrateKeysFirstRotationTakesThePlannedCause(t *testing.T) {
 		t.Errorf("b alarmed: %+v", b.alarms[0])
 	}
 }
+
+// The first rotation of a moved repo takes §10.9's REMOVE test from the form's pin, the ladder's own lying in the source
+// store's log: a holder of this store revoked before the form, which no delivery of the moved generation here ever
+// reached, leaves the merge's REQUEST, and one revoked after it makes the rotation REMOVE.
+func TestStorageMigrateKeysFirstRotationRemovesPastTheForm(t *testing.T) {
+	for _, revokedAfterForm := range []bool{false, true} {
+		world := newGkmReformWorld(t)
+		a := world.flows[world.a]
+		world.loseSite()
+		e := world.flow(world.admit("e", sidecar.NewId()))
+		world.grant(false, e.gkmWorldDevice)
+		world.stateFor()
+		if !revokedAfterForm {
+			world.revoke(e.gkmWorldDevice)
+			world.stateFor()
+		}
+		newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.client.MarkMigrationRotation(world.repoId, sidecar.GkmCauseRequest); err != nil {
+			t.Fatal(err)
+		}
+		want := sidecar.GkmCauseRequest
+		if revokedAfterForm {
+			world.revoke(e.gkmWorldDevice)
+			world.stateFor()
+			want = sidecar.GkmCauseRemove
+		}
+		key, err := a.client.EnsureWritable(world.ctx, world.repoId)
+		if err != nil {
+			t.Fatalf("the first write, revoked after the form %t: %v", revokedAfterForm, err)
+		}
+		if cause := storageMigrateKeysCause(t, world, newGroupId, 3); key.Generation() != 3 || cause != want {
+			t.Errorf("revoked after the form %t: generation %d, cause %d, want %d", revokedAfterForm, key.Generation(), cause, want)
+		}
+	}
+}

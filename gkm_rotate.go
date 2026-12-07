@@ -337,15 +337,21 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 	if err := self.mayRotate(state, holders, at); err != nil {
 		return nil, nil, err
 	}
-	_, movedCause, moved, err := self.movedFloor(pins, parent.GetGeneration())
+	floor, movedCause, moved, err := self.movedFloor(pins, parent.GetGeneration())
 	if err != nil {
 		return nil, nil, err
 	}
 	if moved {
 		// a moved repo's first rotation here: its parent's pin lies in the source store's log, where this state judges
-		// no REMOVE, so the cause is the one its merge planned from both stores' holders (§10.5's merge row)
+		// no REMOVE, so the cause is the one its merge planned from both stores' holders (§10.5's merge row), and
+		// REMOVE where this store's holders shrank past the form's pin or one expired since the parent, as any
+		// rotation's is
+		removeDue, err := GkmRemoveDue(state, self.repoId, floor, time.UnixMilli(parent.GetTimeMs()), at)
+		if err != nil {
+			return nil, nil, err
+		}
 		cause = movedCause
-		if top.poisoned {
+		if removeDue || top.poisoned {
 			cause = GkmCauseRemove
 		}
 	} else {
