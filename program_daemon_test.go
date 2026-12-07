@@ -59,7 +59,7 @@ func TestDaemonProgramFavoritesRejectsChangedPublicationScope(t *testing.T) {
 	}
 	defer keys.erase()
 	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
-		NetworkId: networkId, SidecarId: sidecarId, ClientId: clientId, Generation: 1, IssuedAt: newTestClock().Now(),
+		NetworkId: networkId, SidecarId: sidecarId, ClientId: clientId, Generation: 1, IssuedAt: newTestClock().now(),
 	}, keys.identitySeed, keys.clientKeySeed)
 	if err != nil {
 		t.Fatal(err)
