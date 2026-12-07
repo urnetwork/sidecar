@@ -13,18 +13,28 @@
 //	                 so a build from before CACL's reservation still sees a bit a newer writer set, as an unknown
 //	                 field, and holds the network rather than serve it under rules it does not know
 //
+// Community (D-CACL-9; owner decision 816): a network the cache holds as a local store (sidecar.AclGateLocalStore),
+// which its source says only where the host's own rows say the network keeps its log in one, has no log, rows or base
+// here. Caller then answers the token's ur_sidecar_id as the network's client, which the exchange checked active and
+// bound to it when it issued the token, counting to the network's one member, its owner, as ComputeNetworkOwners reads
+// it from the host's account rows, which hold no policy; a token naming no sidecar is denied, as on Pro. Features
+// answers none, so no feature holds the network. ComputeOwnerCache keeps the owners in memory over the host's read.
+//
 // Every doubt answers ComputeAuthUnknown, which the broker answers 503: a network not loaded, no rev/ reader, a
-// feature field that does not parse.
+// feature field that does not parse, a Community owner not read yet or with no reader.
 //
 // Safe for concurrent use. CheckRevocation does I/O under ctx; the rest answer from memory.
 
 package computeservice
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"sync"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -52,34 +62,66 @@ type ComputeRevocationReader interface {
 	Check(ctx context.Context, principal *sidecar.Principal) error
 }
 
+// Who a Community network's one member is, its owner (D-CACL-9), as the host reads it from its own account rows,
+// which hold no policy (owner decision 816): ComputeOwnerCache, or a test's stand-in. Safe for concurrent use.
+type ComputeNetworkOwners interface {
+	// The network's owner, Allowed; Unknown while it is read, or after a read that failed with none held; Denied for a
+	// network that names none. From memory.
+	Owner(networkId sidecar.Id) (sidecar.Id, ComputeAuthAnswer)
+}
+
+// What a host's owner read answers for a network whose rows name no owner, as for one they do not hold.
+var ErrComputeNetworkOwnerNone = errors.New("compute: the network names no owner")
+
+// Reads a network's owner from the host's rows: ErrComputeNetworkOwnerNone where they name none, any other error where
+// the read failed. Called on a goroutine of ComputeOwnerCache's own, under ctx.
+type ComputeNetworkOwnerLoad func(ctx context.Context, networkId sidecar.Id) (sidecar.Id, error)
+
 // The real ComputeAuthState. See the file header.
 type AclComputeAuthState struct {
 	gate        ComputeAclGate
 	revocations ComputeRevocationReader
+	owners      ComputeNetworkOwners
 	clock       sidecar.Clock
 }
 
 var _ ComputeAuthState = (*AclComputeAuthState)(nil)
 
 // The state over gate, reading rev/ through revocations and judging not_after on clock (nil: real time). A nil gate
-// or revocations answers every check that needs it 503.
+// or revocations answers every check that needs it 503, and so is every Community network's caller, since this state
+// reads no owner (NewComputeAuthStateWithOwners).
 func NewComputeAuthState(gate ComputeAclGate, revocations ComputeRevocationReader, clock sidecar.Clock) *AclComputeAuthState {
+	return NewComputeAuthStateWithOwners(gate, revocations, nil, clock)
+}
+
+// The state as NewComputeAuthState's, a Community network's caller counting to the owner owners reads (D-CACL-9). A
+// nil owners answers every such caller 503.
+func NewComputeAuthStateWithOwners(gate ComputeAclGate, revocations ComputeRevocationReader, owners ComputeNetworkOwners, clock sidecar.Clock) *AclComputeAuthState {
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
-	return &AclComputeAuthState{gate: gate, revocations: revocations, clock: clock}
+	return &AclComputeAuthState{gate: gate, revocations: revocations, owners: owners, clock: clock}
 }
 
-// The network's snapshot, asking the cache to load it on a miss.
-func (self *AclComputeAuthState) snapshot(networkId sidecar.Id) *sidecar.AclGateSnapshot {
+// The network's verified snapshot, or local true where the cache holds the network as a local store, Community's
+// (sidecar.AclGateLocalStore), with no snapshot. A miss asks the cache to load the network, as
+// sidecar.RequestAclGateSnapshot does, but for a local store, which the cache's poll asks after itself.
+func (self *AclComputeAuthState) state(networkId sidecar.Id) (snapshot *sidecar.AclGateSnapshot, local bool) {
 	if self.gate == nil {
-		return nil
+		return nil, false
 	}
-	snapshot := sidecar.RequestAclGateSnapshot(self.gate, networkId)
-	if snapshot == nil || snapshot.Acl == nil {
-		return nil
+	snapshot, status := self.gate.State(networkId)
+	switch {
+	case status == sidecar.AclGateLocalStore:
+		return nil, true
+	case status == sidecar.AclGateLoaded && snapshot != nil:
+		if snapshot.Acl == nil {
+			return nil, false
+		}
+		return snapshot, false
 	}
-	return snapshot
+	self.gate.Changed(networkId)
+	return nil, false
 }
 
 // See ComputeAuthState: ErrComputeTokenRevoked when an object voids a subject, any other error when the broker cannot
@@ -100,7 +142,10 @@ func (self *AclComputeAuthState) Caller(principal *sidecar.Principal) (*ComputeC
 	if principal == nil {
 		return nil, ComputeAuthUnknown
 	}
-	snapshot := self.snapshot(sidecar.Id(principal.NetworkId))
+	snapshot, local := self.state(sidecar.Id(principal.NetworkId))
+	if local {
+		return self.communityCaller(principal)
+	}
 	if snapshot == nil {
 		return nil, ComputeAuthUnknown
 	}
@@ -145,9 +190,41 @@ func (self *AclComputeAuthState) Caller(principal *sidecar.Principal) (*ComputeC
 	return caller, ComputeAuthAllowed
 }
 
+// A Community network's caller (the file header): the token's sidecar as the network's client, counting to the
+// network's owner, with nothing of a projection, which api holds none of.
+func (self *AclComputeAuthState) communityCaller(principal *sidecar.Principal) (*ComputeCaller, ComputeAuthAnswer) {
+	if principal.SidecarId == nil {
+		return nil, ComputeAuthDenied
+	}
+	if self.owners == nil {
+		return nil, ComputeAuthUnknown
+	}
+	networkId := sidecar.Id(principal.NetworkId)
+	ownerId, answer := self.owners.Owner(networkId)
+	switch {
+	case answer != ComputeAuthAllowed:
+		return nil, answer
+	case ownerId == (sidecar.Id{}):
+		// an allow that names no one is the reader's fault, which refuses
+		return nil, ComputeAuthUnknown
+	}
+	return &ComputeCaller{
+		Principal: principal,
+		NetworkId: networkId,
+		ClientId:  sidecar.Id(principal.ClientId),
+		SidecarId: sidecar.Id(*principal.SidecarId),
+		MemberId:  ownerId,
+		Community: true,
+	}, ComputeAuthAllowed
+}
+
 // See ComputeAuthState and the file header.
 func (self *AclComputeAuthState) Features(networkId sidecar.Id) (ComputeAuthFeatures, ComputeAuthAnswer) {
-	snapshot := self.snapshot(networkId)
+	snapshot, local := self.state(networkId)
+	if local {
+		// no base turns a feature on: the broker serves its defaults (D-CACL-9)
+		return 0, ComputeAuthAllowed
+	}
 	if snapshot == nil || snapshot.Config == nil {
 		// a rows-only snapshot holds no base's settings, so it cannot say what the base turns on
 		return 0, ComputeAuthUnknown
@@ -208,4 +285,203 @@ func computeProjectionFeatures(settings *bridge.ProjectionSettings) (ComputeAuth
 // The features a network turns on that this release does not implement, 0 for none.
 func computeFeaturesLacking(features ComputeAuthFeatures) ComputeAuthFeatures {
 	return features &^ ComputeFeaturesImplemented
+}
+
+// ComputeOwnerCache's tunables (QD-702), each with its default in DefaultComputeOwnerSettings and nowhere else.
+type ComputeOwnerSettings struct {
+	// How long an owner read answers before its next ask reads it again in the background, the held owner answering
+	// meanwhile: 10 min. An owner changes only when the network's account moves, and a charge held within the interval
+	// counts to the owner read, as a projection's member counts until the gate's next load. Non-positive reads again
+	// at every ask, still answering the held owner.
+	RefreshInterval time.Duration
+	// How long after a read that failed, or found no owner, a network waits before an ask reads it again: 5 s, the gate
+	// cache's FailureBackoff, so a host that fails costs one read a network a wait. Non-positive reads again at the next
+	// ask.
+	FailureBackoff time.Duration
+	// How long one read may take: 10 s, one store deadline. Non-positive bounds it by the cache's context alone.
+	LoadTimeout time.Duration
+	// How many reads run at once across the cache: 16, the gate cache's LoadConcurrency. An ask past them starts none
+	// and answers what the cache holds. Non-positive is one.
+	LoadConcurrency int
+	// How many networks the cache holds: 100,000, some 10 MiB; past it the least recently asked is dropped, and read
+	// again when next asked. Non-positive holds one.
+	MaxNetworkCount int
+	// Called after each read on its goroutine, which it must not hold: the network, and nil for an owner read,
+	// ErrComputeNetworkOwnerNone for none, or the read's error. What a host counts and a test waits on. Nil calls
+	// nothing.
+	OnLoad func(networkId sidecar.Id, err error)
+}
+
+// The defaults.
+func DefaultComputeOwnerSettings() *ComputeOwnerSettings {
+	return &ComputeOwnerSettings{
+		RefreshInterval: 10 * time.Minute,
+		FailureBackoff:  5 * time.Second,
+		LoadTimeout:     10 * time.Second,
+		LoadConcurrency: 16,
+		MaxNetworkCount: 100000,
+	}
+}
+
+// Community networks' owners in memory over a host's read (ComputeNetworkOwners; D-CACL-9). Owner answers from memory:
+// an owner held answers at once; a network not held starts one read on a goroutine of the cache's own and answers
+// Unknown until it lands, so the guard answers 503 meanwhile, as it does while the gate cache loads a network. An owner
+// held past RefreshInterval is read again at its next ask, the held one answering; a read that fails keeps a held
+// owner and otherwise answers Unknown, and one that finds none, or a zero id, answers Denied, each until
+// FailureBackoff passes and an ask reads again. One read runs per network at a time and at most LoadConcurrency in all;
+// at most MaxNetworkCount networks are held, the least recently asked dropped first. Close ends every read, starts
+// none after, and waits for the reads' goroutines.
+//
+// Safe for concurrent use.
+type ComputeOwnerCache struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	load     ComputeNetworkOwnerLoad
+	clock    sidecar.Clock
+	settings *ComputeOwnerSettings
+	// one token for each read running
+	loadTokens chan struct{}
+	loads      sync.WaitGroup
+
+	stateLock sync.Mutex
+	// each network's element in asked
+	networkElements map[sidecar.Id]*list.Element
+	// the networks held, the most recently asked first, each element's value a *computeOwnerEntry
+	asked  *list.List
+	closed bool
+}
+
+// One network's owner as the cache holds it, under the cache's stateLock.
+type computeOwnerEntry struct {
+	networkId sidecar.Id
+	ownerId   sidecar.Id
+	// Allowed with ownerId, Denied for none, Unknown before a read lands or after one failed with none held
+	answer ComputeAuthAnswer
+	// when an ask may read again, zero before the first read
+	nextRead time.Time
+	loading  bool
+}
+
+var _ ComputeNetworkOwners = (*ComputeOwnerCache)(nil)
+
+// The cache over load on clock (nil: real time) and settings (nil: the defaults), each read under ctx. A nil load
+// reads nothing, so every network answers Unknown.
+func NewComputeOwnerCache(ctx context.Context, load ComputeNetworkOwnerLoad, clock sidecar.Clock, settings *ComputeOwnerSettings) *ComputeOwnerCache {
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
+	if settings == nil {
+		settings = DefaultComputeOwnerSettings()
+	}
+	cancelCtx, cancel := context.WithCancel(ctx)
+	return &ComputeOwnerCache{
+		ctx:             cancelCtx,
+		cancel:          cancel,
+		load:            load,
+		clock:           clock,
+		settings:        settings,
+		loadTokens:      make(chan struct{}, max(1, settings.LoadConcurrency)),
+		networkElements: map[sidecar.Id]*list.Element{},
+		asked:           list.New(),
+	}
+}
+
+// See ComputeNetworkOwners and the type header.
+func (self *ComputeOwnerCache) Owner(networkId sidecar.Id) (sidecar.Id, ComputeAuthAnswer) {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	element := self.networkElements[networkId]
+	if element == nil {
+		element = self.asked.PushFront(&computeOwnerEntry{networkId: networkId, answer: ComputeAuthUnknown})
+		self.networkElements[networkId] = element
+		// the network just asked is the front, so it is never the one dropped
+		for max(1, self.settings.MaxNetworkCount) < self.asked.Len() {
+			oldest := self.asked.Back()
+			self.asked.Remove(oldest)
+			delete(self.networkElements, oldest.Value.(*computeOwnerEntry).networkId)
+		}
+	} else {
+		self.asked.MoveToFront(element)
+	}
+	entry := element.Value.(*computeOwnerEntry)
+	if !entry.loading && !now.Before(entry.nextRead) {
+		self.readWithLock(entry)
+	}
+	return entry.ownerId, entry.answer
+}
+
+// Starts entry's read on a goroutine of its own, unless the cache is closed, reads nothing, or LoadConcurrency reads
+// are running.
+func (self *ComputeOwnerCache) readWithLock(entry *computeOwnerEntry) {
+	if self.closed || self.load == nil {
+		return
+	}
+	select {
+	case self.loadTokens <- struct{}{}:
+	default:
+		return
+	}
+	entry.loading = true
+	self.loads.Add(1)
+	go func() {
+		defer self.loads.Done()
+		ctx := self.ctx
+		if 0 < self.settings.LoadTimeout {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, self.settings.LoadTimeout)
+			defer cancel()
+		}
+		ownerId, err := self.load(ctx, entry.networkId)
+		if err == nil && ownerId == (sidecar.Id{}) {
+			err = ErrComputeNetworkOwnerNone
+		}
+		self.finish(entry, ownerId, err)
+		// the token goes back before OnLoad, so an ask woken by it may read at once
+		<-self.loadTokens
+		if onLoad := self.settings.OnLoad; onLoad != nil {
+			onLoad(entry.networkId, err)
+		}
+	}()
+}
+
+// Keeps a read's answer on entry: an owner until RefreshInterval passes; none, Denied, and a failure, the owner held
+// before still answering, each until FailureBackoff passes. An entry the cache dropped meanwhile keeps it to no one.
+func (self *ComputeOwnerCache) finish(entry *computeOwnerEntry, ownerId sidecar.Id, err error) {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry.loading = false
+	switch {
+	case err == nil:
+		entry.ownerId, entry.answer = ownerId, ComputeAuthAllowed
+		entry.nextRead = now.Add(self.settings.RefreshInterval)
+	case errors.Is(err, ErrComputeNetworkOwnerNone):
+		entry.ownerId, entry.answer = sidecar.Id{}, ComputeAuthDenied
+		entry.nextRead = now.Add(self.settings.FailureBackoff)
+	default:
+		if entry.answer != ComputeAuthAllowed {
+			entry.answer = ComputeAuthUnknown
+		}
+		entry.nextRead = now.Add(self.settings.FailureBackoff)
+	}
+}
+
+// How many networks the cache holds.
+func (self *ComputeOwnerCache) NetworkCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.asked.Len()
+}
+
+// Ends every read and starts none after, then waits for the reads' goroutines. Safe more than once; an ask after it
+// answers what the cache holds.
+func (self *ComputeOwnerCache) Close() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closed = true
+	}()
+	self.cancel()
+	self.loads.Wait()
 }

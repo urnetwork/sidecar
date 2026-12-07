@@ -11,7 +11,8 @@
 //	POST /compute/auto-renew    MayBuy
 //	GET  /compute/charges       SeesNetwork, or a Member's own (SeesMember); ?cursor=&limit=, as the device pages
 //	GET  /compute/statement     as charges
-//	GET  /compute/spend         as charges, and only from the person's consented device; ?by=&days=
+//	GET  /compute/spend         as charges, and only from the person's consented device, on Community the network's
+//	                            credential (D-CACL-9); ?by=&days=
 //	POST /compute/refund        an Owner or a Billing admin
 //	POST /compute/promo/redeem  MayBuy
 //	GET  /compute/terms         a member device or the network's credential
@@ -152,6 +153,10 @@ var (
 		return nil
 	}
 	computeApiMaySeeFromConsentedDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Community && caller.Credential == ComputeApiCredentialNetwork {
+			// no consent of a Community network's device is held at api: the owner's own sign-in stands in (D-CACL-9)
+			return computeApiMaySee(caller)
+		}
 		if !caller.ConsentedDevice() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalConsentedDeviceRequired)
 		}
