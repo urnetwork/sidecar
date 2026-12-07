@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Re-admission after a migration (§11.13.1's readmit row, §18's SidecarMigration.Readmit; owner decision 816):
 //
 //	list    the sidecars admitted only in the source, standing there and with no standing row in the destination:

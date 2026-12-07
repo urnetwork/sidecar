@@ -177,11 +177,18 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, top.generation.Rotate.GetGeneration())
 		}
 		parent := top.generation.Rotate
-		// R1, R2: this state is at or past the generation it rotates from
-		if state.Pin().GetVersion() < parent.GetAuth().GetVersion() {
+		// R1, R2: this state is at or past the generation it rotates from, or, for a moved repo's ladder generation,
+		// whose pin lies in the source store's log, at or past the form's pin (movedFloor)
+		floor := parent.GetAuth()
+		if formFloor, _, moved, err := self.movedFloor(pins, parent.GetGeneration()); err != nil {
+			return nil, err
+		} else if moved {
+			floor = formFloor
+		}
+		if state.Pin().GetVersion() < floor.GetVersion() {
 			return nil, fmt.Errorf("%w: this state is below gen/%d's pin", ErrGkmAuthAhead, parent.GetGeneration())
 		}
-		if standing := gkmPinStanding(state, parent.GetAuth()); errors.Is(standing, ErrGkmAuthOffChain) {
+		if standing := gkmPinStanding(state, floor); errors.Is(standing, ErrGkmAuthOffChain) {
 			return nil, standing
 		}
 		now := client.clock.Now()
@@ -330,15 +337,28 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 	if err := self.mayRotate(state, holders, at); err != nil {
 		return nil, nil, err
 	}
-	removeDue, err := GkmRemoveDue(state, self.repoId, parent.GetAuth(), time.UnixMilli(parent.GetTimeMs()), at)
+	_, movedCause, moved, err := self.movedFloor(pins, parent.GetGeneration())
 	if err != nil {
 		return nil, nil, err
 	}
-	if removeDue || top.poisoned {
-		cause = GkmCauseRemove
-	} else if cause == GkmCauseRemove {
-		// REMOVE only when one is due (6.2.5's RotateRepo)
-		cause = GkmCauseRequest
+	if moved {
+		// a moved repo's first rotation here: its parent's pin lies in the source store's log, where this state judges
+		// no REMOVE, so the cause is the one its merge planned from both stores' holders (§10.5's merge row)
+		cause = movedCause
+		if top.poisoned {
+			cause = GkmCauseRemove
+		}
+	} else {
+		removeDue, err := GkmRemoveDue(state, self.repoId, parent.GetAuth(), time.UnixMilli(parent.GetTimeMs()), at)
+		if err != nil {
+			return nil, nil, err
+		}
+		if removeDue || top.poisoned {
+			cause = GkmCauseRemove
+		} else if cause == GkmCauseRemove {
+			// REMOVE only when one is due (6.2.5's RotateRepo)
+			cause = GkmCauseRequest
+		}
 	}
 	args := &GkmGenerationArgs{Cause: cause, Auth: state.Pin(), Time: at, HoldersSha256: holders.Sha256()}
 	if gkmRepoTakesDeposits(state.Repo(self.repoId)) {
@@ -786,12 +806,37 @@ func gkmMigrationRotationRecordName(repoId Id) string {
 
 // Marks repoId's group for a rotation at this store's pin before its first write here, after a merge moved it in:
 // cause REMOVE where a source holder is no holder here, else REQUEST, since a generation whose pin lies off this
-// store's chain covers nothing here. EnsureWritable runs it (gkm_access.go) and then drops the mark.
+// store's chain covers nothing here. EnsureWritable runs it (gkm_access.go) and then drops the mark; the re-form's own
+// finishing rotation, where it comes first, is that rotation and takes the mark's cause (rotateDraft).
 func (self *GkmGroupClient) MarkMigrationRotation(repoId Id, cause GkmCause) error {
 	if cause != GkmCauseRemove && cause != GkmCauseRequest {
 		return fmt.Errorf("%w: a migration's rotation is REMOVE or REQUEST", ErrGkmMalformed)
 	}
 	return self.args.Secrets.Put(gkmMigrationRotationRecordName(repoId), []byte{gkmRecordVersion, byte(cause)})
+}
+
+// The floor a moved repo's ladder generation answers to in this store's log (§10.5's merge row, D-KEYS-29): for a repo
+// a merge marked on this device (MarkMigrationRotation) whose pinned group is the one its adopted GroupForm made, and
+// for a generation that form's ladder carried from the source store, the form's pin and the mark's cause. The ladder's
+// own pins lie in the source store's log, which this store's never reaches or judges, so this device's rotation from
+// such a generation and its LATE delivery of one are held at or past the form's pin instead, and the rotation takes
+// the cause the merge planned rather than one judged at its parent's pin. moved is false for any other repo or
+// generation, which answers to its own pin as ever; so it is on a device the merge did not mark, any but its driver,
+// which waits for the driver's rotation.
+func (self *gkmGroupManager) movedFloor(pins *gkmRepoPins, generation uint64) (floor *bridge.AuthPin, cause GkmCause, moved bool, err error) {
+	client := self.client
+	cause, marked, err := client.migrationRotation(self.repoId)
+	if err != nil || !marked {
+		return nil, 0, false, err
+	}
+	form, err := client.adoptedForm(self.repoId)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if form == nil || form.groupId != pins.groupId || form.generation < generation || form.auth.GetVersion() == 0 {
+		return nil, 0, false, nil
+	}
+	return form.auth, cause, true, nil
 }
 
 // The cause of a marked first-write rotation, false for none.

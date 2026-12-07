@@ -18,11 +18,15 @@
 // The twin, Fs134NoneLeftBehind: every source holder is a destination holder and none is revoked, so every holder is
 // delivered and the rotation is REQUEST.
 //
-// Readings and gaps: the gkm here is a fake behind sidecar.StorageMigrateKeysApi; the real adapter over two
-// GkmGroupClients (sidecar.NewStorageMigrateGkmKeys) runs gkm's deliver row, whose judgment gkm_deliver_test.go
-// covers, and has no per-member RecoveryWrap route yet. FI-28's oracle is not bound for islands, so the schedule
-// checks the row's own invariant, one delivery per recipient and key, after every step. The engine calls no Deliver
-// after its free (storage_migrate.go is the engine's), so the schedule drives it as the engine's next step would.
+// Readings and gaps: the gkm here is a fake behind sidecar.StorageMigrateKeysApi, since the two-store world lives in
+// sidecartest's own tests, where this package cannot reach it; the real adapter over GkmGroupClient
+// (sidecar.NewStorageMigrateGkmKeys) runs gkm's deliver row with no jitter (GkmGroupClient.DeliverMigration), which
+// storage_migrate_keys_gkm_test.go runs over the fake gkm, a revoked sidecar's among them, and writes a RecoveryWrap
+// for its own member's binding alone, another member's waiting for the first write's rotation
+// (GkmGroupClient.RecoveryWrapMigration). FI-28's oracle is not bound for islands, so the schedule checks
+// the row's own invariant, one delivery per recipient and key, after every step. The engine calls no Deliver after its
+// free (storage_migrate.go is the engine's), so the schedule drives it as the engine's next step would, and a
+// restart's StorageMigrateKeys.Resume after it.
 
 package fault
 
@@ -242,6 +246,17 @@ func (self *fs134World) deliver(ctx context.Context, net *Net) error {
 	}
 	if *again != *result {
 		return fmt.Errorf("a rerun changed the carry: %+v then %+v", result, again)
+	}
+	// a restarted driver finds the repo's carry by its record (Resume) and makes nothing again
+	if err := self.restart(); err != nil {
+		return err
+	}
+	resumed, err := self.keys.Resume(ctx, self.migrationId)
+	if err != nil {
+		return err
+	}
+	if len(resumed) != 1 || *resumed[0] != *result {
+		return fmt.Errorf("a restart's resume changed the carry: %d carries, %+v", len(resumed), result)
 	}
 	return nil
 }

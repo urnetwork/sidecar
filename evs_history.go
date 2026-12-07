@@ -381,3 +381,20 @@ func (self *EvsRepo) EvsHistoryMovedBelow(history *EvsHistory) (*EvsMovedBoundar
 	}
 	return boundary, count
 }
+
+// `ur evs log`'s lines with a merged ref's boundary marked (§11.13.1's boundary row): lines are history's versions'
+// own, one a version, newest first, and the mark goes above the first version at or below the ref's verified EvsMoved,
+// naming the moved head, the migration and the repo admin that vouched for what lies below. The lines as they are
+// where no merge moved the ref, or none of the listed versions lies at or below its boundary.
+func (self *EvsRepo) EvsHistoryMarkMoved(history *EvsHistory, lines []string) []string {
+	boundary, below := self.EvsHistoryMovedBelow(history)
+	if boundary == nil || below == 0 || len(lines) != len(history.Versions) {
+		return lines
+	}
+	mark := fmt.Sprintf("moved from another store at ref version %d by migration %s, vouched for by sidecar %s: the versions below were written there and are not judged here",
+		boundary.Version, boundary.MigrationId, boundary.SignerId)
+	marked := make([]string, 0, len(lines)+1)
+	marked = append(marked, lines[:len(lines)-below]...)
+	marked = append(marked, mark)
+	return append(marked, lines[len(lines)-below:]...)
+}

@@ -1,0 +1,263 @@
+//go:build !sidecar_http
+
+// The keys carry over a real GkmGroupClient and the fake gkm (storage_migrate_keys.go's adapter, gkm_deliver.go's
+// DeliverMigration, gkm_rotate.go's movedFloor): the form and the ladder alone at the destination, a LATE delivery to
+// each of its holders judged at the state it is made at, none to a sidecar revoked before its own, a RecoveryWrap
+// written by the member's own device and another member's left to the first write's rotation, and the first write
+// there rotating first with the cause the merge planned. Beside storage_migrate_keys_test.go because the gkm world is
+// built off the sidecar_http leg alone.
+//
+// Both stores' states are one log's here, as the gkm world has one: what a merge's two logs change, the ladder's pins
+// lying in a log the destination never judges, is the members' checks' (gkm_verify_rotation.go), not this track's.
+
+package sidecar_test
+
+import (
+	"bytes"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// The cause of generation at gkm's group.
+func storageMigrateKeysCause(t *testing.T, world *gkmReformWorld, groupId sidecar.Id, generation int) sidecar.GkmCause {
+	t.Helper()
+	statements := world.store.groupGenerations[groupId]
+	if len(statements) < generation {
+		t.Fatalf("gkm holds %d generations of the group, not %d", len(statements), generation)
+	}
+	rotate := &protocol.GenRotate{}
+	if err := proto.Unmarshal(statements[generation-1].GetBody(), rotate); err != nil {
+		t.Fatal(err)
+	}
+	return sidecar.GkmCause(rotate.GetCause())
+}
+
+func TestStorageMigrateKeysDeliverMigrationJudgesEachAtItsState(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a := world.flows[world.a]
+	world.loseSite()
+	newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// two agents the destination admits to the repo; e is revoked before its delivery is made
+	d := world.flow(world.admit("d", sidecar.NewId()))
+	e := world.flow(world.admit("e", sidecar.NewId()))
+	world.grant(false, d.gkmWorldDevice, e.gkmWorldDevice)
+	world.stateFor()
+	recipient := func(flow *gkmFlowDevice) string { return "s:" + hex.EncodeToString(flow.id.Bytes()) }
+
+	if outcome, err := a.client.DeliverMigration(world.ctx, world.repoId, recipient(d)); err != nil || outcome != sidecar.GkmMigrationDelivered {
+		t.Fatalf("the delivery to a holder: %d %v", outcome, err)
+	}
+	world.revoke(e.gkmWorldDevice)
+	world.stateFor()
+	uploads := world.store.callCount("UploadWraps")
+	if outcome, err := a.client.DeliverMigration(world.ctx, world.repoId, recipient(e)); err != nil || outcome != sidecar.GkmMigrationNoHolder {
+		t.Fatalf("the delivery to a sidecar revoked before it: %d %v", outcome, err)
+	}
+	if world.store.callCount("UploadWraps") != uploads {
+		t.Error("a delivery was sent for a revoked sidecar")
+	}
+	// a delivery a kill left unrecorded is made again and stands as the one gkm holds
+	if outcome, err := a.client.DeliverMigration(world.ctx, world.repoId, recipient(d)); err != nil || outcome != sidecar.GkmMigrationDelivered {
+		t.Fatalf("the delivery made again: %d %v", outcome, err)
+	}
+	if _, err := a.client.DeliverMigration(world.ctx, world.repoId, "s:zz"); !errors.Is(err, sidecar.ErrGkmMalformed) {
+		t.Errorf("a recipient that names no one: %v", err)
+	}
+	if err := d.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("d takes its delivery: %v", err)
+	}
+	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || key == nil {
+		t.Fatalf("d holds no key of generation 2: %v", err)
+	}
+	if groupId, _, generation, err := d.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 2 {
+		t.Errorf("d's pin: generation %d, %v", generation, err)
+	}
+	if err := e.client.SyncRepo(world.ctx, world.repoId); err == nil {
+		if key, _, _, _ := e.client.TestHeldGeneration(world.repoId, 2); key != nil {
+			t.Error("a revoked sidecar holds the moved repo's key")
+		}
+	}
+	for _, flow := range []*gkmFlowDevice{a, d} {
+		if len(flow.alarms) != 0 {
+			t.Errorf("%s alarmed: %+v", flow.label, flow.alarms[0])
+		}
+	}
+}
+
+func TestStorageMigrateKeysCarryOverGkm(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a := world.flows[world.a]
+	world.loseSite()
+	api := sidecar.NewStorageMigrateGkmKeys(a.client, a.client)
+	keys, err := sidecar.NewStorageMigrateKeys(sidecartest.NewFakeStore().Root(), api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationId := sidecar.NewId()
+	// the engine's Groups hook, run twice as a rerun would: one form, the ladder byte for byte, nothing else
+	for range 2 {
+		if err := keys.Form(world.ctx, migrationId, world.repoId); err != nil {
+			t.Fatalf("the form: %v", err)
+		}
+	}
+	newGroupId := world.formedGroupId()
+	if newGroupId == world.oldGroupId || len(world.store.repoForms[world.repoId]) != 1 || len(world.store.groupGenerations[newGroupId]) != 2 {
+		t.Fatalf("the destination holds %d forms and %d generations", len(world.store.repoForms[world.repoId]), len(world.store.groupGenerations[newGroupId]))
+	}
+	d := world.flow(world.admit("d", sidecar.NewId()))
+	world.grant(false, d.gkmWorldDevice)
+	world.stateFor()
+
+	// the deliveries are made and the first write's rotation marked; member n's recovery wrap is not the driver's to
+	// write, n being another member, so it waits and nothing is written for it
+	result, err := keys.Deliver(world.ctx, migrationId, world.repoId)
+	if err != nil {
+		t.Fatalf("the carry: %v", err)
+	}
+	if result.Recovered != 0 || result.Waiting == 0 || result.Refused != 0 || result.Cause != sidecar.GkmCauseRequest {
+		t.Fatalf("the carry before the first write: %+v", result)
+	}
+	if world.store.callCount("UploadRecoveryWrap") != 0 || len(world.store.recoveryWrapsOf(world.binding.KeySha256)) != 0 {
+		t.Fatal("the driver wrote another member's recovery wrap")
+	}
+	if err := d.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("d takes its delivery: %v", err)
+	}
+	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || key == nil {
+		t.Fatalf("a destination holder holds no key of the moved repo: %v", err)
+	}
+	// the first write rotates first, at this store's pin, naming the new group: REQUEST, no source holder left behind
+	key, err := a.client.EnsureWritable(world.ctx, world.repoId)
+	if err != nil {
+		t.Fatalf("the first write: %v", err)
+	}
+	if key.Generation() != 3 || storageMigrateKeysCause(t, world, newGroupId, 3) != sidecar.GkmCauseRequest {
+		t.Fatalf("the first write seals to generation %d", key.Generation())
+	}
+	if again, err := a.client.EnsureWritable(world.ctx, world.repoId); err != nil || again.Generation() != 3 {
+		t.Fatalf("the second write rotated again: %v", err)
+	}
+	// that rotation staged n's RecoveryWrap, whose ladder opens the moved generation: the carry owes n nothing more
+	result, err = keys.Deliver(world.ctx, migrationId, world.repoId)
+	if err != nil {
+		t.Fatalf("the carry after the first write: %v", err)
+	}
+	if result.Recovered != 1 {
+		t.Fatalf("the carry after the first write: %+v", result)
+	}
+	reply, err := a.api.RecoveryWraps(world.ctx, world.sharedId, false)
+	if err != nil || len(reply.GetWraps()) != 1 || reply.GetWraps()[0].GetGeneration() != 3 {
+		t.Fatalf("n's recovery wraps after the first write: %v %v", reply.GetWraps(), err)
+	}
+	if world.store.callCount("UploadRecoveryWrap") != 0 {
+		t.Error("the driver re-wrapped another member's binding")
+	}
+}
+
+// A moved repo's RecoveryWrap before the first write: the member's own device writes it at its binding's own path, as
+// a rebind's re-wrap does, and it opens RK_g; another member's device writes none; and a member that reads by no
+// recovery binding gets none.
+func TestStorageMigrateKeysRecoveryWrapIsTheMembersOwn(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a, x := world.flows[world.a], world.flows[world.x]
+	world.loseSite()
+	newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a is no device of member n
+	if outcome, err := a.client.RecoveryWrapMigration(world.ctx, world.repoId, world.sharedId); err != nil || outcome != sidecar.GkmMigrationWaits {
+		t.Fatalf("another member's recovery wrap by the driver: %d %v", outcome, err)
+	}
+	// x is n's device: it follows the form and wraps the moved generation to n's binding
+	if err := x.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("x follows the form: %v", err)
+	}
+	for range 2 {
+		if outcome, err := x.client.RecoveryWrapMigration(world.ctx, world.repoId, world.sharedId); err != nil || outcome != sidecar.GkmMigrationDelivered {
+			t.Fatalf("the member's own recovery wrap: %d %v", outcome, err)
+		}
+	}
+	paths := world.store.recoveryWrapsOf(world.binding.KeySha256)
+	if len(paths) != 1 || !strings.Contains(paths[0], hex.EncodeToString(newGroupId.Bytes())) {
+		t.Fatalf("n's recovery wraps: %v", paths)
+	}
+	reply, err := x.api.RecoveryWraps(world.ctx, world.sharedId, false)
+	if err != nil || len(reply.GetWraps()) != 1 || reply.GetWraps()[0].GetGeneration() != 2 {
+		t.Fatalf("n's recovery wraps as gkm serves them: %v %v", reply.GetWraps(), err)
+	}
+	// it opens the moved repo's key: generation 2 as the ladder carried it, which names the group it was claimed in
+	statements := world.store.groupGenerations[newGroupId]
+	parsed2, err := sidecar.ParseGenRotate(mustGkmSignedBytes(t, statements[1]), world.oldGroupId, 2, sidecar.GkmIdentityKeys(world.log.Tip()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key2, err := sidecar.OpenGkmRecoveryWrap(reply.GetWraps()[0].GetCiphertext(), parsed2, &sidecar.GkmRecoveryArgs{
+		MemberId: world.sharedId, GroupId: world.oldGroupId, BindingKeySha256: world.binding.KeySha256,
+	}, world.binding.PrivateKey)
+	if err != nil || !bytes.Equal(key2.Commitment(), world.storedCommitment(a, 2)) {
+		t.Fatalf("n's recovery wrap of the moved generation does not open: %v", err)
+	}
+	// the repo's owner reads by no recovery binding in this world: no holder, nothing written
+	uploads := world.store.callCount("UploadRecoveryWrap")
+	if outcome, err := a.client.RecoveryWrapMigration(world.ctx, world.repoId, world.memberId); err != nil || outcome != sidecar.GkmMigrationNoHolder {
+		t.Fatalf("a member with no recovery binding: %d %v", outcome, err)
+	}
+	if world.store.callCount("UploadRecoveryWrap") != uploads {
+		t.Error("a recovery wrap was written for a member with no binding")
+	}
+}
+
+// The first rotation of a moved repo takes the cause its merge planned: REMOVE where a source holder is no holder
+// here, which no state of this store's log shows, since the source's holders were never in it.
+func TestStorageMigrateKeysFirstRotationTakesThePlannedCause(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a := world.flows[world.a]
+	world.loseSite()
+	newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.client.MarkMigrationRotation(world.repoId, sidecar.GkmCauseSchedule); !errors.Is(err, sidecar.ErrGkmMalformed) {
+		t.Errorf("a mark with a cause no merge plans: %v", err)
+	}
+	if err := a.client.MarkMigrationRotation(world.repoId, sidecar.GkmCauseRemove); err != nil {
+		t.Fatal(err)
+	}
+	key, err := a.client.EnsureWritable(world.ctx, world.repoId)
+	if err != nil {
+		t.Fatalf("the first write: %v", err)
+	}
+	if key.Generation() != 3 || storageMigrateKeysCause(t, world, newGroupId, 3) != sidecar.GkmCauseRemove {
+		t.Fatalf("the first rotation: generation %d, cause %d", key.Generation(), storageMigrateKeysCause(t, world, newGroupId, 3))
+	}
+	// the mark is spent: a later rotation is judged at its parent's pin as any is, and REMOVE is not due there
+	if _, err := a.client.Rotate(world.ctx, world.repoId, sidecar.GkmCauseRemove); err != nil {
+		t.Fatalf("a later rotation: %v", err)
+	}
+	if cause := storageMigrateKeysCause(t, world, newGroupId, 4); cause != sidecar.GkmCauseRequest {
+		t.Errorf("a later rotation's cause %d", cause)
+	}
+	// a member takes the form, the ladder and the rotation with no alarm
+	b := world.flows[world.b]
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("b's sync: %v", err)
+	}
+	if _, _, generation, err := b.client.TestPins(world.repoId); err != nil || generation != 4 {
+		t.Errorf("b's pin: generation %d, %v", generation, err)
+	}
+	if len(b.alarms) != 0 {
+		t.Errorf("b alarmed: %+v", b.alarms[0])
+	}
+}

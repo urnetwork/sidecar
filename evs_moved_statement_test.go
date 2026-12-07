@@ -1,16 +1,26 @@
 // EvsMoved (evs_moved_statement.go) and the boundary row (storage_migrate_boundary.go): what the driver signs is what
 // a reader takes from a repo admin alone, for its own repo, ref and head; a merged history whose signer this store does
 // not admit reads at or below its EvsMoved and refuses without it; a push above the boundary is judged in this store's
-// log; and a boundary whose chain is not the history's breaks the walk (FS-133's boundary clauses).
+// log; a boundary whose chain is not the history's breaks the walk; the auth pins on the two sides of the boundary
+// are never compared; a statement checked alone, below the walk or in a gap's window, by a signer this store does not
+// admit is taken only once the log proves it lies on the EvsMoved's chain; its payload is held to the rules no
+// right excuses (FS-133's boundary clauses); and the driver files one per ref at the cut-over, each over the head its
+// mirror holds, which a reader then takes.
 
 package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -163,5 +173,433 @@ func TestEvsMovedBoundaryOffTheChainBreaksTheWalk(t *testing.T) {
 	}
 	if _, _, err := evsTestRead(t, reader, world, "a.txt"); !errors.Is(err, ErrEvsChainBroken) {
 		t.Fatalf("a boundary off the chain: %v", err)
+	}
+}
+
+// The source's writer leaves this store's rows: what a merged history's signer is to the destination.
+func evsMovedTestUnadmit(world *evsTestWorld) {
+	world.config.stateLock.Lock()
+	delete(world.config.identityKeys, world.signer.sidecarId)
+	world.config.stateLock.Unlock()
+}
+
+// A writer the destination admits, which signs the world's pushes from here on.
+func evsMovedTestDestinationWriter(world *evsTestWorld) *evsTestSigner {
+	writer := newEvsTestSigner("destination writer")
+	world.config.stateLock.Lock()
+	world.config.identityKeys[writer.sidecarId] = writer.publicKey()
+	world.config.writers = append(world.config.writers, writer.sidecarId)
+	world.config.readers = append(world.config.readers, writer.sidecarId)
+	world.config.stateLock.Unlock()
+	world.signer = writer
+	return writer
+}
+
+// The world's head signed as the ref's EvsMoved by a repo admin, and taken by reader.
+func evsMovedTestAccept(t *testing.T, world *evsTestWorld, admin *evsTestSigner, reader *evsTestClient, version uint64) *EvsMovedBoundary {
+	t.Helper()
+	signed, err := SignEvsMoved(admin.sign, evsMovedTestArgs(world, version, world.commits[version-1].chain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := reader.client.verifier.AcceptMoved(signed, world.repoId, world.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return boundary
+}
+
+// The moved history was pinned in a log longer than this store's: the first push here pins far below it, and the walk
+// across the boundary compares no auth pin, where the same fall inside one log breaks the walk.
+func TestEvsMovedSeamComparesNoAuthPins(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.authVersion = 9
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("2")})
+	admin := evsMovedTestAdmin(world)
+	evsMovedTestUnadmit(world)
+	evsMovedTestDestinationWriter(world)
+	world.authVersion = 2
+	world.push(&evsTestChange{path: "a.txt", content: []byte("3")})
+
+	unvouched := world.reader(t, evsTestId("reader with no EvsMoved"))
+	if _, _, err := evsTestRead(t, unvouched, world, "a.txt"); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a merged history with no EvsMoved: %v", err)
+	}
+	reader := world.reader(t, evsTestId("reader"))
+	evsMovedTestAccept(t, world, admin, reader, 2)
+	content, info, err := evsTestRead(t, reader, world, "a.txt")
+	if err != nil {
+		t.Fatalf("the walk across the boundary: %v", err)
+	}
+	if string(content) != "3" || info.CommitVersion != 3 {
+		t.Errorf("read %q at %d", content, info.CommitVersion)
+	}
+	evsTestRequireNoAlarm(t, "across the boundary", reader)
+
+	// `ur evs log` marks the boundary above the first version taken from the source store
+	repo := reader.client.Repo(world.repoId)
+	history, err := repo.History(context.Background(), &EvsReadArgs{Path: "a.txt"})
+	if err != nil || len(history.Versions) != 3 {
+		t.Fatalf("the history across the boundary: %+v %v", history, err)
+	}
+	if boundary, below := repo.EvsHistoryMovedBelow(history); boundary == nil || boundary.Version != 2 || below != 2 {
+		t.Errorf("%d versions at or below the boundary %+v", below, boundary)
+	}
+	lines := repo.EvsHistoryMarkMoved(history, []string{"3", "2", "1"})
+	if len(lines) != 4 || lines[0] != "3" || !strings.HasPrefix(lines[1], "moved from another store at ref version 2 by migration ") || lines[2] != "2" || lines[3] != "1" {
+		t.Errorf("the marked log: %q", lines)
+	}
+	if lines := unvouched.client.Repo(world.repoId).EvsHistoryMarkMoved(history, []string{"3", "2", "1"}); len(lines) != 3 {
+		t.Errorf("a ref no merge moved is marked: %q", lines)
+	}
+	evsTestRequireNoAlarm(t, "the history across the boundary", reader)
+
+	// the same fall with the boundary below both pushes is one log's, and breaks the walk
+	fallen := world.reader(t, evsTestId("reader of a fall"))
+	evsMovedTestAccept(t, world, admin, fallen, 1)
+	world.config.stateLock.Lock()
+	world.config.identityKeys[evsTestId("sidecar world writer")] = newEvsTestSigner("world writer").publicKey()
+	world.config.stateLock.Unlock()
+	if _, _, err := evsTestRead(t, fallen, world, "a.txt"); !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("an auth pin that fell above the boundary: %v", err)
+	}
+}
+
+// A version below the walk, written in the source by a signer this store does not admit: its statement comes alone,
+// with no chain around it, and is taken only once the ref's log, folded to the EvsMoved's C_v, holds its bytes there.
+func TestEvsMovedStatementBelowTheWalkIsVouchedByTheLog(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	world.push(&evsTestChange{path: "b.txt", content: []byte("2")})
+	evsTestPushOthers(world, "f", 70)
+	head, _ := world.head()
+	admin := evsMovedTestAdmin(world)
+	evsMovedTestUnadmit(world)
+
+	reader := world.reader(t, evsTestId("reader"))
+	boundary := evsMovedTestAccept(t, world, admin, reader, head)
+	if content, _, err := evsTestRead(t, reader, world, "b.txt"); err != nil || string(content) != "2" {
+		t.Fatalf("b.txt through the walk: %q %v", content, err)
+	}
+	if pin, ok, _ := reader.client.pins.Pin(world.repoId, world.refId); !ok || pin.Version != head {
+		t.Fatalf("pin %+v, not the head %d", pin, head)
+	}
+	pages := world.logPageCount
+	content, info, err := evsTestRead(t, reader, world, "a.txt")
+	if err != nil || string(content) != "1" || info.CommitVersion != 1 {
+		t.Fatalf("a.txt below the walk: %q %v", content, err)
+	}
+	if world.logPageCount == pages {
+		t.Error("a statement by a signer this store does not admit was taken with no proof read")
+	}
+	evsTestRequireNoAlarm(t, "below the walk", reader)
+
+	// the proof itself: a statement's own hash at its own version, and nothing else
+	ctx := context.Background()
+	verifier := reader.client.verifier
+	for _, version := range []uint64{1, 64, 65, head} {
+		if err := verifier.vouchMovedStatement(ctx, boundary, version, world.commits[version-1].parsed.Sha256); err != nil {
+			t.Errorf("the history's statement at %d: %v", version, err)
+		}
+		if err := verifier.vouchMovedChain(ctx, boundary, version, world.commits[version-1].chain); err != nil {
+			t.Errorf("the history's chain at %d: %v", version, err)
+		}
+	}
+	if err := verifier.vouchMovedStatement(ctx, boundary, 2, world.commits[0].parsed.Sha256); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a statement vouched at another version: %v", err)
+	}
+	if err := verifier.vouchMovedStatement(ctx, boundary, head+1, world.commits[0].parsed.Sha256); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a statement vouched above the boundary: %v", err)
+	}
+	if err := verifier.vouchMovedChain(ctx, boundary, 10, world.commits[10].chain); !errors.Is(err, ErrEvsChainBroken) {
+		t.Errorf("a walk's end the history does not hold: %v", err)
+	}
+
+	// the proof's bounds are settings: a page of five and four chains fold the same history, the chains further
+	// apart, and a setting that is not positive reads a version a page and keeps the two ends alone
+	for _, bounds := range []struct {
+		name       string
+		pageCount  int
+		chainCount int
+		stride     uint64
+		kept       int
+	}{
+		{name: "reader of small pages", pageCount: 5, chainCount: 4, stride: 18, kept: 5},
+		{name: "reader of no bounds", pageCount: 0, chainCount: 0, stride: head, kept: 2},
+	} {
+		bounded := world.reader(t, evsTestId(bounds.name))
+		bounded.client.settings.MovedFoldPageCount, bounded.client.settings.MovedVouchChainCount = bounds.pageCount, bounds.chainCount
+		kept := evsMovedTestAccept(t, world, admin, bounded, head)
+		for _, version := range []uint64{1, 18, 19, head} {
+			if err := bounded.client.verifier.vouchMovedStatement(ctx, kept, version, world.commits[version-1].parsed.Sha256); err != nil {
+				t.Errorf("%s: the history's statement at %d: %v", bounds.name, version, err)
+			}
+		}
+		if err := bounded.client.verifier.vouchMovedStatement(ctx, kept, 19, world.commits[17].parsed.Sha256); !errors.Is(err, ErrEvsStatementRefused) {
+			t.Errorf("%s: a statement vouched at another version: %v", bounds.name, err)
+		}
+		stride, chains, err := bounded.client.verifier.movedChains(ctx, kept)
+		if err != nil || stride != bounds.stride || len(chains) != bounds.kept || chains[head] != world.commits[head-1].chain {
+			t.Errorf("%s: the proof keeps %d chains %d apart: %v", bounds.name, len(chains), stride, err)
+		}
+	}
+
+	// a store that cannot show the history's log proves nothing: the statement alone is refused
+	other := world.reader(t, evsTestId("another reader"))
+	evsMovedTestAccept(t, world, admin, other, head)
+	if _, _, err := evsTestRead(t, other, world, "b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	world.stateLock.Lock()
+	world.omitVersion = 3
+	world.stateLock.Unlock()
+	if _, _, err := evsTestRead(t, other, world, "a.txt"); !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("a statement alone with no log to vouch for it: %v", err)
+	}
+}
+
+// Past the catch-up budget the head is evs's word and the window's statements are checked alone: those at or below
+// the boundary by a signer this store does not admit are vouched by the log, and a boundary the log does not reach
+// takes none of them.
+func TestEvsMovedGapWindowIsVouchedByTheLog(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.window = 4
+	world.push(&evsTestChange{path: "x.txt", content: []byte("first")})
+	// the reader pins the ref in the source's day, so its next read asks from that pin
+	reader := world.reader(t, evsTestId("reader"))
+	if content, _, err := evsTestRead(t, reader, world, "x.txt"); err != nil || string(content) != "first" {
+		t.Fatalf("x.txt at 1: %q %v", content, err)
+	}
+	evsTestPushOthers(world, "f", 40)
+	head, _ := world.head()
+	admin := evsMovedTestAdmin(world)
+	evsMovedTestUnadmit(world)
+
+	reader.client.settings.CatchUpByteCount = 2 * 1024
+	evsMovedTestAccept(t, world, admin, reader, head)
+	if content, _, err := evsTestRead(t, reader, world, "f39"); err != nil || string(content) != "f" {
+		t.Fatalf("the window's newest path past the gap: %q %v", content, err)
+	}
+	if len(reader.eventsOf(SidecarEventEvsGap)) != 1 {
+		t.Fatalf("gap events %v: no gap", reader.eventsOf(SidecarEventEvsGap))
+	}
+	evsTestRequireNoAlarm(t, "past the gap", reader)
+
+	// an EvsMoved whose chain is not this history's: nothing below it is anyone's
+	forged := world.reader(t, evsTestId("reader of a forged boundary"))
+	forged.client.settings.CatchUpByteCount = 2 * 1024
+	signed, err := SignEvsMoved(admin.sign, evsMovedTestArgs(world, head+1, sha256.Sum256([]byte("another history"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := forged.client.verifier.AcceptMoved(signed, world.repoId, world.refId); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := evsTestRead(t, forged, world, "f39"); !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("a gap's window under a boundary the log does not reach: %v", err)
+	}
+}
+
+// A moved statement's payload is held to the refs table's rules no right excuses, never to a state at its pin, which
+// lies in the source store's log; with no boundary the same pin refuses it.
+func TestEvsMovedPayloadIsHeldToTheUnjudgedRules(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("2")})
+	admin := evsMovedTestAdmin(world)
+	reader := world.reader(t, evsTestId("reader"))
+	statement := world.commits[0].parsed
+	// this store's log does not place the source's pin
+	world.config.stateLock.Lock()
+	world.config.atErr = ErrGkmAuthOffChain
+	world.config.stateLock.Unlock()
+	if err := reader.client.verifier.VerifyPayloadRefRules(statement, world.repoId, world.refId, statement.Changes, nil); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a payload pinned off this log with no boundary: %v", err)
+	}
+	evsMovedTestAccept(t, world, admin, reader, 2)
+	if err := reader.client.verifier.VerifyPayloadRefRules(statement, world.repoId, world.refId, statement.Changes, nil); err != nil {
+		t.Fatalf("a moved statement's payload: %v", err)
+	}
+}
+
+// The destination's migrate route as a merge's cut-over meets it: each call's Signed EvsMoved kept by ref, a call that
+// carries anything else or none refused, one ref refused outright and one answered at another head.
+type evsMovedTestDestination struct {
+	repoId Id
+
+	stateLock sync.Mutex
+	// what each call carried, in order, and the calls a refusal answered
+	moved         []*EvsMovedBoundary
+	refusedRefId  Id
+	otherHeadRef  Id
+	refusedCount  int
+	unshapedCount int
+}
+
+func (self *evsMovedTestDestination) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refuse := func() {
+		body, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_INVALID})
+		writer.WriteHeader(http.StatusBadRequest)
+		writer.Write(body)
+	}
+	body, err := io.ReadAll(request.Body)
+	migrate := &protocol.EvsMigrateRequest{}
+	if err != nil || request.Method != http.MethodPost || request.URL.Path != "/evs/v1/repos/"+evsUrlId(self.repoId)+"/migrate" ||
+		proto.Unmarshal(body, migrate) != nil || len(migrate.GetMoved()) == 0 || len(migrate.GetStatement()) != 0 ||
+		len(migrate.GetPayload()) != 0 || len(migrate.GetSlot()) != 0 {
+		self.unshapedCount += 1
+		refuse()
+		return
+	}
+	_, boundary, err := parseEvsMoved(migrate.GetMoved())
+	if err != nil || boundary.RepoId != self.repoId {
+		self.unshapedCount += 1
+		refuse()
+		return
+	}
+	if boundary.RefId == self.refusedRefId {
+		self.refusedCount += 1
+		refuse()
+		return
+	}
+	self.moved = append(self.moved, boundary)
+	version := boundary.Version
+	if boundary.RefId == self.otherHeadRef {
+		version += 1
+	}
+	reply, _ := proto.Marshal(&protocol.EvsPushReply{Version: version})
+	writer.Write(reply)
+}
+
+// At the cut-over the driver signs one EvsMoved per ref over the head its mirror holds, the erasure ref's first, and
+// sends each alone through the destination's migrate route; what the destination refuses is that ref's, the others
+// still filed; and a reader of the destination takes a filed one as its ref's boundary.
+func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("2")})
+	admin := evsMovedTestAdmin(world)
+	genesis := sha256.Sum256([]byte("the source store's Genesis"))
+	migrationId := evsTestId("migration")
+	erasureRefId, otherRefId, emptyRefId := EvsErasureRefId(world.repoId), evsTestId("another ref"), evsTestId("a ref with no version")
+
+	destination := &evsMovedTestDestination{repoId: world.repoId}
+	driver := newEvsTestClient(t, destination, newEvsTestStore(t))
+	repo := driver.client.Repo(world.repoId)
+	args := &EvsMovedFileArgs{MigrationId: migrationId, SourceGenesisSha256: genesis[:]}
+	ctx := context.Background()
+
+	// the mirror as the copy's final round left it: the world's ref at its head, the erasure ref, and another
+	mirror, err := driver.client.Mirror(world.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heads := map[Id]*EvsMirrorRef{
+		world.refId:  {RefId: world.refId, Version: 2, Chain: world.commits[1].chain},
+		erasureRefId: {RefId: erasureRefId, Version: 1, Chain: sha256.Sum256([]byte("the erasure ref's head"))},
+		otherRefId:   {RefId: otherRefId, Version: 7, Chain: sha256.Sum256([]byte("another ref's head"))},
+		emptyRefId:   {RefId: emptyRefId},
+	}
+	for _, head := range heads {
+		head.MirroredAt = time.UnixMilli(1)
+		if err := mirror.RaiseRef(head); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// no signer, no migration, no Genesis: nothing is sent
+	if _, err := repo.FileMoved(ctx, args); err == nil {
+		t.Fatal("an EvsMoved filed with no signer")
+	}
+	driver.client.args.Sign = admin.sign
+	if _, err := repo.FileMoved(ctx, &EvsMovedFileArgs{SourceGenesisSha256: genesis[:]}); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an EvsMoved with no migration: %v", err)
+	}
+	if _, err := repo.FileMoved(ctx, &EvsMovedFileArgs{MigrationId: migrationId}); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an EvsMoved with no source Genesis: %v", err)
+	}
+	if _, err := driver.client.Repo(evsTestId("another repo")).FileMoved(ctx, &EvsMovedFileArgs{MigrationId: migrationId, SourceGenesisSha256: genesis[:], Mirror: mirror}); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an EvsMoved over another repo's mirror: %v", err)
+	}
+	if len(destination.moved) != 0 || destination.unshapedCount != 0 {
+		t.Fatalf("%d calls reached the destination before anything was signed", len(destination.moved)+destination.unshapedCount)
+	}
+
+	filed, err := repo.FileMoved(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 3 || filed[0].RefId != erasureRefId || !EvsMovedAllFiled(filed) || destination.unshapedCount != 0 {
+		t.Fatalf("filed %d refs, %d calls out of shape", len(filed), destination.unshapedCount)
+	}
+	for i, entry := range filed {
+		head := heads[entry.RefId]
+		if head == nil || entry.Version != head.Version || entry.Chain != head.Chain || entry.Refused != nil {
+			t.Fatalf("ref %s filed at %d: %v", entry.RefId, entry.Version, entry.Refused)
+		}
+		// what the destination took is what a repo admin signed, for this ref and head and this migration
+		boundary, err := VerifyEvsMoved(world.config, entry.Signed, world.repoId, entry.RefId)
+		if err != nil {
+			t.Fatalf("the filed EvsMoved of ref %s: %v", entry.RefId, err)
+		}
+		taken := destination.moved[i]
+		if boundary.Version != head.Version || boundary.Chain != head.Chain || boundary.MigrationId != migrationId ||
+			!bytes.Equal(boundary.SourceGenesisSha256, genesis[:]) || boundary.SignerId != admin.sidecarId ||
+			taken.RefId != entry.RefId || !bytes.Equal(taken.Signed, entry.Signed) {
+			t.Fatalf("the filed EvsMoved of ref %s names %+v", entry.RefId, boundary)
+		}
+	}
+
+	// a reader of the destination takes the filed one as its ref's boundary and reads the moved history under it
+	evsMovedTestUnadmit(world)
+	reader := world.reader(t, evsTestId("reader"))
+	for _, entry := range filed {
+		if entry.RefId != world.refId {
+			continue
+		}
+		if _, err := reader.client.verifier.AcceptMoved(entry.Signed, world.repoId, world.refId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if content, _, err := evsTestRead(t, reader, world, "a.txt"); err != nil || string(content) != "2" {
+		t.Fatalf("the moved history under the filed EvsMoved: %q %v", content, err)
+	}
+
+	// a ref the destination refuses is that ref's alone, and one it answers at another head is refused here
+	destination.stateLock.Lock()
+	destination.refusedRefId, destination.otherHeadRef, destination.moved = otherRefId, world.refId, nil
+	destination.stateLock.Unlock()
+	filed, err = repo.FileMoved(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 3 || EvsMovedAllFiled(filed) || destination.refusedCount != 1 {
+		t.Fatalf("filed %d refs against a destination that refuses one: %d refusals", len(filed), destination.refusedCount)
+	}
+	for _, entry := range filed {
+		switch entry.RefId {
+		case otherRefId:
+			if !IsEvsRefusal(entry.Refused, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID) {
+				t.Errorf("the refused ref: %v", entry.Refused)
+			}
+		case world.refId:
+			if !errors.Is(entry.Refused, ErrEvsMovedHead) {
+				t.Errorf("a ref answered at another head: %v", entry.Refused)
+			}
+		default:
+			if entry.Refused != nil {
+				t.Errorf("ref %s beside a refused one: %v", entry.RefId, entry.Refused)
+			}
+		}
+	}
+
+	// a cancelled run sends nothing more
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if filed, err := repo.FileMoved(cancelled, args); !errors.Is(err, context.Canceled) || len(filed) != 0 {
+		t.Errorf("a cancelled filing: %d refs, %v", len(filed), err)
 	}
 }

@@ -341,8 +341,25 @@ func (self *gkmGroupManager) migrationRotateInFlow(ctx context.Context) error {
 	if err != nil || !marked {
 		return err
 	}
-	if _, err := self.rotateInFlow(ctx, cause); err != nil {
-		return fmt.Errorf("%w: the moved repo's first rotation: %w", ErrGkmWait, err)
+	pins, err := client.repoPins(self.repoId)
+	if err != nil {
+		return err
+	}
+	top, err := client.newestHeldGeneration(self.repoId)
+	if err != nil {
+		return err
+	}
+	form, err := client.adoptedForm(self.repoId)
+	if err != nil {
+		return err
+	}
+	// a generation past the form's already names the new group at this store's pin: the re-form's finishing rotation,
+	// or another writer's, was the merge's, and nothing rotates twice
+	rotated := form != nil && form.groupId == pins.groupId && form.generation < top.generation.Rotate.GetGeneration()
+	if !rotated {
+		if _, err := self.rotateInFlow(ctx, cause); err != nil {
+			return fmt.Errorf("%w: the moved repo's first rotation: %w", ErrGkmWait, err)
+		}
 	}
 	return client.args.Secrets.Delete(gkmMigrationRotationRecordName(self.repoId))
 }
