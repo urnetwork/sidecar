@@ -27,6 +27,7 @@ type harnessSituationSnapshot struct {
 	at                   time.Time
 	profile              HarnessProfile
 	deviceLabel          string
+	deviceScope          *harnessSituationDeviceScope
 	work                 *harnessSituationWork
 	waitingQuestionCount int
 	worktreeLines        []string
@@ -60,7 +61,7 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 		work:    agent.run.situationWork(),
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
-		snapshot.deviceLabel = network.sidecar.situationDeviceLabel(at)
+		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at)
 	}
 	if self.questions != nil {
 		// One live Ask card can hold several individual questions.
@@ -75,22 +76,35 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 	return snapshot
 }
 
-// Resolves just the current identity's label and drops it if the identity or verified config changes.
-func (self *Sidecar) situationDeviceLabel(at time.Time) string {
+// The installed authority, device generation and verified configuration that vouched for a device label.
+type harnessSituationDeviceScope struct {
+	sidecar   *Sidecar
+	authority *ConfigAuthority
+	identity  *SidecarIdentity
+	state     *ConfigState
+	head      *ConfigHead
+}
+
+// Resolves just the current identity's label and the evidence needed to check it again after counting.
+func (self *Sidecar) situationDeviceLabel(at time.Time) (string, *harnessSituationDeviceScope) {
 	identity := self.Identity()
 	if identity == nil || identity.SidecarId == (Id{}) || identity.NetworkId == (Id{}) {
-		return ""
+		return "", nil
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || authority == nil || authority.client == nil {
+		return "", nil
 	}
 	state, head, ok := self.computeConfigHead()
 	if !ok || state.NetworkId() != identity.NetworkId {
-		return ""
+		return "", nil
 	}
 	if _, ok := state.standingSidecar(identity.SidecarId, at.UnixMilli()); !ok {
-		return ""
+		return "", nil
 	}
 	table, err := head.Names()
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	sidecarIds := state.SidecarIds()
 	rows := make([]*bridge.SidecarRow, 0, len(sidecarIds))
@@ -99,19 +113,31 @@ func (self *Sidecar) situationDeviceLabel(at time.Time) string {
 	}
 	labels, err := ConfigNames(table, rows, state.TeamScopeLabels())
 	if err != nil {
-		return ""
+		return "", nil
 	}
+	scope := &harnessSituationDeviceScope{
+		sidecar: self, authority: authority, identity: identity, state: state, head: head,
+	}
+	label := labels[identity.SidecarId]
+	if label == "" || !scope.current() {
+		return "", nil
+	}
+	return label, scope
+}
 
-	currentState, currentHead, ok := self.computeConfigHead()
-	if !ok || currentState != state || currentHead != head {
-		return ""
+// Checks the exact device and config after reading the cached head. The authority and its state must still be installed.
+func (self *harnessSituationDeviceScope) current() bool {
+	if self.sidecar.authority() != self.authority {
+		return false
 	}
-	current := self.Identity()
-	if current == nil || current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId ||
-		current.ClientId != identity.ClientId || current.Generation != identity.Generation {
-		return ""
+	state, head, ok := self.sidecar.computeConfigHead()
+	if !ok || state != self.state || head != self.head || self.authority.client.Fork() != nil ||
+		self.authority.client.State() != self.state || self.sidecar.authority() != self.authority {
+		return false
 	}
-	return labels[identity.SidecarId]
+	current, held := self.sidecar.Identity(), self.identity
+	return current != nil && current.SidecarId == held.SidecarId && current.NetworkId == held.NetworkId &&
+		current.ClientId == held.ClientId && current.Generation == held.Generation
 }
 
 // Copies reported open counts from the current committed plan under the Work lock.
@@ -167,9 +193,11 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens f
 		return ""
 	}
 	lines := []string{"Situation", "Local time " + string(at), "Profile " + string(self.profile)}
+	var deviceScope *harnessSituationDeviceScope
 	if label := self.deviceLabel; 0 < len(label) && len(label) <= 63 && isDnsLowerBytes(label, "-") &&
 		label[0] != '-' && label[len(label)-1] != '-' {
 		lines = append(lines, "Device "+label)
+		deviceScope = self.deviceScope
 	}
 	if work := self.work; work != nil && 0 <= work.openStepCount && 0 <= work.openItemCount {
 		lines = append(lines, fmt.Sprintf("Open steps %d\nOpen reported items %d", work.openStepCount, work.openItemCount))
@@ -187,6 +215,9 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens f
 		}
 	}
 	if count, err := countTokens(note); err != nil || count <= 0 || harnessSituationNoteMaxTokens < count {
+		return ""
+	}
+	if deviceScope != nil && !deviceScope.current() {
 		return ""
 	}
 	return note

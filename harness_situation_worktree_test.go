@@ -16,6 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Initializes a bundled Git fixture at a chosen location within this agent's workspace.
@@ -202,6 +207,67 @@ func TestHarnessSituationNoteDropsChangedPrompt(t *testing.T) {
 	})
 	if !counted || note != "" {
 		t.Fatalf("the prior prompt's note rendered: %q (counted: %t)", note, counted)
+	}
+}
+
+// A head or client generation change while tokens are counted withholds the counted note, even when the label stays
+// the same. A later capture under the new scope can render it.
+func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
+	for _, change := range []string{"head", "client generation"} {
+		networkId, memberId, deviceId := NewId(), NewId(), NewId()
+		names, err := proto.Marshal(&protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+			{SidecarId: deviceId.Bytes(), Name: "fixture-device"},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		log := &ConfigLog{}
+		client := &ConfigClient{}
+		client.configLog.Store(log)
+		installHead := func(version uint64, digest [32]byte) {
+			head := &ConfigHead{files: map[string]*configHeadFile{ConfigHeadNamesPath: newConfigHeadFile(names)}}
+			base := &configBase{header: &bridge.ProjectionHeader{ConfigVersion: version, ConfigHeadSha256: digest[:]}}
+			log.state.Store(&ConfigState{
+				networkId: networkId,
+				base:      base,
+				members:   map[Id]*bridge.MemberRow{memberId: {MemberId: memberId.Bytes()}},
+				sidecars: map[Id]*bridge.SidecarRow{
+					deviceId: {SidecarId: deviceId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 1},
+				},
+			})
+			client.localHead.Store(&configClientLocalHead{version: version, chain: digest, head: head})
+		}
+		installHead(1, [32]byte{1})
+		host := &Sidecar{identity: &SidecarIdentity{NetworkId: networkId, SidecarId: deviceId, ClientId: NewId(), Generation: 1}}
+		host.authorities.authority = &ConfigAuthority{client: client}
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Network: &harnessSidecarNetwork{sidecar: host}})
+		agent := world.agent(t, nil)
+		agentId, runId := agent.Id(), agent.Run().Id()
+		const label = "\nDevice fixture-device"
+		if note := world.harness.situationNote(t.Context(), agentId, runId, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
+			t.Fatalf("%s: the current device label was absent", change)
+		}
+		counted := false
+		note := world.harness.situationNote(t.Context(), agentId, runId, func(text string) (int64, error) {
+			counted = strings.HasSuffix(text, label)
+			if change == "head" {
+				installHead(2, [32]byte{2})
+			} else {
+				next := host.Identity()
+				next.ClientId = NewId()
+				next.Generation++
+				host.stateLock.Lock()
+				host.identity = next
+				host.stateLock.Unlock()
+			}
+			return harnessSituationTestTokens(text)
+		})
+		if !counted || note != "" {
+			t.Errorf("%s: the counted note should be withheld after the change", change)
+		}
+		if note := world.harness.situationNote(t.Context(), agentId, runId, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
+			t.Errorf("%s: the new scope should still supply the current device label", change)
+		}
 	}
 }
 
