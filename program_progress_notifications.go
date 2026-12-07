@@ -31,11 +31,13 @@ const (
 	programFinishStopped  programFinishKind = 2
 	programFinishFailed   programFinishKind = 3
 
-	programFinishMarker        byte = 1
-	programFinishPendingMarker byte = 2
-	programFinishRunKeyBytes        = 2 * len(Id{})
-	programFinishKeyBytes           = programFinishRunKeyBytes + 1 + 8
-	programFinishPendingBytes       = 1 + programFinishKeyBytes + len(Id{})
+	programFinishMarker             byte = 1
+	programFinishPendingMarker      byte = 2
+	programFinishAcknowledgedMarker byte = 3
+	programFinishOptedOutMarker     byte = 4
+	programFinishRunKeyBytes             = 2 * len(Id{})
+	programFinishKeyBytes                = programFinishRunKeyBytes + 1 + 8
+	programFinishReceiptBytes            = 1 + programFinishKeyBytes + len(Id{})
 )
 
 var errProgramFinishScope = errors.New("program finish notice has no matching local run")
@@ -83,11 +85,11 @@ func (self programFinishNotice) earlierPath() string {
 	return "seen/" + hex.EncodeToString(digest[:])
 }
 
-// A pending receipt contains only the key and its verified entry agent.
-func (self programFinishNotice) pendingBytes() []byte {
+// A typed receipt contains its state, key, and verified entry agent.
+func (self programFinishNotice) receiptBytes(state byte) []byte {
 	key := self.key()
-	data := make([]byte, programFinishPendingBytes)
-	data[0] = programFinishPendingMarker
+	data := make([]byte, programFinishReceiptBytes)
+	data[0] = state
 	copy(data[1:1+len(key)], key[:])
 	copy(data[1+len(key):], self.entryAgentId[:])
 	return data
@@ -207,33 +209,38 @@ func (self *programFinishNotifications) matchesRun(run programFinishRun) bool {
 }
 
 // Records the first observation and any pending dispatch in the same file.
-// Reads for dispatch use nextPending, including after an uncertain commit.
+// A replay syncs the exact receipt before its source can retire the event.
+// Only nextPending hands a receipt to a dispatcher.
 func (self *programFinishNotifications) observe(notice programFinishNotice) (*programFinishNotice, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	path := notice.path()
-	seen, pending, err := self.readReceiptWithLock(path)
+	receipt, observed, err := self.readReceiptWithLock(path)
 	if err != nil {
 		return nil, err
 	}
-	if pending != nil && *pending != notice {
+	if observed != nil && *observed != notice {
 		return nil, errProgramFinishScope
 	}
-	if seen {
-		return nil, nil
+	if receipt != nil {
+		return nil, self.writeReceiptWithLock(path, receipt)
 	}
-	seen, err = self.hasMarkerWithLock(notice.earlierPath())
-	if err != nil || seen {
+	earlierPath := notice.earlierPath()
+	seen, err := self.hasMarkerWithLock(earlierPath)
+	if err != nil {
 		return nil, err
+	}
+	if seen {
+		return nil, self.writeMarkerWithLock(earlierPath)
 	}
 	enabled, err := self.hasMarkerWithLock(programFinishPreferencePath(notice.programId))
 	if err != nil {
 		return nil, err
 	}
 	if !enabled {
-		return nil, self.writeMarkerWithLock(path)
+		return nil, self.writeReceiptWithLock(path, notice.receiptBytes(programFinishOptedOutMarker))
 	}
-	if err := self.writeReceiptWithLock(path, notice.pendingBytes()); err != nil {
+	if err := self.writeReceiptWithLock(path, notice.receiptBytes(programFinishPendingMarker)); err != nil {
 		return nil, err
 	}
 	return &notice, nil
@@ -257,7 +264,7 @@ func (self *programFinishNotifications) nextPending(run programFinishRun) (*prog
 		return nil, err
 	}
 	for _, entry := range entries {
-		_, notice, err := self.readReceiptWithLock(entry.Name)
+		receipt, notice, err := self.readReceiptWithLock(entry.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +274,10 @@ func (self *programFinishNotifications) nextPending(run programFinishRun) (*prog
 		if !notice.belongsTo(run) {
 			return nil, errProgramFinishScope
 		}
-		if err := self.writeReceiptWithLock(entry.Name, notice.pendingBytes()); err != nil {
+		if receipt[0] != programFinishPendingMarker {
+			continue
+		}
+		if err := self.writeReceiptWithLock(entry.Name, receipt); err != nil {
 			return nil, err
 		}
 		return notice, nil
@@ -285,35 +295,48 @@ func (self *programFinishNotifications) acknowledge(run programFinishRun, notice
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	path := notice.path()
-	present, pending, err := self.readReceiptWithLock(path)
+	receipt, observed, err := self.readReceiptWithLock(path)
 	if err != nil {
 		return err
 	}
-	if !present || pending != nil && *pending != notice {
+	if observed == nil || *observed != notice {
 		return errProgramFinishScope
 	}
-	return self.writeMarkerWithLock(path)
+	switch receipt[0] {
+	case programFinishPendingMarker:
+		receipt[0] = programFinishAcknowledgedMarker
+	case programFinishAcknowledgedMarker:
+	default:
+		return errProgramFinishScope
+	}
+	return self.writeReceiptWithLock(path, receipt)
 }
 
-// Reads the canonical receipt and binds its data to its sealed path.
-func (self *programFinishNotifications) readReceiptWithLock(path string) (bool, *programFinishNotice, error) {
+// Reads the canonical bytes and, for typed receipts, checks their sealed path.
+// A one-byte receipt preserves deduplication but provides no entry binding.
+func (self *programFinishNotifications) readReceiptWithLock(path string) ([]byte, *programFinishNotice, error) {
 	reader, err := self.store.Open(path)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return false, nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return false, nil, err
+		return nil, nil, err
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, programFinishPendingBytes+1))
+	data, err := io.ReadAll(io.LimitReader(reader, programFinishReceiptBytes+1))
 	if err != nil {
-		return false, nil, err
+		return nil, nil, err
 	}
 	if len(data) == 1 && data[0] == programFinishMarker {
-		return true, nil, nil
+		return data, nil, nil
 	}
-	if len(data) != programFinishPendingBytes || data[0] != programFinishPendingMarker {
-		return false, nil, ErrSidecarStoreFailed
+	if len(data) != programFinishReceiptBytes {
+		return nil, nil, ErrSidecarStoreFailed
+	}
+	switch data[0] {
+	case programFinishPendingMarker, programFinishAcknowledgedMarker, programFinishOptedOutMarker:
+	default:
+		return nil, nil, ErrSidecarStoreFailed
 	}
 	key := data[1 : 1+programFinishKeyBytes]
 	notice := &programFinishNotice{
@@ -324,9 +347,9 @@ func (self *programFinishNotifications) readReceiptWithLock(path string) (bool, 
 		kind:         programFinishKind(key[programFinishRunKeyBytes]),
 	}
 	if notice.path() != path {
-		return false, nil, ErrSidecarStoreFailed
+		return nil, nil, ErrSidecarStoreFailed
 	}
-	return true, notice, nil
+	return data, notice, nil
 }
 
 // Reads the whole small sealed marker and rejects a malformed preference or receipt.

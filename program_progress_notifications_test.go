@@ -107,10 +107,18 @@ func TestProgramFinishOptInAndReceiptsSurviveRestart(t *testing.T) {
 	}
 	earlierRun := run
 	earlierRun.runId = NewId()
-	earlier := programFinishNotice{programId: earlierRun.programId, runId: earlierRun.runId, kind: programFinishStopped}
+	earlier := programFinishNotice{programId: earlierRun.programId, runId: earlierRun.runId,
+		entryAgentId: earlierRun.entryAgentId, kind: programFinishStopped}
 	writeStoreFile(t, local.store, earlier.earlierPath(), []byte{programFinishMarker})
 	if notice, err := local.observeTerminal(earlierRun, AgentWorkOutcomeStopped); err != nil || notice != nil {
 		t.Fatalf("a receipt from the previous format was admitted again: %+v, %v", notice, err)
+	}
+	writeStoreFile(t, local.store, earlier.path(), []byte{programFinishMarker})
+	if err := local.acknowledge(earlierRun, earlier); !errors.Is(err, errProgramFinishScope) {
+		t.Fatalf("a one-byte receipt authorized an acknowledgement: %v", err)
+	}
+	if notice, err := local.observeTerminal(earlierRun, AgentWorkOutcomeStopped); err != nil || notice != nil {
+		t.Fatalf("a one-byte receipt from the pending format was admitted again: %+v, %v", notice, err)
 	}
 	if err := local.setEnabled(run.programId, false); err != nil {
 		t.Fatal(err)
@@ -247,7 +255,7 @@ func TestProgramFinishRecoversPendingAfterDirectorySyncFailure(t *testing.T) {
 	if notice, err := local.observeTerminal(run, AgentWorkOutcomeFailed); notice != nil || !errors.Is(err, errMediumFault) {
 		t.Fatalf("unexpected admission after failed directory sync: %+v, %v", notice, err)
 	}
-	requireStoreFile(t, local.store, want.path(), want.pendingBytes())
+	requireStoreFile(t, local.store, want.path(), want.receiptBytes(programFinishPendingMarker))
 	instance.Close()
 
 	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
@@ -264,6 +272,88 @@ func TestProgramFinishRecoversPendingAfterDirectorySyncFailure(t *testing.T) {
 	defer instance.Close()
 	if notice, err := local.nextPending(run); err != nil || notice == nil || *notice != want {
 		t.Fatalf("the durably re-committed receipt did not survive power loss: %+v, %v", notice, err)
+	}
+}
+
+// A producer may retire an observation before any dispatcher reads it. A
+// successful replay must make a visible but unsynced pending receipt durable.
+func TestProgramFinishObservationRetryKeepsPendingAcrossPowerLoss(t *testing.T) {
+	world := newCrashWorld(t)
+	backend := &syncFaultBackend{SidecarStoreBackend: &crashBackend{world: world}}
+	keyStore := world.keyStore()
+	instance, _ := scratchTestEnrolledInstance(t, backend, keyStore)
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	var work agentWorkRun
+	finished := testProgramFinishGoal(t, &work, run.runId, "done", testProgramFinishDone)
+	want := programFinishNotice{programId: run.programId, runId: run.runId, entryAgentId: run.entryAgentId,
+		goalRevision: finished.Work.GoalRevision, kind: programFinishGoalDone}
+	path := testProgramFinishReceiptBackendPath(t, local, want)
+	backend.failNextSync(path)
+	if notice, err := local.observeGoal(run, run.entryAgentId, finished); notice != nil || !errors.Is(err, errMediumFault) {
+		t.Fatalf("unexpected first observation after rename: %+v, %v", notice, err)
+	}
+	requireStoreFile(t, local.store, want.path(), want.receiptBytes(programFinishPendingMarker))
+	instance.Close()
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	backend.failNextSync(path)
+	if notice, err := local.observeGoal(run, run.entryAgentId, finished); notice != nil || !errors.Is(err, errMediumFault) {
+		t.Fatalf("an unsynced pending receipt allowed the source to retire: %+v, %v", notice, err)
+	}
+	if notice, err := local.observeGoal(run, run.entryAgentId, finished); err != nil || notice != nil {
+		t.Fatalf("retry failed to settle the same observation: %+v, %v", notice, err)
+	}
+	instance.Close()
+	world.reboot(true)
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	defer instance.Close()
+	if pending, err := local.nextPending(run); err != nil || pending == nil || *pending != want {
+		t.Fatalf("the source retired before the pending receipt could survive: %+v, %v", pending, err)
+	}
+}
+
+// An opt-out seen before a post-rename failure stays suppressed after the
+// preference changes, the producer retries, and the machine loses power.
+func TestProgramFinishObservationRetryKeepsOptOutAcrossPowerLoss(t *testing.T) {
+	world := newCrashWorld(t)
+	backend := &syncFaultBackend{SidecarStoreBackend: &crashBackend{world: world}}
+	keyStore := world.keyStore()
+	instance, _ := scratchTestEnrolledInstance(t, backend, keyStore)
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	want := programFinishNotice{programId: run.programId, runId: run.runId, entryAgentId: run.entryAgentId, kind: programFinishStopped}
+	path := testProgramFinishReceiptBackendPath(t, local, want)
+	backend.failNextSync(path)
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); notice != nil || !errors.Is(err, errMediumFault) {
+		t.Fatalf("unexpected opted-out observation after rename: %+v, %v", notice, err)
+	}
+	requireStoreFile(t, local.store, want.path(), want.receiptBytes(programFinishOptedOutMarker))
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	backend.failNextSync(path)
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); notice != nil || !errors.Is(err, errMediumFault) {
+		t.Fatalf("an unsynced opt-out allowed the source to retire: %+v, %v", notice, err)
+	}
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); err != nil || notice != nil {
+		t.Fatalf("retry changed the original opt-out decision: %+v, %v", notice, err)
+	}
+	instance.Close()
+	world.reboot(true)
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	defer instance.Close()
+	requireStoreFile(t, local.store, want.path(), want.receiptBytes(programFinishOptedOutMarker))
+	if err := local.acknowledge(run, want); !errors.Is(err, errProgramFinishScope) {
+		t.Fatalf("an opted-out receipt authorized an acknowledgement: %v", err)
+	}
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); err != nil || notice != nil {
+		t.Fatalf("a restarted owner admitted a previously opted-out outcome: %+v, %v", notice, err)
+	}
+	if pending, err := local.nextPending(run); err != nil || pending != nil {
+		t.Fatalf("a previously opted-out outcome became pending: %+v, %v", pending, err)
 	}
 }
 
@@ -339,6 +429,11 @@ func TestProgramFinishPendingRetriesUntilDurableAcknowledgement(t *testing.T) {
 	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); err != nil || notice != nil {
 		t.Fatalf("an acknowledged outcome was admitted again: %+v, %v", notice, err)
 	}
+	forged := *retried
+	forged.entryAgentId = otherEntry.entryAgentId
+	if err := local.acknowledge(otherEntry, forged); !errors.Is(err, errProgramFinishScope) {
+		t.Fatalf("an alternate entry obtained an acknowledged receipt after reopening: %v", err)
+	}
 	if err := local.acknowledge(run, *retried); err != nil {
 		t.Fatalf("repeated acknowledgement failed: %v", err)
 	}
@@ -359,7 +454,7 @@ func ObserveProgramFinishForWakeTest(t *testing.T) Id {
 	if err != nil || notice == nil || notice.programId != run.programId || notice.runId != run.runId || notice.kind != programFinishGoalDone {
 		t.Fatalf("missing local finish: %+v, %v", notice, err)
 	}
-	requireStoreFile(t, local.store, notice.path(), notice.pendingBytes())
+	requireStoreFile(t, local.store, notice.path(), notice.receiptBytes(programFinishPendingMarker))
 	if pending, err := local.nextPending(run); err != nil || pending == nil || *pending != *notice {
 		t.Fatalf("missing durable finish handoff: %+v, %v", pending, err)
 	}
