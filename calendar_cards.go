@@ -11,6 +11,7 @@ import (
 	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -97,15 +98,17 @@ func calendarProposalsOf(core *CalendarTools, proposals []*CalendarProposal, rea
 	return &calendarProposalProjection{core: core, notices: notices}
 }
 
-// The Sidecar whose native Calendar Add made this call.
-func calendarNativeAddSidecar(ctx context.Context, env *CalendarToolEnv) *Sidecar {
+// Identifies a native Calendar Add and returns its Sidecar when the call binds it to this write.
+func calendarNativeAddSidecar(ctx context.Context, env *CalendarToolEnv) (*Sidecar, bool) {
 	call, ok := HarnessCallFromContext(ctx)
-	if !ok || call.Profile() != HarnessProfileLocal || call.ToolName() != CalendarToolAdd ||
-		call.ToolCallId() != env.ToolCallId || call.Run() == nil || call.Run().Id() != env.RunId || call.AgentId() != env.AgentId {
-		return nil
+	if !ok || call.Profile() != HarnessProfileLocal || call.ToolName() != CalendarToolAdd {
+		return nil, false
+	}
+	if call.ToolCallId() != env.ToolCallId || call.Run() == nil || call.Run().Id() != env.RunId || call.AgentId() != env.AgentId {
+		return nil, true
 	}
 	sidecar, _ := call.Run().gate.(*Sidecar)
-	return sidecar
+	return sidecar, true
 }
 
 // Reads a native Add's saved use and Calendar receipts. The gate's key locates the use, while the decisions and
@@ -153,9 +156,30 @@ func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *C
 	return nil
 }
 
+// The rows the recorded outcome follows. Decisions and receipts written later belong to a different observation.
+func calendarLedgerBeforeOutcome(state *ApprovalLedgerState, recorded *ApprovalOutcome) *ApprovalLedgerState {
+	decisionCount, outcomeIndex := 0, 0
+	for i, row := range state.Rows {
+		switch row.Kind {
+		case ApprovalLedgerDecision:
+			decisionCount += 1
+		case ApprovalLedgerOutcome:
+			if state.Outcomes[outcomeIndex] == recorded {
+				return &ApprovalLedgerState{ApprovalId: state.ApprovalId, Rows: state.Rows[:i], Decisions: state.Decisions[:decisionCount]}
+			}
+			outcomeIndex += 1
+		}
+	}
+	return nil
+}
+
 // Rebuilds what the reserved use came to from one ledger read, including which items its approving set left out.
 func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonicalAction, request *StoredApprovalRequest,
 	state *ApprovalLedgerState, reserve *ApprovalReserve, recorded *ApprovalOutcome) *CalendarWriteAnswers {
+	state = calendarLedgerBeforeOutcome(state, recorded)
+	if state == nil {
+		return nil
+	}
 	spend := &ApprovalSpend{ApprovalId: state.ApprovalId, Action: stored.Bytes}
 	kept, _ := approvalKeptDecisions(state)
 	for _, decision := range kept {
@@ -188,6 +212,15 @@ func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonical
 	answers := &CalendarWriteAnswers{}
 	if err := jsonv2.Unmarshal(rebuilt.EffectRef, answers); err != nil {
 		return nil
+	}
+	// The gate includes the first kept approval on every spend. A later approval can narrow its selection while an
+	// effect runs, and the ledger does not record which later decisions the attempt saw. Where only a later choice
+	// excludes an item, the reconstructed selection cannot establish that attempt's decline.
+	firstSelection := kept[0].decision.Decision.GetSelected()
+	for _, answer := range answers.Events {
+		if answer.State == calendarWriteDeclined && slices.Contains(firstSelection, answer.Index) {
+			answer.State = string(CalendarReceiptUncertain)
+		}
 	}
 	return answers
 }

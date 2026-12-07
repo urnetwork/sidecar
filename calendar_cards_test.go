@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -759,7 +762,7 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write := func(authorize func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*HarnessToolResult, *CalendarWriteResult) {
+	write := func(ctx context.Context, authorize func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*HarnessToolResult, *CalendarWriteResult) {
 		t.Helper()
 		var live []*calendarWriteItem
 		// The first tool item already existed. The approval and its receipts index only the remaining items.
@@ -777,7 +780,7 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 		}
 		return answer, result
 	}
-	pending, result := write(func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+	pending, result := write(ctx, func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
 		return nil, &ApprovalPendingError{ApprovalId: NewId()}
 	})
 	if pending.calendarProposals != nil || result.Events[2].State != CalendarStatePending {
@@ -839,7 +842,7 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 		nativeOutcome = action.Outcome
 		return nativeOutcome, nil
 	}
-	live, result := write(authorize)
+	live, result := write(ctx, authorize)
 	if !effectRan || live.calendarProposals == nil || len(live.calendarProposals.notices) != 1 ||
 		result.Events[2].State != CalendarStateDeclined || result.Events[3].Code != CalendarCodeConflict ||
 		result.Events[4].State != CalendarStateUncertain {
@@ -850,13 +853,42 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	if err := approval.ledger.Append(approvalId, &settledReceipt); err != nil {
 		t.Fatal(err)
 	}
-	write(authorize)
-	answer, result := write(authorize)
+	write(ctx, authorize)
+	answer, result := write(ctx, authorize)
 	if effectRan || answer.calendarProposals == nil || len(answer.calendarProposals.notices) != 1 ||
 		result.Events[0].State != CalendarStateExists || result.Events[1].State != CalendarStateAdded ||
 		result.Events[2].State != CalendarStateDeclined || result.Events[3].Code != CalendarCodeConflict ||
 		result.Events[4].State != CalendarStateAdded || host.forbidden.Load() != 0 {
 		t.Fatal("the gate's restored result lost the proven decline or reran the effect")
+	}
+
+	// The same canonical Add arguments cannot turn an aggregate done or matching per-event done into proof.
+	for _, response := range []struct {
+		name string
+		ref  []byte
+	}{
+		{name: "aggregate done"},
+		{name: "matching per-event done", ref: nativeOutcome.EffectRef},
+	} {
+		unproven, result := write(ctx, func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+			return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: response.ref}, nil
+		})
+		if unproven.calendarProposals != nil || result.Events[0].State != CalendarStateExists {
+			t.Fatalf("%s published an unproven card or changed the existing item", response.name)
+		}
+		for _, event := range result.Events[1:] {
+			if event.State != CalendarStateUncertain {
+				t.Errorf("%s reported item %d as %s", response.name, event.Index, event.State)
+			}
+		}
+	}
+	legacy, result := write(t.Context(), func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+		return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: nativeOutcome.EffectRef}, nil
+	})
+	if legacy.calendarProposals != nil || result.Events[1].State != CalendarStateAdded ||
+		result.Events[2].State != CalendarStateDeclined || result.Events[3].Code != CalendarCodeConflict ||
+		result.Events[4].State != CalendarStateAdded {
+		t.Fatal("the non-native caller lost its ordinary per-event result")
 	}
 
 	var forged CalendarWriteAnswers
@@ -869,7 +901,7 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invented, result := write(func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+	invented, result := write(ctx, func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
 		return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: forgedRef}, nil
 	})
 	if invented.calendarProposals != nil || result.Events[1].State != CalendarStateUncertain ||
@@ -878,7 +910,7 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	}
 	copied := *nativeOutcome
 	copied.EffectRef = forgedRef
-	forgedAnswer, result := write(func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) { return &copied, nil })
+	forgedAnswer, result := write(ctx, func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) { return &copied, nil })
 	if forgedAnswer.calendarProposals == nil || len(forgedAnswer.calendarProposals.notices) != 1 ||
 		*forgedAnswer.calendarProposals.notices[0].Index != 2 || result.Events[1].State != CalendarStateAdded ||
 		result.Events[2].State != CalendarStateDeclined {
@@ -969,4 +1001,71 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	if resultCount != 1 {
 		t.Fatalf("the reopened conversation has %d copies of the saved Calendar result", resultCount)
 	}
+}
+
+// A second approver's choice comes too late to change the saved first attempt. On a later outcome whose signer set
+// is ambiguous, the first approval's selected but unsent item can be uncertain, while its actual decline stays.
+func TestCalendarDeclineEvidenceUsesRecordedAttempt(t *testing.T) {
+	approval := newTestApprovalWorld(t)
+	approval.states.approvers = append(approval.states.approvers, approval.spend.other)
+	approval.states.rule.named = append(approval.states.rule.named, approval.spend.other)
+	links := newTestCalendarApproveWorld(t)
+	entry := links.save("personal", "personal")
+	stored := testCalendarApproveAction(t, entry, testCalendarApproveAddition("Sending", 9, ""),
+		testCalendarApproveAddition("Unsent", 10, ""), testCalendarApproveAddition("Declined", 11, ""))
+	ctx := t.Context()
+	asked := approval.pendingRequest(approval.gate.Authorize(ctx, approval.action(stored), nil))
+	approvalId := asked.ApprovalId()
+	first := testComputeSelectingDecision(t, approval, asked, []uint32{0, 1})
+	if _, err := approval.inbox.Receive(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	actionId := stored.ActionId(approvalId)
+	key, payload := ApprovalEffectKey(approvalId, actionId), stored.PayloadSha256()
+	hold := approval.ledger.Hold(approvalId)
+	_, _, err := hold.ReserveUse(stored.Bytes, actionId[:], payload[:], key[:], 1)
+	hold.Release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := stored.Action.GetCalendarEvents()[0]
+	if err := approval.ledger.Append(approvalId, &CalendarReceipt{ActionId: actionId[:], Index: 0, Operation: event.GetOperation(),
+		Uid: event.GetUid(), State: CalendarReceiptSending}); err != nil {
+		t.Fatal(err)
+	}
+	record := func() {
+		t.Helper()
+		if err := approval.ledger.Append(approvalId, &ApprovalOutcome{ActionId: actionId[:], State: ApprovalOutcomeUncertain}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record()
+	firstDecision, err := ParseStoredApprovalDecision(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := proto.Clone(firstDecision.Decision).(*protocol.ApprovalDecision)
+	body.ApproverMemberId = approval.spend.other.Bytes()
+	body.Selected = []uint32{0}
+	second, err := proto.Marshal(approval.spend.signed(t, approval.spend.otherDevice, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approval.inbox.Receive(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+
+	component := &CalendarComponent{}
+	check := func(want string) {
+		t.Helper()
+		state := approval.state(approvalId)
+		answers := component.calendarAnswersFromLedger(stored, asked, state, state.FindReserve(actionId[:]), state.Outcome(actionId[:]))
+		if answers == nil || len(answers.Events) != 3 || answers.Events[0].State != string(CalendarReceiptSending) ||
+			answers.Events[1].State != want || answers.Events[2].State != calendarWriteDeclined {
+			t.Fatalf("the recorded attempt did not keep the item %s and its distinct decline: %+v", want, answers)
+		}
+	}
+	check(calendarWriteUnsent)
+	record()
+	check(string(CalendarReceiptUncertain))
 }
