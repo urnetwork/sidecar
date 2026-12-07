@@ -229,6 +229,9 @@ func checkHarnessInstallGateway(args *HarnessInstallArgs, adapter harnessInstall
 		if err != nil || seal.Gateway == nil || seal.UrPath != args.UrPath || seal.Home != args.Home {
 			return nil, nil, nil
 		}
+		if err := checkHarnessGateway(args.Harness, seal.Gateway); err != nil {
+			return nil, nil, harnessConfigError("the install seal contains invalid gateway settings")
+		}
 		return seal.Gateway.clone(), nil, nil
 	}
 	if args.ProjectDirectory != "" {
