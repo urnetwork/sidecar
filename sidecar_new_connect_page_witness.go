@@ -291,7 +291,8 @@ func (self *pageWitnessSources) HeadCheckPeer(sidecarId Id) HeadCheckPeer {
 	return self.peer(sidecarId)
 }
 
-// How state holds a sidecar: nothing for one it never admitted, which counts for nothing.
+// How state holds a sidecar: nothing for one it never admitted, which counts for nothing; a paired device of another
+// island, its row carrying capability bit 5, as of another current store, whose log its auth pin names (D-PROTO-26).
 func pageWitnessPeer(state *ConfigState, sidecarId Id) HeadCheckPeer {
 	if state == nil {
 		return HeadCheckPeer{}
@@ -301,10 +302,11 @@ func pageWitnessPeer(state *ConfigState, sidecarId Id) HeadCheckPeer {
 		return HeadCheckPeer{}
 	}
 	return HeadCheckPeer{
-		Admitted:  true,
-		Revoked:   row.GetRevokedAt() != 0,
-		Parked:    state.Parked(sidecarId),
-		Suspended: state.Suspended(sidecarId),
+		Admitted:   true,
+		Revoked:    row.GetRevokedAt() != 0,
+		Parked:     state.Parked(sidecarId),
+		Suspended:  state.Suspended(sidecarId),
+		OtherStore: configRowPaired(row),
 	}
 }
 

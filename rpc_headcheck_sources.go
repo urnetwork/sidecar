@@ -11,6 +11,11 @@
 // chain itself: KEYS-M2-23 and EVS1-M2-23 do their own forward reads and pin refusals and answer only
 // whether the read reached the peer's pin, forked from it, or went unserved.
 //
+// On Community (owner decision 816) "api" in the auth rows is the current store's holder, its log's
+// sequencer (D-PROTO-23): the auth source fetches through the holder's log routes as it follows the
+// log, so the store's devices witness the holder as they witness api, and only sidecars of one current
+// store compare auth pins (D-PROTO-26, HeadCheckPeer.OtherStore).
+//
 // No connect type appears here, so the file builds on every leg, and the values below are §6.4's and
 // §6.5's protocol values, not tunables: another number is another protocol.
 
@@ -77,9 +82,12 @@ type HeadCheckAuthSource interface {
 	// HeadCheckMaxVetoCount, which its HeadCheck carries.
 	Vetoes() [][]byte
 	// Fetches the entries after this device's pin from api, through.Version at least, and applies them
-	// as §7.9's apply row does. It answers once api has served them, or has not within ctx; either
-	// way the caller reads Pin and ChainAt to learn whether they chain to through. A fork this finds
-	// is the log's own, which it reports to HeadStopState.ReportFork itself.
+	// as §7.9's apply row does. On Community api is the current store's holder: the entries come
+	// through its log routes, the reader the log follows (D-PROTO-23), so a holder that serves this
+	// device one log and a peer another is a fork, and one that withholds is withheld. It answers once
+	// api has served them, or has not within ctx; either way the caller reads Pin and ChainAt to learn
+	// whether they chain to through. A fork this finds is the log's own, which it reports to
+	// HeadStopState.ReportFork itself.
 	FetchAuth(ctx context.Context, through *bridge.AuthPin) error
 	// Checks a peer's HeadCheckProof (§6.5): the entries after this device's pin, chaining from its
 	// A_n to through, each signed as §7.9's verify row asks, a base's rows by hash from api. Nil only
@@ -163,6 +171,14 @@ type HeadCheckPeer struct {
 	// An active Suspend names it (§8.8). It still answers HeadCheck, since suspension gates grants
 	// and witnessing, not identity, but it counts as no witness.
 	Suspended bool
+	// It is of another current store than this device's (D-PROTO-26): its admission carries capability
+	// bit 5, a paired device of another island, or its session is restricted (D-PROTO-25), its
+	// admission not standing in this device's store. Each store's auth pin names its own log under the
+	// one network_id, so such a peer is sent no auth pin, veto, proven or unverified pin, what it sends
+	// of them is compared with nothing, it is never a witness and no round picks it; the two compare
+	// only the generations and ref heads of the repos both read. The transport also sets it for a
+	// session that shows either (peerSessionOtherStore), whatever the state says.
+	OtherStore bool
 }
 
 // §7.9's admissions as HeadCheck reads them. CORE-M2-01's SidecarAuthority implements it, on TEAM's

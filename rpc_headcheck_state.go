@@ -27,6 +27,12 @@
 // Positions compare wherever this device keeps a digest, not only at its own n: a conflict at any kept
 // position is the same fork (I-16), so a peer behind it on another chain forks too.
 //
+// On Community a peer of another current store (HeadCheckPeer.OtherStore; D-PROTO-26) reconciles the gens
+// and refs rows alone: its auth pin, proven and unverified pins, vetoes and epochs name or ride its own
+// store's log, which shares this one's network_id, so they are compared with nothing, and the validator
+// takes a message with no auth pin from such a peer alone. A relayed copy whose path holds such a peer
+// crossed stores, and is ignored. Such a peer is never a witness.
+//
 // A witness never refreshes a pin it did not reconcile: witnessDecision is §6.4's witness row exactly,
 // and is asked only once an exchange's acts have run.
 //
@@ -98,6 +104,26 @@ type headCheckMessage interface {
 	GetVetoes() [][]byte
 	GetProven() *bridge.AuthPin
 	GetUnverified() []*protocol.UnverifiedPin
+}
+
+// A peer's HeadCheck or HeadCheckResult with what the session it came over showed of the peer, which the
+// transport wraps each one in (peerSessionOtherStore): a session may show a peer of another current
+// store before, or apart from, this device's state. A message not wrapped, as a pure test's, shows only
+// what the state holds.
+type headCheckSessionMessage struct {
+	headCheckMessage
+	// The session is restricted, or its admission carries capability bit 5 (D-PROTO-25, D-PROTO-26).
+	otherStore bool
+}
+
+// How this device holds peerId for message: as its state holds it, of another current store too when
+// message came over a session that showed one.
+func headCheckPeerFor(mine *headCheckMine, peerId Id, message headCheckMessage) HeadCheckPeer {
+	peer := mine.sources.Peers.HeadCheckPeer(peerId)
+	if session, ok := message.(headCheckSessionMessage); ok && session.otherStore {
+		peer.OtherStore = true
+	}
+	return peer
 }
 
 // One UNVERIFIED pin this device holds (§6.4's relay row).
@@ -339,15 +365,18 @@ func headCheckIdsValid(idBytesList ...[]byte) bool {
 }
 
 // Refuses a message past §6.5's bounds or off its shapes, or of another network. Each list item must
-// name a well-formed id and digest, and none may repeat, since a repeat would be compared twice.
-func headCheckValidate(mine *headCheckMine, message headCheckMessage) error {
+// name a well-formed id and digest, and none may repeat, since a repeat would be compared twice. Only a
+// peer of another current store may send no auth pin (D-PROTO-26); one it sends must be well formed.
+func headCheckValidate(mine *headCheckMine, peer HeadCheckPeer, message headCheckMessage) error {
 	malformed := func(format string, a ...any) error {
 		return fmt.Errorf("%w: %s", errHeadCheckMalformed, fmt.Sprintf(format, a...))
 	}
 	switch {
 	case !bytes.Equal(message.GetNetworkId(), mine.networkId.Bytes()):
 		return malformed("another network")
-	case !headCheckPinValid(message.GetAuth()):
+	case message.GetAuth() == nil && !peer.OtherStore:
+		return malformed("no auth pin")
+	case message.GetAuth() != nil && !headCheckPinValid(message.GetAuth()):
 		return malformed("auth pin")
 	case message.GetProven() != nil && !headCheckPinValid(message.GetProven()):
 		return malformed("proven pin")
@@ -407,19 +436,26 @@ func headCheckStanding(peer HeadCheckPeer) bool {
 }
 
 // Reconciles one HeadCheck or HeadCheckResult from peerId against state: §6.4's auth, proven, relay,
-// gens, groups, refs and vetoes rows, in that order. A message this refuses changes nothing and
-// counts for nothing.
+// gens, groups, refs and vetoes rows, in that order; from a peer of another current store the gens and
+// refs rows alone (D-PROTO-26). A message this refuses changes nothing and counts for nothing.
 func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, message headCheckMessage) (headCheckState, headCheckStep, error) {
-	if err := headCheckValidate(mine, message); err != nil {
+	peer := headCheckPeerFor(mine, peerId, message)
+	if err := headCheckValidate(mine, peer, message); err != nil {
 		return state, headCheckStep{}, err
 	}
-	if peerId == mine.sidecarId || !headCheckStanding(mine.sources.Peers.HeadCheckPeer(peerId)) {
+	if peerId == mine.sidecarId || !headCheckStanding(peer) {
 		return state, headCheckStep{}, errHeadCheckPeer
 	}
 	auth := mine.sources.Auth
 	myPin := auth.Pin()
 	if !headCheckPinValid(myPin) {
 		return state, headCheckStep{}, errHeadCheckNoState
+	}
+	if peer.OtherStore {
+		// the gens and refs rows alone, which change no state here
+		step := headCheckStep{}
+		headCheckReconcileHeads(mine, peerId, message, false, &step)
+		return state, step, nil
 	}
 	next := state.clone()
 	step := headCheckStep{}
@@ -454,7 +490,10 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 			path = append(path, Id(idBytes))
 		}
 		path = append(path, peerId)
-		if slices.Contains(path, mine.sidecarId) {
+		if slices.Contains(path, mine.sidecarId) || slices.ContainsFunc(path, func(sidecarId Id) bool {
+			// a copy that crossed stores names another store's log (D-PROTO-26)
+			return mine.sources.Peers.HeadCheckPeer(sidecarId).OtherStore
+		}) {
 			continue
 		}
 		pin := relayedCopy.GetPin()
@@ -475,6 +514,18 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 		})
 	}
 
+	headCheckReconcileHeads(mine, peerId, message, true, &step)
+
+	// vetoes: each to the auth source, which acts by §7.9's precedence rule
+	for _, veto := range message.GetVetoes() {
+		step.acts = append(step.acts, headCheckAct{kind: headCheckActHoldVeto, peerId: peerId, veto: bytes.Clone(veto)})
+	}
+	return next, step, nil
+}
+
+// §6.4's gens, groups and refs rows for one message from peerId: a fork at an equal position, else the
+// lower side's forward read. withGroups false leaves the groups row out, as between two stores.
+func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMessage, withGroups bool, step *headCheckStep) {
 	// gens: same generation, same C_g; else the lower side reads up
 	for _, gen := range message.GetGens() {
 		groupId := Id(gen.GetGroupId())
@@ -490,12 +541,14 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 		}
 	}
 
-	// groups: same epoch, same epoch_authenticator
-	for _, group := range message.GetGroups() {
-		groupId := Id(group.GetGroupId())
-		myGroup, held := mine.sources.Groups.GroupHead(groupId)
-		if held && myGroup.GetEpoch() == group.GetEpoch() && !bytes.Equal(myGroup.GetEpochAuthenticator(), group.GetEpochAuthenticator()) {
-			step.fork(HeadFork{Kind: HeadForkGroup, GroupId: groupId, Local: headCheckEvidence(myGroup), Remote: headCheckEvidence(group), PeerId: &peerId})
+	// groups: same epoch, same epoch_authenticator; between two stores no epoch is compared (D-PROTO-26)
+	if withGroups {
+		for _, group := range message.GetGroups() {
+			groupId := Id(group.GetGroupId())
+			myGroup, held := mine.sources.Groups.GroupHead(groupId)
+			if held && myGroup.GetEpoch() == group.GetEpoch() && !bytes.Equal(myGroup.GetEpochAuthenticator(), group.GetEpochAuthenticator()) {
+				step.fork(HeadFork{Kind: HeadForkGroup, GroupId: groupId, Local: headCheckEvidence(myGroup), Remote: headCheckEvidence(group), PeerId: &peerId})
+			}
 		}
 	}
 
@@ -512,12 +565,6 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 			step.acts = append(step.acts, headCheckAct{kind: headCheckActCatchUpRef, peerId: peerId, ref: proto.CloneOf(ref)})
 		}
 	}
-
-	// vetoes: each to the auth source, which acts by §7.9's precedence rule
-	for _, veto := range message.GetVetoes() {
-		step.acts = append(step.acts, headCheckAct{kind: headCheckActHoldVeto, peerId: peerId, veto: bytes.Clone(veto)})
-	}
-	return next, step, nil
 }
 
 // Records a fork found here.
@@ -782,7 +829,8 @@ func (self *headCheckState) sweep(mine *headCheckMine, myPin *bridge.AuthPin, st
 // §6.4's witness row, exactly, as one exchange answers it once its acts have run. Every field must hold
 // for the exchange to count.
 type headCheckWitnessQuestion struct {
-	// The peer as this device's state holds it: admitted, and neither revoked, parked nor suspended.
+	// The peer as this device's state and its session hold it: admitted, neither revoked, parked nor
+	// suspended, and of this device's current store (D-PROTO-26).
 	peer HeadCheckPeer
 	// This device's pin after reconciliation, and the peer's: the same pin.
 	myPin   *bridge.AuthPin
@@ -799,9 +847,11 @@ type headCheckWitnessQuestion struct {
 }
 
 // Whether the exchange counts as a consistent witness. A peer that stays behind, or is ahead with
-// entries this device could not fetch, holds another pin, and never counts.
+// entries this device could not fetch, holds another pin, and never counts; nor does one of another
+// current store, whose pins name another log.
 func witnessDecision(question headCheckWitnessQuestion) bool {
 	return question.peer.Admitted && !question.peer.Revoked && !question.peer.Parked && !question.peer.Suspended &&
+		!question.peer.OtherStore &&
 		headCheckPinValid(question.myPin) && headCheckPinValid(question.peerPin) &&
 		headCheckPinEqual(question.myPin, question.peerPin) &&
 		!question.peerSendsProven && !question.peerSendsUnverified &&
@@ -823,7 +873,7 @@ func headCheckWitnessFor(state headCheckState, mine *headCheckMine, peerId Id, m
 	myPin := mine.sources.Auth.Pin()
 	_, unverified := state.relayed(peerId)
 	question := headCheckWitnessQuestion{
-		peer:                mine.sources.Peers.HeadCheckPeer(peerId),
+		peer:                headCheckPeerFor(mine, peerId, message),
 		myPin:               myPin,
 		peerPin:             message.GetAuth(),
 		peerSendsProven:     message.GetProven() != nil,

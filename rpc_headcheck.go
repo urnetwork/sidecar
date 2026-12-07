@@ -23,6 +23,14 @@
 // into two envelopes. Any admitted sidecar answers, agents and read_only devices included; the sources
 // answer only what both sides hold, so agents and wrap-reading member devices send no group heads.
 //
+// On Community (owner decision 816) the auth rows' api is the current store's holder (D-PROTO-23), whose
+// log routes the auth source fetches through, and the store's devices, the holder among them, witness
+// one another. A peer of another current store (HeadCheckPeer.OtherStore: the state says so, or its
+// session is restricted or stands by a bit-5 admission, peerSessionOtherStore) is sent only network_id,
+// gens and refs, since every other field names or rides this store's log under the one network_id
+// (D-PROTO-26); what it sends besides is compared with nothing, it never counts as a witness, and it
+// may not ask this side for a HeadCheckProof, which is of this store's log.
+//
 // testHookBarrier runs at rpc.head_check.before and .after around each exchange's call, and at
 // rpc.head_proof_verified, each keyed by the peer's sidecar_id.
 
@@ -175,7 +183,7 @@ func (self *Subprotocol) AttachHeadCheck(env *HeadCheckEnv) (detach func(), err 
 		cancel()
 		return nil, err
 	}
-	removeProof, err := self.Handle(protocol.MessageType_HEAD_CHECK_PROOF_REQUEST, transport.handleProofRequest, nil)
+	removeProof, err := self.Handle(protocol.MessageType_HEAD_CHECK_PROOF_REQUEST, transport.handleProofRequestInStore, nil)
 	if err != nil {
 		removeHeadCheck()
 		self.headCheck.CompareAndSwap(transport, nil)
@@ -226,26 +234,27 @@ func headCheckRotate[T any](items []T, offset *int) []T {
 }
 
 // This side's HeadCheck to a peer: its pin, the next rotation of each list, its vetoes and the relay
-// rows. errHeadCheckNoState when this device holds no verified state, since there is nothing to send.
-func (self *headCheckTransport) message(peerSidecarId Id) (*protocol.HeadCheck, error) {
+// rows; to a peer of another current store (otherStore) the gens and refs alone, with no auth pin, veto,
+// epoch, proven or unverified pin (D-PROTO-26). errHeadCheckNoState when this device holds no verified
+// state, since there is nothing to send.
+func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*protocol.HeadCheck, error) {
 	pin := self.sources.Auth.Pin()
 	if !headCheckPinValid(pin) {
 		return nil, errHeadCheckNoState
 	}
-	groups := self.sources.Groups.GroupHeads(peerSidecarId)
+	var groups []*protocol.GroupHead
 	gens := self.sources.Gens.GenHeads(peerSidecarId)
 	refs := self.sources.Refs.RefHeads(peerSidecarId)
-	vetoes := self.sources.Auth.Vetoes()
-	if HeadCheckMaxVetoCount < len(vetoes) {
-		vetoes = vetoes[:HeadCheckMaxVetoCount]
-	}
-	proven, unverified := self.stop.relayed(peerSidecarId)
-	message := &protocol.HeadCheck{
-		NetworkId:  self.stop.env.NetworkId.Bytes(),
-		Auth:       headCheckPinCopy(pin),
-		Vetoes:     vetoes,
-		Proven:     proven,
-		Unverified: unverified,
+	message := &protocol.HeadCheck{NetworkId: self.stop.env.NetworkId.Bytes()}
+	if !otherStore {
+		groups = self.sources.Groups.GroupHeads(peerSidecarId)
+		vetoes := self.sources.Auth.Vetoes()
+		if HeadCheckMaxVetoCount < len(vetoes) {
+			vetoes = vetoes[:HeadCheckMaxVetoCount]
+		}
+		message.Auth = headCheckPinCopy(pin)
+		message.Vetoes = vetoes
+		message.Proven, message.Unverified = self.stop.relayed(peerSidecarId)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -293,16 +302,17 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED}
 	}
 	peerSidecarId := request.Peer.SidecarId
-	message := &protocol.HeadCheck{}
-	if err := proto.Unmarshal(request.Body, message); err != nil {
+	received := &protocol.HeadCheck{}
+	if err := proto.Unmarshal(request.Body, received); err != nil {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
 	}
+	message := headCheckSessionMessage{headCheckMessage: received, otherStore: peerSessionOtherStore(request.Peer)}
 	step, err := self.stop.reconcile(peerSidecarId, message)
 	if err != nil {
 		return nil, headCheckRefusal(err)
 	}
 	self.noteExchanged(peerSidecarId)
-	reply, err := self.message(peerSidecarId)
+	reply, err := self.message(peerSidecarId, self.otherStore(peerSidecarId, request.Peer))
 	if err != nil {
 		return nil, headCheckRefusal(err)
 	}
@@ -321,6 +331,22 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 		self.stop.witness(peerSidecarId, message, forked)
 	})
 	return body, nil
+}
+
+// Whether the peer is of another current store than this device's (D-PROTO-26): this device's state
+// holds it so, or its session shows it, restricted or standing by a bit-5 admission.
+func (self *headCheckTransport) otherStore(peerSidecarId Id, peer *SubprotocolPeerIdentity) bool {
+	return self.sources.Peers.HeadCheckPeer(peerSidecarId).OtherStore || peerSessionOtherStore(peer)
+}
+
+// HEAD_CHECK_PROOF_REQUEST's handler as registered: a peer of another current store is refused
+// PERMISSION_DENIED, since a proof is of this store's log (D-PROTO-26); any other is answered as
+// handleProofRequest does.
+func (self *headCheckTransport) handleProofRequestInStore(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
+	if request.Peer != nil && self.otherStore(request.Peer.SidecarId, request.Peer) {
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
+	}
+	return self.handleProofRequest(ctx, request)
 }
 
 // The code a refused HeadCheck answers with.
@@ -356,7 +382,7 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 		}
 		defer self.releaseExchange(peerSidecarId)
 	}
-	message, err := self.message(peerSidecarId)
+	message, err := self.message(peerSidecarId, self.otherStore(peerSidecarId, peer))
 	if err != nil {
 		return nil, err
 	}
@@ -370,10 +396,11 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 	if err != nil {
 		return nil, err
 	}
-	result := &protocol.HeadCheckResult{}
-	if err := proto.Unmarshal(resultBody, result); err != nil {
+	received := &protocol.HeadCheckResult{}
+	if err := proto.Unmarshal(resultBody, received); err != nil {
 		return nil, fmt.Errorf("%w: %w", errHeadCheckMalformed, err)
 	}
+	result := headCheckSessionMessage{headCheckMessage: received, otherStore: peerSessionOtherStore(peer)}
 	self.noteExchanged(peerSidecarId)
 	step, err := self.stop.reconcile(peerSidecarId, result)
 	if err != nil {

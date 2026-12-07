@@ -16,6 +16,15 @@
 // and their rows; §7.9's precedence rule, as HoldVeto only records what it is handed; and the real
 // sources' forward reads, which FakeHeadCheckHeads answers from what a test sets as the store's truth.
 //
+// On Community the log is a store's, its holder's sequencer answering every read (D-PROTO-23), and a holder
+// that lies is FS-140's: FakeHeadCheckHolder is such a holder H, a real ConfigSequencer core twice over, the
+// admission world's network (AdmissionNet) starting on it, every append landing on both cores until H lies and
+// sequences each alone. Each device of the store reads through H's log routes as its stream's caller, over the
+// core and through the position its FakeHeadCheckHolderView shows it, with TEAM-M2-10's ConfigClient
+// (AdmissionNet.StoreFollower) as the auth source its HeadCheck compares, set in a HeadCheckAuthSlot so a device
+// attaches before its follower is made and compares the one it restarted with. HeadCheckNet.OtherStores says which
+// two devices are of two current stores, whose auth pins name two logs (D-PROTO-26), as FI-10's oracle reads them.
+//
 // Safe for concurrent use. A device's fake never holds its lock while it calls its api.
 
 package sidecartest
@@ -637,3 +646,319 @@ var (
 	_ sidecar.HeadCheckRefSource   = (*FakeHeadCheckHeads)(nil)
 	_ sidecar.HeadCheckPeerState   = (*FakeHeadCheckPeers)(nil)
 )
+
+// What a split holder answers an append that would land on both cores.
+var errFakeHeadCheckHolderSplit = errors.New("fake head check holder: its cores have parted, and each takes its own appends")
+
+// FS-140's lying holder H of a Community store (D-PROTO-23): its log sequenced by two ConfigSequencer cores, each
+// over a cluster of its own on one clock. Until Split each append lands on both, which must answer it alike, so the
+// cores hold one history; after it H sequences on one core at a time (AppendStatementTo), and each device reads the
+// core its view shows it, so H shows two devices different entries at one position. As an AdmissionApi it starts the
+// admission world's network, its reads core 0's.
+type FakeHeadCheckHolder struct {
+	cores [2]ConfigSequencerAdmission
+
+	// holds an append to both cores whole, so two appends never interleave across them
+	appendLock sync.Mutex
+	stateLock  sync.Mutex
+	split      bool
+}
+
+// A holder whose core 0 is over cluster and core 1 over a cluster of its own, both on clock.
+func NewFakeHeadCheckHolder(clock Clock, cluster sidecar.BlobCluster) (*FakeHeadCheckHolder, error) {
+	second, err := NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
+	if err != nil {
+		return nil, err
+	}
+	return &FakeHeadCheckHolder{cores: [2]ConfigSequencerAdmission{
+		{Core: NewConfigLogFixtureSequencer(clock, cluster, &ConfigLogMemoryControl{}, nil)},
+		{Core: NewConfigLogFixtureSequencer(clock, second, &ConfigLogMemoryControl{}, nil)},
+	}}, nil
+}
+
+// From now on H sequences on one core at a time, and an append to both is refused.
+func (self *FakeHeadCheckHolder) Split() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.split = true
+}
+
+// Lands one append on both cores, which must answer it alike: the pin both give, or the first's refusal.
+func (self *FakeHeadCheckHolder) both(append func(core ConfigSequencerAdmission) (*bridge.AuthPin, error)) (*bridge.AuthPin, error) {
+	self.appendLock.Lock()
+	defer self.appendLock.Unlock()
+	split := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.split
+	}()
+	if split {
+		return nil, errFakeHeadCheckHolderSplit
+	}
+	pin, err := append(self.cores[0])
+	otherPin, otherErr := append(self.cores[1])
+	if (err == nil) != (otherErr == nil) || (err == nil && !proto.Equal(pin, otherPin)) {
+		return nil, fmt.Errorf("fake head check holder: its cores parted at one append: %v (%v) and %v (%v)", pin, err, otherPin, otherErr)
+	}
+	return pin, err
+}
+
+// §7.9's statement row, on both cores.
+func (self *FakeHeadCheckHolder) AppendStatement(ctx context.Context, networkId sidecar.Id, signed []byte) (*bridge.AuthPin, error) {
+	return self.both(func(core ConfigSequencerAdmission) (*bridge.AuthPin, error) {
+		return core.AppendStatement(ctx, networkId, signed)
+	})
+}
+
+// §7.9's base row, on both cores.
+func (self *FakeHeadCheckHolder) AppendBase(ctx context.Context, networkId sidecar.Id, signedHeader []byte, rows []byte, genesis []byte, configPushes [][]byte) (*bridge.AuthPin, error) {
+	return self.both(func(core ConfigSequencerAdmission) (*bridge.AuthPin, error) {
+		return core.AppendBase(ctx, networkId, signedHeader, rows, genesis, configPushes)
+	})
+}
+
+// §7.9's tick row, on both cores.
+func (self *FakeHeadCheckHolder) AppendTick(ctx context.Context, networkId sidecar.Id, tick *bridge.ApiTick) (*bridge.AuthPin, error) {
+	return self.both(func(core ConfigSequencerAdmission) (*bridge.AuthPin, error) {
+		return core.AppendTick(ctx, networkId, tick)
+	})
+}
+
+// Core 0's page after after.
+func (self *FakeHeadCheckHolder) ReadConfigProjection(ctx context.Context, networkId sidecar.Id, after uint64) (*sidecar.ConfigProjection, error) {
+	return self.cores[0].ReadConfigProjection(ctx, networkId, after)
+}
+
+// Refused: H's cores verify every append.
+func (self *FakeHeadCheckHolder) SequenceAnyway(ctx context.Context, networkId sidecar.Id, kind uint32, body []byte) (*bridge.AuthPin, error) {
+	return self.cores[0].SequenceAnyway(ctx, networkId, kind, body)
+}
+
+// H sequences signed on core alone, once Split: what it shows the devices reading that core, and no other.
+func (self *FakeHeadCheckHolder) AppendStatementTo(ctx context.Context, networkId sidecar.Id, core int, signed []byte) (*bridge.AuthPin, error) {
+	self.appendLock.Lock()
+	defer self.appendLock.Unlock()
+	split := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.split
+	}()
+	if !split {
+		return nil, errors.New("fake head check holder: one core takes an append alone only once they have parted")
+	}
+	return self.cores[core].AppendStatement(ctx, networkId, signed)
+}
+
+// What H shows one device of networkId's store through its log routes, as caller, the identity the device's
+// stream proved or H's own sidecar in process: core's log, all of it, until the view says otherwise.
+func (self *FakeHeadCheckHolder) View(networkId sidecar.Id, caller sidecar.ConfigLogCaller, core int) *FakeHeadCheckHolderView {
+	caller.IdentityPublicKey = bytes.Clone(caller.IdentityPublicKey)
+	return &FakeHeadCheckHolderView{
+		caller: caller,
+		routes: [2]*sidecar.ConfigLogRoutes{
+			sidecar.NewConfigLogRoutes(self.cores[0].Core, networkId, nil),
+			sidecar.NewConfigLogRoutes(self.cores[1].Core, networkId, nil),
+		},
+		core: core,
+	}
+}
+
+var _ AdmissionApi = (*FakeHeadCheckHolder)(nil)
+
+// One device's GET /network/config/projection on a FakeHeadCheckHolder's log routes: the core H shows it, read as
+// its caller, all of it or only through the position H serves it, as H withholding past the device's pin, or
+// rolling it back below, serves it. A sidecar.ConfigProjectionReader, which a ConfigClient follows.
+type FakeHeadCheckHolderView struct {
+	caller sidecar.ConfigLogCaller
+	routes [2]*sidecar.ConfigLogRoutes
+
+	stateLock sync.Mutex
+	core      int
+	// the last position H serves the device, which serves it all when unset
+	through    uint64
+	throughSet bool
+}
+
+// From now on H shows the device core's log.
+func (self *FakeHeadCheckHolderView) Show(core int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.core = core
+}
+
+// From now on H serves the device nothing past position through: withholding at its pin, a rollback below it.
+func (self *FakeHeadCheckHolderView) ServeThrough(through uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.through = through
+	self.throughSet = true
+}
+
+// Ends ServeThrough: H serves the device the whole log again.
+func (self *FakeHeadCheckHolderView) ServeAll() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.through = 0
+	self.throughSet = false
+}
+
+// The routes' page after after, cut past the position H serves through, whose tip is then its last entry's, as a
+// page never names a tip past its entries.
+func (self *FakeHeadCheckHolderView) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {
+	routes, through, throughSet := func() (*sidecar.ConfigLogRoutes, uint64, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.routes[self.core], self.through, self.throughSet
+	}()
+	projection, err := routes.ReadConfigProjection(ctx, self.caller, after)
+	if err != nil || !throughSet {
+		return projection, err
+	}
+	for i, entryBytes := range projection.Entries {
+		entry := &bridge.AuthEntry{}
+		if err := proto.Unmarshal(entryBytes, entry); err != nil {
+			return nil, err
+		}
+		if through < entry.GetN() {
+			projection.Entries = projection.Entries[:i]
+			projection.More = false
+			break
+		}
+	}
+	projection.Tip = nil
+	if count := len(projection.Entries); 0 < count {
+		last := &bridge.AuthEntry{}
+		if err := proto.Unmarshal(projection.Entries[count-1], last); err != nil {
+			return nil, err
+		}
+		chain, err := bridge.AuthChainDigest(last.GetN(), last.GetPrevChain(), last.GetKind(), last.GetTimeMs(), last.GetBody())
+		if err != nil {
+			return nil, err
+		}
+		projection.Tip = &bridge.AuthPin{Version: last.GetN(), Chain: bytes.Clone(chain[:])}
+	}
+	return projection, nil
+}
+
+var _ sidecar.ConfigProjectionReader = (*FakeHeadCheckHolderView)(nil)
+
+// A device follower of the admission world's network reading projection: TEAM-M2-10's ConfigClient on the world's
+// clock, context, config heads and log settings, keeping its log in store (§5.9's authlog/, nil keeping nothing),
+// with a phone's retention, its pin and its newest 64 KiB. What a device of a Community store follows through its
+// holder's log routes (D-PROTO-23), its HeadCheck's auth source. It has read nothing yet; it ends at Close or with the
+// world.
+func (self *AdmissionNet) StoreFollower(projection sidecar.ConfigProjectionReader, store sidecar.SidecarStore) (*sidecar.ConfigClient, error) {
+	clientSettings := sidecar.DefaultConfigClientSettings()
+	clientSettings.Log = sidecar.NewNoopLogger()
+	clientSettings.LogSettings = self.logSettings()
+	return sidecar.NewConfigClient(self.ctx, &sidecar.ConfigClientArgs{
+		NetworkId:    self.networkId,
+		GenesisChain: self.genesisChain,
+		Projection:   projection,
+		Heads:        self.heads,
+		Store:        store,
+		Clock:        self.clock,
+		Settings:     clientSettings,
+	})
+}
+
+// What an empty HeadCheckAuthSlot answers a fetch or a veto with.
+var errHeadCheckAuthSlotEmpty = errors.New("head check auth slot: no source set")
+
+// A HeadCheck auth source standing for the one set last: a device's HeadCheck attaches before its follower is made,
+// and compares the follower it restarted with once that is set. Empty, it holds no state, as a device that verified
+// none: no pin, no kept digest, no proof, and fetches and vetoes refused.
+type HeadCheckAuthSlot struct {
+	stateLock sync.Mutex
+	source    sidecar.HeadCheckAuthSource
+}
+
+// An empty slot.
+func NewHeadCheckAuthSlot() *HeadCheckAuthSlot {
+	return &HeadCheckAuthSlot{}
+}
+
+// From now on the slot stands for source.
+func (self *HeadCheckAuthSlot) Set(source sidecar.HeadCheckAuthSource) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.source = source
+}
+
+// The source set last, nil for none.
+func (self *HeadCheckAuthSlot) Source() sidecar.HeadCheckAuthSource {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.source
+}
+
+func (self *HeadCheckAuthSlot) Pin() *bridge.AuthPin {
+	if source := self.Source(); source != nil {
+		return source.Pin()
+	}
+	return nil
+}
+
+func (self *HeadCheckAuthSlot) ChainAt(version uint64) ([]byte, bool) {
+	if source := self.Source(); source != nil {
+		return source.ChainAt(version)
+	}
+	return nil, false
+}
+
+func (self *HeadCheckAuthSlot) Vetoes() [][]byte {
+	if source := self.Source(); source != nil {
+		return source.Vetoes()
+	}
+	return nil
+}
+
+func (self *HeadCheckAuthSlot) FetchAuth(ctx context.Context, through *bridge.AuthPin) error {
+	if source := self.Source(); source != nil {
+		return source.FetchAuth(ctx, through)
+	}
+	return errHeadCheckAuthSlotEmpty
+}
+
+func (self *HeadCheckAuthSlot) VerifyAuthProof(ctx context.Context, entries [][]byte, through *bridge.AuthPin) error {
+	if source := self.Source(); source != nil {
+		return source.VerifyAuthProof(ctx, entries, through)
+	}
+	return sidecar.ErrHeadCheckProofInvalid
+}
+
+func (self *HeadCheckAuthSlot) AuthProof(after uint64) ([][]byte, error) {
+	if source := self.Source(); source != nil {
+		return source.AuthProof(after)
+	}
+	return nil, sidecar.ErrHeadCheckProofNotFound
+}
+
+func (self *HeadCheckAuthSlot) HoldVeto(ctx context.Context, signedVeto []byte) error {
+	if source := self.Source(); source != nil {
+		return source.HoldVeto(ctx, signedVeto)
+	}
+	return errHeadCheckAuthSlotEmpty
+}
+
+var _ sidecar.HeadCheckAuthSource = (*HeadCheckAuthSlot)(nil)
+
+// Whether a and b are of two current stores as either's HeadCheck holds the other (D-PROTO-26): either's state
+// holds the other as of another store, or the authority Hello reads admits either with capability bit 5, a paired
+// device of another island, so the other's session shows it. Their auth pins name two logs and their epochs two
+// stores' groups, so FI-10's oracle compares only their generations and ref heads (sidecartest/fault/fi10.go).
+func (self *HeadCheckNet) OtherStores(a *HeadCheckSidecar, b *HeadCheckSidecar) bool {
+	if a.peerState().HeadCheckPeer(b.SidecarId).OtherStore || b.peerState().HeadCheckPeer(a.SidecarId).OtherStore {
+		return true
+	}
+	if self.Authority == nil {
+		return false
+	}
+	paired := uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
+	for _, side := range []*HeadCheckSidecar{a, b} {
+		if admission := self.Authority.Admission(side.SidecarId); admission != nil && admission.Row.GetCapabilities()&paired != 0 {
+			return true
+		}
+	}
+	return false
+}
