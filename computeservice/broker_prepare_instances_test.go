@@ -108,3 +108,33 @@ func TestComputePrepareInstancesUsesCallerBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestComputePrepareInstancesChecksAllocationBounds(t *testing.T) {
+	_, limits := testComputePrepareInstances()
+	limits.ValueMaxByteCount = 5
+	prepared, err := copyComputePrepareInstances([]*ComputeInstanceKey{nil, nil}, limits)
+	if prepared != nil || err == nil || err.Error() != "TEE prepare exceeded the value byte limit" {
+		t.Fatalf("instance count must fit the byte budget before reading records: %v", err)
+	}
+
+	limits.ValueMaxByteCount = 6
+	prepared, err = copyComputePrepareInstances([]*ComputeInstanceKey{{
+		InstanceId:   "b2",
+		E2ePublicKey: []byte{0, 255, 7},
+		Nonces:       []string{"", ""},
+	}}, limits)
+	if prepared != nil || err == nil || err.Error() != "TEE prepare exceeded the value byte limit" {
+		t.Fatalf("nonce count must fit the remaining byte budget before reading nonces: %v", err)
+	}
+
+	limits.ValueMaxByteCount = 3
+	instances := []*ComputeInstanceKey{{
+		InstanceId:   "i",
+		E2ePublicKey: []byte{1},
+		Nonces:       []string{"n"},
+	}}
+	prepared, err = copyComputePrepareInstances(instances, limits)
+	if err != nil || !reflect.DeepEqual(prepared, instances) {
+		t.Fatalf("a minimum record must fit its exact byte budget: %v", err)
+	}
+}

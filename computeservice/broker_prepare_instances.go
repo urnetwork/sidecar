@@ -35,6 +35,10 @@ func copyComputePrepareInstances(instances []*ComputeInstanceKey, limits compute
 	}
 
 	remaining := limits.ValueMaxByteCount
+	// Each instance needs at least one byte for its id, key and nonce.
+	if len(instances) > remaining/3 {
+		return nil, errors.New("TEE prepare exceeded the value byte limit")
+	}
 	takeBytes := func(byteCount int) bool {
 		if byteCount > remaining {
 			return false
@@ -65,6 +69,10 @@ func copyComputePrepareInstances(instances []*ComputeInstanceKey, limits compute
 			return nil, errors.New("TEE prepare exceeded the value byte limit")
 		}
 
+		// Each nonce needs at least one byte of the remaining budget.
+		if len(instance.Nonces) > remaining {
+			return nil, errors.New("TEE prepare exceeded the value byte limit")
+		}
 		nonces := make(map[string]struct{}, len(instance.Nonces))
 		for _, nonce := range instance.Nonces {
 			if !computePrepareTokenValid(nonce, limits.NonceMaxByteCount) {
