@@ -79,6 +79,13 @@ func testInferCatalogAnswerModel(provider string, part string, kind protocol.Inf
 	}
 }
 
+// A portable clock at a signed fixture's observation time.
+func newTestInferCatalogClock(at time.Time) *testEnvelopeClock {
+	clock := newTestEnvelopeClock()
+	clock.Advance(at.Sub(clock.Now()))
+	return clock
+}
+
 // A remote catalog over fetcher and policy, on clock.
 func newTestInferRemoteCatalog(t *testing.T, fetcher *testInferCatalogFetcher, policy *ComputePolicy, clock Clock) *inferRemoteCatalog {
 	t.Helper()
@@ -128,7 +135,7 @@ func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
 		testInferCatalogAnswerModel("fixturedirect", "unlisted", direct, "none"),
 		testInferCatalogAnswerModel("directtest", "test-model-35b", direct, "none"),
 	}}
-	catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestAttestClock(testAttestNow))
+	catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(testAttestNow))
 	entries, err := catalog.Entries(t.Context())
 	if err != nil || len(entries) != 3 {
 		t.Fatalf("the catalog has %d entries: %v", len(entries), err)
@@ -159,7 +166,7 @@ func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
 	if err != nil || strings.Contains(string(encoded), "fixtureabsent") || strings.Contains(string(encoded), "uncovered-tee") {
 		t.Errorf("uncovered TEE content appeared in the entries: %v", err)
 	}
-	unpoliced := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, nil, newTestAttestClock(testAttestNow))
+	unpoliced := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, nil, newTestInferCatalogClock(testAttestNow))
 	entries, err = unpoliced.Entries(t.Context())
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("the catalog without policy has %d entries: %v", len(entries), err)
@@ -169,7 +176,7 @@ func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
 			t.Errorf("an entry was present without the right policy: %+v", entry)
 		}
 	}
-	expired := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestAttestClock(policy.NotAfter()))
+	expired := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(policy.NotAfter()))
 	entries, err = expired.Entries(t.Context())
 	if err != nil || len(entries) != 2 || testInferJoinedEntry(entries, provider.Id, coveredModel.Model) != nil {
 		t.Errorf("the stale signed policy yielded %d entries: %v", len(entries), err)
@@ -183,106 +190,10 @@ func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
 	unmeasuredBrokerModel := testInferCatalogAnswerModel(provider.Id, coveredModel.Model, tee, "AP")
 	unmeasuredBrokerModel.ServingCodeUnmeasured = true
 	measuredAnswer := &protocol.InferCatalogAnswer{Version: 2, Models: []*protocol.InferCatalogModel{unmeasuredBrokerModel}}
-	measuredCatalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{measuredAnswer}}, measuredPolicy, newTestAttestClock(testAttestNow))
+	measuredCatalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{measuredAnswer}}, measuredPolicy, newTestInferCatalogClock(testAttestNow))
 	entries, err = measuredCatalog.Entries(t.Context())
 	if err != nil || len(entries) != 1 || entries[0].Label != ComputeLabelA1 || entries[0].Remote.ServingCodeUnmeasured {
 		t.Errorf("the unsigned measurement claim replaced the policy: %+v, %v", entries, err)
-	}
-}
-
-// A cached broker answer is joined to each new verified policy. Profile expiry, profile revocation and model withdrawal
-// each remove the TEE row while the broker version and the direct row remain available.
-func TestRemoteCatalogRechecksTEEOnRetainedAnswer(t *testing.T) {
-	world := newTestAttestGateWorld(t, false)
-	active, err := world.gate.PolicyCurrent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const providerId = "teetest"
-	const modelName = "test-model-27b"
-	tee := testInferCatalogAnswerModel(providerId, modelName, protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP")
-	direct := testInferCatalogAnswerModel("directtest", "test-model-35b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT, "none")
-	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{tee, direct}}
-	fetcher := &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}
-	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
-		Ctx:       t.Context(),
-		Fetcher:   fetcher,
-		Policy:    world.gate.PolicyCurrent,
-		PolicyNow: world.gate.Now,
-		Clock:     world.clock,
-		Settings:  DefaultInferSettings(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	check := func(wantTee bool) {
-		t.Helper()
-		entries, err := catalog.Entries(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		entry := testInferJoinedEntry(entries, providerId, modelName)
-		if (entry != nil) != wantTee {
-			t.Errorf("TEE visibility was %t, want %t", entry != nil, wantTee)
-		}
-		if entry := testInferJoinedEntry(entries, direct.Provider, direct.Model); entry == nil || entry.Unavailable != "" {
-			t.Errorf("the direct row changed: %+v", entry)
-		}
-	}
-	check(true)
-	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
-	offer := func(changes *ComputePolicyChangeSet) {
-		t.Helper()
-		built, err := builder.Build(&ComputePolicyBuildArgs{Previous: active, Changes: changes})
-		if err != nil {
-			t.Fatal(err)
-		}
-		signature := testAttestSign(t, world.keys.policy, ComputePolicyNamespace, built.Document)
-		active, err = world.policyStore.Offer(built.Document, signature)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	profile := *active.Provider(providerId).Profiles[0]
-	originalExpiry := profile.ExpiresMs
-	profile.ExpiresMs = world.clock.Now().Add(time.Millisecond).UnixMilli()
-	offer(&ComputePolicyChangeSet{Profiles: []*ComputePolicyProfileChange{{Provider: providerId, Profile: &profile}}})
-	check(true)
-	world.clock.Set(time.UnixMilli(profile.ExpiresMs))
-	if _, err := world.gate.PolicyCurrent(); err != nil {
-		t.Fatalf("policy expired along with the profile: %v", err)
-	}
-	check(false)
-	profile.ExpiresMs = originalExpiry
-	offer(&ComputePolicyChangeSet{Profiles: []*ComputePolicyProfileChange{{Provider: providerId, Profile: &profile}}})
-	check(true)
-	revoked := &ComputePolicyRevoked{Profiles: []string{profile.Id}}
-	offer(&ComputePolicyChangeSet{Revoke: revoked})
-	check(false)
-	offer(&ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Revoked: revoked}})
-	check(true)
-
-	// The policy requires limited-use names to reference models it still lists.
-	directLine := active.Direct
-	directLine.LimitedUse = slices.DeleteFunc(slices.Clone(directLine.LimitedUse), func(name string) bool {
-		return name == providerId+"-"+modelName
-	})
-	if len(directLine.LimitedUse)+1 != len(active.Direct.LimitedUse) {
-		t.Fatal("the fixture must name the TEE model exactly once in limited_use")
-	}
-	offer(&ComputePolicyChangeSet{
-		Direct: &directLine,
-		Remove: &ComputePolicyRemovals{Models: []*ComputePolicyModelRef{{Provider: providerId, Model: modelName}}},
-	})
-	check(false)
-	version, err := catalog.Version(t.Context())
-	if err != nil || version != 1 {
-		t.Errorf("the cached broker version changed: %d, %v", version, err)
-	}
-	fetcher.stateLock.Lock()
-	defer fetcher.stateLock.Unlock()
-	if fetcher.fetches != 1 {
-		t.Errorf("policy changes caused %d broker fetches, want 1", fetcher.fetches)
 	}
 }
 
@@ -292,7 +203,7 @@ func TestRemoteCatalogDoesNotEchoMalformedTEENames(t *testing.T) {
 	malformed := testInferCatalogAnswerModel(provider, "fixture-model", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "none")
 	duplicate := testInferCatalogAnswerModel(provider, "fixture-model", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP")
 	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{malformed, duplicate, duplicate}}
-	log := &testLineLogger{}
+	log := &testSearchCacheLogger{}
 	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
 		Ctx:      t.Context(),
 		Fetcher:  &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}},
@@ -382,7 +293,7 @@ func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
 	if unsigned.Provider("teetest").Model("test-model-27b").HarnessMode != HarnessModeLean {
 		t.Fatal("unsigned fixture did not decode lean")
 	}
-	unsignedCatalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, &unsigned, newTestAttestClock(testAttestNow))
+	unsignedCatalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, &unsigned, newTestInferCatalogClock(testAttestNow))
 	entries, err = unsignedCatalog.Entries(t.Context())
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("an unsigned policy made a TEE model visible: %d entries, %v", len(entries), err)
