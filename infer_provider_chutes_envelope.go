@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
 	"sync/atomic"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -34,9 +36,14 @@ const (
 	inferChutesResponseKeyField = "e2e_response_pk"
 	inferChutesFramePrefixSize  = mlkem.CiphertextSize768 + chacha20poly1305.NonceSize
 	inferChutesFrameOverhead    = inferChutesFramePrefixSize + chacha20poly1305.Overhead
+	// The orjson yyjson reader rejects the opening of the 1024th JSON container.
+	inferChutesJSONDepthLimit = 1024
 )
 
-var errInferChutesEnvelopeSize = errors.New("chutes E2E envelope exceeds its size limit")
+var (
+	errInferChutesEnvelopeSize = errors.New("chutes E2E envelope exceeds its size limit")
+	errInferChutesResponseRead = errors.New("could not read chutes E2E response")
+)
 
 // The path supplies independent limits for the JSON, its compressed form, and
 // the complete frame. The plaintext limit includes the inserted response key.
@@ -55,16 +62,26 @@ func (self inferChutesEnvelopeLimits) valid() bool {
 // The device holds one response key per request. Only the peer that opens the
 // request receives its public key. The response opener consumes the private key
 // on its first attempt. The owner can also discard it if the request ends early.
+// Copies of the handle share that ownership through one key slot.
 // The opaque ML-KEM key has the standard library's memory lifecycle.
 type inferChutesResponseKey struct {
-	key atomic.Pointer[mlkem.DecapsulationKey768]
+	slot *atomic.Pointer[mlkem.DecapsulationKey768]
+}
+
+func newInferChutesResponseKey(key *mlkem.DecapsulationKey768) *inferChutesResponseKey {
+	slot := new(atomic.Pointer[mlkem.DecapsulationKey768])
+	slot.Store(key)
+	return &inferChutesResponseKey{slot: slot}
 }
 
 func (self *inferChutesResponseKey) discard() {
-	self.key.Store(nil)
+	if self != nil && self.slot != nil {
+		self.slot.Store(nil)
+	}
 }
 
-// Seals one JSON object to a caller-supplied, already verified instance key.
+// Seals one buffered JSON request to a caller-supplied, already verified instance key.
+// The sealed JSON may omit stream or set it to false. Chutes reads its stream mode there.
 // The provider receives the original fields and the new response public key.
 func inferSealChutesRequest(instanceKey []byte, body []byte, limits inferChutesEnvelopeLimits) ([]byte, *inferChutesResponseKey, error) {
 	if !limits.valid() || limits.PlaintextMaxByteCount < len(body) {
@@ -126,18 +143,16 @@ func inferSealChutesRequest(instanceKey []byte, body []byte, limits inferChutesE
 	}
 	frame = aead.Seal(frame, nonce, compressed.Bytes(), nil)
 
-	opener := &inferChutesResponseKey{}
-	opener.key.Store(responseKey)
-	return frame, opener, nil
+	return frame, newInferChutesResponseKey(responseKey), nil
 }
 
 // Opens one complete buffered response and returns its JSON only after the frame
 // authenticates and the bounded, single-member gzip stream passes validation.
 func (self *inferChutesResponseKey) openBuffered(relayed io.Reader, limits inferChutesEnvelopeLimits) ([]byte, error) {
-	if self == nil {
+	if self == nil || self.slot == nil {
 		return nil, errors.New("missing chutes E2E response key")
 	}
-	key := self.key.Swap(nil)
+	key := self.slot.Swap(nil)
 	if key == nil {
 		return nil, errors.New("chutes E2E response key is spent")
 	}
@@ -150,7 +165,7 @@ func (self *inferChutesResponseKey) openBuffered(relayed io.Reader, limits infer
 	wireLimit := inferChutesFrameOverhead + min(limits.CompressedMaxByteCount, limits.WireMaxByteCount-inferChutesFrameOverhead)
 	frame, err := io.ReadAll(io.LimitReader(relayed, int64(wireLimit)+1))
 	if err != nil {
-		return nil, fmt.Errorf("read chutes E2E response: %w", err)
+		return nil, errInferChutesResponseRead
 	}
 	if wireLimit < len(frame) {
 		return nil, errInferChutesEnvelopeSize
@@ -224,9 +239,12 @@ func (self *inferChutesCompressedBuffer) Write(data []byte) (int, error) {
 	return self.Buffer.Write(data)
 }
 
-func inferChutesCheckJSONObject(document []byte, reserveResponseKey bool) error {
+func inferChutesCheckJSONObject(document []byte, bufferedRequest bool) error {
 	if !utf8.Valid(document) || !json.Valid(document) {
 		return errors.New("invalid JSON")
+	}
+	if !inferChutesPairedJSONSurrogates(document) {
+		return errors.New("unpaired JSON surrogate")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(document))
 	decoder.UseNumber()
@@ -234,27 +252,68 @@ func inferChutesCheckJSONObject(document []byte, reserveResponseKey bool) error 
 	if err != nil || opening != json.Delim('{') {
 		return errors.New("expected a JSON object")
 	}
-	return inferChutesCheckJSONNames(decoder, '{', reserveResponseKey)
+	return inferChutesCheckJSONFields(decoder, '{', 1, bufferedRequest)
+}
+
+// JSON validity has already established that each backslash starts an escape
+// unless a preceding escape consumed it. Chutes' JSON reader rejects escaped
+// unpaired surrogates, where the Go tokenizer would produce a replacement rune.
+func inferChutesPairedJSONSurrogates(document []byte) bool {
+	for {
+		slash := bytes.IndexByte(document, '\\')
+		if slash < 0 {
+			return true
+		}
+		document = document[slash:]
+		if document[1] != 'u' {
+			document = document[2:]
+			continue
+		}
+		first := inferChutesJSONEscapeUnit(document)
+		document = document[6:]
+		if utf16.IsSurrogate(first) {
+			if utf16.DecodeRune(first, inferChutesJSONEscapeUnit(document)) == utf8.RuneError {
+				return false
+			}
+			document = document[6:]
+		}
+	}
+}
+
+func inferChutesJSONEscapeUnit(position []byte) rune {
+	if len(position) < 6 || position[0] != '\\' || position[1] != 'u' {
+		return 0
+	}
+	unit, err := strconv.ParseUint(string(position[2:6]), 16, 16)
+	if err != nil {
+		return 0
+	}
+	return rune(unit)
 }
 
 // json.Valid has already checked the complete document and its nesting limit.
 // Check field names before passing the original bytes to either JSON consumer.
-func inferChutesCheckJSONNames(decoder *json.Decoder, opening json.Delim, reserveResponseKey bool) error {
+func inferChutesCheckJSONFields(decoder *json.Decoder, opening json.Delim, depth int, bufferedRequest bool) error {
+	if inferChutesJSONDepthLimit <= depth {
+		return errors.New("JSON exceeds chutes E2E nesting limit")
+	}
 	var names map[string]struct{}
 	if opening == '{' {
 		names = map[string]struct{}{}
 	}
 	for decoder.More() {
+		var name string
 		if names != nil {
 			token, err := decoder.Token()
 			if err != nil {
 				return err
 			}
-			name, ok := token.(string)
+			var ok bool
+			name, ok = token.(string)
 			if !ok {
 				return errors.New("expected a JSON field name")
 			}
-			if reserveResponseKey && name == inferChutesResponseKeyField {
+			if bufferedRequest && name == inferChutesResponseKeyField {
 				return errors.New("JSON request contains the reserved response key field")
 			}
 			if _, found := names[name]; found {
@@ -266,8 +325,11 @@ func inferChutesCheckJSONNames(decoder *json.Decoder, opening json.Delim, reserv
 		if err != nil {
 			return err
 		}
+		if bufferedRequest && name == "stream" && value != false {
+			return errors.New("buffered mode requires stream to be false")
+		}
 		if nested, ok := value.(json.Delim); ok {
-			if err := inferChutesCheckJSONNames(decoder, nested, false); err != nil {
+			if err := inferChutesCheckJSONFields(decoder, nested, depth+1, false); err != nil {
 				return err
 			}
 		}

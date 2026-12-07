@@ -16,7 +16,9 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -27,8 +29,9 @@ import (
 // public key and 32 coins of 0x3c from a FIPS 203 reference. Apply HKDF-SHA256
 // with ciphertext[:16] as salt and the role label as info, then ChaCha20-Poly1305
 // with the fixture nonce and no AAD. The fixture's gzip bytes use an RFC 1951
-// stored block and RFC 1952 header and trailer. A provider capture is a separate
-// staging check.
+// stored block and RFC 1952 header and trailer. The fixture shares Go's ML-KEM
+// and ChaCha20-Poly1305 implementations with the envelope. Independent provider
+// interoperability also requires a provider capture.
 func testInferChutesAEAD(t *testing.T, secret []byte, ciphertext []byte, info string) cipher.AEAD {
 	t.Helper()
 	extract := hmac.New(sha256.New, ciphertext[:16])
@@ -80,12 +83,6 @@ func testInferChutesResponse(t *testing.T, publicKey *mlkem.EncapsulationKey768,
 	nonce := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
 	sealed := testInferChutesAEAD(t, secret, ciphertext, info).Seal(nil, nonce, compressed, nil)
 	return append(append(ciphertext, nonce...), sealed...)
-}
-
-func testInferChutesResponseKey(key *mlkem.DecapsulationKey768) *inferChutesResponseKey {
-	opener := &inferChutesResponseKey{}
-	opener.key.Store(key)
-	return opener
 }
 
 func TestInferChutesRequestFraming(t *testing.T) {
@@ -195,6 +192,47 @@ func TestInferChutesRejectsAmbiguousRequests(t *testing.T) {
 	}
 }
 
+func TestInferChutesBufferedRequestMode(t *testing.T) {
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	instance := testInferChutesKey(t, 0x21).EncapsulationKey().Bytes()
+	for _, body := range []string{`{}`, `{"stream":false}`, `{"metadata":{"stream":true}}`} {
+		frame, opener, err := inferSealChutesRequest(instance, []byte(body), limits)
+		if len(frame) == 0 || opener == nil || err != nil {
+			t.Fatalf("buffered request %s: %v", body, err)
+		}
+		opener.discard()
+	}
+	for _, body := range []string{
+		`{"stream":true}`, `{"str\u0065am":true}`, `{"stream":"false"}`, `{"stream":0}`,
+		`{"stream":null}`, `{"stream":[]}`, `{"stream":{}}`, `{"stream":fal}`,
+	} {
+		frame, opener, err := inferSealChutesRequest(instance, []byte(body), limits)
+		if frame != nil || opener != nil || err == nil {
+			t.Fatalf("sealed a non-buffered request %s", body)
+		}
+	}
+}
+
+func TestInferChutesJSONWireLimits(t *testing.T) {
+	nested := func(containers int) string {
+		return `{"metadata":` + strings.Repeat("[", containers-1) + "0" + strings.Repeat("]", containers-1) + "}"
+	}
+	for _, body := range []string{
+		`{"value":"\uD83D\ude00"}`, `{"\ud83d\ude00":"\ufffd"}`, `{"value":"\\ud800"}`, nested(1023),
+	} {
+		if err := inferChutesCheckJSONObject([]byte(body), true); err != nil {
+			t.Fatalf("valid Chutes JSON rejected: %v", err)
+		}
+	}
+	for _, body := range []string{
+		`{"value":"\ud800"}`, `{"value":"\udc00"}`, `{"value":"\ud800\ud800"}`, `{"\ud800":"value"}`, nested(1024),
+	} {
+		if err := inferChutesCheckJSONObject([]byte(body), true); err == nil {
+			t.Fatal("accepted JSON outside the Chutes reader's input limits")
+		}
+	}
+}
+
 func TestInferChutesBufferedResponseChecks(t *testing.T) {
 	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
 	key := testInferChutesKey(t, 0x51)
@@ -228,7 +266,7 @@ func TestInferChutesBufferedResponseChecks(t *testing.T) {
 		{"duplicate usage", testInferChutesResponse(t, publicKey, testInferChutesGzip(t, []byte(`{"usage":{},"usage":{}}`)), "e2e-resp-v1")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			opener := testInferChutesResponseKey(key)
+			opener := newInferChutesResponseKey(key)
 			if got, err := opener.openBuffered(bytes.NewReader(test.frame), limits); got != nil || err == nil {
 				t.Fatal("accepted an invalid response")
 			}
@@ -242,7 +280,7 @@ func TestInferChutesBufferedResponseChecks(t *testing.T) {
 		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: len(compressed) - 1, WireMaxByteCount: 8192},
 		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: len(sealed) - 1},
 	} {
-		opener := testInferChutesResponseKey(key)
+		opener := newInferChutesResponseKey(key)
 		if got, err := opener.openBuffered(bytes.NewReader(sealed), small); got != nil || !errors.Is(err, errInferChutesEnvelopeSize) {
 			t.Fatalf("response limit %+v yielded %v", small, err)
 		}
@@ -250,10 +288,24 @@ func TestInferChutesBufferedResponseChecks(t *testing.T) {
 
 	// Equality at each configured bound still permits a complete frame.
 	exact := inferChutesEnvelopeLimits{PlaintextMaxByteCount: len(plain), CompressedMaxByteCount: len(compressed), WireMaxByteCount: len(sealed)}
-	opener := testInferChutesResponseKey(key)
+	opener := newInferChutesResponseKey(key)
 	got, err := opener.openBuffered(bytes.NewReader(sealed), exact)
 	if err != nil || !bytes.Equal(got, plain) {
 		t.Fatalf("response at its byte limits: %v", err)
+	}
+}
+
+func TestInferChutesResponseReaderError(t *testing.T) {
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	key := testInferChutesKey(t, 0x51)
+	response := testInferChutesResponse(t, key.EncapsulationKey(), testInferChutesGzip(t, []byte(`{}`)), "e2e-resp-v1")
+	reader := io.MultiReader(bytes.NewReader(response[:1115]), iotest.ErrReader(errors.New("synthetic response reader diagnostic canary")))
+	opener := newInferChutesResponseKey(key)
+	if got, err := opener.openBuffered(reader, limits); got != nil || err != errInferChutesResponseRead {
+		t.Fatal("response read failure did not return the fixed diagnostic")
+	}
+	if got, err := opener.openBuffered(bytes.NewReader(response), limits); got != nil || err == nil {
+		t.Fatal("response read failure left a reusable key")
 	}
 }
 
@@ -261,21 +313,23 @@ func TestInferChutesResponseKeyOneUse(t *testing.T) {
 	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
 	key := testInferChutesKey(t, 0x51)
 	response := testInferChutesResponse(t, key.EncapsulationKey(), testInferChutesGzip(t, []byte(`{}`)), "e2e-resp-v1")
-	opener := testInferChutesResponseKey(key)
+	opener := newInferChutesResponseKey(key)
+	copied := *opener
 	results := make(chan error, 2)
-	for range 2 {
+	for _, handle := range []*inferChutesResponseKey{opener, &copied} {
 		go func() {
-			_, err := opener.openBuffered(bytes.NewReader(response), limits)
+			_, err := handle.openBuffered(bytes.NewReader(response), limits)
 			results <- err
 		}()
 	}
 	first, second := <-results, <-results
 	if (first == nil) == (second == nil) {
-		t.Fatalf("concurrent opens yielded %v and %v, want one success", first, second)
+		t.Fatalf("concurrent opens through copied handles yielded %v and %v, want one success", first, second)
 	}
-	unused := testInferChutesResponseKey(key)
-	unused.discard()
+	unused := newInferChutesResponseKey(key)
+	unusedCopy := *unused
+	unusedCopy.discard()
 	if got, err := unused.openBuffered(bytes.NewReader(response), limits); got != nil || err == nil {
-		t.Fatal("discarded key opened a reply")
+		t.Fatal("original handle opened a reply after its copy discarded the key")
 	}
 }
