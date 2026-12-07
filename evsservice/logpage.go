@@ -1,6 +1,6 @@
 // Log pages (§11.8's objects row and step 6; §11.7's lag row): log/<repo>/<ref>/<n> holds versions 64n to 64n+63,
 // page 0 from version 1, as one EvsLogPage: their 64 B window entries and Signed EvsPush statements as received, C
-// before its first version and C at its last, at most ~70 KiB. A page-out at step 6 writes one once the window would
+// before its first version and C at its last, at most ~290 KiB. A page-out at step 6 writes one once the window would
 // pass 127 versions, after folding any of its versions still unfolded, and step 7's head then drops its entries from
 // the window and moves window_base_chain to the page's last chain (EvsPageOut.Apply). Every writer builds a page alike
 // from what the head names, so its create is If-None-Match and equal bytes on a 412 are success (PutImmutable).

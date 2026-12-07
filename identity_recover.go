@@ -446,7 +446,7 @@ func (self *Sidecar) recoveryStatement(identity *SidecarIdentity, memberId Id, k
 		NetworkId:         identity.NetworkId.Bytes(),
 		SidecarId:         identity.SidecarId.Bytes(),
 		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          memberId.Bytes(),
 	})
 	if err != nil {

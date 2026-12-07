@@ -9,7 +9,6 @@ package sidecar_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The writer test's network, its acl compile the real one, with the owner's client and writer.
@@ -164,7 +164,7 @@ func TestAclSaveFromANonWriterIsRefused(t *testing.T) {
 	device := testWriterDeviceOf("plain device", member)
 	_, err := world.api.AppendStatement(world.ctx, world.networkId, world.statement(world.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: world.header(), NetworkId: world.networkId.Bytes(), SidecarId: device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey), IdentityAlg: "ed25519", MemberId: member.Bytes(),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key), IdentityAlg: "mldsa65-ed25519", MemberId: member.Bytes(),
 	}))
 	if err != nil {
 		t.Fatal(err)

@@ -646,9 +646,9 @@ type SidecarAdmit struct {
 	Header            *bridge.StatementHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
 	NetworkId         []byte                  `protobuf:"bytes,2,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
 	SidecarId         []byte                  `protobuf:"bytes,3,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`
-	IdentityPublicKey []byte                  `protobuf:"bytes,4,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"`
-	IdentityAlg       string                  `protobuf:"bytes,5,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"` // ed25519 in v0
-	MemberId          []byte                  `protobuf:"bytes,6,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`          // or tag_ids
+	IdentityPublicKey []byte                  `protobuf:"bytes,4,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"` // 1,984 B, the whole key (§6.9)
+	IdentityAlg       string                  `protobuf:"bytes,5,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                     // "mldsa65-ed25519", the one value
+	MemberId          []byte                  `protobuf:"bytes,6,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`                              // or tag_ids
 	TagIds            [][]byte                `protobuf:"bytes,7,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`
 	Ephemeral         bool                    `protobuf:"varint,8,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
 	NotAfter          int64                   `protobuf:"varint,9,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"` // ms since the epoch; agents only

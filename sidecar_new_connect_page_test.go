@@ -455,7 +455,7 @@ func (self *testPageOverlayNetwork) Sign(purpose string, signedType bridge.Signe
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.identity.SidecarId.Bytes(),
-		Signature: ed25519.Sign(self.identityKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: testIdentitySign(self.identityKey, purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -529,7 +529,7 @@ func newTestPageOverlayWorld(t *testing.T, edit func(settings *PageOverlaySettin
 	link := &bridge.BridgeRuleLink{
 		TargetClientId:          NewId().Bytes(),
 		TargetSidecarId:         peerId.Bytes(),
-		TargetIdentityPublicKey: bytes.Repeat([]byte{9}, ed25519.PublicKeySize),
+		TargetIdentityKeySha256: bytes.Repeat([]byte{9}, bridge.SigningKeyHashSize),
 	}
 	world := &testPageOverlayWorld{
 		t:             t,
@@ -544,7 +544,7 @@ func newTestPageOverlayWorld(t *testing.T, edit func(settings *PageOverlaySettin
 	world.network = &testPageOverlayNetwork{
 		identity: &SidecarIdentity{
 			NetworkId: NewId(), SidecarId: NewId(), ClientId: NewId(),
-			IdentityPublicKey: identityKey.Public().(ed25519.PublicKey),
+			IdentityPublicKey: testIdentityPublicKey(identityKey),
 		},
 		identityKey:   identityKey,
 		generationCtx: generationCtx,

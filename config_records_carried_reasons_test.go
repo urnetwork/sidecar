@@ -18,7 +18,6 @@
 package sidecar
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -126,7 +125,7 @@ func TestCarriedRecordsNameASignatureThatDoesNotVerify(t *testing.T) {
 		return testConfigMarshal(t, &bridge.Signed{
 			Body:      body,
 			KeyId:     testConfigId("a recovery key").Bytes(),
-			Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: testIdentitySign(net.owner.key, purpose, signedType, body),
 			Type:      uint32(signedType),
 		})
 	}

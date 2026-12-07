@@ -44,7 +44,7 @@ func (self *configPushesTestRef) sign(push *protocol.EvsPush) []byte {
 	signed, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  push.GetSignerSidecarId(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body)),
+		Signature: testIdentitySign(self.key, "evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body),
 		Type:      uint32(bridge.SignedType_SIGNED_EVS_PUSH),
 	})
 	return signed
@@ -180,7 +180,7 @@ func TestConfigLogChecksConfigPushesAtItsTip(t *testing.T) {
 			SidecarId:         net.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{net.owner.sidecarId.Bytes()},
 			IdentityKeySha256: testSigningKeyHash(net.owner.publicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          net.ownerMemberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],
 		}},

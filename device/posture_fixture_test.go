@@ -162,7 +162,7 @@ func (self *postureFixture) rows(hasDocument bool) []byte {
 	}
 	for _, sidecar := range self.sidecars {
 		row := &bridge.SidecarRow{
-			SidecarId: sidecar.id, IdentityKeySha256: postureFixtureKeyHash(sidecar.publicKey()), IdentityAlg: "ed25519", AdmittedAt: 1,
+			SidecarId: sidecar.id, IdentityKeySha256: postureFixtureKeyHash(sidecar.publicKey()), IdentityAlg: "mldsa65-ed25519", AdmittedAt: 1,
 		}
 		if sidecar.member != nil {
 			row.MemberId = sidecar.member.id
@@ -500,9 +500,10 @@ func postureAlarmed(decision PostureDecision, kind PostureAlarmKind) bool {
 	})
 }
 
-// The seam key of a test seed (protocol/bridge's signing seam): a switch track changes this line, not each test's key.
+// The seam key of a test seed (protocol/bridge's signing seam): the double key of the seed, its signatures
+// deterministic.
 func postureSeamKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
+	key, err := bridge.TestSigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}

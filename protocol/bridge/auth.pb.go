@@ -1708,7 +1708,7 @@ type SidecarRow struct {
 	LiveSince          uint64                 `protobuf:"varint,14,opt,name=live_since,json=liveSince,proto3" json:"live_since,omitempty"`                          // the config leaf rank (leaves)
 	NotAfter           int64                  `protobuf:"varint,15,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`                             // ms since the epoch: a revoked row stays a tombstone until it
 	IdentityKeySha256  []byte                 `protobuf:"bytes,16,opt,name=identity_key_sha256,json=identityKeySha256,proto3" json:"identity_key_sha256,omitempty"` // bridge.SigningKeyHash of the key: its SidecarAdmit's, or for the first device
-	IdentityAlg        string                 `protobuf:"bytes,17,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                     // ed25519 in v0
+	IdentityAlg        string                 `protobuf:"bytes,17,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                     // "mldsa65-ed25519", the one value
 	MemberId           []byte                 `protobuf:"bytes,18,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`                              // an untagged admission's member; or tag_ids
 	TagIds             [][]byte               `protobuf:"bytes,19,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`                                    // a tagged admission's keyed tag ids, 16 B each
 	Ephemeral          bool                   `protobuf:"varint,20,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
@@ -2695,7 +2695,7 @@ type SidecarIdentityBinding struct {
 	ClientId          []byte                 `protobuf:"bytes,3,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
 	Generation        int64                  `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`                                         // 1 for a sidecar_id's first binding, then the newest plus one
 	ClientPublicKey   []byte                 `protobuf:"bytes,5,opt,name=client_public_key,json=clientPublicKey,proto3" json:"client_public_key,omitempty"`       // the ClientKey, Ed25519, 32 B
-	IdentityPublicKey []byte                 `protobuf:"bytes,6,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"` // the identity key, Ed25519, 32 B
+	IdentityPublicKey []byte                 `protobuf:"bytes,6,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"` // the identity key, the double key, 1,984 B (§6.9)
 	IssuedAtMs        int64                  `protobuf:"varint,7,opt,name=issued_at_ms,json=issuedAtMs,proto3" json:"issued_at_ms,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -2781,9 +2781,9 @@ func (x *SidecarIdentityBinding) GetIssuedAtMs() int64 {
 }
 
 // What Hello.binding and POST /sidecar/bind carry, and what §5.15's signatures column stores verbatim, since the
-// table's other columns cannot rebuild it. Each signature is Ed25519 over §6.9's signed bytes of body as received,
-// type SIGNED_SIDECAR_BINDING: purpose binding-client by the ClientKey, binding-identity by the identity key.
-// Verifiers check body as received, never a re-marshal.
+// table's other columns cannot rebuild it. Each signature is over §6.9's signed bytes of body as received, type
+// SIGNED_SIDECAR_BINDING: purpose binding-client by the ClientKey, Ed25519, and binding-identity by the identity key,
+// the double signature (owner decision 821). Verifiers check body as received, never a re-marshal.
 type SignedSidecarIdentityBinding struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Body              []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"` // SidecarIdentityBinding

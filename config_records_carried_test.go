@@ -22,7 +22,6 @@ package sidecar_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -31,6 +30,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // client's listing once it stands at api's tip, failing the test on an error.
@@ -76,8 +76,8 @@ func testCarriedAdmit(world *testWriterWorld, signer testWriterDevice, device te
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	}))
 	if err != nil {

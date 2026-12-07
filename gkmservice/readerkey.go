@@ -30,8 +30,9 @@ import (
 // §10.14's bound on one POST /gkm/reader-keys (QD-066): a format value.
 const gkmReaderKeysMaxCount = 256
 
-// The most a ReaderKey's Signed takes: 1,216 B of X-Wing key, a signature and the fields, well under this.
-const gkmReaderKeyMaxByteCount = 4 * 1024
+// The most a ReaderKey's Signed takes: about 4.7 KB, 1,216 B of X-Wing key, the identity key's 3,373-byte double
+// signature (§10.6; owner decision 821) and the fields, well under this.
+const gkmReaderKeyMaxByteCount = 8 * 1024
 
 // POST /gkm/reader-key: the token's own sidecar's new ReaderKey.
 func (self *GkmEngine) serveReaderKeyUpload(request *GkmRequest) {

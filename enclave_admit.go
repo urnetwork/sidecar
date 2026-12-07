@@ -184,7 +184,8 @@ type EnclaveAdmitArgs struct {
 	// B as sent, which names the enclave, its incarnation, network and role.
 	Bootstrap []byte
 	// The incarnation's sidecar, a new id this device draws (NewId) and seals to it with the bundle, so no broker
-	// chooses it; and the identity key step 6 verified its evidence bound.
+	// chooses it; and its identity key, the whole double key, whose hash step 6 verified its evidence bound
+	// (EnclavePublicKeys.identity_public_key; QD-1736).
 	SidecarId         Id
 	IdentityPublicKey []byte
 	// The image profile's expires (§5.4, §11.11), ms since the epoch: the admission's not_after.
@@ -199,7 +200,7 @@ func (self *EnclaveAdmitter) admission(place *enclaveAdmitPlace, args *EnclaveAd
 	switch {
 	case args.SidecarId == (Id{}):
 		return nil, fmt.Errorf("%w: no sidecar", ErrEnclaveAdmitInvalid)
-	case !configIdentityKeyValid(args.IdentityPublicKey, configIdentityAlgEd25519):
+	case !configIdentityKeyValid(args.IdentityPublicKey, configIdentityAlgDouble):
 		return nil, fmt.Errorf("%w: the identity key", ErrEnclaveAdmitInvalid)
 	case args.ProfileExpiresMs <= place.state.TimeMs():
 		return nil, fmt.Errorf("%w: the image profile has expired", ErrEnclaveAdmitInvalid)
@@ -208,7 +209,7 @@ func (self *EnclaveAdmitter) admission(place *enclaveAdmitPlace, args *EnclaveAd
 		NetworkId:         place.identity.NetworkId.Bytes(),
 		SidecarId:         args.SidecarId.Bytes(),
 		IdentityPublicKey: bytes.Clone(args.IdentityPublicKey),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		TagIds:            [][]byte{EnclaveTagAtom().Bytes(), EnclaveIdTagAtom(place.enclaveId).Bytes()},
 		NotAfter:          args.ProfileExpiresMs,
 	}

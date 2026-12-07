@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
+	"os"
 	"testing"
 	"time"
 
@@ -22,7 +24,8 @@ import (
 var bindingVectorsJson []byte
 
 // testdata/binding/vectors.json: a binding's seeds and fields, and the wrapper bytes they sign to, the same on
-// every leg, since Ed25519 signs deterministically.
+// every leg: the ClientKey's Ed25519 signs deterministically, and the vectors sign the identity key's ML-DSA half
+// deterministically too (newSidecarIdentityBinding's test form), where a sidecar's own binding is hedged.
 type bindingVector struct {
 	Name              string `json:"name"`
 	IdentitySeed      string `json:"identity_seed"`
@@ -36,6 +39,8 @@ type bindingVector struct {
 	ClientPublicKey   string `json:"client_public_key"`
 	SignedBinding     string `json:"signed_binding"`
 }
+
+var updateBindingVectors = flag.Bool("update-binding-vectors", false, "rewrite testdata/binding/vectors.json")
 
 // Fixed synthetic seeds: identity 0x11.., ClientKey 0x51...
 func testBindingSeeds() ([]byte, []byte) {
@@ -56,11 +61,11 @@ func testBindingFields() *SidecarIdentityBinding {
 	}
 }
 
-// The synthetic binding's wrapper bytes.
+// The synthetic binding's wrapper bytes, its identity signature deterministic.
 func testSignedBinding(t *testing.T) []byte {
 	t.Helper()
 	identitySeed, clientKeySeed := testBindingSeeds()
-	signedBinding, err := NewSidecarIdentityBinding(testBindingFields(), identitySeed, clientKeySeed)
+	signedBinding, err := newSidecarIdentityBinding(testBindingFields(), identitySeed, clientKeySeed, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,28 +115,45 @@ func TestBindingVerifiesBothSignatures(t *testing.T) {
 }
 
 // Each signature alone, a signature moved to the other slot, or one key signing both, is refused: a copied token's
-// holder cannot bind a key without the identity key, nor the identity key bind without the ClientKey (§5.7).
+// holder cannot bind a key without the identity key, nor the identity key bind without the ClientKey (§5.7). The
+// identity signature is the double signature, so either half of it alone is refused too, the Ed25519 half of the
+// identity seed's own key included (§6.9).
 func TestBindingRefusesEitherSignatureAlone(t *testing.T) {
 	signed, body := splitTestBinding(t, testSignedBinding(t))
 	identitySeed, clientKeySeed := testBindingSeeds()
+	identityKey := testIdentitySigningKey(t, identitySeed)
 	otherKey := testIdentitySigningKey(t, countingBytes(0x91, bridge.SigningSeedByteCount))
-	signWith := func(seed []byte, purpose string) []byte {
-		return ed25519.Sign(ed25519.NewKeyFromSeed(seed), bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body))
+	signIdentity := func(purpose string) []byte {
+		return identityKey.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body)
 	}
-	cases := []*bridge.SignedSidecarIdentityBinding{
-		{Body: signed.Body, ClientSignature: signed.ClientSignature},
-		{Body: signed.Body, IdentitySignature: signed.IdentitySignature},
-		{Body: signed.Body, ClientSignature: signed.IdentitySignature, IdentitySignature: signed.ClientSignature},
-		{Body: signed.Body, ClientSignature: signWith(identitySeed, sidecarBindingClientPurpose), IdentitySignature: signed.IdentitySignature},
-		{Body: signed.Body, ClientSignature: signed.ClientSignature, IdentitySignature: signWith(clientKeySeed, sidecarBindingIdentityPurpose)},
+	signClient := func(purpose string) []byte {
+		return ed25519.Sign(ed25519.NewKeyFromSeed(clientKeySeed), bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body))
+	}
+	identitySignedBytes := bridge.SignedBytes(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body)
+	// the identity seed's Ed25519 key, the single key it would have made before the double key, which is not its half
+	identitySeedEd25519 := ed25519.Sign(ed25519.NewKeyFromSeed(identitySeed), identitySignedBytes)
+	ed25519Half := signed.IdentitySignature[:ed25519.SignatureSize]
+	mlDsaHalf := signed.IdentitySignature[ed25519.SignatureSize:]
+	cases := map[string]*bridge.SignedSidecarIdentityBinding{
+		"the ClientKey's alone":      {Body: signed.Body, ClientSignature: signed.ClientSignature},
+		"the identity key's alone":   {Body: signed.Body, IdentitySignature: signed.IdentitySignature},
+		"the two slots swapped":      {Body: signed.Body, ClientSignature: signed.IdentitySignature, IdentitySignature: signed.ClientSignature},
+		"the identity key as client": {Body: signed.Body, ClientSignature: signIdentity(sidecarBindingClientPurpose), IdentitySignature: signed.IdentitySignature},
+		"the ClientKey as identity":  {Body: signed.Body, ClientSignature: signed.ClientSignature, IdentitySignature: signClient(sidecarBindingIdentityPurpose)},
 		// the right keys under each other's purposes
-		{Body: signed.Body, ClientSignature: signWith(clientKeySeed, sidecarBindingIdentityPurpose), IdentitySignature: signWith(identitySeed, sidecarBindingClientPurpose)},
-		{Body: signed.Body, ClientSignature: signed.ClientSignature,
+		"each under the other's purpose": {Body: signed.Body, ClientSignature: signClient(sidecarBindingIdentityPurpose), IdentitySignature: signIdentity(sidecarBindingClientPurpose)},
+		"another identity key": {Body: signed.Body, ClientSignature: signed.ClientSignature,
 			IdentitySignature: otherKey.Sign(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body)},
+		// one half of the double signature dropped, or zeroed in place
+		"the Ed25519 half alone":     {Body: signed.Body, ClientSignature: signed.ClientSignature, IdentitySignature: bytes.Clone(ed25519Half)},
+		"the ML-DSA-65 half alone":   {Body: signed.Body, ClientSignature: signed.ClientSignature, IdentitySignature: bytes.Clone(mlDsaHalf)},
+		"the Ed25519 half zeroed":    {Body: signed.Body, ClientSignature: signed.ClientSignature, IdentitySignature: append(make([]byte, ed25519.SignatureSize), mlDsaHalf...)},
+		"the ML-DSA-65 half zeroed":  {Body: signed.Body, ClientSignature: signed.ClientSignature, IdentitySignature: append(bytes.Clone(ed25519Half), make([]byte, len(mlDsaHalf))...)},
+		"the seed's own Ed25519 key": {Body: signed.Body, ClientSignature: signed.ClientSignature, IdentitySignature: identitySeedEd25519},
 	}
-	for i, c := range cases {
+	for name, c := range cases {
 		if _, err := VerifySidecarIdentityBinding(marshalCanonical(t, c)); !errors.Is(err, ErrSidecarBindingInvalid) {
-			t.Errorf("case %d: %v", i, err)
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// a body naming another identity key than the one that signed it
@@ -211,10 +233,29 @@ func TestBindingRefusesFieldsOutOfFormat(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// one key as both, signed by it twice, which a hand-made binding could carry
+	// one seed as both keys
 	binding := testBindingFields()
 	if _, err := NewSidecarIdentityBinding(binding, identitySeed, identitySeed); !errors.Is(err, ErrSidecarBindingInvalid) {
-		t.Errorf("one key as both: %v", err)
+		t.Errorf("one seed as both: %v", err)
+	}
+	// the identity key's own Ed25519 half as the ClientKey, both signatures good, which a hand-made binding could
+	// carry: the ClientKey would stand for half the identity key (D-CORE-6)
+	forms, err := bridge.SigningKeySecretForms(identitySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	halfKey := ed25519.PrivateKey(forms[2])
+	identityKey := testIdentitySigningKey(t, identitySeed)
+	signed, body := splitTestBinding(t, testSignedBinding(t))
+	body.ClientPublicKey = bytes.Clone(identityKey.PublicKey()[:ed25519.PublicKeySize])
+	if !bytes.Equal(body.ClientPublicKey, halfKey.Public().(ed25519.PublicKey)) {
+		t.Fatal("the secret forms' Ed25519 key is not the identity key's half")
+	}
+	signed.Body = marshalCanonical(t, body)
+	signed.ClientSignature = ed25519.Sign(halfKey, bridge.SignedBytes(sidecarBindingClientPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body))
+	signed.IdentitySignature = identityKey.Sign(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body)
+	if _, err := VerifySidecarIdentityBinding(marshalCanonical(t, signed)); !errors.Is(err, ErrSidecarBindingInvalid) {
+		t.Errorf("the identity key's half as the ClientKey: %v", err)
 	}
 	if _, err := VerifySidecarIdentityBinding(nil); !errors.Is(err, ErrSidecarBindingInvalid) {
 		t.Errorf("nothing: %v", err)
@@ -237,8 +278,12 @@ func readBindingVectors(t *testing.T) []bindingVector {
 	return vectors
 }
 
-// The vectors sign to the same bytes on every leg, and verify to their fields.
+// The vectors sign to the same bytes on every leg, and verify to their fields. -update-binding-vectors rewrites each
+// vector's keys and bytes from its seeds and fields.
 func TestBindingVectors(t *testing.T) {
+	if *updateBindingVectors {
+		writeBindingVectors(t)
+	}
 	for _, vector := range readBindingVectors(t) {
 		decodeHex := func(text string) []byte {
 			value, err := hex.DecodeString(text)
@@ -261,12 +306,21 @@ func TestBindingVectors(t *testing.T) {
 			Generation: vector.Generation,
 			IssuedAt:   time.UnixMilli(vector.IssuedAtMs),
 		}
-		signedBinding, err := NewSidecarIdentityBinding(binding, decodeHex(vector.IdentitySeed), decodeHex(vector.ClientKeySeed))
+		signedBinding, err := newSidecarIdentityBinding(binding, decodeHex(vector.IdentitySeed), decodeHex(vector.ClientKeySeed), true)
 		if err != nil {
 			t.Fatalf("%s: %v", vector.Name, err)
 		}
 		if hex.EncodeToString(signedBinding) != vector.SignedBinding {
 			t.Errorf("%s: signs to other bytes", vector.Name)
+		}
+		// a sidecar's own binding of the same fields is hedged: other bytes, which verify to the same fields
+		hedged, err := NewSidecarIdentityBinding(binding, decodeHex(vector.IdentitySeed), decodeHex(vector.ClientKeySeed))
+		if err != nil {
+			t.Fatalf("%s: %v", vector.Name, err)
+		}
+		if hedgedBinding, err := VerifySidecarIdentityBinding(hedged); err != nil || bytes.Equal(hedged, signedBinding) ||
+			hex.EncodeToString(hedgedBinding.IdentityPublicKey) != vector.IdentityPublicKey {
+			t.Errorf("%s: the hedged binding: %v", vector.Name, err)
 		}
 		verified, err := VerifySidecarIdentityBinding(decodeHex(vector.SignedBinding))
 		if err != nil {
@@ -278,6 +332,56 @@ func TestBindingVectors(t *testing.T) {
 			t.Errorf("%s: verifies to other fields", vector.Name)
 		}
 	}
+}
+
+// Signs each vector of testdata/binding/vectors.json again from its seeds and fields, deterministically, and writes
+// the file. The embedded copy is the one read until the next build.
+func writeBindingVectors(t *testing.T) {
+	t.Helper()
+	vectors := readBindingVectors(t)
+	for i := range vectors {
+		vector := &vectors[i]
+		identitySeed, err := hex.DecodeString(vector.IdentitySeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clientKeySeed, err := hex.DecodeString(vector.ClientKeySeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := &SidecarIdentityBinding{Generation: vector.Generation, IssuedAt: time.UnixMilli(vector.IssuedAtMs)}
+		for _, field := range []struct {
+			text string
+			id   *Id
+		}{
+			{text: vector.NetworkId, id: &binding.NetworkId},
+			{text: vector.SidecarId, id: &binding.SidecarId},
+			{text: vector.ClientId, id: &binding.ClientId},
+		} {
+			if *field.id, err = ParseId(field.text); err != nil {
+				t.Fatal(err)
+			}
+		}
+		signedBinding, err := newSidecarIdentityBinding(binding, identitySeed, clientKeySeed, true)
+		if err != nil {
+			t.Fatalf("%s: %v", vector.Name, err)
+		}
+		verified, err := VerifySidecarIdentityBinding(signedBinding)
+		if err != nil {
+			t.Fatalf("%s: %v", vector.Name, err)
+		}
+		vector.IdentityPublicKey = hex.EncodeToString(verified.IdentityPublicKey)
+		vector.ClientPublicKey = hex.EncodeToString(verified.ClientPublicKey)
+		vector.SignedBinding = hex.EncodeToString(signedBinding)
+	}
+	encoded, err := json.MarshalIndent(vectors, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("testdata/binding/vectors.json", append(encoded, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Skip("rewrote testdata/binding/vectors.json; run again to check it")
 }
 
 // The first vector is the synthetic binding, so the file is not stale.

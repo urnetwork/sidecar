@@ -1207,7 +1207,7 @@ type BridgeRuleLink struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	TargetClientId          []byte                 `protobuf:"bytes,1,opt,name=target_client_id,json=targetClientId,proto3" json:"target_client_id,omitempty"` // its current client, by §5's binding
 	TargetSidecarId         []byte                 `protobuf:"bytes,2,opt,name=target_sidecar_id,json=targetSidecarId,proto3" json:"target_sidecar_id,omitempty"`
-	TargetIdentityPublicKey []byte                 `protobuf:"bytes,3,opt,name=target_identity_public_key,json=targetIdentityPublicKey,proto3" json:"target_identity_public_key,omitempty"` // pinned through its SidecarAdmit
+	TargetIdentityKeySha256 []byte                 `protobuf:"bytes,3,opt,name=target_identity_key_sha256,json=targetIdentityKeySha256,proto3" json:"target_identity_key_sha256,omitempty"` // its identity key's hash (D-TEAM-44), which its binding's key must match
 	TargetMemberId          []byte                 `protobuf:"bytes,4,opt,name=target_member_id,json=targetMemberId,proto3" json:"target_member_id,omitempty"`                              // the member whose device it is, which a MemberRevoke names; empty if tagged
 	RuleId                  []byte                 `protobuf:"bytes,5,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`                                                        // the BridgeRoute that advertises it; empty for an overlay address
 	Weight                  uint32                 `protobuf:"varint,6,opt,name=weight,proto3" json:"weight,omitempty"`                                                                     // its rendezvous weight (D-BRIDGE-9), at least 1
@@ -1265,9 +1265,9 @@ func (x *BridgeRuleLink) GetTargetSidecarId() []byte {
 	return nil
 }
 
-func (x *BridgeRuleLink) GetTargetIdentityPublicKey() []byte {
+func (x *BridgeRuleLink) GetTargetIdentityKeySha256() []byte {
 	if x != nil {
-		return x.TargetIdentityPublicKey
+		return x.TargetIdentityKeySha256
 	}
 	return nil
 }
@@ -3863,7 +3863,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0eBridgeRuleLink\x12(\n" +
 	"\x10target_client_id\x18\x01 \x01(\fR\x0etargetClientId\x12*\n" +
 	"\x11target_sidecar_id\x18\x02 \x01(\fR\x0ftargetSidecarId\x12;\n" +
-	"\x1atarget_identity_public_key\x18\x03 \x01(\fR\x17targetIdentityPublicKey\x12(\n" +
+	"\x1atarget_identity_key_sha256\x18\x03 \x01(\fR\x17targetIdentityKeySha256\x12(\n" +
 	"\x10target_member_id\x18\x04 \x01(\fR\x0etargetMemberId\x12\x17\n" +
 	"\arule_id\x18\x05 \x01(\fR\x06ruleId\x12\x16\n" +
 	"\x06weight\x18\x06 \x01(\rR\x06weight\x12\x17\n" +

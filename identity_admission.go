@@ -215,7 +215,7 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		NetworkId:         args.networkId.Bytes(),
 		SidecarId:         args.identity.SidecarId.Bytes(),
 		IdentityPublicKey: bytes.Clone(args.identity.IdentityPublicKey),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		Ephemeral:         args.ephemeral,
 	}
 	for _, tagId := range bundle.TagIds {

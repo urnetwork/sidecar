@@ -53,7 +53,7 @@ func (self testWriterDevice) sign() sidecar.ConfigSignFunction {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  self.sidecarId.Bytes(),
-			Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: sidecartest.SigningKeyOf(self.key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -113,7 +113,7 @@ func (self *testWriterWorld) bootstrap(device testWriterDevice) (*sidecar.Config
 		NetworkId:         self.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
 		Sign:              device.sign(),
 		ConfigRepoId:      self.repoId,
 		Heads:             self.heads.For(device.sidecarId, device.key),
@@ -551,8 +551,8 @@ func newTestWriterPolicyWorld(t *testing.T) *testWriterPolicyWorld {
 			Header:            world.header(),
 			NetworkId:         world.networkId.Bytes(),
 			SidecarId:         device.sidecarId.Bytes(),
-			IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-			IdentityAlg:       "ed25519",
+			IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          device.memberId.Bytes(),
 		}))
 		if err != nil {

@@ -138,7 +138,8 @@ type TlsFrontSettings struct {
 	// How long a members-device login waits for its device's statement, its nonce and its __Host-ur-device-pre
 	// cookie: 10 min, a reading, as a pending edge login.
 	DeviceLoginLifetime time.Duration
-	// The most an edge-login statement's Signed takes: 1 KiB, a reading past a TlsEdgeLogin's ~200 B.
+	// The most an edge-login statement's Signed takes: 4 KiB, a reading past a TlsEdgeLogin's ~3.6 KB signed, the
+	// identity key's double signature 3,373 B of it (owner decision 821).
 	EdgeLoginMaxByteCount int
 
 	// Reach receipts one endpoint holds in memory before it writes them all early, never dropping one: 4,096, a
@@ -147,7 +148,8 @@ type TlsFrontSettings struct {
 
 	// A __Host-ur-link cookie's life, capped by its token's expiry: 12 h (QD-134).
 	LinkCookieLifetime time.Duration
-	// The most a link token's Signed takes: 1 KiB, a reading past a TlsLinkToken's ~200 B.
+	// The most a link token's Signed takes: 4 KiB, a reading past a TlsLinkToken's ~3.6 KB signed, the identity key's
+	// double signature 3,373 B of it (owner decision 821).
 	LinkTokenMaxByteCount int
 
 	// The longest a TlsVisitorToken lives, exp less its minting: §13.7's 5 min, and never past its session's end
@@ -225,10 +227,10 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		JwksRefetchMinInterval:     1 * time.Minute,
 		ReturnPathMaxByteCount:     2 * 1024,
 		DeviceLoginLifetime:        10 * time.Minute,
-		EdgeLoginMaxByteCount:      1024,
+		EdgeLoginMaxByteCount:      4 * 1024,
 		ReachReceiptMaxCount:       4096,
 		LinkCookieLifetime:         12 * time.Hour,
-		LinkTokenMaxByteCount:      1024,
+		LinkTokenMaxByteCount:      4 * 1024,
 		VisitorTokenLifetime:       5 * time.Minute,
 		VisitorTokenReuse:          1 * time.Minute,
 		VisitorTokenCacheMaxCount:  4096,

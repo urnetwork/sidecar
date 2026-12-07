@@ -41,8 +41,9 @@ import (
 // The credential's formats (§10.4).
 const (
 	mlsCredentialPurpose = "mls-credential"
-	// identity_alg in v0 (owner decision 44).
-	mlsCredentialIdentityAlg = "ed25519"
+	// identity_alg: the double key's, the one value (owner decision 821), the credential carrying the whole key and a
+	// double identity_signature like any Signed (QD-1733).
+	mlsCredentialIdentityAlg = configIdentityAlgDouble
 	// UrMlsCredential's field numbers, in the order they are written.
 	mlsCredentialFieldSidecarId             protowire.Number = 1
 	mlsCredentialFieldIdentityPublicKey     protowire.Number = 2
@@ -100,8 +101,8 @@ func SignUrMlsCredential(args *UrMlsCredentialArgs, sign GkmSignFunction) ([]byt
 }
 
 // A credential's fields, once its encoding is the one form above, its cipher suite 0x0010, its identity
-// algorithm ed25519, every field at its size, and identity_signature verifies over the received bytes before
-// field 8 under the identity key it names.
+// algorithm mldsa65-ed25519, every field at its size (the identity key 1,984 bytes, its signature 3,373), and
+// identity_signature verifies, both halves, over the received bytes before field 8 under the identity key it names.
 func CheckUrMlsCredential(encoded []byte) (*protocol.UrMlsCredential, error) {
 	malformed := func(reason string) error {
 		return fmt.Errorf("%w: credential %s", ErrGkmMalformed, reason)

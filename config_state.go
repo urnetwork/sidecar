@@ -16,7 +16,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"math"
 	"slices"
@@ -42,8 +41,9 @@ const (
 	configNonceByteCount = 16
 	// A delegation_id, a SHA-256 (§10.5's d).
 	configDelegationIdByteCount = sha256.Size
-	// SidecarAdmit.identity_alg in v0 (§7.9).
-	configIdentityAlgEd25519 = "ed25519"
+	// SidecarAdmit.identity_alg, the one value (§7.9): the double key, ML-DSA-65 and Ed25519 (§6.9; owner decision
+	// 821).
+	configIdentityAlgDouble = "mldsa65-ed25519"
 )
 
 // Tunables of a ConfigLog. §7.9's 4,096, 1,024, 4 MiB and 7 days are protocol constants, not these.
@@ -804,9 +804,10 @@ func (self *ConfigState) openProposalRows() []*bridge.ProposalRow {
 	return rows
 }
 
-// Checks an Ed25519 identity key's form, as a SidecarAdmit or a Genesis carries it.
+// Checks an identity key's form, as a SidecarAdmit or a Genesis carries it: the double key's 1,984 bytes (§6.9), and
+// an algorithm, where the format names one, of configIdentityAlgDouble.
 func configIdentityKeyValid(identityKey []byte, identityAlg string) bool {
-	return len(identityKey) == ed25519.PublicKeySize && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
+	return len(identityKey) == bridge.SigningPublicKeySize && (identityAlg == "" || identityAlg == configIdentityAlgDouble)
 }
 
 // A state being built from the one before it: each map is copied on its first write and each row on its own, so the

@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !js
+
 package sidecar
 
 // §6.5's Hello row under double signatures (owner decision 821; sig-hello-size): a Hello or HelloResult of up to
@@ -72,6 +74,24 @@ func testAwaitSentCount(side *testRpcSide, count int) []*protocol.Envelope {
 		sentCount, notify := side.sentCount.Get()
 		if count <= sentCount {
 			return side.sent()
+		}
+		<-notify
+	}
+}
+
+// Blocks until side has sent count messages, a chunked one counted once, at its first chunk, as a HelloResult under the
+// double-signed binding goes in two envelopes (owner decision 821), and returns each message's first envelope in order.
+func testAwaitSentMessageCount(side *testRpcSide, count int) []*protocol.Envelope {
+	for {
+		_, notify := side.sentCount.Get()
+		messages := []*protocol.Envelope{}
+		for _, envelope := range side.sent() {
+			if envelope.GetChunk().GetIndex() == 0 {
+				messages = append(messages, envelope)
+			}
+		}
+		if count <= len(messages) {
+			return messages
 		}
 		<-notify
 	}
@@ -278,7 +298,7 @@ func TestTwoPeersDoNotShareAPartialHello(t *testing.T) {
 	// a's second Hello replaces its first and verifies; c's partial Hello is untouched
 	againFromA := testChunkedHello(t, a, b, 32, 9000)
 	testReceiveFrom(a, b, againFromA...)
-	sent := testAwaitSentCount(b, 1)
+	sent := testAwaitSentMessageCount(b, 1)
 	if sent[0].Type != uint32(protocol.MessageType_HELLO_RESULT) || sent[0].RequestId != 32 {
 		t.Fatalf("answered type %d request %d", sent[0].Type, sent[0].RequestId)
 	}
@@ -290,7 +310,7 @@ func TestTwoPeersDoNotShareAPartialHello(t *testing.T) {
 		t.Fatalf("holds %d B, not c's one partial Hello", held)
 	}
 	testReceiveFrom(c, b, fromC[1:]...)
-	sent = testAwaitSentCount(b, 2)
+	sent = testAwaitSentMessageCount(b, 2)
 	if sent[1].Type != uint32(protocol.MessageType_HELLO_RESULT) || sent[1].RequestId != 41 {
 		t.Fatalf("answered type %d request %d", sent[1].Type, sent[1].RequestId)
 	}

@@ -21,7 +21,7 @@
 //	          again. The head keeps the highest consumed_through any CONSUME carried, never falling
 //	          (plan-RECORD-depositor-spool)
 //	receipts  a reader of an owner-bound repo (vault, mailbox, secret, agents, agent) that does not write it deposits
-//	          only read receipts: each entry at most 4 KiB padded, else 403 QUOTA_LIMIT naming evs_read_receipt_bytes,
+//	          only read receipts: each entry at most 8 KiB padded, else 403 QUOTA_LIMIT naming evs_read_receipt_bytes,
 //	          and 256 a UTC day per repo, counted once a push id through Quota.CountRate's evs_read_receipts, else 429
 //	          with retry_after_ms to the next 00:00 UTC (plan-EVS1-subscription-caps#3); evs sees only sealed bytes, so
 //	          the owner's ingest enforces the receipt's kind
@@ -45,8 +45,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// §11.12's receipt bound: a read receipt's entry pads to at most 4 KiB.
-const evsReadReceiptMaxByteCount = 4 * 1024
+// §11.12's receipt bound: a read receipt's entry pads to at most 8 KiB. RECORD.md's receipt of 64 object ids of 32 B
+// took under 3 KiB with a 64-byte signature; its header's double signature is 3,373 B (owner decision 821), so the 4 KiB
+// the design names holds none of 64 such ids, and 8 KiB holds it with room.
+const evsReadReceiptMaxByteCount = 8 * 1024
 
 // §20.4's key a too-large receipt names (plan-EVS1-subscription-caps#3).
 const evsReadReceiptBytesLimitKey = "evs_read_receipt_bytes"

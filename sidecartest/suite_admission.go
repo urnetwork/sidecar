@@ -235,7 +235,7 @@ type AdmissionDevice struct {
 
 // The identity key's public half.
 func (self *AdmissionDevice) PublicKey() []byte {
-	return self.Key.Public().(ed25519.PublicKey)
+	return IdentityPublicKeyOf(self.Key)
 }
 
 // A member's recovery key (§7.9's Recovery): what the member's code derives, here a fixed double key (§6.9).
@@ -1289,7 +1289,7 @@ func (self *AdmissionNet) Admission(device *AdmissionDevice, tagIds []sidecar.Id
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.SidecarId.Bytes(),
 		IdentityPublicKey: device.PublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		Ephemeral:         ephemeral,
 		NotAfter:          notAfter,
 		Capabilities:      capabilities,
@@ -1877,7 +1877,7 @@ func admissionRowFirstDevicesRacing(t testing.TB, net *AdmissionNet) {
 		NetworkId:         networkId.Bytes(),
 		SidecarId:         devices[loser].SidecarId.Bytes(),
 		IdentityPublicKey: devices[loser].PublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          ownerMemberId.Bytes(),
 	}
 	if _, err := apis[loser].AppendStatement(net.ctx, networkId, net.Sign(devices[winner], bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)); err != nil {

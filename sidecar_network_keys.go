@@ -13,7 +13,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
 
@@ -95,7 +94,7 @@ func (self *Sidecar) MlsEngineArgs(admissionSha256 []byte, check MlsCredentialCh
 	}
 	return &MlsEngineArgs{
 		SidecarId:         identity.SidecarId,
-		IdentityPublicKey: ed25519.PublicKey(bytes.Clone(identity.IdentityPublicKey)),
+		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
 		AdmissionSha256:   bytes.Clone(admissionSha256),
 		Sign:              self.Sign,
 		Store:             self.instance.Store(networkId),

@@ -322,7 +322,7 @@ type EvsSettings struct {
 	CopyLogPageCount int
 	// DESIGN-DETAILS 9.2.6's source rule: how far below the window a PATH_EPOCH's map source may lie, in log pages
 	// counted down from the one just below it, of which its check reads the one holding the source, a cached GET
-	// of at most 70 KiB: 1. Non-positive reads none, so only a source the window holds commits.
+	// of at most 290 KiB: 1. Non-positive reads none, so only a source the window holds commits.
 	MapSourcePageCount int
 	// §11.6's commit, due and map rows and DESIGN-DETAILS 9.2.2's EvsReadPath, the format's values
 	// (sidecar.EvsFormatSettings), which the client reads too: the sources a head lists at most, 3, and those a

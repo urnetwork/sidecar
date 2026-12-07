@@ -66,7 +66,7 @@ func testConfigDeviceKey(label string) ed25519.PrivateKey {
 
 // The identity key.
 func (self testConfigDevice) publicKey() []byte {
-	return self.key.Public().(ed25519.PublicKey)
+	return testIdentityPublicKey(self.key)
 }
 
 // A rows source over what the test published, whose head check records what it was given and answers each head's
@@ -177,7 +177,7 @@ func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLog
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
 			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
 		}},
@@ -205,11 +205,11 @@ func (self *testConfigNet) sign(signer testConfigDevice, signedType bridge.Signe
 	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: testIdentitySign(signer.key, purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
 	if SignedCarriesSignerKey(signedType) {
-		signed.PublicKey = bytes.Clone(signer.key.Public().(ed25519.PublicKey))
+		signed.PublicKey = bytes.Clone(testIdentityPublicKey(signer.key))
 	}
 	return testConfigMarshal(self.t, signed)
 }
@@ -372,7 +372,7 @@ func (self *testConfigNet) admission(device testConfigDevice, tagIds []Id, ephem
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
 		IdentityPublicKey: device.publicKey(),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		Ephemeral:         ephemeral,
 		NotAfter:          notAfter,
 		Capabilities:      capabilities,

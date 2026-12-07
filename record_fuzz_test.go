@@ -106,7 +106,7 @@ func FuzzRecordHeader(f *testing.F) {
 		pin:       &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{0x07}, 32)},
 		writerId:  Id(bytes.Repeat([]byte{0x57}, 16)),
 		logId:     Id(bytes.Repeat([]byte{0x4c}, 16)),
-		publicKey: key.Public().(ed25519.PublicKey),
+		publicKey: testIdentityPublicKey(key),
 	}
 	header := &protocol.RecordHeader{
 		EntryId:         bytes.Repeat([]byte{0x45}, 16),

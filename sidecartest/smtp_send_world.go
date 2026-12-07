@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -107,7 +106,7 @@ type SmtpSendWorld struct {
 
 	stateLock sync.Mutex
 	// the member's admitted devices' identity keys
-	devices map[sidecar.Id]ed25519.PublicKey
+	devices map[sidecar.Id][]byte
 	hosts   []*SmtpSendHost
 	events  []sidecar.SidecarEvent
 	notes   []*sidecar.RecordReachNote
@@ -116,7 +115,7 @@ type SmtpSendWorld struct {
 // One device of the member.
 type SmtpSendHost struct {
 	SidecarId sidecar.Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 	// Nil on a phone.
 	Prover     *FakeSmtpProver
 	ProverHost *sidecar.SmtpProverHost
@@ -175,7 +174,7 @@ func NewSmtpSendWorld(t testing.TB, settings *SmtpSendWorldSettings) *SmtpSendWo
 		newDialer:     settings.Dialer,
 		hold:          settings.Hold,
 		settle:        settings.Settle,
-		devices:       map[sidecar.Id]ed25519.PublicKey{},
+		devices:       map[sidecar.Id][]byte{},
 	}
 	self.rootCert, self.rootKey = self.certificate("Synthetic Send World Root", true, nil, nil)
 	self.Roots = x509.NewCertPool()
@@ -357,7 +356,7 @@ func (self *SmtpSendWorld) hostList() []*SmtpSendHost {
 }
 
 // The identity key of an admitted device of the member, nil for any other sidecar.
-func (self *SmtpSendWorld) MemberDeviceKey(sidecarId sidecar.Id) ed25519.PublicKey {
+func (self *SmtpSendWorld) MemberDeviceKey(sidecarId sidecar.Id) []byte {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.devices[sidecarId]
@@ -389,7 +388,11 @@ func (self *SmtpSendWorld) ReachNotes() []*sidecar.RecordReachNote {
 // logger. hold may be nil.
 func (self *SmtpSendWorld) AddHost(proverSettings *FakeSmtpProverSettings, hold *sidecar.SmtpStatusHold, log sidecar.Logger) *SmtpSendHost {
 	self.t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	seed := make([]byte, bridge.SigningSeedByteCount)
+	if _, err := rand.Read(seed); err != nil {
+		self.t.Fatal(err)
+	}
+	key, err := bridge.SigningKeyFromSeed(seed)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -397,7 +400,7 @@ func (self *SmtpSendWorld) AddHost(proverSettings *FakeSmtpProverSettings, hold 
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.devices[host.SidecarId] = key.Public().(ed25519.PublicKey)
+		self.devices[host.SidecarId] = key.PublicKey()
 	}()
 	store := NewFakeStore()
 	host.Pins = sidecar.NewSmtpPinStore(store.Root(), self.Settings, self.Clock, log)
@@ -490,7 +493,7 @@ func (self *SmtpSendHost) Sign(purpose string, signedType bridge.SignedType, bod
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  self.SidecarId.Bytes(),
-		Signature: SigningKeyOf(self.key).Sign(purpose, signedType, body),
+		Signature: self.key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

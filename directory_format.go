@@ -72,8 +72,9 @@ const (
 	// A card's items, at most one worker item and then runs, in at most DirectoryCardItemsByteCount.
 	DirectoryCardItemCount      = 16
 	DirectoryCardItemsByteCount = 16208
-	// A repo file: an announcement or a private marker.
-	DirectoryRepoFileByteCount = 4 * 1024
+	// A repo file: an announcement or a private marker, signed by the identity key's double signature (owner decision
+	// 821).
+	DirectoryRepoFileByteCount = 8 * 1024
 	// Cards and repo files pad in steps of this, so a card's size shows at most whether its sidecar has more than
 	// about two runs.
 	DirectoryFileStepByteCount = 2 * 1024

@@ -154,7 +154,10 @@ type GkmServiceSettings struct {
 	EpochsReplyMaxCount     int
 	EpochsReplyMaxByteCount int64
 	// The most bytes of a sealed GroupInfo inside an epoch object: §10.6 puts one there only at 16 leaves or fewer,
-	// under 50 KB (§10.6's sizes), so a larger one is refused, and above 16 leaves it goes to POST group-info.
+	// so a larger one is refused, and above 16 leaves it goes to POST group-info. 160 KiB: each leaf's credential
+	// carries the identity key whole and its double signature (QD-1733; owner decision 821), 5,261 B past the 207-B
+	// Ed25519 credential under which §10.6 prices a 16-leaf GroupInfo under 50 KB, so 10 leaves measure 79,924 B and
+	// 16 about 125 KB (§22.8's groups harness).
 	EpochGroupInfoMaxByteCount int64
 	// How long a group-info read stays cached for an epoch PUT's pointer check: §10.6's store operations price it as
 	// a "5 s cache". At most RepoCacheMaxTtl; non-positive caches nothing.
@@ -202,8 +205,8 @@ type GkmServiceSettings struct {
 	// §10.14's bound on one POST /gkm/groups/<id>/wraps/<g>/<c8> or recovery-wraps batch (QD-066): 256 deliveries, a
 	// format value whose default is the client's (sidecar.GkmSettings.WrapBatchMaxCount), so the two sides keep one.
 	WrapBatchMaxCount int
-	// The most bytes of one stored delivery a write or read takes: 8 KiB, past a LATE delivery's ~1.42 KB and a
-	// RecoveryWrap's (§10.6's sizes).
+	// The most bytes of one stored delivery a write or read takes: 8 KiB, past a LATE delivery's ~4.7 KB, its double
+	// signature included (owner decision 821), and a RecoveryWrap's (§10.6's sizes).
 	DeliveryMaxByteCount int64
 	// Deliveries one batch PUTs at once (QD-066: 16).
 	WrapPutConcurrency int
@@ -285,7 +288,7 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 
 		EpochsReplyMaxCount:        256,
 		EpochsReplyMaxByteCount:    8 * 1024 * 1024,
-		EpochGroupInfoMaxByteCount: 64 * 1024,
+		EpochGroupInfoMaxByteCount: 160 * 1024,
 		GroupInfoCacheTtl:          5 * time.Second,
 		GroupInfoCacheCount:        100 * 1000,
 		GroupInfoPointerLagCount:   16,

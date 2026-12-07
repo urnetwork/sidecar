@@ -124,10 +124,12 @@ func s9Run(ctx context.Context, run *sidecartest.ScenarioRun) error {
 	if err != nil {
 		return err
 	}
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return err
 	}
+	// the writer's identity key, the double key of key's seed (owner decision 821)
+	publicKey := sidecartest.IdentityPublicKeyOf(key)
 	sidecarId, memberId := sidecar.NewId(), sidecar.NewId()
 	if err := streams.Grant(vaultId, sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true, Deposit: true}); err != nil {
 		return err

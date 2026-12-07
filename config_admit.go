@@ -473,7 +473,7 @@ func configSidecarAdmitTargets(state *ConfigState, statement *configStatement) C
 	return admission.targets()
 }
 
-// A SidecarAdmit: this network; a sidecar_id never admitted, the Genesis's included; an Ed25519 identity key; a
+// A SidecarAdmit: this network; a sidecar_id never admitted, the Genesis's included; a double identity key (§6.9); a
 // member of this state or tags; a not_after above the entry's time for a tagged or ephemeral admission and none for a
 // member device; only known capability bits; and its signers' row.
 func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) error {
@@ -488,7 +488,7 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if state.sidecars[admission.sidecarId] != nil || bytes.Equal(state.genesis.GetOwnerSidecarId(), admission.sidecarId.Bytes()) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
 	}
-	if !configIdentityKeyValid(admit.GetIdentityPublicKey(), admit.GetIdentityAlg()) || admit.GetIdentityAlg() != configIdentityAlgEd25519 {
+	if !configIdentityKeyValid(admit.GetIdentityPublicKey(), admit.GetIdentityAlg()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
 	}
 	// capability bit 3, tag:enclave or a claimed enclave tag: the enclave rules alone judge it, under the enclaves

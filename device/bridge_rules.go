@@ -11,7 +11,7 @@
 package device
 
 import (
-	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -29,10 +29,13 @@ var ErrBridgeRulesMalformed = errors.New("bridge rules malformed")
 
 // The lengths ids, rule ids and keys take in the rules (§5, §17.8, §8.8).
 const (
-	bridgeRuleIdByteCount       = 16
-	bridgeRuleRuleIdByteCount   = 32
-	bridgeRuleGrantIdByteCount  = 32
-	bridgeRuleIdentityByteCount = 32
+	bridgeRuleIdByteCount      = 16
+	bridgeRuleRuleIdByteCount  = 32
+	bridgeRuleGrantIdByteCount = 32
+	// a link pins its target's identity key by its hash (D-TEAM-44), and for an app host its device client's Ed25519
+	// ClientKey whole
+	bridgeRuleIdentityByteCount  = bridge.SigningKeyHashSize
+	bridgeRuleClientKeyByteCount = ed25519.PublicKeySize
 	// §17.9: a share's pinned ShareKey is a double signing key (§6.9; owner decision 821)
 	bridgeRuleShareKeyByteCount = bridge.SigningPublicKeySize
 	// §17.4: one IPv4 /16 per network
@@ -328,12 +331,12 @@ func checkBridgeRuleLink(row string, link *bridge.BridgeRuleLink) error {
 	checks := []error{
 		checkBridgeRuleId(row, "target_client_id", link.GetTargetClientId(), bridgeRuleIdByteCount, false),
 		checkBridgeRuleId(row, "target_sidecar_id", link.GetTargetSidecarId(), bridgeRuleIdByteCount, false),
-		checkBridgeRuleId(row, "target_identity_public_key", link.GetTargetIdentityPublicKey(), bridgeRuleIdentityByteCount, false),
+		checkBridgeRuleId(row, "target_identity_key_sha256", link.GetTargetIdentityKeySha256(), bridgeRuleIdentityByteCount, false),
 		checkBridgeRuleId(row, "target_member_id", link.GetTargetMemberId(), bridgeRuleIdByteCount, true),
 		checkBridgeRuleId(row, "rule_id", link.GetRuleId(), bridgeRuleRuleIdByteCount, true),
 		checkBridgeRuleId(row, "share_id", link.GetShareId(), bridgeRuleIdByteCount, true),
 		checkBridgeRuleId(row, "target_network_id", link.GetTargetNetworkId(), bridgeRuleIdByteCount, true),
-		checkBridgeRuleId(row, "target_client_public_key", link.GetTargetClientPublicKey(), bridgeRuleIdentityByteCount, true),
+		checkBridgeRuleId(row, "target_client_public_key", link.GetTargetClientPublicKey(), bridgeRuleClientKeyByteCount, true),
 	}
 	for _, err := range checks {
 		if err != nil {
@@ -341,8 +344,9 @@ func checkBridgeRuleLink(row string, link *bridge.BridgeRuleLink) error {
 		}
 	}
 	if clientKey := link.GetTargetClientPublicKey(); 0 < len(clientKey) {
-		// a client key is never the identity key (§5.5), and all zero would read as no pin
-		if bytes.Equal(clientKey, link.GetTargetIdentityPublicKey()) || !bridgeRuleNonZero(clientKey) {
+		// all zero would read as no pin; that it is not the identity key's Ed25519 half (§5.5) the compiler checks,
+		// which holds the key the rules pin by hash
+		if !bridgeRuleNonZero(clientKey) {
 			return bridgeRulesFault(row, "a target_client_public_key that pins no client key")
 		}
 	}

@@ -153,7 +153,7 @@ func TestRecoverySignedStatementsVerifyFromTheirRow(t *testing.T) {
 		NetworkId:         header.GetNetworkId(),
 		SidecarId:         sidecarId,
 		IdentityPublicKey: bytes.Repeat([]byte{0x06}, bridge.SigningPublicKeyByteCount),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          memberId,
 	}
 	admitBody, err := proto.Marshal(admit)

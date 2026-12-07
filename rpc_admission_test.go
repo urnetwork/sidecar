@@ -54,7 +54,7 @@ func (self *testAdmissionAuthority) admit(sidecarId Id, identitySeed []byte, edi
 			SidecarId:         sidecarId.Bytes(),
 			AdmittedAt:        self.pin.GetVersion() + 1,
 			IdentityKeySha256: testSigningKeyHash(bytes.Clone(identityPublicKey)),
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          memberId.Bytes(),
 		},
 		MemberId:    memberId,
@@ -621,7 +621,7 @@ func TestCallAnsweredByAPeerRevokedMeanwhileFailsAtOnce(t *testing.T) {
 	if calls := testSentOfType(a, testCallType); len(calls) != 1 {
 		t.Errorf("a sent the call %d times, want once, its fresh Hello refused", len(calls))
 	}
-	if hellos := testSentOfType(a, protocol.MessageType_HELLO); len(hellos) != 2 {
+	if hellos := testSentMessages(a.sent(), protocol.MessageType_HELLO); len(hellos) != 2 {
 		t.Errorf("%d Hellos, want the first and the fresh one the state refused", len(hellos))
 	}
 	if a.subprotocol.peerVerified(b.clientId) {

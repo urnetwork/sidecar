@@ -24,10 +24,11 @@ const baseRowsMaxByteCount = 4 * 1024 * 1024
 var ErrBaseRefused = errors.New("base refused")
 
 // Checks a base entry and returns its header: entry's kind; its Signed, of type SIGNED_PROJECTION_HEADER under purpose
-// authority, verifying under signerPublicKey, the Ed25519 identity key of the config writer that signed it; the
-// header's network, version and prev_chain equal to the entry's; rows hashing to rows_sha256 at rows_byte_count bytes,
-// at most 4 MiB; folded_through below the entry's position; and, after a previous base, config_version and
-// folded_through each at least its own, so no base rolls back policy or the fold. previous is nil for base 1.
+// authority, verifying under signerPublicKey, the identity key (the double key, §6.9) of the config writer that signed
+// it; the header's network, version and prev_chain equal to the entry's; rows hashing to rows_sha256 at
+// rows_byte_count bytes, at most 4 MiB; folded_through below the entry's position; and, after a previous base,
+// config_version and folded_through each at least its own, so no base rolls back policy or the fold. previous is nil
+// for base 1.
 //
 // rows and the entry's body are read as received, never re-marshaled.
 func VerifyBaseKeyless(entry *AuthEntry, signerPublicKey []byte, rows []byte, previous *ProjectionHeader) (*ProjectionHeader, error) {

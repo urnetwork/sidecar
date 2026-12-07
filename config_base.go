@@ -483,7 +483,7 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 		identityKeySha256 := sidecar.GetIdentityKeySha256()
 		genesisDevice := bytes.Equal(sidecar.GetSidecarId(), state.genesis.GetOwnerSidecarId())
 		if !(len(identityKeySha256) == 0 && genesisDevice) &&
-			(len(identityKeySha256) != bridge.SigningKeyHashSize || (sidecar.GetIdentityAlg() != "" && sidecar.GetIdentityAlg() != configIdentityAlgEd25519)) {
+			(len(identityKeySha256) != bridge.SigningKeyHashSize || (sidecar.GetIdentityAlg() != "" && sidecar.GetIdentityAlg() != configIdentityAlgDouble)) {
 			return fmt.Errorf("rows: sidecars[%d].identity_key_sha256", i)
 		}
 		state.sidecars[sidecarId] = sidecar

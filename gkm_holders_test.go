@@ -7,7 +7,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -1099,11 +1098,11 @@ func TestKeyHoldersOverAConfigState(t *testing.T) {
 	rows.Sidecars = append(rows.Sidecars,
 		&bridge.SidecarRow{
 			SidecarId: device.sidecarId.Bytes(), AdmissionSigners: [][]byte{net.owner.sidecarId.Bytes()}, AdmittedAt: 1,
-			IdentityKeySha256: testSigningKeyHash(device.publicKey()), IdentityAlg: configIdentityAlgEd25519, MemberId: net.ownerMemberId.Bytes(),
+			IdentityKeySha256: testSigningKeyHash(device.publicKey()), IdentityAlg: configIdentityAlgDouble, MemberId: net.ownerMemberId.Bytes(),
 		},
 		&bridge.SidecarRow{
 			SidecarId: agentId.Bytes(), AdmissionSigners: [][]byte{delegationId[:]}, AdmittedAt: 1, NotAfter: notAfter,
-			IdentityKeySha256: testSigningKeyHash(agentKey.Public().(ed25519.PublicKey)), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
+			IdentityKeySha256: testSigningKeyHash(testIdentityPublicKey(agentKey)), IdentityAlg: configIdentityAlgDouble, TagIds: [][]byte{tagId.Bytes()},
 			DelegationId: delegationId[:], Sponsor: net.ownerMemberId.Bytes(),
 		},
 	)

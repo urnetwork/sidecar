@@ -10,7 +10,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -169,7 +168,7 @@ func TestServiceSettingsChangeKeepsTheHeadsOtherFields(t *testing.T) {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  net.owner.sidecarId.Bytes(),
-			Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: testIdentitySign(net.owner.key, purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

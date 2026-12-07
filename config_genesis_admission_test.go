@@ -23,14 +23,16 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A credential of device naming admissionSha256, signed by its identity key.
+// A credential of device naming admissionSha256, signed by its identity key. Its MLS signature key is an Ed25519 key
+// apart from the double identity key, as an engine's is: the seed's own Ed25519 key, which neither half of the double
+// key is.
 func (self *testWriterWorld) credential(device testWriterDevice, admissionSha256 []byte) *protocol.UrMlsCredential {
 	self.t.Helper()
 	signer := &sidecartest.FakeGkmSigner{SidecarId: device.sidecarId, PrivateKey: device.key}
 	encoded, err := sidecar.SignUrMlsCredential(&sidecar.UrMlsCredentialArgs{
 		SidecarId:             device.sidecarId,
 		IdentityPublicKey:     signer.PublicKey(),
-		MlsSignaturePublicKey: signer.PublicKey(),
+		MlsSignaturePublicKey: device.key.Public().(ed25519.PublicKey),
 		NotAfter:              self.clock.Now().Add(90 * 24 * time.Hour),
 		AdmissionSha256:       admissionSha256,
 	}, signer.Sign)
@@ -51,8 +53,8 @@ func (self *testWriterWorld) admitDevice(device testWriterDevice) [sha256.Size]b
 		Header:            self.header(),
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})
 	if _, err := self.api.AppendStatement(self.ctx, self.networkId, signedBytes); err != nil {
@@ -89,7 +91,7 @@ func TestBaseOnesOwnerRowNamesTheSignedGenesis(t *testing.T) {
 		t.Errorf("the first device's row names admission %x, want SHA-256(Signed Genesis) %x", row.GetAdmissionSha256(), genesisSha256)
 	}
 	if signers := row.GetAdmissionSigners(); len(signers) != 1 || !bytes.Equal(signers[0], world.owner.sidecarId.Bytes()) ||
-		!bytes.Equal(row.GetIdentityKeySha256(), testRowKeyHash(world.owner.key.Public().(ed25519.PublicKey))) ||
+		!bytes.Equal(row.GetIdentityKeySha256(), testRowKeyHash(sidecartest.IdentityPublicKeyOf(world.owner.key))) ||
 		!bytes.Equal(row.GetMemberId(), world.owner.memberId.Bytes()) {
 		t.Errorf("the first device's row: %v", row)
 	}

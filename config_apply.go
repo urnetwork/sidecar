@@ -399,7 +399,7 @@ func configParseGenesis(signedGenesis []byte) (*bridge.Genesis, error) {
 		return nil, fmt.Errorf("%w: genesis fields", ErrConfigEntryMalformed)
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		return nil, fmt.Errorf("%w: genesis: %w", ErrConfigEntryMalformed, err)
 	}
 	return genesis, nil
@@ -771,7 +771,7 @@ func (self *ConfigState) verifySigner(signed *bridge.Signed, purpose string, sig
 		if row := self.sidecars[sidecarId]; row != nil && !configIdentityKeyValid(identityKey, row.GetIdentityAlg()) {
 			return ConfigSigner{}, fmt.Errorf("%w: identity algorithm %q", ErrConfigSigner, row.GetIdentityAlg())
 		}
-		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, identityKey); err != nil {
 			return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSigner, err)
 		}
 		return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: sidecarId}, nil

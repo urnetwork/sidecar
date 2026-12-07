@@ -576,7 +576,7 @@ func TestGetIdentityReadsItsRecord(t *testing.T) {
 	key := make([]byte, ed25519.PublicKeySize)
 	reply := map[string]any{
 		"identity_public_key": base64.StdEncoding.EncodeToString(key),
-		"identity_alg":        "ed25519",
+		"identity_alg":        "mldsa65-ed25519",
 		"status":              "active",
 		"binding":             base64.StdEncoding.EncodeToString([]byte("synthetic-binding-3")),
 		"bindings": []string{
@@ -595,7 +595,7 @@ func TestGetIdentityReadsItsRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.SidecarId != sidecarId || record.IdentityAlg != "ed25519" || record.Status != "active" ||
+	if record.SidecarId != sidecarId || record.IdentityAlg != "mldsa65-ed25519" || record.Status != "active" ||
 		string(record.Binding) != "synthetic-binding-3" || len(record.Bindings) != 2 || string(record.Bindings[1]) != "synthetic-binding-2" {
 		t.Errorf("record %+v", record)
 	}
@@ -617,9 +617,9 @@ func TestGetIdentityReadsItsRecord(t *testing.T) {
 // api is untrusted: an answer about another sidecar, or with no key or status, is not taken.
 func TestGetIdentityRefusesAnotherSidecarsAnswer(t *testing.T) {
 	for _, body := range []string{
-		`{"sidecar_id":"` + NewId().String() + `","identity_public_key":"AAAA","identity_alg":"ed25519","status":"active"}`,
-		`{"identity_alg":"ed25519","status":"active"}`,
-		`{"identity_public_key":"AAAA","identity_alg":"ed25519"}`,
+		`{"sidecar_id":"` + NewId().String() + `","identity_public_key":"AAAA","identity_alg":"mldsa65-ed25519","status":"active"}`,
+		`{"identity_alg":"mldsa65-ed25519","status":"active"}`,
+		`{"identity_public_key":"AAAA","identity_alg":"mldsa65-ed25519"}`,
 	} {
 		api := newTestSidecarApi(t, answerWith(200, body))
 		if _, err := api.GetIdentity(context.Background(), NewId(), 0); !errors.Is(err, ErrSidecarApiReply) {
@@ -638,7 +638,7 @@ func TestGetIdentityRefusesAnotherSidecarsAnswer(t *testing.T) {
 func TestGetIdentityByClientNamesItsSidecar(t *testing.T) {
 	clientId := NewId()
 	sidecarId := NewId()
-	transport := answerWith(200, `{"sidecar_id":"`+sidecarId.String()+`","identity_public_key":"AAAA","identity_alg":"ed25519","status":"active","binding":"AAAA","bindings":["AAAA"]}`)
+	transport := answerWith(200, `{"sidecar_id":"`+sidecarId.String()+`","identity_public_key":"AAAA","identity_alg":"mldsa65-ed25519","status":"active","binding":"AAAA","bindings":["AAAA"]}`)
 	api := newTestSidecarApi(t, transport)
 
 	record, err := api.GetIdentityByClient(context.Background(), clientId)
@@ -658,7 +658,7 @@ func TestGetIdentityByClientNamesItsSidecar(t *testing.T) {
 	if apiErr := asSidecarApiError(t, err); apiErr.Status != 404 {
 		t.Errorf("%+v", apiErr)
 	}
-	unnamed := newTestSidecarApi(t, answerWith(200, `{"identity_public_key":"AAAA","identity_alg":"ed25519","status":"active"}`))
+	unnamed := newTestSidecarApi(t, answerWith(200, `{"identity_public_key":"AAAA","identity_alg":"mldsa65-ed25519","status":"active"}`))
 	if _, err := unnamed.GetIdentityByClient(context.Background(), clientId); !errors.Is(err, ErrSidecarApiReply) {
 		t.Errorf("err %v", err)
 	}

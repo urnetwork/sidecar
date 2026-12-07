@@ -399,9 +399,10 @@ func TestResolveEgressRechecksThePrincipalPerFlow(t *testing.T) {
 	}
 }
 
-// The seam key of a test seed (protocol/bridge's signing seam): a switch track changes this line, not each test's key.
+// The seam key of a test seed (protocol/bridge's signing seam): the double key of the seed, its signatures
+// deterministic.
 func principalSeamKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
+	key, err := bridge.TestSigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}

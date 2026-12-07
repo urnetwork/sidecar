@@ -225,13 +225,9 @@ func TestAShareLinkIsSignedByItsShareSigner(t *testing.T) {
 	}
 }
 
-// The seam key of a test seed (protocol/bridge's signing seam): a switch track changes this line, not each test's key.
+// The seam key of a test seed (protocol/bridge's signing seam): the double key, deterministic (testSigningKeyFromSeed).
 func bridgeTestSeamKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
-	if err != nil {
-		panic(err)
-	}
-	return key
+	return testSigningKeyFromSeed(seed)
 }
 
 // The seam key of a fixture's decision-821 key, which fixtures outside this area still hold as an Ed25519 key.

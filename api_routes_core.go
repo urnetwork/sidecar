@@ -372,9 +372,9 @@ func (self *SidecarApi) Bind(ctx context.Context, signedBinding []byte) (int64, 
 // caller's pin, so api stays untrusted.
 type SidecarIdentityRecord struct {
 	SidecarId Id
-	// The Ed25519 identity public key as api holds it.
+	// The identity public key as api holds it: the double key's 1,984 bytes (§6.9).
 	IdentityPublicKey []byte
-	// "ed25519" in v0 (owner decision 44).
+	// "mldsa65-ed25519", the one value (owner decision 821).
 	IdentityAlg string
 	// The identity's status as api holds it, such as active or revoked: a candidate, never authority.
 	Status string

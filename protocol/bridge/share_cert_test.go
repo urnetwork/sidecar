@@ -13,6 +13,7 @@ package bridge
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -530,13 +531,15 @@ func testShareDelegationVectorCases(t testing.TB) []*testDelegationCase {
 	add("a cert whose ml-dsa-65 half is changed", testShareSign(t, testShareSignerKey, testShareId, signerKeyId,
 		SignedType_SIGNED_WINDOW_DELEGATION, bodyWith(spoiledCert), signerPublicKey), "cert signature")
 
-	// the form before owner decision 821: a ShareSigner of an Ed25519 key alone, certified and signing alone
-	seamSigner := testSeamKey(testShareSignerSeed)
-	seamKeyId := sha256.Sum256(seamSigner.PublicKey())
-	seamBody := bodyWith(certFor(seamSigner.PublicKey()))
+	// the form before owner decision 821: a ShareSigner of an Ed25519 key alone, certified and signing alone, the raw key
+	// of its seed, which nothing signs with any more
+	singleSigner := ed25519.NewKeyFromSeed(testShareSignerSeed)
+	singlePublicKey := singleSigner.Public().(ed25519.PublicKey)
+	singleKeyId := sha256.Sum256(singlePublicKey)
+	singleBody := bodyWith(certFor(singlePublicKey))
 	add("an Ed25519 signer alone", testDelegationMarshal(t, &Signed{
-		Body: seamBody, SignerId: testShareId, KeyId: seamKeyId[:], Type: uint32(SignedType_SIGNED_WINDOW_DELEGATION),
-		Signature: seamSigner.Sign(SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, seamBody),
+		Body: singleBody, SignerId: testShareId, KeyId: singleKeyId[:], Type: uint32(SignedType_SIGNED_WINDOW_DELEGATION),
+		Signature: ed25519.Sign(singleSigner, SignedBytes(SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, singleBody)),
 	}), "cert malformed")
 	return cases
 }

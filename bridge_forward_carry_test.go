@@ -1,3 +1,5 @@
+//go:build !sidecar_http
+
 // The contract carry (R-PROTO-6; §17.9's sign and cost rows; owner decision 821). A window client's delegation goes
 // to api in its CreateContract, out of band, and api copies it unchanged into StoredContract.window_delegation. The
 // Contract around those bytes then reaches the host in the head Pack's contract frame: one H1 transport message of at

@@ -166,7 +166,7 @@ message BridgeRuleEntry {
 message BridgeRuleLink {
   bytes target_client_id = 1;              // its current client, by §5's binding
   bytes target_sidecar_id = 2;
-  bytes target_identity_public_key = 3;    // pinned through its SidecarAdmit
+  bytes target_identity_key_sha256 = 3;    // its identity key's hash (D-TEAM-44), which its binding's key must match
   bytes target_member_id = 4;              // the member whose device it is, which a MemberRevoke names; empty if tagged
   bytes rule_id = 5;                       // the BridgeRoute that advertises it; empty for an overlay address
   uint32 weight = 6;                       // its rendezvous weight (D-BRIDGE-9), at least 1

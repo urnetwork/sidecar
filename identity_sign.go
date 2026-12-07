@@ -119,13 +119,15 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 	return "", false
 }
 
-// §6.9's Signed over body, as signedType under purpose, by this sidecar's identity key, signer_id its sidecar_id.
-// Refuses, before reading any key, a pair the identity key does not sign (ErrSidecarSignRefused) and, on a read_only
-// device, a statement verifiers refuse from one (ErrSidecarSignReadOnly); on a device recovering by code, anything but
-// its ReaderKey and its sign-out until its recovery anchor passes (ErrSidecarRecoveryUnanchored); answers a clean
-// error wrapping ErrSidecarStoreLocked while Locked, and ErrSidecarNoIdentity before enrollment. agentId is the
-// caller's provenance label (source = agent_asserted, §5.5) and selects no key: an agent's subkey signs only sealed
-// provenance (SignProvenance), never a statement, so the identity key signs whatever it names. body is copied.
+// §6.9's Signed over body, as signedType under purpose, by this sidecar's identity key, signer_id its sidecar_id and
+// key_id empty: the double signature, Ed25519 and ML-DSA-65, 3,373 bytes, its ML-DSA half hedged, so two signings of
+// one body differ and each verifies (owner decision 821). Refuses, before reading any key, a pair the identity key
+// does not sign (ErrSidecarSignRefused) and, on a read_only device, a statement verifiers refuse from one
+// (ErrSidecarSignReadOnly); on a device recovering by code, anything but its ReaderKey and its sign-out until its
+// recovery anchor passes (ErrSidecarRecoveryUnanchored); answers a clean error wrapping ErrSidecarStoreLocked while
+// Locked, and ErrSidecarNoIdentity before enrollment. agentId is the caller's provenance label (source =
+// agent_asserted, §5.5) and selects no key: an agent's subkey signs only sealed provenance (SignProvenance), never a
+// statement, so the identity key signs whatever it names. body is copied.
 func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
 	expectedPurpose, ok := sidecarIdentitySignedPurpose(signedType)
 	if !ok {
@@ -164,11 +166,14 @@ func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []b
 		return nil, fmt.Errorf("sign: %w", err)
 	}
 	defer record.keys.erase()
-	identityKey, err := bridge.SigningKeyFromSeed(record.keys.identitySeed)
+	identityKey, err := bridge.NewSigningKey(record.keys.identitySeed)
 	if err != nil {
 		return nil, fmt.Errorf("sign: %w", err)
 	}
-	signature := identityKey.Sign(purpose, signedType, body)
+	signature, err := identityKey.Sign(purpose, signedType, body)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
 	if agentId != nil && self.log.V(2).Enabled() {
 		self.log.Infof("[identity]signed type %#x for agent %s", int32(signedType), agentId.String())
 	}
@@ -189,16 +194,17 @@ func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []b
 // D-TEAM-44). A base header; every statement the forwarding role's posture applies as a denial between compiles on
 // its signer's identity key (§17.8's forwarding roles): a SidecarRevoke, MemberRevoke, Suspend, GrantRevoke,
 // BridgeWithdraw and DelegationRevoke, and a Delegation, whose forwarding kind supersedes the older key; an
-// Unsuspend, as QD-1732 lists it; and a WindowDelegation, which a host checks under the subject's
-// BridgeIdentity.identity_key_sha256 (§17.9's verify). A statement outside these carries none: its verifiers find
-// the key by its row's hash (SigningKeyStore).
+// Unsuspend, as QD-1732 lists it; a WindowDelegation, which a host checks under the subject's
+// BridgeIdentity.identity_key_sha256 (§17.9's verify); and an enclave's setup statement, which an incarnation hands
+// members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736). A statement
+// outside these carries none: its verifiers find the key by its row's hash (SigningKeyStore).
 func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 	switch signedType {
 	case bridge.SignedType_SIGNED_PROJECTION_HEADER,
 		bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_MEMBER_REVOKE, bridge.SignedType_SIGNED_SUSPEND,
 		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW,
 		bridge.SignedType_SIGNED_DELEGATION_REVOKE, bridge.SignedType_SIGNED_DELEGATION,
-		bridge.SignedType_SIGNED_WINDOW_DELEGATION:
+		bridge.SignedType_SIGNED_WINDOW_DELEGATION, bridge.SignedType_SIGNED_ENCLAVE_SETUP:
 		return true
 	}
 	return false
