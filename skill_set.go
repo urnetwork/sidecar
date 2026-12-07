@@ -17,6 +17,12 @@ var skillApprovalsText string
 
 const SkillApprovalsName = "sidecar-approvals"
 
+//go:embed skill/sidecar-mail/SKILL.md
+var skillMailText string
+
+// The Mail area's directory and exact reader name.
+const SkillMailName = "sidecar-mail"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -33,6 +39,7 @@ var sidecarSkills = []SidecarSkill{
 	{Name: SkillName, WhenToRead: "for agent identity, summaries, and threads", source: skillTextSource},
 	{Name: SkillGitName, WhenToRead: "for repository discovery, Git access, and file-mode storage", source: skillGitText},
 	{Name: SkillApprovalsName, WhenToRead: "for outward actions and pending approvals", source: skillApprovalsText},
+	{Name: SkillMailName, WhenToRead: "for inbox summaries, reading messages, and mail approvals", source: skillMailText},
 	{
 		Name:       SupportSkillName,
 		WhenToRead: "to report a problem to URnetwork support or read its replies",
