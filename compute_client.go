@@ -453,15 +453,27 @@ func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendB
 	return encoded, nil
 }
 
-// Reads and names the recent UTC window under a single enrolled scope. The app encodes its result
-// under the same scope. The daemon and tools take the checked, typed view.
 func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, encode func(*ComputeSpendView, error) error) (*ComputeSpendView, error) {
+	return self.readRecentSpend(ctx, by, computeSpendReadOptions{encode: encode})
+}
+
+type computeSpendReadOptions struct {
+	consent      *computeSpendPermission
+	encode       func(*ComputeSpendView, error) error
+	releaseCheck *func() error
+}
+
+// Reads and names the recent UTC window under one enrolled scope. Tool-specific consent and the app's
+// encoded reply stay within that scope.
+func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendBy, options computeSpendReadOptions) (*ComputeSpendView, error) {
+	caller := ctx
 	api, err := self.api()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := self.bounded(ctx)
 	defer cancel()
+	deadline, bounded := ctx.Deadline()
 	stopOnClose := context.AfterFunc(self.ctx, cancel)
 	defer stopOnClose()
 	if err := ctx.Err(); err != nil {
@@ -498,9 +510,10 @@ func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, e
 		stopOnGenerationEnd := context.AfterFunc(generation.ctx, cancel)
 		defer stopOnGenerationEnd()
 	}
+	permission := options.consent
 	// checkCurrent reads the committed identity with enrollment excluded on a real Sidecar.
-	checkCurrent := func() error {
-		if err := ctx.Err(); err != nil {
+	checkCurrent := func(checkCtx context.Context) error {
+		if err := checkCtx.Err(); err != nil {
 			return err
 		}
 		if self.isClosed() {
@@ -531,6 +544,9 @@ func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, e
 				return errComputeSpendScope
 			}
 		}
+		if permission != nil && !permission.current(core, api, identity, epoch) {
+			return ErrComputeSpendNotConsentedDevice
+		}
 		current := self.host.currentIdentity()
 		_, currentEpoch := api.currentBearer()
 		if !computeSpendIdentityMatches(identity, current) || currentEpoch != epoch {
@@ -541,11 +557,11 @@ func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, e
 			return errComputeSpendScope
 		default:
 		}
-		return ctx.Err()
+		return checkCtx.Err()
 	}
 	// Admission is serialized with the durable binding commit. The transport and the labeler run outside this lock.
-	lockScope := func() (func(), error) {
-		if err := ctx.Err(); err != nil {
+	lockScope := func(checkCtx context.Context) (func(), error) {
+		if err := checkCtx.Err(); err != nil {
 			return nil, err
 		}
 		release := func() {}
@@ -553,10 +569,10 @@ func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, e
 			// Concurrent reads wait for each other's scope check. An enrollment in progress still refuses admission.
 			select {
 			case self.spendScopeGate <- struct{}{}:
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			case <-checkCtx.Done():
+				return nil, checkCtx.Err()
 			}
-			if err := ctx.Err(); err != nil {
+			if err := checkCtx.Err(); err != nil {
 				<-self.spendScopeGate
 				return nil, err
 			}
@@ -569,14 +585,14 @@ func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, e
 				<-self.spendScopeGate
 			}
 		}
-		if err := checkCurrent(); err != nil {
+		if err := checkCurrent(checkCtx); err != nil {
 			release()
 			return nil, err
 		}
 		return release, nil
 	}
 	admit := func() error {
-		release, err := lockScope()
+		release, err := lockScope(ctx)
 		if err == nil {
 			release()
 		}
@@ -591,16 +607,33 @@ func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, e
 	if err == nil {
 		view = self.labeler(ctx).SpendView(spend)
 	}
-	if encode != nil {
-		err = encode(view, err)
+	if options.encode != nil {
+		err = options.encode(view, err)
 	}
-	release, scopeErr := lockScope()
+	release, scopeErr := lockScope(ctx)
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
 	defer release()
 	if err != nil {
 		return nil, err
+	}
+	if options.releaseCheck != nil {
+		// A server may shape its envelope after this read ends. Keep its original caller lifetime
+		// and absolute deadline, while checking the same identity, generation and permission.
+		*options.releaseCheck = func() error {
+			checkCtx := caller
+			if bounded {
+				deadlineCtx, stop := context.WithDeadline(caller, deadline)
+				defer stop()
+				checkCtx = deadlineCtx
+			}
+			release, err := lockScope(checkCtx)
+			if err == nil {
+				release()
+			}
+			return err
+		}
 	}
 	return view, nil
 }

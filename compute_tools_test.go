@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,10 +27,8 @@ import (
 
 // A tools host over a compute client: whether it is the person's consented device, and CACL's view where set.
 type testComputeToolHost struct {
-	client    *ComputeClient
-	transport *scriptedApiTransport
-	consented bool
-	left      *ComputeBudgetLeft
+	client *ComputeClient
+	left   *ComputeBudgetLeft
 }
 
 func (self *testComputeToolHost) ComputeClient() (*ComputeClient, error) {
@@ -40,16 +39,27 @@ func (self *testComputeToolHost) ComputeClient() (*ComputeClient, error) {
 }
 
 func (self *testComputeToolHost) ComputeConsentedDevice() (bool, error) {
-	return self.consented, nil
+	return false, nil
 }
 
 func (self *testComputeToolHost) ComputeBudgetLeft(ctx context.Context, agentId Id) (*ComputeBudgetLeft, error) {
 	return self.left, nil
 }
 
-// A compute client whose balance route answers state with large, distinct figures, and whose spend route answers by
-// model with one catalog id no signed source names and one member the config names.
-func newTestComputeToolHost(t *testing.T, state ComputeAccountState, memberId Id) *testComputeToolHost {
+// A compute client whose balance route answers state with large, distinct figures.
+func newTestComputeToolHost(t *testing.T, state ComputeAccountState) *testComputeToolHost {
+	t.Helper()
+	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, fmt.Sprintf(`{"available_nano_usd":987654321098,"held_nano_usd":123456789,"balance_nano_usd":987777777777,`+
+				`"promo_nano_usd":0,"state":%q,"version":7,"may_buy":true,"sales_open":true,"update_time_ms":1795000000000}`, state)
+		},
+	})
+	host := newTestComputeHost(t, transport)
+	return &testComputeToolHost{client: newTestComputeClient(t, host, nil)}
+}
+
+func testComputeToolSpendBody(t *testing.T) string {
 	t.Helper()
 	days := make([]*ComputeSpendFigures, 30)
 	for index := range days {
@@ -63,25 +73,186 @@ func newTestComputeToolHost(t *testing.T, state ComputeAccountState, memberId Id
 		Kind: ComputeChargeKindInference, Total: total, Days: days,
 		Rows: []*ComputeSpendRow{{CatalogId: &catalogId, Total: total, Days: days}},
 	}
-	spend := testRecentComputeSpendBody(t, ComputeSpendByModel, len(days), line)
-	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
-		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
-			return http.StatusOK, fmt.Sprintf(`{"available_nano_usd":987654321098,"held_nano_usd":123456789,"balance_nano_usd":987777777777,`+
-				`"promo_nano_usd":0,"state":%q,"version":7,"may_buy":true,"sales_open":true,"update_time_ms":1795000000000}`, state)
-		},
-		"GET /compute/spend": func(request *http.Request, body []byte) (int, string) {
-			return http.StatusOK, spend
-		},
-	})
-	host := newTestComputeHost(t, transport)
-	host.api.SetByJwt(testRecentComputeToken(host.currentIdentity()))
-	sources := &ComputeLabelSources{
-		Members: func(ctx context.Context) (map[Id]string, error) {
-			return map[Id]string{memberId: "alice@example.com"}, nil
-		},
-		Catalog: func(ctx context.Context) (map[string]bool, error) { return map[string]bool{}, nil },
+	return testRecentComputeSpendBody(t, ComputeSpendByModel, len(days), line)
+}
+
+// Like the hosted MCP network, this host embeds the actual owning Sidecar.
+type testConsentedComputeToolHost struct {
+	*Sidecar
+	client       *ComputeClient
+	beforeClient func()
+}
+
+func (self *testConsentedComputeToolHost) ComputeClient() (*ComputeClient, error) {
+	if self.beforeClient != nil {
+		self.beforeClient()
 	}
-	return &testComputeToolHost{client: newTestComputeClient(t, host, sources), transport: transport, consented: true}
+	return self.client, nil
+}
+
+type testComputeToolConsentWorld struct {
+	host   *testConsentedComputeToolHost
+	config *ConfigClient
+	revoke func()
+	bind   func(int64)
+}
+
+func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTransport, sources *ComputeLabelSources) *testComputeToolConsentWorld {
+	t.Helper()
+	world := newTestConfigClientWorld(t)
+	_, device := world.net.consentedMember("compute spender")
+	world.publish()
+	config := world.client(nil)
+	world.caughtUp(config)
+	networkId := world.net.networkId
+	instance, secrets := newIdentityTestSecrets(t, networkId)
+	core := newSidecarBase(nil, cheapKeychainSettings())
+	core.ctx, core.instance, core.networkId = t.Context(), instance, &networkId
+	core.sidecarApi = newTestSidecarApi(t, transport)
+	core.authorities.authority = config.Authority()
+	connectId := NewId()
+	bind := func(generation int64) {
+		core.enrollLock.Lock()
+		defer core.enrollLock.Unlock()
+		// This fixture signs the same identity into each generation, with real fresh ClientKeys.
+		clientKeySeed, err := newSidecarKeySeed(cryptorand.Reader, "test compute spend client")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := &sidecarIdentityKeys{identitySeed: device.key.Seed(), clientKeySeed: clientKeySeed}
+		defer keys.erase()
+		binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+			NetworkId: networkId, SidecarId: device.sidecarId, ClientId: NewId(), Generation: generation, IssuedAt: testApiNow,
+		}, keys.identitySeed, keys.clientKeySeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := persistSidecarIdentity(secrets, keys, binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.RecordNetwork(SidecarNetworkRecord{
+			NetworkId: networkId, SidecarId: device.sidecarId, ClientId: identity.ClientId, Generation: generation,
+			ConnectInstanceId: connectId,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		generationCtx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		core.setIdentity(secrets, identity)
+		core.stateLock.Lock()
+		previous := core.generation
+		core.generation = &sidecarGeneration{identity: identity, generation: generation, ctx: generationCtx, cancel: cancel}
+		core.stateLock.Unlock()
+		core.sidecarApi.SetByJwt(testRecentComputeToken(identity))
+		if previous != nil {
+			previous.cancel()
+		}
+	}
+	bind(1)
+	revoke := func() {
+		world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+			world.net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		world.publish()
+		if err := config.CatchUp(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.caughtUp(config)
+	}
+	client := newTestComputeClient(t, core, sources)
+	return &testComputeToolConsentWorld{
+		host: &testConsentedComputeToolHost{Sidecar: core, client: client}, config: config, revoke: revoke, bind: bind,
+	}
+}
+
+func TestComputeSpendToolDiscardsARevokedScope(t *testing.T) {
+	for _, phase := range []string{"before legacy retry", "while naming", "after preparing the response"} {
+		t.Run(phase, func(t *testing.T) {
+			var world *testComputeToolConsentWorld
+			answer := testComputeToolSpendBody(t)
+			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+				computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
+					if phase == "before legacy retry" && request.URL.Query().Has("days") {
+						world.revoke()
+						return http.StatusBadRequest, testComputeSpendLegacyRefusal
+					}
+					return http.StatusOK, answer
+				},
+			})
+			world = newTestComputeToolConsentWorld(t, transport, &ComputeLabelSources{
+				Members: func(context.Context) (map[Id]string, error) {
+					if phase == "while naming" {
+						world.revoke()
+					}
+					return nil, nil
+				},
+			})
+			core := world.host.Sidecar
+			current := core.runningGeneration()
+			authority := core.authority()
+			verified := world.config.State()
+			_, epoch := core.sidecarApi.currentBearer()
+			tools := NewComputeTools(world.host)
+			switch phase {
+			case "while naming":
+				tool := &computeHarnessTool{tools: tools, name: HarnessToolComputeSpend}
+				call := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal}
+				result, err := tool.Execute(harnessCallContext(t.Context(), call), "call", []byte(`{"by":"model"}`), nil)
+				if result != nil || err != ErrComputeSpendNotConsentedDevice {
+					t.Fatalf("the Harness kept a revoked result: %v", err)
+				}
+			case "after preparing the response":
+				view, check, err := tools.SpendViewWithReleaseCheck(t.Context(), ComputeSpendByModel)
+				if err != nil || view == nil || check == nil {
+					t.Fatalf("the consented scope could not stage its result: %v", err)
+				}
+				if err := check(); err != nil {
+					t.Fatalf("the original caller remained live after the read: %v", err)
+				}
+				world.revoke()
+				if err := check(); err != ErrComputeSpendNotConsentedDevice {
+					t.Fatalf("the shaped result's scope did not expire: %v", err)
+				}
+			default:
+				view, err := tools.SpendView(t.Context(), ComputeSpendByModel)
+				if view != nil || err != ErrComputeSpendNotConsentedDevice {
+					t.Fatalf("the legacy read kept a revoked scope: %v", err)
+				}
+			}
+			_, epochAfter := core.sidecarApi.currentBearer()
+			if transport.requestCount() != 1 || core.authority() != authority || world.config.State() == verified ||
+				core.runningGeneration() != current || current.ctx.Err() != nil || epochAfter != epoch {
+				t.Fatal("the fixture must revoke verified consent on the same live credential")
+			}
+		})
+	}
+}
+
+func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
+	transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
+	world := newTestComputeToolConsentWorld(t, transport, nil)
+	before := world.host.Sidecar.Identity()
+	world.host.beforeClient = func() {
+		world.host.beforeClient = nil
+		world.bind(2)
+	}
+	tools := NewComputeTools(world.host)
+	if view, err := tools.SpendView(t.Context(), ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
+		transport.requestCount() != 0 {
+		t.Fatalf("the preflight borrowed the later credential: %v", err)
+	}
+	current := world.host.Sidecar.Identity()
+	if current.Generation != before.Generation+1 || current.ClientId == before.ClientId {
+		t.Fatal("the fixture did not change the binding")
+	}
+	view, err := tools.SpendView(t.Context(), ComputeSpendByModel)
+	if err != nil || view == nil || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
+		t.Fatalf("a fresh read under the later credential: %v", err)
+	}
+	request, _ := transport.onlyRequest(t)
+	if request.Header.Get("Authorization") != "Bearer "+testRecentComputeToken(current) {
+		t.Fatal("the fresh read used another credential")
+	}
 }
 
 // compute_balance says whether the network can pay and the agent's budget, its caps from the Harness's spec and what
@@ -89,7 +260,7 @@ func newTestComputeToolHost(t *testing.T, state ComputeAccountState, memberId Id
 func TestComputeBalanceToolHidesTheNetworksBalance(t *testing.T) {
 	ctx := context.Background()
 	for _, state := range []ComputeAccountState{ComputeAccountStateActive, ComputeAccountStateLow, ComputeAccountStateGrace, ComputeAccountStateSuspended} {
-		tools := NewComputeTools(newTestComputeToolHost(t, state, NewId()))
+		tools := NewComputeTools(newTestComputeToolHost(t, state))
 		answer, err := tools.BalanceAnswer(ctx, NewId(), &HarnessBudget{DayNanoUsd: 5_000_000_000, MonthNanoUsd: 50_000_000_000})
 		if err != nil {
 			t.Fatal(err)
@@ -105,7 +276,7 @@ func TestComputeBalanceToolHidesTheNetworksBalance(t *testing.T) {
 			}
 		}
 	}
-	host := newTestComputeToolHost(t, ComputeAccountStateActive, NewId())
+	host := newTestComputeToolHost(t, ComputeAccountStateActive)
 	left, capNanoUsd := int64(1_500_000_000), int64(5_000_000_000)
 	host.left = &ComputeBudgetLeft{Day: &ComputeBudgetPeriodLeft{CapNanoUsd: &capNanoUsd, LeftNanoUsd: &left}}
 	answer, err := NewComputeTools(host).BalanceAnswer(ctx, NewId(), nil)
@@ -151,28 +322,31 @@ func TestComputeSpendToolOnlyOnTheConsentedDevice(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	host := newTestComputeToolHost(t, ComputeAccountStateActive, NewId())
-	host.consented = false
-	if _, err := NewComputeTools(host).SpendView(ctx, ComputeSpendByModel); !errors.Is(err, ErrComputeSpendNotConsentedDevice) ||
-		host.transport.requestCount() != 0 {
-		t.Fatalf("not the consented device: %v", err)
-	}
-	host.consented = true
-	view, err := NewComputeTools(host).SpendView(ctx, ComputeSpendByModel)
+	transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
+	world := newTestComputeToolConsentWorld(t, transport, nil)
+	tools := NewComputeTools(world.host)
+	view, err := tools.SpendView(ctx, ComputeSpendByModel)
 	if err != nil || view == nil || len(view.Lines) != 1 || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
 		t.Fatalf("the consented device: %+v %v", view, err)
 	}
-	request, _ := host.transport.onlyRequest(t)
+	request, _ := transport.onlyRequest(t)
 	if request.URL.RawQuery != "by=model&days=30" {
 		t.Fatal("the consented tool did not request the hosted 30-day view")
+	}
+	world.revoke()
+	if view, err := tools.SpendView(ctx, ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
+		transport.requestCount() != 1 {
+		t.Fatalf("a revoked device reached Spend: %v", err)
 	}
 }
 
 // A model's label no signed source vouches for reaches the model between the untrusted-data markers, written by the
 // broker, and the tool's result taints nothing; the figures are to the cent, after their refunds.
 func TestComputeSpendToolMarksUnsignedLabels(t *testing.T) {
-	host := newTestComputeToolHost(t, ComputeAccountStateActive, NewId())
-	view, err := NewComputeTools(host).SpendView(context.Background(), ComputeSpendByModel)
+	transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
+	world := newTestComputeToolConsentWorld(t, transport, nil)
+	tool := &computeHarnessTool{tools: NewComputeTools(world.host), name: HarnessToolComputeSpend}
+	view, err := tool.tools.SpendView(context.Background(), ComputeSpendByModel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +359,6 @@ func TestComputeSpendToolMarksUnsignedLabels(t *testing.T) {
 		!strings.Contains(text, "last 30 days $3.00") || !strings.Contains(text, "Totals are since the first charge, on 2026-01-02.") {
 		t.Errorf("the figures:\n%s", text)
 	}
-	tool := &computeHarnessTool{tools: NewComputeTools(host), name: HarnessToolComputeSpend}
 	call := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal}
 	result, err := tool.Execute(harnessCallContext(context.Background(), call), "call-1", []byte(`{"by":"model"}`), nil)
 	if err != nil || result.Trust != HarnessToolTrusted || !strings.Contains(result.Text, marked) ||
@@ -208,7 +381,7 @@ func TestComputeBudgetRaiseToolFilesKind21(t *testing.T) {
 	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect {
 		return &testComputeEffect{}
 	}
-	host := newTestComputeToolHost(t, ComputeAccountStateActive, NewId())
+	host := newTestComputeToolHost(t, ComputeAccountStateActive)
 	tool := &computeHarnessTool{tools: NewComputeTools(host), name: HarnessToolComputeBudgetRaise}
 	if tool.Tier() != HarnessToolTierOutward || tool.Mode() != HarnessToolSequential {
 		t.Errorf("tier %s, mode %s", tool.Tier(), tool.Mode())

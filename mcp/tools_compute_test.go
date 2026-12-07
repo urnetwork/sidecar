@@ -9,10 +9,19 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -100,5 +109,199 @@ func TestComputeSpendOnlyOnTheConsentedDevice(t *testing.T) {
 	}
 	if _, err := mcpComputeSpend(ctx, nil, &mcpComputeSpendIn{}); !errors.Is(err, errMcpComputeUnavailable) {
 		t.Errorf("no call: %v", err)
+	}
+}
+
+type testMcpSpendPlatform struct {
+	sidecar.SidecarApiPlatform
+	roundTrip func(*http.Request) (*http.Response, error)
+}
+
+func (self *testMcpSpendPlatform) ApiTransport() http.RoundTripper {
+	return self
+}
+
+func (self *testMcpSpendPlatform) RoundTrip(request *http.Request) (*http.Response, error) {
+	return self.roundTrip(request)
+}
+
+type testMcpSpendNetwork struct {
+	*mcpSidecarNetwork
+	matched func()
+	once    sync.Once
+}
+
+func (self *testMcpSpendNetwork) SecretMatcher() (*sidecar.SecretMatcher, error) {
+	matcher, err := self.mcpSidecarNetwork.SecretMatcher()
+	if err == nil {
+		self.once.Do(self.matched)
+	}
+	return matcher, err
+}
+
+func TestComputeSpendCatalogChecksTheShapedResult(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), sidecartest.Scaled(30*time.Second))
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	tier, err := net.AdmissionTier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission := sidecartest.NewAdmissionNet(t, tier)
+	t.Cleanup(admission.Close)
+	settings := sidecar.DefaultSidecarSettings()
+	device, err := net.AddSidecarIn("mcp spend", admission.NetworkId(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	days := make([]string, 30)
+	for index := range days {
+		days[index] = time.Date(2026, time.January, 2+index, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+	}
+	platform := settings.Connect.Platform.(sidecar.SidecarApiPlatform)
+	transport := platform.ApiTransport()
+	var requests atomic.Int32
+	// Keep enrollment, bearer verification and every other route on the in-process test platform.
+	withSpend := &testMcpSpendPlatform{SidecarApiPlatform: platform, roundTrip: func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/compute/spend" {
+			return transport.RoundTrip(request)
+		}
+		network, _, _, ok := device.Api.TokenClient(strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer "))
+		by := request.URL.Query().Get("by")
+		if !ok || network != admission.NetworkId() || request.Method != http.MethodGet || request.URL.Query().Get("days") != "30" ||
+			(by != "model" && by != "provider") {
+			return nil, errors.New("unexpected Spend request")
+		}
+		requests.Add(1)
+		data, err := json.Marshal(map[string]any{
+			"by": by, "days": days, "first_charge_day": days[0], "held_nano_usd": 17, "update_time_ms": 1, "lines": []any{},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(string(data))),
+		}, nil
+	}}
+	restartSettings, connectSettings := *settings, *settings.Connect
+	connectSettings.Platform = withSpend
+	restartSettings.Connect = &connectSettings
+	device.Settings = &restartSettings
+	if err := device.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.AwaitState(ctx, sidecar.SidecarStateOnline); err != nil {
+		t.Fatal(err)
+	}
+	core := device.Sidecar()
+	identity := core.Identity()
+	if identity == nil || identity.NetworkId != admission.NetworkId() {
+		t.Fatal("the hosted Sidecar is not enrolled in the test network")
+	}
+	owner := admission.Owner()
+	admission.AdmitSidecar(owner, identity, owner.MemberId, 0)
+	hostedDevice := &sidecartest.AdmissionDevice{SidecarId: identity.SidecarId, MemberId: owner.MemberId}
+	if !admission.Consented(hostedDevice, owner.MemberId) {
+		t.Fatal("the real admission must consent this hosted device")
+	}
+	follower := admission.Follower()
+	t.Cleanup(follower.Close)
+	removeAuthority := core.InstallAuthority(follower.Authority())
+	t.Cleanup(removeAuthority)
+	acl, err := follower.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := sidecar.NewAclEngine(identity.SidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	hosted := McpNetworkOf(core, engine).(*mcpSidecarNetwork)
+	catalog := NewMcpCatalog(settings.Mcp, net.Clock(), nil)
+	addComputeTools(catalog)
+	handler := catalog.tools[mcpToolComputeSpend].handler
+	run := func(ctx context.Context, network McpToolNetwork, arguments string) (*gomcp.CallToolResult, error) {
+		call := &McpCall{NetworkId: identity.NetworkId, Network: network}
+		ctx = context.WithValue(ctx, mcpCallContextKey{}, call)
+		return handler(ctx, &gomcp.CallToolRequest{Params: &gomcp.CallToolParamsRaw{
+			Name: mcpToolComputeSpend, Arguments: json.RawMessage(arguments),
+		}})
+	}
+	checkRefusal := func(result *gomcp.CallToolResult, err error, want *McpError) {
+		t.Helper()
+		var wire *jsonrpc.Error
+		if result != nil || !errors.As(err, &wire) || wire.Code != want.Code || wire.Message != want.Message {
+			t.Fatalf("shaped Spend release must return only its expected refusal, error %v", err)
+		}
+	}
+
+	// Keep one invocation in the normal secret check while another independently releases its full envelope.
+	enteredMatcher, releaseMatcher := make(chan struct{}), make(chan struct{})
+	paused := &testMcpSpendNetwork{mcpSidecarNetwork: hosted, matched: func() {
+		close(enteredMatcher)
+		select {
+		case <-releaseMatcher:
+		case <-ctx.Done():
+		}
+	}}
+	type answer struct {
+		result *gomcp.CallToolResult
+		err    error
+	}
+	pausedAnswer := make(chan answer, 1)
+	pausedCtx, stopPaused := context.WithCancel(ctx)
+	defer stopPaused()
+	go func() {
+		result, err := run(pausedCtx, paused, `{"by":"model"}`)
+		pausedAnswer <- answer{result, err}
+	}()
+	select {
+	case <-enteredMatcher:
+	case response := <-pausedAnswer:
+		t.Fatalf("the first call did not reach result shaping: %v", response.err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	result, err := run(ctx, hosted, `{"by":"provider"}`)
+	if err != nil || result == nil {
+		t.Fatalf("the independent consented call did not release: %v", err)
+	}
+	var envelope struct {
+		Trust        McpTrust           `json:"trust"`
+		Source       string             `json:"source"`
+		MeteredBytes int64              `json:"metered_bytes"`
+		Data         mcpComputeSpendOut `json:"data"`
+	}
+	data, structured := result.StructuredContent.(json.RawMessage)
+	if !structured || json.Unmarshal(data, &envelope) != nil || envelope.Trust != McpTrustOwn || envelope.Source != "compute:spend" ||
+		envelope.MeteredBytes != 0 || envelope.Data.View == nil || envelope.Data.View.By != sidecar.ComputeSpendByProvider ||
+		envelope.Data.View.HeldNanoUsd != 17 || !slices.Equal(envelope.Data.View.Days, days) || envelope.Data.Text == "" ||
+		len(result.Content) != 1 {
+		t.Fatal("the consented catalog reply lost its recent Spend data or envelope")
+	}
+	if content, ok := result.Content[0].(*gomcp.TextContent); !ok || content.Text != string(data) {
+		t.Fatal("the text and structured envelope differ")
+	}
+	stopPaused()
+	close(releaseMatcher)
+	select {
+	case response := <-pausedAnswer:
+		checkRefusal(response.result, response.err, errMcpComputeUnavailable)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	// The handler has staged text and typed data before the matcher runs. Removing the actual installed
+	// authority at this boundary must discard both forms even though the Sidecar credential stays live.
+	withdrawn := &testMcpSpendNetwork{mcpSidecarNetwork: hosted, matched: removeAuthority}
+	result, err = run(ctx, withdrawn, `{"by":"model"}`)
+	checkRefusal(result, err, errMcpComputeNotConsentedDevice)
+	current := core.Identity()
+	if requests.Load() != 3 || current == nil || current.SidecarId != identity.SidecarId ||
+		current.ClientId != identity.ClientId || current.Generation != identity.Generation {
+		t.Fatal("three authorized reads must reach transport on the same credential before the release checks")
 	}
 }

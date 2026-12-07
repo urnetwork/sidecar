@@ -29,6 +29,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -132,6 +133,82 @@ type ComputeToolHost interface {
 	ComputeConsentedDevice() (bool, error)
 	// CACL's view of agentId's budget, nil where it has none to give.
 	ComputeBudgetLeft(ctx context.Context, agentId Id) (*ComputeBudgetLeft, error)
+}
+
+// An owner supplied by the live Sidecar itself, also promoted through a hosted network embedding it.
+type computeSpendOwnerSource interface {
+	computeSpendOwner() *Sidecar
+}
+
+func (self *Sidecar) computeSpendOwner() *Sidecar {
+	return self
+}
+
+// One verified permission projection and the installed credential that owns it.
+type computeSpendPermission struct {
+	owner    *Sidecar
+	api      *SidecarApi
+	identity *SidecarIdentity
+	epoch    uint64
+
+	authority *ConfigAuthority
+	revision  uint64
+	state     *ConfigState
+}
+
+func (self *Sidecar) captureComputeSpendPermission() (*computeSpendPermission, error) {
+	if self == nil {
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	identity, api := self.currentIdentity(), self.computeApi()
+	if identity == nil || api == nil {
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	_, epoch := api.currentBearer()
+	self.authorities.stateLock.Lock()
+	authority, _ := self.authorities.authority.(*ConfigAuthority)
+	revision := self.authorities.changes
+	self.authorities.stateLock.Unlock()
+	if authority == nil || authority.client == nil {
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	state, _, ok := self.computeConfigHead()
+	if !ok || state == nil || state.NetworkId() != identity.NetworkId ||
+		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	row := state.SidecarRow(identity.SidecarId)
+	member, memberDevice := configRowMember(row)
+	if !memberDevice {
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	acl, err := state.Acl()
+	if err != nil || !computeConsentedDeviceRow(row, acl.ConsentedFor(identity.SidecarId, member)) {
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	permission := &computeSpendPermission{
+		owner: self, api: api, identity: identity, epoch: epoch,
+		authority: authority, revision: revision, state: state,
+	}
+	_, currentEpoch := api.currentBearer()
+	if !permission.current(self, api, self.currentIdentity(), currentEpoch) {
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	return permission, nil
+}
+
+// Compares published state only. Checking the cached head and compiling its ACL happen before this check.
+func (self *computeSpendPermission) current(core *Sidecar, api *SidecarApi, identity *SidecarIdentity, epoch uint64) bool {
+	if self.owner != core || self.api != api || self.epoch != epoch || !computeSpendIdentityMatches(self.identity, identity) {
+		return false
+	}
+	client := self.authority.client
+	if client.State() != self.state || client.Fork() != nil {
+		return false
+	}
+	core.authorities.stateLock.Lock()
+	defer core.authorities.stateLock.Unlock()
+	return core.authorities.authority == self.authority && core.authorities.changes == self.revision && client.State() == self.state
 }
 
 // Whether this sidecar is its person's consented device (§9.10, Q-BAL-11; the route's ConsentedDevice): admitted
@@ -270,15 +347,39 @@ func (self *ComputeBalanceToolAnswer) ModelText() string {
 // compute_spend's view by by, refused unless this is the person's consented device (Q-BAL-11), its ids named on the
 // device.
 func (self *ComputeTools) SpendView(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
-	consented, err := self.host.ComputeConsentedDevice()
-	if err != nil || !consented {
+	return self.readSpend(ctx, by, computeSpendReadOptions{})
+}
+
+// SpendViewWithReleaseCheck keeps the tool's permission through a server's final response shaping.
+// The check belongs to this request and runs after shaping, before any output is returned.
+func (self *ComputeTools) SpendViewWithReleaseCheck(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, func() error, error) {
+	var check func() error
+	view, err := self.readSpend(ctx, by, computeSpendReadOptions{releaseCheck: &check})
+	return view, check, err
+}
+
+func (self *ComputeTools) readSpend(ctx context.Context, by ComputeSpendBy, options computeSpendReadOptions) (*ComputeSpendView, error) {
+	if source, ok := self.host.(computeSpendOwnerSource); ok {
+		permission, err := source.computeSpendOwner().captureComputeSpendPermission()
+		if err != nil {
+			return nil, err
+		}
+		options.consent = permission
+	} else if consented, err := self.host.ComputeConsentedDevice(); err != nil || !consented {
 		return nil, ErrComputeSpendNotConsentedDevice
 	}
 	client, err := self.host.ComputeClient()
 	if err != nil {
 		return nil, err
 	}
-	return client.spendRecent(ctx, by, nil)
+	if client == nil {
+		return nil, ErrComputeClientClosed
+	}
+	if options.consent == nil {
+		// This host did not identify the owner when answering consent.
+		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	return client.readRecentSpend(ctx, by, options)
 }
 
 // A spend view as the model reads it: each service's figures, in UTC days with their bounds, each row by its name's
@@ -414,6 +515,10 @@ var (
 // The Sidecar's compute client. See ComputeToolHost.
 func (self *computeHarnessHost) ComputeClient() (*ComputeClient, error) {
 	return self.sidecar.ComputeClient()
+}
+
+func (self *computeHarnessHost) computeSpendOwner() *Sidecar {
+	return self.sidecar
 }
 
 // Whether the Sidecar is its person's consented device. See ComputeToolHost.
@@ -632,11 +737,21 @@ func (self *computeHarnessTool) Execute(ctx context.Context, callId string, args
 		if err != nil {
 			return nil, err
 		}
-		view, err := self.tools.SpendView(ctx, by)
+		var staged *HarnessToolResult
+		_, err = self.tools.readSpend(ctx, by, computeSpendReadOptions{
+			encode: func(view *ComputeSpendView, readErr error) error {
+				if readErr != nil {
+					return readErr
+				}
+				prepared, err := result(ComputeSpendViewModelText(view), view)
+				staged = prepared
+				return err
+			},
+		})
 		if err != nil {
 			return nil, err
 		}
-		return result(ComputeSpendViewModelText(view), view)
+		return staged, nil
 	}
 	outcome := call.Outcome()
 	if outcome == nil || outcome.State != ApprovalOutcomeDone {
