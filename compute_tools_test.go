@@ -81,6 +81,7 @@ type testConsentedComputeToolHost struct {
 	*Sidecar
 	client       *ComputeClient
 	beforeClient func()
+	consent      func() (bool, error)
 }
 
 func (self *testConsentedComputeToolHost) ComputeClient() (*ComputeClient, error) {
@@ -88,6 +89,13 @@ func (self *testConsentedComputeToolHost) ComputeClient() (*ComputeClient, error
 		self.beforeClient()
 	}
 	return self.client, nil
+}
+
+func (self *testConsentedComputeToolHost) ComputeConsentedDevice() (bool, error) {
+	if self.consent != nil {
+		return self.consent()
+	}
+	return self.Sidecar.ComputeConsentedDevice()
 }
 
 type testComputeToolConsentWorld struct {
@@ -167,91 +175,204 @@ func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTranspor
 
 func TestComputeSpendToolDiscardsARevokedScope(t *testing.T) {
 	for _, phase := range []string{"before legacy retry", "while naming", "after preparing the response"} {
+		for _, authority := range []string{"signed consent", "host veto"} {
+			t.Run(phase+"/"+authority, func(t *testing.T) {
+				var withdraw func()
+				answer := testComputeToolSpendBody(t)
+				transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+					computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
+						if phase == "before legacy retry" && request.URL.Query().Has("days") {
+							withdraw()
+							return http.StatusBadRequest, testComputeSpendLegacyRefusal
+						}
+						return http.StatusOK, answer
+					},
+				})
+				world := newTestComputeToolConsentWorld(t, transport, &ComputeLabelSources{
+					Members: func(context.Context) (map[Id]string, error) {
+						if phase == "while naming" {
+							withdraw()
+						}
+						return nil, nil
+					},
+				})
+				hostAllows := true
+				world.host.consent = func() (bool, error) { return hostAllows, nil }
+				withdraw = world.revoke
+				if authority == "host veto" {
+					withdraw = func() { hostAllows = false }
+				}
+				core := world.host.Sidecar
+				current := core.runningGeneration()
+				installed := core.authority()
+				verified := world.config.State()
+				_, epoch := core.sidecarApi.currentBearer()
+				tools := NewComputeTools(world.host)
+				switch phase {
+				case "while naming":
+					tool := &computeHarnessTool{tools: tools, name: HarnessToolComputeSpend}
+					call := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal}
+					result, err := tool.Execute(harnessCallContext(t.Context(), call), "call", []byte(`{"by":"model"}`), nil)
+					if result != nil || err != ErrComputeSpendNotConsentedDevice {
+						t.Fatalf("the Harness kept a revoked result: %v", err)
+					}
+				case "after preparing the response":
+					view, check, err := tools.SpendViewWithReleaseCheck(t.Context(), ComputeSpendByModel)
+					if err != nil || view == nil || check == nil {
+						t.Fatalf("the consented scope could not stage its result: %v", err)
+					}
+					if err := check(); err != nil {
+						t.Fatalf("the original caller remained live after the read: %v", err)
+					}
+					withdraw()
+					if err := check(); err != ErrComputeSpendNotConsentedDevice {
+						t.Fatalf("the shaped result's scope did not expire: %v", err)
+					}
+				default:
+					view, err := tools.SpendView(t.Context(), ComputeSpendByModel)
+					if view != nil || err != ErrComputeSpendNotConsentedDevice {
+						t.Fatalf("the legacy read kept a revoked scope: %v", err)
+					}
+				}
+				_, epochAfter := core.sidecarApi.currentBearer()
+				if transport.requestCount() != 1 || core.authority() != installed ||
+					core.runningGeneration() != current || current.ctx.Err() != nil || epochAfter != epoch {
+					t.Fatal("the fixture must withdraw consent on the same live credential")
+				}
+				if changed := world.config.State() != verified; changed != (authority == "signed consent") {
+					t.Fatal("only the signed revocation should advance the verified state")
+				}
+			})
+		}
+	}
+}
+
+func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
+	for _, phase := range []string{"host consent", "client lookup"} {
 		t.Run(phase, func(t *testing.T) {
-			var world *testComputeToolConsentWorld
-			answer := testComputeToolSpendBody(t)
-			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
-				computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
-					if phase == "before legacy retry" && request.URL.Query().Has("days") {
-						world.revoke()
-						return http.StatusBadRequest, testComputeSpendLegacyRefusal
-					}
-					return http.StatusOK, answer
-				},
-			})
-			world = newTestComputeToolConsentWorld(t, transport, &ComputeLabelSources{
-				Members: func(context.Context) (map[Id]string, error) {
-					if phase == "while naming" {
-						world.revoke()
-					}
-					return nil, nil
-				},
-			})
-			core := world.host.Sidecar
-			current := core.runningGeneration()
-			authority := core.authority()
-			verified := world.config.State()
-			_, epoch := core.sidecarApi.currentBearer()
-			tools := NewComputeTools(world.host)
-			switch phase {
-			case "while naming":
-				tool := &computeHarnessTool{tools: tools, name: HarnessToolComputeSpend}
-				call := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal}
-				result, err := tool.Execute(harnessCallContext(t.Context(), call), "call", []byte(`{"by":"model"}`), nil)
-				if result != nil || err != ErrComputeSpendNotConsentedDevice {
-					t.Fatalf("the Harness kept a revoked result: %v", err)
+			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
+			world := newTestComputeToolConsentWorld(t, transport, nil)
+			before := world.host.Sidecar.Identity()
+			if phase == "host consent" {
+				world.host.consent = func() (bool, error) {
+					world.host.consent = nil
+					world.bind(2)
+					return true, nil
 				}
-			case "after preparing the response":
-				view, check, err := tools.SpendViewWithReleaseCheck(t.Context(), ComputeSpendByModel)
-				if err != nil || view == nil || check == nil {
-					t.Fatalf("the consented scope could not stage its result: %v", err)
-				}
-				if err := check(); err != nil {
-					t.Fatalf("the original caller remained live after the read: %v", err)
-				}
-				world.revoke()
-				if err := check(); err != ErrComputeSpendNotConsentedDevice {
-					t.Fatalf("the shaped result's scope did not expire: %v", err)
-				}
-			default:
-				view, err := tools.SpendView(t.Context(), ComputeSpendByModel)
-				if view != nil || err != ErrComputeSpendNotConsentedDevice {
-					t.Fatalf("the legacy read kept a revoked scope: %v", err)
+			} else {
+				world.host.beforeClient = func() {
+					world.host.beforeClient = nil
+					world.bind(2)
 				}
 			}
-			_, epochAfter := core.sidecarApi.currentBearer()
-			if transport.requestCount() != 1 || core.authority() != authority || world.config.State() == verified ||
-				core.runningGeneration() != current || current.ctx.Err() != nil || epochAfter != epoch {
-				t.Fatal("the fixture must revoke verified consent on the same live credential")
+			tools := NewComputeTools(world.host)
+			if view, err := tools.SpendView(t.Context(), ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
+				transport.requestCount() != 0 {
+				t.Fatalf("the preflight borrowed the later credential: %v", err)
+			}
+			current := world.host.Sidecar.Identity()
+			if current.Generation != before.Generation+1 || current.ClientId == before.ClientId {
+				t.Fatal("the fixture did not change the binding")
+			}
+			view, err := tools.SpendView(t.Context(), ComputeSpendByModel)
+			if err != nil || view == nil || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
+				t.Fatalf("a fresh read under the later credential: %v", err)
+			}
+			request, _ := transport.onlyRequest(t)
+			if request.Header.Get("Authorization") != "Bearer "+testRecentComputeToken(current) {
+				t.Fatal("the fresh read used another credential")
 			}
 		})
 	}
 }
 
-func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
-	transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
-	world := newTestComputeToolConsentWorld(t, transport, nil)
-	before := world.host.Sidecar.Identity()
-	world.host.beforeClient = func() {
-		world.host.beforeClient = nil
-		world.bind(2)
+type testSpendConfigRefusalLog struct {
+	Logger
+	onRefusal func()
+}
+
+func (self *testSpendConfigRefusalLog) Errorf(format string, args ...any) {
+	if strings.HasPrefix(format, "[config]the network's log is refused,") {
+		self.onRefusal()
 	}
-	tools := NewComputeTools(world.host)
-	if view, err := tools.SpendView(t.Context(), ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
-		transport.requestCount() != 0 {
-		t.Fatalf("the preflight borrowed the later credential: %v", err)
-	}
-	current := world.host.Sidecar.Identity()
-	if current.Generation != before.Generation+1 || current.ClientId == before.ClientId {
-		t.Fatal("the fixture did not change the binding")
-	}
-	view, err := tools.SpendView(t.Context(), ComputeSpendByModel)
-	if err != nil || view == nil || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
-		t.Fatalf("a fresh read under the later credential: %v", err)
-	}
-	request, _ := transport.onlyRequest(t)
-	if request.Header.Get("Authorization") != "Bearer "+testRecentComputeToken(current) {
-		t.Fatal("the fresh read used another credential")
+	self.Logger.Errorf(format, args...)
+}
+
+func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
+	for _, retirement := range []string{"managed follower refused", "managed follower closed", "standalone client closed"} {
+		t.Run(retirement, func(t *testing.T) {
+			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
+			world := newTestComputeToolConsentWorld(t, transport, nil)
+			world.host.consent = func() (bool, error) { return true, nil }
+			core := world.host.Sidecar
+			var follower *SidecarConfigFollower
+			var refusalLog *testSpendConfigRefusalLog
+			var remove func()
+			if retirement != "standalone client closed" {
+				ctx, cancel := context.WithCancel(t.Context())
+				refusalLog = &testSpendConfigRefusalLog{Logger: NewNoopLogger()}
+				acl, err := world.config.State().Acl()
+				if err != nil {
+					t.Fatal(err)
+				}
+				engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
+				if err := engine.Install(acl, nil); err != nil {
+					t.Fatal(err)
+				}
+				remove = core.InstallAuthority(world.config.Authority())
+				follower = &SidecarConfigFollower{
+					ctx: ctx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerStanding),
+					client: world.config, aclEngine: engine, removeAuthority: remove, log: refusalLog,
+				}
+				core.configFollower.Store(follower)
+				t.Cleanup(follower.Close)
+			}
+			tools := NewComputeTools(world.host)
+			view, check, err := tools.SpendViewWithReleaseCheck(t.Context(), ComputeSpendByModel)
+			if err != nil || view == nil || check == nil {
+				t.Fatalf("standing verified authority did not prepare a response: %v", err)
+			}
+			if err := check(); err != nil {
+				t.Fatalf("standing verified authority did not release a response: %v", err)
+			}
+			installed, verified, generation := core.authority(), world.config.State(), core.runningGeneration()
+			_, epoch := core.sidecarApi.currentBearer()
+			called := false
+			observe := func() {
+				called = true
+				_, currentEpoch := core.sidecarApi.currentBearer()
+				if core.authority() != installed || world.config.State() != verified || world.config.Fork() != nil ||
+					core.runningGeneration() != generation || generation.ctx.Err() != nil || currentEpoch != epoch {
+					t.Error("the fixture must hold the permission's cached state, installed authority and credential")
+				}
+				if closed := world.config.ctx.Err() != nil; closed != (follower == nil) {
+					t.Error("managed retirement should be observed before canceling its config client")
+				}
+				if err := check(); err != ErrComputeSpendNotConsentedDevice {
+					t.Errorf("the retired authority released a staged result: %v", err)
+				}
+				if view, err := tools.SpendView(t.Context(), ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice {
+					t.Errorf("the retired authority admitted a fresh result: %v", err)
+				}
+			}
+			switch retirement {
+			case "managed follower refused":
+				refusalLog.onRefusal = observe
+				follower.refuse(errors.New("test follower refusal"))
+			case "managed follower closed":
+				follower.removeAuthority = func() {
+					observe()
+					remove()
+				}
+				follower.Close()
+			default:
+				world.config.Close()
+				observe()
+			}
+			if !called || transport.requestCount() != 1 {
+				t.Fatal("one authorized read and one observed retirement must precede refusal")
+			}
+		})
 	}
 }
 
@@ -325,6 +446,30 @@ func TestComputeSpendToolOnlyOnTheConsentedDevice(t *testing.T) {
 	transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 	world := newTestComputeToolConsentWorld(t, transport, nil)
 	tools := NewComputeTools(world.host)
+	for _, veto := range []struct {
+		name      string
+		consented bool
+		err       error
+	}{
+		{name: "host refuses consent"},
+		{name: "host consent lookup fails", consented: true, err: errors.New("host consent unavailable")},
+	} {
+		t.Run(veto.name, func(t *testing.T) {
+			world.host.consent = func() (bool, error) {
+				return veto.consented, veto.err
+			}
+			world.host.beforeClient = func() {
+				t.Fatal("the local host veto must run before lookup")
+			}
+			t.Cleanup(func() {
+				world.host.consent, world.host.beforeClient = nil, nil
+			})
+			if view, err := tools.SpendView(t.Context(), ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
+				transport.requestCount() != 0 {
+				t.Fatalf("the host veto returned Spend data: %v", err)
+			}
+		})
+	}
 	view, err := tools.SpendView(ctx, ComputeSpendByModel)
 	if err != nil || view == nil || len(view.Lines) != 1 || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
 		t.Fatalf("the consented device: %+v %v", view, err)
@@ -333,7 +478,13 @@ func TestComputeSpendToolOnlyOnTheConsentedDevice(t *testing.T) {
 	if request.URL.RawQuery != "by=model&days=30" {
 		t.Fatal("the consented tool did not request the hosted 30-day view")
 	}
+	unbound := NewComputeTools(struct{ ComputeToolHost }{world.host})
+	if view, err := unbound.SpendView(ctx, ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
+		transport.requestCount() != 1 {
+		t.Fatalf("an unbound affirmative host borrowed the available owner's consent: %v", err)
+	}
 	world.revoke()
+	world.host.consent = func() (bool, error) { return true, nil }
 	if view, err := tools.SpendView(ctx, ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
 		transport.requestCount() != 1 {
 		t.Fatalf("a revoked device reached Spend: %v", err)

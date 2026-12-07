@@ -459,6 +459,7 @@ func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, e
 
 type computeSpendReadOptions struct {
 	consent      *computeSpendPermission
+	hostConsent  func() error
 	encode       func(*ComputeSpendView, error) error
 	releaseCheck *func() error
 }
@@ -510,7 +511,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 		stopOnGenerationEnd := context.AfterFunc(generation.ctx, cancel)
 		defer stopOnGenerationEnd()
 	}
-	permission := options.consent
+	permission, hostConsent := options.consent, options.hostConsent
 	// checkCurrent reads the committed identity with enrollment excluded on a real Sidecar.
 	checkCurrent := func(checkCtx context.Context) error {
 		if err := checkCtx.Err(); err != nil {
@@ -563,6 +564,12 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 	lockScope := func(checkCtx context.Context) (func(), error) {
 		if err := checkCtx.Err(); err != nil {
 			return nil, err
+		}
+		// An owner-backed host can also decline this caller. Ask it before taking either lock.
+		if hostConsent != nil {
+			if err := hostConsent(); err != nil {
+				return nil, err
+			}
 		}
 		release := func() {}
 		if core != nil {

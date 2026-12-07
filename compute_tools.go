@@ -154,6 +154,7 @@ type computeSpendPermission struct {
 	authority *ConfigAuthority
 	revision  uint64
 	state     *ConfigState
+	follower  *SidecarConfigFollower
 }
 
 func (self *Sidecar) captureComputeSpendPermission() (*computeSpendPermission, error) {
@@ -172,6 +173,9 @@ func (self *Sidecar) captureComputeSpendPermission() (*computeSpendPermission, e
 	if authority == nil || authority.client == nil {
 		return nil, ErrComputeSpendNotConsentedDevice
 	}
+	// Keep the managed slot even after Closed. The authority can outlive that state change
+	// during teardown. An owner with no managed follower can explicitly install a verified client.
+	follower, _ := self.configFollower.Load().(*SidecarConfigFollower)
 	state, _, ok := self.computeConfigHead()
 	if !ok || state == nil || state.NetworkId() != identity.NetworkId ||
 		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
@@ -188,7 +192,7 @@ func (self *Sidecar) captureComputeSpendPermission() (*computeSpendPermission, e
 	}
 	permission := &computeSpendPermission{
 		owner: self, api: api, identity: identity, epoch: epoch,
-		authority: authority, revision: revision, state: state,
+		authority: authority, revision: revision, state: state, follower: follower,
 	}
 	_, currentEpoch := api.currentBearer()
 	if !permission.current(self, api, self.currentIdentity(), currentEpoch) {
@@ -203,12 +207,25 @@ func (self *computeSpendPermission) current(core *Sidecar, api *SidecarApi, iden
 		return false
 	}
 	client := self.authority.client
-	if client.State() != self.state || client.Fork() != nil {
+	if client.ctx == nil || client.ctx.Err() != nil || client.State() != self.state || client.Fork() != nil {
 		return false
 	}
 	core.authorities.stateLock.Lock()
 	defer core.authorities.stateLock.Unlock()
-	return core.authorities.authority == self.authority && core.authorities.changes == self.revision && client.State() == self.state
+	if core.authorities.authority != self.authority || core.authorities.changes != self.revision {
+		return false
+	}
+	follower, _ := core.configFollower.Load().(*SidecarConfigFollower)
+	if follower != self.follower {
+		return false
+	}
+	if follower != nil {
+		_, standing := follower.StandingPolicy()
+		if standing != client || follower.ctx == nil || follower.ctx.Err() != nil {
+			return false
+		}
+	}
+	return client.State() == self.state && client.ctx.Err() == nil
 }
 
 // Whether this sidecar is its person's consented device (§9.10, Q-BAL-11; the route's ConsentedDevice): admitted
@@ -358,15 +375,24 @@ func (self *ComputeTools) SpendViewWithReleaseCheck(ctx context.Context, by Comp
 	return view, check, err
 }
 
+func (self *ComputeTools) checkHostSpendConsent() error {
+	if consented, err := self.host.ComputeConsentedDevice(); err != nil || !consented {
+		return ErrComputeSpendNotConsentedDevice
+	}
+	return nil
+}
+
 func (self *ComputeTools) readSpend(ctx context.Context, by ComputeSpendBy, options computeSpendReadOptions) (*ComputeSpendView, error) {
 	if source, ok := self.host.(computeSpendOwnerSource); ok {
+		// Keep the original owner through the host's consent callback and client lookup.
 		permission, err := source.computeSpendOwner().captureComputeSpendPermission()
 		if err != nil {
 			return nil, err
 		}
 		options.consent = permission
-	} else if consented, err := self.host.ComputeConsentedDevice(); err != nil || !consented {
-		return nil, ErrComputeSpendNotConsentedDevice
+	}
+	if err := self.checkHostSpendConsent(); err != nil {
+		return nil, err
 	}
 	client, err := self.host.ComputeClient()
 	if err != nil {
@@ -379,6 +405,7 @@ func (self *ComputeTools) readSpend(ctx context.Context, by ComputeSpendBy, opti
 		// This host did not identify the owner when answering consent.
 		return nil, ErrComputeSpendNotConsentedDevice
 	}
+	options.hostConsent = self.checkHostSpendConsent
 	return client.readRecentSpend(ctx, by, options)
 }
 
