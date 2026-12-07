@@ -4,9 +4,21 @@
 
 package sidecar
 
-const supportLogRegistryVersionDiscovery = 1
+const supportLogRegistryVersionDiscovery = 2
 
 // The discovery component.
 const SupportLogComponentDiscovery SupportLogComponent = 11
 
-var supportLogRegistryPartDiscovery = supportLogRegistryPart{}
+const (
+	// discovery.published, info: no fields
+	SupportLogCodeDiscoveryPublished SupportLogCode = 11000
+	// discovery.hidden, info: no fields
+	SupportLogCodeDiscoveryHidden SupportLogCode = 11001
+)
+
+var supportLogRegistryPartDiscovery = supportLogRegistryPart{
+	codes: map[SupportLogCode]*supportLogCodeRow{
+		SupportLogCodeDiscoveryPublished: {component: SupportLogComponentDiscovery, name: "published", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
+		SupportLogCodeDiscoveryHidden:    {component: SupportLogComponentDiscovery, name: "hidden", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
+	},
+}
