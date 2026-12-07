@@ -71,7 +71,7 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if !oversize {
 		params.Payload = payload
 		if event, err := adapter.Parse(payload, ingest); err == nil {
-			if answer := mcp.CursorHookAnswer(event); answer != nil {
+			if answer := mcp.HookAnswerFor(event); answer != nil {
 				cli.stdout.Write(append(answer, '\n'))
 			}
 			if event.Kind == mcp.HookEventPreToolUse && 0 < len(event.Paths) {

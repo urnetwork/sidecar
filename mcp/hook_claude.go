@@ -20,6 +20,11 @@ import (
 // `ur hook`'s argument for Claude Code.
 const claudeHookHarness = "claude-code"
 
+// Registers Claude Code's hook parser.
+func init() {
+	registerMcpHarness(mcpHarness{hook: &claudeHookAdapter{}})
+}
+
 // Claude Code's adapter, version 1.
 type claudeHookAdapter struct{}
 
