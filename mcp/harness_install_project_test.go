@@ -11,6 +11,60 @@ import (
 	"testing"
 )
 
+// A project install plans edits from the existing regular config file.
+func TestProjectInstallReadsRegularConfig(t *testing.T) {
+	args := testHarnessArgs("codex", t.TempDir(), t.TempDir())
+	args.ProjectDirectory = t.TempDir()
+	args.UrPath = filepath.Join(args.Home, urBinaryName)
+	config := filepath.Join(args.ProjectDirectory, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	existing := []byte("model = \"fixture-model\"\n")
+	if err := os.WriteFile(config, existing, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := PlanHarnessInstall(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	for _, file := range plan.Files {
+		if file.Path != config {
+			continue
+		}
+		if !file.Existed || !bytes.Equal(file.Before, existing) || !bytes.Contains(file.After, existing) {
+			t.Errorf("planned config did not preserve the existing model setting: %+v", file)
+		}
+		if !bytes.Contains(file.After, []byte("[mcp_servers.ur]")) {
+			t.Errorf("planned config is missing the MCP entry: %s", file.After)
+		}
+		return
+	}
+	t.Errorf("plan did not include the existing config file %s", config)
+}
+
+// A directory at the config path cannot supply a project install plan.
+func TestProjectInstallRejectsConfigDirectory(t *testing.T) {
+	args := testHarnessArgs("codex", t.TempDir(), t.TempDir())
+	args.ProjectDirectory = t.TempDir()
+	args.UrPath = filepath.Join(args.Home, urBinaryName)
+	config := filepath.Join(args.ProjectDirectory, ".codex", "config.toml")
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := PlanHarnessInstall(args)
+	if plan != nil {
+		plan.Close()
+		t.Error("a directory yielded an install plan")
+	}
+	if !errors.Is(err, ErrHarnessConfig) {
+		t.Errorf("plan returned %v for a config directory, want a config error", err)
+	}
+}
+
 // A project replaced after its new seal is staged cannot publish that seal.
 func TestProjectSealRechecksScopeBeforePublish(t *testing.T) {
 	if runtime.GOOS == "windows" {

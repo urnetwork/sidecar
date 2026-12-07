@@ -137,7 +137,7 @@ func (self *harnessInstallProject) rememberFile(path string) error {
 	if !targetInfo.Mode().IsRegular() {
 		return harnessConfigError("not a regular file")
 	}
-	file, err := self.root.Open(path)
+	file, err := openHarnessSkillStatusFile(self.root, path)
 	if err != nil {
 		return err
 	}
@@ -246,7 +246,7 @@ func (self *harnessInstallProject) readFile(path string, ingest *sidecar.Sidecar
 		if info == nil {
 			return nil, os.ErrNotExist
 		}
-		file, err := self.root.Open(name)
+		file, err := openHarnessSkillStatusFile(self.root, name)
 		if err != nil {
 			return nil, err
 		}
