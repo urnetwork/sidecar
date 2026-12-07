@@ -13,7 +13,9 @@
 //	              reaching evs; a kill as a delivery begins sends nothing
 //	generation    a change made under one generation is sealed under the one current at delivery
 //	first         QueueFirst runs before any change is delivered, and a round stops while it fails (a revocation
-//	              still pending)
+//	              still pending); on Community with the holder away a revocation stays pending, signed again past
+//	              its not_after in its act's place, and any other act is refused EVS_HOLDER_OFFLINE, nothing of it
+//	              pending (identity_pending.go's holder rows)
 //	outcomes      evs's answer for good ends a change refused with its code, the queue going on; a failure with no
 //	              answer stops the round, and past QueueFailureCount ends the change refused (EVS_QUEUE_FAILED);
 //	              outcomes are kept QueueOutcomeKeep, then pruned
@@ -33,7 +35,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The kill a test makes at one of delivery's kill points.
@@ -472,4 +477,82 @@ func TestEvsQueueWaitingChecksItsContent(t *testing.T) {
 		t.Fatalf("the list unchecked: %d, %v", len(waiting), err)
 	}
 	_ = bytes.Equal
+}
+
+// §7.10's queued revocation as the pending statements keep it (identity_pending.go's holder rows), on Community with
+// the store's holder away: a device revocation stays pending and QueueFirst answers it pending, so no queued write goes
+// ahead of it; held past its not_after, the next post signs it again, the same body but its header's not_after, in its
+// act's place, still pending, never lapsing.
+func TestEvsQueueRevocationAwayIsSignedAgainPastItsNotAfter(t *testing.T) {
+	world, _ := newRemoveTestWorld(t, true)
+	// the store's Genesis known, so the log's client dials the holder, which answers nothing: EVS_HOLDER_OFFLINE
+	world.sidecar.SetCurrentStoreGenesis(bytes.Repeat([]byte{0x5a}, 32))
+	ctx := context.Background()
+	plan, err := world.sidecar.PreviewDeviceRevoke(ctx, world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.sidecar.RevokeDevicePlan(ctx, plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("the holder away: %v", err)
+	}
+	before, err := world.sidecar.pendingStatements()
+	if err != nil || len(before) != 1 || !before[0].revokes() {
+		t.Fatalf("the revocation pending: %d, %v", len(before), err)
+	}
+	if err := world.sidecar.postQueuedRevocations(ctx); !errors.Is(err, ErrSidecarActPending) || !errors.Is(err, ErrEvsHolderOffline) {
+		t.Fatalf("QueueFirst with the revocation pending for the holder: %v", err)
+	}
+
+	world.clock.advance(time.Duration(before[0].notAfterMs-world.clock.Now().UnixMilli())*time.Millisecond + time.Minute)
+	if err := world.sidecar.postQueuedRevocations(ctx); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("QueueFirst past the revocation's not_after: %v", err)
+	}
+	after, err := world.sidecar.pendingStatements()
+	if err != nil || len(after) != 1 {
+		t.Fatalf("the revocation past its not_after: %d pending, %v", len(after), err)
+	}
+	if after[0].notAfterMs <= world.clock.Now().UnixMilli() || bytes.Equal(after[0].signed, before[0].signed) {
+		t.Fatalf("the revocation was not signed again: not_after %d at %d", after[0].notAfterMs, world.clock.Now().UnixMilli())
+	}
+	if after[0].act == nil || before[0].act == nil || after[0].act.actId != before[0].act.actId || after[0].act.index != before[0].act.index {
+		t.Fatalf("the revocation left its act's place: %+v, %+v", after[0].act, before[0].act)
+	}
+	revokeOf := func(signedBytes []byte) *bridge.SidecarRevoke {
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(signedBytes, signed); err != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE {
+			t.Fatalf("not a SidecarRevoke: %v", err)
+		}
+		revoke := &bridge.SidecarRevoke{}
+		if err := proto.Unmarshal(signed.GetBody(), revoke); err != nil {
+			t.Fatal(err)
+		}
+		return revoke
+	}
+	was, now := revokeOf(before[0].signed), revokeOf(after[0].signed)
+	if now.GetHeader().GetNotAfterMs() != after[0].notAfterMs {
+		t.Fatalf("the header's not_after %d, the record's %d", now.GetHeader().GetNotAfterMs(), after[0].notAfterMs)
+	}
+	now.GetHeader().NotAfterMs = was.GetHeader().GetNotAfterMs()
+	if !proto.Equal(was, now) {
+		t.Fatal("the revocation signed again changed more than its header's not_after")
+	}
+}
+
+// Any other act away from the holder: its first post answers EVS_HOLDER_OFFLINE, refused, and nothing of it stays
+// pending, so no log statement but a revocation waits for the holder; with none pending QueueFirst lets the queue go.
+func TestEvsQueueOtherActAwayAnswersHolderOffline(t *testing.T) {
+	world, _ := newRemoveTestWorld(t, true)
+	// the store's Genesis known, so the log's client dials the holder, which answers nothing: EVS_HOLDER_OFFLINE
+	world.sidecar.SetCurrentStoreGenesis(bytes.Repeat([]byte{0x5a}, 32))
+	suspend := &bridge.Suspend{Subject: world.otherId.Bytes(), SuspendId: NewId().Bytes()}
+	err := removeTestRunAct(t, world, bridge.SignedType_SIGNED_SUSPEND, suspend)
+	if !errors.Is(err, ErrSidecarActRefused) || !errors.Is(err, ErrEvsHolderOffline) {
+		t.Fatalf("a suspension with the holder away: %v", err)
+	}
+	if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+		t.Fatalf("%d statements pending after a refused act: %v", len(pendings), err)
+	}
+	if err := world.sidecar.postQueuedRevocations(context.Background()); err != nil {
+		t.Fatalf("QueueFirst with nothing pending: %v", err)
+	}
 }
