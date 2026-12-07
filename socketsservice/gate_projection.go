@@ -343,13 +343,22 @@ func (self *SocketProjectionGate) Spent(networkId connect.Id) bool {
 }
 
 // See SocketGate. A network the cache holds nothing of is asked for at once and answers unavailable until its
-// first load: every caller outside urnetwork-edge is a bound sidecar, so its network has a log.
+// first load. A network the cache holds as a local store, Community's (AclGateLocalStore), answers its membership
+// view (gate_community.go): it has no log, so no evidence makes it behind.
 func (self *SocketProjectionGate) View(networkId connect.Id) (SocketGateView, error) {
 	edgeNetworkId, edgeSet := self.host.GatesOrClosed().UrnetworkEdge()
 	if edgeSet && edgeNetworkId == networkId {
 		return socketPlatformView{}, nil
 	}
 	snapshot, status := self.cache.State(sidecar.Id(networkId))
+	if status == sidecar.AclGateLocalStore {
+		// a Community network, its log in a local store: membership alone (gate_community.go)
+		var edge *connect.Id
+		if edgeSet {
+			edge = &edgeNetworkId
+		}
+		return NewSocketCommunityView(networkId, edge), nil
+	}
 	if status != sidecar.AclGateLoaded || snapshot == nil || snapshot.Acl == nil || snapshot.Config == nil {
 		self.cache.Changed(sidecar.Id(networkId))
 		return nil, ErrSocketGateUnloaded

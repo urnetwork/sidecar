@@ -30,6 +30,10 @@
 //     or the receiver's own listen verdict on smtp/ and, standing in, on the system publish; on ur/, the
 //     caller's sidecar as dialer_sidecar_id, its listener's subject (QD-989), and on no other name
 //
+// evs/store (D-SOCK-17, namespace_store.go): holder required exactly there, a sidecar of the name's own network
+// alone, no dial or listener check, the spent check kept, the named holder alone picked, and a ticket of
+// policy_version 0 with no grant and no {svc_} pair.
+//
 // Who may Find what (§9.4's table). tls/ and smtp/ names are their edges' to dial, so a sidecar's Find of one
 // is denied; a blinded name is dialed within its own network (§6.4), so an edge's Find of one, or a sidecar's
 // in another network, is denied; a ur/ name is any sidecar's to Find in urnetwork-edge with no §8 check, an edge's
@@ -189,7 +193,12 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 		ServerName:      args.ServerName,
 		Reports:         reports,
 	}
-	pick, refusal := self.pick(pickRequest)
+	if name.namespace == sidecar.SocketNamespaceStore {
+		// the named holder alone, with no backup (D-SOCK-17)
+		holder := *args.Holder
+		pickRequest.HolderSidecarId = &holder
+	}
+	pick, refusal := self.pickNamed(pickRequest)
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -217,7 +226,7 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 	if len(ticketed) == 0 && !unjudged {
 		// every picked listener was refused and removed: one more pick, with the reports already applied
 		pickRequest.Reports = nil
-		pick, refusal = self.pick(pickRequest)
+		pick, refusal = self.pickNamed(pickRequest)
 		if refusal != nil {
 			return nil, refusal
 		}
@@ -261,6 +270,10 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 	// 9
 	policyVersion := position
 	var dialerSidecarId *connect.Id
+	if name.namespace == sidecar.SocketNamespaceStore {
+		// nothing of §8 allowed an evs/store ticket: the holder's store admits (namespace_store.go)
+		policyVersion = 0
+	}
 	if name.namespace == sidecar.SocketNamespacePlatform {
 		// nothing of §8 allowed a ur/ ticket (namespace_ur.go)
 		policyVersion = 0
@@ -319,6 +332,11 @@ func socketFindFormed(caller *socketCaller, args *sidecar.SocketFindArgs, settin
 			return nil, nil, false
 		}
 	}
+	// evs/store's holder, required exactly there (D-SOCK-17)
+	if (name.namespace == sidecar.SocketNamespaceStore) != (args.Holder != nil) ||
+		(args.Holder != nil && *args.Holder == (connect.Id{})) {
+		return nil, nil, false
+	}
 	for _, failed := range args.FailedTickets {
 		if failed == nil || len(failed.Ticket) == 0 || settings.Format.TicketMaxByteCount < len(failed.Ticket) ||
 			(failed.Reason != sidecar.SocketFailedReasonTimeout && failed.Reason != sidecar.SocketFailedReasonRefused) {
@@ -352,6 +370,9 @@ func socketFindReaches(caller *socketCaller, networkId connect.Id, name *socketP
 		return !caller.edge && networkId == caller.principal.NetworkId
 	case sidecar.SocketNamespacePlatform:
 		return !caller.edge && platformNetwork
+	case sidecar.SocketNamespaceStore:
+		// the network's own clients alone, no deposit crossing networks (D-SOCK-17)
+		return !caller.edge && networkId == caller.principal.NetworkId
 	}
 	return false
 }
@@ -364,6 +385,10 @@ func (self *SocketsService) dialCheck(caller *socketCaller, view SocketGateView,
 	}
 	if name.namespace == sidecar.SocketNamespacePlatform {
 		// no §8 check: the service authorizes (§14.5); the grant is set at signing (namespace_ur.go)
+		return &socketTicketGrant{}, true
+	}
+	if name.namespace == sidecar.SocketNamespaceStore {
+		// no §8 grant at either end: the store's admission is the dial's authority (namespace_store.go)
 		return &socketTicketGrant{}, true
 	}
 	request := caller.gateRequest(networkId, name)
@@ -406,6 +431,19 @@ func (self *SocketsService) pick(request *SocketStorePickRequest) (*SocketStoreP
 		return result, nil
 	case SocketPickBusy:
 		return nil, socketRefusalOf(sidecar.SocketErrorCodeBusy, 0)
+	}
+	return nil, socketRefusalOf(sidecar.SocketErrorCodeNoListener, 0)
+}
+
+// pick, and where the request names evs/store's holder, the engine's own check of the picked lease's sidecar
+// (socketStoreHolderPick): a store that ignored the holder answers no_listener.
+func (self *SocketsService) pickNamed(request *SocketStorePickRequest) (*SocketStorePickResult, *socketRefusal) {
+	pick, refusal := self.pick(request)
+	if refusal != nil || request.HolderSidecarId == nil {
+		return pick, refusal
+	}
+	if named := socketStoreHolderPick(pick, *request.HolderSidecarId); named != nil {
+		return named, nil
 	}
 	return nil, socketRefusalOf(sidecar.SocketErrorCodeNoListener, 0)
 }
@@ -467,7 +505,8 @@ func (self *SocketsService) checkListener(view SocketGateView, networkId connect
 	if self.removedClients.contains(listenerClientId, now) || self.killSet.kills(networkId, name, now) {
 		return socketListenerRefused, nil
 	}
-	if name.namespace == sidecar.SocketNamespacePlatform {
+	if name.namespace == sidecar.SocketNamespacePlatform || name.namespace == sidecar.SocketNamespaceStore {
+		// ur/'s platform clients, and evs/store's holders, whose store is their listen's authority (namespace_store.go)
 		return socketListenerPassed, nil
 	}
 	if view.Position() < listener.PolicyVersion {
