@@ -515,6 +515,8 @@ barrier evs.push.step6.after evsservice/push_commit.go
 barrier evs.push.step6.before evsservice/push_commit.go
 barrier evs.push.step8.after evsservice/push_commit.go
 barrier evs.push.step8.before evsservice/push_commit.go
+barrier evs.queue.deliver evs_queue_deliver.go
+barrier evs.queue.sent evs_queue_deliver.go
 barrier evs.read.collected evsservice/read_collected.go
 barrier evs.read.entries.after evsservice/read.go
 barrier evs.read.entries.before evsservice/read.go
@@ -650,6 +652,8 @@ barrier identity.recover.file.after identity_recover.go
 barrier identity.recover.file.before identity_recover.go
 barrier identity.recovery_bind.after identity_recovery_bind.go
 barrier identity.recovery_bind.before identity_recovery_bind.go
+barrier identity.remove_api.post.after identity_remove_api.go
+barrier identity.remove_api.post.before identity_remove_api.go
 barrier identity.revoke.cosign.after identity_revoke_cosign.go
 barrier identity.revoke.cosign.before identity_revoke_cosign.go
 barrier identity.revoke.effects.after identity_revoke_device.go
@@ -953,8 +957,10 @@ barrier rpc.hello_catch_up.after rpc_admission.go
 barrier rpc.hello_catch_up.before rpc_admission.go
 barrier rpc.hello_pin.after rpc_admission.go
 barrier rpc.hello_pin.after rpc_pins.go
+barrier rpc.hello_pin.after rpc_restricted.go
 barrier rpc.hello_pin.before rpc_admission.go
 barrier rpc.hello_pin.before rpc_pins.go
+barrier rpc.hello_pin.before rpc_restricted.go
 barrier rpc.hello_result.after rpc_hello.go
 barrier rpc.hello_result.before rpc_hello.go
 barrier rpc.peer_take.before rpc_peer.go
@@ -1012,6 +1018,7 @@ barrier sidecar.generation.start.after sidecar_generation.go
 barrier sidecar.generation.start.before sidecar_generation.go
 barrier sidecar.generation.stop.after sidecar_generation.go
 barrier sidecar.generation.stop.before sidecar_generation.go
+barrier sidecar.store_opened.before sidecar_component.go
 barrier sidecar_config_follower.stand.after sidecar_config_follower.go
 barrier sidecar_config_follower.stand.before sidecar_config_follower.go
 barrier smtp.dkim_answer.after smtp_dkim_answer.go
