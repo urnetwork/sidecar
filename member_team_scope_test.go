@@ -126,3 +126,59 @@ func TestMemberTeamScopePinsTheCommittedKeychainRecord(t *testing.T) {
 		t.Fatalf("the identity-less owner acquired a scope: %v, %v", result, err)
 	}
 }
+
+// A fresh capture verifies the signed inner record even when its outer enrolled identity still agrees.
+func TestMemberTeamScopeRequiresTheMatchingSignedBinding(t *testing.T) {
+	for _, kind := range []string{"malformed binding", "crossed generation", "crossed client key"} {
+		func() {
+			core, _, net, scope := newTestMemberTeamScope(t)
+			secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+			record, err := loadSidecarIdentity(secrets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer record.keys.erase()
+			fields, err := VerifySidecarIdentityBinding(record.binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "malformed binding":
+				record.binding = []byte{0xff}
+			case "crossed generation":
+				fields.Generation++
+				record.binding, err = NewSidecarIdentityBinding(fields, record.keys.identitySeed, record.keys.clientKeySeed)
+			case "crossed client key":
+				otherSeed := record.keys.clientKeySeedCopy()
+				defer clear(otherSeed)
+				otherSeed[0] ^= 1
+				fields.ClientPublicKey = nil
+				record.binding, err = NewSidecarIdentityBinding(fields, record.keys.identitySeed, otherSeed)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind != "malformed binding" {
+				if _, err := VerifySidecarIdentityBinding(record.binding); err != nil {
+					t.Fatal("the crossed inner binding was not independently valid")
+				}
+			}
+			encoded := record.encode()
+			defer clear(encoded)
+			if err := secrets.Put(sidecarIdentityRecordName, encoded); err != nil {
+				t.Fatal(err)
+			}
+			committed, err := loadSidecarIdentity(secrets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer committed.keys.erase()
+			if !connectionStatusIdentityMatches(committed.identity, core.Identity()) || scope.Current() {
+				t.Fatalf("%s did not replace just the original committed binding", kind)
+			}
+			if current, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); current != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+				t.Fatalf("%s authorized a new scope: %v, %v", kind, current, err)
+			}
+		}()
+	}
+}

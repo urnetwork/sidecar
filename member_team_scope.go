@@ -68,6 +68,12 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	if !connectionStatusIdentityMatches(identity, bound.identity) {
 		return nil, ErrMemberTeamScopeRefused
 	}
+	binding, err := VerifySidecarIdentityBinding(bound.binding)
+	if err != nil || binding.NetworkId != identity.NetworkId || binding.SidecarId != identity.SidecarId ||
+		binding.ClientId != identity.ClientId || binding.Generation != identity.Generation ||
+		!bytes.Equal(binding.IdentityPublicKey, identity.IdentityPublicKey) || !bytes.Equal(binding.ClientPublicKey, identity.ClientPublicKey) {
+		return nil, ErrMemberTeamScopeRefused
+	}
 
 	follower := owner.replica.follower
 	client, followerChanged := memberTeamFollowerClient(follower)
