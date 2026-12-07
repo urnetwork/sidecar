@@ -61,7 +61,7 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 		work:    agent.run.situationWork(),
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
-		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at)
+		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at, self.clock)
 	}
 	if self.questions != nil {
 		// One live Ask card can hold several individual questions.
@@ -78,21 +78,28 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 
 // The installed authority, device generation and verified configuration that vouched for a device label.
 type harnessSituationDeviceScope struct {
-	sidecar   *Sidecar
-	authority *ConfigAuthority
-	identity  *SidecarIdentity
-	state     *ConfigState
-	head      *ConfigHead
+	sidecar          *Sidecar
+	clock            Clock
+	authority        *ConfigAuthority
+	authorityChanges uint64
+	identity         *SidecarIdentity
+	state            *ConfigState
+	head             *ConfigHead
 }
 
 // Resolves just the current identity's label and the evidence needed to check it again after counting.
-func (self *Sidecar) situationDeviceLabel(at time.Time) (string, *harnessSituationDeviceScope) {
+func (self *Sidecar) situationDeviceLabel(at time.Time, clock Clock) (string, *harnessSituationDeviceScope) {
 	identity := self.Identity()
 	if identity == nil || identity.SidecarId == (Id{}) || identity.NetworkId == (Id{}) {
 		return "", nil
 	}
-	authority, ok := self.authority().(*ConfigAuthority)
-	if !ok || authority == nil || authority.client == nil {
+	authority, changes := func() (*ConfigAuthority, uint64) {
+		self.authorities.stateLock.Lock()
+		defer self.authorities.stateLock.Unlock()
+		authority, _ := self.authorities.authority.(*ConfigAuthority)
+		return authority, self.authorities.changes
+	}()
+	if authority == nil || authority.client == nil {
 		return "", nil
 	}
 	state, head, ok := self.computeConfigHead()
@@ -116,7 +123,8 @@ func (self *Sidecar) situationDeviceLabel(at time.Time) (string, *harnessSituati
 		return "", nil
 	}
 	scope := &harnessSituationDeviceScope{
-		sidecar: self, authority: authority, identity: identity, state: state, head: head,
+		sidecar: self, clock: clock, authority: authority, authorityChanges: changes,
+		identity: identity, state: state, head: head,
 	}
 	label := labels[identity.SidecarId]
 	if label == "" || !scope.current() {
@@ -125,19 +133,33 @@ func (self *Sidecar) situationDeviceLabel(at time.Time) (string, *harnessSituati
 	return label, scope
 }
 
-// Checks the exact device and config after reading the cached head. The authority and its state must still be installed.
+// Checks the exact device, its standing and the installed authority after observing the cached head and fresh time.
 func (self *harnessSituationDeviceScope) current() bool {
-	if self.sidecar.authority() != self.authority {
+	if !self.authorityCurrent() {
 		return false
 	}
+	client := self.authority.client
+	localHead := client.localHead.Load()
 	state, head, ok := self.sidecar.computeConfigHead()
-	if !ok || state != self.state || head != self.head || self.authority.client.Fork() != nil ||
-		self.authority.client.State() != self.state || self.sidecar.authority() != self.authority {
+	if !ok || state != self.state || head != self.head {
+		return false
+	}
+	now := self.clock.Now()
+	if now.IsZero() || client.Fork() != nil || client.State() != state || client.localHead.Load() != localHead {
 		return false
 	}
 	current, held := self.sidecar.Identity(), self.identity
+	_, standing := state.standingSidecar(held.SidecarId, now.UnixMilli())
 	return current != nil && current.SidecarId == held.SidecarId && current.NetworkId == held.NetworkId &&
-		current.ClientId == held.ClientId && current.Generation == held.Generation
+		current.ClientId == held.ClientId && current.Generation == held.Generation && standing && self.authorityCurrent()
+}
+
+// Checks the installation generation as well as the pointer, since an authority can be installed again.
+func (self *harnessSituationDeviceScope) authorityCurrent() bool {
+	authorities := &self.sidecar.authorities
+	authorities.stateLock.Lock()
+	defer authorities.stateLock.Unlock()
+	return authorities.authority == self.authority && authorities.changes == self.authorityChanges
 }
 
 // Copies reported open counts from the current committed plan under the Work lock.

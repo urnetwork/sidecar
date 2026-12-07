@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -210,11 +211,15 @@ func TestHarnessSituationNoteDropsChangedPrompt(t *testing.T) {
 	}
 }
 
-// A head or client generation change while tokens are counted withholds the counted note, even when the label stays
-// the same. A later capture under the new scope can render it.
+// Head, identity, installation and lease changes during counting withhold the counted note. A fresh capture includes
+// the label only where the device still stands.
 func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
-	for _, change := range []string{"head", "client generation"} {
+	for _, change := range []string{"head", "client generation", "authority reinstall", "lease expiry"} {
 		networkId, memberId, deviceId := NewId(), NewId(), NewId()
+		var notAfter int64
+		if change == "lease expiry" {
+			notAfter = newHarnessTestClock().Now().Add(time.Second).UnixMilli()
+		}
 		names, err := proto.Marshal(&protocol.ConfigNameTable{Names: []*protocol.ConfigName{
 			{SidecarId: deviceId.Bytes(), Name: "fixture-device"},
 		}})
@@ -232,14 +237,15 @@ func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
 				base:      base,
 				members:   map[Id]*bridge.MemberRow{memberId: {MemberId: memberId.Bytes()}},
 				sidecars: map[Id]*bridge.SidecarRow{
-					deviceId: {SidecarId: deviceId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 1},
+					deviceId: {SidecarId: deviceId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 1, NotAfter: notAfter},
 				},
 			})
 			client.localHead.Store(&configClientLocalHead{version: version, chain: digest, head: head})
 		}
 		installHead(1, [32]byte{1})
 		host := &Sidecar{identity: &SidecarIdentity{NetworkId: networkId, SidecarId: deviceId, ClientId: NewId(), Generation: 1}}
-		host.authorities.authority = &ConfigAuthority{client: client}
+		authority := &ConfigAuthority{client: client}
+		host.authorities.authority = authority
 		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Network: &harnessSidecarNetwork{sidecar: host}})
 		agent := world.agent(t, nil)
 		agentId, runId := agent.Id(), agent.Run().Id()
@@ -250,23 +256,42 @@ func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
 		counted := false
 		note := world.harness.situationNote(t.Context(), agentId, runId, func(text string) (int64, error) {
 			counted = strings.HasSuffix(text, label)
-			if change == "head" {
+			switch change {
+			case "head":
 				installHead(2, [32]byte{2})
-			} else {
+			case "client generation":
 				next := host.Identity()
 				next.ClientId = NewId()
 				next.Generation++
 				host.stateLock.Lock()
 				host.identity = next
 				host.stateLock.Unlock()
+			case "authority reinstall":
+				// Mirror the installation writes without running the recovery and alarm observers.
+				host.authorities.stateLock.Lock()
+				host.authorities.authority = nil
+				host.authorities.changes++
+				host.authorities.stateLock.Unlock()
+				host.authorities.stateLock.Lock()
+				host.authorities.authority = authority
+				host.authorities.changes++
+				host.authorities.stateLock.Unlock()
+			case "lease expiry":
+				state, head, identity := client.State(), client.localHead.Load(), host.Identity()
+				world.clock.Advance(time.UnixMilli(notAfter).Sub(world.clock.Now()))
+				if world.clock.Now().UnixMilli() != notAfter || client.State() != state || client.localHead.Load() != head ||
+					host.authority() != authority || host.Identity().ClientId != identity.ClientId {
+					t.Fatal("the lease fixture must change only time, to the expiry instant")
+				}
 			}
 			return harnessSituationTestTokens(text)
 		})
 		if !counted || note != "" {
 			t.Errorf("%s: the counted note should be withheld after the change", change)
 		}
-		if note := world.harness.situationNote(t.Context(), agentId, runId, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
-			t.Errorf("%s: the new scope should still supply the current device label", change)
+		fresh := world.harness.situationNote(t.Context(), agentId, runId, harnessSituationTestTokens)
+		if fresh == "" || strings.HasSuffix(fresh, label) != (change != "lease expiry") {
+			t.Errorf("%s: the fresh note did not reflect the device's standing", change)
 		}
 	}
 }
