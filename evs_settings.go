@@ -372,6 +372,22 @@ type EvsSettings struct {
 	// `ur status` names at most StatusPathCount versioned paths whose history holds most of a ref's storage, 5
 	// (evs_storage_status.go).
 	StatusPathCount int
+
+	// The cache of a store another device holds (evs_mirror_cache.go; §11.11's cache, evict and offline rows,
+	// D-EVS-76). CacheByteCount is the cap a client's cache starts at, D-CORE-24's: SidecarStorageSettings'
+	// CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops, until the composition sets the
+	// person's choice (EvsClient.SetCacheCap).
+	CacheByteCount int64 `settings:"zero"`
+	// The cache index's pages, 256, fixed when a store's cache is first made: each a sealed file of the entries whose
+	// key hashes to it, so a change rewrites one page and memory holds one at a time.
+	CachePageCount int
+	// How coarsely the cache keeps a file's last access, 1 h: eviction takes the oldest bucket first, and a read
+	// rewrites an entry's page at most once a bucket.
+	CacheAccessGranularity time.Duration
+	// How often a read of content the cache lacks asks the store's holder again while it waits, 30 s, the link's own
+	// redial interval (SidecarStorageSettings.HolderRetryInterval); the link's change of state wakes it at once
+	// (§11.11's offline row; evs_read_offline.go).
+	OfflineReadRetryInterval time.Duration
 }
 
 // The leg's evs settings: the desktop daemon's, a phone's on the phone legs (ApplyMobileEvsSettings) and a browser
@@ -504,6 +520,10 @@ func DefaultEvsSettings() *EvsSettings {
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,
+		CacheByteCount:                 DefaultSidecarStorageSettings().CacheByteCount,
+		CachePageCount:                 256,
+		CacheAccessGranularity:         time.Hour,
+		OfflineReadRetryInterval:       30 * time.Second,
 
 		SubscribeHeldStatementCount: 1024,
 	}

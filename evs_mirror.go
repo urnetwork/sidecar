@@ -11,7 +11,8 @@
 //	       reader walks them (EvsVerifier), so a mirror never holds a statement that does not chain
 //	rec    the push's record, part 0, and for a push in parts its seal record and every part record, a re-seeded
 //	       push's parts reseed records (QD-818), each held to its statement (§11.6's checks row)
-//	seg    every segment a push's new-objects section names, its SHA-256 its id
+//	seg    every segment a push's new-objects section names, its SHA-256 its id; one the cache holds whole moves in
+//	       from the cache rather than be read again (evs_mirror_cache.go)
 //	slot   every slot a push's new-objects section names, as the wrapped bytes evs holds (fek-wrapped or
 //	       drop-HPKE): the mirror never opens a slot
 //	pmap   a PATH_EPOCH push's map parts, held to its path_map_sha256
@@ -1035,6 +1036,19 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 		held, err := mirror.store.Has(EvsMirrorSegmentKey(segment.Id))
 		if err != nil {
 			return false, err
+		}
+		if !held {
+			// a segment the cache holds whole moves into the family rather than be read again, and leaves the cache,
+			// so what the sync holds is held once and never evicted (evs_mirror_cache.go)
+			key := EvsMirrorSegmentKey(segment.Id)
+			if held, err = mirror.client.cacheMoveSegment(mirror.repoId, segment.Id, func(body io.Reader) error {
+				return mirror.store.Put(key, body)
+			}); err != nil {
+				return false, err
+			}
+			if held {
+				self.result.ObjectCount += 1
+			}
 		}
 		if !held {
 			needed = append(needed, segment)

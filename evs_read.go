@@ -42,6 +42,11 @@
 // was shown, and the prefix reader (evs_prefix.go) then walks back under the versions this device ignores. A repo
 // whose rows hold a rule set is read only by a client that holds such a reader: any other answers EVS_PREFIX_RULE.
 //
+// Away from the holder (§11.11's cache and offline rows; D-EVS-76). Where the store is another device's, each version a
+// read verified and reconstructed is kept in the cache with what its chain used (evs_mirror_cache.go), and a read the
+// holder cannot answer is read from it, as verified when fetched and as of this device's pins, or waits for the holder,
+// or, asked NoWait, answers EVS_HOLDER_OFFLINE at once (evs_read_offline.go).
+//
 // A read that asks for it (EvsReadArgs.Provenance) gives the version's push's sealed provenance in its EvsFileInfo:
 // the writing run's tainted bit, its agent and whether a signed import brought it in (§11.6's Records; QD-042,
 // QD-851). A path read carries no push's sealed metadata, so the push's record is one more round, after the receipt
@@ -205,6 +210,24 @@ type evsProvenanceReadFunction func(ctx context.Context, repo *EvsRepo, result *
 // The provenance reader of every leg that links one, which evs_read_provenance.go registers from its init: nil on
 // the forwarding role's legs, where a read gives no provenance. Written only by init.
 var evsProvenanceRead evsProvenanceReadFunction
+
+// The cache of a store another device holds (§11.11's cache row; D-EVS-76; evs_mirror_cache.go): a version a read
+// verified and reconstructed is kept with what its chain used, where the client's store is another device's. Behind
+// a seam, as the offline reads are, so that the forwarding role's legs, which reach no held store, link neither.
+type evsReadCacheFunction func(repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo)
+
+// A pass of ReadHead or ReadVersion the store's holder did not answer (§11.11's offline row; evs_read_offline.go):
+// the version from the cache, as verified when fetched and as of the device's pins, else EVS_HOLDER_OFFLINE at once
+// for a caller that will not wait, else the pass again once the holder answers.
+type evsReadOfflineFunction func(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, error)
+
+// The cache and the offline reads of every leg that reaches a held store, which evs_read_offline.go registers from
+// its init: nil on the forwarding role's legs and the js legs, where a read caches nothing and an offline holder's
+// error reaches the caller as it came. Written only by init.
+var (
+	evsReadCache   evsReadCacheFunction
+	evsReadOffline evsReadOfflineFunction
+)
 
 // Called before any object of a read is decrypted, with the ids of the objects it names (segments and slots): the
 // receipt gate EVS1-M2-29 fills, which deposits a read receipt and awaits evs's 200 (§16.8). An error refuses the
@@ -862,8 +885,19 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 	}
 }
 
-// One pass of ReadHead: the file at args.Version on a head read fresh or not.
+// One pass of ReadHead: the file at args.Version on a head read fresh or not. Where the store's holder is another
+// device it could not reach, the cache answers, or the pass waits for the holder (evsReadOffline).
 func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	info, err := self.readFileOnline(ctx, refId, args, fresh, out, mailSegment)
+	if offline, ok := EvsHolderOfflineOf(err); ok && evsReadOffline != nil {
+		return evsReadOffline(ctx, self, refId, args, fresh, out, mailSegment, offline)
+	}
+	return info, err
+}
+
+// readFile from the store: a version verified and reconstructed, and kept in the cache where the store is another
+// device's (evsReadCache).
+func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
 	ruled, err := self.prefixRuled()
 	if err != nil {
 		return nil, err
@@ -913,6 +947,10 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 		}
 		info.Path = args.Path
 		info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
+		if ruled == nil && evsReadCache != nil {
+			// before the read's objects close: a version a prefix rule shows is the walk's, never cached
+			evsReadCache(self, result, verified, args, info)
+		}
 		return info, nil
 	}
 	// reconstruct's steps with the push's provenance read between them: after the receipt gate and the content's
@@ -935,6 +973,9 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()
 	info.Path = args.Path
 	info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
+	if ruled == nil && evsReadCache != nil {
+		evsReadCache(self, result, verified, args, info)
+	}
 	return info, nil
 }
 

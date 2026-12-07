@@ -18,6 +18,9 @@
 //	      seg/<segment>                     a whole segment, as evs's seg/<repo>/<segment_id>
 //	      slot/<slot>                       a slot object, as evs's slot/<repo>/<slot_id>
 //	      pmap/<ref>/<epoch>/<map>/<part>   a Signed EvsPathMap part, as evs's pmap/<repo>/<ref>/<p>/<map>/<part>/_
+//	      cache/...                         what a device whose store another holds caches (evs_mirror_cache.go):
+//	                                        no family's, evicted by the cache's own rule, counted for no coverage
+//	    mirror/cache/...                    the cache's sealed, paged index and its key
 //	    mounts/<repo>                       a mount's record
 //	  git/                                  the local tier's plaintext (owner decision 47), desktop legs only
 //	    <repo>.git                          a mount's bare repository
@@ -39,7 +42,9 @@
 //     longer reads the repo (§5.9's delete row).
 //
 // EvsMirror (EVSB-M2-19) decides what a full mirror holds, its coverage and its hash checks, and keeps any state of its
-// own under mirror/<repo>/ beside these families. On every leg, since head-mode devices mirror too (§11.13's iOS-only
+// own under mirror/<repo>/ beside these families. The cache (D-EVS-76) is the same mirror extended: its files sit
+// under mirror/<repo>/cache/, a name no family's key gives, so a family's listing never shows them and a full sync's
+// families are never what the cache evicts. On every leg, since head-mode devices mirror too (§11.13's iOS-only
 // row). Safe for concurrent use; EvsClient.Mirror keeps one per repo, so a repo's puts serialize.
 
 package sidecar
@@ -60,10 +65,13 @@ import (
 	"time"
 )
 
-// The mirrors' directory in the evs component's store, and the families' directories in a mirror.
+// The mirrors' directory in the evs component's store, and the families' directories in a mirror. The cache's
+// directory is a repo's mirror's cache/ and, beside the repos' mirrors, mirror/cache/ for its index: no repo id is
+// "cache", so no repo's mirror is the index's.
 const (
-	evsMirrorDirectory    = "mirror"
-	evsMirrorRefDirectory = "refs"
+	evsMirrorDirectory      = "mirror"
+	evsMirrorRefDirectory   = "refs"
+	evsMirrorCacheDirectory = "cache"
 )
 
 // §11.8's log page bound: versions 64n to 64n+63, their window entries, statements and chain ends.
