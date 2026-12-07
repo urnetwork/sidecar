@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -48,19 +49,19 @@ func TestOsBackendLogoutSyncsParentWhenNetworkDirectoryIsAlreadyAbsent(t *testin
 	directory := filepath.Join(t.TempDir(), "state")
 	var synced []string
 	rejectSync := false
-	backend, err := newSidecarOsBackend(directory, func(parent string) error {
-		synced = append(synced, parent)
+	syncDirectory := func(parent *os.File) error {
+		synced = append(synced, filepath.Clean(parent.Name()))
 		if rejectSync {
 			return ErrSidecarStoreFailed
 		}
-		return syncOsDirectory(parent)
-	})
+		return syncLogoutDirectory(parent)
+	}
+	backend, err := newSidecarOsBackend(directory, syncOsDirectory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	networkId := NewId()
-	synced = nil
-	if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
+	if err := backend.removeLogoutNetworkDirectoryWithSync(networkId, syncDirectory); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(synced, []string{directory}) {
@@ -71,19 +72,109 @@ func TestOsBackendLogoutSyncsParentWhenNetworkDirectoryIsAlreadyAbsent(t *testin
 	putBackendFile(t, backend, networkFilePath(networkId, "kept"), []byte("synthetic"))
 	synced = nil
 	rejectSync = true
-	if err := backend.removeLogoutNetworkDirectory(networkId); !errors.Is(err, ErrSidecarStoreFailed) {
+	if err := backend.removeLogoutNetworkDirectoryWithSync(networkId, syncDirectory); !errors.Is(err, ErrSidecarStoreFailed) {
 		t.Fatalf("the directory sync fault was lost: %v", err)
 	}
 	if _, err := os.Lstat(networkDir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the network directory was not removed before the sync: %v", err)
 	}
 	rejectSync = false
-	if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
+	if err := backend.removeLogoutNetworkDirectoryWithSync(networkId, syncDirectory); err != nil {
 		t.Fatal(err)
 	}
 	parent := filepath.Join(directory, networkTreeName)
 	if !slices.Equal(synced, []string{parent, parent}) {
 		t.Fatalf("the retry did not sync the same network parent: %v", synced)
+	}
+}
+
+type testLogoutSyncBackend struct {
+	*osStoreBackend
+	sync func(*os.File) error
+}
+
+func (self *testLogoutSyncBackend) removeLogoutNetworkDirectory(networkId Id) error {
+	return self.removeLogoutNetworkDirectoryWithSync(networkId, self.sync)
+}
+
+func TestOsBackendLogoutRefusesReplacementDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the native directory handles do not allow this rename on Windows")
+	}
+	for _, test := range []struct {
+		name          string
+		networkParent bool
+	}{
+		{name: "network parent", networkParent: true},
+		{name: "state directory"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := filepath.Join(t.TempDir(), "state")
+			backend, err := newSidecarOsBackend(directory, syncOsDirectory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture := &testLogoutSyncBackend{osStoreBackend: backend}
+			instance := newInstanceOn(t, fixture, newFakeKeyStore())
+			if err := instance.Unlock(testPass); err != nil {
+				t.Fatal(err)
+			}
+			networkId := NewId()
+			record := SidecarNetworkRecord{
+				NetworkId: networkId, ClientId: NewId(), SidecarId: NewId(), ConnectInstanceId: NewId(),
+			}
+			if err := instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+			networkDirectory := filepath.Join(directory, networkDirectoryPath(networkId))
+			pinnedPath := directory
+			if test.networkParent {
+				putBackendFile(t, backend, networkFilePath(networkId, "old"), []byte("synthetic"))
+				pinnedPath = filepath.Dir(networkDirectory)
+			}
+			original, err := os.Stat(pinnedPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			originalDocument := readBackend(t, backend, stateJsonPath)
+			movedPath := pinnedPath + "-original"
+			replacementFile := filepath.Join(networkDirectory, "replacement")
+			syncCalls := 0
+			fixture.sync = func(parent *os.File) error {
+				syncCalls++
+				if err := os.Rename(pinnedPath, movedPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(networkDirectory, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(replacementFile, []byte("untouched"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				synced, err := parent.Stat()
+				if err != nil || !os.SameFile(original, synced) {
+					t.Fatalf("the sync did not use the original directory: %v", err)
+				}
+				return syncLogoutDirectory(parent)
+			}
+
+			if err := instance.forgetNetwork(networkId); !errors.Is(err, ErrSidecarStoreFailed) || syncCalls != 1 {
+				t.Fatalf("the replaced directory was accepted or the sync was missed: %v (syncs: %d)", err, syncCalls)
+			}
+			if got, err := os.ReadFile(replacementFile); err != nil || string(got) != "untouched" {
+				t.Fatalf("the replacement network changed: %q (%v)", got, err)
+			}
+			documentDirectory := directory
+			if !test.networkParent {
+				documentDirectory = movedPath
+			}
+			if got, err := os.ReadFile(filepath.Join(documentDirectory, stateJsonPath)); err != nil || !bytes.Equal(got, originalDocument) {
+				t.Fatalf("logout changed the original state document: %v", err)
+			}
+			if !slices.Equal(instance.Networks(), []SidecarNetworkRecord{record}) {
+				t.Fatal("logout forgot the network after the directory was replaced")
+			}
+		})
 	}
 }
 
