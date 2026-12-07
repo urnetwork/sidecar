@@ -108,18 +108,28 @@ func (self *SidecarConfigFollower) daemonApprovalClient(networkId Id) (*ConfigCl
 
 // Checks the standing daemon binding and that the same EVS client judges the same generation and config.
 func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) error {
-	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
-	if client != scope.client || changed != scope.followerChanged || self.ConfigFollower() != scope.follower ||
-		self.EvsClient() != scope.evs || scope.evs.args.Config == nil || scope.evs.args.Identity == nil {
+	evs := self.EvsClient()
+	if evs != scope.evs || evs.args.Config == nil || evs.args.Identity == nil {
 		return ErrHarnessConfigUnavailable
 	}
-	state, _ := scope.evs.args.Config().(*ConfigState)
-	identity := scope.evs.args.Identity()
+	state, _ := evs.args.Config().(*ConfigState)
+	identity := evs.args.Identity()
 	if state != scope.state || identity == nil || identity.NetworkId != scope.identity.NetworkId ||
 		identity.SidecarId != scope.identity.SidecarId || identity.ClientId != scope.identity.ClientId ||
 		identity.Generation != scope.identity.Generation ||
 		!bytes.Equal(identity.IdentityPublicKey, scope.identity.IdentityPublicKey) {
 		return ErrHarnessConfigUnavailable
 	}
-	return self.checkSafetyApprovalScope(scope)
+	if err := self.checkSafetyApprovalScope(scope); err != nil {
+		return err
+	}
+	// The EVS getters can wait while the follower refuses a genesis or its client closes.
+	if self.EvsClient() != evs || self.ConfigFollower() != scope.follower {
+		return ErrHarnessConfigUnavailable
+	}
+	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
+	if client != scope.client || changed != scope.followerChanged {
+		return ErrHarnessConfigUnavailable
+	}
+	return nil
 }

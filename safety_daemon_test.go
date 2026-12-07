@@ -55,7 +55,6 @@ func newTestDaemonApprovalSettingsWorld(t *testing.T, data string) (*testSafetyA
 	}
 	projection := newTestConfigProjection(world.config)
 	core.sidecarApi = testDaemonApprovalProjectionApi(t, core, projection, world.config.timeMs)
-	registerTestConfigAclCompiler(t)
 	settings := DefaultSidecarConfigFollowerSettings()
 	settings.ConfigClient = DefaultConfigClientSettings()
 	settings.ConfigClient.LogSettings = testConfigLogSettings()
@@ -135,6 +134,7 @@ func testDaemonApprovalProjectionApi(t *testing.T, core *Sidecar, projection *te
 
 // Reads the selected Sidecar's verified member vault and leaves its head intact.
 func TestDaemonApprovalSettingsReadsSelectedVault(t *testing.T) {
+	registerTestConfigAclCompiler(t)
 	world, _ := newTestDaemonApprovalSettingsWorld(t,
 		`{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
 	if settings, err := world.core.SafetyApprovalSettings(t.Context()); settings != nil || !errors.Is(err, ErrHarnessConfigUnavailable) {
@@ -192,6 +192,7 @@ func TestDaemonApprovalSettingsReadsSelectedVault(t *testing.T) {
 
 // Refuses other modes and params before reading any settings.
 func TestDaemonApprovalSettingsRefusesOtherModesAndParams(t *testing.T) {
+	registerTestConfigAclCompiler(t)
 	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1}`)
 	daemon := newDispatchTestDaemon(t)
 	t.Cleanup(daemon.cancel)
@@ -224,16 +225,21 @@ func TestDaemonApprovalSettingsRefusesOtherModesAndParams(t *testing.T) {
 
 // Refuses a stale or untrusted ownership snapshot before opening the vault or releasing its bytes.
 func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
+	registerTestConfigAclCompiler(t)
 	refuseGenesis := func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
 		// A genesis refusal marks the follower before it leaves Standing and drops the installed authority.
 		follower.stateLock.Lock()
 		defer follower.stateLock.Unlock()
 		follower.genesisRefused = true
 	}
+	closeClient := func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
+		follower.Client().Close()
+	}
 	const (
 		beforeVault = iota
 		inVault
 		inFinalPolicy
+		inFinalEvsGetter
 	)
 	cases := []struct {
 		name       string
@@ -247,13 +253,18 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 			transition: func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
 				follower.cancel()
 			}},
-		{name: "closed client still standing", when: inVault,
-			transition: func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
-				follower.Client().Close()
+		{name: "closed client still standing", when: inVault, transition: closeClient},
+		{name: "refused genesis in final EVS getter", when: inFinalEvsGetter, transition: refuseGenesis},
+		{name: "closed client in final EVS getter", when: inFinalEvsGetter, transition: closeClient},
+		{name: "removed component in final EVS getter", when: inFinalEvsGetter,
+			transition: func(t *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
+				if !world.core.leg.(*sidecarConnectLeg).removeComponent(evsComponentName) {
+					t.Error("the fixture had no EVS component to remove")
+				}
 			}},
 		{name: "reinstalled authority", when: inVault,
-			transition: func(t *testing.T, world *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
-				t.Cleanup(world.core.InstallAuthority(follower.Client().Authority()))
+			transition: func(_ *testing.T, world *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
+				world.core.InstallAuthority(follower.Client().Authority())
 			}},
 		{name: "another EVS config source", transition: func(_ *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
 			world.core.EvsClient().args.Config = func() GkmAuthView { return world.config.log.State() }
@@ -270,44 +281,69 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		}},
 	}
 	for _, current := range cases {
-		t.Run(current.name, func(t *testing.T) {
-			world, follower := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"approvals":{"mode":"ask"}}`)
-			daemon := newDispatchTestDaemon(t)
-			t.Cleanup(daemon.cancel)
-			if err := daemon.RegisterMethod(DaemonSafetyApprovalSettingsMethod()); err != nil {
-				t.Fatal(err)
-			}
-			if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
-				t.Fatal(err)
-			}
-			var once sync.Once
-			transition := func() { once.Do(func() { current.transition(t, world, follower) }) }
-			switch current.when {
-			case inVault:
-				world.vault.beforeRead = func(*protocol.EvsReadRequest) { transition() }
-			case inFinalPolicy:
-				var armed atomic.Bool
-				world.vault.beforeRead = func(*protocol.EvsReadRequest) { armed.Store(true) }
-				world.policy.clock = &testSafetyApprovalPolicyClock{Clock: world.policy.clock, wait: func() {
-					if armed.Swap(false) {
+		world, follower := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"approvals":{"mode":"ask"}}`)
+		daemon := newDispatchTestDaemon(t)
+		t.Cleanup(daemon.cancel)
+		if err := daemon.RegisterMethod(DaemonSafetyApprovalSettingsMethod()); err != nil {
+			t.Fatalf("%s: registering the read: %v", current.name, err)
+		}
+		if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
+			t.Fatalf("%s: hosting the network: %v", current.name, err)
+		}
+		var once sync.Once
+		var changed atomic.Bool
+		transition := func() {
+			once.Do(func() {
+				current.transition(t, world, follower)
+				changed.Store(true)
+			})
+		}
+		switch current.when {
+		case inVault:
+			world.vault.beforeRead = func(*protocol.EvsReadRequest) { transition() }
+		case inFinalPolicy, inFinalEvsGetter:
+			atPolicy := transition
+			if current.when == inFinalEvsGetter {
+				var atGetter atomic.Bool
+				atPolicy = func() { atGetter.Store(true) }
+				evs := world.core.EvsClient()
+				getIdentity := evs.args.Identity
+				evs.args.Identity = func() *SidecarIdentity {
+					identity := getIdentity()
+					if atGetter.Swap(false) {
 						transition()
 					}
-				}}
-			default:
-				transition()
+					return identity
+				}
 			}
-			head, chain := world.vault.head()
-			response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
-			if response.Error == nil || response.Error.Message != ErrHarnessConfigUnavailable.Error() || len(response.Result) != 0 {
-				t.Errorf("an untrusted scope answered %s, %v", response.Result, response.Error)
-			}
-			wantRead := current.when != beforeVault
-			if reached := 0 < world.vault.reads; reached != wantRead {
-				t.Errorf("vault read was %t, want %t", reached, wantRead)
-			}
-			if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain {
-				t.Error("the settings read changed the vault head")
-			}
-		})
+			// After EVS reads the vault, the policy clock is next reached during final release.
+			var armed atomic.Bool
+			world.vault.beforeRead = func(*protocol.EvsReadRequest) { armed.Store(true) }
+			world.policy.clock = &testSafetyApprovalPolicyClock{Clock: world.policy.clock, wait: func() {
+				if armed.Swap(false) {
+					atPolicy()
+				}
+			}}
+		default:
+			transition()
+		}
+		head, chain := world.vault.head()
+		response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
+		if !changed.Load() {
+			t.Errorf("%s: the ownership change did not occur", current.name)
+		}
+		if response.Error == nil || response.Error.Message != ErrHarnessConfigUnavailable.Error() || len(response.Result) != 0 {
+			t.Errorf("%s: an untrusted scope answered %s, %v", current.name, response.Result, response.Error)
+		}
+		wantRead := current.when != beforeVault
+		if reached := 0 < world.vault.reads; reached != wantRead {
+			t.Errorf("%s: vault read was %t, want %t", current.name, reached, wantRead)
+		}
+		if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain {
+			t.Errorf("%s: the settings read changed the vault head", current.name)
+		}
+		daemon.cancel()
+		follower.Close()
+		world.core.InstallAuthority(nil)
 	}
 }
