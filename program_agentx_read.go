@@ -441,16 +441,26 @@ var agentxAgentValues = jsonv2.JoinUnmarshalers(agentxUnsignedNumbers,
 	}),
 )
 
-// Admits the definition only after all archive, inventory and graph checks agree.
-func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
-	archive := &agentxArchive{manifest: members["agentx.json"].data, memberSha256: map[string][sha256.Size]byte{}}
-	manifest := agentxManifest{
+// Sets the input bound and the inventory of measured members for a strict manifest decode.
+func newAgentxManifest(members map[string]agentxMember, settings *ProgramSettings) agentxManifest {
+	return agentxManifest{
 		Inputs: agentxList[ProgramInput]{limit: settings.InputMaxCount},
 		Files:  agentxInventory{members: members},
 	}
-	if err := jsonv2.Unmarshal(archive.manifest, &manifest, jsonv2.RejectUnknownMembers(true)); err != nil {
+}
+
+// Reads the ordinary archive manifest and checks the complete definition.
+func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
+	manifest := newAgentxManifest(members, settings)
+	if err := jsonv2.Unmarshal(members["agentx.json"].data, &manifest, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return nil, agentxReadError(err, "archive manifest")
 	}
+	return agentxCheckedDefinition(&manifest, members, settings)
+}
+
+// Admits a parsed manifest only when the inventory, graph and definition agree.
+func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
+	archive := &agentxArchive{manifest: members["agentx.json"].data, memberSha256: map[string][sha256.Size]byte{}}
 	if manifest.Format != 1 {
 		return nil, agentxRefusal("archive format")
 	}
@@ -491,7 +501,7 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 		return nil, agentxReadError(err, "archive graph")
 	}
 	graph := agentxGraph{nodes: graphJson.Nodes.values, edges: graphJson.Edges.values}
-	definition, err := agentxProgram(&manifest, graph, members, settings)
+	definition, err := agentxProgram(manifest, graph, members, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -558,20 +568,7 @@ func readAgentxArchive(input io.Reader, settings *ProgramSettings) (*agentxArchi
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
-	sourceHash := sha256.New()
-	compressed := &agentxByteLimit{
-		reader: io.TeeReader(input, sourceHash), remaining: settings.CompressedMaxByteCount,
-		refusal: "compressed archive bytes",
-	}
-	inflated, err := gzip.NewReader(compressed)
-	if err != nil {
-		return nil, agentxReadError(err, "gzip header")
-	}
-	defer inflated.Close()
-	stream := &agentxTarStream{limit: &agentxByteLimit{
-		reader: inflated, remaining: settings.ExpandedMaxByteCount, refusal: "expanded archive bytes",
-	}}
-	members, err := readAgentxMembers(stream, settings)
+	members, digest, err := readAgentxMembersAndDigest(input, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -579,6 +576,30 @@ func readAgentxArchive(input io.Reader, settings *ProgramSettings) (*agentxArchi
 	if err != nil {
 		return nil, err
 	}
-	copy(archive.sourceSha256[:], sourceHash.Sum(nil))
+	archive.sourceSha256 = digest
 	return archive, nil
+}
+
+// Reads and verifies the bounded tar and gzip streams and hashes their original compressed bytes.
+func readAgentxMembersAndDigest(input io.Reader, settings *ProgramSettings) (map[string]agentxMember, [sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	sourceHash := sha256.New()
+	compressed := &agentxByteLimit{
+		reader: io.TeeReader(input, sourceHash), remaining: settings.CompressedMaxByteCount,
+		refusal: "compressed archive bytes",
+	}
+	inflated, err := gzip.NewReader(compressed)
+	if err != nil {
+		return nil, digest, agentxReadError(err, "gzip header")
+	}
+	defer inflated.Close()
+	stream := &agentxTarStream{limit: &agentxByteLimit{
+		reader: inflated, remaining: settings.ExpandedMaxByteCount, refusal: "expanded archive bytes",
+	}}
+	members, err := readAgentxMembers(stream, settings)
+	if err != nil {
+		return nil, digest, err
+	}
+	copy(digest[:], sourceHash.Sum(nil))
+	return members, digest, nil
 }
