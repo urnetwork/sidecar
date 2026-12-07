@@ -33,7 +33,7 @@ import (
 type FsKeysRecoveryBinding struct {
 	Label      string
 	PrivateKey hpke.PrivateKey
-	// SHA-256 of the binding's Ed25519 key: b8 is its first 8 bytes.
+	// The binding's signing key hash (§6.9): b8 is its first 8 bytes.
 	KeySha256 []byte
 	signer    []byte
 	at        uint64

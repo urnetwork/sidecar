@@ -10,7 +10,7 @@
 //	          info "urnetwork-sidecar-v1/local/keychain-recovery" and aad version || network id || key_sha256
 //	plaintext root count, uint8 | root ...; root: root generation, uint64 | R_n, 32 B; newest first
 //
-// key_sha256 is the binding's name, SHA-256 of its Ed25519 key. The copy holds every root keychain.wrap holds, so it
+// key_sha256 is the binding's name, its signing key's hash (§6.9). The copy holds every root keychain.wrap holds, so it
 // opens what U opens there, mid-rotation included, and it carries the public key it was sealed to, so a rotation
 // re-seals it to the same binding with no other state (keys_rotate.go). The public key is a public key: the log seals
 // it from api (plan-TEAM-sealed-field-format), and this file never leaves the device.
@@ -428,7 +428,7 @@ func (self *Sidecar) keepRecoveryPublicKey(keySha256 []byte, xwingPublicKey []by
 }
 
 // Opens a RecoveryBind's or RecoveryRebind's sealed body, as carried in a statement's bytes, and checks it against
-// what the record shows in the clear: the Ed25519 key hashes to ed25519_public_key_sha256, the X-Wing key has its
+// what the record shows in the clear: the 1,984-byte signing key's hash is signing_key_sha256, the X-Wing key has its
 // length, and genesis_sig verifies for this network's genesis where genesisSha256 is given. The member it binds and
 // the binding's key hash come back with the body.
 func openRecoveryBindBody(signedType bridge.SignedType, statementBytes []byte, configKeys SidecarConfigKeys, networkId Id, genesisSha256 []byte) (Id, []byte, *protocol.RecoveryBindBody, error) {
@@ -442,13 +442,13 @@ func openRecoveryBindBody(signedType bridge.SignedType, statementBytes []byte, c
 		if err := proto.Unmarshal(statementBytes, bind); err != nil {
 			return Id{}, nil, nil, err
 		}
-		header, memberBytes, keySha256, sealedBody = bind.GetHeader(), bind.GetMemberId(), bind.GetEd25519PublicKeySha256(), bind.GetSealedBody()
+		header, memberBytes, keySha256, sealedBody = bind.GetHeader(), bind.GetMemberId(), bind.GetSigningKeySha256(), bind.GetSealedBody()
 	case bridge.SignedType_SIGNED_RECOVERY_REBIND:
 		rebind := &protocol.RecoveryRebind{}
 		if err := proto.Unmarshal(statementBytes, rebind); err != nil {
 			return Id{}, nil, nil, err
 		}
-		header, memberBytes, keySha256, sealedBody = rebind.GetHeader(), rebind.GetMemberId(), rebind.GetEd25519PublicKeySha256(), rebind.GetSealedBody()
+		header, memberBytes, keySha256, sealedBody = rebind.GetHeader(), rebind.GetMemberId(), rebind.GetSigningKeySha256(), rebind.GetSealedBody()
 	default:
 		return Id{}, nil, nil, fmt.Errorf("%w: type %#x is no recovery binding", ErrRecoveryKeys, int32(signedType))
 	}
@@ -463,11 +463,14 @@ func openRecoveryBindBody(signedType bridge.SignedType, statementBytes []byte, c
 	if _, err := OpenConfigBody(sealedBody, NewConfigSealContext(signedType, header), configKeys.ConfigKeyAt, body); err != nil {
 		return memberId, keySha256, nil, err
 	}
-	if !bytes.Equal(RecoveryKeySha256(body.GetEd25519PublicKey()), keySha256) || len(body.GetXwingPublicKey()) != recoveryXwingPublicKeyByteCount {
+	// a key of another length has no hash (RecoveryKeySha256), so it names no binding, whatever the record holds
+	bodyKeySha256 := RecoveryKeySha256(body.GetSigningPublicKey())
+	if len(bodyKeySha256) != bridge.SigningKeyHashSize || !bytes.Equal(bodyKeySha256, keySha256) ||
+		len(body.GetXwingPublicKey()) != recoveryXwingPublicKeyByteCount {
 		return memberId, keySha256, nil, fmt.Errorf("%w: the sealed body is not the binding its record names", ErrRecoveryKeys)
 	}
 	if genesisSha256 != nil {
-		if err := VerifyRecoveryGenesisSig(body.GetEd25519PublicKey(), networkId, genesisSha256, body.GetGenesisSig()); err != nil {
+		if err := VerifyRecoveryGenesisSig(body.GetSigningPublicKey(), networkId, genesisSha256, body.GetGenesisSig()); err != nil {
 			return memberId, keySha256, nil, err
 		}
 	}

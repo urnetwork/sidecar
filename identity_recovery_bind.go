@@ -10,8 +10,8 @@
 // device (§8.5); for an AdminSet member the statement is an authority one, which goes as an AuthorityProposal where
 // the log asks for more than one counted signer. The log's presence row decides the presence check, never the caller.
 // The binding's body, both public keys and genesis_sig, rides sealed under the config repo's key
-// (plan-TEAM-sealed-field-format), and genesis_sig is the new Ed25519 key's signature over this network's anchored
-// genesis (§7.9's recovery anchor).
+// (plan-TEAM-sealed-field-format), and genesis_sig is the new signing key's double signature over this network's
+// anchored genesis (§7.9's recovery anchor).
 //
 // The code is returned once, as its 12 words, for the caller to show, and nothing here keeps it: the private keys are
 // erased before the act runs, and this device keeps only the binding's X-Wing public key, which the sealer seals
@@ -56,8 +56,8 @@ const RecoveryBackupRule = "A backup of this device's state made before this rot
 
 // A new binding's public half: what a code's holder hands the device that signs its binding.
 type RecoveryBinding struct {
-	// RecoveryKeys.Ed25519PublicKey, 32 bytes.
-	Ed25519PublicKey []byte
+	// RecoveryKeys.SigningPublicKey, the double key's 1,984 bytes.
+	SigningPublicKey []byte
 	// RecoveryKeys.XwingPublicKey, 1,216 bytes.
 	XwingPublicKey []byte
 	// RecoveryKeys.SignGenesis over RecoveryAnchor's network and genesis.
@@ -69,7 +69,7 @@ type RecoveryRotation struct {
 	// RotateRecovery only: the new code's 12 words, to show once. Nothing keeps them; the caller drops them once
 	// shown.
 	Words []string
-	// The new binding's name: SHA-256 of its Ed25519 public key.
+	// The new binding's name: its signing key's hash (§6.9).
 	KeySha256 []byte
 	// The binding it replaced, its key hash; nil for a first binding.
 	PreviousKeySha256 []byte
@@ -132,7 +132,7 @@ func (self *Sidecar) RotateRecovery(ctx context.Context, compromise bool, origin
 	}
 	genesisSig, err := keys.SignGenesis(networkId, genesisSha256)
 	binding := &RecoveryBinding{
-		Ed25519PublicKey: keys.Ed25519PublicKey(),
+		SigningPublicKey: keys.SigningPublicKey(),
 		XwingPublicKey:   keys.XwingPublicKey(),
 		GenesisSig:       genesisSig,
 	}
@@ -182,7 +182,7 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 	if binding == nil || len(binding.XwingPublicKey) != recoveryXwingPublicKeyByteCount {
 		return nil, ErrRecoveryKeys
 	}
-	if err := VerifyRecoveryGenesisSig(binding.Ed25519PublicKey, networkId, genesisSha256, binding.GenesisSig); err != nil {
+	if err := VerifyRecoveryGenesisSig(binding.SigningPublicKey, networkId, genesisSha256, binding.GenesisSig); err != nil {
 		return nil, err
 	}
 	configKeys := self.configKeys()
@@ -195,17 +195,18 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 	}
 	body := &protocol.RecoveryBindBody{
 		XwingPublicKey:   bytes.Clone(binding.XwingPublicKey),
-		Ed25519PublicKey: bytes.Clone(binding.Ed25519PublicKey),
+		SigningPublicKey: bytes.Clone(binding.SigningPublicKey),
 		GenesisSig:       bytes.Clone(binding.GenesisSig),
 	}
-	keySha256 := RecoveryKeySha256(binding.Ed25519PublicKey)
+	// the genesis_sig verified under this key, so it is a double key of its length and has a hash
+	keySha256 := RecoveryKeySha256(binding.SigningPublicKey)
 
 	rotation := &RecoveryRotation{KeySha256: keySha256, Compromise: compromise}
 	var signedType bridge.SignedType
 	var statement proto.Message
 	if current := authority.CurrentBinding(memberId); current == nil {
 		signedType = bridge.SignedType_SIGNED_RECOVERY_BIND
-		statement = &protocol.RecoveryBind{MemberId: memberId.Bytes(), Ed25519PublicKeySha256: keySha256}
+		statement = &protocol.RecoveryBind{MemberId: memberId.Bytes(), SigningKeySha256: keySha256}
 		rotation.Compromise = false
 	} else {
 		if bytes.Equal(current.GetKeySha256(), keySha256) {
@@ -218,10 +219,10 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 		}
 		signedType = bridge.SignedType_SIGNED_RECOVERY_REBIND
 		statement = &protocol.RecoveryRebind{
-			MemberId:               memberId.Bytes(),
-			PrevSha256:             bytes.Clone(current.GetKeySha256()),
-			Ed25519PublicKeySha256: keySha256,
-			Reason:                 reason,
+			MemberId:         memberId.Bytes(),
+			PrevSha256:       bytes.Clone(current.GetKeySha256()),
+			SigningKeySha256: keySha256,
+			Reason:           reason,
 		}
 	}
 	// the seal binds the statement's own header, so it runs once the header is set

@@ -873,15 +873,14 @@ func configParseStatementUnverified(entry *bridge.AuthEntry) (*configStatement, 
 }
 
 // The signer Signed names by its ids' lengths alone, no key looked up and no signature checked (§6.9's Signers): a
-// sidecar's identity key, a member's recovery key by the hash of the key key_id carries, or a Delegation's key.
+// sidecar's identity key, a member's recovery key by the hash key_id carries, or a Delegation's key.
 func configSignerOf(signed *bridge.Signed) (ConfigSigner, error) {
 	signerIdSize, keyIdSize := len(signed.GetSignerId()), len(signed.GetKeyId())
 	switch {
 	case signerIdSize == len(Id{}) && keyIdSize == 0:
 		return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: Id(signed.GetSignerId())}, nil
-	case signerIdSize == len(Id{}) && keyIdSize == sha256.Size:
-		keySha256 := sha256.Sum256(signed.GetKeyId())
-		return ConfigSigner{Kind: ConfigSignerRecovery, MemberId: Id(signed.GetSignerId()), RecoveryKeySha256: keySha256[:]}, nil
+	case signerIdSize == len(Id{}) && keyIdSize == bridge.SigningKeyHashSize:
+		return ConfigSigner{Kind: ConfigSignerRecovery, MemberId: Id(signed.GetSignerId()), RecoveryKeySha256: bytes.Clone(signed.GetKeyId())}, nil
 	case signerIdSize == configDelegationIdByteCount && keyIdSize == sha256.Size:
 		return ConfigSigner{Kind: ConfigSignerDelegation, DelegationId: bytes.Clone(signed.GetSignerId())}, nil
 	}
