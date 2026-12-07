@@ -256,7 +256,11 @@ func TestGitDaemonSupportLogRecordsOneOutcomePerTransfer(t *testing.T) {
 	device := world.Device("daemon", &evsgit.DeviceSettings{NoLocalTier: true})
 	network := &gitDaemonNetwork{device: device, store: newGitMemoryStore()}
 	clock := sidecartest.NewFakeClock(time.Date(2026, time.December, 6, 12, 0, 0, 0, time.UTC))
-	log, err := sidecar.OpenSupportLog(&sidecar.SupportLogArgs{Directory: t.TempDir(), Clock: clock})
+	log, err := sidecar.OpenSupportLog(&sidecar.SupportLogArgs{
+		Directory: t.TempDir(),
+		Settings:  sidecar.DefaultSupportSettings(),
+		Clock:     clock,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
