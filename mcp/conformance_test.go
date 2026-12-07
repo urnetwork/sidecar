@@ -113,7 +113,7 @@ func (self *conformanceVersion) String() string {
 	return self.manifest.Harness + " " + self.manifest.Version
 }
 
-// Every recorded version under testdata/harness/, each harness ur hooks holding at least one.
+// Every recorded version under testdata/harness/. An offered install always has a recording.
 func loadConformanceVersions(t *testing.T) []*conformanceVersion {
 	t.Helper()
 	root := filepath.Join("..", "testdata", "harness")
@@ -146,7 +146,7 @@ func loadConformanceVersions(t *testing.T) []*conformanceVersion {
 		}
 		versions = append(versions, version)
 	}
-	for _, harness := range HookHarnesses() {
+	for _, harness := range HarnessNames() {
 		if !slices.ContainsFunc(versions, func(version *conformanceVersion) bool { return version.manifest.Harness == harness }) {
 			t.Errorf("no recorded version of %s", harness)
 		}

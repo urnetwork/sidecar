@@ -17,7 +17,10 @@ import (
 )
 
 // The fields a refusal may name.
-var hookPayloadErrorFields = []string{"json", "session_id", "hook_event_name", "conversation_id"}
+var hookPayloadErrorFields = []string{
+	"json", "session_id", "hook_event_name", "conversation_id",
+	"json object", "transcriptPath", "conversationId", "event discriminator",
+}
 
 func FuzzHookPayload(f *testing.F) {
 	directory := filepath.Join("..", "testdata", "harness")

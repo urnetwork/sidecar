@@ -1,16 +1,18 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// Hook registration shared by `ur hook` and the daemon. Each vendor registers its parser and optional local answer
-// at startup. Runtime lookups only read the registry.
+// Hook registration shared by `ur hook` and the daemon. Each vendor registers its parser, optional local answer,
+// and any restriction on installing an unreleased adapter. Runtime lookups only read the registry.
 
 package mcp
 
 import "slices"
 
-// A harness's hook adapter and the response, if any, its hook prints before contacting the daemon.
+// A harness's hook adapter, its optional local response, and any conformance refusal before install.
 type mcpHarness struct {
-	hook       HookAdapter
-	hookAnswer func(*HookEvent) []byte
+	hook              HookAdapter
+	hookAnswer        func(*HookEvent) []byte
+	installRefusal    func(project bool) error
+	relayNamesHarness bool
 }
 
 // The harnesses, keyed by their hook ids and populated during package initialization.

@@ -13,7 +13,7 @@ import (
 
 // The stock hook ids select their actual adapters and only Cursor supplies the local permission answer.
 func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
-	if got := HookHarnesses(); !slices.Equal(got, []string{"claude-code", "codex", "cursor"}) {
+	if got := HookHarnesses(); !slices.Equal(got, []string{"agy", "claude-code", "codex", "cursor"}) {
 		t.Fatalf("hook harnesses = %v", got)
 	}
 	ingest := sidecar.DefaultSidecarSettings().Ingest

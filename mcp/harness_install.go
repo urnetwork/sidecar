@@ -79,6 +79,17 @@ func HarnessNames() []string {
 // A harness name ur does not install into.
 var ErrHarnessUnknown = errors.New("no such harness")
 
+// An installer that still awaits hook conformance.
+var ErrHarnessUnreleased = errors.New("install awaits hook conformance")
+
+// Checks any conformance refusal on a registered harness before resolving install paths or opening a daemon.
+func HarnessInstallConformanceRefusal(harness string, project bool) error {
+	if refusal := mcpHarnesses[harness].installRefusal; refusal != nil {
+		return refusal(project)
+	}
+	return nil
+}
+
 // §16.5's outward tools, sorted: the catalog's O tier, which every ask rule names.
 func McpOutwardToolNames() []string {
 	names := []string{}
@@ -198,9 +209,12 @@ func newHarnessTemplate(harness string, urPath string, agent string, instance st
 	}
 }
 
-// The MCP entry's arguments: ur mcp, its agent and its instance.
+// The MCP entry's arguments: ur mcp, its harness where registered, its agent and its instance.
 func (self *harnessTemplate) mcpArgs() []string {
 	args := []string{"mcp"}
+	if mcpHarnesses[self.harness].relayNamesHarness {
+		args = append(args, "--harness", self.harness)
+	}
 	if self.agent != "" {
 		args = append(args, "--agent", self.agent)
 	}
@@ -483,6 +497,9 @@ func (self *HarnessInstallPlan) Gateway() *HarnessGateway {
 // Plans an install: each file read, the template's entries brought into it by exact edits, and the seal of the
 // template. Writes nothing.
 func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
+	if err := HarnessInstallConformanceRefusal(args.Harness, args.ProjectDirectory != ""); err != nil {
+		return nil, err
+	}
 	adapter, ok := harnessInstallAdapters[args.Harness]
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrHarnessUnknown, args.Harness)

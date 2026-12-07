@@ -113,7 +113,8 @@ func harnessAskingEvent(event *HookEvent) bool {
 	if event == nil || event.Unknown || event.Drifted {
 		return false
 	}
-	if event.ToolServer != urMcpServerName || event.ToolName == "" || event.HarnessEvent != harnessEvidenceEvents[event.Harness] {
+	expected, ok := harnessEvidenceEvents[event.Harness]
+	if !ok || event.ToolServer != urMcpServerName || event.ToolName == "" || event.HarnessEvent != expected {
 		return false
 	}
 	if event.Harness == cursorHookHarness {

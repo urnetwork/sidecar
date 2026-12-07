@@ -1,0 +1,12 @@
+{
+  "harness": "agy",
+  "recorded": "design",
+  "events": [
+    {"name": "SessionStart", "payload": {"conversationId": "fixture-conversation", "transcriptPath": "/fixture/agy/transcript.jsonl"}},
+    {"name": "PreInvocation", "payload": {"transcriptPath": "/fixture/agy/transcript.jsonl"}},
+    {"name": "PreToolUse", "payload": {"transcriptPath": "/fixture/agy/transcript.jsonl"}},
+    {"name": "PostToolUse", "payload": {"transcriptPath": "/fixture/agy/transcript.jsonl"}},
+    {"name": "PostInvocation", "payload": {"transcriptPath": "/fixture/agy/transcript.jsonl"}},
+    {"name": "Stop", "payload": {"transcriptPath": "/fixture/agy/transcript.jsonl"}}
+  ]
+}

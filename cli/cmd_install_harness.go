@@ -126,6 +126,9 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	agent, _ := options.String("--agent")
 	project, _ := options.Bool("--project")
+	if err := mcp.HarnessInstallConformanceRefusal(harness, project); err != nil {
+		return err
+	}
 	cloudKeyFile, _ := options.String("--cloud-key-file")
 	// the fail-closed form's local flag, which a personal network keeps (plan-MCP-record-required)
 	recordRequired, _ := options.Bool("--record-required")

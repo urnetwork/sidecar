@@ -127,7 +127,7 @@ type HookEvent struct {
 
 // One harness's reading of its hook payloads, at one version.
 type HookAdapter interface {
-	// `ur hook`'s argument: claude-code, codex or cursor.
+	// `ur hook`'s harness argument.
 	Harness() string
 	Version() int
 	// Whether the harness reports each session's start, so an event of a session never seen whose first is no
