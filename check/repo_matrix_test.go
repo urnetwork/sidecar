@@ -283,19 +283,23 @@ func repoReleaseSigningNoKeys(rsaKeyUrl string) string {
 		"before the keys exist none of these files does, and `install.sh` refuses."
 }
 
-// Until sig-release, §4.10 names no published key, and the current verifier refuses a release with the
+// Until the key ceremony, §4.10 names no published key, and the verifier refuses a release with the
 // default build pin. TestDRepo12DefaultReleasePinRefusesAnOtherwiseValidArtifact holds the latter in
-// the root package. The installer refusal is exercised in its own repository.
+// the root package. sig-release built the signing program, cmd/ur-sign, and `ur release verify` in
+// cli/cmd_release_verify.go, which check both signatures (RSA-4096 and ML-DSA-87, owner decision 822)
+// in their own tests; their presence, and the keys' absence, is the evidence here. The installer
+// refusal is exercised in its own repository.
 func TestDRepo12PreCeremonyEvidence(t *testing.T) {
 	repository := openThisCheckout(t)
 	if findings := repository.repoReleaseSigningFindings(); len(findings) != 0 {
 		failFindings(t, "D-REPO-12 pre-ceremony evidence", findings)
-		t.Fatal("sig-release must replace the D-REPO-12 pre-ceremony evidence when release signing advances")
+		t.Fatal("the D-REPO-12 pre-ceremony evidence must be replaced when the release keys are published")
 	}
-	repository.report("D-REPO-12 holds before the release-key ceremony. Dual-signature implementation evidence belongs to sig-release.")
+	repository.report("D-REPO-12 holds before the release-key ceremony: ur-sign and ur release verify exist, and no release key does.")
 }
 
-// The proposed decision, empty default pin, behavioral witness and absence of keys and signing entry points.
+// The proposed decision, empty default pin, behavioral witness, absence of keys and presence of the signing entry
+// points.
 func (self *repository) repoReleaseSigningFindings() []string {
 	findings := []string{}
 	data, err := os.ReadFile(filepath.Join(self.topDirectory, filepath.FromSlash(repoDesignPath)))
@@ -333,7 +337,18 @@ func (self *repository) repoReleaseSigningFindings() []string {
 		findings = append(findings, findingf("%s no longer declares the refusal test %s", repoReleaseWitnessPath, repoReleaseWitnessTest))
 	}
 
-	for _, path := range []string{"RELEASE-KEY.pub", "RELEASE-KEY.mldsa", "cmd/ur-sign", "cli/cmd_release_verify.go"} {
+	for _, path := range []string{"cmd/ur-sign/main.go", "cli/cmd_release_verify.go"} {
+		directory := self.moduleDirectory
+		if strings.HasPrefix(path, "cli/") {
+			directory = self.topDirectory
+		}
+		if _, err := os.Lstat(filepath.Join(directory, filepath.FromSlash(path))); os.IsNotExist(err) {
+			findings = append(findings, findingf("release-signing path %s is absent", path))
+		} else if err != nil {
+			findings = append(findings, findingf("checking %s: %v", path, err))
+		}
+	}
+	for _, path := range []string{"RELEASE-KEY.pub", "RELEASE-KEY.mldsa"} {
 		for _, directory := range slices.Compact([]string{self.topDirectory, self.moduleDirectory}) {
 			candidate := filepath.Join(directory, filepath.FromSlash(path))
 			if _, err := os.Lstat(candidate); err == nil {
@@ -379,7 +394,8 @@ func repoReleaseStringIs(expression ast.Expr, expected string) bool {
 	return err == nil && value == expected
 }
 
-// CLI commands register from any production file of the package. The CLI stays at the top on a release tree.
+// The release command registers from cli/cmd_release_verify.go alone, among the package's production files. The CLI
+// stays at the top on a release tree.
 func (self *repository) repoReleaseCliFindings() []string {
 	directory := filepath.Join(self.topDirectory, "cli")
 	entries, err := os.ReadDir(directory)
@@ -387,6 +403,7 @@ func (self *repository) repoReleaseCliFindings() []string {
 		return []string{findingf("reading cli: %v", err)}
 	}
 	findings := []string{}
+	present, declared := false, false
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -395,9 +412,16 @@ func (self *repository) repoReleaseCliFindings() []string {
 		syntax, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, parser.SkipObjectResolution)
 		if err != nil {
 			findings = append(findings, findingf("reading cli/%s: %v", name, err))
+		} else if name == "cmd_release_verify.go" {
+			present = true
+			declared = repoReleaseCommandDeclared(syntax)
 		} else if repoReleaseCommandDeclared(syntax) {
 			findings = append(findings, findingf("cli/%s declares the release command", name))
 		}
+	}
+	// the file's absence is repoReleaseSigningFindings' own finding
+	if present && !declared {
+		findings = append(findings, "cli/cmd_release_verify.go does not declare the release command")
 	}
 	return findings
 }
@@ -452,8 +476,9 @@ func TestDRepo12PreCeremonyEvidenceExpires(t *testing.T) {
 			{"behavioral witness removed", witnessPath, "package sidecar\n", "no longer declares the refusal test " + repoReleaseWitnessTest},
 			{"RSA key", "RELEASE-KEY.pub", "published key", "release-signing path RELEASE-KEY.pub is present"},
 			{"ML-DSA key", filepath.Join(modulePath, "RELEASE-KEY.mldsa"), "published key", "release-signing path RELEASE-KEY.mldsa is present"},
-			{"signing program", filepath.Join(modulePath, "cmd", "ur-sign", "main.go"), "package main\n", "release-signing path cmd/ur-sign is present"},
-			{"release verify command", "cli/cmd_release_verify.go", "package main\n", "release-signing path cli/cmd_release_verify.go is present"},
+			{name: "signing program removed", finding: "release-signing path cmd/ur-sign/main.go is absent"},
+			{name: "release verify file removed", finding: "release-signing path cli/cmd_release_verify.go is absent"},
+			{"release verify command removed", "cli/cmd_release_verify.go", "package main\n", "cli/cmd_release_verify.go does not declare the release command"},
 			{"release command in another file", "cli/cmd_other.go", command, "cli/cmd_other.go declares the release command"},
 			{"test-only command", "cli/cmd_other_test.go", command, ""},
 		} {
@@ -464,6 +489,12 @@ func TestDRepo12PreCeremonyEvidenceExpires(t *testing.T) {
 			fixture.write(pinPath, pin)
 			fixture.write(witnessPath, witness)
 			fixture.write("cli/commands.go", "package main\n")
+			if plant.name != "signing program removed" {
+				fixture.write(filepath.Join(modulePath, "cmd", "ur-sign", "main.go"), "package main\n")
+			}
+			if plant.name != "release verify file removed" {
+				fixture.write("cli/cmd_release_verify.go", command)
+			}
 			if plant.path != "" {
 				fixture.write(plant.path, plant.source)
 			}
