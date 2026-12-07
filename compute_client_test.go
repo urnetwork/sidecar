@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -125,7 +126,7 @@ func testComputeApi(routes map[string]func(request *http.Request, body []byte) (
 }
 
 // A manual client over host: no loop, so a test drives each read.
-func newTestComputeClient(t *testing.T, host *testComputeHost, sources *ComputeLabelSources) *ComputeClient {
+func newTestComputeClient(t *testing.T, host computeClientHost, sources *ComputeLabelSources) *ComputeClient {
 	t.Helper()
 	client, err := NewComputeClient(&ComputeClientArgs{Host: host, Sources: sources, manual: true})
 	if err != nil {
@@ -472,25 +473,32 @@ func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 	})
 }
 
+func newTestRecentComputeSidecar(t *testing.T) (*Sidecar, *sidecarIdentityKeys) {
+	t.Helper()
+	core, instance, keys := newIdentityTestSidecar(t)
+	t.Cleanup(keys.erase)
+	identity := core.Identity()
+	generationCtx, stop := context.WithCancel(t.Context())
+	t.Cleanup(stop)
+	core.instance = instance
+	core.networkId = &identity.NetworkId
+	core.generation = &sidecarGeneration{identity: identity, generation: identity.Generation, ctx: generationCtx}
+	if err := instance.RecordNetwork(SidecarNetworkRecord{
+		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, ClientId: identity.ClientId,
+		Generation: identity.Generation, ConnectInstanceId: NewId(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return core, keys
+}
+
 func TestComputeSpendRecentUsesCommittedIdentity(t *testing.T) {
 	for _, phase := range []string{"stable binding", "before transport", "before legacy retry", "before successful reply", "while naming the reply"} {
 		t.Run(phase, func(t *testing.T) {
-			core, instance, keys := newIdentityTestSidecar(t)
-			defer keys.erase()
+			core, keys := newTestRecentComputeSidecar(t)
+			instance := core.instance
 			identity := core.Identity()
-			generationCtx, stop := context.WithCancel(t.Context())
-			defer stop()
-			core.instance = instance
-			core.networkId = &identity.NetworkId
-			generation := &sidecarGeneration{identity: identity, generation: identity.Generation, ctx: generationCtx}
-			core.generation = generation
-			row := SidecarNetworkRecord{
-				NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, ClientId: identity.ClientId,
-				Generation: identity.Generation, ConnectInstanceId: NewId(),
-			}
-			if err := instance.RecordNetwork(row); err != nil {
-				t.Fatal(err)
-			}
+			generation := core.runningGeneration()
 
 			// The binding journal writes the signed keychain record before the network row or the run loop catches up.
 			commit := func() {
@@ -532,18 +540,14 @@ func TestComputeSpendRecentUsesCommittedIdentity(t *testing.T) {
 			core.sidecarApi = newTestSidecarApi(t, transport)
 			token := testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, identity.NetworkId, identity.ClientId))
 			core.sidecarApi.SetByJwt(token)
-			client, err := NewComputeClient(&ComputeClientArgs{Host: core, manual: true, Sources: &ComputeLabelSources{
+			client := newTestComputeClient(t, core, &ComputeLabelSources{
 				Members: func(context.Context) (map[Id]string, error) {
 					if phase == "while naming the reply" {
 						commit()
 					}
 					return nil, nil
 				},
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(client.Close)
+			})
 
 			wantCalls := 1
 			if phase == "before transport" {
@@ -568,6 +572,134 @@ func TestComputeSpendRecentUsesCommittedIdentity(t *testing.T) {
 				t.Fatalf("the previous binding published an answer: %v", err)
 			}
 		})
+	}
+}
+
+type testComputeSpendTrackedBody struct {
+	io.ReadCloser
+	finish func()
+}
+
+func (self testComputeSpendTrackedBody) Close() error {
+	defer self.finish()
+	return self.ReadCloser.Close()
+}
+
+func TestComputeSpendRecentConcurrentBoundReads(t *testing.T) {
+	core, _ := newTestRecentComputeSidecar(t)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
+	var reads sync.WaitGroup
+	defer func() {
+		cancel()
+		reads.Wait()
+	}()
+	by := []ComputeSpendBy{ComputeSpendByMember, ComputeSpendByAgent, ComputeSpendByProvider}
+	arrived := make(chan ComputeSpendBy, len(by))
+	pending := map[ComputeSpendBy]chan struct{}{}
+	consumed := map[ComputeSpendBy]chan struct{}{}
+	answers := map[ComputeSpendBy]string{}
+	for _, group := range by {
+		pending[group] = make(chan struct{})
+		consumed[group] = make(chan struct{})
+		answers[group] = testRecentComputeSpendBody(t, group, 30)
+	}
+	transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		group := ComputeSpendBy(request.URL.Query().Get("by"))
+		arrived <- group
+		select {
+		case <-pending[group]:
+			reply := syntheticResponse(request, http.StatusOK, answers[group], nil)
+			reply.Body = testComputeSpendTrackedBody{ReadCloser: reply.Body, finish: func() { close(consumed[group]) }}
+			return reply, nil
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}}
+	core.sidecarApi = newTestSidecarApi(t, transport)
+	identity := core.Identity()
+	core.sidecarApi.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, identity.NetworkId, identity.ClientId)))
+	client := newTestComputeClient(t, core, nil)
+	type result struct {
+		encoded string
+		err     error
+	}
+	start := func(readCtx context.Context, group ComputeSpendBy) <-chan result {
+		t.Helper()
+		done := make(chan result, 1)
+		reads.Add(1)
+		go func() {
+			defer reads.Done()
+			encoded, err := client.SpendRecentJSON(readCtx, group)
+			done <- result{encoded: encoded, err: err}
+		}()
+		select {
+		case seen := <-arrived:
+			if seen != group {
+				t.Fatal("another breakdown reached the transport")
+			}
+		case reply := <-done:
+			t.Fatalf("the live read failed before reaching the transport: %v", reply.err)
+		case <-ctx.Done():
+			t.Fatal("the live read did not reach the transport")
+		}
+		return done
+	}
+	member := start(ctx, ComputeSpendByMember)
+	agent := start(ctx, ComputeSpendByAgent)
+	providerCtx, cancelProvider := context.WithCancel(ctx)
+	defer cancelProvider()
+	provider := start(providerCtx, ComputeSpendByProvider)
+
+	// Park the member's post-response check in the real Sidecar's committed network record read. All three
+	// transports already took their requests, so only that first check can own the enrollment lock.
+	core.instance.stateLock.Lock()
+	unlock := sync.OnceFunc(core.instance.stateLock.Unlock)
+	defer unlock()
+	close(pending[ComputeSpendByMember])
+	changes := time.NewTicker(time.Millisecond)
+	defer changes.Stop()
+	for core.enrollLock.TryLock() {
+		core.enrollLock.Unlock()
+		select {
+		case <-changes.C:
+		case <-ctx.Done():
+			t.Fatal("the member's scope check did not take its enrollment lock")
+		}
+	}
+	close(pending[ComputeSpendByAgent])
+	close(pending[ComputeSpendByProvider])
+	for _, group := range []ComputeSpendBy{ComputeSpendByAgent, ComputeSpendByProvider} {
+		select {
+		case <-consumed[group]:
+		case <-ctx.Done():
+			t.Fatal("a concurrent response was not read while the first scope check was parked")
+		}
+	}
+	cancelProvider()
+	select {
+	case reply := <-provider:
+		if reply.encoded != "" || !errors.Is(reply.err, context.Canceled) {
+			t.Fatalf("the canceled read returned while another check was active: %v", reply.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the canceled read waited for another scope check")
+	}
+	select {
+	case reply := <-agent:
+		t.Fatalf("the second bound read did not wait for its scope check: %v", reply.err)
+	default:
+	}
+	unlock()
+
+	for _, reply := range []<-chan result{member, agent} {
+		select {
+		case finished := <-reply:
+			if finished.err != nil || !json.Valid([]byte(finished.encoded)) {
+				t.Fatalf("the unchanged binding lost a concurrent read: %v", finished.err)
+			}
+		case <-ctx.Done():
+			t.Fatal("a live concurrent read did not finish")
+		}
 	}
 }
 

@@ -118,6 +118,8 @@ type ComputeClient struct {
 	asks chan struct{}
 	// Closed when the loop has returned; closed at once for a manual client.
 	done chan struct{}
+	// Serializes this Sidecar's spend scope checks. No transport or label read holds it.
+	spendScopeGate chan struct{}
 
 	stateLock sync.Mutex
 	// How many client generations hold the compute push topic now.
@@ -182,17 +184,18 @@ func NewComputeClient(args *ComputeClientArgs) (*ComputeClient, error) {
 	log := loggerOrDefault(args.Log)
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &ComputeClient{
-		ctx:           ctx,
-		cancel:        cancel,
-		host:          args.Host,
-		settings:      settings,
-		inferSettings: inferSettings,
-		sources:       sources,
-		clock:         clock,
-		log:           log,
-		lowListeners:  NewCallbackList[ComputeLowListener](),
-		asks:          make(chan struct{}, 1),
-		done:          make(chan struct{}),
+		ctx:            ctx,
+		cancel:         cancel,
+		host:           args.Host,
+		settings:       settings,
+		inferSettings:  inferSettings,
+		sources:        sources,
+		clock:          clock,
+		log:            log,
+		lowListeners:   NewCallbackList[ComputeLowListener](),
+		asks:           make(chan struct{}, 1),
+		done:           make(chan struct{}),
+		spendScopeGate: make(chan struct{}, 1),
 	}
 	if args.manual {
 		close(client.done)
@@ -521,10 +524,24 @@ func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendB
 		}
 		release := func() {}
 		if core != nil {
+			// Concurrent reads wait for each other's scope check. An enrollment in progress still refuses admission.
+			select {
+			case self.spendScopeGate <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if err := ctx.Err(); err != nil {
+				<-self.spendScopeGate
+				return nil, err
+			}
 			if !core.enrollLock.TryLock() {
+				<-self.spendScopeGate
 				return nil, errComputeSpendScope
 			}
-			release = core.enrollLock.Unlock
+			release = func() {
+				core.enrollLock.Unlock()
+				<-self.spendScopeGate
+			}
 		}
 		if err := checkCurrent(); err != nil {
 			release()
