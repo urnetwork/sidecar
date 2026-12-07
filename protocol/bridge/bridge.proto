@@ -276,14 +276,14 @@ message WindowDelegation {
 message ShareCert {                    // §6.9 Signed, purpose window-delegation, SignedType 0x1909, by the ShareKey
   bytes share_id = 1;
   uint64 config_generation = 2;        // g, the source network's config generation (§10.5)
-  bytes signer_public_key = 3;         // g's ShareSigner, Ed25519
+  bytes signer_public_key = 3;         // g's ShareSigner, 1,984 B
   int64 not_after_ms = 4;              // at most 7 days after signing
 }
 
 message BridgeShareSigner {            // Y's config file per accepted share; sidecar roles only, not in BridgeState
   bytes share_id = 1;
   uint64 config_generation = 2;        // g, as in share_cert
-  bytes signer_seed = 3;               // g's ShareSigner: a fresh 32-byte Ed25519 seed
+  bytes signer_seed = 3;               // g's ShareSigner: a fresh 32-byte signing seed (§6.9)
   bytes share_cert = 4;                // its Signed ShareCert
 }
 

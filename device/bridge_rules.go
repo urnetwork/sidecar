@@ -33,6 +33,8 @@ const (
 	bridgeRuleRuleIdByteCount   = 32
 	bridgeRuleGrantIdByteCount  = 32
 	bridgeRuleIdentityByteCount = 32
+	// §17.9: a share's pinned ShareKey is a double signing key (§6.9; owner decision 821)
+	bridgeRuleShareKeyByteCount = bridge.SigningPublicKeySize
 	// §17.4: one IPv4 /16 per network
 	bridgeBlockLength = 16
 	// §17.4: a block's <block>.0.0/24 holds its services
@@ -721,7 +723,7 @@ func checkBridgeRulesShares(rules *bridge.BridgeRules) error {
 		checks := []error{
 			checkBridgeRuleId(row, "share_id", share.GetShareId(), bridgeRuleIdByteCount, false),
 			checkBridgeRuleId(row, "accepting_network_id", share.GetAcceptingNetworkId(), bridgeRuleIdByteCount, false),
-			checkBridgeRuleId(row, "share_public_key", share.GetSharePublicKey(), bridgeRuleIdentityByteCount, false),
+			checkBridgeRuleId(row, "share_public_key", share.GetSharePublicKey(), bridgeRuleShareKeyByteCount, false),
 			checkBridgeRuleId(row, "grant_id", share.GetGrantId(), bridgeRuleGrantIdByteCount, false),
 		}
 		for _, err := range checks {

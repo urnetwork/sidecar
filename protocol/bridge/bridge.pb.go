@@ -2059,7 +2059,7 @@ type ShareCert struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ShareId          []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
 	ConfigGeneration uint64                 `protobuf:"varint,2,opt,name=config_generation,json=configGeneration,proto3" json:"config_generation,omitempty"` // g, the source network's config generation (§10.5)
-	SignerPublicKey  []byte                 `protobuf:"bytes,3,opt,name=signer_public_key,json=signerPublicKey,proto3" json:"signer_public_key,omitempty"`   // g's ShareSigner, Ed25519
+	SignerPublicKey  []byte                 `protobuf:"bytes,3,opt,name=signer_public_key,json=signerPublicKey,proto3" json:"signer_public_key,omitempty"`   // g's ShareSigner, 1,984 B
 	NotAfterMs       int64                  `protobuf:"varint,4,opt,name=not_after_ms,json=notAfterMs,proto3" json:"not_after_ms,omitempty"`                 // at most 7 days after signing
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -2127,7 +2127,7 @@ type BridgeShareSigner struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ShareId          []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
 	ConfigGeneration uint64                 `protobuf:"varint,2,opt,name=config_generation,json=configGeneration,proto3" json:"config_generation,omitempty"` // g, as in share_cert
-	SignerSeed       []byte                 `protobuf:"bytes,3,opt,name=signer_seed,json=signerSeed,proto3" json:"signer_seed,omitempty"`                    // g's ShareSigner: a fresh 32-byte Ed25519 seed
+	SignerSeed       []byte                 `protobuf:"bytes,3,opt,name=signer_seed,json=signerSeed,proto3" json:"signer_seed,omitempty"`                    // g's ShareSigner: a fresh 32-byte signing seed (§6.9)
 	ShareCert        []byte                 `protobuf:"bytes,4,opt,name=share_cert,json=shareCert,proto3" json:"share_cert,omitempty"`                       // its Signed ShareCert
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
