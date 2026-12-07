@@ -192,7 +192,7 @@ func urSupportMethods(daemon *sidecar.Daemon, supportLog *sidecar.SupportLog, se
 				}
 				if params.Sent != "" {
 					// the support client keeps each sent message's bundle 7 days (§28.7)
-					return urSupportSentBundle(daemon, params)
+					return urSupportSentBundle(daemon, call.Hello, params)
 				}
 				bundle, err := supportLog.Bundle(&sidecar.SupportLogBundleArgs{Host: urSupportLogHost()})
 				if err != nil {
@@ -204,9 +204,23 @@ func urSupportMethods(daemon *sidecar.Daemon, supportLog *sidecar.SupportLog, se
 	}
 }
 
-// A sent message's bundle, from the network's support client.
-func urSupportSentBundle(daemon *sidecar.Daemon, params *urSupportLogsParams) (*urSupportLogsReply, error) {
-	for _, hosted := range daemon.Sidecars() {
+// A sent message's bundle from the selected network, or from the device for an unqualified lookup.
+func urSupportSentBundle(daemon *sidecar.Daemon, hello *sidecar.DaemonHello, params *urSupportLogsParams) (*urSupportLogsReply, error) {
+	var networks []sidecar.DaemonNetwork
+	if params.Network == "" {
+		networks = daemon.Sidecars()
+	} else {
+		networkId, err := daemon.ResolveNetwork(hello, params.Network)
+		if err != nil {
+			return nil, err
+		}
+		running, ok := daemon.SidecarForNetwork(networkId)
+		if !ok {
+			return nil, &sidecar.DaemonNetworkError{Reason: "unknown"}
+		}
+		networks = []sidecar.DaemonNetwork{{NetworkId: networkId, Sidecar: running}}
+	}
+	for _, hosted := range networks {
 		client, err := hosted.Sidecar.Support()
 		if err != nil {
 			continue
