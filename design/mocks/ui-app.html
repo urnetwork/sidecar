@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (19)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -1285,13 +1285,51 @@ details.tbl td:last-child,details.tbl th:last-child{text-align:right}
 .intent .r3{display:flex;gap:8px;margin-top:12px}
 .intent .r3 .btn{height:42px;font-size:15px}
 .intent .f{font-size:12px;color:var(--muted);margin-top:8px}
+/* memory (T30) */
+.mem{padding:10px 14px}
+.card>.mem+.mem{border-top:1px solid var(--rule)}
+.mem .mt{font-size:15px;line-height:1.4;color:var(--ink)}
+.mem .kd{display:flex;align-items:center;gap:8px}
+.mem .kd .chip{height:20px;font-size:11px;padding:0 7px}
+.mem .mq{font-size:13px;line-height:1.45;color:var(--muted);margin-top:4px}
+.mem .ma{display:flex;align-items:center;gap:16px;margin-top:6px;font-size:13.5px;color:var(--muted)}
+.mem .ma .ck{display:flex;align-items:center;gap:5px;color:var(--ink-2)}
+.mem .ma .ck svg{width:15px;height:15px;color:var(--green)}
+.mem .ma .push{margin-left:auto}
+.mem .ma .er{color:var(--coral)}
+.mem.more{color:var(--blue);font-size:14px}
+/* the console (CN6): a terminal, wider than a phone */
+figure.shot.wide{width:820px}
+figure.shot.wide figcaption{width:720px}
+.term{width:820px;border-radius:12px;overflow:hidden;background:#0b0b0b;box-shadow:0 0 0 1.5px #2c2c2c,0 30px 60px rgba(0,0,0,.6)}
+.term .tb{height:30px;display:flex;align-items:center;gap:7px;padding:0 12px;background:#1a1a1a;font-size:12px;color:var(--muted)}
+.term .tb i{width:11px;height:11px;border-radius:50%;background:#3a3a3a;flex:0 0 auto}
+.term .tb span{flex:1;text-align:center;margin-right:52px}
+.term .ts{font:13px/1.6 var(--f-mono);color:var(--ink-2);padding:0 0 10px}
+.term .ts .ln{padding:0 18px;white-space:pre;overflow:hidden;text-overflow:ellipsis;min-height:1.6em}
+.term .ts .ttl{display:flex;gap:12px;background:var(--card-2);color:var(--ink);padding:3px 18px;margin-bottom:10px}
+.term .ts .ttl b{font-weight:600}
+.term .ts .ttl .mu{margin-left:auto}
+.term .ts .it{display:flex;gap:10px}
+.term .ts .it .tm{margin-left:auto;color:var(--faint)}
+.term .ts .hl{background:#2a2230;color:var(--ink)}
+.term .ts .sep{height:1px;background:var(--rule);margin:8px 18px}
+.term .ts .pk{color:var(--pink)}
+.term .ts .am{color:var(--amber)}
+.term .ts .gr{color:var(--green)}
+.term .ts .co{color:var(--coral)}
+.term .ts .ink{color:var(--ink)}
+.term .ts .mu{color:var(--muted)}
+.term .ts .fa{color:var(--faint)}
+.term .ts .rec{color:var(--pink);float:right}
+.term .ts .hint{margin-top:10px;color:var(--muted)}
 </style>
 
 <!-- ============================== BOT ============================== -->
 <section class="tab" id="bot">
 <header>
   <h2>Bot</h2>
-  <p>The Harness as a CLI made for a phone. Four pills across the top: the current harness, the current model, the agent count and the compute balance. Each opens its own screen: harnesses (switch, or create a remote one), models (modes, names and cost), the agents' feed (every agent's updates, with a chat that can @mention one agent or speak to all) and where the balance went (30 days and all time). Each agent is tagged with its harness, the device or client name it runs on, and its card shows its IP, email address and public TLS names (UI-4). The person and every agent can search the web without an account, through Parallel (UI-17; Q-OB-18). A session pill shows the current session and opens every session, by recency, with the harnesses using each; a harness can switch into a session no harness is using, sessions can be shared by several harnesses, started and compacted (UI-8, UI-9). Agents ask the person when a choice is theirs, say what they understood before they write, and start every run with the person's own instructions (CO-65).</p>
+  <p>The Harness as a CLI made for a phone. Four pills across the top: the current harness, the current model, the agent count and the compute balance. Each opens its own screen: harnesses (switch, or create a remote one), models (modes, names and cost), the agents' feed (every agent's updates, with a chat that can @mention one agent or speak to all) and where the balance went (30 days and all time). Each agent is tagged with its harness, the device or client name it runs on, and its card shows its IP, email address and public TLS names (UI-4). The person and every agent can search the web without an account, through Parallel (UI-17; Q-OB-18). A session pill shows the current session and opens every session, by recency, with the harnesses using each; a harness can switch into a session no harness is using, sessions can be shared by several harnesses, started and compacted (UI-8, UI-9). Agents ask the person when a choice is theirs, say what they understood before they write, and start every run with the person's own instructions and preferences (CO-65). On a computer's terminal, <span class="mono">ur</span> opens the console, the same Harness laid out for a keyboard (UI-32).</p>
 </header>
 <div class="shots">
 
@@ -1954,6 +1992,81 @@ FAIL  3 of 20 runs</pre></div>
   <nav class="tabs" data-on="account"></nav><i class="home"></i>
 </div></div>
 <figcaption><b><span class="id">T34</span>Instructions</b>Settings › Agents › Instructions, under Account: the person's own text, up to 8 KiB, which every run of theirs starts with, with when it last changed and its history. A repository's AGENTS.md is read too, trusted only when every version came from the person's own devices or clean runs. The last line says that instructions and preferences reach each run's model under its label.<span class="src">CO-65 · COMPUTE §33.7 (the person's instructions, repositories' AGENTS.md by provenance), §33.13 (who sees what) · preferences: T30</span></figcaption>
+</figure>
+
+<!-- T30 memory -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav"><span class="bk"><svg class="i"><use href="#i-back"/></svg>Settings</span><span class="tt">Memory</span><span class="rt"></span></div>
+  <div class="sc">
+    <div class="card"><div class="row"><div class="m"><div class="t">Memory</div></div><span class="sw on"></span></div></div>
+    <div class="lbl">Your preferences<a>All 3</a></div>
+    <div class="card">
+      <div class="mem">
+        <div class="mt">Name branches fix/… or feat/…</div>
+        <div class="mq">“call it fix/limiter-burst” · limiter-fix, Dec 5</div>
+        <div class="ma"><span class="link">Edit</span><span class="er push">Erase</span></div>
+      </div>
+      <div class="mem">
+        <div class="mt">Reviews: missing tests first, style last</div>
+        <div class="mq">“tests first, style can wait” · review-bot, Dec 1</div>
+        <div class="ma"><span class="link">Edit</span><span class="er push">Erase</span></div>
+      </div>
+    </div>
+    <div class="lbl">From checked runs<a>All 11</a></div>
+    <div class="card">
+      <div class="mem">
+        <div class="kd"><span class="chip g">Worked</span><span class="mt">A flaky test that reads the clock</span></div>
+        <div class="mq">Inject the clock; run it 50 times under -race.</div>
+        <div class="ma"><span class="ck"><svg class="i"><use href="#i-checkc"/></svg>Tests pass</span><span class="link">limiter-fix, Dec 5</span><span class="er push">Erase</span></div>
+      </div>
+      <div class="mem">
+        <div class="kd"><span class="chip a">Fixed</span><span class="mt">A retracted module version</span></div>
+        <div class="mq">Pinned quarry.sh/log to v1.9.2, not retracted.</div>
+        <div class="ma"><span class="ck"><svg class="i"><use href="#i-checkc"/></svg>Build passes</span><span class="link">deps-update, Nov 28</span><span class="er push">Erase</span></div>
+      </div>
+    </div>
+    <div class="btns"><div class="btn q" style="color:var(--coral)">Erase all</div></div>
+    <div class="disc"><svg class="i"><use href="#i-info"/></svg><span>Only your devices can read your memory. What a run uses from it goes to that run's model, under its label: a provider without a TEE reads it.</span></div>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">T30</span>Memory</b>Settings › Memory, under Account. First the person's preferences, each a correction they made or an approach they confirmed, with the message it came from, Edit and Erase. Then what the Harness kept from checked runs: what worked, or what went wrong and how it was fixed, each with its check, the run it came from and Erase. Erase all clears both, and the switch turns memory off. Only the person's devices read it; what a run uses goes to that run's model, under its label.<span class="src">CO-65 · COMPUTE §31.12 (memory: from checked runs only, never a tainted one), §33.7 (preferences: from the person's own words, at most 600 B each, with Undo in the run), §33.13 (who sees what) · instructions: T34</span></figcaption>
+</figure>
+
+<!-- CN6 the console's Needs you -->
+<figure class="shot wide">
+<div class="term">
+  <div class="tb"><i></i><i></i><i></i><span>ur · sam-laptop</span></div>
+  <div class="ts">
+    <div class="ttl"><b>Needs you</b><span class="mu">3 waiting</span></div>
+    <div class="ln it"><span class="pk">?</span><span class="ink">limiter-fix asks</span><span class="mu">enclave build1</span><span class="tm">10:34</span></div>
+    <div class="ln mu">  Scope</div>
+    <div class="ln ink">  The quota and backoff packages read the wall clock too. Fix them in this PR?</div>
+    <div class="ln hl">  <span class="pk">›</span> Fix all three<span class="rec">Recommended</span></div>
+    <div class="ln mu">      One cause, one PR.</div>
+    <div class="ln fa">      quota/window.go     <span class="co">-  now := time.Now()</span>       <span class="gr">+  now := w.clock.Now()</span></div>
+    <div class="ln fa">      backoff/backoff.go  <span class="co">-  start := time.Now()</span>     <span class="gr">+  start := b.clock.Now()</span></div>
+    <div class="ln">    Only the limiter</div>
+    <div class="ln mu">      A smaller PR that names the other two.</div>
+    <div class="ln">    Other</div>
+    <div class="ln mu">      Type a short answer.</div>
+    <div class="ln fa">  Answer from any of your devices; it approves nothing.</div>
+    <div class="sep"></div>
+    <div class="ln it"><span class="am">!</span><span class="ink">docs-sync wants to push a branch</span><span class="mu">sam-laptop</span><span class="tm">10:36</span></div>
+    <div class="ln ink">  git push origin docs/limits-reference</div>
+    <div class="ln">    Approve</div>
+    <div class="ln">    Deny</div>
+    <div class="ln fa">  Also waiting on sam-phone. The run pauses until one of you answers.</div>
+    <div class="sep"></div>
+    <div class="ln it"><span class="am">!</span><span class="ink">test-runner wants to create an enclave</span><span class="mu">build1</span><span class="tm">10:38</span></div>
+    <div class="ln ink">  race-2 · cpu-4 · Hippius · $0.09/h</div>
+    <div class="ln mu">  Approve it on sam-phone, where a notification is waiting.</div>
+    <div class="ln hint">↑ ↓ choose · Enter answer · Esc prompt</div>
+  </div>
+</div>
+<figcaption><b><span class="id">CN6</span>Needs you</b>The console's Needs you pill shows only while something waits, and opens full screen. A question's choices sit under the arrows, the recommended one first, and Enter answers; any of the person's devices may answer a question, since an answer approves nothing. An approval is answered here where its rule allows, and otherwise names the device to approve on. Escape goes to the prompt and leaves everything waiting.<span class="src">UI-32, UI-36 · COMPUTE §7.11 (the pills, Needs you), §7.8 (approvals), §33.5 (a question in the console) · the same question in the app: T32 · approvals in the app: T1 · prices illustrative</span></figcaption>
 </figure>
 
 </div>
