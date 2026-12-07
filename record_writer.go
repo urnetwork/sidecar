@@ -85,6 +85,8 @@ var (
 	// A draft whose body comes from a source past 1 MiB (RecordDraft.BodyContent) could not seal now: the spool holds
 	// a body whole, so nothing was spooled, and its caller tries again (owner decision 815).
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
+	// A program version could not reach its direct journal and has no predecessor entry id to return.
+	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -227,7 +229,9 @@ type SidecarRecord struct {
 	log        *RecordLog
 	export     *RecordExport
 
-	stateLock sync.Mutex
+	// Serializes the predecessor check and append of one program definition across this record's program views.
+	programWriteLock sync.Mutex
+	stateLock        sync.Mutex
 	// the mirrors and kept deposits (record_mirror.go, which no ios_extension leg links), made at the first Mirrors:
 	// held as any, as reach is
 	mirrors any
@@ -844,6 +848,8 @@ type recordSpoolDraft struct {
 	// a session_blob's body past 1 MiB from its source in place of Body, which is then nil: never spooled
 	// (RecordDraft.BodyContent)
 	bodySource BlobSource
+	// A ProgramStore write must extend this exact audited head. The check is never spooled.
+	expectedHead *RecordChainHead
 }
 
 // The draft's own content refs as a header carries them.
@@ -952,6 +958,11 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 
 // Appends draft: section 4.2's route, then section 5.3's seal and journal, or the spool. See the file's header.
 func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	return self.appendAtHead(draft, nil)
+}
+
+// Appends through the usual routing and spool ordering. A supplied head is checked at signing time.
+func (self *recordWriter) appendAtHead(draft *RecordDraft, expectedHead *RecordChainHead) ([]*RecordEntryRef, error) {
 	if draft == nil {
 		return nil, fmt.Errorf("%w: no draft", ErrRecordDraftInvalid)
 	}
@@ -991,6 +1002,7 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 		Body:        body,
 		bodySource:  bodySource,
 	}
+	spoolDraft.expectedHead = expectedHead
 	if draft.RunId != nil {
 		spoolDraft.Tainted = self.runs.RunTainted(*draft.RunId)
 	}
@@ -1033,7 +1045,7 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 		}
 	}
 	refs, err := self.sealRoutes(spoolDraft, routes, nil)
-	if err != nil && recordDraftNeverSeals(err) {
+	if err != nil && (recordDraftNeverSeals(err) || errors.Is(err, ErrProgramJournalUnavailable)) {
 		return nil, err
 	}
 	if err != nil {
@@ -1064,8 +1076,17 @@ type recordSealedOpening struct {
 }
 
 // Seals one entry of draft into route's log, kind and body its own, and queues it for the log's next push or
-// deposit. captureId names a spooled capture.
+// deposit. captureId names a spooled capture. The caller holds sealLock.
 func (self *recordWriter) sealOne(env *RecordSealEnv, draft *recordSpoolDraft, route *recordRoute, kind RecordKind, body []byte, content []*protocol.ContentRef, captureId []byte) (*recordSealedOpening, error) {
+	if draft.expectedHead != nil {
+		head, err := self.chain.Head(route.logId)
+		if err != nil {
+			return nil, errors.Join(ErrProgramJournalUnavailable, err)
+		}
+		if head != *draft.expectedHead {
+			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
+		}
+	}
 	sealed, err := RecordSeal(env, self.sealArgs(draft, route.logId, kind, body, content, captureId))
 	if err != nil {
 		return nil, err
@@ -1114,6 +1135,10 @@ func (self *recordWriter) backlogged() bool {
 // Spools draft unsealed, durable when this returns nil, counting gapCode against its run when one is given. A spool
 // that refuses it, full or with no key, drops it, and the run's coverage names spool_drop.
 func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([]*RecordEntryRef, error) {
+	if RecordKind(draft.Kind) == RecordKindProgram {
+		// A definition needs a signed entry id for its successors. Its writer retries when it can journal directly.
+		return nil, ErrProgramJournalUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
@@ -1188,7 +1213,13 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			// sealed before a kill cut the drain short
 			return nil
 		}
-		routes, err := self.routesOf(draft)
+		var routes *recordRoutes
+		var err error
+		if RecordKind(draft.Kind) == RecordKindProgram {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
+		} else {
+			routes, err = self.routesOf(draft)
+		}
 		if errors.Is(err, errRecordUnrouted) {
 			return fmt.Errorf("%w: %v", errRecordSpoolUnhandled, err)
 		}

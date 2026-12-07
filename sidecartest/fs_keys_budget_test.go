@@ -162,7 +162,7 @@ func (self *fsKeysBudgetDevice) sign(purpose string, signedType bridge.SignedTyp
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: SigningKeyOf(self.privateKey).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

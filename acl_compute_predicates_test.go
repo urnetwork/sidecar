@@ -7,10 +7,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -44,11 +47,15 @@ const testPredicateBit3 = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENC
 // after the checks' time.
 func testPredicateEnclave(fixture *aclTestFixture, sponsorId Id, signer Id) Id {
 	sidecarId := NewId()
-	tagIds := []Id{fixture.tag(sponsorId), fixture.tag(sponsorId)}
+	tagIds := []Id{EnclaveTagAtom(), EnclaveIdTagAtom(sidecarId)}
 	row := &bridge.SidecarRow{
-		SidecarId: sidecarId.Bytes(), AdmittedAt: fixture.next(), MemberId: sponsorId.Bytes(),
-		AdmissionSigners: [][]byte{signer.Bytes()}, Capabilities: testPredicateBit3,
-		NotAfter: aclTestNow.UnixMilli() + 60*60*1000,
+		SidecarId:        sidecarId.Bytes(),
+		AdmittedAt:       fixture.next(),
+		MemberId:         sponsorId.Bytes(),
+		AdmittedTimeMs:   aclTestNow.UnixMilli(),
+		AdmissionSigners: [][]byte{signer.Bytes()},
+		Capabilities:     testPredicateBit3,
+		NotAfter:         aclTestNow.UnixMilli() + testConfigHourMs,
 	}
 	for _, tagId := range tagIds {
 		row.TagIds = append(row.TagIds, tagId.Bytes())
@@ -95,7 +102,7 @@ func TestPredicatesFromRowsAlone(t *testing.T) {
 		{name: "an ephemeral device", sidecarId: burner},
 		{name: "a suspended device", sidecarId: suspended},
 		{name: "bit 3 naming a member beside its tags", sidecarId: enclave, autoCapable: true},
-		{name: "bit 3 naming a member, untagged", sidecarId: bare, autoCapable: true},
+		{name: "bit 3 naming a member, untagged", sidecarId: bare},
 		{name: "bit 3 naming none", sidecarId: stray},
 	}
 	for _, c := range cases {
@@ -120,6 +127,298 @@ func TestPredicatesFromRowsAlone(t *testing.T) {
 	if state.ConfigSigner(NewId(), member) || state.AutoCapable(NewId(), member, nowMs) || state.AutoCapable(phone, Id{}, nowMs) {
 		t.Error("a predicate holds for a sidecar the state does not hold, or for no member")
 	}
+	off := testPredicateState(t, fixture, 0)
+	if off.AutoCapable(enclave, member, nowMs) || !off.AutoCapable(phone, member, nowMs) {
+		t.Error("the enclave or the ordinary member device has the wrong capability with enclaves off")
+	}
+}
+
+func TestAutoCapableRequiresEnclaveRowShape(t *testing.T) {
+	nowMs := aclTestNow.UnixMilli()
+	cases := []struct {
+		name string
+		edit func(*bridge.SidecarRow)
+		want bool
+	}{
+		{name: "agents admission", want: true},
+		{name: "reversed tags", want: true, edit: func(row *bridge.SidecarRow) {
+			row.TagIds[0], row.TagIds[1] = row.TagIds[1], row.TagIds[0]
+		}},
+		{name: "no common enclave tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds = row.TagIds[1:]
+		}},
+		{name: "duplicate common enclave tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds[1] = EnclaveTagAtom().Bytes()
+		}},
+		{name: "extra tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds = append(row.TagIds, NewId().Bytes())
+		}},
+		{name: "malformed tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds[1] = []byte{1}
+		}},
+		{name: "another sponsor in the row", edit: func(row *bridge.SidecarRow) {
+			row.MemberId = NewId().Bytes()
+		}},
+		{name: "another sidecar in the row", edit: func(row *bridge.SidecarRow) {
+			row.SidecarId = NewId().Bytes()
+		}},
+		{name: "indexer admission", edit: func(row *bridge.SidecarRow) {
+			row.MemberId, row.Capabilities = nil, 0
+		}},
+		{name: "enclave with another capability", edit: func(row *bridge.SidecarRow) {
+			row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+		}},
+		{name: "ephemeral in the row", edit: func(row *bridge.SidecarRow) {
+			row.Ephemeral = true
+		}},
+		{name: "no expiry", edit: func(row *bridge.SidecarRow) {
+			row.NotAfter = 0
+		}},
+		{name: "expired when admitted", edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = row.GetNotAfter()
+		}},
+		{name: "expiry at evaluation time", edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = nowMs - 1
+			row.NotAfter = nowMs
+		}},
+	}
+	for _, c := range cases {
+		fixture := newAclTestFixture()
+		member := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		device := fixture.invitedDevice(member)
+		enclave := testPredicateEnclave(fixture, member, device)
+		if c.edit != nil {
+			c.edit(fixture.admission(enclave).Row)
+		}
+		// Change only the raw row in each refusal case. A view's indexed sidecar and member cannot replace it.
+		acl := testPredicateState(t, fixture, AuthFeatureEnclaves)
+		if got := acl.AutoCapable(enclave, member, nowMs); got != c.want {
+			t.Errorf("%s: enclave auto capability %t, want %t", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAutoCapableChecksVerifiedProjectionHistory(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	bare := net.device("bare projected bit 3", net.member)
+	net.admitDevice(net.sponsorDevice, bare, 0)
+	valid := net.incarnation("projected enclave before revocation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.enclaveAdmission(valid, net.member, testConfigId("projected enclave")))
+	expiring := net.incarnation("projected enclave before expiry")
+	expiringAdmission := net.enclaveAdmission(expiring, net.member, testConfigId("expiring projected enclave"))
+	// This admission, the base, and the later revocation entry each advance the fixture's clock by one second.
+	expiringAdmission.NotAfter = net.timeMs + 3000
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, expiringAdmission)
+
+	state := net.log.State()
+	rows := state.Rows()
+	for _, row := range rows.GetSidecars() {
+		if Id(row.GetSidecarId()) == bare.sidecarId {
+			row.Capabilities = testPredicateBit3
+			row.NotAfter = net.timeMs + testConfigHourMs
+			break
+		}
+	}
+	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
+		t.Fatalf("synthetic projection: %v", verdict.Refusal)
+	}
+	projection := net.apiAtTip()
+	check := func(state *ConfigState, wantLive bool) {
+		t.Helper()
+		row := state.SidecarRow(bare.sidecarId)
+		if row == nil || row.GetCapabilities() != testPredicateBit3 || len(row.GetTagIds()) != 0 || row.GetNotAfter() <= state.timeMs {
+			t.Fatalf("state %d does not hold the unexpired bare bit-3 row", state.n)
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !state.AuthFeatureOn(AuthFeatureEnclaves) || acl.AutoCapable(bare.sidecarId, net.member, state.timeMs) {
+			t.Errorf("state %d must deny the bare bit-3 row with the feature on", state.n)
+		}
+		if !acl.AutoCapable(net.sponsorDevice.sidecarId, net.member, state.timeMs) {
+			t.Errorf("state %d lost the ordinary member device", state.n)
+		}
+		if got := acl.AutoCapable(valid.sidecarId, net.member, state.timeMs); got != wantLive {
+			t.Errorf("state %d enclave under revocation control: capability %t, want %t", state.n, got, wantLive)
+		}
+		if got := acl.AutoCapable(expiring.sidecarId, net.member, state.timeMs); got != wantLive {
+			t.Errorf("state %d enclave under expiry control: capability %t, want %t", state.n, got, wantLive)
+		}
+	}
+	check(projection.State(), true)
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(valid, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	latest := net.apiAtTip()
+	restored, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), latest.Retained(), net.rowsOnlySource(), latest.Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	historical, err := restored.StateAt(projection.Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := restored.State()
+	expired := current.SidecarRow(expiring.sidecarId)
+	if expired == nil || current.timeMs != expired.GetNotAfter() || expired.GetRevokedAt() != 0 {
+		t.Fatal("the later state must reach the second enclave's expiry without revoking it")
+	}
+	check(historical, true)
+	check(current, false)
+}
+
+// A signed agents incarnation gets no access to a different member's unshared vault. The ordinary sponsor device
+// exercises the same foreign-vault checks through a known EVS subject.
+func TestEnclaveAdmissionDoesNotGrantAnotherMembersVault(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	vaultId := testConfigId("enclave denial vault")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	enclaveId := testConfigId("vault denial agents enclave")
+	incarnation := net.incarnation("vault denial agents incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		nowMs := phase.state.TimeMs()
+		row, standing := phase.state.standingSidecar(incarnation.sidecarId, nowMs)
+		admission, ok := ConfigRowEnclaveAdmission(row)
+		tagId := EnclaveIdTagAtom(enclaveId)
+		if !standing || !ok || !admission.Agents || admission.MemberId != net.member || admission.EnclaveTagId != tagId ||
+			!bytes.Equal(row.GetSponsor(), net.member.Bytes()) {
+			t.Fatalf("%s: expected a standing agents incarnation for the sponsor", phase.name)
+		}
+		claim := phase.state.EnclaveTagClaim(tagId)
+		if claim == nil || claim.GetAdmins() || !bytes.Equal(claim.GetMemberId(), net.member.Bytes()) ||
+			!bytes.Equal(claim.GetSidecarId(), incarnation.sidecarId.Bytes()) {
+			t.Fatalf("%s: agents tag claim does not bind the sponsor and incarnation", phase.name)
+		}
+
+		acl, readers := testEnclaveUnsharedRepo(t, phase, vaultId, protocol.RepoKind_REPO_KIND_VAULT, net.owner)
+		sponsor := AclSidecarSubject(net.sponsorDevice.sidecarId)
+		resolved := acl.resolve(&sponsor, nowMs)
+		if resolved.sidecar == nil || resolved.deny != 0 || !acl.ConsentedFor(net.sponsorDevice.sidecarId, net.member) {
+			t.Fatalf("%s: the ordinary sponsor device is not an admitted, consented member device", phase.name)
+		}
+		now := time.UnixMilli(nowMs)
+		for _, sidecarId := range []Id{net.sponsorDevice.sidecarId, incarnation.sidecarId} {
+			access := acl.EvsAccess(AclSidecarSubject(sidecarId), vaultId, AclTokenAudienceEvs, now)
+			if access.Rights&(AclEvsRead|AclEvsWrite|AclEvsAdmin) != 0 || slices.Contains(readers, sidecarId) {
+				t.Errorf("%s: sidecar %v has foreign vault rights %v or appears among its readers", phase.name, sidecarId, access.Rights)
+			}
+		}
+	}
+}
+
+// A running indexer designation gives no mailbox read right and provides no member consent.
+func TestIndexerDesignationDoesNotGrantMailboxRead(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	mailboxId := testConfigId("indexer denial mailbox")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: mailboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+	})
+	enclaveId := testConfigId("mailbox denial indexer enclave")
+	incarnation := net.incarnation("mailbox denial indexer incarnation")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(incarnation, enclaveId))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: net.header(), EnclaveId: enclaveId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK,
+		SealedServices: []byte("sealed services"),
+	})
+
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		nowMs := phase.state.TimeMs()
+		row, standing := phase.state.standingSidecar(incarnation.sidecarId, nowMs)
+		admission, ok := ConfigRowEnclaveAdmission(row)
+		tagId := EnclaveIdTagAtom(enclaveId)
+		if !standing || !ok || admission.Agents || admission.EnclaveTagId != tagId ||
+			len(row.GetMemberId()) != 0 || row.GetCapabilities() != 0 {
+			t.Fatalf("%s: expected a standing indexer incarnation", phase.name)
+		}
+		claim := phase.state.EnclaveTagClaim(tagId)
+		if claim == nil || !claim.GetAdmins() || !bytes.Equal(claim.GetSidecarId(), incarnation.sidecarId.Bytes()) {
+			t.Fatalf("%s: expected an admin tag claim for the indexer incarnation", phase.name)
+		}
+		indexer, ok := phase.state.EnclaveIndexer(nowMs, 24*time.Hour, nil)
+		if !ok || indexer.EnclaveId != enclaveId || !indexer.HasRunning || indexer.Running != incarnation.sidecarId || !indexer.Receiving {
+			t.Fatalf("%s: expected the designated indexer incarnation to be running and receiving", phase.name)
+		}
+
+		acl, readers := testEnclaveUnsharedRepo(t, phase, mailboxId, protocol.RepoKind_REPO_KIND_MAILBOX, net.sponsorDevice)
+		subject := AclSidecarSubject(incarnation.sidecarId)
+		resolved := acl.resolve(&subject, nowMs)
+		if resolved.sidecar == nil || resolved.deny != 0 {
+			t.Fatalf("%s: the running indexer is not an admitted ACL subject", phase.name)
+		}
+		access := acl.EvsAccess(subject, mailboxId, AclTokenAudienceEvs, time.UnixMilli(nowMs))
+		if access.Rights.Has(AclEvsRead) || slices.Contains(readers, incarnation.sidecarId) {
+			t.Errorf("%s: the indexer can read the unshared mailbox", phase.name)
+		}
+		if acl.ConsentedFor(incarnation.sidecarId, net.member) {
+			t.Errorf("%s: the indexer is consented for the mailbox owner", phase.name)
+		}
+	}
+}
+
+type testEnclaveAclPhase struct {
+	name  string
+	state *ConfigState
+}
+
+// Read the same signed tip by applying the run from genesis and by restoring the folded rows.
+func testEnclaveAclStartAndRestore(t *testing.T, net *testConfigNet) []testEnclaveAclPhase {
+	t.Helper()
+	foldedThrough := net.n
+	version := net.log.State().Base().GetConfigVersion() + 1
+	fold := net.fold(net.owner, foldedThrough, version)
+	if !fold.Accepted() {
+		t.Fatalf("fold the signed enclave fixture: %v", fold.Refusal)
+	}
+	started := net.apiAtTip()
+	pin := started.Pin()
+	base := started.State().Base()
+	if base.GetFoldedThrough() != foldedThrough || base.GetVersion() != pin.GetVersion() ||
+		pin.GetVersion() != fold.Pin.GetVersion() || !bytes.Equal(pin.GetChain(), fold.Pin.GetChain()) {
+		t.Fatal("signed start did not reach the fixture's folded tip")
+	}
+	restored, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), started.Retained(), net.rowsOnlySource(), pin)
+	if err != nil {
+		t.Fatalf("restore the signed enclave fixture: %v", err)
+	}
+	restoredPin := restored.Pin()
+	if restoredPin.GetVersion() != pin.GetVersion() || !bytes.Equal(restoredPin.GetChain(), pin.GetChain()) {
+		t.Fatal("restored enclave fixture has a different pin")
+	}
+	return []testEnclaveAclPhase{
+		{name: "signed start", state: started.State()},
+		{name: "cold restore", state: restored.State()},
+	}
+}
+
+// Verify the repo and the ordinary owner's rights so a missing or unreadable repo cannot satisfy a denial.
+func testEnclaveUnsharedRepo(t *testing.T, phase testEnclaveAclPhase, repoId Id, kind protocol.RepoKind, owner testConfigDevice) (*AclState, []Id) {
+	t.Helper()
+	if !phase.state.AuthFeatureOn(AuthFeatureEnclaves) {
+		t.Fatalf("%s: enclave feature absent from the signed fixture", phase.name)
+	}
+	acl, err := phase.state.Acl()
+	if err != nil {
+		t.Fatalf("%s: build ACL: %v", phase.name, err)
+	}
+	repo := acl.Repo(repoId)
+	if repo == nil || repo.GetKind() != kind || !bytes.Equal(repo.GetOwnerMemberId(), owner.memberId.Bytes()) || len(repo.GetShares()) != 0 {
+		t.Fatalf("%s: expected the owner's unshared %s repo", phase.name, kind)
+	}
+	ownerListed := slices.ContainsFunc(repo.GetConsentedSidecarIds(), func(sidecarId []byte) bool {
+		return bytes.Equal(sidecarId, owner.sidecarId.Bytes())
+	})
+	now := time.UnixMilli(phase.state.TimeMs())
+	readers := acl.RepoReaders(repoId, now)
+	access := acl.EvsAccess(AclSidecarSubject(owner.sidecarId), repoId, AclTokenAudienceEvs, now)
+	if !ownerListed || !access.Rights.Has(AclEvsRead|AclEvsWrite) || !slices.Contains(readers, owner.sidecarId) {
+		t.Fatalf("%s: the ordinary owner must hold EVS read, write and reader membership", phase.name)
+	}
+	return acl, readers
 }
 
 // approval_capable, re-expressed as config_signer with M the device's member, answers what the approval capability

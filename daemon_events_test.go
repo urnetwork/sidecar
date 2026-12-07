@@ -391,6 +391,14 @@ func fullTestSidecarEvent(t *testing.T) SidecarEvent {
 					NextTry:     at.Add(time.Minute),
 					Finish:      at.Add(time.Hour),
 				}))
+			case reflect.TypeFor[*SidecarStorageState]():
+				holderId := NewId()
+				field.Set(reflect.ValueOf(&SidecarStorageState{
+					Mode:       "island",
+					Holder:     "this device",
+					HolderId:   &holderId,
+					HolderThis: true,
+				}))
 			default:
 				t.Fatalf("SidecarEvent.%s's type %s has no synthetic value", name, field.Type())
 			}
@@ -418,7 +426,7 @@ var testDaemonEventKeys = map[string][]string{
 	"DropState": {"drop_state"}, "NotBefore": {"not_before_ms"}, "SearchAlarm": {"search_alarm"},
 	"RequestId": {"request_id"}, "Outcome": {"outcome"}, "SendId": {"send_id"}, "ApprovalId": {"approval_id"},
 	"HeadAlarm": {"head_alarm"}, "Evidence": {"first_evidence", "second_evidence"}, "Erasure": {"erasure"},
-	"EvsAlarm": {"evs_alarm"}, "EvsAlarmDetail": {"evs_alarm_detail"}, "Version": {"version"}, "PushId": {"push_id"},
+	"EvsAlarm": {"evs_alarm"}, "Storage": {"storage"}, "EvsAlarmDetail": {"evs_alarm_detail"}, "Version": {"version"}, "PushId": {"push_id"},
 	"Count": {"count"}, "VerifiedSince": {"verified_since_ms"}, "RecordAlarm": {"record_alarm"},
 	"BridgeAlarm": {"bridge_alarm"}, "DnsAlarm": {"dns_alarm"}, "CtAlarm": {"ct_alarm"},
 	"MailReceiverAlarm": {"mail_receiver_alarm"}, "AuthFeatures": {"auth_features"}, "DisclosureId": {"disclosure_id"},

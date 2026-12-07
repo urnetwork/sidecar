@@ -55,6 +55,7 @@ var testProtoFiles = []string{
 	"protocol/infer.proto",
 	"protocol/listeners.proto",
 	"protocol/mail.proto",
+	"protocol/program.proto",
 	"protocol/push.proto",
 	"protocol/record.proto",
 	"protocol/search.proto",

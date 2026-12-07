@@ -54,6 +54,7 @@ api_token_source.go
 api_transport.go
 api_transport_connect.go
 approval_compute_kinds.go
+approval_compute_program.go
 approval_compute_support.go
 blob.go
 bridge_compile.go
@@ -278,6 +279,7 @@ protocol/doc.go
 protocol/envelope.pb.go
 protocol/evs.pb.go
 protocol/gkm.pb.go
+protocol/program.pb.go
 protocol/push.pb.go
 protocol/record.pb.go
 protocol/smtp.pb.go
@@ -360,6 +362,7 @@ settings_connect.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go
+settings_storage.go
 settings_validate.go
 sidecar.go
 sidecar_component.go
@@ -386,6 +389,7 @@ state_json.go
 state_log.go
 state_seal.go
 state_store.go
+storage_engines_none.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go

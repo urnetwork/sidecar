@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -74,26 +73,21 @@ func TestAnchorIsRecordedOnce(t *testing.T) {
 }
 
 // A bundle, the Delegation's row naming it, and an identity, for a self-admission.
-func testDelegationAdmitArgs(t *testing.T) (*sidecarDelegationAdmitArgs, ed25519.PublicKey) {
+func testDelegationAdmitArgs(t *testing.T) (*sidecarDelegationAdmitArgs, []byte) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	delegationKey := bridge.TestSigningKey("delegation admit " + NewId().String())
+	publicKey := delegationKey.PublicKey()
 	readerSeed := make([]byte, 32)
 	rand.Read(readerSeed)
 	delegationId := make([]byte, sha256.Size)
 	rand.Read(delegationId)
 	bundle := &AuthKeyBundle{
 		DelegationId:          delegationId,
-		DelegationSigningSeed: bytes.Clone(privateKey.Seed()),
+		DelegationSigningSeed: delegationKey.Seed(),
 		DelegationReaderSeed:  readerSeed,
 		TagIds:                [][]byte{NewId().Bytes(), NewId().Bytes()},
 	}
-	identityKey, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	identityKey := bridge.TestSigningKey("delegation admit identity " + NewId().String()).PublicKey()
 	chain := sha256.Sum256([]byte("at"))
 	return &sidecarDelegationAdmitArgs{
 		networkId: NewId(),
@@ -123,7 +117,7 @@ func TestDelegationKeepsOnlyReaderSeed(t *testing.T) {
 	if !bytes.Equal(args.bundle.DelegationSigningSeed, make([]byte, 32)) {
 		t.Error("the signing seed was not erased")
 	}
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedKeyAlgEd25519, delegationKey); err != nil {
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedKeyAlgSigning, delegationKey); err != nil {
 		t.Fatalf("the Delegation's signature: %v", err)
 	}
 	keyId := sha256.Sum256(delegationKey)
@@ -194,7 +188,7 @@ func TestDelegationAdmitRefusals(t *testing.T) {
 			args.delegation.DelegationId = nil
 		},
 		"another key's seed": func(args *sidecarDelegationAdmitArgs) {
-			args.bundle.DelegationSigningSeed = bytes.Repeat([]byte{0x33}, ed25519.SeedSize)
+			args.bundle.DelegationSigningSeed = bytes.Repeat([]byte{0x33}, bridge.SigningSeedByteCount)
 		},
 		"a row with no key": func(args *sidecarDelegationAdmitArgs) { args.delegation.Pubkey = nil },
 		"no not_after":      func(args *sidecarDelegationAdmitArgs) { args.delegation.NotAfter = 0 },
@@ -266,7 +260,7 @@ func TestBundleSelfAdmissionMatchesItsDelegationRow(t *testing.T) {
 	if !bytes.Equal(signed.GetSignerId(), delegation.id) {
 		t.Error("the statement's signer_id is not the delegation_id")
 	}
-	if !bytes.Equal(bundle.DelegationSigningSeed, make([]byte, ed25519.SeedSize)) {
+	if !bytes.Equal(bundle.DelegationSigningSeed, make([]byte, bridge.SigningSeedByteCount)) {
 		t.Error("the signing seed was not erased")
 	}
 

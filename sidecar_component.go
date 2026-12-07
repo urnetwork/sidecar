@@ -48,6 +48,43 @@ type SidecarActiveComponent interface {
 	Active() bool
 }
 
+// Optional beside SidecarComponent: a component that serves from the instance's store itself, before and apart from any
+// client generation, as the storage component serves the store this device holds, so an island serves its own Sidecar
+// offline (§5.4's Storage; D-CORE-21). The run loop calls Opened once the instance is open and the Sidecar names its
+// network, before that open's first generation starts, and Locked once the instance leaves Open, after the
+// generation has ended; each Open transition calls Opened again. Both run on the run loop, outside every lock, and
+// return promptly: what Opened starts ends at Locked or Close.
+type SidecarStoreComponent interface {
+	Opened(env *SidecarStoreEnv)
+	Locked()
+}
+
+// What a SidecarStoreComponent's Opened gets: the network the open instance holds, with no client, token or key.
+type SidecarStoreEnv struct {
+	NetworkId Id
+	Log       Logger
+}
+
+// Calls each listed SidecarStoreComponent's Opened, in the order they were added.
+func (self *sidecarConnectLeg) storeOpened(networkId Id) {
+	for _, component := range self.componentList() {
+		if storeComponent, ok := component.(SidecarStoreComponent); ok {
+			testHookBarrier("sidecar.store_opened.before", component.Name())
+			storeComponent.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: self.sidecar.log})
+		}
+	}
+}
+
+// Calls each listed SidecarStoreComponent's Locked, in reverse.
+func (self *sidecarConnectLeg) storeLocked() {
+	components := self.componentList()
+	for i := len(components) - 1; 0 <= i; i -= 1 {
+		if storeComponent, ok := components[i].(SidecarStoreComponent); ok {
+			storeComponent.Locked()
+		}
+	}
+}
+
 // Whether any listed component is active.
 func (self *sidecarConnectLeg) componentsActive() bool {
 	for _, component := range self.componentList() {
@@ -167,6 +204,7 @@ func (self *sidecarConnectGeneration) reconcileComponents() {
 func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 	name := component.Name()
 	networkId := self.generation.networkId
+	boundary := self.leg.sidecar.workBoundaryOf()
 	store, err := self.leg.sidecar.instance.Store(&networkId).Directory(name, name)
 	if err != nil {
 		// a name checkSidecarComponentName took is a store name and a class, so this does not happen
@@ -187,6 +225,7 @@ func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 			int64(self.leg.sidecar.settings.ComponentQueueByteCount),
 			self.leg.sidecar.stats.componentQueueCounters(name),
 			self.leg.sidecar.log,
+			boundary,
 		)
 		self.attachments[name] = &sidecarComponentAttachment{component: component, cancel: cancel, queue: queue}
 		env = &SidecarEnv{
