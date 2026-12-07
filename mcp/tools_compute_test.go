@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -65,6 +66,11 @@ func TestComputeToolsJoinTheCatalogOnceDesigned(t *testing.T) {
 	}
 	if names := catalog.Names(); !slices.Contains(names, mcpToolComputeBalance) || !slices.Contains(names, mcpToolComputeSpend) {
 		t.Errorf("with the rows, the catalog %v", names)
+	}
+	spend := catalog.tools[mcpToolComputeSpend]
+	if spend == nil || spend.tier != McpTierRead || spend.mayAct || !strings.Contains(spend.tool.Description, "recent UTC days") ||
+		!strings.Contains(spend.tool.Description, "person's own device") {
+		t.Fatal("the Spend listing must describe the returned window and its consented read scope")
 	}
 }
 

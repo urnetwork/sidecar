@@ -187,3 +187,88 @@ func TestDaemonComputeRepliesPassTheSecretWalk(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		mode string
+		by   ComputeSpendBy
+		days int
+	}{
+		{"member", DaemonModeControl, ComputeSpendByMember, 30},
+		{"agent", DaemonModeControl, ComputeSpendByAgent, 30},
+		{"agent with an older server", DaemonModeMcp, ComputeSpendByAgent, 7},
+		{"consent refused", DaemonModeControl, ComputeSpendByNone, 0},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			core, _ := newTestRecentComputeSidecar(t)
+			identity := core.Identity()
+			token := testRecentComputeToken(identity)
+			body := testRecentComputeSpendBody(t, scenario.by, scenario.days)
+			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+				computeSpendRoute: func(request *http.Request, bodyIn []byte) (int, string) {
+					if scenario.days == 0 {
+						return http.StatusForbidden, `{"code":"consent_required","error":"unnamed server detail","retry_after_ms":4000}`
+					}
+					if scenario.days == 7 && request.URL.Query().Has("days") {
+						return http.StatusBadRequest, testComputeSpendLegacyRefusal
+					}
+					return http.StatusOK, body
+				},
+			})
+			core.sidecarApi = newTestSidecarApi(t, transport)
+			core.sidecarApi.SetByJwt(token)
+			client := newTestComputeClient(t, core, nil)
+			daemon := newDispatchTestDaemon(t)
+			if err := daemon.AddSidecar(identity.NetworkId, core); err != nil {
+				t.Fatal(err)
+			}
+			for _, method := range DaemonComputeMethods(&DaemonComputeBackends{Client: func(*Sidecar) (*ComputeClient, error) {
+				return client, nil
+			}}) {
+				if err := daemon.RegisterMethod(method); err != nil {
+					t.Fatal(err)
+				}
+			}
+			world := &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport}
+			if reply := world.call(t, scenario.mode, DaemonMethodComputeSpend,
+				map[string]any{"network": identity.NetworkId.String(), "by": string(scenario.by), "days": 30}, false); reply.Error == nil ||
+				transport.requestCount() != 0 {
+				t.Fatal("the daemon accepted a new wire field")
+			}
+			reply := world.call(t, scenario.mode, DaemonMethodComputeSpend,
+				&DaemonComputeSpendParams{Network: identity.NetworkId.String(), By: string(scenario.by)}, false)
+			if reply.Error != nil {
+				t.Fatalf("daemon spend was refused as an RPC error: %v", reply.Error)
+			}
+			if scenario.days == 0 {
+				if string(reply.Result) != `{"refusal":{"code":"consent_required","retry_after_ms":4000}}` {
+					t.Fatal("the typed server refusal was not preserved")
+				}
+			} else {
+				var view ComputeSpendView
+				if err := json.Unmarshal(reply.Result, &view); err != nil {
+					t.Fatal(err)
+				}
+				if view.By != scenario.by || !slices.Equal(view.Days, testRecentComputeSpendWindow(scenario.days)) ||
+					view.FirstChargeDay != "2026-01-02" || view.HeldNanoUsd != 17 {
+					t.Fatal("the wire lost its width, breakdown, or lifetime range")
+				}
+			}
+			wantCount := 1
+			if scenario.days == 7 {
+				wantCount = 2
+			}
+			if transport.requestCount() != wantCount {
+				t.Fatalf("the daemon used %d HTTP requests, want %d", transport.requestCount(), wantCount)
+			}
+			for index, request := range transport.requests {
+				query := request.URL.Query()
+				if request.Header.Get("Authorization") != "Bearer "+token || query.Get("by") != string(scenario.by) ||
+					(index == 0 && query.Get("days") != "30") || (index != 0 && query.Has("days")) {
+					t.Fatal("the daemon selected a different scope or width on the wire")
+				}
+			}
+		})
+	}
+}

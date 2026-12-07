@@ -411,8 +411,7 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	return self.labeler(ctx).StatementView(statement), nil
 }
 
-// §9.13's spend view by by, its ids named on the device: a person's surface's, and `compute_spend`'s on the person's
-// consented device, which BAL-M12-20's tool checks before it calls.
+// Spend reads the server's omitted-width view with its IDs named on the device.
 func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
 	api, err := self.api()
 	if err != nil {
@@ -430,43 +429,70 @@ func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*Compu
 // SpendRecentJSON reads and encodes the app's 30 UTC days and all-time totals under one live Sidecar credential.
 // An older server that rejects the day query can answer its omitted-width window under the same credential.
 func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendBy) (string, error) {
-	api, err := self.api()
+	var encoded string
+	_, err := self.spendRecent(ctx, by, func(view *ComputeSpendView, readErr error) error {
+		var reply any = view
+		if readErr != nil {
+			var refusal *SidecarApiError
+			if !errors.As(readErr, &refusal) || refusal.Code == "" {
+				return readErr
+			}
+			// The app's refusal shape contains only the typed code and its optional retry hint.
+			reply = map[string]any{"refusal": struct {
+				Code         string `json:"code"`
+				RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
+			}{Code: refusal.Code, RetryAfterMs: refusal.RetryAfterMs}}
+		}
+		body, err := json.Marshal(reply)
+		encoded = string(body)
+		return err
+	})
 	if err != nil {
 		return "", err
+	}
+	return encoded, nil
+}
+
+// Reads and names the recent UTC window under a single enrolled scope. The app encodes its result
+// under the same scope. The daemon and tools take the checked, typed view.
+func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, encode func(*ComputeSpendView, error) error) (*ComputeSpendView, error) {
+	api, err := self.api()
+	if err != nil {
+		return nil, err
 	}
 	ctx, cancel := self.bounded(ctx)
 	defer cancel()
 	stopOnClose := context.AfterFunc(self.ctx, cancel)
 	defer stopOnClose()
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	identity := self.host.currentIdentity()
 	if identity == nil {
-		return "", ErrSidecarNoIdentity
+		return nil, ErrSidecarNoIdentity
 	}
 	bearer, epoch := api.currentBearer()
 	if bearer == "" {
-		return "", ErrSidecarApiNoToken
+		return nil, ErrSidecarApiNoToken
 	}
 	// The token's claims only check consistency with the enrolled identity. The route verifies the bearer and
 	// enforces its caller's role and spend consent on every attempt.
 	network, client, ok := sidecarJwtClient(bearer)
 	if !ok || network != identity.NetworkId || client != identity.ClientId || identity.SidecarId == (Id{}) || identity.Generation <= 0 {
-		return "", errComputeSpendScope
+		return nil, errComputeSpendScope
 	}
 	core, _ := self.host.(*Sidecar)
 	var generation *sidecarGeneration
 	var instanceChanged <-chan struct{}
 	if core != nil {
 		if core.instance == nil {
-			return "", errComputeSpendScope
+			return nil, errComputeSpendScope
 		}
 		state, changed := core.instance.State()
 		generation = core.runningGeneration()
 		if state != SidecarInstanceOpen || generation == nil || generation.generation != identity.Generation ||
 			!computeSpendIdentityMatches(identity, generation.identity) {
-			return "", errComputeSpendScope
+			return nil, errComputeSpendScope
 		}
 		instanceChanged = changed
 		stopOnGenerationEnd := context.AfterFunc(generation.ctx, cancel)
@@ -559,30 +585,24 @@ func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendB
 
 	spend, err := api.computeSpend(ctx, by, bearer, admit)
 	if scopeErr := admit(); scopeErr != nil {
-		return "", scopeErr
+		return nil, scopeErr
 	}
-	var reply any
+	var view *ComputeSpendView
 	if err == nil {
-		reply = self.labeler(ctx).SpendView(spend)
-	} else {
-		var refusal *SidecarApiError
-		if !errors.As(err, &refusal) || refusal.Code == "" {
-			return "", err
-		}
-		// The app's existing refusal shape contains only the typed code and its optional retry hint.
-		reply = map[string]any{"refusal": struct {
-			Code         string `json:"code"`
-			RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
-		}{Code: refusal.Code, RetryAfterMs: refusal.RetryAfterMs}}
+		view = self.labeler(ctx).SpendView(spend)
 	}
-	body, err := json.Marshal(reply)
-	encoded := string(body)
+	if encode != nil {
+		err = encode(view, err)
+	}
 	release, scopeErr := lockScope()
 	if scopeErr != nil {
-		return "", scopeErr
+		return nil, scopeErr
 	}
 	defer release()
-	return encoded, err
+	if err != nil {
+		return nil, err
+	}
+	return view, nil
 }
 
 func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {

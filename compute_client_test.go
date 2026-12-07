@@ -198,13 +198,52 @@ func testRecentComputeSpendBody(t *testing.T, by ComputeSpendBy, dayCount int, l
 	return string(body)
 }
 
+func testRecentComputeToken(identity *SidecarIdentity) string {
+	return testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, identity.NetworkId, identity.ClientId))
+}
+
 func newTestRecentComputeClient(t *testing.T, transport *scriptedApiTransport) (*ComputeClient, *testComputeHost, string) {
 	t.Helper()
 	host := newTestComputeHost(t, transport)
-	identity := host.currentIdentity()
-	token := testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, identity.NetworkId, identity.ClientId))
+	token := testRecentComputeToken(host.currentIdentity())
 	host.api.SetByJwt(token)
 	return newTestComputeClient(t, host, nil), host, token
+}
+
+func TestComputeSpendRecentTypedAndOmittedWidth(t *testing.T) {
+	by := ComputeSpendByMember
+	recent := testRecentComputeSpendBody(t, by, 30)
+	legacy := testRecentComputeSpendBody(t, by, 7)
+	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
+			switch request.URL.RawQuery {
+			case "by=member&days=30":
+				return http.StatusOK, recent
+			case "by=member":
+				return http.StatusOK, legacy
+			default:
+				return http.StatusBadRequest, `{"code":"invalid_day_count"}`
+			}
+		},
+	})
+	client, _, token := newTestRecentComputeClient(t, transport)
+	view, err := client.spendRecent(t.Context(), by, nil)
+	if err != nil || view == nil || view.By != by || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
+		t.Fatalf("explicit typed spend: %v", err)
+	}
+	view, err = client.Spend(t.Context(), by)
+	if err != nil || view == nil || view.By != by || !slices.Equal(view.Days, testRecentComputeSpendWindow(7)) {
+		t.Fatalf("omitted-width spend: %v", err)
+	}
+	if transport.requestCount() != 2 || transport.requests[0].URL.RawQuery != "by=member&days=30" ||
+		transport.requests[1].URL.RawQuery != "by=member" {
+		t.Fatal("the typed and omitted-width callers did not select their own request")
+	}
+	for _, request := range transport.requests {
+		if request.Header.Get("Authorization") != "Bearer "+token {
+			t.Fatal("the spend request missed its credential")
+		}
+	}
 }
 
 func testRecentComputeView(t *testing.T, client *ComputeClient, ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {

@@ -27,6 +27,7 @@ import (
 // A tools host over a compute client: whether it is the person's consented device, and CACL's view where set.
 type testComputeToolHost struct {
 	client    *ComputeClient
+	transport *scriptedApiTransport
 	consented bool
 	left      *ComputeBudgetLeft
 }
@@ -50,11 +51,19 @@ func (self *testComputeToolHost) ComputeBudgetLeft(ctx context.Context, agentId 
 // model with one catalog id no signed source names and one member the config names.
 func newTestComputeToolHost(t *testing.T, state ComputeAccountState, memberId Id) *testComputeToolHost {
 	t.Helper()
-	spend := fmt.Sprintf(`{"by":"model","days":%s,"first_charge_day":"2026-11-02","held_nano_usd":2580000000,`+
-		`"update_time_ms":1795000000000,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[`+
-		`{"catalog_id":"engy-llama-5-70b-direct-medium","total":%s,"days":%s}]}]}`,
-		testComputeSpendDays, testComputeFigures(7_250_000_000, 250_000_000, 9), testComputeSevenDays(1_000_000_000),
-		testComputeFigures(7_250_000_000, 250_000_000, 9), testComputeSevenDays(1_000_000_000))
+	days := make([]*ComputeSpendFigures, 30)
+	for index := range days {
+		days[index] = &ComputeSpendFigures{}
+	}
+	days[0] = &ComputeSpendFigures{AmountNanoUsd: 1_000_000_000, Count: 1}
+	days[29] = &ComputeSpendFigures{AmountNanoUsd: 2_000_000_000, Count: 1}
+	total := &ComputeSpendFigures{AmountNanoUsd: 7_250_000_000, RefundedNanoUsd: 250_000_000, Count: 9}
+	catalogId := "engy-llama-5-70b-direct-medium"
+	line := &ComputeSpendLine{
+		Kind: ComputeChargeKindInference, Total: total, Days: days,
+		Rows: []*ComputeSpendRow{{CatalogId: &catalogId, Total: total, Days: days}},
+	}
+	spend := testRecentComputeSpendBody(t, ComputeSpendByModel, len(days), line)
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
 		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
 			return http.StatusOK, fmt.Sprintf(`{"available_nano_usd":987654321098,"held_nano_usd":123456789,"balance_nano_usd":987777777777,`+
@@ -65,13 +74,14 @@ func newTestComputeToolHost(t *testing.T, state ComputeAccountState, memberId Id
 		},
 	})
 	host := newTestComputeHost(t, transport)
+	host.api.SetByJwt(testRecentComputeToken(host.currentIdentity()))
 	sources := &ComputeLabelSources{
 		Members: func(ctx context.Context) (map[Id]string, error) {
 			return map[Id]string{memberId: "alice@example.com"}, nil
 		},
 		Catalog: func(ctx context.Context) (map[string]bool, error) { return map[string]bool{}, nil },
 	}
-	return &testComputeToolHost{client: newTestComputeClient(t, host, sources), consented: true}
+	return &testComputeToolHost{client: newTestComputeClient(t, host, sources), transport: transport, consented: true}
 }
 
 // compute_balance says whether the network can pay and the agent's budget, its caps from the Harness's spec and what
@@ -143,13 +153,18 @@ func TestComputeSpendToolOnlyOnTheConsentedDevice(t *testing.T) {
 	ctx := context.Background()
 	host := newTestComputeToolHost(t, ComputeAccountStateActive, NewId())
 	host.consented = false
-	if _, err := NewComputeTools(host).SpendView(ctx, ComputeSpendByModel); !errors.Is(err, ErrComputeSpendNotConsentedDevice) {
+	if _, err := NewComputeTools(host).SpendView(ctx, ComputeSpendByModel); !errors.Is(err, ErrComputeSpendNotConsentedDevice) ||
+		host.transport.requestCount() != 0 {
 		t.Fatalf("not the consented device: %v", err)
 	}
 	host.consented = true
 	view, err := NewComputeTools(host).SpendView(ctx, ComputeSpendByModel)
-	if err != nil || len(view.Lines) != 1 {
+	if err != nil || view == nil || len(view.Lines) != 1 || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
 		t.Fatalf("the consented device: %+v %v", view, err)
+	}
+	request, _ := host.transport.onlyRequest(t)
+	if request.URL.RawQuery != "by=model&days=30" {
+		t.Fatal("the consented tool did not request the hosted 30-day view")
 	}
 }
 
@@ -166,13 +181,15 @@ func TestComputeSpendToolMarksUnsignedLabels(t *testing.T) {
 	if !strings.Contains(text, marked) {
 		t.Errorf("the unsigned model's label is not marked:\n%s", text)
 	}
-	if !strings.Contains(text, "$7.25 after $0.25 refunded") || !strings.Contains(text, "UTC") {
+	if !strings.Contains(text, "$7.25 after $0.25 refunded") || !strings.Contains(text, "The last 30 days are UTC days") ||
+		!strings.Contains(text, "last 30 days $3.00") || !strings.Contains(text, "Totals are since the first charge, on 2026-01-02.") {
 		t.Errorf("the figures:\n%s", text)
 	}
 	tool := &computeHarnessTool{tools: NewComputeTools(host), name: HarnessToolComputeSpend}
 	call := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal}
 	result, err := tool.Execute(harnessCallContext(context.Background(), call), "call-1", []byte(`{"by":"model"}`), nil)
-	if err != nil || result.Trust != HarnessToolTrusted || !strings.Contains(result.Text, marked) {
+	if err != nil || result.Trust != HarnessToolTrusted || !strings.Contains(result.Text, marked) ||
+		!strings.Contains(result.Text, "last 30 days $3.00") {
 		t.Errorf("the tool's result: %+v %v", result, err)
 	}
 	if _, err := tool.Execute(harnessCallContext(context.Background(), call), "call-2", []byte(`{"by":"sidecar"}`), nil); err == nil {

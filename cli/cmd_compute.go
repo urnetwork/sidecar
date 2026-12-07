@@ -19,12 +19,12 @@
 //	ur compute budget raise …                 kind 21 for an agent's or a gateway grant's budget (§16.3), filed and
 //	                                          waited on until a person decides on an approval-capable device
 //	ur compute spend [--by=<dim>]             §9.13's spend view: each service's total since the first charge and its
-//	                                          last 7 UTC days, by provider, model, enclave or member, or by agent for
-//	                                          the 7 days alone
+//	                                          recent UTC days, by provider, model, enclave or member, or by agent for
+//	                                          the recent days alone
 //
 // One command, compute, whose usage is its subcommands', each registered through registerUrComputeSubcommand from its
 // own file at init, so BAL-M13-03 adds terms in a file of its own. A refusal the server answers with a code prints the
-// code and its fix, never a message the server wrote. Amounts print to the cent, "< $0.01" below one; the 7 days are
+// code and its fix, never a message the server wrote. Amounts print to the cent, "< $0.01" below one; the days are
 // UTC days, with their bounds in local time beside. A name from a source no signature vouches for prints between
 // §9.13's untrusted-data markers, so a process a run binds reads it as untrusted. No card, token, store receipt or code
 // reaches stdout; the only secret this command takes is a promotion code, whose plain form in argv is the residual
@@ -809,29 +809,30 @@ func urComputeFigureText(figures *sidecar.ComputeSpendFigures) string {
 	return text
 }
 
-// Prints view: every service together, then each line, its total since the first charge and its 7 days, then its rows;
-// by agent, a row's 7 days alone, since no total keeps an agent (Q-BAL-10).
+// Prints view with every service together, followed by each line and its rows. Each includes the total since the first
+// charge and the recent days' spend. Agent rows have only the recent days' spend (Q-BAL-10).
 func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
+	dayCount := len(view.Days)
 	since := view.FirstChargeDay
 	if since == "" {
 		since = "no charge yet"
 	}
 	if window := sidecar.ComputeSpendWindowText(view, time.Local); window != "" {
-		cli.printf("7 days     %s\n", window)
+		cli.printf("%-11s%s\n", fmt.Sprintf("%d days", dayCount), window)
 	}
 	cli.printf("since      %s; exact as of %s\n", since, view.UpdateTime.UTC().Format(time.RFC3339))
-	cli.printf("all        %s in all, %s in the 7 days, %s held apart\n", urComputeFigureText(view.AllTotal),
-		sidecar.ComputeMoneyText(urComputeDaysSum(view.AllDays)), sidecar.ComputeMoneyText(view.HeldNanoUsd))
+	cli.printf("all        %s in all, %s in the %d days, %s held apart\n", urComputeFigureText(view.AllTotal),
+		sidecar.ComputeMoneyText(urComputeDaysSum(view.AllDays)), dayCount, sidecar.ComputeMoneyText(view.HeldNanoUsd))
 	for _, line := range view.Lines {
-		cli.printf("%s (%s)  %s in all, %s in the 7 days\n", line.Service, line.Kind, urComputeFigureText(line.Total),
-			sidecar.ComputeMoneyText(urComputeDaysSum(line.Days)))
+		cli.printf("%s (%s)  %s in all, %s in the %d days\n", line.Service, line.Kind, urComputeFigureText(line.Total),
+			sidecar.ComputeMoneyText(urComputeDaysSum(line.Days)), dayCount)
 		for _, row := range line.Rows {
 			if view.By == sidecar.ComputeSpendByAgent {
-				cli.printf("  %s  %s in the 7 days\n", urComputeName(row.Name), sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)))
+				cli.printf("  %s  %s in the %d days\n", urComputeName(row.Name), sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
 				continue
 			}
-			cli.printf("  %s  %s in all, %s in the 7 days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
-				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)))
+			cli.printf("  %s  %s in all, %s in the %d days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
+				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
 		}
 	}
 	for _, service := range view.WithoutCharge {
