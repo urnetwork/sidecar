@@ -62,10 +62,12 @@ import (
 // nano-USD.
 const computeNanoGammaPerGamma = 1_000_000_000
 
-// Fixed omission reasons for rows refused by the verified policy.
+// Omission reasons that keep provider and model identifiers out of the log.
 const (
-	computeCatalogTeePolicyReason = "a TEE model lacks current verified catalog coverage"
-	computeCatalogDirectTeeReason = "a direct model conflicts with a verified TEE provider"
+	computeCatalogTeePolicyReason    = "a TEE model lacks current verified catalog coverage"
+	computeCatalogDirectTeeReason    = "a direct model conflicts with a verified TEE provider"
+	computeCatalogTeeNameReason      = "a provider model was omitted during catalog name validation"
+	computeCatalogAdapterKindReason  = "a catalog model changed kind at its provider"
 )
 
 // The versions an engine holds: the current one and the one before it, which §6.3's rule takes for a day after a newer
@@ -398,17 +400,18 @@ func computeCatalogDefaultEffort(efforts []sidecar.InferEffort) sidecar.InferEff
 
 // The ids of one provider's models the build names, by the model part each makes: §6.3's normalization over the
 // provider's whole list, and of two ids that make one part, the one the policy names, else neither.
-func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProviderCatalog, policy *sidecar.ComputePolicy, settings *sidecar.InferSettings) (map[string]*ComputeProviderModel, []string, error) {
+func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProviderCatalog, args *computeCatalogBuildArgs, knownTeeProvider bool) (map[string]*ComputeProviderModel, []string, error) {
 	ids := make([]*sidecar.InferProviderModel, 0, len(catalog.Models))
 	for _, providerModel := range catalog.Models {
 		ids = append(ids, &sidecar.InferProviderModel{Id: providerModel.ModelId, Label: providerModel.Label})
 	}
-	normalized, err := sidecar.InferNormalizeModelId(string(provider), ids, settings)
+	normalized, err := sidecar.InferNormalizeModelId(string(provider), ids, args.InferSettings)
 	if err != nil {
 		return nil, nil, err
 	}
 	// the id the policy names for a model part, empty for none
 	policyId := func(part string) string {
+		policy := args.Policy
 		if policy == nil {
 			return ""
 		}
@@ -422,17 +425,29 @@ func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProvid
 		}
 		return ""
 	}
+	// A mixed collision can expose a TEE model's name through the Direct row's diagnostic.
+	teeCollisionParts := map[string]struct{}{}
+	for i, result := range normalized {
+		if result.Collides && catalog.Models[i].Label != sidecar.ComputeLabelNone {
+			teeCollisionParts[result.Model] = struct{}{}
+		}
+	}
 	parts := map[string]*ComputeProviderModel{}
 	faults := []string{}
 	for i, result := range normalized {
 		providerModel := catalog.Models[i]
+		if result.Refused == "" && (!result.Collides || policyId(result.Model) == providerModel.ModelId) {
+			parts[result.Model] = providerModel
+			continue
+		}
+		_, teeCollision := teeCollisionParts[result.Model]
 		switch {
+		case knownTeeProvider || providerModel.Label != sidecar.ComputeLabelNone || teeCollision:
+			faults = append(faults, computeCatalogTeeNameReason)
 		case result.Refused != "":
 			faults = append(faults, fmt.Sprintf("%s's id %q: %s", provider, providerModel.ModelId, result.Refused))
-		case result.Collides && policyId(result.Model) != providerModel.ModelId:
-			faults = append(faults, fmt.Sprintf("%s's id %q collides as %s, and the policy names another", provider, providerModel.ModelId, result.Model))
 		default:
-			parts[result.Model] = providerModel
+			faults = append(faults, fmt.Sprintf("%s's id %q collides as %s, and the policy names another", provider, providerModel.ModelId, result.Model))
 		}
 	}
 	return parts, faults, nil
@@ -474,12 +489,17 @@ func computeCatalogTeeLabel(policy *sidecar.ComputePolicy, provider *sidecar.Com
 // The models one provider's read gives the catalog, each as the build writes it.
 func computeCatalogProviderModels(read *computeProviderCatalogRead, args *computeCatalogBuildArgs, verifiedPolicy *sidecar.ComputePolicy) ([]*protocol.InferCatalogModel, []string) {
 	catalog := read.Catalog
-	parts, faults, err := computeCatalogModelParts(read.Provider, catalog, args.Policy, args.InferSettings)
+	teeProvider := computeCatalogTeeProvider(verifiedPolicy, read.Provider)
+	parts, faults, err := computeCatalogModelParts(read.Provider, catalog, args, teeProvider != nil)
 	if err != nil {
+		if teeProvider != nil || slices.ContainsFunc(catalog.Models, func(model *ComputeProviderModel) bool {
+			return model.Label != sidecar.ComputeLabelNone
+		}) {
+			return nil, []string{computeCatalogTeeNameReason}
+		}
 		return nil, []string{fmt.Sprintf("%s's ids do not normalize: %s", read.Provider, err)}
 	}
 	ledger := args.Settings.ledger()
-	teeProvider := computeCatalogTeeProvider(verifiedPolicy, read.Provider)
 	models := []*protocol.InferCatalogModel{}
 	for _, part := range slices.Sorted(maps.Keys(parts)) {
 		providerModel := parts[part]
@@ -610,8 +630,9 @@ func computeCatalogHold(answer *protocol.InferCatalogAnswer, settings *ComputeBr
 }
 
 // The current version pruned by the hour's reads (§4.5): a model whose provider's read succeeded and no longer offers
-// it, whose provider is no longer enabled and gated, whose TEE policy coverage changed, or whose cost at the read passed
-// any of its three prices, taken out at once. A failed read keeps otherwise eligible models at their last read.
+// it, whose provider is no longer enabled and gated, whose TEE policy coverage or adapter kind changed, or whose cost at
+// the read passed any of its three prices, taken out at once. A failed read keeps otherwise eligible models at their
+// last read.
 func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeProviderCatalogRead, args *computeCatalogBuildArgs) (*protocol.InferCatalogAnswer, []string, bool) {
 	readsByProvider := map[ComputeProviderId]*computeProviderCatalogRead{}
 	for _, read := range reads {
@@ -631,7 +652,8 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			continue
 		}
 		teeProvider := computeCatalogTeeProvider(verifiedPolicy, provider)
-		switch catalogModel.GetKind() {
+		kind := catalogModel.GetKind()
+		switch kind {
 		case protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE:
 			label := computeCatalogTeeLabel(verifiedPolicy, teeProvider, catalogModel.GetModel(), catalogModel.GetProviderModelId(), args.PolicyNow)
 			if label == "" || catalogModel.GetLabel() != string(label) ||
@@ -656,7 +678,13 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its provider no longer offers it", provider, catalogModel.GetModel()))
 			continue
 		}
-		input, output, cached, err := computeCatalogCosts(read.Catalog.Models[index], read.Catalog.GammaNanoUsd)
+		providerModel := read.Catalog.Models[index]
+		if (kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE && !providerModel.Label.Tee()) ||
+			(kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && providerModel.Label != sidecar.ComputeLabelNone) {
+			reasons = append(reasons, computeCatalogAdapterKindReason)
+			continue
+		}
+		input, output, cached, err := computeCatalogCosts(providerModel, read.Catalog.GammaNanoUsd)
 		if err != nil || catalogModel.GetInputNanoUsdPerMillion() < input || catalogModel.GetOutputNanoUsdPerMillion() < output ||
 			catalogModel.GetCachedInputNanoUsdPerMillion() < cached {
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its cost passed its price", provider, catalogModel.GetModel()))
