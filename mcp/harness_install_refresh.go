@@ -9,7 +9,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,18 +37,14 @@ type HarnessSkillStatus struct {
 	Missing []string
 }
 
-// InspectHarnessSkills observes adapter-owned paths under home. The old seals identify project scopes and may
-// supply a historical hash. Each home location can also be checked directly for recognized plain skill files.
-func InspectHarnessSkills(ctx context.Context, home string, executable string, seals []*HarnessSeal, ingest *sidecar.SidecarIngestSettings) []HarnessSkillStatus {
+// InspectHarnessSkills observes adapter-owned paths under home. Canonical seal files identify project scopes and can
+// supply a historical hash. Home locations can also be checked directly for recognized plain skill files.
+func InspectHarnessSkills(ctx context.Context, home string, executable string, stateDirectory string, ingest *sidecar.SidecarIngestSettings) []HarnessSkillStatus {
 	if ctx.Err() != nil || ingest == nil || ingest.HarnessConfigByteCount <= 0 || !filepath.IsAbs(home) {
 		return nil
 	}
 	home = filepath.Clean(home)
-	anchor := home
-	if !os.IsPathSeparator(anchor[len(anchor)-1]) {
-		anchor += string(filepath.Separator)
-	}
-	root, err := os.OpenRoot(anchor)
+	root, err := openHarnessSkillStatusRoot(home)
 	if err != nil {
 		return nil
 	}
@@ -54,11 +52,11 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 
 	var result []HarnessSkillStatus
 	knownHome := map[string]bool{}
-	for _, seal := range seals {
+	for _, seal := range readHarnessSkillStatusSeals(ctx, stateDirectory, ingest.HarnessConfigByteCount) {
 		if ctx.Err() != nil {
 			return result
 		}
-		if seal == nil || !filepath.IsAbs(executable) || filepath.Clean(executable) != filepath.Clean(seal.UrPath) {
+		if !filepath.IsAbs(executable) || filepath.Clean(executable) != filepath.Clean(seal.UrPath) {
 			continue
 		}
 		adapter, ok := harnessInstallAdapters[seal.Harness]
@@ -116,6 +114,66 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 	return result
 }
 
+// Only canonical names can supply scope metadata for skill status. The old warning reader accepts other names.
+func readHarnessSkillStatusSeals(ctx context.Context, stateDirectory string, maxByteCount int64) []*HarnessSeal {
+	if ctx.Err() != nil || !filepath.IsAbs(stateDirectory) {
+		return nil
+	}
+	stateRoot, err := openHarnessSkillStatusRoot(filepath.Clean(stateDirectory))
+	if err != nil {
+		return nil
+	}
+	defer stateRoot.Close()
+	directory := harnessSkillStatusFile(stateRoot, harnessSealDirectoryName)
+	if directory == nil || !directory.IsDir() {
+		return nil
+	}
+	// Traversing into "." requires the harness component to still be a directory on Unix.
+	sealRoot, err := stateRoot.OpenRoot(harnessSealDirectoryName + string(filepath.Separator) + ".")
+	if err != nil {
+		return nil
+	}
+	defer sealRoot.Close()
+	opened, err := sealRoot.Stat(".")
+	if err != nil || !os.SameFile(directory, opened) {
+		return nil
+	}
+	entries, err := fs.ReadDir(sealRoot.FS(), ".")
+	if err != nil {
+		return nil
+	}
+
+	var seals []*HarnessSeal
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return seals
+		}
+		name := entry.Name()
+		harness, suffix, _ := strings.Cut(name, ".")
+		if _, known := harnessInstallAdapters[harness]; !known || !entry.Type().IsRegular() {
+			continue
+		}
+		if suffix != "json" && !(strings.HasPrefix(suffix, "project.") && strings.HasSuffix(suffix, ".json")) {
+			continue
+		}
+		content, readable := harnessSkillStatusRead(sealRoot, name, maxByteCount)
+		if !readable {
+			continue
+		}
+		seal := &HarnessSeal{}
+		decoder := json.NewDecoder(bytes.NewReader(content))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(seal); err != nil || seal.Version != harnessSealVersion || seal.Harness != harness {
+			continue
+		}
+		if name != filepath.Base(seal.path(stateDirectory)) || decoder.Decode(new(any)) != io.EOF {
+			continue
+		}
+		seals = append(seals, seal)
+	}
+	return seals
+}
+
 func inspectHarnessSkillDirectory(root *os.Root, home string, directory string, status HarnessSkillStatus, seal *HarnessSeal, maxByteCount int64) HarnessSkillStatus {
 	template := &harnessTemplate{supportSkill: true}
 	if seal != nil {
@@ -171,6 +229,7 @@ func harnessSkillStatusLegacyHashes(seal *HarnessSeal) map[string][sha256.Size]b
 		return nil
 	}
 	hashes := make(map[string][sha256.Size]byte, len(seal.Files))
+	ordered := make([][sha256.Size]byte, 0, len(seal.Files))
 	for _, entry := range seal.Files {
 		if entry == nil || len(entry.Sha256) != 2*sha256.Size {
 			return nil
@@ -183,8 +242,20 @@ func harnessSkillStatusLegacyHashes(seal *HarnessSeal) map[string][sha256.Size]b
 			return nil
 		}
 		hashes[entry.Path] = hash
+		ordered = append(ordered, hash)
+	}
+	aggregate := harnessConfigSha256(ordered)
+	if hex.EncodeToString(aggregate[:]) != seal.ConfigSha256 {
+		return nil
 	}
 	return hashes
+}
+
+func openHarnessSkillStatusRoot(directory string) (*os.Root, error) {
+	if !os.IsPathSeparator(directory[len(directory)-1]) {
+		directory += string(filepath.Separator)
+	}
+	return os.OpenRoot(directory)
 }
 
 // Checks each component without following a symlink. The root also enforces containment during later opens.

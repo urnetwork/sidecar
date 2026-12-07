@@ -21,13 +21,18 @@ func init() {
 
 // The instance's fail-closed harnesses and the skill files installed under home.
 func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
-	seals := printUrStatusHarnessWarnings(cli)
+	stateDirectory, err := cli.stateDirectory(cli.instance)
+	if err == nil {
+		printUrStatusHarnessWarnings(cli, stateDirectory)
+	} else {
+		stateDirectory = ""
+	}
 	home, err := urHarnessHome()
 	if err != nil {
 		return
 	}
 	executable, _ := urHarnessExecutable()
-	for _, status := range mcp.InspectHarnessSkills(ctx, home, executable, seals, cli.ingest) {
+	for _, status := range mcp.InspectHarnessSkills(ctx, home, executable, stateDirectory, cli.ingest) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -56,15 +61,11 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 	}
 }
 
-func printUrStatusHarnessWarnings(cli *urCli) []*mcp.HarnessSeal {
-	stateDirectory, err := cli.stateDirectory(cli.instance)
-	if err != nil {
-		return nil
-	}
+func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {
 	seals, unreadable, err := mcp.ReadHarnessSeals(stateDirectory, cli.ingest.HarnessConfigByteCount)
 	if err != nil {
 		fmt.Fprintf(cli.stdout, "harnesses:  not read: %s\n", err)
-		return nil
+		return
 	}
 	for _, seal := range seals {
 		note := mcp.HarnessFailClosedNote(seal)
@@ -80,5 +81,4 @@ func printUrStatusHarnessWarnings(cli *urCli) []*mcp.HarnessSeal {
 	if 0 < unreadable {
 		fmt.Fprintf(cli.stdout, "harnesses:  %d seals do not read: run ur install-harness again\n", unreadable)
 	}
-	return seals
 }
