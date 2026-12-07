@@ -91,7 +91,7 @@ type DnsZskLocal struct {
 	unchanged chan struct{}
 }
 
-// A signer over zsk, a P-256 key from LoadZsk, under settings, which must be valid, on clock, nil for
+// A signer over zsk, a P-384 key from LoadZsk, under settings, which must be valid, on clock, nil for
 // real time. Both buckets start full.
 func NewDnsZskLocal(zsk crypto.Signer, settings *DnsSettings, clock sidecar.Clock) (*DnsZskLocal, error) {
 	if zsk == nil {
@@ -100,9 +100,9 @@ func NewDnsZskLocal(zsk crypto.Signer, settings *DnsSettings, clock sidecar.Cloc
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
-	publicText, ok := dnsP256PublicKeyText(zsk.Public())
+	publicText, ok := dnsP384PublicKeyText(zsk.Public())
 	if !ok {
-		return nil, fmt.Errorf("%w: the zsk is not a P-256 key", ErrDnsKeyRefused)
+		return nil, fmt.Errorf("%w: the zsk is not a P-384 key", ErrDnsKeyRefused)
 	}
 	publicKey, err := base64.StdEncoding.DecodeString(publicText)
 	if err != nil {
