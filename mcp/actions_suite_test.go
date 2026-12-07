@@ -404,9 +404,9 @@ func TestActionsCc4(t *testing.T) {
 	})))
 	cursorPayload := []byte(`{"conversation_id":"c1","hook_event_name":"beforeMCPExecution","workspace_roots":["/tmp/sidecartest/project"],` +
 		`"tool_name":"mail_send","tool_input":"{\"subject\":\"` + input + `\"}","command":"/tmp/sidecartest/bin/ur mcp"}`)
-	if adapter, ok := HookAdapterFor(cursorHookHarness); ok {
+	if adapter, ok := HookAdapterFor(grokHookHarness); ok {
 		if parsed, err := adapter.Parse(cursorPayload, env.server.settings.Ingest); err == nil {
-			cc4.Hook("cursor answer", CursorHookAnswer(parsed))
+			cc4.Hook("cursor answer", GrokHookAnswer(parsed))
 		}
 	}
 	conn := env.conn(actionsSuiteVersion)

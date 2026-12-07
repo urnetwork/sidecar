@@ -15,52 +15,46 @@
  }
 --- a/$HOME/.cursor/hooks.json
 +++ b/$HOME/.cursor/hooks.json
-@@ -2,7 +2,42 @@
+@@ -2,7 +2,36 @@
    "version": 1,
    "hooks": {
      "afterFileEdit": [
 -      { "command": "/opt/fmt/bin/format-on-save" }
 +      { "command": "/opt/fmt/bin/format-on-save" },
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
++        "command": "/opt/ur/bin/ur hook grok"
 +      }
 +    ],
 +    "beforeSubmitPrompt": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
++        "command": "/opt/ur/bin/ur hook grok"
 +      }
 +    ],
 +    "beforeMCPExecution": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "timeout": 75,
-+        "failClosed": true
++        "command": "/opt/ur/bin/ur hook grok",
++        "timeout": 75
 +      }
 +    ],
 +    "afterShellExecution": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
++        "command": "/opt/ur/bin/ur hook grok"
 +      }
 +    ],
 +    "afterMCPExecution": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
++        "command": "/opt/ur/bin/ur hook grok"
 +      }
 +    ],
 +    "stop": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
++        "command": "/opt/ur/bin/ur hook grok"
 +      }
      ]
    }
  }
 --- /dev/null
-+++ b/$HOME/.cursor/skills/sidecar/SKILL.md
++++ b/$HOME/.agents/skills/sidecar/SKILL.md
 @@ -0,0 +1,45 @@
 +---
 +name: sidecar

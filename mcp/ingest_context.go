@@ -129,7 +129,7 @@ func (self *Ingest) lifecycleStartWithLock(ctx context.Context, run *ingestRun) 
 // for none.
 func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, stage uint32, event *HookEvent, payload []byte, prompts []string) {
 	state := run.state
-	if event.Harness == cursorHookHarness {
+	if event.Harness == grokHookHarness {
 		version := self.redactFieldWithLock(ctx, run, redactor, ingestPayloadString(payload, ingestCursorVersionField), self.settings.ContextHarnessVersionByteCount)
 		if version != "" && version != state.HarnessVersion {
 			state.HarnessVersion = version

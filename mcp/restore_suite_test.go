@@ -117,7 +117,7 @@ func (self *restoreSuiteEnv) edit(harness *sidecartest.FakeHarness, kind string,
 	after := strings.Replace(before, oldLine+"\n", newLine+"\n", 1)
 	write := func() { self.repo.write(relative, after) }
 	switch kind {
-	case sidecartest.FakeHarnessCursor:
+	case sidecartest.FakeHarnessGrok:
 		write()
 		if err := harness.Hook(harness.Payload(sessionId, "afterFileEdit", map[string]any{
 			"file_path": absolute,
@@ -137,7 +137,7 @@ func (self *restoreSuiteEnv) edit(harness *sidecartest.FakeHarness, kind string,
 func (self *restoreSuiteEnv) unrelated(harness *sidecartest.FakeHarness, kind string, sessionId string) {
 	self.t.Helper()
 	switch kind {
-	case sidecartest.FakeHarnessCursor:
+	case sidecartest.FakeHarnessGrok:
 		if err := harness.Hook(harness.Payload(sessionId, "afterShellExecution", map[string]any{"command": "ls"})); err != nil {
 			self.t.Fatal(err)
 		}
@@ -238,7 +238,7 @@ func TestRestoreSuiteHookedThenHand(t *testing.T) {
 // committed.txt edited by hand and then by A's hooked edit in one scan interval, under each harness's edit hook: not
 // edit-attributed, so the restore keeps the hand edit.
 func TestRestoreSuiteHandThenHooked(t *testing.T) {
-	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessCursor} {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok} {
 		env := newRestoreSuiteEnv(t, nil)
 		a := env.start(kind, "sA")
 		env.repo.write("committed.txt", "ONE\ntwo\nthree\n")
@@ -460,7 +460,7 @@ func TestRestoreSuiteLocklessWriter(t *testing.T) {
 // change; a missed_event gap, which can, makes the next interval foreign.
 func TestCursorEditRestorable(t *testing.T) {
 	env := newRestoreSuiteEnv(t, nil)
-	cursor := sidecartest.FakeHarnessCursor
+	cursor := sidecartest.FakeHarnessGrok
 	a := env.start(cursor, "cA")
 	env.edit(a, cursor, "cA", "committed.txt", "two", "2")
 	runId := env.runOf(cursor, "cA")

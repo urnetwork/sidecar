@@ -50,13 +50,13 @@ func TestStatusNamesFailClosedHarnesses(t *testing.T) {
 	install("claude", true)
 	writeTestFormerClaudeReceipt(t, state, true)
 	install("codex", true)
-	install("cursor", false)
+	install("grok", false)
 	printUrStatusHarnesses(context.Background(), cli)
 	out := stdout.String()
 	if !strings.Contains(out, "claude in your own files: fail-closed") || !strings.Contains(out, "codex in your own files: fail-closed only while each hook runs") {
 		t.Errorf("the fail-closed harnesses are not named: %q", out)
 	}
-	if strings.Contains(out, "harness:    cursor") || strings.Contains(out, "harness:    claude-code") {
+	if strings.Contains(out, "harness:    grok") || strings.Contains(out, "harness:    claude-code") {
 		t.Errorf("the status reported protection from a fail-open or obsolete receipt: %q", out)
 	}
 }

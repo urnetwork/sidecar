@@ -433,7 +433,7 @@ func TestCursorReverseEdits(t *testing.T) {
 			{"old_string": "gamma", "new_string": "GAMMA"},
 		},
 	})
-	event := env.parse("cursor", payload)
+	event := env.parse("grok", payload)
 	if _, err := env.points.NoteEvent(context.Background(), env.network, env.networkId, env.runId, event, payload); err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestAmbiguousReverseIsUnknown(t *testing.T) {
 			"file_path":       filepath.Join(env.dir, "committed.txt"),
 			"edits":           []map[string]any{{"old_string": "a", "new_string": "X"}},
 		})
-		event := env.parse("cursor", payload)
+		event := env.parse("grok", payload)
 		if _, err := env.points.NoteEvent(context.Background(), env.network, env.networkId, env.runId, event, payload); err != nil {
 			t.Fatal(err)
 		}

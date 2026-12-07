@@ -64,8 +64,8 @@ var harnessTelemetryHarnesses = map[string]bool{
 
 // Why ur writes no exporter settings into a harness it installs into, as `ur install-harness` says it.
 var harnessTelemetryNoneReasons = map[string]string{
-	codexHookHarness:  "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it",
-	cursorHookHarness: "cursor documents no OpenTelemetry exporter setting, so its model calls are not recorded",
+	codexHookHarness: "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it",
+	grokHookHarness:  "Cursor's compatible setup documents no OpenTelemetry exporter setting, so Grok Build's model calls are not recorded",
 }
 
 // Whether ur writes exporter settings into harness: Claude Code alone (QD-822, QD-835).

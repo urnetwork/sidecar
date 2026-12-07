@@ -1,5 +1,5 @@
 {
-  "harness": "cursor",
+  "harness": "grok",
   "version": "docs-2026-11-05",
   "pinned": "no Cursor release named: the hook schema as published on the read date",
   "schema": "https://cursor.com/docs/agent/hooks",

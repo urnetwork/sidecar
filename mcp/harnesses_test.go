@@ -13,14 +13,14 @@ import (
 
 // Every stock installer uses the binary name assigned to its adapter in this release.
 func TestHarnessNamesAreBinaries(t *testing.T) {
-	if got := HarnessNames(); !slices.Equal(got, []string{"claude", "codex", "cursor"}) {
+	if got := HarnessNames(); !slices.Equal(got, []string{"claude", "codex", "grok"}) {
 		t.Fatalf("install harnesses = %v", got)
 	}
 }
 
 // The stock hook ids select their actual adapters and only Cursor supplies the local permission answer.
 func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
-	if got := HookHarnesses(); !slices.Equal(got, []string{"claude", "codex", "cursor"}) {
+	if got := HookHarnesses(); !slices.Equal(got, []string{"claude", "codex", "grok"}) {
 		t.Fatalf("hook harnesses = %v", got)
 	}
 	ingest := sidecar.DefaultSidecarSettings().Ingest
@@ -41,7 +41,7 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 			kind:    HookEventSessionEnd,
 		},
 		{
-			id:      "cursor",
+			id:      "grok",
 			payload: `{"conversation_id":"s1","hook_event_name":"beforeMCPExecution","server":"ur","tool_name":"mail_send"}`,
 			kind:    HookEventPreToolUse,
 			answer:  `{"permission":"ask"}`,
@@ -67,7 +67,7 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 		}
 	}
 	// The former internal identifier must take the same path as any unknown harness.
-	for _, unknown := range []string{"unregistered", "claude-code"} {
+	for _, unknown := range []string{"unregistered", "claude-code", "cursor"} {
 		if adapter, ok := HookAdapterFor(unknown); ok || adapter != nil {
 			t.Fatalf("unknown harness %q has a hook adapter", unknown)
 		}

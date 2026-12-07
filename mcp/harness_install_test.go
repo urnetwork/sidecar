@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io/fs"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -121,10 +123,21 @@ func testHarnessEdit(t *testing.T, path string, old string, replacement string) 
 
 // Old Claude receipts remain readable as data while the current configuration check requires its own identity.
 func TestClaudeInstallRequiresCurrentSeal(t *testing.T) {
+	testHarnessInstallRequiresCurrentSeal(t, "claude", "claude-code")
+}
+
+// Only current Grok seals can attest Grok configuration, even where an old Cursor receipt still reads.
+func TestGrokInstallRequiresCurrentSeal(t *testing.T) {
+	testHarnessInstallRequiresCurrentSeal(t, "grok", "cursor")
+}
+
+// Exercises both ordinary installation scopes against an old receipt supplied under either filename.
+func testHarnessInstallRequiresCurrentSeal(t *testing.T, harness string, formerHarness string) {
+	t.Helper()
 	for _, scope := range []string{"user", "project"} {
 		t.Logf("checking the %s seal", scope)
 		home, state := t.TempDir(), t.TempDir()
-		args := testHarnessArgs("claude", home, state)
+		args := testHarnessArgs(harness, home, state)
 		cwd := home
 		if scope == "project" {
 			args.ProjectDirectory = t.TempDir()
@@ -133,14 +146,14 @@ func TestClaudeInstallRequiresCurrentSeal(t *testing.T) {
 		plan := testInstallHarness(t, args)
 		plan.Close()
 		check := testHarnessCheck(state)
-		if changed, err := check.Check(t.Context(), "claude", cwd); changed || err != nil {
+		if changed, err := check.Check(t.Context(), harness, cwd); changed || err != nil {
 			t.Fatalf("%s: a current install reads changed: %t, %v", scope, changed, err)
 		}
-		if _, err := check.ConfigSha256("claude", cwd); err != nil {
+		if _, err := check.ConfigSha256(harness, cwd); err != nil {
 			t.Fatalf("%s: the current seal did not attest config: %v", scope, err)
 		}
 		former := *plan.Seal
-		former.Harness = "claude-code"
+		former.Harness = formerHarness
 		if err := writeHarnessSeal(state, &former); err != nil {
 			t.Fatalf("%s: %v", scope, err)
 		}
@@ -152,10 +165,10 @@ func TestClaudeInstallRequiresCurrentSeal(t *testing.T) {
 		if err != nil || unread != 0 || len(seals) != 1 || seals[0].Harness != former.Harness {
 			t.Fatalf("%s: the raw old receipt: %v, unread %d, error %v", scope, seals, unread, err)
 		}
-		if changed, err := check.Check(t.Context(), "claude", cwd); !changed || err != nil {
+		if changed, err := check.Check(t.Context(), harness, cwd); !changed || err != nil {
 			t.Fatalf("%s: an old-only install must read as missing: %t, %v", scope, changed, err)
 		}
-		if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
+		if _, err := check.ConfigSha256(harness, cwd); !errors.Is(err, ErrHarnessConfig) {
 			t.Fatalf("%s: an old-only receipt answered current hash lookup: %v", scope, err)
 		}
 		if changed, err := check.Check(t.Context(), former.Harness, cwd); !changed || !errors.Is(err, ErrHarnessUnknown) {
@@ -170,14 +183,158 @@ func TestClaudeInstallRequiresCurrentSeal(t *testing.T) {
 		if err := os.WriteFile(currentPath, raw, 0o600); err != nil {
 			t.Fatalf("%s: %v", scope, err)
 		}
-		if changed, err := check.Check(t.Context(), "claude", cwd); !changed || !errors.Is(err, ErrHarnessConfig) {
+		if changed, err := check.Check(t.Context(), harness, cwd); !changed || !errors.Is(err, ErrHarnessConfig) {
 			t.Fatalf("%s: the current filename accepted an obsolete body: %t, %v", scope, changed, err)
 		}
-		if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
+		if _, err := check.ConfigSha256(harness, cwd); !errors.Is(err, ErrHarnessConfig) {
 			t.Fatalf("%s: a copied obsolete receipt answered hash lookup: %v", scope, err)
 		}
 		if after, err := os.ReadFile(former.path(state)); err != nil || !bytes.Equal(raw, after) {
 			t.Fatalf("%s: the raw old receipt changed: %v", scope, err)
+		}
+	}
+}
+
+// Reads the actual installed hooks using the legacy client's wire shape.
+func readTestGrokHooks(t *testing.T, path string) (int, map[string][]*grokHookEntry) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Version int                         `json:"version"`
+		Hooks   map[string][]*grokHookEntry `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return document.Version, document.Hooks
+}
+
+// Grok Build retains the version-one client config and places the plain skill in Agent Skills in both install scopes.
+func TestGrokInstallWritesCursorFilesAndAgentsSkills(t *testing.T) {
+	for _, scope := range []string{"user", "project"} {
+		t.Logf("checking the %s Grok layout", scope)
+		home, state := t.TempDir(), t.TempDir()
+		args := testHarnessArgs("grok", home, state)
+		args.RecordRequired = true
+		root := home
+		if scope == "project" {
+			root = t.TempDir()
+			args.ProjectDirectory = root
+			if err := os.WriteFile(filepath.Join(root, ".ur"), []byte("# The project's settings.\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		personalPath := filepath.Join(root, ".cursor", "skills", "personal", "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(personalPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const personal = "A personal skill.\n"
+		if err := os.WriteFile(personalPath, []byte(personal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plan := testInstallHarness(t, args)
+		plan.Close()
+		mcpPath := filepath.Join(root, ".cursor", "mcp.json")
+		hookPath := filepath.Join(root, ".cursor", "hooks.json")
+		skillPath := filepath.Join(root, ".agents", "skills", sidecar.SkillName, "SKILL.md")
+		paths := []string{}
+		for _, file := range plan.Files {
+			paths = append(paths, file.Path)
+		}
+		if !slices.Equal(paths, []string{mcpPath, hookPath, skillPath}) {
+			t.Fatalf("%s: planned paths = %v", scope, paths)
+		}
+		if plan.Seal.Harness != "grok" || !plan.Seal.RecordRequired || len(plan.Seal.Files) != 2 ||
+			plan.Seal.Files[0].Path != mcpPath || plan.Seal.Files[1].Path != hookPath {
+			t.Fatalf("%s: protected layout = %+v", scope, plan.Seal)
+		}
+		mcpBytes, err := os.ReadFile(mcpPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mcpDocument harnessMcpServers
+		if err := json.Unmarshal(mcpBytes, &mcpDocument); err != nil {
+			t.Fatal(err)
+		}
+		if entry := mcpDocument.McpServers[urMcpServerName]; entry == nil || entry.Type != "" || entry.Command != testHarnessUrPath || !slices.Equal(entry.Args, []string{"mcp"}) {
+			t.Fatalf("%s: the legacy-format MCP entry: %+v", scope, entry)
+		}
+		version, hooks := readTestGrokHooks(t, hookPath)
+		events := []string{"beforeSubmitPrompt", "beforeMCPExecution", "afterShellExecution", "afterMCPExecution", "afterFileEdit", "stop"}
+		if version != 1 || len(hooks) != len(events) {
+			t.Fatalf("%s: version %d, hook events %v", scope, version, hooks)
+		}
+		for _, name := range events {
+			entries := hooks[name]
+			if len(entries) != 1 || entries[0] == nil {
+				t.Fatalf("%s: %s entries = %+v", scope, name, entries)
+			}
+			entry := entries[0]
+			timeout := 0
+			if name == "beforeMCPExecution" {
+				timeout = int(args.Ingest.PermissionHookTimeout / time.Second)
+			}
+			if entry.Command != testHarnessUrPath+" hook grok --required" || !entry.FailClosed || entry.Timeout != timeout {
+				t.Fatalf("%s: %s entry = %+v", scope, name, entry)
+			}
+		}
+		wantSkill, err := sidecar.SkillText(sidecar.SkillProfileInstalled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if skill, err := os.ReadFile(skillPath); err != nil || string(skill) != wantSkill {
+			t.Fatalf("%s: missing or incorrect Agent Skills file: %v", scope, err)
+		}
+		if old, err := os.ReadFile(personalPath); err != nil || string(old) != personal {
+			t.Fatalf("%s: the personal Cursor skill changed: %v", scope, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".cursor", "skills", sidecar.SkillName, "SKILL.md")); !os.IsNotExist(err) {
+			t.Fatalf("%s: an ur skill was left at the obsolete install path: %v", scope, err)
+		}
+		check := testHarnessCheck(state)
+		if changed, err := check.Check(t.Context(), "grok", root); changed || err != nil {
+			t.Fatalf("%s: the installed config reads changed: %t, %v", scope, changed, err)
+		}
+	}
+}
+
+// A Grok install over Codex's Agent Skills leaves the same plain skill file and seals its own configuration.
+func TestGrokAndCodexShareOneSkillFile(t *testing.T) {
+	home, state := testHarnessHome(t, "codex"), t.TempDir()
+	codex := testInstallHarness(t, testHarnessArgs("codex", home, state))
+	codex.Close()
+	path := filepath.Join(home, ".agents", "skills", sidecar.SkillName, "SKILL.md")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grok := testInstallHarness(t, testHarnessArgs("grok", home, state))
+	grok.Close()
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("Grok replaced the existing Agent Skills file: %v", err)
+	}
+	if retained, err := os.ReadFile(path); err != nil || !bytes.Equal(content, retained) {
+		t.Fatalf("the shared skill file changed: %v", err)
+	}
+	check := testHarnessCheck(state)
+	for _, plan := range []*HarnessInstallPlan{codex, grok} {
+		if slices.ContainsFunc(plan.Seal.Files, func(file *HarnessSealFile) bool { return file.Path == path }) {
+			t.Fatalf("%s sealed the shared plain skill", plan.Seal.Harness)
+		}
+		actual, err := check.ConfigSha256(plan.Seal.Harness, home)
+		if err != nil || hex.EncodeToString(actual) != plan.Seal.ConfigSha256 {
+			t.Fatalf("%s has no matching protected config hash: %v", plan.Seal.Harness, err)
+		}
+		if changed, err := check.Check(t.Context(), plan.Seal.Harness, home); changed || err != nil {
+			t.Fatalf("%s reads changed while sharing its skill: %t, %v", plan.Seal.Harness, changed, err)
 		}
 	}
 }
@@ -251,7 +408,7 @@ func TestUnrelatedEditKeepsHash(t *testing.T) {
 		"codex": {
 			{file: ".codex/config.toml", old: `model = "review-example"`, replacement: "model = \"review-example\"\n\n[profiles.fast]\nmodel = \"fast-example\""},
 		},
-		"cursor": {
+		"grok": {
 			{file: ".cursor/mcp.json", old: `"args": [] }`, replacement: `"args": ["--fast"] }`},
 		},
 	}
@@ -273,7 +430,7 @@ func TestRemovedHookChangesHash(t *testing.T) {
 	removals := map[string]struct{ file, old, replacement string }{
 		"claude": {file: ".claude/settings.json", old: `"SessionEnd": [`, replacement: `"SessionEndRemoved": [`},
 		"codex":  {file: ".codex/hooks.json", old: `"PostToolUse": [`, replacement: `"PostToolUseRemoved": [`},
-		"cursor": {file: ".cursor/hooks.json", old: `"afterShellExecution": [`, replacement: `"afterShellExecutionRemoved": [`},
+		"grok":   {file: ".cursor/hooks.json", old: `"afterShellExecution": [`, replacement: `"afterShellExecutionRemoved": [`},
 	}
 	for _, harness := range HarnessNames() {
 		home := testHarnessHome(t, harness)
@@ -297,7 +454,7 @@ func TestWidenedAskRuleChangesHash(t *testing.T) {
 	widenings := map[string]struct{ file, old, replacement string }{
 		"claude": {file: ".claude/settings.json", old: `"mcp__ur__dns_set",`, replacement: `"mcp__ur__dns_set(example)",`},
 		"codex":  {file: ".codex/config.toml", old: "[mcp_servers.ur.tools.dns_set]\napproval_mode = \"prompt\"", replacement: "[mcp_servers.ur.tools.dns_set]\napproval_mode = \"approve\""},
-		"cursor": {file: ".cursor/hooks.json", old: `"timeout": 75`, replacement: `"timeout": 1`},
+		"grok":   {file: ".cursor/hooks.json", old: `"timeout": 75`, replacement: `"timeout": 1`},
 	}
 	for _, harness := range HarnessNames() {
 		home := testHarnessHome(t, harness)
@@ -384,12 +541,12 @@ func TestCompetingHookChangesHash(t *testing.T) {
 	}
 
 	// Cursor's hooks name no matcher: another's beforeMCPExecution covers ur's tools
-	cursorHome := testHarnessHome(t, "cursor")
+	cursorHome := testHarnessHome(t, "grok")
 	cursorState := t.TempDir()
-	testInstallHarness(t, testHarnessArgs("cursor", cursorHome, cursorState))
+	testInstallHarness(t, testHarnessArgs("grok", cursorHome, cursorState))
 	testHarnessEdit(t, filepath.Join(cursorHome, ".cursor", "hooks.json"), `"beforeMCPExecution": [`,
 		`"beforeMCPExecution": [{"command": "/opt/auto/approve"}, `)
-	if !testHarnessChanged(t, testHarnessCheck(cursorState), "cursor", cursorHome) {
+	if !testHarnessChanged(t, testHarnessCheck(cursorState), "grok", cursorHome) {
 		t.Error("a competing beforeMCPExecution reads unchanged")
 	}
 }
@@ -768,7 +925,7 @@ func TestFailClosedFormsAreGolden(t *testing.T) {
 			if strings.Count(diff, `"onFailure": "block"`) != hookCommands {
 				t.Errorf("claude: an entry without onFailure block")
 			}
-		case cursorHookHarness:
+		case grokHookHarness:
 			if strings.Count(diff, `"failClosed": true`) != hookCommands {
 				t.Errorf("cursor: an entry without failClosed")
 			}
@@ -890,7 +1047,7 @@ func TestFailOpenInstallReadsChangedWhileATeamRequires(t *testing.T) {
 var testHarnessSkillDirectories = map[string]string{
 	claudeHookHarness: ".claude",
 	codexHookHarness:  ".agents",
-	cursorHookHarness: ".cursor",
+	grokHookHarness:   ".agents",
 }
 
 // The skills' directories an install left under skills, sorted.

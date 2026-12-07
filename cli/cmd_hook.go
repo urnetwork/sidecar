@@ -5,8 +5,8 @@
 // lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
 //
 // It prints nothing for Claude Code and Codex, whose SessionStart and UserPromptSubmit put stdout into the model's
-// context, and for Cursor's beforeMCPExecution it prints permission ask for ur's outward tools from the catalog built
-// into this binary, which needs no daemon (mcp.CursorHookAnswer). A payload past Ingest.PayloadByteCount goes as its
+// context, and for Grok Build's beforeMCPExecution it prints permission ask for ur's outward tools from the
+// catalog built into this binary, which needs no daemon (mcp.GrokHookAnswer). A payload past Ingest.PayloadByteCount goes as its
 // size alone, a gap; what goes wrong goes to stderr, without the payload's text.
 //
 // --required, which the fail-closed form ur install-harness writes for a Team's record_required puts on each command

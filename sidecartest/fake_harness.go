@@ -99,8 +99,11 @@ type FakeHookSink func(hello *sidecar.DaemonHello, payload []byte) error
 const (
 	FakeHarnessClaudeCode = "claude"
 	FakeHarnessCodex      = "codex"
-	FakeHarnessCursor     = "cursor"
+	FakeHarnessGrok       = "grok"
 )
+
+// The delegated ingest fixture still uses this source name for Grok Build.
+const FakeHarnessCursor = FakeHarnessGrok
 
 // One harness process and the hooks and sessions it runs.
 type FakeHarness struct {
@@ -117,7 +120,7 @@ func NewFakeHarness(table *FakeProcessTable, parentPid int, harness string, cwd 
 	name := map[string]string{
 		FakeHarnessClaudeCode: "claude",
 		FakeHarnessCodex:      "codex",
-		FakeHarnessCursor:     "Cursor Helper",
+		FakeHarnessGrok:       "grok",
 	}[harness]
 	return &FakeHarness{harness: harness, table: table, cwd: cwd, sink: sink, process: table.Spawn(parentPid, name)}
 }
@@ -186,7 +189,7 @@ func (self *FakeHarness) hookHello(process *sidecar.ProcessInfo) *sidecar.Daemon
 func (self *FakeHarness) Payload(sessionId string, event string, fields map[string]any) []byte {
 	payload := map[string]any{}
 	switch self.harness {
-	case FakeHarnessCursor:
+	case FakeHarnessGrok:
 		payload["conversation_id"] = sessionId
 		payload["generation_id"] = "generation-" + sessionId
 		payload["workspace_roots"] = []string{self.cwd}
@@ -215,7 +218,7 @@ func (self *FakeHarness) SessionStart(sessionId string, source string) error {
 
 // A SessionEnd of reason.
 func (self *FakeHarness) SessionEnd(sessionId string, reason string) error {
-	if self.harness == FakeHarnessCursor {
+	if self.harness == FakeHarnessGrok {
 		return self.Hook(self.Payload(sessionId, "stop", map[string]any{"status": reason}))
 	}
 	return self.Hook(self.Payload(sessionId, "SessionEnd", map[string]any{"reason": reason}))
@@ -229,7 +232,7 @@ func (self *FakeHarness) ToolCall(sessionId string, pre bool, toolName string, t
 
 // ToolCall's payload.
 func (self *FakeHarness) ToolPayload(sessionId string, pre bool, toolName string, toolInput map[string]any) []byte {
-	if self.harness != FakeHarnessCursor {
+	if self.harness != FakeHarnessGrok {
 		event := "PostToolUse"
 		if pre {
 			event = "PreToolUse"
