@@ -217,3 +217,22 @@ message InferDisputeAnswer {
   // Whether this delivery recorded the dispute; false where the request's dispute stood already.
   bool recorded = 1;
 }
+
+// The clear header of a TEE call to POST compute/v1/infer (§6.6). The broker reads this header and relays the sealed
+// envelope. QD-1247 places the header in this file with the design's field numbers.
+message ComputeInferHeader {
+  uint64 catalog_version = 1;
+  // The canonical model name (§6.3).
+  string model = 2;
+  string instance_id = 3;
+  // The provider's one-use nonce from prepare.
+  string e2e_nonce = 4;
+  // Informational maxima. The broker holds the model's worst case (§9.7).
+  uint32 max_input_tokens = 5;
+  uint32 max_output_tokens = 6;
+  // The device's 16 random bytes for this call.
+  bytes request_id = 7;
+  // The opaque agent id for budgets (DESIGN §5.5), empty without an agent.
+  bytes agent_id = 8;
+  bool stream = 9;
+}

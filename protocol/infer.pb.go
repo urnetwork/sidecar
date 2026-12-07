@@ -1322,6 +1322,121 @@ func (x *InferDisputeAnswer) GetRecorded() bool {
 	return false
 }
 
+// The clear header of a TEE call to POST compute/v1/infer (§6.6). The broker reads this header and relays the sealed
+// envelope. QD-1247 places the header in this file with the design's field numbers.
+type ComputeInferHeader struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	CatalogVersion uint64                 `protobuf:"varint,1,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"`
+	// The canonical model name (§6.3).
+	Model      string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	InstanceId string `protobuf:"bytes,3,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	// The provider's one-use nonce from prepare.
+	E2ENonce string `protobuf:"bytes,4,opt,name=e2e_nonce,json=e2eNonce,proto3" json:"e2e_nonce,omitempty"`
+	// Informational maxima. The broker holds the model's worst case (§9.7).
+	MaxInputTokens  uint32 `protobuf:"varint,5,opt,name=max_input_tokens,json=maxInputTokens,proto3" json:"max_input_tokens,omitempty"`
+	MaxOutputTokens uint32 `protobuf:"varint,6,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
+	// The device's 16 random bytes for this call.
+	RequestId []byte `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// The opaque agent id for budgets (DESIGN §5.5), empty without an agent.
+	AgentId       []byte `protobuf:"bytes,8,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	Stream        bool   `protobuf:"varint,9,opt,name=stream,proto3" json:"stream,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ComputeInferHeader) Reset() {
+	*x = ComputeInferHeader{}
+	mi := &file_protocol_infer_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ComputeInferHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ComputeInferHeader) ProtoMessage() {}
+
+func (x *ComputeInferHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_infer_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ComputeInferHeader.ProtoReflect.Descriptor instead.
+func (*ComputeInferHeader) Descriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ComputeInferHeader) GetCatalogVersion() uint64 {
+	if x != nil {
+		return x.CatalogVersion
+	}
+	return 0
+}
+
+func (x *ComputeInferHeader) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ComputeInferHeader) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
+}
+
+func (x *ComputeInferHeader) GetE2ENonce() string {
+	if x != nil {
+		return x.E2ENonce
+	}
+	return ""
+}
+
+func (x *ComputeInferHeader) GetMaxInputTokens() uint32 {
+	if x != nil {
+		return x.MaxInputTokens
+	}
+	return 0
+}
+
+func (x *ComputeInferHeader) GetMaxOutputTokens() uint32 {
+	if x != nil {
+		return x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *ComputeInferHeader) GetRequestId() []byte {
+	if x != nil {
+		return x.RequestId
+	}
+	return nil
+}
+
+func (x *ComputeInferHeader) GetAgentId() []byte {
+	if x != nil {
+		return x.AgentId
+	}
+	return nil
+}
+
+func (x *ComputeInferHeader) GetStream() bool {
+	if x != nil {
+		return x.Stream
+	}
+	return false
+}
+
 var File_protocol_infer_proto protoreflect.FileDescriptor
 
 const file_protocol_infer_proto_rawDesc = "" +
@@ -1429,7 +1544,19 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\rcached_tokens\x18\x03 \x01(\x04R\fcachedTokens\x12\x1a\n" +
 	"\bsearches\x18\x04 \x01(\x04R\bsearches\"0\n" +
 	"\x12InferDisputeAnswer\x12\x1a\n" +
-	"\brecorded\x18\x01 \x01(\bR\brecorded*\x88\x01\n" +
+	"\brecorded\x18\x01 \x01(\bR\brecorded\"\xb9\x02\n" +
+	"\x12ComputeInferHeader\x12'\n" +
+	"\x0fcatalog_version\x18\x01 \x01(\x04R\x0ecatalogVersion\x12\x14\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1f\n" +
+	"\vinstance_id\x18\x03 \x01(\tR\n" +
+	"instanceId\x12\x1b\n" +
+	"\te2e_nonce\x18\x04 \x01(\tR\be2eNonce\x12(\n" +
+	"\x10max_input_tokens\x18\x05 \x01(\rR\x0emaxInputTokens\x12*\n" +
+	"\x11max_output_tokens\x18\x06 \x01(\rR\x0fmaxOutputTokens\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\fR\trequestId\x12\x19\n" +
+	"\bagent_id\x18\b \x01(\fR\aagentId\x12\x16\n" +
+	"\x06stream\x18\t \x01(\bR\x06stream*\x88\x01\n" +
 	"\x15InferCatalogModelKind\x12(\n" +
 	"$INFER_CATALOG_MODEL_KIND_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cINFER_CATALOG_MODEL_KIND_TEE\x10\x01\x12#\n" +
@@ -1453,7 +1580,7 @@ func file_protocol_infer_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_infer_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_protocol_infer_proto_goTypes = []any{
 	(InferCatalogModelKind)(0),    // 0: urnetwork.sidecar.InferCatalogModelKind
 	(InferSettleState)(0),         // 1: urnetwork.sidecar.InferSettleState
@@ -1470,6 +1597,7 @@ var file_protocol_infer_proto_goTypes = []any{
 	(*InferDispute)(nil),          // 12: urnetwork.sidecar.InferDispute
 	(*InferDisputeUsage)(nil),     // 13: urnetwork.sidecar.InferDisputeUsage
 	(*InferDisputeAnswer)(nil),    // 14: urnetwork.sidecar.InferDisputeAnswer
+	(*ComputeInferHeader)(nil),    // 15: urnetwork.sidecar.ComputeInferHeader
 }
 var file_protocol_infer_proto_depIdxs = []int32{
 	3,  // 0: urnetwork.sidecar.InferCatalogAnswer.models:type_name -> urnetwork.sidecar.InferCatalogModel
@@ -1499,7 +1627,7 @@ func file_protocol_infer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_infer_proto_rawDesc), len(file_protocol_infer_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
