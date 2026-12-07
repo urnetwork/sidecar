@@ -581,6 +581,9 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 	if seal.UrPath != args.UrPath {
 		return nil, fmt.Errorf("%w: %s was installed by another ur, %s", ErrHarnessConfig, args.Harness, seal.UrPath)
 	}
+	if err := checkHarnessGateway(args.Harness, seal.Gateway); err != nil {
+		return nil, harnessConfigError("the install seal contains invalid gateway settings")
+	}
 	plan := &HarnessGatewayUninstallPlan{args: args, Gateway: seal.Gateway.clone()}
 	template := harnessTemplateOfSeal(seal, ingest)
 	if seal.Gateway.Default {

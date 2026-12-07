@@ -9,6 +9,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -172,6 +173,74 @@ func TestGatewayUninstallMatchesRenderedInstance(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Checks that malformed gateway settings stop uninstall before cloning the receipt or reading the default backup.
+func TestGatewayUninstallRefusesMalformedSealedGateway(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	gateway := testHarnessGateway()
+	gateway.Default = true
+	install := testGatewayInstallArgs(home, state, gateway)
+	installed := testInstallHarness(t, install)
+	uninstall := &HarnessGatewayUninstallArgs{
+		Harness: install.Harness, Instance: install.Instance, Home: home, StateDirectory: state,
+		UrPath: install.UrPath, Ingest: install.Ingest,
+	}
+	if plan, err := PlanHarnessGatewayUninstall(uninstall); err != nil || plan == nil {
+		t.Fatalf("the valid install could not plan removal: %v", err)
+	}
+	sealPath := installed.Seal.path(state)
+	var sealFields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(testGatewayRead(t, sealPath)), &sealFields); err != nil {
+		t.Fatal(err)
+	}
+	validGateway := sealFields["gateway"]
+	zeroNetwork, err := json.Marshal(sidecar.Id{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := harnessGatewayReplacedPath(state, codexHookHarness)
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	// Any derived read of this path would return a backup error instead of the seal refusal.
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		name, field string
+		value       json.RawMessage
+	}{
+		{name: "zero network", field: "network_id", value: zeroNetwork},
+		{name: "missing network", field: "network_id"},
+		{name: "null model", field: "models", value: json.RawMessage(`[null]`)},
+	} {
+		var gatewayFields map[string]json.RawMessage
+		if err := json.Unmarshal(validGateway, &gatewayFields); err != nil {
+			t.Fatal(err)
+		}
+		if fixture.value == nil {
+			delete(gatewayFields, fixture.field)
+		} else {
+			gatewayFields[fixture.field] = fixture.value
+		}
+		encodedGateway, err := json.Marshal(gatewayFields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealFields["gateway"] = encodedGateway
+		encodedSeal, err := json.Marshal(sealFields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sealPath, encodedSeal, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := PlanHarnessGatewayUninstall(uninstall)
+		if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "invalid gateway settings") {
+			t.Errorf("%s: expected invalid gateway refusal before reading the backup, got %v", fixture.name, err)
+		}
 	}
 }
 
