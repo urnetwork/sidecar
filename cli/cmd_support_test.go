@@ -115,8 +115,8 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 		version string
 		refs    []string
 	}{
-		{first, "99.88.10", []string{commonRef, firstOnlyRef}},
-		{second, "99.88.20", []string{commonRef}},
+		{network: first, version: "99.88.10", refs: []string{commonRef, firstOnlyRef}},
+		{network: second, version: "99.88.20", refs: []string{commonRef}},
 	} {
 		deviceSettings := sidecar.DefaultSidecarSettings()
 		deviceSettings.UserRoot = t.TempDir()
@@ -163,9 +163,9 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 		params  urSupportLogsParams
 		version string
 	}{
-		{urSupportLogsParams{Network: first.String(), Sent: commonRef}, "99.88.10"},
-		{urSupportLogsParams{Network: second.String(), Sent: commonRef}, "99.88.20"},
-		{urSupportLogsParams{Sent: firstOnlyRef}, "99.88.10"},
+		{params: urSupportLogsParams{Network: first.String(), Sent: commonRef}, version: "99.88.10"},
+		{params: urSupportLogsParams{Network: second.String(), Sent: commonRef}, version: "99.88.20"},
+		{params: urSupportLogsParams{Sent: firstOnlyRef}, version: "99.88.10"},
 	} {
 		reply, err := read(test.params)
 		if err != nil {
