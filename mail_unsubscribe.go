@@ -65,7 +65,7 @@ func prepareMailUnsubscribe(confirmed bool, message *MailInboxMessage, rawMessag
 	if len(listValues) != 1 || len(postValues) != 1 || postValues[0] != mailUnsubscribeOneClick {
 		return nil, errMailUnsubscribeHeader
 	}
-	if fetcher == nil {
+	if fetcher == nil || fetcher.settings == nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "no fetch settings on this device")
 	}
 	target, err := mailUnsubscribeTarget(listValues[0], fetcher)

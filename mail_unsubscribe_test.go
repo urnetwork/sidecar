@@ -68,6 +68,18 @@ func TestMailUnsubscribePreparesTheOneClickTarget(t *testing.T) {
 	}
 }
 
+// An absent or uninitialized fetch client gives the same refusal for a valid message.
+func TestMailUnsubscribeRefusesUnconfiguredFetcher(t *testing.T) {
+	message := &MailInboxMessage{AddressKind: "id"}
+	raw := testMailUnsubscribeMessage("<https://list.example/leave>")
+	for _, fetcher := range []*FetchClient{nil, new(FetchClient)} {
+		envelope, err := prepareMailUnsubscribe(true, message, strings.NewReader(raw), nil, fetcher)
+		if envelope != nil || SidecarEgressCodeOf(err) != SidecarEgressCodeUnavailable {
+			t.Errorf("fetch client present %v: got a candidate %v, error %v, want egress_unavailable", fetcher != nil, envelope != nil, err)
+		}
+	}
+}
+
 // A missing, ambiguous, malformed or truncated top-level header never yields a candidate.
 func TestMailUnsubscribeRequiresCompleteUnambiguousHeaders(t *testing.T) {
 	fetcher, err := NewFetchClient(nil)
