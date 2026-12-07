@@ -20,14 +20,14 @@ var (
 	ErrCloudBootConsoleConflict = errors.New("conflicting cloud boot console records")
 )
 
-// CloudBootObservation contains the untrusted device ID and safety number stated by the console.
+// The untrusted device ID and safety number stated by the console.
 type CloudBootObservation struct {
 	SidecarId    Id
 	SafetyNumber string
 }
 
-// ParseCloudBootConsole reads complete boot records from a caller-bounded console snapshot. It ignores a
-// trailing fragment. The caller must independently verify the device's binding and match its safety number
+// Reads complete boot records from a caller-bounded console snapshot and ignores any trailing
+// fragment. The caller must independently verify the device's binding and match its safety number
 // before using an observation in admission.
 func ParseCloudBootConsole(output []byte, maxByteCount int64) (CloudBootObservation, bool, error) {
 	if maxByteCount <= 0 || maxByteCount < int64(len(output)) {
