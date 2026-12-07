@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
@@ -15,7 +15,7 @@ func testComputePolicyTeeTransport() *ComputePolicyTeeTransport {
 		Evidence:      ComputePolicyTeeEndpoint{Host: "evidence.example.test", Path: "/evidence/{model}"},
 		InstanceList:  ComputePolicyTeeEndpoint{Host: "instances.example.test", Path: "/instances/{model}"},
 		Invoke:        ComputePolicyTeeEndpoint{Host: "invoke.example.test", Path: "/e2e/invoke"},
-		BindingScheme: ComputePolicySchemeChutes,
+		BindingScheme: ComputePolicySchemeChutesE2e,
 		Envelope:      "test-tee-envelope-v1",
 		InvokeHeaders: []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"},
 	}
@@ -29,7 +29,7 @@ func testComputePolicyTeeTransportDocument(t *testing.T, transport string) []byt
 func TestComputePolicyTeeTransportReadsLegacyProviders(t *testing.T) {
 	remoteDocument := testAttestPolicyDocument(t)
 	enclaveDocument := testAttestPolicyEdit(t,
-		`"schemes": ["`+ComputePolicySchemeChutes+`"]`,
+		`"schemes": ["`+ComputePolicySchemeChutesE2e+`"]`,
 		`"schemes": ["`+ComputePolicySchemeEnclave+`"]`,
 	)
 	for _, document := range [][]byte{remoteDocument, enclaveDocument} {
@@ -67,7 +67,7 @@ func TestComputePolicyTeeTransportValidatesSignedDescriptor(t *testing.T) {
 	}{
 		{"unknown method", `"evidence":{`, `"evidence":{"method":"POST",`},
 		{"duplicate binding", `"binding_scheme":`, `"binding_scheme":"other","binding_scheme":`},
-		{"device enclave binding", `"` + ComputePolicySchemeChutes + `"`, `"` + ComputePolicySchemeEnclave + `"`},
+		{"device enclave binding", `"` + ComputePolicySchemeChutesE2e + `"`, `"` + ComputePolicySchemeEnclave + `"`},
 		{"invalid envelope id", `"test-tee-envelope-v1"`, `"test envelope"`},
 		{"insecure authority", `"evidence.example.test"`, `"http://evidence.example.test"`},
 		{"authority userinfo", `"evidence.example.test"`, `"user@evidence.example.test"`},

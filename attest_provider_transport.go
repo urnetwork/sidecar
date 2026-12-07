@@ -33,7 +33,7 @@ var (
 )
 
 func (self *ComputePolicyTeeTransport) check(provider *ComputePolicyProvider, settings *AttestSettings) error {
-	if self.BindingScheme != ComputePolicySchemeChutes || !slices.Contains(provider.Schemes, self.BindingScheme) {
+	if self.BindingScheme != ComputePolicySchemeChutesE2e || !slices.Contains(provider.Schemes, self.BindingScheme) {
 		return computePolicyFormatError("providers.transport.binding_scheme names no supported remote binding for the provider")
 	}
 	if len(self.Envelope) > settings.PolicyMaxIdByteCount || !computePolicyTeeEnvelopePattern.MatchString(self.Envelope) {
