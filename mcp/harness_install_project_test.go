@@ -18,12 +18,13 @@ func TestProjectSealRechecksScopeBeforePublish(t *testing.T) {
 	}
 	parent := t.TempDir()
 	project := filepath.Join(parent, "project")
+	original := filepath.Join(parent, "original")
 	if err := os.Mkdir(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	args := testHarnessArgs("codex", t.TempDir(), t.TempDir())
 	args.ProjectDirectory = project
-	args.UrPath = filepath.Join(parent, "ur")
+	args.UrPath = filepath.Join(parent, urBinaryName)
 	installed := testInstallHarness(t, args)
 	sealPath := installed.Seal.path(args.StateDirectory)
 	prior, err := os.ReadFile(sealPath)
@@ -31,7 +32,8 @@ func TestProjectSealRechecksScopeBeforePublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := *args
-	next.UrPath = filepath.Join(parent, "new-ur")
+	// Move the executable while retaining the installed name that the hooks planner recognizes.
+	next.UrPath = filepath.Join(parent, "updated", urBinaryName)
 	plan, err := PlanHarnessInstall(&next)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +61,7 @@ func TestProjectSealRechecksScopeBeforePublish(t *testing.T) {
 		if live, err := os.ReadFile(sealPath); err != nil || !bytes.Equal(live, prior) {
 			t.Fatalf("previous seal changed before publication: %v", err)
 		}
-		if err := os.Rename(project, filepath.Join(parent, "original")); err != nil {
+		if err := os.Rename(project, original); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Mkdir(project, 0o700); err != nil {
@@ -75,5 +77,28 @@ func TestProjectSealRechecksScopeBeforePublish(t *testing.T) {
 	}
 	if _, err := os.Lstat(temporary); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staged seal remained after publication failed: %v", err)
+	}
+	plan.Close()
+
+	// A reinstall in the original project seals the relocated executable and settles on those edits.
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(original, project); err != nil {
+		t.Fatal(err)
+	}
+	testInstallHarness(t, &next)
+	check := testHarnessCheck(next.StateDirectory)
+	check.args.Executable = func() (string, error) { return next.UrPath, nil }
+	if testHarnessChanged(t, check, "codex", project) {
+		t.Fatal("reinstalled hooks and config did not match the seal for the relocated ur")
+	}
+	repeat, err := PlanHarnessInstall(&next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repeat.Close()
+	if changed, err := repeat.Changed(); err != nil || changed {
+		t.Fatalf("repeating the relocated install would change the project: %t, %v", changed, err)
 	}
 }
