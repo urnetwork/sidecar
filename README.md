@@ -8,6 +8,9 @@
 - **Zero extra charge for privacy.** End-to-end encryption tools built in: file storage, email, private models.
 - **Instant results.** Continuously deploy and support users, from your own machines to a public HTTPS name.
 - **Full audit trail.** Every action is logged in your encrypted storage for review and compliance.
+- **Zero waits.** Maximum parallel scheduler keeps deliveries on time.
+- **No work left behind.** Open questions and unmerged work stay in view until you finish or drop them.
+- **Secrets stay secret.** Sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history.
 
 <a href="design/readme/sidecar-preview.mp4"><img alt="A 30-second preview of what's coming: Burner, Bot, programs, Bridge, storage on your own devices, setup in your own cloud, and the desktop menu bar" src="design/readme/sidecar-preview.gif" width="100%"></a>
 
