@@ -90,7 +90,7 @@ message Pending {
 // sidecar role's stay with it.
 message ForwardingKeys {                 // VPN component -> sidecar role: public halves only
   bytes key_set_id = 1;                  // 16 random bytes naming this set of keys
-  bytes forward_public_key = 2;          // Ed25519, 32 B
+  bytes forward_public_key = 2;          // a double signing key's, 1,984 B (§6.9; owner decision 821)
   bytes reader_xwing_public_key = 3;     // 1,216 B
   bytes client_public_key = 4;           // F's ClientKey public key
   bytes host_client_id = 5;              // D, where this network is D's

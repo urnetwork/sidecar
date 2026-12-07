@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -23,7 +25,7 @@ type testForwardingSigner struct {
 	target       Id
 	delegationId [sha256.Size]byte
 	publicKey    []byte
-	// what Sign was asked to sign
+	// what Sign was asked to sign, as bridge.SignedBytes
 	signed [][]byte
 	// the state in force: its link targets, and whether there is one
 	targets []Id
@@ -32,7 +34,10 @@ type testForwardingSigner struct {
 
 func newTestForwardingSigner(t *testing.T) *testForwardingSigner {
 	t.Helper()
-	privateKey := bridgeTestSeamKey(bytes.Repeat([]byte{7}, bridge.SigningSeedByteCount))
+	privateKey, err := bridge.NewSigningKey(bytes.Repeat([]byte{7}, bridge.SigningKeySeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
 	self := &testForwardingSigner{
 		clock:        newTestEnvelopeClock(),
 		networkId:    NewId(),
@@ -48,9 +53,9 @@ func newTestForwardingSigner(t *testing.T) *testForwardingSigner {
 		SidecarId:    self.sidecarId,
 		DelegationId: self.delegationId,
 		PublicKey:    self.publicKey,
-		Sign: func(message []byte) ([]byte, error) {
-			self.signed = append(self.signed, bytes.Clone(message))
-			return privateKey.SignMessage(message), nil
+		Sign: func(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error) {
+			self.signed = append(self.signed, bridge.SignedBytes(purpose, signedType, body))
+			return privateKey.Sign(purpose, signedType, body)
 		},
 		LinkTargets: func() ([]Id, bool) {
 			return self.targets, self.inForce
@@ -96,9 +101,10 @@ func (self *testForwardingSigner) check(request *ForwardingSignRequest) *bridge.
 	}
 }
 
-// What the signer signs carries subject S, the Delegation's id as its 32-byte signer, the key's SHA-256 as key_id
-// and the window client's strict_exp, and a host admits it under the forwarding key its state lists for S, by the
-// signer's length, with no identity key in reach.
+// What the signer signs carries subject S, the Delegation's id as its 32-byte signer, the key's bridge.SigningKeyHash as
+// key_id, the key itself in public_key, a double signature (owner decision 821) and the window client's strict_exp,
+// and a host admits it under the forwarding key its state lists for S, by the signer's length, with no identity key in
+// reach.
 func TestForwardingSignerSignsWhatAHostAdmitsByTheForwardingKey(t *testing.T) {
 	world := newTestForwardingSigner(t)
 	request := world.request()
@@ -120,10 +126,28 @@ func TestForwardingSignerSignsWhatAHostAdmitsByTheForwardingKey(t *testing.T) {
 	if len(world.signed) != 1 {
 		t.Fatalf("the key signed %d messages", len(world.signed))
 	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(signedBytes, signed); err != nil {
+		t.Fatal(err)
+	}
+	keyHash := bridge.SigningKeyHash(world.publicKey)
+	if !bytes.Equal(signed.GetSignerId(), world.delegationId[:]) || !bytes.Equal(signed.GetKeyId(), keyHash[:]) ||
+		!bytes.Equal(signed.GetPublicKey(), world.publicKey) || len(signed.GetSignature()) != bridge.SigningSignatureSize {
+		t.Fatalf("the Signed: signer %x, key_id %x, a key of %d bytes and a signature of %d", signed.GetSignerId(),
+			signed.GetKeyId(), len(signed.GetPublicKey()), len(signed.GetSignature()))
+	}
+	// §17.9's cost row: about 5.6 KB, under the format's bound
+	if len(signedBytes) < 5*1024 || 6*1024 < len(signedBytes) || bridge.DefaultWindowDelegationSettings().MaxByteCount < len(signedBytes) {
+		t.Fatalf("a forwarding delegation of %d bytes", len(signedBytes))
+	}
 	// a host whose state lists another key for the Delegation refuses it
+	otherKey, err := bridge.NewSigningKey(bytes.Repeat([]byte{8}, bridge.SigningKeySeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
 	other := world.check(request)
 	other.ForwardingKey = func(delegationId []byte) ([]byte, []byte, bool) {
-		return world.sidecarId.Bytes(), bytes.Repeat([]byte{1}, bridge.SigningPublicKeyByteCount), true
+		return world.sidecarId.Bytes(), otherKey.PublicKey(), true
 	}
 	if _, err := bridge.VerifyWindowDelegationAdmission(signedBytes, other); err == nil {
 		t.Fatal("a host admitted the delegation under another key")
@@ -185,9 +209,14 @@ func TestForwardingSignerSignsNothingWhilePending(t *testing.T) {
 	if _, err := world.signer.SignWindowDelegation(world.request()); err != nil {
 		t.Fatal(err)
 	}
-	for name, sign := range map[string]func(message []byte) ([]byte, error){
-		"a failing key":     func(message []byte) ([]byte, error) { return nil, errors.New("the key is locked") },
-		"a short signature": func(message []byte) ([]byte, error) { return make([]byte, 63), nil },
+	for name, sign := range map[string]func(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error){
+		"a failing key": func(string, bridge.SignedType, []byte) ([]byte, error) { return nil, errors.New("the key is locked") },
+		"a short signature": func(string, bridge.SignedType, []byte) ([]byte, error) {
+			return make([]byte, bridge.SigningSignatureSize-1), nil
+		},
+		"an Ed25519 signature alone": func(string, bridge.SignedType, []byte) ([]byte, error) {
+			return make([]byte, ed25519.SignatureSize), nil
+		},
 	} {
 		args := *world.signer.args
 		args.Sign = sign
@@ -201,16 +230,20 @@ func TestForwardingSignerSignsNothingWhilePending(t *testing.T) {
 	}
 }
 
-// A signer is built only over its network, sidecar, Delegation, a 32-byte key, the key's Sign and the state's targets.
+// A signer is built only over its network, sidecar, Delegation, a double signing key's 1,984 bytes, the key's Sign and
+// the state's targets.
 func TestForwardingSignerNeedsItsKeyAndItsState(t *testing.T) {
 	world := newTestForwardingSigner(t)
 	for name, mutate := range map[string]func(args *ForwardingSignerArgs){
 		"no network":    func(args *ForwardingSignerArgs) { args.NetworkId = Id{} },
 		"no sidecar":    func(args *ForwardingSignerArgs) { args.SidecarId = Id{} },
 		"no delegation": func(args *ForwardingSignerArgs) { args.DelegationId = [sha256.Size]byte{} },
-		"a short key":   func(args *ForwardingSignerArgs) { args.PublicKey = args.PublicKey[:31] },
-		"no sign":       func(args *ForwardingSignerArgs) { args.Sign = nil },
-		"no state":      func(args *ForwardingSignerArgs) { args.LinkTargets = nil },
+		"a short key":   func(args *ForwardingSignerArgs) { args.PublicKey = args.PublicKey[:bridge.SigningPublicKeySize-1] },
+		"an Ed25519 key alone": func(args *ForwardingSignerArgs) {
+			args.PublicKey = args.PublicKey[:ed25519.PublicKeySize]
+		},
+		"no sign":  func(args *ForwardingSignerArgs) { args.Sign = nil },
+		"no state": func(args *ForwardingSignerArgs) { args.LinkTargets = nil },
 	} {
 		args := *world.signer.args
 		mutate(&args)
