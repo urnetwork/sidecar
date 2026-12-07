@@ -59,6 +59,9 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--json] [
 // A model set changes nothing.
 var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --egress or a harness's tier")
 
+// The daemon could not identify the network to show and use for an egress change.
+var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
+
 // Registers ur models and the daemon's model and inference methods.
 func init() {
 	registerUrCommand(&urCommand{
@@ -250,7 +253,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "settings"):
 		return runUrModelsSettings(ctx, cli, network, jsonOut)
 	case urOptionBool(options, "set"):
-		return runUrModelsSet(ctx, cli, network, options)
+		return runUrModelsSet(ctx, cli, network, options, cli.callDaemon)
 	}
 	params := &sidecar.DaemonModelsListParams{Network: network}
 	params.Local = urOptionBool(options, "--local")
@@ -582,23 +585,42 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 }
 
 // ur models set: the change printed, a yes taken on /dev/tty, then the Confirm method; refused without a terminal.
-func runUrModelsSet(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
+func runUrModelsSet(ctx context.Context, cli *urCli, network string, options docopt.Opts,
+	callDaemon func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error) error {
 	params, err := urModelsSetParams(network, options)
 	if err != nil {
 		return err
 	}
-	now := &sidecar.InferModelsSettings{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsSettings, &sidecar.DaemonModelsParams{Network: network}, false, now); err != nil {
+	read := &sidecar.DaemonModelsSettingsParams{
+		DaemonModelsParams: sidecar.DaemonModelsParams{Network: network},
+		EgressPreview:      params.Egress != nil,
+	}
+	now := &sidecar.DaemonModelsEgressPreview{}
+	if err := callDaemon(ctx, sidecar.DaemonMethodModelsSettings, read, false, now); err != nil {
 		return err
+	}
+	if params.Egress != nil {
+		if now.NetworkId == (sidecar.Id{}) {
+			return errUrModelsEgressNetwork
+		}
+		if requestedId, err := sidecar.ParseId(network); err == nil && requestedId != now.NetworkId {
+			return errUrModelsEgressNetwork
+		}
+		params.Network = now.NetworkId.String()
 	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	for _, line := range urModelsSetLines(now, params) {
-		fmt.Fprintln(tty, line)
+	lines := urModelsSetLines(&now.InferModelsSettings, params)
+	if params.Egress != nil {
+		lines = append([]string{"network " + params.Network}, lines...)
 	}
+	_, err = fmt.Fprintln(tty, strings.Join(lines, "\n"))
 	tty.Close()
+	if err != nil {
+		return err
+	}
 	confirmed, err := confirmOnTty(cli, "set the models key?")
 	if err != nil {
 		return err
@@ -608,7 +630,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 		return nil
 	}
 	written := &sidecar.InferModelsSettings{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsSet, params, true, written); err != nil {
+	if err := callDaemon(ctx, sidecar.DaemonMethodModelsSet, params, true, written); err != nil {
 		return err
 	}
 	for _, line := range urModelsSettingsLines(written) {
