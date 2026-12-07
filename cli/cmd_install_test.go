@@ -1,4 +1,4 @@
-// Tests the Codex user install through CLI dispatch, terminal consent and the existing sealed writer.
+// Tests Codex user and project installs through CLI dispatch, terminal consent and the existing sealed writer.
 
 package main
 
@@ -27,7 +27,8 @@ func TestInstallCodexUsage(t *testing.T) {
 		{name: "missing harness", exit: urExitUsage},
 		{name: "other harness", args: []string{"claude"}, exit: urExitUsage},
 		{name: "gateway", args: []string{"codex", "--gateway"}, exit: urExitUsage},
-		{name: "project", args: []string{"codex", "--project"}, exit: urExitUsage},
+		{name: "project gateway", args: []string{"codex", "--project", "--gateway"}, exit: urExitUsage},
+		{name: "project without harness", args: []string{"--project"}, exit: urExitUsage},
 		{name: "agent flag", args: []string{"codex", "--agent=example-agent"}, exit: urExitUsage},
 		{name: "extra argument", args: []string{"codex", "another"}, exit: urExitUsage},
 	} {
@@ -48,7 +49,7 @@ func TestInstallCodexUsage(t *testing.T) {
 		if exit := cli.main(t.Context(), args); exit != test.exit {
 			t.Errorf("%s returned %d, want %d: %s", test.name, exit, test.exit, stderr)
 		}
-		if !strings.Contains(stdout.String()+stderr.String(), "ur install codex") {
+		if !strings.Contains(stdout.String()+stderr.String(), "ur install codex [--project]") {
 			t.Errorf("%s did not show the supported usage: %s%s", test.name, stdout, stderr)
 		}
 	}
@@ -164,6 +165,122 @@ func TestInstallCodexWritesUserConfig(t *testing.T) {
 	} {
 		if !bytes.Equal(readTestCodexInstallFile(t, file.path), file.content) {
 			t.Errorf("rerun changed %s", file.path)
+		}
+	}
+}
+
+// A project install requires a confirmation from the controlling terminal before writing any files.
+func TestInstallCodexProjectRequiresTerminalConsent(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		terminal bool
+		exit     int
+	}{
+		{name: "declined", terminal: true, exit: urExitOk},
+		{name: "no terminal", exit: urExitFailed},
+	} {
+		home, project, state := t.TempDir(), t.TempDir(), t.TempDir()
+		cli, tty := newTestCodexInstallCli(t, home, state, "n")
+		cli.cwd = func() (string, error) { return project, nil }
+		cli.stdin = strings.NewReader("yes\n")
+		stderr := &bytes.Buffer{}
+		cli.stderr = stderr
+		if !test.terminal {
+			cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal in this test") }
+		}
+		args := []string{"ur", "--instance=test", "install", "codex", "--project"}
+		if exit := cli.main(t.Context(), args); exit != test.exit {
+			t.Errorf("%s returned %d, want %d: %s", test.name, exit, test.exit, stderr)
+		}
+		if test.terminal {
+			output := tty.written.String()
+			if !strings.Contains(output, "nothing written") || strings.Count(output, "[y/N]") != 1 {
+				t.Errorf("decline did not stop after one confirmation: %s", output)
+			}
+		} else if !strings.Contains(stderr.String(), errUrNoTty.Error()) {
+			t.Errorf("missing terminal refusal: %s", stderr)
+		}
+		for _, directory := range []string{home, project, state} {
+			entries, err := os.ReadDir(directory)
+			if err != nil || len(entries) != 0 {
+				t.Errorf("%s wrote to %s: %v, %v", test.name, directory, entries, err)
+			}
+		}
+	}
+}
+
+// The working directory receives the Codex files and its own seal, while a person's config and project settings stay.
+func TestInstallCodexWritesProjectConfig(t *testing.T) {
+	for _, existingProjectFile := range []bool{false, true} {
+		home, project, state := t.TempDir(), t.TempDir(), t.TempDir()
+		userConfigPath := filepath.Join(home, ".codex", "config.toml")
+		userConfig := []byte("model = \"user-model\"\n")
+		if err := os.Mkdir(filepath.Dir(userConfigPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(userConfigPath, userConfig, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		projectFilePath := filepath.Join(project, ".ur")
+		projectBefore := []byte("agent = \"project-agent\"\n")
+		if existingProjectFile {
+			if err := os.WriteFile(projectFilePath, projectBefore, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		cli, tty := newTestCodexInstallCli(t, home, state, "yes")
+		cli.cwd = func() (string, error) { return project, nil }
+		args := []string{"ur", "install", "codex", "--project", "--instance=test"}
+		if exit := cli.main(t.Context(), args); exit != urExitOk {
+			t.Fatalf("project install returned %d: %s", exit, cli.stderr)
+		}
+		configPath := filepath.Join(project, ".codex", "config.toml")
+		output := tty.written.String()
+		diffAt := strings.Index(output, "+++ b"+filepath.ToSlash(configPath))
+		promptAt := strings.Index(output, "[y/N]")
+		if diffAt < 0 || promptAt < diffAt || strings.Count(output, "[y/N]") != 1 {
+			t.Errorf("expected the project's diff before one confirmation: %s", output)
+		}
+		for _, file := range []struct {
+			path string
+			text string
+		}{
+			{path: configPath, text: "[mcp_servers.ur]"},
+			{path: filepath.Join(project, ".codex", "hooks.json"), text: "/opt/ur/bin/ur hook codex --instance test"},
+			{
+				path: filepath.Join(project, ".agents", "skills", sidecar.SkillName, "SKILL.md"),
+				text: "name: " + sidecar.SkillName,
+			},
+		} {
+			if !bytes.Contains(readTestCodexInstallFile(t, file.path), []byte(file.text)) {
+				t.Errorf("%s did not contain %q", file.path, file.text)
+			}
+		}
+		projectAfter := readTestCodexInstallFile(t, projectFilePath)
+		if existingProjectFile {
+			if !bytes.Equal(projectAfter, projectBefore) {
+				t.Errorf("install changed the existing .ur: %s", projectAfter)
+			}
+		} else if scope, err := sidecar.ParseSidecarProject(projectAfter); err != nil || scope.Agent != "" {
+			t.Errorf("unexpected new project settings: %s (%v)", projectAfter, err)
+		}
+		if !bytes.Equal(readTestCodexInstallFile(t, userConfigPath), userConfig) {
+			t.Error("project install changed the user's config")
+		}
+		for _, path := range []string{filepath.Join(home, ".codex", "hooks.json"), filepath.Join(home, ".agents")} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("project install wrote a user path %s: %v", path, err)
+			}
+		}
+		seals, unreadable, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
+		if err != nil || unreadable != 0 || len(seals) != 1 {
+			t.Fatalf("expected one readable project seal: %v, unreadable %d, %v", seals, unreadable, err)
+		}
+		seal := seals[0]
+		if seal.ProjectDirectory != project || seal.Home != "" || seal.Harness != "codex" ||
+			seal.Instance != "test" || seal.Gateway != nil || seal.ConfigSha256 == "" {
+			t.Errorf("expected a named instance's plain Codex project seal: %+v", seal)
 		}
 	}
 }
