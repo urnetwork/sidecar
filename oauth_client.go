@@ -55,6 +55,8 @@ type connectionClientArgs struct {
 	// Calls notify at each change of repoId's files this device reads, until the answer removes it; nil for none, a
 	// strict wait then reading the record every StrictAttemptPollInterval.
 	Watch func(repoId Id, notify func()) func()
+	// Optional support log for completed plain refresh attempts.
+	SupportLog SupportLogWriter
 }
 
 // A connection's access token held in memory: by connection and the client it was minted for.
@@ -71,12 +73,13 @@ type connectionHeld struct {
 
 // See the file header.
 type ConnectionClient struct {
-	connector *Connector
-	notes     func() (SidecarStore, error)
-	watch     func(repoId Id, notify func()) func()
-	settings  *OauthSettings
-	clock     Clock
-	log       Logger
+	connector  *Connector
+	notes      func() (SidecarStore, error)
+	watch      func(repoId Id, notify func()) func()
+	settings   *OauthSettings
+	clock      Clock
+	log        Logger
+	supportLog SupportLogWriter
 
 	stateLock sync.Mutex
 	held      map[connectionHeldKey]*connectionHeld
@@ -106,6 +109,7 @@ func newConnectionClient(args *connectionClientArgs) (*ConnectionClient, error) 
 		settings:       args.Connector.settings,
 		clock:          args.Connector.clock,
 		log:            args.Connector.log,
+		supportLog:     SupportLogOrNone(args.SupportLog),
 		held:           map[connectionHeldKey]*connectionHeld{},
 		refreshing:     map[Id]chan struct{}{},
 		androidChecked: map[Id]bool{},
@@ -263,6 +267,13 @@ func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenAr
 			access, again, err = self.refreshStrict(ctx, store, entry, definition, tokenEntry, me)
 		} else {
 			access, again, err = self.refreshPlain(ctx, store, entry, definition, tokenEntry)
+			if !again {
+				if err != nil {
+					self.reportPlainRefreshFailure(ServiceErrorCodeOf(err))
+				} else if access != nil && access.Fresh {
+					self.supportLog.Event(SupportLogCodeConnectionsRefreshed)
+				}
+			}
 		}
 		if again {
 			continue
@@ -270,6 +281,18 @@ func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenAr
 		return access, err
 	}
 	return nil, serviceRefusal(ServiceCodeUnreachable, errDeviceSealConflict, "the connection kept changing under the refresh")
+}
+
+// Reports a returned plain refresh failure by its public class.
+func (self *ConnectionClient) reportPlainRefreshFailure(code ServiceErrorCode) {
+	switch code {
+	case ServiceCodeConnectionRejected:
+		self.supportLog.Event(SupportLogCodeConnectionsRefreshRejected)
+	case ServiceCodeServiceSuspended:
+		self.supportLog.Event(SupportLogCodeConnectionsRefreshSuspended)
+	default:
+		self.supportLog.Event(SupportLogCodeConnectionsRefreshFailed)
+	}
 }
 
 // A call's 401 for access (§25.7): one minted fresh for the call means the grant is broken, and the connection is

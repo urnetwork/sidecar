@@ -10,6 +10,9 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,6 +29,98 @@ func testConnectRefreshCount(issuer *computetest.FakeOauthIssuer) int {
 		}
 	}
 	return count
+}
+
+// The normal token entry points report the outcome of a refresh once, using fixed codes even when the provider sends
+// an error description. Held access and a connection refused before another refresh leave the log alone.
+func TestConnectionRefreshSupportOutcomes(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	log, err := sidecar.OpenSupportLog(&sidecar.SupportLogArgs{
+		Directory: t.TempDir(), Settings: sidecar.DefaultSupportSettings(), Clock: connect.world.Clock(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(log.Close)
+	desktop := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{SupportLog: log})
+	ctx := testConnectContext(t)
+	personal := &sidecar.ConnectionTokenArgs{RepoId: connect.connectGoogle(desktop, "personal").Entry.RepoId}
+	const privateDescription = "provider-refresh-description-canary"
+	connect.google.FailNext(&computetest.FakeOauthFailure{Endpoint: computetest.FakeOauthEndpointToken,
+		GrantType: "refresh_token", Status: http.StatusServiceUnavailable,
+		Refusal: &computetest.FakeOauthRefusal{Error: "server_error", Description: privateDescription}})
+	if _, err := desktop.Client.Token(ctx, personal); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable {
+		t.Fatalf("a failed refresh answered %s", sidecar.ServiceErrorCodeOf(err))
+	}
+	fresh, err := desktop.Client.Token(ctx, personal)
+	if err != nil || fresh == nil || !fresh.Fresh {
+		t.Fatalf("the next refresh did not return fresh access: %s", sidecar.ServiceErrorCodeOf(err))
+	}
+	defer fresh.Clear()
+	refreshes := testConnectRefreshCount(connect.google)
+	held, err := desktop.Client.Token(ctx, personal)
+	if err != nil || held == nil || held.Fresh || testConnectRefreshCount(connect.google) != refreshes {
+		t.Fatalf("a held token did not bypass refresh: %s", sidecar.ServiceErrorCodeOf(err))
+	}
+	defer held.Clear()
+	refreshToken := testConnectCurrentToken(t, connect.google, 0)
+	if err := connect.google.EndGrant(refreshToken); err != nil {
+		t.Fatal("the fake issuer did not end the grant")
+	}
+	if _, err := desktop.Client.Unauthorized(ctx, held); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("a refresh of the ended grant answered %s", sidecar.ServiceErrorCodeOf(err))
+	}
+	refreshes = testConnectRefreshCount(connect.google)
+	if _, err := desktop.Client.Token(ctx, personal); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected ||
+		testConnectRefreshCount(connect.google) != refreshes {
+		t.Fatal("the rejected connection was refreshed again")
+	}
+
+	work := &sidecar.ConnectionTokenArgs{RepoId: connect.connectGoogle(desktop, "work").Entry.RepoId}
+	client, ok := connect.google.Client(computetest.FakeOauthPlatformDesktop)
+	if !ok {
+		t.Fatal("the fake issuer has no desktop client")
+	}
+	if err := connect.google.RefuseClient(client.Id, computetest.FakeOauthInvalidClient); err != nil {
+		t.Fatal("the fake issuer did not refuse the client")
+	}
+	if _, err := desktop.Client.Token(ctx, work); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeServiceSuspended {
+		t.Fatalf("a refresh by the refused client answered %s", sidecar.ServiceErrorCodeOf(err))
+	}
+	refreshes = testConnectRefreshCount(connect.google)
+	if _, err := desktop.Client.Token(ctx, work); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeServiceSuspended ||
+		testConnectRefreshCount(connect.google) != refreshes {
+		t.Fatal("the suspended connection was refreshed again")
+	}
+
+	bundle, err := log.Bundle(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	for _, event := range bundle.Document.Events {
+		if event.Component != "connections" {
+			continue
+		}
+		codes = append(codes, event.Code)
+		if len(event.Fields) != 0 {
+			t.Errorf("%s carried fields", event.Code)
+		}
+	}
+	want := []string{"refresh_failed", "refreshed", "refresh_rejected", "refresh_suspended"}
+	if !slices.Equal(codes, want) {
+		t.Errorf("connection support events %v, want %v", codes, want)
+	}
+	document, err := json.Marshal(bundle.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range [][]byte{[]byte(privateDescription), []byte(refreshToken), fresh.AccessToken(),
+		[]byte(client.Id), []byte(connect.google.Issuer()), []byte(personal.RepoId.String())} {
+		if len(private) != 0 && bytes.Contains(document, private) {
+			t.Error("a refresh's private material reached the support bundle")
+		}
+	}
 }
 
 // A connection whose grant the provider ended answers invalid_grant at its next refresh: the connection is marked
