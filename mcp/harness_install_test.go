@@ -122,64 +122,63 @@ func testHarnessEdit(t *testing.T, path string, old string, replacement string) 
 // Old Claude receipts remain readable as data while the current configuration check requires its own identity.
 func TestClaudeInstallRequiresCurrentSeal(t *testing.T) {
 	for _, scope := range []string{"user", "project"} {
-		t.Run(scope, func(t *testing.T) {
-			home, state := t.TempDir(), t.TempDir()
-			args := testHarnessArgs("claude", home, state)
-			cwd := home
-			if scope == "project" {
-				args.ProjectDirectory = t.TempDir()
-				cwd = args.ProjectDirectory
-			}
-			plan := testInstallHarness(t, args)
-			defer plan.Close()
-			check := testHarnessCheck(state)
-			if changed, err := check.Check(t.Context(), "claude", cwd); changed || err != nil {
-				t.Fatalf("a current install reads changed: %t, %v", changed, err)
-			}
-			if _, err := check.ConfigSha256("claude", cwd); err != nil {
-				t.Fatalf("the current seal did not attest config: %v", err)
-			}
-			former := *plan.Seal
-			former.Harness = "claude-code"
-			if err := writeHarnessSeal(state, &former); err != nil {
-				t.Fatal(err)
-			}
-			currentPath := plan.Seal.path(state)
-			if err := os.Remove(currentPath); err != nil {
-				t.Fatal(err)
-			}
-			seals, unread, err := ReadHarnessSeals(state, args.Ingest.HarnessConfigByteCount)
-			if err != nil || unread != 0 || len(seals) != 1 || seals[0].Harness != former.Harness {
-				t.Fatalf("the raw old receipt: %v, unread %d, error %v", seals, unread, err)
-			}
-			if changed, err := check.Check(t.Context(), "claude", cwd); !changed || err != nil {
-				t.Fatalf("an old-only install must read as missing: %t, %v", changed, err)
-			}
-			if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
-				t.Fatalf("an old-only receipt answered current hash lookup: %v", err)
-			}
-			if changed, err := check.Check(t.Context(), former.Harness, cwd); !changed || !errors.Is(err, ErrHarnessUnknown) {
-				t.Fatalf("the former identifier has an active config check: %t, %v", changed, err)
-			}
+		t.Logf("checking the %s seal", scope)
+		home, state := t.TempDir(), t.TempDir()
+		args := testHarnessArgs("claude", home, state)
+		cwd := home
+		if scope == "project" {
+			args.ProjectDirectory = t.TempDir()
+			cwd = args.ProjectDirectory
+		}
+		plan := testInstallHarness(t, args)
+		plan.Close()
+		check := testHarnessCheck(state)
+		if changed, err := check.Check(t.Context(), "claude", cwd); changed || err != nil {
+			t.Fatalf("%s: a current install reads changed: %t, %v", scope, changed, err)
+		}
+		if _, err := check.ConfigSha256("claude", cwd); err != nil {
+			t.Fatalf("%s: the current seal did not attest config: %v", scope, err)
+		}
+		former := *plan.Seal
+		former.Harness = "claude-code"
+		if err := writeHarnessSeal(state, &former); err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+		currentPath := plan.Seal.path(state)
+		if err := os.Remove(currentPath); err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+		seals, unread, err := ReadHarnessSeals(state, args.Ingest.HarnessConfigByteCount)
+		if err != nil || unread != 0 || len(seals) != 1 || seals[0].Harness != former.Harness {
+			t.Fatalf("%s: the raw old receipt: %v, unread %d, error %v", scope, seals, unread, err)
+		}
+		if changed, err := check.Check(t.Context(), "claude", cwd); !changed || err != nil {
+			t.Fatalf("%s: an old-only install must read as missing: %t, %v", scope, changed, err)
+		}
+		if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
+			t.Fatalf("%s: an old-only receipt answered current hash lookup: %v", scope, err)
+		}
+		if changed, err := check.Check(t.Context(), former.Harness, cwd); !changed || !errors.Is(err, ErrHarnessUnknown) {
+			t.Fatalf("%s: the former identifier has an active config check: %t, %v", scope, changed, err)
+		}
 
-			// A current filename cannot give an obsolete body configuration authority.
-			raw, err := os.ReadFile(former.path(state))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(currentPath, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if changed, err := check.Check(t.Context(), "claude", cwd); !changed || !errors.Is(err, ErrHarnessConfig) {
-				t.Fatalf("the current filename accepted an obsolete body: %t, %v", changed, err)
-			}
-			if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
-				t.Fatalf("a copied obsolete receipt answered hash lookup: %v", err)
-			}
-			if after, err := os.ReadFile(former.path(state)); err != nil || !bytes.Equal(raw, after) {
-				t.Fatalf("the raw old receipt changed: %v", err)
-			}
-		})
+		// A current filename cannot give an obsolete body configuration authority.
+		raw, err := os.ReadFile(former.path(state))
+		if err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+		if err := os.WriteFile(currentPath, raw, 0o600); err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+		if changed, err := check.Check(t.Context(), "claude", cwd); !changed || !errors.Is(err, ErrHarnessConfig) {
+			t.Fatalf("%s: the current filename accepted an obsolete body: %t, %v", scope, changed, err)
+		}
+		if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
+			t.Fatalf("%s: a copied obsolete receipt answered hash lookup: %v", scope, err)
+		}
+		if after, err := os.ReadFile(former.path(state)); err != nil || !bytes.Equal(raw, after) {
+			t.Fatalf("%s: the raw old receipt changed: %v", scope, err)
+		}
 	}
 }
 
