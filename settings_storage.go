@@ -61,8 +61,16 @@ type SidecarStorageSettings struct {
 type SidecarStorageHintsSettings struct {
 }
 
-// Island pairing's settings.
+// Island pairing's settings (§7.9's pair and unpair rows; STORAGE-814.md's limits as settings).
 type SidecarStoragePairingSettings struct {
+	// How long pairing stays open on this device once the person opens it: the pairing route answers offer, confirm
+	// and cancel only meanwhile, and an unfiled pairing ends with it. 0: 5 minutes.
+	PairingOpenTimeout time.Duration
+	// How long an ended or retired pairing stays listed by storage.pairings. 0: 7 days.
+	EndedRetention time.Duration
+	// The wait between tries of an unpairing's hand-off to the peer, which retries until it lands. 0: 30 seconds,
+	// HolderRetryInterval's default.
+	UnpairRetryInterval time.Duration
 }
 
 // Store migrations' settings.
@@ -103,7 +111,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		ReserveByteCount:       1024 * 1024 * 1024,
 		OsBackup:               true,
 		Hints:                  &SidecarStorageHintsSettings{},
-		Pairing:                &SidecarStoragePairingSettings{},
+		Pairing:                &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: 7 * 24 * time.Hour, UnpairRetryInterval: 30 * time.Second},
 		Migrate:                &SidecarStorageMigrateSettings{},
 		Cache:                  &SidecarStorageCacheSettings{},
 		Queue:                  &SidecarStorageQueueSettings{},

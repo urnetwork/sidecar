@@ -19,6 +19,11 @@
 // (§5.9's busy rule); an island takes no hold, its device locking as before. The service's figures (StoreBytes,
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
 //
+// The island it holds carries the pairing route, POST /evs/v1/store/pair, mounted with StorageRoutePairing and answered
+// by the Sidecar (storage_pair_route.go); a network store mounts none. While pairing wants it, its person's pairing
+// open or a peer paired, the island is registered on evs/store marked island (syncPairingListen), until the store
+// closes.
+//
 // Not here yet, each its own track's: the second store at store/<network_id>-<g8>/, which only a migration's record
 // opens (storage-migrate-engine), and the restricted sessions switch (Sidecar.SetRestrictedSessions,
 // storage-restricted-session), neither of which this build has.
@@ -26,6 +31,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"sync"
 )
@@ -54,7 +60,9 @@ type storageComponent struct {
 	network      bool
 	releaseHold  func()
 	removeSource func()
-	closed       bool
+	// the island's evs/store registration while pairing wants it (storage_pair_route.go)
+	pairingListener *StorageListener
+	closed          bool
 }
 
 // The storage component for settings, nil where the host set no engines.
@@ -99,13 +107,14 @@ func (self *storageComponent) Locked() {
 	self.closeStore()
 }
 
-// At the Sidecar's close: as at Lock.
+// At the Sidecar's close: as at Lock, and island pairing's hand-off retries end.
 func (self *storageComponent) Close() {
 	self.stateLock.Lock()
 	self.closed = true
 	self.networkId = nil
 	self.stateLock.Unlock()
 	self.closeStore()
+	self.sidecar.islandPairings().close()
 }
 
 // The store this device holds, nil for none.
@@ -144,6 +153,9 @@ func (self *storageComponent) reconcile() {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
 		}
 	}
+	// an island paired already lists itself on evs/store again once its sockets run: a registration that cannot be
+	// made yet is tried at the next reconcile
+	self.sidecar.islandPairings().syncListen()
 }
 
 // Whether this device holds the current store, and whether it is the network store. An app host's role answers
@@ -206,6 +218,11 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if err != nil {
 		return err
 	}
+	// the pairing route, answered by the Sidecar's pairing engine, never the keyless service (storage_pair_route.go)
+	if err := self.sidecar.mountIslandPairing(service, network); err != nil {
+		service.Close()
+		return err
+	}
 	var releaseHold func()
 	if network && self.sidecar.instance != nil {
 		releaseHold = self.sidecar.instance.Hold()
@@ -247,11 +264,17 @@ func (self *storageComponent) closeStore() {
 	service := self.service
 	releaseHold := self.releaseHold
 	removeSource := self.removeSource
+	pairingListener := self.pairingListener
 	self.service = nil
 	self.network = false
 	self.releaseHold = nil
 	self.removeSource = nil
+	self.pairingListener = nil
 	self.stateLock.Unlock()
+	if pairingListener != nil {
+		// the store's evs/store registration ends before its service does
+		pairingListener.Close()
+	}
 	if service == nil {
 		return
 	}
@@ -264,6 +287,52 @@ func (self *storageComponent) closeStore() {
 	if releaseHold != nil {
 		releaseHold()
 	}
+}
+
+// Registers the island held on evs/store, marked island with its Genesis digest, or drops the registration, as wanted
+// says. No island open, or one whose Genesis this device has not read, registers nothing and says so.
+func (self *storageComponent) syncPairingListen(wanted bool) error {
+	self.stateLock.Lock()
+	service, network, listener := self.service, self.network, self.pairingListener
+	if !wanted || service == nil || network {
+		self.pairingListener = nil
+		self.stateLock.Unlock()
+		if listener != nil {
+			listener.Close()
+		}
+		if wanted {
+			return errors.New("storage: this device holds no open island")
+		}
+		return nil
+	}
+	self.stateLock.Unlock()
+	if listener != nil {
+		return nil
+	}
+	ref := self.sidecar.currentStoreRef()
+	if ref.Mode != StorageModeIsland || len(ref.GenesisSha256) == 0 {
+		return errors.New("storage: the island's Genesis is not read yet")
+	}
+	listener, err := NewStorageListener(context.Background(), &StorageListenerArgs{
+		Sidecar:      self.sidecar,
+		Service:      service,
+		Mark:         SocketStoreAppModeIsland,
+		StoreGenesis: ref.GenesisSha256,
+		Settings:     self.sidecar.storageSettings(),
+	})
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	if self.service != service || self.pairingListener != nil {
+		// the store closed, or another call registered first
+		self.stateLock.Unlock()
+		listener.Close()
+		return nil
+	}
+	self.pairingListener = listener
+	self.stateLock.Unlock()
+	return nil
 }
 
 // Sets the person's cap on the store held, if any: storage.cap's effect at once.

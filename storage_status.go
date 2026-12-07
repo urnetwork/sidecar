@@ -164,6 +164,10 @@ type sidecarStorageDevice struct {
 	recordLock sync.Mutex
 	// the network the store components were last told is open; the run loop's alone
 	openedFor *Id
+	// island pairing's engine, made at first use and typed where it is built (storage_pair.go's islandPairings), since
+	// the ios_extension legs link this file and none of pairing. Its fields reach the state as the source "pairing"
+	pairingOnce sync.Once
+	pairing     any
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer

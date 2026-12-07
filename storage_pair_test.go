@@ -1,0 +1,1284 @@
+//go:build !ios_extension
+
+// Island pairing's state machine on a fake clock (STORAGE-814 T50; §7.9's pair, unpair and retire rows; D-TEAM-41,
+// D-TEAM-42, D-CORE-27): two engines wired back to back, each island's config, held admissions, api's tagged word and
+// kept records scripted, the peer's key the one its "stream" verified. An unconfirmed offer admits nothing; a
+// mismatch cancels both; a substituted key gives different numbers; the window's close and a kill before filing leave
+// no admission; a tagged client, Pro and a network store are refused; unpair hands its revocation off, retrying, and
+// the receiver refuses the peer at once, a restart included. The Sidecar's own halves, the held act and the unpaired
+// revocation, run on a real Sidecar with a scripted log post.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A clock a test moves by hand, whose timers fire when it is moved past them.
+type islandPairTestClock struct {
+	stateLock sync.Mutex
+	current   time.Time
+	timers    []*islandPairTestTimer
+	// closed and replaced at each timer added
+	added chan struct{}
+}
+
+// One timer of a islandPairTestClock.
+type islandPairTestTimer struct {
+	at   time.Time
+	fire func(at time.Time)
+}
+
+func newIslandPairTestClock() *islandPairTestClock {
+	return &islandPairTestClock{current: time.Date(2026, time.May, 6, 7, 8, 9, 0, time.UTC), added: make(chan struct{})}
+}
+
+func (self *islandPairTestClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.current
+}
+
+func (self *islandPairTestClock) addTimer(timeout time.Duration, fire func(at time.Time)) *islandPairTestTimer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	timer := &islandPairTestTimer{at: self.current.Add(timeout), fire: fire}
+	self.timers = append(self.timers, timer)
+	close(self.added)
+	self.added = make(chan struct{})
+	return timer
+}
+
+func (self *islandPairTestClock) After(timeout time.Duration) <-chan time.Time {
+	fired := make(chan time.Time, 1)
+	self.addTimer(timeout, func(at time.Time) { fired <- at })
+	return fired
+}
+
+func (self *islandPairTestClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	timer := self.addTimer(timeout, func(at time.Time) { function() })
+	return func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		index := slices.Index(self.timers, timer)
+		if index < 0 {
+			return false
+		}
+		self.timers = slices.Delete(self.timers, index, index+1)
+		return true
+	}
+}
+
+// Moves the clock, firing every timer it passes, outside its lock.
+func (self *islandPairTestClock) advance(timeout time.Duration) {
+	self.stateLock.Lock()
+	self.current = self.current.Add(timeout)
+	now := self.current
+	due := []*islandPairTestTimer{}
+	self.timers = slices.DeleteFunc(self.timers, func(timer *islandPairTestTimer) bool {
+		if timer.at.After(now) {
+			return false
+		}
+		due = append(due, timer)
+		return true
+	})
+	self.stateLock.Unlock()
+	for _, timer := range due {
+		timer.fire(now)
+	}
+}
+
+// Waits until a timer due within timeout stands: the barrier a retry loop parks at.
+func (self *islandPairTestClock) awaitTimerWithin(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	guard := time.After(testClockCheckGuardTimeout)
+	for {
+		self.stateLock.Lock()
+		limit := self.current.Add(timeout)
+		found := slices.ContainsFunc(self.timers, func(timer *islandPairTestTimer) bool { return !timer.at.After(limit) })
+		added := self.added
+		self.stateLock.Unlock()
+		if found {
+			return
+		}
+		select {
+		case <-added:
+		case <-guard:
+			t.Fatal("no timer was set")
+		}
+	}
+}
+
+// Puts a real Sidecar on a Community island whose own store's log is the test's scripted post, as the device's storage
+// service takes its holder's statements in process (storage_current.go), with no service opened.
+func islandPairTestIslandMode(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	previous := storageIslandStoreHandle
+	storageIslandStoreHandle = func(asked *Sidecar, ref StorageStoreRef) *StorageStoreHandle {
+		if asked != sidecar {
+			if previous == nil {
+				return unreachableStoreHandle(ref, nil)
+			}
+			return previous(asked, ref)
+		}
+		return &StorageStoreHandle{ref: ref.clone(), log: StorageEndpoint{PeerAuthenticated: true}, logClient: asked.sidecarApi}
+	}
+	t.Cleanup(func() { storageIslandStoreHandle = previous })
+	sidecar.storage.stateLock.Lock()
+	sidecar.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity}
+	sidecar.storage.stateLock.Unlock()
+	if mode := sidecar.StorageMode(); mode != StorageModeIsland {
+		t.Fatalf("the sidecar's mode: %s", mode)
+	}
+}
+
+// The islands of one network, by sidecar.
+type islandPairTestWorld struct {
+	t         *testing.T
+	clock     *islandPairTestClock
+	networkId Id
+	islands   map[Id]*islandPairTestIsland
+}
+
+// One island's device: its engine and everything the engine's deps read, scripted.
+type islandPairTestIsland struct {
+	world     *islandPairTestWorld
+	sidecarId Id
+	clientId  Id
+	key       *bridge.SigningSeamKey
+	engine    *islandPairingEngine
+
+	stateLock  sync.Mutex
+	admissions map[Id]islandPairingAdmission
+	// api's word on each client, as this island's ask reads it
+	tagged    map[Id]bool
+	taggedErr error
+	// Pro, Team: the refusal; a network store: retired
+	allowedErr error
+	retired    bool
+	// the device is off the network: every post to it fails
+	offline bool
+	// the key this island's streams "verify" for a peer in place of the peer's own, as it dials the peer and as the
+	// peer dials it: a key substituted on the way
+	substituted map[Id][]byte
+	listening   bool
+	holdCount   int
+	fileCount   int
+	fileErr     error
+	revokes     map[Id][]byte
+	records     map[string][]byte
+	posted      []string
+	changes     chan struct{}
+}
+
+// A held admission of a islandPairTestIsland: filing it admits the peer in the island's config.
+type islandPairTestHeld struct {
+	island  *islandPairTestIsland
+	peerId  Id
+	peerKey []byte
+}
+
+func (self *islandPairTestHeld) File(ctx context.Context) error {
+	self.island.stateLock.Lock()
+	defer self.island.stateLock.Unlock()
+	self.island.fileCount += 1
+	if self.island.fileErr != nil {
+		return self.island.fileErr
+	}
+	self.island.admissions[self.peerId] = islandPairingAdmission{standing: true, identityPublicKey: bytes.Clone(self.peerKey)}
+	return nil
+}
+
+func newIslandPairTestWorld(t *testing.T) *islandPairTestWorld {
+	return &islandPairTestWorld{t: t, clock: newIslandPairTestClock(), networkId: NewId(), islands: map[Id]*islandPairTestIsland{}}
+}
+
+// A new island of the world, its engine on the world's clock.
+func (self *islandPairTestWorld) island(label string) *islandPairTestIsland {
+	island := &islandPairTestIsland{
+		world:       self,
+		sidecarId:   NewId(),
+		clientId:    NewId(),
+		key:         bridge.TestSigningKey("pair-test-" + label),
+		admissions:  map[Id]islandPairingAdmission{},
+		tagged:      map[Id]bool{},
+		substituted: map[Id][]byte{},
+		revokes:     map[Id][]byte{},
+		records:     map[string][]byte{},
+		changes:     make(chan struct{}, 1),
+	}
+	self.islands[island.sidecarId] = island
+	island.start()
+	return island
+}
+
+// Starts the island's engine, as at the Sidecar's start: a restart keeps its config and its records, nothing else.
+func (self *islandPairTestIsland) start() {
+	self.stateLock.Lock()
+	stopped := self.engine
+	self.stateLock.Unlock()
+	if stopped != nil {
+		stopped.close()
+	}
+	engine := newIslandPairingEngine(self.deps())
+	self.stateLock.Lock()
+	self.engine = engine
+	self.stateLock.Unlock()
+	self.world.t.Cleanup(engine.close)
+}
+
+func (self *islandPairTestIsland) deps() islandPairingDeps {
+	world := self.world
+	return islandPairingDeps{
+		clock: world.clock,
+		settings: func() *SidecarStoragePairingSettings {
+			return &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: time.Hour, UnpairRetryInterval: 30 * time.Second}
+		},
+		self: func() (Id, Id, []byte, error) {
+			return world.networkId, self.sidecarId, self.key.PublicKey(), nil
+		},
+		allowed: func() error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.allowedErr
+		},
+		retired: func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.retired
+		},
+		admission: func(peerId Id) islandPairingAdmission {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.admissions[peerId]
+		},
+		admitted: func() []PairedPeer {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			peers := []PairedPeer{}
+			for peerId, admission := range self.admissions {
+				if admission.standing {
+					peers = append(peers, PairedPeer{SidecarId: peerId, IdentityPublicKey: admission.identityPublicKey})
+				}
+			}
+			return peers
+		},
+		hold: func(ctx context.Context, peerId Id, peerKey []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (islandPairingHeld, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.holdCount += 1
+			return &islandPairTestHeld{island: self, peerId: peerId, peerKey: bytes.Clone(peerKey)}, nil
+		},
+		revoke: func(ctx context.Context, peerId Id, origin SidecarActOrigin, check SidecarPresenceCheck) ([]byte, error) {
+			signed := self.signUnpaired(peerId)
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			admission := self.admissions[peerId]
+			admission.standing, admission.revoked = false, true
+			self.admissions[peerId] = admission
+			self.revokes[peerId] = signed
+			return signed, nil
+		},
+		verifyRevoke: func(signedBytes []byte, peerKey []byte) error {
+			return verifyIslandPairingRevoke(signedBytes, peerKey, world.networkId, self.sidecarId)
+		},
+		post: func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
+			peer := world.islands[candidate.SidecarId]
+			if peer == nil {
+				return nil, errors.New("no such island")
+			}
+			peer.stateLock.Lock()
+			offline := peer.offline
+			seen := peer.substituted[self.sidecarId]
+			engine := peer.engine
+			peer.stateLock.Unlock()
+			self.stateLock.Lock()
+			self.posted = append(self.posted, request.Form)
+			verified := self.substituted[peer.sidecarId]
+			self.stateLock.Unlock()
+			if offline {
+				return nil, errors.New("the stream did not open")
+			}
+			if seen == nil {
+				seen = self.key.PublicKey()
+			}
+			answer := engine.serve(ctx, &islandPairingPeer{clientId: self.clientId, sidecarId: self.sidecarId, identityPublicKey: seen}, request)
+			if verified == nil {
+				verified = peer.key.PublicKey()
+			}
+			return &islandPairingPosted{answer: answer, clientId: peer.clientId, identityPublicKey: verified}, nil
+		},
+		candidates: func(ctx context.Context) ([]*IslandPairingCandidate, error) {
+			candidates := []*IslandPairingCandidate{}
+			for _, island := range world.islands {
+				// a listing may be stale: a device that went away is still listed, and its stream does not open
+				island.stateLock.Lock()
+				listed := island.listening
+				island.stateLock.Unlock()
+				if listed {
+					candidates = append(candidates, &IslandPairingCandidate{SidecarId: island.sidecarId, ClientId: island.clientId, StoreGenesis: bytes.Repeat([]byte{7}, 32)})
+				}
+			}
+			return candidates, nil
+		},
+		tagged: func(ctx context.Context, clientId Id) (bool, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.tagged[clientId], self.taggedErr
+		},
+		listen: func(wanted bool) error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.listening = wanted
+			return nil
+		},
+		reach: func(peerId Id) (*PairReach, error) {
+			return &PairReach{Address: "100.64.0.9", Derivation: 0, Routes: []string{}, Sockets: []*PairReachSocket{}}, nil
+		},
+		keepUnpair: func(prefix string, peerId Id, signed []byte) error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.records[prefix+peerId.String()] = bytes.Clone(signed)
+			return nil
+		},
+		dropUnpair: func(prefix string, peerId Id) error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			delete(self.records, prefix+peerId.String())
+			return nil
+		},
+		loadUnpairs: func(prefix string) (map[Id][]byte, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			loaded := map[Id][]byte{}
+			for name, signed := range self.records {
+				if peerText, ok := bytes.CutPrefix([]byte(name), []byte(prefix)); ok {
+					peerId, err := ParseId(string(peerText))
+					if err != nil {
+						return nil, err
+					}
+					loaded[peerId] = bytes.Clone(signed)
+				}
+			}
+			return loaded, nil
+		},
+		changed: func() {
+			select {
+			case self.changes <- struct{}{}:
+			default:
+			}
+		},
+	}
+}
+
+// This island's Signed SidecarRevoke{unpaired} of peerId, under its identity key.
+func (self *islandPairTestIsland) signUnpaired(peerId Id) []byte {
+	return islandPairTestSignRevoke(self.world.t, self.key, self.world.networkId, peerId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+}
+
+// A Signed SidecarRevoke of sidecarId in networkId under key.
+func islandPairTestSignRevoke(t *testing.T, key *bridge.SigningSeamKey, networkId Id, sidecarId Id, reason bridge.SidecarRevokeReason) []byte {
+	t.Helper()
+	body, err := proto.Marshal(&bridge.SidecarRevoke{
+		Header:    &bridge.StatementHeader{NetworkId: networkId.Bytes(), Nonce: bytes.Repeat([]byte{3}, 16)},
+		SidecarId: sidecarId.Bytes(),
+		Reason:    reason,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	purpose, _ := sidecarIdentitySignedPurpose(bridge.SignedType_SIGNED_SIDECAR_REVOKE)
+	signed, err := proto.Marshal(&bridge.Signed{
+		Body:      body,
+		Signature: key.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_REVOKE, body),
+		Type:      uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+// Waits, on the island's change signal, until done answers true.
+func (self *islandPairTestIsland) await(what string, done func() bool) {
+	self.world.t.Helper()
+	guard := time.After(testClockCheckGuardTimeout)
+	for !done() {
+		select {
+		case <-self.changes:
+		case <-guard:
+			self.world.t.Fatalf("%s never happened", what)
+		}
+	}
+}
+
+func (self *islandPairTestIsland) open() {
+	self.world.t.Helper()
+	if _, err := self.engine.open(SidecarActConfirmed); err != nil {
+		self.world.t.Fatal(err)
+	}
+}
+
+// The island's listing of peer, failing the test for none.
+func (self *islandPairTestIsland) pairingOf(peer *islandPairTestIsland) *IslandPairing {
+	self.world.t.Helper()
+	pairings, err := self.engine.list(context.Background())
+	if err != nil {
+		self.world.t.Fatal(err)
+	}
+	for _, pairing := range pairings.Pairings {
+		if pairing.PeerId == peer.sidecarId {
+			return pairing
+		}
+	}
+	self.world.t.Fatalf("no pairing listed")
+	return nil
+}
+
+func (self *islandPairTestIsland) counts() (holdCount int, fileCount int, standing int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, admission := range self.admissions {
+		if admission.standing {
+			standing += 1
+		}
+	}
+	return self.holdCount, self.fileCount, standing
+}
+
+// Pairs a and b through the whole flow.
+func islandPairTestPair(t *testing.T, a *islandPairTestIsland, b *islandPairTestIsland) {
+	t.Helper()
+	ctx := context.Background()
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pairing, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); err != nil || pairing.State != IslandPairingPaired {
+		t.Fatalf("the second confirm: %+v %v", pairing, err)
+	}
+}
+
+// An offer admits nothing: not when it is made, not when it is accepted, not when one person confirmed. Each side
+// shows the same number, and each files its admission only once both confirmed.
+func TestStoragePairAdmitsOnlyOnceBothConfirmed(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	// pairing closed here: nothing is offered
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingClosed) {
+		t.Fatalf("an offer with pairing closed: %v", err)
+	}
+	a.open()
+	// the peer is not listed while its pairing is closed
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingOffline) {
+		t.Fatalf("an offer to a device not listed: %v", err)
+	}
+	b.open()
+	offered, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	if err != nil || offered.State != IslandPairingOffered || len(offered.Number) != sidecarSafetyNumberDigitCount {
+		t.Fatalf("the offer: %+v %v", offered, err)
+	}
+	incoming := b.pairingOf(a)
+	if incoming.State != IslandPairingIncoming || incoming.Number != "" {
+		t.Fatalf("the offer as the peer lists it: %+v", incoming)
+	}
+	// an incoming offer is accepted before it is confirmed: its number was not shown here
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingUnknown) {
+		t.Fatalf("a confirm of an offer not accepted: %v", err)
+	}
+	accepted, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed)
+	if err != nil || accepted.State != IslandPairingConfirming || accepted.Number != offered.Number {
+		t.Fatalf("the acceptance: %+v %v (offered %s)", accepted, err, offered.Number)
+	}
+	if listed := a.pairingOf(b); listed.State != IslandPairingConfirming || listed.Number != offered.Number {
+		t.Fatalf("the offerer after the acceptance: %+v", listed)
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if holdCount, fileCount, standing := island.counts(); holdCount != 0 || fileCount != 0 || standing != 0 {
+			t.Fatalf("an offer signed or admitted something: %d held, %d filed, %d admitted", holdCount, fileCount, standing)
+		}
+	}
+	// one person confirms: signed and held, nothing filed on either side
+	first, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil)
+	if err != nil || first.State != IslandPairingConfirming || !first.Confirmed || first.PeerConfirmed {
+		t.Fatalf("the first confirm: %+v %v", first, err)
+	}
+	if holdCount, fileCount, standing := a.counts(); holdCount != 1 || fileCount != 0 || standing != 0 {
+		t.Fatalf("the first confirm filed: %d held, %d filed, %d admitted", holdCount, fileCount, standing)
+	}
+	if _, _, standing := b.counts(); standing != 0 {
+		t.Fatal("the peer admitted on one confirmation")
+	}
+	if listed := b.pairingOf(a); !listed.PeerConfirmed || listed.Confirmed {
+		t.Fatalf("the peer's listing after the first confirm: %+v", listed)
+	}
+	// the other confirms: both file
+	second, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil)
+	if err != nil || second.State != IslandPairingPaired {
+		t.Fatalf("the second confirm: %+v %v", second, err)
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if holdCount, fileCount, standing := island.counts(); holdCount != 1 || fileCount != 1 || standing != 1 {
+			t.Fatalf("after both confirmed: %d held, %d filed, %d admitted", holdCount, fileCount, standing)
+		}
+	}
+	if listed := a.pairingOf(b); listed.State != IslandPairingPaired || listed.Number != "" {
+		t.Fatalf("the offerer once paired: %+v", listed)
+	}
+	if a.admissions[b.sidecarId].identityPublicKey == nil || !bytes.Equal(a.admissions[b.sidecarId].identityPublicKey, b.key.PublicKey()) {
+		t.Fatal("the admission names another key than the peer's")
+	}
+	// a paired island stays listed after its window closes, and its pairing stands
+	world.clock.advance(6 * time.Minute)
+	if !a.listening || !b.listening {
+		t.Fatal("a paired island left evs/store")
+	}
+	if listed := a.pairingOf(b); listed.State != IslandPairingPaired {
+		t.Fatalf("the pairing after the window closed: %+v", listed)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	a.engine.status(state)
+	if state.Paired != 1 || state.PairingPending {
+		t.Fatalf("the status: %d paired, pending %v", state.Paired, state.PairingPending)
+	}
+}
+
+// The window's close ends every pairing not yet filed and drops what was signed for it: an offer nobody confirmed
+// twice admits nothing, and the island leaves evs/store.
+func TestStoragePairWindowCloseDropsWhatWasHeld(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	a.engine.status(state)
+	if state.Paired != 0 || !state.PairingPending {
+		t.Fatalf("the status while confirming: %d paired, pending %v", state.Paired, state.PairingPending)
+	}
+	world.clock.advance(5*time.Minute + time.Second)
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if island.listening {
+			t.Fatal("an island with nothing paired stayed on evs/store after its window")
+		}
+	}
+	if listed := a.pairingOf(b); listed.State != IslandPairingEnded || listed.Confirmed || listed.Number != "" {
+		t.Fatalf("the pairing after the window: %+v", listed)
+	}
+	// the peer confirms late: its window is closed too, and nothing files anywhere
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingClosed) {
+		t.Fatalf("a confirm after the window: %v", err)
+	}
+	// even with the peer's window open again, the held admission is gone: the route answers cancelled
+	b.open()
+	a.open()
+	if answer := a.engine.serve(ctx, &islandPairingPeer{clientId: b.clientId, sidecarId: b.sidecarId, identityPublicKey: b.key.PublicKey()},
+		&IslandPairingRequest{Form: IslandPairingFormConfirm, Match: true}); answer.State != IslandPairingAnswerCancelled {
+		t.Fatalf("a confirm for an ended pairing answered %+v", answer)
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if _, fileCount, standing := island.counts(); fileCount != 0 || standing != 0 {
+			t.Fatalf("something was filed: %d filed, %d admitted", fileCount, standing)
+		}
+	}
+	// the ended pairing leaves the list after its retention
+	world.clock.advance(2 * time.Hour)
+	pairings, err := a.engine.list(ctx)
+	if err != nil || len(pairings.Pairings) != 0 {
+		t.Fatalf("the list after the retention: %+v %v", pairings, err)
+	}
+}
+
+// A mismatch on either side cancels both and drops what each holds.
+func TestStoragePairMismatchCancelsBoth(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.confirm(ctx, a.sidecarId, false, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingMismatch) {
+		t.Fatalf("a mismatch: %v", err)
+	}
+	for _, pair := range [][2]*islandPairTestIsland{{a, b}, {b, a}} {
+		if listed := pair[0].pairingOf(pair[1]); listed.State != IslandPairingEnded || listed.Confirmed {
+			t.Fatalf("after a mismatch: %+v", listed)
+		}
+		if _, fileCount, standing := pair[0].counts(); fileCount != 0 || standing != 0 {
+			t.Fatalf("a mismatch filed: %d filed, %d admitted", fileCount, standing)
+		}
+	}
+	// what was held is dropped: a later confirm finds no pairing
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingUnknown) {
+		t.Fatalf("a confirm after the cancel: %v", err)
+	}
+	// the side that confirmed second hears the first's mismatch in its answer
+	world = newIslandPairTestWorld(t)
+	a, b = world.island("a"), world.island("b")
+	a.open()
+	b.open()
+	a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	b.engine.start(ctx, a.sidecarId, SidecarActConfirmed)
+	if _, err := a.engine.confirm(ctx, b.sidecarId, false, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingMismatch) {
+		t.Fatalf("a mismatch: %v", err)
+	}
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingUnknown) {
+		t.Fatalf("a match after the peer's mismatch: %v", err)
+	}
+	if holdCount, fileCount, standing := b.counts(); holdCount != 0 || fileCount != 0 || standing != 0 {
+		t.Fatalf("a cancelled pairing signed: %d held, %d filed, %d admitted", holdCount, fileCount, standing)
+	}
+}
+
+// A key substituted on the way gives the two devices different numbers, so the comparison fails; and where one
+// person confirms anyway, nothing is filed, since the other never does.
+func TestStoragePairSubstitutedKeyGivesDifferentNumbers(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	// a's dials verify another key for b than b's own
+	a.substituted[b.sidecarId] = bridge.TestSigningKey("pair-test-substitute").PublicKey()
+	a.open()
+	b.open()
+	offered, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	honest, err := PairingNumber(world.networkId, a.key.PublicKey(), b.key.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offered.Number == accepted.Number || accepted.Number != honest || offered.Number == honest {
+		t.Fatalf("a substituted key showed %s and %s (honest %s)", offered.Number, accepted.Number, honest)
+	}
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.confirm(ctx, a.sidecarId, false, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingMismatch) {
+		t.Fatalf("the honest side's mismatch: %v", err)
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if _, fileCount, standing := island.counts(); fileCount != 0 || standing != 0 {
+			t.Fatalf("a substituted key was admitted: %d filed, %d admitted", fileCount, standing)
+		}
+	}
+	// a peer whose confirm's answer comes under another key than the one compared files nothing either
+	world = newIslandPairTestWorld(t)
+	a, b = world.island("a"), world.island("b")
+	a.open()
+	b.open()
+	a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	b.engine.start(ctx, a.sidecarId, SidecarActConfirmed)
+	b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil)
+	a.substituted[b.sidecarId] = bridge.TestSigningKey("pair-test-substitute").PublicKey()
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingMismatch) {
+		t.Fatalf("a confirm answered under another key: %v", err)
+	}
+	if _, fileCount, standing := a.counts(); fileCount != 0 || standing != 0 {
+		t.Fatalf("a changed key was admitted: %d filed, %d admitted", fileCount, standing)
+	}
+}
+
+// Pro and Team, a network store, a tagged client, an api that cannot be asked, and a call that is not the person's
+// confirmed one are refused, on the side that asks and on the side asked.
+func TestStoragePairRefusals(t *testing.T) {
+	ctx := context.Background()
+	t.Run("pro", func(t *testing.T) {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		b.open()
+		a.allowedErr = islandPairingErr(ErrIslandPairingRefused, "pairing is between two Community islands", nil)
+		if _, err := a.engine.open(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("open on Pro: %v", err)
+		}
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer on Pro: %v", err)
+		}
+		if _, err := a.engine.list(ctx); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("the list on Pro: %v", err)
+		}
+		if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("unpair on Pro: %v", err)
+		}
+		for _, form := range []string{IslandPairingFormOffer, IslandPairingFormConfirm, IslandPairingFormCancel, IslandPairingFormUnpair, IslandPairingFormReach} {
+			answer := a.engine.serve(ctx, &islandPairingPeer{clientId: b.clientId, sidecarId: b.sidecarId, identityPublicKey: b.key.PublicKey()}, &IslandPairingRequest{Form: form})
+			if answer.Refusal != IslandPairingRefusalRefused {
+				t.Fatalf("the route's %s on Pro answered %+v", form, answer)
+			}
+		}
+		if len(b.posted) != 0 || len(a.posted) != 0 {
+			t.Fatalf("a refused call posted: %v %v", a.posted, b.posted)
+		}
+	})
+	t.Run("network store", func(t *testing.T) {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		islandPairTestPair(t, a, b)
+		// a store indexer is designated: the pairings retire
+		a.retired = true
+		a.allowedErr = islandPairingErr(ErrIslandPairingRefused, "a network store retires the pairings", nil)
+		pairings, err := a.engine.list(ctx)
+		if err != nil || len(pairings.Pairings) != 1 || pairings.Pairings[0].State != IslandPairingRetired || pairings.Open || len(pairings.Candidates) != 0 {
+			t.Fatalf("the list under a network store: %+v %v", pairings, err)
+		}
+		if _, err := a.engine.open(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("open under a network store: %v", err)
+		}
+		if answer := a.engine.serve(ctx, &islandPairingPeer{clientId: b.clientId, sidecarId: b.sidecarId, identityPublicKey: b.key.PublicKey()},
+			&IslandPairingRequest{Form: IslandPairingFormReach}); answer.Refusal != IslandPairingRefusalRefused {
+			t.Fatalf("reach under a network store answered %+v", answer)
+		}
+		if a.engine.syncListen(); a.listening {
+			t.Fatal("a retired island stayed on evs/store")
+		}
+	})
+	t.Run("tagged", func(t *testing.T) {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		a.open()
+		b.open()
+		// the side that offers asks api first and sends nothing to a tagged client
+		a.tagged[b.clientId] = true
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer to a tagged client: %v", err)
+		}
+		if len(a.posted) != 0 {
+			t.Fatalf("an offer to a tagged client was posted: %v", a.posted)
+		}
+		// the side offered to asks api too
+		a.tagged[b.clientId] = false
+		b.tagged[a.clientId] = true
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer from a tagged client: %v", err)
+		}
+		pairings, err := b.engine.list(ctx)
+		if err != nil || len(pairings.Pairings) != 0 {
+			t.Fatalf("a tagged client's offer was kept: %+v %v", pairings, err)
+		}
+		// api's word can only refuse: unreachable is a refusal on both sides
+		b.tagged[a.clientId] = false
+		b.taggedErr = errors.New("api is away")
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer while the peer cannot ask api: %v", err)
+		}
+		b.taggedErr = nil
+		a.taggedErr = errors.New("api is away")
+		posted := len(a.posted)
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer while api cannot be asked: %v", err)
+		}
+		if len(a.posted) != posted {
+			t.Fatal("an offer was posted while api could not be asked")
+		}
+		for _, island := range []*islandPairTestIsland{a, b} {
+			if holdCount, _, standing := island.counts(); holdCount != 0 || standing != 0 {
+				t.Fatalf("a tagged pairing signed: %d held, %d admitted", holdCount, standing)
+			}
+		}
+	})
+	t.Run("not the person's", func(t *testing.T) {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		b.open()
+		for _, origin := range []SidecarActOrigin{SidecarActUnconfirmed, SidecarActMcp} {
+			if _, err := a.engine.open(origin); !errors.Is(err, ErrSidecarActMode) {
+				t.Fatalf("open from origin %d: %v", origin, err)
+			}
+			if _, err := a.engine.start(ctx, b.sidecarId, origin); !errors.Is(err, ErrSidecarActMode) {
+				t.Fatalf("an offer from origin %d: %v", origin, err)
+			}
+			if _, err := a.engine.confirm(ctx, b.sidecarId, true, origin, nil); !errors.Is(err, ErrSidecarActMode) {
+				t.Fatalf("a confirm from origin %d: %v", origin, err)
+			}
+			if err := a.engine.unpair(ctx, b.sidecarId, origin, nil); !errors.Is(err, ErrSidecarActMode) {
+				t.Fatalf("unpair from origin %d: %v", origin, err)
+			}
+		}
+		if a.listening || len(a.posted) != 0 {
+			t.Fatal("an unconfirmed call opened pairing or posted")
+		}
+	})
+	t.Run("this island's own or revoked", func(t *testing.T) {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		a.open()
+		b.open()
+		// one of this island's own sidecars is not paired with
+		a.admissions[b.sidecarId] = islandPairingAdmission{other: true, identityPublicKey: b.key.PublicKey()}
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer to this island's own device: %v", err)
+		}
+		// a device this island revoked is refused: the verifier holds a paired row's lift
+		a.admissions[b.sidecarId] = islandPairingAdmission{revoked: true, identityPublicKey: b.key.PublicKey()}
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer to a revoked device: %v", err)
+		}
+		if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("an offer from a revoked device: %v", err)
+		}
+		if _, err := a.engine.start(ctx, a.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingUnknown) {
+			t.Fatalf("an offer to this device itself: %v", err)
+		}
+	})
+}
+
+// Where one island filed and the other did not, the pairing runs again: the side that admits the peer already signs
+// nothing more, and the other files once its person has compared.
+func TestStoragePairRepairsAHalfPairing(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	// b admits a, as after a run whose last answer a lost and whose window then closed
+	b.admissions[a.sidecarId] = islandPairingAdmission{standing: true, identityPublicKey: a.key.PublicKey()}
+	a.open()
+	b.open()
+	offered, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	if err != nil || offered.State != IslandPairingConfirming || !offered.PeerConfirmed || offered.Number == "" {
+		t.Fatalf("the offer to a peer that admits this device: %+v %v", offered, err)
+	}
+	paired, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil)
+	if err != nil || paired.State != IslandPairingPaired {
+		t.Fatalf("the confirm: %+v %v", paired, err)
+	}
+	if holdCount, fileCount, standing := a.counts(); holdCount != 1 || fileCount != 1 || standing != 1 {
+		t.Fatalf("the side that had not filed: %d held, %d filed, %d admitted", holdCount, fileCount, standing)
+	}
+	if holdCount, fileCount, standing := b.counts(); holdCount != 0 || fileCount != 0 || standing != 1 {
+		t.Fatalf("the side that had filed signed again: %d held, %d filed, %d admitted", holdCount, fileCount, standing)
+	}
+	// a peer admitted under another key is not this pairing's
+	world = newIslandPairTestWorld(t)
+	a, b = world.island("a"), world.island("b")
+	b.admissions[a.sidecarId] = islandPairingAdmission{standing: true, identityPublicKey: bridge.TestSigningKey("pair-test-old").PublicKey()}
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer from a device admitted under another key: %v", err)
+	}
+}
+
+// A lost answer leaves the admission held, and a second confirm tells the peer again; an admission the log refuses
+// ends the pairing and tells the peer so.
+func TestStoragePairConfirmIsRepeatable(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	a.open()
+	b.open()
+	a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	b.engine.start(ctx, a.sidecarId, SidecarActConfirmed)
+	b.offline = true
+	held, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil)
+	if !errors.Is(err, ErrIslandPairingOffline) || held == nil || !held.Confirmed || held.State != IslandPairingConfirming {
+		t.Fatalf("a confirm the peer did not hear: %+v %v", held, err)
+	}
+	b.offline = false
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if holdCount, fileCount, _ := a.counts(); holdCount != 1 || fileCount != 0 {
+		t.Fatalf("a second confirm signed again or filed: %d held, %d filed", holdCount, fileCount)
+	}
+	// the peer's own log refuses its admission: it ends there, and here by its answer
+	a.fileErr = errors.New("the log refused the admission")
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); err == nil {
+		t.Fatal("a confirm whose peer could not file answered paired")
+	}
+	for _, pair := range [][2]*islandPairTestIsland{{a, b}, {b, a}} {
+		if listed := pair[0].pairingOf(pair[1]); listed.State != IslandPairingEnded {
+			t.Fatalf("after a refused filing: %+v", listed)
+		}
+		if _, _, standing := pair[0].counts(); standing != 0 {
+			t.Fatal("a refused filing admitted")
+		}
+	}
+}
+
+// Unpair files this island's revocation and hands it to the peer, retrying until it lands; the receiver refuses the
+// peer at once and files its own revocation only at its person's answer, handing nothing back.
+func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestPair(t, a, b)
+	asker := &islandPairingPeer{clientId: a.clientId, sidecarId: a.sidecarId, identityPublicKey: a.key.PublicKey()}
+	if answer := b.engine.serve(ctx, asker, &IslandPairingRequest{Form: IslandPairingFormReach}); answer.State != IslandPairingAnswerReach || answer.Reach == nil {
+		t.Fatalf("a paired device's reach answered %+v", answer)
+	}
+	// the peer is away: the revocation files here, and its hand-off waits
+	b.offline = true
+	posted := len(a.posted)
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !a.admissions[b.sidecarId].revoked || a.revokes[b.sidecarId] == nil {
+		t.Fatal("unpair filed no revocation")
+	}
+	if !a.engine.peerRefused(b.sidecarId) {
+		t.Fatal("the unpaired peer is not refused here")
+	}
+	if a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()] == nil {
+		t.Fatal("the hand-off was not kept")
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	if listed := a.pairingOf(b); listed.State != IslandPairingEnded || !listed.HandOffPending {
+		t.Fatalf("the unpaired pairing while its hand-off waits: %+v", listed)
+	}
+	if !a.listening {
+		t.Fatal("an island with a hand-off waiting left evs/store")
+	}
+	// still away at the first retry
+	world.clock.advance(30 * time.Second)
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	// back: the next retry lands
+	b.offline = false
+	world.clock.advance(30 * time.Second)
+	a.await("the hand-off", func() bool {
+		a.stateLock.Lock()
+		defer a.stateLock.Unlock()
+		return a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()] == nil
+	})
+	if listed := a.pairingOf(b); listed.HandOffPending {
+		t.Fatalf("the hand-off landed and still lists pending: %+v", listed)
+	}
+	a.stateLock.Lock()
+	unpairs := 0
+	for _, form := range a.posted[posted:] {
+		if form == IslandPairingFormUnpair {
+			unpairs += 1
+		}
+	}
+	a.stateLock.Unlock()
+	if unpairs < 2 {
+		t.Fatalf("the hand-off was tried %d times", unpairs)
+	}
+	// the receiver: refused at once, its own revocation waiting for its person
+	if !b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("the receiver does not refuse the peer that unpaired it")
+	}
+	if !b.admissions[a.sidecarId].standing || len(b.revokes) != 0 {
+		t.Fatal("the receiver filed its revocation with no person's answer")
+	}
+	if listed := b.pairingOf(a); listed.State != IslandPairingEnded || !listed.UnpairedByPeer {
+		t.Fatalf("the receiver's listing: %+v", listed)
+	}
+	if answer := b.engine.serve(ctx, asker, &IslandPairingRequest{Form: IslandPairingFormReach}); answer.Refusal != IslandPairingRefusalRefused {
+		t.Fatalf("an unpaired device's reach answered %+v", answer)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	b.engine.status(state)
+	if state.Paired != 0 {
+		t.Fatalf("the receiver's status counts %d paired", state.Paired)
+	}
+	// its person answers: its own revocation files, and nothing is handed back
+	handed := len(b.posted)
+	if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !b.admissions[a.sidecarId].revoked || b.revokes[a.sidecarId] == nil {
+		t.Fatal("the receiver's answer filed no revocation")
+	}
+	if len(b.posted) != handed || len(b.records) != 0 {
+		t.Fatalf("the receiver handed its revocation back: %v, records %d", b.posted[handed:], len(b.records))
+	}
+	if listed := b.pairingOf(a); listed.UnpairedByPeer || listed.HandOffPending {
+		t.Fatalf("the receiver's listing after its answer: %+v", listed)
+	}
+}
+
+// The route's unpair form takes only a Signed SidecarRevoke{unpaired} of this device under the key the peer's Hello
+// verified, from a device this island is paired with.
+func TestStoragePairUnpairFormIsVerified(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b, u := world.island("a"), world.island("b"), world.island("u")
+	ctx := context.Background()
+	islandPairTestPair(t, a, b)
+	paired := &islandPairingPeer{clientId: a.clientId, sidecarId: a.sidecarId, identityPublicKey: a.key.PublicKey()}
+	for name, revoke := range map[string][]byte{
+		"none":            nil,
+		"not a Signed":    []byte("not a Signed"),
+		"another reason":  islandPairTestSignRevoke(t, a.key, world.networkId, b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED),
+		"another device":  islandPairTestSignRevoke(t, a.key, world.networkId, u.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+		"another network": islandPairTestSignRevoke(t, a.key, NewId(), b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+		"another key":     islandPairTestSignRevoke(t, u.key, world.networkId, b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+	} {
+		if answer := b.engine.serve(ctx, paired, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: revoke}); answer.Refusal != IslandPairingRefusalRefused {
+			t.Errorf("%s: the unpair form answered %+v", name, answer)
+		}
+	}
+	// a device this island is not paired with unpairs nothing
+	stranger := &islandPairingPeer{clientId: u.clientId, sidecarId: u.sidecarId, identityPublicKey: u.key.PublicKey()}
+	if answer := b.engine.serve(ctx, stranger, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: u.signUnpaired(b.sidecarId)}); answer.Refusal != IslandPairingRefusalRefused {
+		t.Fatalf("an unpaired device's unpair form answered %+v", answer)
+	}
+	if answer := b.engine.serve(ctx, stranger, &IslandPairingRequest{Form: IslandPairingFormReach}); answer.Refusal != IslandPairingRefusalRefused {
+		t.Fatalf("an unpaired device's reach answered %+v", answer)
+	}
+	if b.engine.peerRefused(a.sidecarId) || b.engine.peerRefused(u.sidecarId) {
+		t.Fatal("a refused unpair form refused a peer")
+	}
+	// the true one lands, with pairing closed on the receiver
+	world.clock.advance(6 * time.Minute)
+	if answer := b.engine.serve(ctx, paired, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: a.signUnpaired(b.sidecarId)}); answer.State != IslandPairingAnswerUnpaired {
+		t.Fatalf("a paired device's unpair form answered %+v", answer)
+	}
+	if !b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("the unpair form refused nothing")
+	}
+	// and the forms that need pairing open are closed to it
+	if answer := b.engine.serve(ctx, stranger, &IslandPairingRequest{Form: IslandPairingFormOffer}); answer.Refusal != IslandPairingRefusalClosed {
+		t.Fatalf("an offer with pairing closed answered %+v", answer)
+	}
+}
+
+// A restart keeps what an unpairing owes: the hand-off goes again, and the receiver still refuses the peer whose
+// unpairing it took.
+func TestStoragePairUnpairSurvivesARestart(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestPair(t, a, b)
+	b.offline = true
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	// killed before the hand-off landed: a new engine over the same records
+	a.start()
+	b.offline = false
+	if _, err := a.engine.list(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.await("the hand-off after the restart", func() bool {
+		a.stateLock.Lock()
+		defer a.stateLock.Unlock()
+		return a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()] == nil
+	})
+	if !a.engine.peerRefused(b.sidecarId) {
+		t.Fatal("the restarted island forgot whom it unpaired")
+	}
+	if b.records[sidecarUnpairedByPrefix+a.sidecarId.String()] == nil {
+		t.Fatal("the receiver kept no record of the unpairing")
+	}
+	// the receiver restarts before its person answered
+	b.start()
+	if !b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("the restarted receiver admits the peer that unpaired it")
+	}
+	if listed := b.pairingOf(a); !listed.UnpairedByPeer {
+		t.Fatalf("the restarted receiver's listing: %+v", listed)
+	}
+	if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.records) != 0 || !b.admissions[a.sidecarId].revoked {
+		t.Fatalf("the receiver's answer after a restart: records %d, revoked %v", len(b.records), b.admissions[a.sidecarId].revoked)
+	}
+}
+
+// A real Sidecar's half: the admission a confirm signs is SidecarAdmit{bit 5} of the peer's key under this device's
+// member, held in memory alone. Dropped, as at a kill, it leaves no pending record and no post; filed, it is kept and
+// posted once.
+func TestStoragePairHeldAdmitLeavesNothingUntilFiled(t *testing.T) {
+	sidecar, authority, deltaApi := newActTestSidecar(t)
+	identity := sidecar.currentIdentity()
+	memberId := NewId()
+	authority.sidecars[identity.SidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes()}, MemberId: memberId}
+	peerId, peerKey := NewId(), bridge.TestSigningKey("pair-test-peer").PublicKey()
+	ctx := context.Background()
+	if _, err := sidecar.holdIslandPairingAdmit(ctx, peerId, peerKey, SidecarActMcp, nil); !errors.Is(err, ErrSidecarActMode) {
+		t.Fatalf("an admission held from mcp: %v", err)
+	}
+	// held and then dropped, as a kill, a mismatch or the window's close drops it: no record and no post
+	if _, err := sidecar.holdIslandPairingAdmit(ctx, peerId, peerKey, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := sidecar.pendingStatements()
+	if err != nil || len(pending) != 0 || len(deltaApi.postsSoFar()) != 0 {
+		t.Fatalf("a held admission left %d pending and %d posts: %v", len(pending), len(deltaApi.postsSoFar()), err)
+	}
+	held, err := sidecar.holdIslandPairingAdmit(ctx, peerId, peerKey, SidecarActConfirmed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := held.File(ctx); err != nil {
+		t.Fatal(err)
+	}
+	posts := deltaApi.postsSoFar()
+	if len(posts) != 1 {
+		t.Fatalf("%d posts", len(posts))
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(posts[0], signed); err != nil {
+		t.Fatal(err)
+	}
+	if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT {
+		t.Fatalf("the post is type %d", signed.GetType())
+	}
+	admit := &protocol.SidecarAdmit{}
+	if err := proto.Unmarshal(signed.GetBody(), admit); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(admit.GetSidecarId(), peerId.Bytes()) || !bytes.Equal(admit.GetIdentityPublicKey(), peerKey) ||
+		admit.GetCapabilities() != uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) || !bytes.Equal(admit.GetMemberId(), memberId.Bytes()) ||
+		len(admit.GetTagIds()) != 0 || admit.GetEphemeral() || admit.GetNotAfter() != 0 {
+		t.Fatalf("the admission filed: %+v", admit)
+	}
+	// filed once
+	if err := held.File(ctx); !errors.Is(err, ErrSidecarActState) {
+		t.Fatalf("a second filing: %v", err)
+	}
+	// a device whose own admission names no member holds none
+	delete(authority.sidecars, identity.SidecarId)
+	if _, err := sidecar.holdIslandPairingAdmit(ctx, peerId, peerKey, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Fatalf("an admission by a device with no member: %v", err)
+	}
+}
+
+// The Sidecar's unpairing signs SidecarRevoke{unpaired}, which the peer verifies under this device's identity key,
+// and keeps no removal at api for it; its records survive in the keychain.
+func TestStoragePairRevokeIsUnpairedAndKept(t *testing.T) {
+	sidecar, _, deltaApi := newActTestSidecar(t)
+	identity := sidecar.currentIdentity()
+	islandPairTestIslandMode(t, sidecar)
+	peerId := NewId()
+	ctx := context.Background()
+	if _, err := sidecar.revokeIslandPairing(ctx, peerId, SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
+		t.Fatalf("an unconfirmed unpairing: %v", err)
+	}
+	signed, err := sidecar.revokeIslandPairing(ctx, peerId, SidecarActConfirmed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, peerId); err != nil {
+		t.Fatalf("the peer does not verify the unpairing: %v", err)
+	}
+	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, NewId()); err == nil {
+		t.Fatal("the unpairing verified for another device")
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 1 || !bytes.Equal(posts[0], signed) {
+		t.Fatalf("the revocation's posts: %d", len(posts))
+	}
+	removes, err := sidecar.pendingRemoves()
+	if err != nil || len(removes) != 0 {
+		t.Fatalf("an unpairing kept %d removals at api: %v", len(removes), err)
+	}
+	// the records
+	for _, prefix := range []string{sidecarPendingUnpairPrefix, sidecarUnpairedByPrefix} {
+		if err := sidecar.keepUnpairRecord(prefix, peerId, signed); err != nil {
+			t.Fatal(err)
+		}
+		records, err := sidecar.unpairRecords(prefix)
+		if err != nil || len(records) != 1 || !bytes.Equal(records[peerId], signed) {
+			t.Fatalf("%s: %d records: %v", prefix, len(records), err)
+		}
+		if err := sidecar.dropUnpairRecord(prefix, peerId); err != nil {
+			t.Fatal(err)
+		}
+		if records, err := sidecar.unpairRecords(prefix); err != nil || len(records) != 0 {
+			t.Fatalf("%s after the drop: %d records: %v", prefix, len(records), err)
+		}
+	}
+}
+
+// The Sidecar's own word on where pairing is allowed and what its config holds of a peer.
+func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
+	sidecar, authority, _ := newActTestSidecar(t)
+	identity := sidecar.currentIdentity()
+	setTier := func(limits *QuotaLimits) {
+		sidecar.storage.stateLock.Lock()
+		sidecar.storage.limits.limits = limits
+		sidecar.storage.stateLock.Unlock()
+	}
+	// no limits read yet, then Pro: refused
+	if err := sidecar.islandPairingAllowed(); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("pairing before the limits are read: %v", err)
+	}
+	setTier(&QuotaLimits{Tier: "pro"})
+	if err := sidecar.islandPairingAllowed(); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("pairing on Pro: %v", err)
+	}
+	if _, err := sidecar.OpenIslandPairing(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("open on Pro: %v", err)
+	}
+	if _, err := sidecar.IslandPairings(context.Background()); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("the list on Pro: %v", err)
+	}
+	setTier(&QuotaLimits{Tier: storageTierCommunity})
+	if err := sidecar.islandPairingAllowed(); err != nil {
+		t.Fatalf("pairing on a Community island: %v", err)
+	}
+	// the config: a paired peer, one of this island's own, a revoked one and a stranger
+	memberId := NewId()
+	paired, own, revoked, stranger := NewId(), NewId(), NewId(), NewId()
+	key := bridge.TestSigningKey("pair-test-config").PublicKey()
+	authority.sidecars[identity.SidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes()}, MemberId: memberId}
+	authority.sidecars[paired] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{
+		SidecarId: paired.Bytes(), IdentityPublicKey: key, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
+	}}
+	authority.sidecars[own] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{SidecarId: own.Bytes(), IdentityPublicKey: key}}
+	authority.sidecars[revoked] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{
+		SidecarId: revoked.Bytes(), IdentityPublicKey: key, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED), RevokedAt: 9,
+	}}
+	if admission := sidecar.islandPairingAdmission(paired); !admission.standing || admission.revoked || admission.other || !bytes.Equal(admission.identityPublicKey, key) {
+		t.Fatalf("a paired peer reads %+v", admission)
+	}
+	if admission := sidecar.islandPairingAdmission(own); admission.standing || !admission.other {
+		t.Fatalf("this island's own device reads %+v", admission)
+	}
+	if admission := sidecar.islandPairingAdmission(revoked); admission.standing || !admission.revoked {
+		t.Fatalf("a revoked peer reads %+v", admission)
+	}
+	if admission := sidecar.islandPairingAdmission(stranger); admission.standing || admission.revoked || admission.other {
+		t.Fatalf("a stranger reads %+v", admission)
+	}
+	peers := sidecar.PairedPeers()
+	if len(peers) != 1 || peers[0].SidecarId != paired || !bytes.Equal(peers[0].IdentityPublicKey, key) {
+		t.Fatalf("the paired peers: %+v", peers)
+	}
+	// the engine, made by the calls above, registered the status's "pairing" source
+	state := sidecar.StorageStatus()
+	if state.Paired != 1 {
+		t.Fatalf("the status counts %d paired", state.Paired)
+	}
+}
