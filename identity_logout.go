@@ -136,8 +136,15 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	if opened != nil {
 		opened.close()
 	}
-	if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
-		return err
+	if backend, ok := self.backend.(interface{ removeLogoutNetworkDirectory(Id) error }); ok {
+		self.forgetWrap(keychainWrapPath(networkId))
+		if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
+			return err
+		}
+	} else {
+		if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
+			return err
+		}
 	}
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
 		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
