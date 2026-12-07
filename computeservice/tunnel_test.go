@@ -167,7 +167,8 @@ type testTunnelDialer struct {
 	names     map[string][]netip.Addr
 	routes    map[netip.AddrPort]string
 	dials     []netip.AddrPort
-	onResolve func(host string)
+	onResolve func(ctx context.Context, host string)
+	onDial    func(ctx context.Context, conn net.Conn) net.Conn
 }
 
 func newTestTunnelDialer() *testTunnelDialer {
@@ -187,7 +188,10 @@ func (self *testTunnelDialer) Resolve(ctx context.Context, host string) ([]netip
 	onResolve := self.onResolve
 	self.stateLock.Unlock()
 	if onResolve != nil {
-		onResolve(host)
+		onResolve(ctx, host)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if !ok {
 		return nil, errors.New("no such host")
@@ -199,12 +203,17 @@ func (self *testTunnelDialer) Dial(ctx context.Context, address netip.AddrPort) 
 	self.stateLock.Lock()
 	self.dials = append(self.dials, address)
 	route, ok := self.routes[address]
+	onDial := self.onDial
 	self.stateLock.Unlock()
 	if !ok {
 		return nil, errors.New("nothing listens there")
 	}
 	dialer := &net.Dialer{}
-	return dialer.DialContext(ctx, "tcp", route)
+	conn, err := dialer.DialContext(ctx, "tcp", route)
+	if err == nil && onDial != nil {
+		conn = onDial(ctx, conn)
+	}
+	return conn, err
 }
 
 func (self *testTunnelDialer) dialCount() int {
@@ -311,7 +320,8 @@ type testTunnelWorldOptions struct {
 	// No orchestrator: the engine's deps hold no allowlist.
 	noAllowlist bool
 	// The policy as the engine reads it. Nil supplies the signed evidence fixture.
-	policy func() *sidecar.ComputePolicy
+	policy      func() *sidecar.ComputePolicy
+	wrapHandler func(http.Handler) http.Handler
 }
 
 func newTestTunnelWorld(t *testing.T, options *testTunnelWorldOptions) *testTunnelWorld {
@@ -358,7 +368,11 @@ func newTestTunnelWorld(t *testing.T, options *testTunnelWorldOptions) *testTunn
 			deps.TunnelDialer = world.dialer
 		},
 	})
-	world.server = httptest.NewTLSServer(world.fixture.engine.Handler())
+	handler := world.fixture.engine.Handler()
+	if options.wrapHandler != nil {
+		handler = options.wrapHandler(handler)
+	}
+	world.server = httptest.NewTLSServer(handler)
 	t.Cleanup(func() {
 		// every relay ends with the engine, and the test waits for each handler to return
 		world.fixture.engine.Close()

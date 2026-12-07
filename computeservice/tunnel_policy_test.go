@@ -1,6 +1,8 @@
 package computeservice
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -181,7 +183,7 @@ func TestTunnelPolicyRotationDuringResolutionRefusesBeforeDial(t *testing.T) {
 	var policy atomic.Pointer[sidecar.ComputePolicy]
 	policy.Store(signed)
 	world := newTestTunnelWorld(t, &testTunnelWorldOptions{policy: policy.Load})
-	world.dialer.onResolve = func(host string) {
+	world.dialer.onResolve = func(ctx context.Context, host string) {
 		if host == testTunnelEvidenceHost {
 			policy.Store(rotated)
 		}
@@ -224,14 +226,17 @@ func TestTunnelEvidenceExpiryClosesWithStalledPolicyRead(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	returned := make(chan struct{})
-	world := newTestTunnelWorld(t, &testTunnelWorldOptions{policy: func() *sidecar.ComputePolicy {
-		if stall.Load() {
-			close(entered)
-			<-release
-			defer close(returned)
-		}
-		return signed
-	}})
+	world := newTestTunnelWorld(t, &testTunnelWorldOptions{
+		settings: func(settings *ComputeEngineSettings) { settings.Tunnel.DialTimeout = time.Hour },
+		policy: func() *sidecar.ComputePolicy {
+			if stall.Load() {
+				close(entered)
+				<-release
+				defer close(returned)
+			}
+			return signed
+		},
+	})
 	releaseRead := sync.OnceFunc(func() { close(release) })
 	defer releaseRead()
 
@@ -275,6 +280,194 @@ func TestTunnelEvidenceExpiryClosesWithStalledPolicyRead(t *testing.T) {
 	case <-returned:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the released policy read remained blocked")
+	}
+}
+
+type testTunnelObservedConnection struct {
+	net.Conn
+	closedOnce sync.Once
+	closed     chan struct{}
+}
+
+func (self *testTunnelObservedConnection) Close() error {
+	err := self.Conn.Close()
+	self.closedOnce.Do(func() { close(self.closed) })
+	return err
+}
+
+// Holds either the return of the hijacked connection or the actual HTTP 101 write.
+type testHeldTunnelUpgrade struct {
+	http.ResponseWriter
+	holdHijack bool
+	entered    chan struct{}
+	release    <-chan struct{}
+	nearClosed chan struct{}
+	writes     *atomic.Int32
+}
+
+func (self *testHeldTunnelUpgrade) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	raw, readWriter, err := http.NewResponseController(self.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	if self.holdHijack {
+		close(self.entered)
+		<-self.release
+	}
+	return &testHeldTunnelUpgradeConnection{
+		testTunnelObservedConnection: testTunnelObservedConnection{Conn: raw, closed: self.nearClosed},
+		hold:                         !self.holdHijack,
+		entered:                      self.entered,
+		release:                      self.release,
+		writes:                       self.writes,
+	}, readWriter, nil
+}
+
+type testHeldTunnelUpgradeConnection struct {
+	testTunnelObservedConnection
+	hold    bool
+	entered chan struct{}
+	release <-chan struct{}
+	writes  *atomic.Int32
+}
+
+func (self *testHeldTunnelUpgradeConnection) Write(data []byte) (int, error) {
+	if !bytes.HasPrefix(data, []byte("HTTP/1.1 101 ")) {
+		return self.Conn.Write(data)
+	}
+	self.writes.Add(1)
+	if self.hold {
+		close(self.entered)
+		select {
+		case <-self.release:
+		case <-self.closed:
+			return 0, net.ErrClosed
+		}
+	}
+	return self.Conn.Write(data)
+}
+
+func TestTunnelEvidenceExpiresDuringDial(t *testing.T) {
+	for _, stage := range []string{"dns", "tcp"} {
+		t.Run(stage, func(t *testing.T) {
+			start := sidecartest.DefaultClockStart()
+			_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
+			entered := make(chan struct{})
+			farClosed := make(chan struct{})
+			world := newTestTunnelWorld(t, &testTunnelWorldOptions{
+				policy: func() *sidecar.ComputePolicy { return signed },
+			})
+			hold := func(ctx context.Context) {
+				close(entered)
+				<-ctx.Done()
+			}
+			if stage == "dns" {
+				world.dialer.onResolve = func(ctx context.Context, host string) { hold(ctx) }
+			} else {
+				world.dialer.onDial = func(ctx context.Context, conn net.Conn) net.Conn {
+					hold(ctx)
+					return &testTunnelObservedConnection{Conn: conn, closed: farClosed}
+				}
+			}
+			tunnel, _ := world.device(world.fixture.token())
+			result := make(chan error, 1)
+			go func() {
+				conn, err := tunnel.DialRaw(context.Background(), testTunnelEvidence)
+				if conn != nil {
+					conn.Close()
+				}
+				result <- err
+			}()
+			awaitTestTunnelSignal(t, entered, "evidence dialing did not reach the held stage")
+			world.fixture.clock.Advance(time.Second)
+			select {
+			case err := <-result:
+				requireTunnelRefusal(t, err, http.StatusForbidden, ComputeRefusalTunnelRefused)
+			case <-time.After(3 * time.Second):
+				t.Fatal("the expired evidence dial remained in flight")
+			}
+			if stage == "dns" && world.dialer.dialCount() != 0 {
+				t.Fatal("DNS cancellation still allowed a TCP dial")
+			}
+			if stage == "tcp" {
+				awaitTestTunnelSignal(t, farClosed, "a connection delivered after the deadline remained open")
+			}
+		})
+	}
+}
+
+func TestTunnelEvidenceExpiresDuringUpgrade(t *testing.T) {
+	for _, stage := range []struct {
+		name       string
+		holdHijack bool
+		wantWrites int32
+	}{
+		{name: "hijack_handoff", holdHijack: true, wantWrites: 0},
+		{name: "handshake_write", wantWrites: 1},
+	} {
+		t.Run(stage.name, func(t *testing.T) {
+			start := sidecartest.DefaultClockStart()
+			_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
+			entered := make(chan struct{})
+			farClosed := make(chan struct{})
+			nearClosed := make(chan struct{})
+			release := make(chan struct{})
+			releaseUpgrade := sync.OnceFunc(func() { close(release) })
+			var writes atomic.Int32
+			world := newTestTunnelWorld(t, &testTunnelWorldOptions{
+				policy: func() *sidecar.ComputePolicy { return signed },
+				wrapHandler: func(handler http.Handler) http.Handler {
+					return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+						handler.ServeHTTP(&testHeldTunnelUpgrade{
+							ResponseWriter: writer, holdHijack: stage.holdHijack, entered: entered,
+							release: release, nearClosed: nearClosed, writes: &writes,
+						}, request)
+					})
+				},
+			})
+			defer releaseUpgrade()
+			world.dialer.onDial = func(ctx context.Context, conn net.Conn) net.Conn {
+				return &testTunnelObservedConnection{Conn: conn, closed: farClosed}
+			}
+
+			tunnel, _ := world.device(world.fixture.token())
+			result := make(chan error, 1)
+			go func() {
+				conn, err := tunnel.DialRaw(context.Background(), testTunnelEvidence)
+				if conn != nil {
+					conn.Close()
+				}
+				result <- err
+			}()
+			awaitTestTunnelSignal(t, entered, "the upgrade did not reach the held stage")
+			world.fixture.clock.Advance(time.Second)
+			awaitTestTunnelSignal(t, farClosed, "the upstream socket survived the signed deadline")
+			if !stage.holdHijack {
+				awaitTestTunnelSignal(t, nearClosed, "the downstream socket remained open during a blocked handshake write")
+			}
+			releaseUpgrade()
+			awaitTestTunnelSignal(t, nearClosed, "the expired downstream socket survived handoff")
+			select {
+			case err := <-result:
+				if err == nil {
+					t.Fatal("the device received a successful upgrade past the policy deadline")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("the expired upgrade left the device waiting")
+			}
+			if got := writes.Load(); got != stage.wantWrites {
+				t.Fatalf("handshake writes %d, want %d", got, stage.wantWrites)
+			}
+		})
+	}
+}
+
+func awaitTestTunnelSignal(t *testing.T, signal <-chan struct{}, failure string) {
+	t.Helper()
+	select {
+	case <-signal:
+	case <-time.After(3 * time.Second):
+		t.Fatal(failure)
 	}
 }
 

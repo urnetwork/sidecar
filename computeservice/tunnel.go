@@ -201,6 +201,71 @@ type computeTunnelAccess struct {
 	setup             *ComputeTunnelSetupEntry
 }
 
+// Owns the two connections from the moment they leave Dial and Hijack. Cancellation aborts either an open or
+// an opening tunnel.
+type computeTunnelLifetime struct {
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
+	clock    sidecar.Clock
+	deadline time.Time
+
+	stateLock sync.Mutex
+	conns     []*computeTunnelConn
+}
+
+func (self *computeTunnelLifetime) err() error {
+	if !self.deadline.IsZero() && !self.clock.Now().Before(self.deadline) {
+		return errComputeTunnelEvidenceWithdrawn
+	}
+	return context.Cause(self.ctx)
+}
+
+func (self *computeTunnelLifetime) own(conn net.Conn) (net.Conn, error) {
+	wrapped := &computeTunnelConn{Conn: conn, lifetime: self}
+	self.stateLock.Lock()
+	err := self.err()
+	if err == nil {
+		self.conns = append(self.conns, wrapped)
+	}
+	self.stateLock.Unlock()
+	if err != nil {
+		wrapped.Close()
+		return nil, err
+	}
+	return wrapped, nil
+}
+
+func (self *computeTunnelLifetime) close(cause error) {
+	self.cancel(cause)
+	self.stateLock.Lock()
+	conns := self.conns
+	self.conns = nil
+	self.stateLock.Unlock()
+	for _, conn := range conns {
+		conn.Close()
+	}
+}
+
+// Gorilla writes the upgrade response directly to the connection returned by Hijack.
+type computeTunnelConn struct {
+	net.Conn
+	lifetime   *computeTunnelLifetime
+	closeOnce  sync.Once
+	closeError error
+}
+
+func (self *computeTunnelConn) Write(data []byte) (int, error) {
+	if err := self.lifetime.err(); err != nil {
+		return 0, err
+	}
+	return self.Conn.Write(data)
+}
+
+func (self *computeTunnelConn) Close() error {
+	self.closeOnce.Do(func() { self.closeError = self.Conn.Close() })
+	return self.closeError
+}
+
 // Steps 2 to 6, the upgrade and the relay.
 func (self *computeTunnel) serve(request *ComputeRequest) {
 	query := request.Http.URL.Query()
@@ -218,6 +283,18 @@ func (self *computeTunnel) serve(request *ComputeRequest) {
 	if access == nil {
 		return
 	}
+	ctx, cancel := context.WithCancelCause(request.Ctx)
+	lifetime := &computeTunnelLifetime{ctx: ctx, cancel: cancel, clock: self.engine.clock, deadline: access.evidenceDeadline}
+	defer lifetime.close(nil)
+	stopDrain := context.AfterFunc(request.Ctx, func() { lifetime.close(context.Cause(request.Ctx)) })
+	defer stopDrain()
+	if !lifetime.deadline.IsZero() {
+		stopExpiry := sidecar.ClockAfterFuncAt(lifetime.clock, lifetime.deadline, func() {
+			lifetime.close(errComputeTunnelEvidenceWithdrawn)
+		})
+		defer stopExpiry()
+	}
+
 	if !computeTunnelHandshake(request.Http) {
 		self.refuse(request, computeTunnelRefusedHandshake, NewComputeRefusal(ComputeRefusalInvalid))
 		return
@@ -235,9 +312,12 @@ func (self *computeTunnel) serve(request *ComputeRequest) {
 		return
 	}
 	defer self.openCount.Add(-1)
-	far, err := self.dial(request.Ctx, access)
+	far, err := self.dial(lifetime.ctx, access)
+	if err == nil {
+		far, err = lifetime.own(far)
+	}
 	if err != nil {
-		if errors.Is(err, errComputeTunnelEvidenceWithdrawn) {
+		if errors.Is(err, errComputeTunnelEvidenceWithdrawn) || errors.Is(lifetime.err(), errComputeTunnelEvidenceWithdrawn) {
 			self.refuse(request, computeTunnelRefusedHost, NewComputeRefusal(ComputeRefusalTunnelRefused))
 		} else {
 			self.refuse(request, computeTunnelRefusedDial, NewComputeRefusal(ComputeRefusalUnavailable))
@@ -245,20 +325,18 @@ func (self *computeTunnel) serve(request *ComputeRequest) {
 		return
 	}
 	testHookBarrier(BarrierComputeTunnelUpgradeBefore, requestKey)
-	if !self.currentEvidence(request.Ctx, access) {
-		far.Close()
+	if !self.currentEvidence(lifetime.ctx, access) {
 		self.refuse(request, computeTunnelRefusedHost, NewComputeRefusal(ComputeRefusalTunnelRefused))
 		return
 	}
-	socket, err := self.upgrade(request)
+	socket, err := self.upgrade(request, lifetime)
 	testHookBarrier(BarrierComputeTunnelUpgradeAfter, requestKey)
 	if err != nil {
-		// the upgrade answered its own refusal, or the connection is gone
-		far.Close()
+		// The upgrade answered a refusal or the connection ended.
 		return
 	}
 	self.metrics.opened.Add(1, access.kind)
-	self.relay(request, socket, far, access)
+	self.relay(request, socket, far, access, lifetime)
 }
 
 // Answers refusal, counting it by reason.
@@ -421,8 +499,9 @@ func (self *computeTunnel) dial(ctx context.Context, access *computeTunnelAccess
 // The upgrade's writer: its Hijack is the request's, so the request's line records 101 and the engine knows it has
 // answered; a handshake the upgrader refuses answers through the request, never through this.
 type computeTunnelUpgradeWriter struct {
-	request *ComputeRequest
-	header  http.Header
+	request  *ComputeRequest
+	header   http.Header
+	lifetime *computeTunnelLifetime
 }
 
 // See http.ResponseWriter.
@@ -438,24 +517,37 @@ func (self *computeTunnelUpgradeWriter) Write(data []byte) (int, error) {
 // See http.ResponseWriter: nothing is written here.
 func (self *computeTunnelUpgradeWriter) WriteHeader(status int) {}
 
-// The request's hijack.
+// The request owns the HTTP connection until Hijack succeeds. Transfer it before any upgrade bytes are written.
 func (self *computeTunnelUpgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return self.request.Hijack()
+	if err := self.lifetime.err(); err != nil {
+		return nil, nil, err
+	}
+	conn, readWriter, err := self.request.Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err = self.lifetime.own(conn)
+	return conn, readWriter, err
 }
 
 // The WebSocket, its read bound the tunnel's message bound. An error once the upgrade answered a refusal or the
 // connection is gone.
-func (self *computeTunnel) upgrade(request *ComputeRequest) (*websocket.Conn, error) {
+func (self *computeTunnel) upgrade(request *ComputeRequest, lifetime *computeTunnelLifetime) (*websocket.Conn, error) {
 	upgrader := &websocket.Upgrader{
 		HandshakeTimeout: self.settings.UpgradeTimeout,
 		CheckOrigin: func(httpRequest *http.Request) bool {
 			return len(httpRequest.Header.Values("Origin")) == 0
 		},
 		Error: func(writer http.ResponseWriter, httpRequest *http.Request, status int, reason error) {
-			self.refuse(request, computeTunnelRefusedHandshake, NewComputeRefusal(ComputeRefusalInvalid))
+			if errors.Is(lifetime.err(), errComputeTunnelEvidenceWithdrawn) {
+				self.refuse(request, computeTunnelRefusedHost, NewComputeRefusal(ComputeRefusalTunnelRefused))
+			} else {
+				self.refuse(request, computeTunnelRefusedHandshake, NewComputeRefusal(ComputeRefusalInvalid))
+			}
 		},
 	}
-	socket, err := upgrader.Upgrade(&computeTunnelUpgradeWriter{request: request, header: http.Header{}}, request.Http, nil)
+	writer := &computeTunnelUpgradeWriter{request: request, header: http.Header{}, lifetime: lifetime}
+	socket, err := upgrader.Upgrade(writer, request.Http, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -464,31 +556,15 @@ func (self *computeTunnel) upgrade(request *ComputeRequest) (*websocket.Conn, er
 }
 
 // The relay: both directions until one ends, then the other, its sizes and time counted under the tunnel's kind.
-func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn, far net.Conn, access *computeTunnelAccess) {
+func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn, far net.Conn, access *computeTunnelAccess, lifetime *computeTunnelLifetime) {
 	clock := self.engine.clock
 	started := clock.Now()
-	relayCtx, cancelRelay := context.WithCancel(request.Ctx)
-	defer cancelRelay()
-	var endOnce sync.Once
-	end := func() {
-		endOnce.Do(func() {
-			cancelRelay()
-			socket.Close()
-			far.Close()
-		})
-	}
-	stopDrain := context.AfterFunc(request.Ctx, end)
-	defer stopDrain()
+	end := func() { lifetime.close(nil) }
 	stopMax := clock.AfterFunc(self.settings.MaxDuration, end)
 	defer stopMax()
-	if !access.evidenceDeadline.IsZero() {
-		// This grant has its own deadline, independent of any later policy reads.
-		stopEvidence := sidecar.ClockAfterFuncAt(clock, access.evidenceDeadline, end)
-		defer stopEvidence()
-		if !self.currentEvidence(relayCtx, access) {
-			end()
-			return
-		}
+	if !self.currentEvidence(lifetime.ctx, access) {
+		end()
+		return
 	}
 	var upByteCount, downByteCount atomic.Int64
 	var activity atomic.Uint64
@@ -506,7 +582,7 @@ func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn
 	}()
 	go func() {
 		defer wait.Done()
-		self.watch(relayCtx, request.Caller, access, &activity, end)
+		self.watch(lifetime.ctx, request.Caller, access, &activity, end)
 	}()
 	wait.Wait()
 	self.metrics.byteCount.Observe(float64(upByteCount.Load()), access.kind, computeTunnelDirectionUp)
