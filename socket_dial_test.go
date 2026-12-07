@@ -756,6 +756,11 @@ func TestStorageDialChecksTheHolderBeforeOpen(t *testing.T) {
 				return &SocketFindResult{Primary: fixture.storeFindTicket(t, listener, c.mark, c.storeGenesis)}, nil
 			})
 			fixture.dialer.storeHolder = &StorageHolder{SidecarId: holderId, Mark: SocketStoreAppModeIsland, StoreGenesis: storeGenesis}
+			storeOpen, err := storeOpenEarlyData(protocol.StoreOpenKind_STORE_OPEN_HTTP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture.dialer.storeOpen = storeOpen
 			conn, err := fixture.dialer.dial(context.Background(), &SocketAddress{Name: SocketStoreName}, nil, false)
 			if len(finds) == 0 || finds[0].Name != SocketStoreName || finds[0].Holder == nil || Id(*finds[0].Holder) != holderId || finds[0].NameToken != nil {
 				t.Fatalf("finds %+v", finds)
@@ -776,14 +781,30 @@ func TestStorageDialChecksTheHolderBeforeOpen(t *testing.T) {
 			if !request.Restricted || request.Target != fixture.labels.Label+":"+SocketStoreName {
 				t.Errorf("open %+v", request)
 			}
+			// the StoreOpen header rides OPEN's early data: version 1, kind http
+			if !bytes.Equal(request.EarlyData, []byte{1, byte(protocol.StoreOpenKind_STORE_OPEN_HTTP)}) {
+				t.Errorf("early data %x", request.EarlyData)
+			}
 			if asked, _ := fixture.policy.asked(); len(asked) != 0 {
 				t.Errorf("a listen grant was asked: %v", asked)
 			}
 		})
 	}
 
+	// a store dialer with no StoreOpen header opens nothing
+	listener := newTestDialListener("holder")
+	fixture := newTestDialFixture(t, listener)
+	fixture.policy.listen = map[Id]bool{}
+	fixture.dialer.find = newSocketFindClient(func(ctx context.Context, args *SocketFindArgs) (*SocketFindResult, error) {
+		return &SocketFindResult{Primary: fixture.storeFindTicket(t, listener, SocketStoreAppModeIsland, storeGenesis)}, nil
+	})
+	fixture.dialer.storeHolder = &StorageHolder{SidecarId: listener.signer.sidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: storeGenesis}
+	if _, err := fixture.dialer.dial(context.Background(), &SocketAddress{Name: SocketStoreName}, nil, false); err == nil || len(fixture.opener.openedIds()) != 0 {
+		t.Errorf("a store dial with no header opened %v, %v", fixture.opener.openedIds(), err)
+	}
+
 	// Dial and a holder-less Find refuse evs/store
-	fixture := newTestDialFixture(t)
+	fixture = newTestDialFixture(t)
 	if _, err := fixture.dial(SocketStoreName); !errors.Is(err, ErrSocketDenied) {
 		t.Errorf("Dial of evs/store: %v", err)
 	}

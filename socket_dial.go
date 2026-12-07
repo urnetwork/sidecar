@@ -38,9 +38,9 @@
 // store socket in this sidecar's own network for one holder: its Find names the holder's sidecar_id, and before OPEN
 // the dialer holds the verified Hello to that sidecar, the claim to evs/store under its key with the protocol
 // evs-store, and the claim's mark and store_genesis to the ones the dial expects. No listen grant is asked: evs/store
-// takes none on any tier. The open is marked restricted, a pre-admission target, so a holder whose admission this
-// device's state does not yet hold, or that holds this device unadmitted, still reaches it (D-PROTO-25). Dial and
-// every other entry refuse the name.
+// takes none on any tier. The open carries the stream's StoreOpen header as its early data (§9.9's header row), and is
+// marked restricted, a pre-admission target, so a holder whose admission this device's state does not yet hold, or
+// that holds this device unadmitted, still reaches it (D-PROTO-25). Dial and every other entry refuse the name.
 //
 // Sidecar.DialPinned is pairing's reach (storage-pair-route; §7.9's pair row): a blinded name dialed to one pinned
 // sidecar, whose verified Hello must name it, with no listen grant asked, since an island's pairing gives its paired
@@ -175,6 +175,8 @@ type socketDialer struct {
 	skipListenGrant bool
 	// DialStoreHolder's: the holder whose evs/store alone this Dial opens to, nil for any other dial
 	storeHolder *StorageHolder
+	// DialStoreHolder's: the StoreOpen header its OPEN carries as early data (storeOpenEarlyData)
+	storeOpen []byte
 }
 
 // How one ticket ended.
@@ -402,7 +404,7 @@ func (self *socketDialer) attempt(ctx context.Context, target *socketDialTarget,
 // One ticket of evs/store: see the file header's evs/store paragraph. Every check before OPEN is the ticket's, refused.
 func (self *socketDialer) attemptStore(ctx context.Context, target *socketDialTarget, findTicket *SocketFindTicket, acceptTimeout time.Duration) *socketAttempt {
 	holder := self.storeHolder
-	if holder == nil {
+	if holder == nil || len(self.storeOpen) == 0 {
 		return &socketAttempt{kind: socketAttemptRefused}
 	}
 	ticket, err := parseSocketFindTicket(findTicket.Ticket)
@@ -436,10 +438,11 @@ func (self *socketDialer) attemptStore(ctx context.Context, target *socketDialTa
 	if err := checkSocketStoreClaim(findTicket.Claim, holder); err != nil {
 		return &socketAttempt{kind: socketAttemptRefused}
 	}
-	// no listen grant: evs/store takes none on any tier (D-SOCK-17)
+	// no listen grant: evs/store takes none on any tier (D-SOCK-17); the StoreOpen header rides the OPEN (§9.9)
 	stream, err := self.opener.open(attemptCtx, listenerClientId, &StreamOpenRequest{
 		Target:     target.streamTarget,
 		Ticket:     findTicket.Ticket,
+		EarlyData:  bytes.Clone(self.storeOpen),
 		Restricted: true,
 	})
 	return self.openAttempt(ctx, attemptCtx, stream, err, target, listenerClientId, ticket)
@@ -774,9 +777,14 @@ func (self *SocketComponent) dialShare(ctx context.Context, address *SocketAddre
 	return dialer.dial(ctx, address, nil, true)
 }
 
-// The store socket's Dial for holder (storage_dial.go's DialStoreHolder): see the file header's evs/store paragraph.
-func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolder, settings *SocketDialSettings) (*SocketConn, error) {
+// The store socket's Dial for holder (storage_dial.go's DialStoreHolder), a stream of kind: see the file header's
+// evs/store paragraph.
+func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind, settings *SocketDialSettings) (*SocketConn, error) {
 	if err := holder.check(); err != nil {
+		return nil, err
+	}
+	storeOpen, err := storeOpenEarlyData(kind)
+	if err != nil {
 		return nil, err
 	}
 	dialer, err := self.dialer()
@@ -784,6 +792,7 @@ func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolde
 		return nil, err
 	}
 	dialer.storeHolder = holder.clone()
+	dialer.storeOpen = storeOpen
 	return dialer.dial(ctx, &SocketAddress{Name: SocketStoreName}, settings, false)
 }
 
