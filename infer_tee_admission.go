@@ -119,16 +119,31 @@ type inferTeeAdmissionState struct {
 
 // Reads the selected model's evidence over the device's own tunneled TLS.
 // The signed instance-list endpoint stays available for the broker prepare.
-func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *AttestVerifier) (*inferTeeAdmission, error) {
+func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier *AttestVerifier) (*inferTeeAdmission, error) {
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
-	if verifier == nil || verifier.dialer == nil || verifier.policy == nil || verifier.clock == nil {
+	if sharedVerifier == nil || sharedVerifier.dialer == nil || sharedVerifier.policy == nil || sharedVerifier.clock == nil {
 		return nil, newInferError(InferErrorTeeUnverified, "the TEE admission has no device evidence tunnel")
 	}
-	scope, err := inferTeeScopeOf(call, verifier.settings)
+	scope, err := inferTeeScopeOf(call, sharedVerifier.settings)
 	if err != nil {
 		return nil, err
+	}
+	// Keep verification passes in the constructor's private cache for this
+	// admission. The trusted dependencies and live policy source are shared.
+	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
+		Policy:     sharedVerifier.policy,
+		Collateral: sharedVerifier.collateral,
+		Gpus:       sharedVerifier.gpus,
+		Dialer:     sharedVerifier.dialer,
+		Name:       sharedVerifier.name,
+		Settings:   sharedVerifier.settings,
+		Clock:      sharedVerifier.clock,
+		Log:        sharedVerifier.log,
+	})
+	if err != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the device could not initialize admission-scoped TEE verification")
 	}
 	if err := scope.checkPolicy(verifier); err != nil {
 		return nil, err
