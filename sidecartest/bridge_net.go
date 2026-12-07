@@ -1089,7 +1089,12 @@ type BridgeNetForwarding struct {
 // A host compiles it into the device's BridgeIdentity at its next adoption (Follow).
 func (self *BridgeNet) FileForwarding(device *BridgeNetDevice, label string) *BridgeNetForwarding {
 	self.t.Helper()
-	statement, key := self.admission.DelegationStatement("bridge forwarding "+label, nil, 0, 0)
+	statement, _ := self.admission.DelegationStatement("bridge forwarding "+label, nil, 0, 0)
+	// the forwarding key, Ed25519 until that kind of key switches (owner decision 821), of the seed the suite's
+	// Delegation from the same label takes
+	seed := sha256.Sum256(append(self.NetworkId().Bytes(), []byte("admission suite delegation bridge forwarding "+label)...))
+	key := ed25519.NewKeyFromSeed(seed[:])
+	statement.Pubkey = key.Public().(ed25519.PublicKey)
 	readerKey, err := bridgeNetReaderKey(self.NetworkId(), label)
 	if err != nil {
 		self.t.Fatal(err)
