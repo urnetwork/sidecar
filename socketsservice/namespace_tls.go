@@ -54,8 +54,25 @@
 // client retries and keeps what it held, and an unknown fact refuses, never passes. A check answers from memory and
 // never waits on the source.
 //
-// FirstListen and LastUnlisten follow nothing: §9.4's seams have no tls/ consumer. Nothing here logs a name (I-13).
-// Safe for concurrent use.
+// On Community (D-TLS-16, D-SOCK-19; owner decision 816), whose page's view is the Community view (gate_community.go)
+// and holds no grant, the grant row passes any sidecar client of the network, the view's MayListen and MayPublish
+// having let the caller in as the network's own, and the rows that are no policy stand as above: client, port, host,
+// network, screen, cert and 17.2.10's narrowing. The time box reads the registration's stated expiry
+// (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead of now and at most CommunityPublishMaxLifetime
+// ahead, ProbationPublishMaxLifetime on probation or restricted; none is refused. Each call states it again and is
+// judged again, so the heartbeat that reaches a stated expiry revokes the lease. Pro and Team, whose time box is the
+// grant's, and the system publish, which has no expiry of its own, never read what an entry states.
+// Last, tls_endpoints (SocketLiveNames, the engine's store): an entry whose name holds a live lease is a renewal and
+// always passes (STORAGE-814's section 7 reading); a new (host, port) is refused once the network's other live tls/
+// names in the listing, the system publish's never counted, are at or past the facts' TlsEndpoints. A page's entries
+// are judged before any is written, so a new name this process passed holds its endpoint until its page is written
+// (FirstListen) or its name's last lease goes (LastUnlisten), at most LiveNamesAdmitHold, and is counted beside the
+// listing's: one page cannot bring two new names in on one endpoint's room. Past that the count is a reading and no
+// fence: two first registrations at once, on one process or two, may both get in. With no store set every Community
+// entry refuses, the closed direction. The system publish keeps its own lines and takes no unit.
+//
+// FirstListen and LastUnlisten only let go of the hold a Community name's first pass left: §9.4's seams have no other
+// tls/ consumer. Nothing here logs a name (I-13). Safe for concurrent use.
 
 package socketsservice
 
@@ -117,6 +134,13 @@ type TlsNamespaceSettings struct {
 	// The least time between two of one sidecar's synchronous reads for a claim above the facts' (17.2.10's "once a
 	// page a sidecar"). Positive.
 	FactsRereadInterval time.Duration
+	// The longest Community's tls_endpoints row waits on the store for an entry's two reads; past it the page
+	// answers unavailable. Positive.
+	LiveNamesReadTimeout time.Duration
+	// The longest a new tls/ name this process passed on Community holds its endpoint beside the listing's live names:
+	// time for the page that carries it to be written, so the entries after it, on its page or another's, count it.
+	// The hold ends sooner, when the page's write reports the name's first lease. Positive.
+	LiveNamesAdmitHold time.Duration
 }
 
 // §13.9's numbers and plan-SOCK-gate-data's refresh.
@@ -134,6 +158,8 @@ func DefaultTlsNamespaceSettings() *TlsNamespaceSettings {
 		ScreenVerdictMaxCount:       1024,
 		CertifiedMargin:             sidecar.DefaultTlsFrontSettings().CertifiedMargin,
 		FactsRereadInterval:         1 * time.Second,
+		LiveNamesReadTimeout:        5 * time.Second,
+		LiveNamesAdmitHold:          5 * time.Second,
 	}
 }
 
@@ -166,6 +192,10 @@ func (self *TlsNamespaceSettings) Validate() error {
 		return fmt.Errorf("%w: tls.certified_margin", ErrSocketsSettingsRefused)
 	case self.FactsRereadInterval <= 0:
 		return fmt.Errorf("%w: tls.facts_reread_interval", ErrSocketsSettingsRefused)
+	case self.LiveNamesReadTimeout <= 0:
+		return fmt.Errorf("%w: tls.live_names_read_timeout", ErrSocketsSettingsRefused)
+	case self.LiveNamesAdmitHold <= 0:
+		return fmt.Errorf("%w: tls.live_names_admit_hold", ErrSocketsSettingsRefused)
 	}
 	for _, port := range self.Ports {
 		if name, namespace, err := sidecar.ParseSocketName(tlsNamespaceNamePrefix + port + "/www"); err != nil ||
@@ -190,6 +220,12 @@ type TlsListenFacts struct {
 	// The end of §20.7's 14 days from the network's leaving Pro or Team, through which it keeps its standing grants
 	// (QD-107); zero when its tier did not fall.
 	StandingGrantsEndTime time.Time `json:"standing_grants_end_time,omitzero"`
+	// §20.7's tls_endpoints for the network, its tier's and rows' after its standing, as the grant activation check
+	// reads it (model.CheckGrantActivationLimits): what Community's live tls/ names are counted against (D-TLS-16).
+	// Negative for no limit, which api answers while the limits ship dark and for Pro and Team, which count theirs at
+	// grant activation and never read it here; 0, as facts from a source that does not read it hold, takes no new
+	// endpoint.
+	TlsEndpoints int64 `json:"tls_endpoints"`
 	// Whether the network has a mail_network row (§15.15), which §13.9's system publish needs.
 	MailNetwork bool `json:"mail_network"`
 	// The network's live certificates: its issued network_tls_cert rows not past not_after (cert-1), by what they
@@ -359,6 +395,10 @@ type tlsListenFactsEntry struct {
 	readTime time.Time
 	// ScreenHost's verdict by host, under facts, dropped with each read.
 	hostScreenVerdicts map[string]sidecar.ScreenVerdict
+	// Community: when this process passed each tls/ name that was not live in the listing yet, kept until its page is
+	// written and at most LiveNamesAdmitHold (countEndpoints, releaseName). At most the network's tls_endpoints
+	// names, since a new name passes only below it.
+	nameHoldTimes map[string]time.Time
 }
 
 // tls/'s hooks. NewTlsNamespaceHooks makes them; register them with SocketsService.RegisterNamespace under
@@ -380,6 +420,17 @@ type TlsNamespaceHooks struct {
 	sidecarRereadTimes map[tlsListenRereadKey]time.Time
 	// Where a scope host's scope and consent are read (SetScopeConsent); nil refuses every scope host.
 	scopes SocketScopeConsent
+	// Where Community's live tls/ names are read (SetLiveNames); nil refuses every Community entry.
+	liveNames SocketLiveNames
+}
+
+// What Community's tls_endpoints row reads (D-TLS-16, D-SOCK-19), which every SocketStore is: a name's live leases,
+// which make its entry a renewal, and how many other live tls/ names the network's listing holds.
+type SocketLiveNames interface {
+	// See SocketStore.
+	ListListeners(ctx context.Context, networkId connect.Id, nameKey []byte) ([]*SocketStoreListener, error)
+	// See SocketStore.
+	CountLiveNames(ctx context.Context, networkId connect.Id, prefix string, exclude []string) (int, error)
 }
 
 // Who a synchronous read is rationed to.
@@ -716,6 +767,9 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 	if check.View == nil {
 		return tlsListenRefused("no view")
 	}
+	if socketCommunityViewOf(check.View) {
+		return self.validateCommunityListen(ctx, check, sidecarId, host, screenHost)
+	}
 	now := self.clock.Now()
 	request := &SocketGateRequest{
 		NetworkId:       check.NetworkId,
@@ -767,6 +821,169 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 	}
 	check.Registration.CertifiedNames, check.Registration.AcmeNames = certifiedNames, acmeNames
 	return nil
+}
+
+// D-TLS-16's rows for a Community entry, past the client, port and host rows ValidateListen ran: the grant row passes
+// the network's own sidecar client, which the Community view's MayListen let in and MayPublish allows; then network,
+// the time box on the registration's stated expiry, screen, cert, 17.2.10's narrowing, and last tls_endpoints, the
+// one row that reads the store.
+func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, check *SocketListenCheck, sidecarId connect.Id, host string, screenHost string) error {
+	now := self.clock.Now()
+	request := &SocketGateRequest{
+		NetworkId:       check.NetworkId,
+		CallerClientId:  check.ListenerClientId,
+		CallerNetworkId: check.NetworkId,
+		SubjectClientId: check.ListenerClientId,
+		SidecarId:       &sidecarId,
+		Name:            check.Name,
+	}
+	if check.Listen == nil || !check.Listen.Allowed {
+		return tlsListenRefused("no listen")
+	}
+	if publish := check.View.MayPublish(request, now); publish == nil || !publish.Allowed {
+		return tlsListenRefused("no publish")
+	}
+	facts, loaded := self.facts(check.NetworkId, now)
+	if !loaded {
+		return fmt.Errorf("%w: no listen facts yet", ErrSocketListenUnavailable)
+	}
+	if facts.hosted(sidecarId) {
+		return tlsListenRefused("a URnetwork-run client")
+	}
+	if !facts.Verified {
+		return tlsListenRefused("an unverified network")
+	}
+	// time box: the registration's stated expiry, never none
+	var lifetimeCap time.Duration
+	switch facts.Standing {
+	case sidecar.AbuseStandingProbation, sidecar.AbuseStandingRestricted:
+		lifetimeCap = self.settings.ProbationPublishMaxLifetime
+	case sidecar.AbuseStandingStandard, sidecar.AbuseStandingTrusted:
+		lifetimeCap = self.settings.CommunityPublishMaxLifetime
+	default:
+		return tlsListenRefused("no publishing in the network's standing")
+	}
+	statedMillis := check.Registration.GrantExpireMillis
+	if statedMillis <= now.UnixMilli() || lifetimeCap < time.UnixMilli(statedMillis).Sub(now) {
+		return tlsListenRefused("a registration past its time box")
+	}
+	if host != tlsNamespaceApexHost && self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
+		return tlsListenRefused("a host the screen does not allow")
+	}
+	acmeOnly := tlsAcmeOnlyRegistration(check.Registration)
+	if !acmeOnly && !facts.Certified(sidecarId, host, now) {
+		return tlsListenRefused("no unexpired certificate")
+	}
+	certifiedNames, acmeNames := self.narrow(ctx, check, sidecarId, host, facts, now)
+	if acmeOnly && len(acmeNames) == 0 {
+		return tlsListenRefused("an acme-tls/1-only registration holding no claim")
+	}
+	if err := self.countEndpoints(ctx, check.NetworkId, check.Name, facts.TlsEndpoints, now); err != nil {
+		return err
+	}
+	check.Registration.CertifiedNames, check.Registration.AcmeNames = certifiedNames, acmeNames
+	return nil
+}
+
+// §20.7's tls_endpoints on Community (D-TLS-16, D-SOCK-19) for the entry name at now, against limit, negative for
+// none. A name that holds a live lease is a renewal and passes whatever the limit became. A new name is refused once
+// the network's other endpoints are at or past limit: its other live tls/ names in the listing, the system publish's
+// never counted, and the names this process passed as new within LiveNamesAdmitHold, whose page may not be written
+// yet; one that passes is held in turn. A store that does not answer answers unavailable.
+func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId connect.Id, name string, limit int64, now time.Time) error {
+	if limit < 0 {
+		return nil
+	}
+	liveNames := func() SocketLiveNames {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.liveNames
+	}()
+	if liveNames == nil {
+		return tlsListenRefused("no endpoint count")
+	}
+	heldNames, held := self.heldNames(networkId, name, now)
+	if held {
+		// passed as new moments ago: it keeps the endpoint it holds while its page is written
+		return nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, self.settings.LiveNamesReadTimeout)
+	defer cancel()
+	listeners, err := liveNames.ListListeners(readCtx, networkId, []byte(name))
+	if err != nil {
+		return fmt.Errorf("%w: the endpoint's leases: %w", ErrSocketListenUnavailable, err)
+	}
+	if 0 < len(listeners) {
+		return nil
+	}
+	// the held names are counted from memory, whether the listing holds them yet or not
+	exclude := append([]string{name, sidecar.SocketSystemPublishName}, heldNames...)
+	others, err := liveNames.CountLiveNames(readCtx, networkId, tlsNamespaceNamePrefix, exclude)
+	if err != nil {
+		return fmt.Errorf("%w: the endpoint count: %w", ErrSocketListenUnavailable, err)
+	}
+	if limit <= int64(others)+int64(len(heldNames)) {
+		return tlsListenRefused("a new endpoint past tls_endpoints")
+	}
+	self.holdName(networkId, name, now)
+	return nil
+}
+
+// The network's tls/ names this process holds at now other than name, sorted, and whether it holds name: each was
+// passed as new within LiveNamesAdmitHold and its page's write has not been reported. Holds that ran out are
+// dropped.
+func (self *TlsNamespaceHooks) heldNames(networkId connect.Id, name string, now time.Time) (heldNames []string, held bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry := self.networkEntries[networkId]
+	if entry == nil {
+		return nil, false
+	}
+	for heldName, holdTime := range entry.nameHoldTimes {
+		switch {
+		case self.settings.LiveNamesAdmitHold <= now.Sub(holdTime):
+			delete(entry.nameHoldTimes, heldName)
+		case heldName == name:
+			held = true
+		default:
+			heldNames = append(heldNames, heldName)
+		}
+	}
+	slices.Sort(heldNames)
+	return heldNames, held
+}
+
+// Holds name's endpoint in the network from now, for LiveNamesAdmitHold. A network whose entry was let go of holds
+// nothing: its next check reads its facts again first.
+func (self *TlsNamespaceHooks) holdName(networkId connect.Id, name string, now time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry := self.networkEntries[networkId]
+	if entry == nil {
+		return
+	}
+	if entry.nameHoldTimes == nil {
+		entry.nameHoldTimes = map[string]time.Time{}
+	}
+	entry.nameHoldTimes[name] = now
+}
+
+// Lets go of the hold on name's endpoint in the network, if this process holds one: its page was written, so the
+// listing counts it from here, or its last lease went.
+func (self *TlsNamespaceHooks) releaseName(networkId connect.Id, name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.networkEntries[networkId]; entry != nil {
+		delete(entry.nameHoldTimes, name)
+	}
+}
+
+// Gives the hooks the store Community's live tls/ names are read from, the engine's own SocketStore. nil, or never
+// set, refuses every Community entry.
+func (self *TlsNamespaceHooks) SetLiveNames(liveNames SocketLiveNames) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.liveNames = liveNames
 }
 
 // Gives the hooks the source a scope host's scope and consent are read from (TLS-M6-03): the sockets gate, which reads
@@ -895,8 +1112,14 @@ func (self *TlsNamespaceHooks) validateSystemPublish(check *SocketListenCheck, s
 	return nil
 }
 
-// See SocketNamespaceHooks: nothing follows a tls/ name's first listener.
-func (self *TlsNamespaceHooks) FirstListen(networkId connect.Id, name string) {}
+// See SocketNamespaceHooks: the name's page was written, so the listing holds its endpoint and the hold its first
+// pass left on Community ends (countEndpoints). Nothing else follows a tls/ name's first listener.
+func (self *TlsNamespaceHooks) FirstListen(networkId connect.Id, name string) {
+	self.releaseName(networkId, name)
+}
 
-// See SocketNamespaceHooks: nothing follows a tls/ name's last listener.
-func (self *TlsNamespaceHooks) LastUnlisten(networkId connect.Id, name string) {}
+// See SocketNamespaceHooks: the name's endpoint is free, so any hold on it ends. Nothing else follows a tls/ name's
+// last listener.
+func (self *TlsNamespaceHooks) LastUnlisten(networkId connect.Id, name string) {
+	self.releaseName(networkId, name)
+}

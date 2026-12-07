@@ -268,6 +268,12 @@ type SocketStore interface {
 	// one. count bounds what one call examines, so a page may come back short or empty with a cursor.
 	// The sweep's claim is no name, and never listed.
 	ListNames(ctx context.Context, networkId connect.Id, cursor string, count int) ([]*sidecar.SocketListName, string, error)
+	// How many names of the network's listing (sock-4) begin prefix and hold a live lease at the store's now, each
+	// name once, leaving out every name in exclude: what Community's tls_endpoints counts a new tls/ name against at
+	// ValidateListen (D-TLS-16, D-SOCK-19), an HSCAN MATCH over {sn_<network_id>}names on Redis. Edge names only,
+	// never a token path, and the sweep's claim never. A count is a reading, not a fence: two first registrations
+	// at once may both pass it.
+	CountLiveNames(ctx context.Context, networkId connect.Id, prefix string, exclude []string) (int, error)
 	// §6.10.1's pair: field dialerClientId of {svc_<listenerClientId>}, holding the grant's expiry in
 	// milliseconds, 0 for none, for ttl, which the engine caps (§9.6). A second write replaces the first
 	// and its ttl. Written only at or above a live floor: below it, wrote is false and floor is the floor's

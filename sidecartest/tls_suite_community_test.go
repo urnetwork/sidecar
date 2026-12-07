@@ -1,0 +1,343 @@
+// §22.5's §13 row for a Community network (D-TLS-16's sockets part, D-SOCK-19; owner decision 816; storage-community-tls)
+// across components on T2's fakes: the sockets engine as a process of the Net on the production gate, whose direct
+// source says the network keeps its log in a local store (socket_suite_community_test.go's world), with tls/'s
+// ValidateListen registered over facts the test sets and reading live names from the engine's own store. No grant is
+// read: any sidecar client of the network publishes, the registration's stated expiry is the time box, and its live
+// tls/ names are counted against the facts' tls_endpoints.
+//
+//   - One endpoint passes and a second (host, port) is refused at a limit of 1, on another page or on the first's own,
+//     while a second listener on the first name, a renewal of its endpoint, passes, and so does the first listener's
+//     next heartbeat.
+//   - A registration stating 8 days is refused and one stating 7 passes; one stating none is refused; a lease is
+//     revoked at the heartbeat that reaches the expiry it stated.
+//   - An edge's Find of a live name gets a ticket at policy_version 0 with no grant, and none once the heartbeat at the
+//     stated expiry has revoked the lease.
+//   - An unverified network publishes nothing.
+//
+// Nothing sleeps: the facts are read through LoadFacts, and time is the Net's FakeClock.
+
+package sidecartest_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"fmt"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/socketsservice"
+)
+
+// The Community world with tls/ open over facts the test sets.
+type tlsCommunityWorld struct {
+	*socketCommunityWorld
+	hooks *socketsservice.TlsNamespaceHooks
+
+	stateLock sync.Mutex
+	facts     *socketsservice.TlsListenFacts
+}
+
+// A verified Community network at a tls_endpoints of 1, whose clients each hold the network's pair, given as made.
+func newTlsCommunityWorld(t *testing.T) *tlsCommunityWorld {
+	t.Helper()
+	world := &tlsCommunityWorld{socketCommunityWorld: newSocketCommunityWorld(t)}
+	world.facts = &socketsservice.TlsListenFacts{
+		Verified:     true,
+		Standing:     sidecar.AbuseStandingStandard,
+		Tier:         "free",
+		TlsEndpoints: 1,
+	}
+	source := socketsservice.TlsListenFactsFunc(func(ctx context.Context, networkId connect.Id) (*socketsservice.TlsListenFacts, error) {
+		if networkId != world.networkId {
+			return nil, fmt.Errorf("no such network")
+		}
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		return world.facts, nil
+	})
+	hooks, err := socketsservice.NewTlsNamespaceHooks(world.ctx, source, world.net.Clock(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	hooks.SetLiveNames(world.store)
+	world.hooks = hooks
+	if err := world.engine.RegisterNamespace(sidecar.SocketNamespaceTls, hooks); err != nil {
+		t.Fatal(err)
+	}
+	world.loadFacts()
+	return world
+}
+
+// Has the source answer change's copy of the facts, and the hooks read them.
+func (self *tlsCommunityWorld) setFacts(change func(facts *socketsservice.TlsListenFacts)) {
+	self.t.Helper()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		facts := *self.facts
+		change(&facts)
+		self.facts = &facts
+	}()
+	self.loadFacts()
+}
+
+func (self *tlsCommunityWorld) loadFacts() {
+	self.t.Helper()
+	if err := self.hooks.LoadFacts(self.ctx, self.networkId); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// A client of the network holding the network's pair until a day from now.
+func (self *tlsCommunityWorld) newCertifiedClient() *socketCommunityClient {
+	self.t.Helper()
+	client := self.newClient(self.networkId)
+	notAfter := self.net.Clock().Now().Add(24 * time.Hour)
+	self.setFacts(func(facts *socketsservice.TlsListenFacts) {
+		facts.Certs = append(append([]*socketsservice.TlsListenCert(nil), facts.Certs...),
+			&socketsservice.TlsListenCert{SidecarId: client.sidecarId, NotAfter: notAfter, NetworkPair: true})
+	})
+	return client
+}
+
+// client's http registration of name stating expires from now, 0 stating none, with a claim its own key signs.
+func (self *tlsCommunityWorld) tlsRegistration(client *socketCommunityClient, name string, expires time.Duration) *sidecar.SocketRegistration {
+	self.t.Helper()
+	listenId := connect.NewId()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.SocketRegistrationClaim{
+		NetworkId: client.networkId.Bytes(),
+		Name:      name,
+		ListenId:  listenId.Bytes(),
+		Protocol:  "tls",
+		AppMode:   "http",
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	claim, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+		Body:      body,
+		Signature: ed25519.Sign(client.key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	registration := &sidecar.SocketRegistration{
+		Name:       name,
+		ListenId:   &listenId,
+		Protocol:   "tls",
+		AppMode:    "http",
+		Alpn:       []string{"h2", "http/1.1"},
+		Weight:     100,
+		MaxStreams: 256,
+		Serving:    true,
+		Claim:      claim,
+	}
+	if expires != 0 {
+		registration.GrantExpireMillis = self.net.Clock().Now().Add(expires).UnixMilli()
+	}
+	return registration
+}
+
+// Each entry's status on client's whole-set page, its registrations in name order.
+func (self *tlsCommunityWorld) statuses(client *socketCommunityClient, setVersion uint64, registrations ...*sidecar.SocketRegistration) []sidecar.SocketRegistrationStatus {
+	self.t.Helper()
+	code, result := self.register(client, setVersion, registrations...)
+	if code != http.StatusOK || result.Error != nil || len(result.Statuses) != len(registrations) {
+		self.t.Fatalf("the page answered %d, %+v", code, result)
+	}
+	return result.Statuses
+}
+
+// The one entry's status on client's whole-set page.
+func (self *tlsCommunityWorld) status(client *socketCommunityClient, setVersion uint64, registration *sidecar.SocketRegistration) sidecar.SocketRegistrationStatus {
+	self.t.Helper()
+	return self.statuses(client, setVersion, registration)[0]
+}
+
+// Moves the clock past the hold a new name's pass left, less than a lease.
+func (self *tlsCommunityWorld) advancePastHolds() {
+	self.net.Clock().Advance(socketsservice.DefaultTlsNamespaceSettings().LiveNamesAdmitHold)
+}
+
+func TestTlsSuiteCommunityCountsEndpoints(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	first := world.newCertifiedClient()
+	second := world.newCertifiedClient()
+	blog := world.tlsRegistration(first, "tls/443/blog", time.Hour)
+	if status := world.status(first, 1, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("the first endpoint answered %s", status)
+	}
+	if status := world.status(second, 1, world.tlsRegistration(second, "tls/443/shop", time.Hour)); status != sidecar.SocketRegistrationStatusDenied {
+		t.Fatalf("a second endpoint at a limit of 1 answered %s", status)
+	}
+	// the same once the first's hold has ended and the listing alone holds it
+	world.advancePastHolds()
+	if status := world.status(second, 2, world.tlsRegistration(second, "tls/443/shop", time.Hour)); status != sidecar.SocketRegistrationStatusDenied {
+		t.Fatalf("a second endpoint beside a live one answered %s", status)
+	}
+	// a second listener of the live endpoint takes no new unit, and the first's heartbeat is a renewal
+	if status := world.status(second, 3, world.tlsRegistration(second, "tls/443/blog", time.Hour)); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("a second listener of the live endpoint answered %s", status)
+	}
+	if status := world.status(first, 2, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("the first endpoint's renewal answered %s", status)
+	}
+	// a limit raised takes the second endpoint
+	world.setFacts(func(facts *socketsservice.TlsListenFacts) { facts.TlsEndpoints = 2 })
+	if status := world.status(second, 4, world.tlsRegistration(second, "tls/443/shop", time.Hour)); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("a second endpoint at a limit of 2 answered %s", status)
+	}
+	// and lowered again, both live endpoints renew while a third is refused
+	world.setFacts(func(facts *socketsservice.TlsListenFacts) { facts.TlsEndpoints = 1 })
+	world.advancePastHolds()
+	if status := world.status(first, 3, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("a renewal past a lowered limit answered %s", status)
+	}
+	third := world.newCertifiedClient()
+	if status := world.status(third, 1, world.tlsRegistration(third, "tls/8443/blog", time.Hour)); status != sidecar.SocketRegistrationStatusDenied {
+		t.Fatalf("a third endpoint past a lowered limit answered %s", status)
+	}
+}
+
+// One page's entries are judged before any is written: of two new names on a page at a limit of 1, the first takes
+// the endpoint and the second is refused, and the network's listing then holds the one.
+func TestTlsSuiteCommunityCountsAPagesOwnEntries(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	client := world.newCertifiedClient()
+	statuses := world.statuses(client, 1,
+		world.tlsRegistration(client, "tls/443/blog", time.Hour),
+		world.tlsRegistration(client, "tls/443/shop", time.Hour),
+	)
+	if statuses[0] != sidecar.SocketRegistrationStatusOk || statuses[1] != sidecar.SocketRegistrationStatusDenied {
+		t.Fatalf("two new names on one page at a limit of 1 answered %s", statuses)
+	}
+	live, err := world.store.CountLiveNames(world.ctx, world.networkId, "tls/", nil)
+	if err != nil || live != 1 {
+		t.Fatalf("the listing holds %d live tls/ names, %v", live, err)
+	}
+}
+
+func TestTlsSuiteCommunityHoldsTheStatedExpiry(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	client := world.newCertifiedClient()
+	if status := world.status(client, 1, world.tlsRegistration(client, "tls/443/blog", 8*24*time.Hour)); status != sidecar.SocketRegistrationStatusDenied {
+		t.Fatalf("8 days answered %s", status)
+	}
+	if status := world.status(client, 2, world.tlsRegistration(client, "tls/443/blog", 0)); status != sidecar.SocketRegistrationStatusDenied {
+		t.Fatalf("no stated expiry answered %s", status)
+	}
+	if status := world.status(client, 3, world.tlsRegistration(client, "tls/443/blog", 7*24*time.Hour)); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("7 days answered %s", status)
+	}
+	// on probation the box is 24 h
+	world.setFacts(func(facts *socketsservice.TlsListenFacts) { facts.Standing = sidecar.AbuseStandingProbation })
+	if status := world.status(client, 4, world.tlsRegistration(client, "tls/443/blog", 25*time.Hour)); status == sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("25 h on probation answered %s", status)
+	}
+	if status := world.status(client, 5, world.tlsRegistration(client, "tls/443/blog", 24*time.Hour)); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("24 h on probation answered %s", status)
+	}
+}
+
+// The time box holds at every heartbeat: a lease whose registration stated 30 s is revoked by the heartbeat that
+// reaches them, within its 45 s lease.
+func TestTlsSuiteCommunityRevokesAtTheStatedExpiry(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	client := world.newCertifiedClient()
+	blog := world.tlsRegistration(client, "tls/443/blog", 30*time.Second)
+	if status := world.status(client, 1, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("30 s answered %s", status)
+	}
+	world.net.Clock().Advance(15 * time.Second)
+	if status := world.status(client, 2, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("a heartbeat before the stated expiry answered %s", status)
+	}
+	world.net.Clock().Advance(15 * time.Second)
+	if status := world.status(client, 3, blog); status != sidecar.SocketRegistrationStatusRevoked {
+		t.Fatalf("the heartbeat at the stated expiry answered %s", status)
+	}
+	live, err := world.store.CountLiveNames(world.ctx, world.networkId, "tls/", nil)
+	if err != nil || live != 0 {
+		t.Fatalf("the listing holds %d live tls/ names, %v", live, err)
+	}
+}
+
+// An urnetwork-edge caller's Find of name in the network, as tlsedge sends it with its K client ids.
+func (self *tlsCommunityWorld) edgeFind(name string) *sidecar.SocketFindResult {
+	self.t.Helper()
+	now := self.net.Clock().Now()
+	token := self.net.Fakes().Authenticator.Issue(&sidecar.Principal{
+		NetworkId: self.edgeNetworkId,
+		ClientId:  connect.NewId(),
+		Audience:  socketsservice.SocketsAudience,
+		IssuedAt:  now,
+		ExpiresAt: now.Add(time.Hour),
+	})
+	networkId := self.networkId
+	edgeClientId := connect.NewId()
+	result := &sidecar.SocketFindResult{}
+	code := self.call(http.MethodPost, "/socket/find", token, &sidecar.SocketFindArgs{
+		Name:      name,
+		NetworkId: &networkId,
+		ClientIds: []*connect.Id{&edgeClientId},
+		Alpn:      []string{"h2"},
+	}, result)
+	if code != http.StatusOK {
+		self.t.Fatalf("the edge's Find answered %d", code)
+	}
+	return result
+}
+
+// D-TLS-16's Find: a live registration of the host is found on membership alone, its ticket naming nothing of §8, and
+// the revocation at the heartbeat that reaches its stated expiry ends it, so the next Find signs nothing.
+func TestTlsSuiteCommunityEdgeFindsALiveName(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	client := world.newCertifiedClient()
+	blog := world.tlsRegistration(client, "tls/443/blog", 30*time.Second)
+	if status := world.status(client, 1, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("30 s answered %s", status)
+	}
+	found := world.edgeFind("tls/443/blog")
+	if found.Error != nil || found.Primary == nil {
+		t.Fatalf("the edge's Find answered %+v", found)
+	}
+	ticket, err := sidecar.VerifySocketTicket(found.Primary.Ticket, world.ticketKeys.VerifyKeys(), uint64(world.net.Clock().Now().UnixMilli()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ticket.GetPolicyVersion() != 0 || len(ticket.GetGrantId()) != 0 {
+		t.Fatalf("the ticket carries policy_version %d and grant %x", ticket.GetPolicyVersion(), ticket.GetGrantId())
+	}
+	if !bytesEqualId(ticket.GetListenerClientId(), client.clientId) {
+		t.Fatal("the ticket names another listener")
+	}
+	// the heartbeat at the stated expiry revokes the lease, and the Find after it signs nothing
+	world.net.Clock().Advance(30 * time.Second)
+	if status := world.status(client, 2, blog); status != sidecar.SocketRegistrationStatusRevoked {
+		t.Fatalf("the heartbeat at the stated expiry answered %s", status)
+	}
+	found = world.edgeFind("tls/443/blog")
+	if found.Error == nil || found.Error.Code != sidecar.SocketErrorCodeNoListener || found.Primary != nil {
+		t.Fatalf("after the revocation the edge's Find answered %+v", found)
+	}
+}
+
+func TestTlsSuiteCommunityUnverifiedPublishesNothing(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	client := world.newCertifiedClient()
+	world.setFacts(func(facts *socketsservice.TlsListenFacts) { facts.Verified = false })
+	if status := world.status(client, 1, world.tlsRegistration(client, "tls/443/blog", time.Hour)); status != sidecar.SocketRegistrationStatusDenied {
+		t.Fatalf("an unverified network answered %s", status)
+	}
+}
