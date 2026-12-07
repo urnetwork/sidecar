@@ -34,7 +34,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"errors"
@@ -191,12 +190,12 @@ type bridgeNetForwarderKeys struct {
 
 var _ sidecar.ForwarderKeys = (*bridgeNetForwarderKeys)(nil)
 
-func (self *bridgeNetForwarderKeys) Delegation() ([sha256.Size]byte, ed25519.PublicKey, bool) {
-	return [sha256.Size]byte(self.forwarding.DelegationId), self.forwarding.Key.Public().(ed25519.PublicKey), true
+func (self *bridgeNetForwarderKeys) Delegation() ([sha256.Size]byte, []byte, bool) {
+	return [sha256.Size]byte(self.forwarding.DelegationId), self.forwarding.Key.PublicKey(), true
 }
 
-func (self *bridgeNetForwarderKeys) Sign(message []byte) ([]byte, error) {
-	return SigningKeyOf(self.forwarding.Key).SignMessage(message), nil
+func (self *bridgeNetForwarderKeys) Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error) {
+	return self.forwarding.Key.Sign(purpose, signedType, body)
 }
 
 func (self *bridgeNetForwarderKeys) ReaderKeys() ([]sidecar.ForwarderReaderKey, error) {

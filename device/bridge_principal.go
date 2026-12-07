@@ -81,11 +81,11 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 	}
 	self.principalVerifiedCount.Add(1)
 	// the state holds each key's hash alone (D-TEAM-44): the key is the one the delegation carries in Signed.public_key,
-	// and only where its bridge.SigningKeyHash is the subject's, so a key the delegation does not carry, or another's,
-	// admits nothing (§17.9's verify: never by trying keys)
+	// and only where it is the kind of key the signer's path takes and its bridge.SigningKeyHash is the subject's, so a
+	// key the delegation does not carry, or another's, admits nothing (§17.9's verify: never by trying keys)
 	carried := bridgeCarriedSigningKey(delegationBytes, self.settings.WindowDelegation)
-	keyByHash := func(keyHash []byte) []byte {
-		if carried == nil || len(keyHash) != bridge.SigningKeyHashSize {
+	keyByHash := func(keyHash []byte, keyByteCount int) []byte {
+		if len(carried) != keyByteCount || len(keyHash) != bridge.SigningKeyHashSize {
 			return nil
 		}
 		if carriedHash := bridge.SigningKeyHash(carried); [bridge.SigningKeyHashSize]byte(keyHash) != carriedHash {
@@ -107,7 +107,8 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 			if subject == nil || !subject.admitted || !subject.hasIdentity {
 				return nil, false
 			}
-			key := keyByHash(subject.identityKeySha256)
+			// an identity key, the seam's until identity keys switch
+			key := keyByHash(subject.identityKeySha256, bridge.SigningPublicKeyByteCount)
 			return key, key != nil
 		},
 		ForwardingKey: func(delegationId []byte) ([]byte, []byte, bool) {
@@ -118,7 +119,8 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 			if subject == nil || !subject.forwardAdmitted() {
 				return nil, nil, false
 			}
-			key := keyByHash(subject.forwardKeySha256)
+			// a forwarding key, a double signing key (§6.9; owner decision 821)
+			key := keyByHash(subject.forwardKeySha256, bridge.SigningPublicKeySize)
 			return subject.sidecarId[:], key, key != nil
 		},
 		Settings: self.settings.WindowDelegation,
@@ -145,7 +147,7 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 }
 
 // The signing key a delegation's Signed carries in public_key, or nil for bytes over the settings' bound, that do not
-// decode, or that carry no key of the seam's length. Only the caller's hash check makes it a key anything verifies under.
+// decode, or that carry no key. Only the caller's length and hash checks make it a key anything verifies under.
 func bridgeCarriedSigningKey(delegationBytes []byte, settings *bridge.WindowDelegationSettings) []byte {
 	if settings == nil {
 		settings = bridge.DefaultWindowDelegationSettings()
@@ -154,7 +156,7 @@ func bridgeCarriedSigningKey(delegationBytes []byte, settings *bridge.WindowDele
 		return nil
 	}
 	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(delegationBytes, signed); err != nil || len(signed.GetPublicKey()) != bridge.SigningPublicKeyByteCount {
+	if err := proto.Unmarshal(delegationBytes, signed); err != nil || len(signed.GetPublicKey()) == 0 {
 		return nil
 	}
 	return signed.GetPublicKey()
