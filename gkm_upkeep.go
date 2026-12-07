@@ -877,12 +877,20 @@ func (self *Sidecar) GkmApiArgs() (*GkmApiArgs, error) {
 	if self.enrolledNetworkId() == nil || self.sidecarApi == nil {
 		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
 	}
+	// the store handle's gkm endpoint: today's url, transport and tokens on hosted, the device's own service on an
+	// island it holds (sidecar_store_handle.go)
+	handle := self.CurrentStore()
+	if err := handle.Err(); err != nil {
+		return nil, err
+	}
+	endpoint := handle.Gkm()
 	return &GkmApiArgs{
-		GkmUrl:              self.settings.GkmUrl,
-		Transport:           self.sidecarApi.Transport(),
-		ServiceToken:        self.ServiceToken,
-		GrantedServiceToken: self.GrantedServiceToken,
-		ForgetServiceToken:  self.ForgetServiceToken,
+		GkmUrl:              endpoint.Url,
+		Transport:           endpoint.Transport,
+		ServiceToken:        GkmServiceTokenFunction(endpoint.Token),
+		GrantedServiceToken: endpoint.GrantedToken,
+		ForgetServiceToken:  GkmForgetServiceTokenFunction(endpoint.ForgetToken),
+		PeerAuthenticated:   endpoint.PeerAuthenticated,
 		Settings:            self.settings.Gkm,
 		Clock:               self.clock,
 	}, nil

@@ -1,0 +1,594 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// The switch rules (storage_current_switch.go; D-EVS-80, D-TEAM-37): Current follows the tier and the designation at
+// once, and InUse moves from one store to another only at a join, at the end of a move this device runs, or where a
+// 409 MOVED or local_store_moved is followed to the store Current names. A re-read of Current moves InUse between no
+// two stores; an answer that names another store than Current, a holder a listing alone claims among them, is
+// refused; and the evs and log clients hand the moved answer on as the claim FollowStoreMoved reads. Synthetic values
+// only.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"sync"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A Community device of testNetworkId whose limits api answered, with no store indexer: its island is in use. The
+// answer's second value is the device's sidecar_id.
+func newStorageCurrentTestSidecar(t *testing.T) (*Sidecar, Id) {
+	t.Helper()
+	instance, _, _ := enrolledInstance(t)
+	deviceId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, deviceId)
+	// a remote store this test never dials: its dial finds no listener
+	sidecar.setStorageRemoteDial(func(holder *StorageHolder) StorageHolderDial {
+		return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
+		}
+	})
+	storageCurrentTestCloseRemotes(t, sidecar)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	return sidecar, deviceId
+}
+
+// Closes every remote store sidecar dialed as the test ends.
+func storageCurrentTestCloseRemotes(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	tracker := sidecar.storeTracker()
+	t.Cleanup(func() {
+		tracker.stateLock.Lock()
+		remotes := tracker.remotes
+		tracker.remotes = nil
+		tracker.stateLock.Unlock()
+		for _, remote := range remotes {
+			remote.close()
+		}
+	})
+}
+
+// Names holderId, as name, the network's store indexer from now on.
+func storageCurrentTestDesignate(sidecar *Sidecar, holderId Id, name string) {
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) {
+		id := holderId
+		return &id, name, true
+	})
+}
+
+// A store's Genesis hash named by label.
+func storageCurrentTestGenesis(label string) []byte {
+	sum := sha256.Sum256([]byte("storage current test genesis " + label))
+	return sum[:]
+}
+
+// The handles a Sidecar's store listeners heard, in order.
+type storageCurrentTestHeard struct {
+	stateLock sync.Mutex
+	refs      []StorageStoreRef
+}
+
+func (self *storageCurrentTestHeard) listen(sidecar *Sidecar) {
+	sidecar.AddStoreListener(func(handle *StorageStoreHandle) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.refs = append(self.refs, handle.Ref())
+	})
+}
+
+func (self *storageCurrentTestHeard) heard() []StorageStoreRef {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return append([]StorageStoreRef{}, self.refs...)
+}
+
+// Whether ref names mode's store of holderId, nil for hosted's none.
+func storageCurrentTestIs(ref StorageStoreRef, mode StorageMode, holderId *Id) bool {
+	if ref.Mode != mode || (ref.HolderId == nil) != (holderId == nil) {
+		return false
+	}
+	return holderId == nil || *ref.HolderId == *holderId
+}
+
+func TestStorageCurrentSwitchRefreshMovesNoStore(t *testing.T) {
+	self, holder, other := evsTestId("this device"), evsTestId("holder"), evsTestId("another holder")
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	unread := StorageStoreRef{}
+	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &self, Name: "laptop"}
+	cases := []struct {
+		name        string
+		inUse       StorageStoreRef
+		current     StorageStoreRef
+		provisional bool
+		want        bool
+	}{
+		{name: "hosted read again", inUse: unread, current: hosted, want: true},
+		{name: "an upgrade", inUse: island, current: hosted},
+		{name: "a downgrade", inUse: hosted, current: island},
+		{name: "a designation", inUse: island, current: StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder}},
+		{name: "a store's move", inUse: StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder},
+			current: StorageStoreRef{Mode: StorageModeNetwork, HolderId: &other}},
+		{name: "an indexer's removal", inUse: StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder}, current: island},
+		{name: "a lapse to hosted", inUse: StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder}, current: hosted},
+		{name: "the holder's own island named the store", inUse: island,
+			current: StorageStoreRef{Mode: StorageModeNetwork, HolderId: &self, Name: "laptop"}, want: true},
+		{name: "the holder's new name and genesis", inUse: island,
+			current: StorageStoreRef{Mode: StorageModeIsland, HolderId: &self, Name: "desk", GenesisSha256: storageCurrentTestGenesis("a")}, want: true},
+		{name: "no holder was known", inUse: StorageStoreRef{Mode: StorageModeIsland}, current: island, want: true},
+		{name: "the first known mode", inUse: hosted, current: island, provisional: true, want: true},
+	}
+	for _, test := range cases {
+		if got := storageRefreshMoves(test.inUse, test.current, test.provisional); got != test.want {
+			t.Errorf("%s: a refresh moves %v, want %v", test.name, got, test.want)
+		}
+		if got := storageSwitchAllowed(test.inUse, test.current, storageSwitchRefresh, false, test.provisional); got != test.want {
+			t.Errorf("%s: a refresh is allowed %v, want %v", test.name, got, test.want)
+		}
+		// an open move holds InUse against everything but its own end
+		if storageSwitchAllowed(test.inUse, test.current, storageSwitchRefresh, true, test.provisional) ||
+			storageSwitchAllowed(test.inUse, test.current, storageSwitchNamed, true, test.provisional) {
+			t.Errorf("%s: InUse may move while a move is open", test.name)
+		}
+		if !storageSwitchAllowed(test.inUse, test.current, storageSwitchComplete, true, test.provisional) ||
+			!storageSwitchAllowed(test.inUse, test.current, storageSwitchNamed, false, test.provisional) {
+			t.Errorf("%s: a join, a followed answer or a move's end may not move InUse", test.name)
+		}
+	}
+	network := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder, GenesisSha256: storageCurrentTestGenesis("a")}
+	renamed := StorageStoreRef{Mode: StorageModeIsland, HolderId: &holder, Name: "desk"}
+	if !storageSameStore(network, renamed) || !storageSameStore(hosted, unread) || storageSameStore(network, island) ||
+		storageSameStore(hosted, island) || storageSameStore(StorageStoreRef{Mode: StorageModeIsland}, StorageStoreRef{Mode: StorageModeIsland}) {
+		t.Fatal("the same store is one holder's, or hosted")
+	}
+}
+
+func TestStorageCurrentSwitchADesignationOrATierMovesCurrentAlone(t *testing.T) {
+	sidecar, deviceId := newStorageCurrentTestSidecar(t)
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	current, inUse := sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeIsland, &deviceId) || !storageCurrentTestIs(inUse, StorageModeIsland, &deviceId) {
+		t.Fatalf("a Community device with no indexer: Current %+v, InUse %+v", current, inUse)
+	}
+	// a designation: the content belongs in the indexer's store, and this device keeps using its island
+	holderId := evsTestId("indexer")
+	storageCurrentTestDesignate(sidecar, holderId, "desk")
+	current, inUse = sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeNetwork, &holderId) || current.Name != "desk" {
+		t.Fatalf("Current after the designation: %+v", current)
+	}
+	if !storageCurrentTestIs(inUse, StorageModeIsland, &deviceId) {
+		t.Fatalf("InUse after the designation: %+v", inUse)
+	}
+	if ref := sidecar.CurrentStore().Ref(); !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("the clients' handle after the designation: %+v", ref)
+	}
+	// an upgrade, then a lapse back to Community: each moves Current at once and InUse not at all
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	current, inUse = sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeHosted, nil) || !storageCurrentTestIs(inUse, StorageModeIsland, &deviceId) {
+		t.Fatalf("after the upgrade: Current %+v, InUse %+v", current, inUse)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	current, inUse = sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeNetwork, &holderId) || !storageCurrentTestIs(inUse, StorageModeIsland, &deviceId) {
+		t.Fatalf("after the lapse: Current %+v, InUse %+v", current, inUse)
+	}
+	// another indexer is named: still the island
+	storageCurrentTestDesignate(sidecar, evsTestId("another indexer"), "rack")
+	if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("InUse after a second designation: %+v", ref)
+	}
+	if refs := heard.heard(); len(refs) != 0 {
+		t.Fatalf("the listeners heard %d changes of InUse", len(refs))
+	}
+}
+
+func TestStorageCurrentSwitchFirstKnownModeReplacesHostedForWantOfAnAnswer(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	deviceId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, deviceId)
+	storageCurrentTestCloseRemotes(t, sidecar)
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	// no answer and no kept mode: hosted for want of one, which says nothing of where the content is
+	if sidecar.storageModeKnown() {
+		t.Fatal("the mode reads known before any answer")
+	}
+	if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeHosted, nil) {
+		t.Fatalf("before any answer: %+v", ref)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("at the first answer: %+v", ref)
+	}
+	if refs := heard.heard(); len(refs) != 1 || !storageCurrentTestIs(refs[0], StorageModeIsland, &deviceId) {
+		t.Fatalf("the listeners heard %+v", refs)
+	}
+	// from here the island is a statement of where the content is: an upgrade moves Current alone
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("after the upgrade: %+v", ref)
+	}
+
+	// a restart with no answer reads the mode storage.state kept, which is known: no later answer replaces it
+	restarted := newTestStorageSidecar(t, instance, deviceId)
+	storageCurrentTestCloseRemotes(t, restarted)
+	if err := restarted.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId, record.LastHolder = string(StorageModeIsland), &deviceId, "laptop"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !restarted.storageModeKnown() {
+		t.Fatal("a kept mode reads unknown")
+	}
+	if ref := restarted.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("at an offline start: %+v", ref)
+	}
+	restarted.setStorageLimits(&QuotaLimits{Tier: "team"})
+	current, inUse := restarted.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeHosted, nil) || !storageCurrentTestIs(inUse, StorageModeIsland, &deviceId) {
+		t.Fatalf("an answer after an offline start: Current %+v, InUse %+v", current, inUse)
+	}
+}
+
+func TestStorageCurrentSwitchJoinMovesInUseToTheDesignatedStore(t *testing.T) {
+	sidecar, deviceId := newStorageCurrentTestSidecar(t)
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	genesis := storageCurrentTestGenesis("network store")
+	// no store is designated: a join names nothing
+	if ref, err := sidecar.CompleteStoreJoin(genesis); !errors.Is(err, ErrStorageMoveUnnamed) || !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("a join with no indexer: %+v, %v", ref, err)
+	}
+	holderId := evsTestId("indexer")
+	storageCurrentTestDesignate(sidecar, holderId, "desk")
+	// a digest that is no Genesis hash
+	if ref, err := sidecar.CompleteStoreJoin(genesis[:16]); !errors.Is(err, ErrStorageMoveUnnamed) || !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("a join with half a digest: %+v, %v", ref, err)
+	}
+	if refs := heard.heard(); len(refs) != 0 {
+		t.Fatalf("a refused join told the listeners %+v", refs)
+	}
+	ref, err := sidecar.CompleteStoreJoin(genesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, genesis) || ref.Name != "desk" {
+		t.Fatalf("InUse after the join: %+v", ref)
+	}
+	refs := heard.heard()
+	if len(refs) != 1 || !refs[0].Equal(ref) {
+		t.Fatalf("the listeners heard %+v", refs)
+	}
+	// the handle rides evs/store with no token
+	handle := sidecar.CurrentStore()
+	if handle.Err() != nil || !handle.Ref().Equal(ref) {
+		t.Fatalf("the handle after the join: %+v, %v", handle.Ref(), handle.Err())
+	}
+	for name, endpoint := range map[string]StorageEndpoint{"evs": handle.Evs(), "gkm": handle.Gkm(), "log": handle.Log()} {
+		if endpoint.Url != StorageServiceUrl || !endpoint.PeerAuthenticated || endpoint.Transport == nil ||
+			endpoint.Token != nil || endpoint.ForgetToken != nil || endpoint.GrantedToken != nil {
+			t.Errorf("the %s endpoint: %+v", name, endpoint)
+		}
+	}
+	if _, err := handle.LogClient(); err != nil {
+		t.Fatal(err)
+	}
+	// the join again changes nothing
+	if again, err := sidecar.CompleteStoreJoin(genesis); err != nil || !again.Equal(ref) {
+		t.Fatalf("the join again: %+v, %v", again, err)
+	}
+	if refs := heard.heard(); len(refs) != 1 {
+		t.Fatalf("the listeners heard %d changes", len(refs))
+	}
+	// an upgrade after the join: Current is hosted, and the device keeps the network store until its migration
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	if after := sidecar.RefreshCurrentStore(); !after.Equal(ref) {
+		t.Fatalf("InUse after an upgrade: %+v", after)
+	}
+}
+
+func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
+	sidecar, deviceId := newStorageCurrentTestSidecar(t)
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	sidecar.RefreshCurrentStore()
+	sidecar.BeginStoreMove()
+	holderId := evsTestId("indexer")
+	storageCurrentTestDesignate(sidecar, holderId, "desk")
+	genesis := storageCurrentTestGenesis("network store")
+	if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("InUse during the move: %+v", ref)
+	}
+	if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeNetwork}); !errors.Is(err, ErrStorageMoveOpen) ||
+		!storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("a moved answer during the move: %+v, %v", ref, err)
+	}
+	if ref, err := sidecar.CompleteStoreJoin(genesis); !errors.Is(err, ErrStorageMoveOpen) || !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+		t.Fatalf("a join during the move: %+v, %v", ref, err)
+	}
+	if refs := heard.heard(); len(refs) != 0 {
+		t.Fatalf("the listeners heard %+v during the move", refs)
+	}
+	ref := sidecar.CompleteStoreMove()
+	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, genesis) {
+		t.Fatalf("InUse at the move's end: %+v", ref)
+	}
+	if refs := heard.heard(); len(refs) != 1 || !refs[0].Equal(ref) {
+		t.Fatalf("the listeners heard %+v", refs)
+	}
+	// the move is closed: the next answer is followed again
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || !storageCurrentTestIs(ref, StorageModeHosted, nil) {
+		t.Fatalf("a moved answer after the move: %+v, %v", ref, err)
+	}
+}
+
+// The Genesis the follower reads is the one of the store in use, whose log it follows: Current's too only where
+// Current names that store, so a store that waits for its join's move or its migration keeps the Genesis its own
+// join gave it.
+func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
+	sidecar, deviceId := newStorageCurrentTestSidecar(t)
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	sidecar.RefreshCurrentStore()
+	// Current names the store in use: the Genesis is both's, and a new store to the listeners
+	islandGenesis := storageCurrentTestGenesis("island")
+	if ref := sidecar.SetCurrentStoreGenesis(islandGenesis); !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) || !bytes.Equal(ref.GenesisSha256, islandGenesis) {
+		t.Fatalf("InUse after the island's Genesis: %+v", ref)
+	}
+	current, _ := sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeIsland, &deviceId) || !bytes.Equal(current.GenesisSha256, islandGenesis) {
+		t.Fatalf("Current after the island's Genesis: %+v", current)
+	}
+	if refs := heard.heard(); len(refs) != 1 {
+		t.Fatalf("the listeners heard %d changes", len(refs))
+	}
+
+	// a move is open and the network store is joined: its Genesis is Current's, and InUse waits on the island
+	sidecar.BeginStoreMove()
+	holderId := evsTestId("indexer")
+	storageCurrentTestDesignate(sidecar, holderId, "desk")
+	networkGenesis := storageCurrentTestGenesis("network store")
+	if _, err := sidecar.CompleteStoreJoin(networkGenesis); !errors.Is(err, ErrStorageMoveOpen) {
+		t.Fatalf("a join during the move: %v", err)
+	}
+	// the follower reads the island's log again, here under a Genesis rebuilt: the island's alone
+	rebuilt := storageCurrentTestGenesis("island rebuilt")
+	ref := sidecar.SetCurrentStoreGenesis(rebuilt)
+	if !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) || !bytes.Equal(ref.GenesisSha256, rebuilt) {
+		t.Fatalf("InUse after the island's Genesis changed: %+v", ref)
+	}
+	current, inUse := sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeNetwork, &holderId) || !bytes.Equal(current.GenesisSha256, networkGenesis) {
+		t.Fatalf("Current lost its join's Genesis: %+v", current)
+	}
+	if !inUse.Equal(ref) {
+		t.Fatalf("InUse %+v, want %+v", inUse, ref)
+	}
+	if refs := heard.heard(); len(refs) != 2 || !refs[1].Equal(ref) {
+		t.Fatalf("the listeners heard %+v", refs)
+	}
+	// the same Genesis again is no change
+	if again := sidecar.SetCurrentStoreGenesis(rebuilt); !again.Equal(ref) || len(heard.heard()) != 2 {
+		t.Fatalf("the same Genesis again: %+v, %d changes heard", again, len(heard.heard()))
+	}
+	// the move's end: the network store under the Genesis its join verified, not the island's
+	ref = sidecar.CompleteStoreMove()
+	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, networkGenesis) {
+		t.Fatalf("InUse at the move's end: %+v", ref)
+	}
+
+	// an upgrade waits for its migration: the island's Genesis reaches the island, and the hosted store is not in use
+	upgraded, upgradedId := newStorageCurrentTestSidecar(t)
+	upgraded.RefreshCurrentStore()
+	upgraded.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	ref = upgraded.SetCurrentStoreGenesis(islandGenesis)
+	if !storageCurrentTestIs(ref, StorageModeIsland, &upgradedId) || !bytes.Equal(ref.GenesisSha256, islandGenesis) {
+		t.Fatalf("InUse after an upgrade and the island's Genesis: %+v", ref)
+	}
+	if current, _ := upgraded.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) {
+		t.Fatalf("Current after an upgrade: %+v", current)
+	}
+}
+
+func TestStorageCurrentSwitchFollowsMovedOnlyToTheNamedStore(t *testing.T) {
+	holderId, listed, zero := evsTestId("indexer"), evsTestId("a holder a listing claims"), Id{}
+	// with no designation the store in use is the one the tier names: whatever the answer names is followed nowhere,
+	// a holder a listing alone claims among them
+	sidecar, deviceId := newStorageCurrentTestSidecar(t)
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	for name, claim := range map[string]StorageMoveClaim{
+		"a listed holder":     {HolderId: &listed},
+		"the network store":   {Mode: StorageModeNetwork},
+		"a listed store":      {Mode: StorageModeNetwork, HolderId: &listed},
+		"the hosted store":    {Mode: StorageModeHosted},
+		"no store":            {},
+		"the island it holds": {Mode: StorageModeIsland, HolderId: &deviceId},
+	} {
+		if ref, err := sidecar.FollowStoreMoved(claim); !errors.Is(err, ErrStorageMoveUnnamed) || !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+			t.Errorf("undesignated, %s: %+v, %v", name, ref, err)
+		}
+	}
+	// the designation names the indexer: an answer naming any other store is refused
+	storageCurrentTestDesignate(sidecar, holderId, "desk")
+	for name, claim := range map[string]StorageMoveClaim{
+		"no store":                 {},
+		"the hosted store":         {Mode: StorageModeHosted},
+		"an island":                {Mode: StorageModeIsland},
+		"a listed holder":          {HolderId: &listed},
+		"no device":                {HolderId: &zero},
+		"a listed network store":   {Mode: StorageModeNetwork, HolderId: &listed},
+		"the indexer as an island": {Mode: StorageModeIsland, HolderId: &holderId},
+	} {
+		if ref, err := sidecar.FollowStoreMoved(claim); !errors.Is(err, ErrStorageMoveUnnamed) || !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
+			t.Errorf("designated, %s: %+v, %v", name, ref, err)
+		}
+	}
+	if refs := heard.heard(); len(refs) != 0 {
+		t.Fatalf("refused answers told the listeners %+v", refs)
+	}
+	// the log's answer naming the designated holder is followed, once
+	ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{HolderId: &holderId})
+	if err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+		t.Fatalf("the designated holder: %+v, %v", ref, err)
+	}
+	if refs := heard.heard(); len(refs) != 1 || !refs[0].Equal(ref) {
+		t.Fatalf("the listeners heard %+v", refs)
+	}
+	// the store in use is now the one Current names: the same answer again names nothing new
+	if again, err := sidecar.FollowStoreMoved(StorageMoveClaim{HolderId: &holderId}); !errors.Is(err, ErrStorageMoveUnnamed) || !again.Equal(ref) {
+		t.Fatalf("the answer again: %+v, %v", again, err)
+	}
+	// a removal to one device: the old holder names the device that took the store, which is not the island the
+	// tier names for this one
+	sidecar.setStorageHolderSource(nil)
+	if after, err := sidecar.FollowStoreMoved(StorageMoveClaim{HolderId: &listed}); !errors.Is(err, ErrStorageMoveUnnamed) || !after.Equal(ref) {
+		t.Fatalf("a removal's answer: %+v, %v", after, err)
+	}
+
+	// evs's answer names the mode alone
+	byMode, _ := newStorageCurrentTestSidecar(t)
+	byMode.RefreshCurrentStore()
+	storageCurrentTestDesignate(byMode, holderId, "desk")
+	if ref, err := byMode.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeNetwork}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+		t.Fatalf("the network store by mode: %+v, %v", ref, err)
+	}
+
+	// an upgrade: the tier names the hosted store, which an answer naming a device does not
+	for name, test := range map[string]struct {
+		claim  StorageMoveClaim
+		follow bool
+	}{
+		"the network store":  {claim: StorageMoveClaim{Mode: StorageModeNetwork}},
+		"a holder":           {claim: StorageMoveClaim{HolderId: &holderId}},
+		"hosted at a holder": {claim: StorageMoveClaim{Mode: StorageModeHosted, HolderId: &holderId}},
+		"the hosted store":   {claim: StorageMoveClaim{Mode: StorageModeHosted}, follow: true},
+		"no device":          {claim: StorageMoveClaim{HolderId: &zero}, follow: true},
+	} {
+		upgraded, upgradedDeviceId := newStorageCurrentTestSidecar(t)
+		upgraded.RefreshCurrentStore()
+		upgraded.setStorageLimits(&QuotaLimits{Tier: "pro"})
+		ref, err := upgraded.FollowStoreMoved(test.claim)
+		switch {
+		case test.follow && (err != nil || !storageCurrentTestIs(ref, StorageModeHosted, nil)):
+			t.Errorf("upgraded, %s: %+v, %v", name, ref, err)
+		case !test.follow && (!errors.Is(err, ErrStorageMoveUnnamed) || !storageCurrentTestIs(ref, StorageModeIsland, &upgradedDeviceId)):
+			t.Errorf("upgraded, %s: %+v, %v", name, ref, err)
+		}
+	}
+}
+
+// A transport answering every request status with body.
+type storageCurrentTestAnswer struct {
+	status int
+	body   []byte
+}
+
+func (self *storageCurrentTestAnswer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	writer.WriteHeader(self.status)
+	writer.Write(self.body)
+}
+
+func TestStorageCurrentSwitchReadsTheClaimOfAMovedAnswer(t *testing.T) {
+	ctx := t.Context()
+	// evs's 409 MOVED names the destination's mode
+	for mode, want := range map[protocol.EvsStoreMode]StorageMode{
+		protocol.EvsStoreMode_EVS_STORE_HOSTED:  StorageModeHosted,
+		protocol.EvsStoreMode_EVS_STORE_NETWORK: StorageModeNetwork,
+		protocol.EvsStoreMode_EVS_STORE_ISLAND:  StorageModeIsland,
+	} {
+		body, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		test := newEvsTestClient(t, &storageCurrentTestAnswer{status: http.StatusConflict, body: body}, newEvsTestStore(t))
+		err = test.client.http.callMessage(ctx, storeHandleTestReadCall(), nil)
+		evsError, ok := EvsErrorOf(err)
+		if !ok || evsError.Status != http.StatusConflict || evsError.MovedTo != mode {
+			t.Fatalf("evs's MOVED to %s: %v", mode, err)
+		}
+		claim, ok := StorageMoveClaimOf(err)
+		if !ok || claim.Mode != want || claim.HolderId != nil {
+			t.Fatalf("the claim of MOVED to %s: %+v, %v", mode, claim, ok)
+		}
+	}
+	// another 409 of evs's is no claim, and carries no destination
+	stale, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, MovedTo: protocol.EvsStoreMode_EVS_STORE_NETWORK})
+	if err != nil {
+		t.Fatal(err)
+	}
+	test := newEvsTestClient(t, &storageCurrentTestAnswer{status: http.StatusConflict, body: stale}, newEvsTestStore(t))
+	err = test.client.http.callMessage(ctx, storeHandleTestReadCall(), nil)
+	if evsError, ok := EvsErrorOf(err); !ok || evsError.MovedTo != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED {
+		t.Fatalf("BASE_STALE: %v", err)
+	}
+	if claim, ok := StorageMoveClaimOf(err); ok {
+		t.Fatalf("BASE_STALE read as a claim %+v", claim)
+	}
+	if _, ok := StorageMoveClaimOf(errors.New("another error")); ok {
+		t.Fatal("another error read as a claim")
+	}
+
+	// the log's 409 local_store_moved names the destination's holder, as the sequencer's routes write it
+	holderId := evsTestId("the log's new holder")
+	logAnswer := func(sequencerError *ConfigSequencerError) *StorageLogClient {
+		body, err := json.Marshal(sequencerError.HttpErrorResultBody())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewStorageLogClient(StorageServiceUrl, &evsTestTransport{handler: &storageCurrentTestAnswer{status: http.StatusConflict, body: body}}, nil)
+	}
+	base := &ConfigBasePublish{SignedHeader: []byte("header"), Rows: []byte("rows")}
+	moved := logAnswer(&ConfigSequencerError{Code: storageLogMovedCode, Holder: holderId})
+	_, deltaErr := moved.PostConfigDelta(ctx, []byte("signed"))
+	_, readErr := moved.ReadConfigProjection(ctx, 0)
+	_, baseErr := moved.PostConfigProjection(ctx, base)
+	for name, err := range map[string]error{"a delta": deltaErr, "a read": readErr, "a base": baseErr} {
+		var movedError *StorageLogMovedError
+		var apiError *SidecarApiError
+		if !errors.As(err, &movedError) || movedError.Holder != holderId || !errors.As(err, &apiError) ||
+			apiError.Status != http.StatusConflict || apiError.Code != storageLogMovedCode {
+			t.Fatalf("%s to a log that moved: %v", name, err)
+		}
+		if errors.Is(err, ErrConfigTipMoved) {
+			t.Fatalf("%s to a log that moved reads as a moved tip", name)
+		}
+		if bytes.Contains([]byte(err.Error()), []byte(holderId.String())) {
+			t.Fatalf("%s: the error's text names the holder", name)
+		}
+		claim, ok := StorageMoveClaimOf(err)
+		if !ok || claim.Mode != "" || claim.HolderId == nil || *claim.HolderId != holderId {
+			t.Fatalf("the claim of %s: %+v, %v", name, claim, ok)
+		}
+	}
+	// a destination that is no device, as the hosted store's is, reads as the zero id
+	_, err = logAnswer(&ConfigSequencerError{Code: storageLogMovedCode}).PostConfigDelta(ctx, []byte("signed"))
+	if claim, ok := StorageMoveClaimOf(err); !ok || claim.HolderId == nil || *claim.HolderId != (Id{}) {
+		t.Fatalf("a moved log naming no device: %+v, %v", claim, ok)
+	}
+	// local_store names no holder and is no claim; on a base it is no moved tip either, which config_tip_moved is
+	_, err = logAnswer(&ConfigSequencerError{Code: storageLogLocalCode}).PostConfigProjection(ctx, base)
+	var apiError *SidecarApiError
+	if !errors.As(err, &apiError) || apiError.Code != storageLogLocalCode || errors.Is(err, ErrConfigTipMoved) {
+		t.Fatalf("a base to a log held elsewhere: %v", err)
+	}
+	if claim, ok := StorageMoveClaimOf(err); ok {
+		t.Fatalf("local_store read as a claim %+v", claim)
+	}
+	if _, err := logAnswer(&ConfigSequencerError{Code: "config_tip_moved"}).PostConfigProjection(ctx, base); !errors.Is(err, ErrConfigTipMoved) {
+		t.Fatalf("a base at a moved tip: %v", err)
+	}
+}

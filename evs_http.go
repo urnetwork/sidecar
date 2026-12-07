@@ -34,6 +34,13 @@
 // back into its path and an error frame answered as its refusal (QD-662); for a reader that asks, every frame into one
 // buffer that each object's body is lent from, never copied (owner decision 814).
 //
+// A store a device holds (owner decision 816; sidecar_store_handle.go) is reached through the endpoint SetStoreEndpoint
+// swaps in, with no token. Where its holder is another device and cannot be reached, the transport's dial answers
+// *EvsHolderOfflineError (storage_current_remote.go), which every call here hands on unchanged and never retries:
+// EVS_HOLDER_OFFLINE, naming the holder and since when (§11.20; D-SDK-37). A 409 MOVED carries the destination's mode
+// in EvsError.MovedTo, which a device follows only to the store its tier or the store's designation names
+// (storage_current_switch.go).
+//
 // Safe for concurrent use.
 
 package sidecar
@@ -49,6 +56,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -79,6 +87,57 @@ var (
 	// short. Never read as a refusal.
 	ErrEvsReplyInvalid = errors.New("evs: reply invalid")
 )
+
+// EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
+const EvsHolderOfflineCode = "EVS_HOLDER_OFFLINE"
+
+// The store's holder is another device and could not be reached: what errors.Is matches an *EvsHolderOfflineError by.
+var ErrEvsHolderOffline = errors.New("evs: the store's holder is offline")
+
+// A call that needed the store's holder while it could not be reached (§11.11, §11.13.1; D-EVS-76, D-SDK-37): the
+// device's store is held by another device, and the dial of its evs/store found no listener, got no ACCEPT in time
+// or failed some other way. Retryable: the link redials on its own, and a foreground or the person's retry redials
+// at once. The evs, gkm and log clients all answer it, since one transport carries the three. Its text names the code
+// alone, never the holder's name or id (I-13).
+type EvsHolderOfflineError struct {
+	// The holder's sidecar_id.
+	HolderId Id
+	// The holder's config device name, "" where the device has not read it: the app's "on <Holder>, offline".
+	Holder string
+	// When the holder was first found unreachable, since its last answer.
+	Since time.Time
+	// The dial's own error, for errors.Is and errors.As: ErrStorageHolderOffline, a socket code, or another.
+	Err error
+}
+
+// The code and what it means, with nothing of the holder's.
+func (self *EvsHolderOfflineError) Error() string {
+	return EvsHolderOfflineCode + ": the store's holder is offline"
+}
+
+// Whether target is ErrEvsHolderOffline; the dial's own error is matched through Unwrap.
+func (self *EvsHolderOfflineError) Is(target error) bool {
+	return target == ErrEvsHolderOffline
+}
+
+// The dial's own error.
+func (self *EvsHolderOfflineError) Unwrap() error {
+	return self.Err
+}
+
+// EvsHolderOfflineCode.
+func (self *EvsHolderOfflineError) Code() string {
+	return EvsHolderOfflineCode
+}
+
+// The *EvsHolderOfflineError err holds, and false for any other error.
+func EvsHolderOfflineOf(err error) (*EvsHolderOfflineError, bool) {
+	var offline *EvsHolderOfflineError
+	if errors.As(err, &offline) {
+		return offline, true
+	}
+	return nil, false
+}
 
 // A service token for an audience url with scopes, Sidecar.ServiceToken's shape: for an in-process caller only.
 type EvsServiceTokenFunction func(ctx context.Context, resource string, scopes []string) (string, error)
@@ -118,6 +177,10 @@ type EvsError struct {
 	Quota *protocol.EvsQuotaRefusal
 	// BASE_STALE, or a push's 200, on the caller's own deposit ref (plan-EVS1-deposit-head).
 	DepositHead *protocol.EvsDepositHead
+	// MOVED's moved_to: the mode of the store the repo moved to (§11.20's migration row). A claim of the store that
+	// answered, which a device follows only to the store its tier or the store's designation names
+	// (Sidecar.FollowStoreMoved).
+	MovedTo protocol.EvsStoreMode
 }
 
 // The status and code, and whether the refusal was recorded or its outcome is unknown.
@@ -319,6 +382,62 @@ type evsHttp struct {
 	forgetServiceToken EvsForgetServiceTokenFunction
 	settings           *EvsSettings
 	clock              Clock
+	// the store handle's endpoint where one was set (SetStoreEndpoint), which replaces the four fields above whole;
+	// nil sends as the fields say, as every hosted client did before the handle
+	endpoint atomic.Pointer[evsHttpEndpoint]
+
+	stateLock sync.Mutex
+	// closed and dropped at each setEndpoint, made at the first endpointSwapped; nil while nothing waits
+	swapped chan struct{}
+}
+
+// One endpoint as a call takes it, read once per attempt so a swap is atomic.
+type evsHttpEndpoint struct {
+	baseUrl            string
+	transport          http.RoundTripper
+	serviceToken       EvsServiceTokenFunction
+	forgetServiceToken EvsForgetServiceTokenFunction
+	// no token is minted or sent and a 401 re-mints nothing (sidecar_store_handle.go)
+	peerAuthenticated bool
+}
+
+// Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
+func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
+	transport := endpoint.Transport
+	if !endpoint.PeerAuthenticated {
+		transport = wrapSidecarApiTransport(transport)
+	}
+	self.endpoint.Store(&evsHttpEndpoint{
+		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
+		peerAuthenticated: endpoint.PeerAuthenticated,
+	})
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.swapped != nil {
+		close(self.swapped)
+		self.swapped = nil
+	}
+}
+
+// A channel closed at the next setEndpoint. Taken before currentEndpoint is read, so a swap between the two is not
+// missed: the evs component follows the store's hints by it (evs_component.go).
+func (self *evsHttp) endpointSwapped() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.swapped == nil {
+		self.swapped = make(chan struct{})
+	}
+	return self.swapped
+}
+
+// The endpoint an attempt takes now.
+func (self *evsHttp) currentEndpoint() *evsHttpEndpoint {
+	if endpoint := self.endpoint.Load(); endpoint != nil {
+		return endpoint
+	}
+	return &evsHttpEndpoint{
+		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
+	}
 }
 
 // An id as a route's path and query name it: 32 lowercase hex characters with no dashes, as evs parses them and as
@@ -381,7 +500,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt += 1 {
 		response, err := self.sendOnce(ctx, call)
-		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed {
+		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed && !self.currentEndpoint().peerAuthenticated {
 			tokenRenewed = true
 			response, err = self.sendWithNewToken(ctx, call)
 		}
@@ -414,8 +533,8 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 // cannot be minted, as for a client, sidecar or member a rev/ object voids, whose exchange api refuses, ends the call
 // as the 401 did: ErrEvsUnauthorized, with the reason.
 func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*http.Response, error) {
-	if self.forgetServiceToken != nil {
-		self.forgetServiceToken(self.baseUrl, evsCallScopes(call))
+	if endpoint := self.currentEndpoint(); endpoint.forgetServiceToken != nil {
+		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
 	}
 	response, err := self.sendOnce(ctx, call)
 	if errors.Is(err, errEvsNoServiceToken) {
@@ -436,13 +555,18 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 			return nil, fmt.Errorf("evs %s: a body that does not marshal: %w", call.route, err)
 		}
 	}
-	token, err := self.serviceToken(ctx, self.baseUrl, evsCallScopes(call))
-	if err != nil {
-		return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
+	endpoint := self.currentEndpoint()
+	token := ""
+	if !endpoint.peerAuthenticated {
+		var err error
+		token, err = endpoint.serviceToken(ctx, endpoint.baseUrl, evsCallScopes(call))
+		if err != nil {
+			return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
+		}
 	}
 	callCtx, cancel := context.WithCancel(ctx)
 	stop := self.clock.AfterFunc(self.settings.RequestTimeout, cancel)
-	request, err := http.NewRequestWithContext(callCtx, call.method, self.baseUrl+call.path, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(callCtx, call.method, endpoint.baseUrl+call.path, bytes.NewReader(body))
 	if err != nil {
 		stop()
 		cancel()
@@ -469,8 +593,10 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 	case body != nil:
 		request.Header.Set("Content-Type", evsHttpContentType)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := self.transport.RoundTrip(request)
+	if !endpoint.peerAuthenticated {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := endpoint.transport.RoundTrip(request)
 	if err != nil {
 		stop()
 		cancel()
@@ -566,6 +692,9 @@ func evsErrorOfAnswer(response *http.Response, body []byte) *EvsError {
 		evsError.NeedsFormat = reply.GetNeedsFormat()
 		evsError.Quota = reply.GetQuota()
 		evsError.DepositHead = reply.GetDepositHead()
+		if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+			evsError.MovedTo = reply.GetMovedTo()
+		}
 	}
 	if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 		switch response.StatusCode {

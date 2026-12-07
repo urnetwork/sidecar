@@ -25,12 +25,20 @@ func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 	if err != nil {
 		return nil, err
 	}
+	// the store handle's evs endpoint: today's url, transport and tokens on hosted, the device's own service on an
+	// island it holds (sidecar_store_handle.go)
+	handle := self.CurrentStore()
+	if err := handle.Err(); err != nil {
+		return nil, err
+	}
+	endpoint := handle.Evs()
 	args := &EvsClientArgs{
 		NetworkId:          *networkId,
-		EvsUrl:             self.settings.EvsUrl,
-		Transport:          self.sidecarApi.Transport(),
-		ServiceToken:       self.ServiceToken,
-		ForgetServiceToken: self.ForgetServiceToken,
+		EvsUrl:             endpoint.Url,
+		Transport:          endpoint.Transport,
+		ServiceToken:       endpoint.Token,
+		ForgetServiceToken: endpoint.ForgetToken,
+		PeerAuthenticated:  endpoint.PeerAuthenticated,
 		Sign:               self.Sign,
 		Identity:           self.currentIdentity,
 		Gkm:                gkm,
