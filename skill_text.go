@@ -128,18 +128,18 @@ func skillTextParts(source string) ([]string, []*skillTextSection, error) {
 	return front, sections, nil
 }
 
-// SkillText renders the core for existing Harness and installer callers that do not yet supply a skill set.
+// Renders the legacy core text for existing Harness and installer callers.
 func SkillText(profile SkillProfile) (string, error) {
 	text, err := renderCoreSkillText(profile, nil, legacySkillFrontMatter)
 	return legacySkillBody.Replace(text), err
 }
 
-// SkillTextForSet renders the core's sections for profile and lists the other skills selected by SkillSet.
-// It takes the listed names and descriptions from the release's table.
+// Renders the core sections for the profile and lists the selected area skills from the release's table.
 func SkillTextForSet(profile SkillProfile, set []*SidecarSkill) (string, error) {
 	return renderCoreSkillText(profile, set, "")
 }
 
+// Renders the profile and lists selected area skills in release order. The caller may supply legacy front matter.
 func renderCoreSkillText(profile SkillProfile, set []*SidecarSkill, frontMatterOverride string) (string, error) {
 	if !slices.Contains(SkillProfiles(), profile) {
 		return "", fmt.Errorf("%w: %q", ErrSkillProfileUnknown, profile)

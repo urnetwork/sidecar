@@ -15,7 +15,7 @@ const harnessSkillReadSchema = `{"type":"object","properties":{"name":{"type":"s
 
 var errHarnessSkillReadArguments = errors.New("skill_read takes one nonempty string argument named name")
 
-// HarnessSkillReadSpec enables skill_read when a host includes it in HarnessArgs.Tools under HarnessToolSkillRead.
+// Enables the native skill reader when a host includes the spec in HarnessArgs.Tools under HarnessToolSkillRead.
 func HarnessSkillReadSpec() *HarnessToolSpec {
 	return &HarnessToolSpec{
 		Name:     HarnessToolSkillRead,
@@ -43,32 +43,32 @@ type harnessSkillReadTool struct {
 	managesEnclaves func() bool
 }
 
-// Name returns the tool's published name.
+// The tool's published name.
 func (*harnessSkillReadTool) Name() string {
 	return HarnessToolSkillRead
 }
 
-// Description tells the model which names it can ask the tool to read.
+// Tells the model how to ask for an embedded skill by name.
 func (*harnessSkillReadTool) Description() string {
 	return "Read a Sidecar integration skill by name from the release's embedded skill set."
 }
 
-// Schema declares the tool's single required name argument.
+// The schema for the tool's single required name argument.
 func (*harnessSkillReadTool) Schema() []byte {
 	return []byte(harnessSkillReadSchema)
 }
 
-// Mode lets independent reads run in parallel.
+// Allows independent reads to run in parallel.
 func (*harnessSkillReadTool) Mode() string {
 	return HarnessToolParallel
 }
 
-// Tier classifies the tool as a read.
+// The read tier for this tool.
 func (*harnessSkillReadTool) Tier() string {
 	return HarnessToolTierRead
 }
 
-// Execute returns the release's skill body scoped to the calling Harness profile.
+// Returns the selected release body for the calling Harness profile.
 func (self *harnessSkillReadTool) Execute(ctx context.Context, _ string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil {

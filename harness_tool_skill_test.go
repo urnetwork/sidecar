@@ -92,20 +92,18 @@ func testDispatchSkillRead(t *testing.T, args *HarnessArgs, profile HarnessProfi
 
 func TestSkillReadHarnessEnclaveProfiles(t *testing.T) {
 	for _, profile := range []SkillProfile{SkillProfileEnclave, SkillProfileManaging} {
-		t.Run(string(profile), func(t *testing.T) {
-			skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
-				ManagesEnclaves: func() bool { return profile == SkillProfileManaging },
-			})
-			read := testDispatchSkillRead(t, &HarnessArgs{Skill: skill}, HarnessProfileEnclave)
-			got, err := read(`{"name":"sidecar"}`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := testSkillReadFixture(t, "testdata/skill/sidecar."+string(profile)+".md")
-			if got.result.Text != want || got.result.Trust != HarnessToolTrusted || !got.keep {
-				t.Errorf("unexpected skill_read result for %s", profile)
-			}
+		skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
+			ManagesEnclaves: func() bool { return profile == SkillProfileManaging },
 		})
+		read := testDispatchSkillRead(t, &HarnessArgs{Skill: skill}, HarnessProfileEnclave)
+		got, err := read(`{"name":"sidecar"}`)
+		if err != nil {
+			t.Fatalf("skill_read for %s returned %v", profile, err)
+		}
+		want := testSkillReadFixture(t, "testdata/skill/sidecar."+string(profile)+".md")
+		if got.result.Text != want || got.result.Trust != HarnessToolTrusted || !got.keep {
+			t.Errorf("unexpected skill_read result for %s", profile)
+		}
 	}
 }
 

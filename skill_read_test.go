@@ -27,25 +27,23 @@ func TestSkillReadReturnsReleaseBodies(t *testing.T) {
 	defaultSet := SkillSet(nil)
 	all := SkillSet(testAllEmbeddedSkillSettings())
 	for _, profile := range SkillProfiles() {
-		t.Run(string(profile), func(t *testing.T) {
-			for _, skill := range []struct {
-				name string
-				set  []*SidecarSkill
-				path string
-			}{
-				{SkillName, defaultSet, "testdata/skill/sidecar." + string(profile) + ".md"},
-				{SkillGitName, all, "testdata/skill/sidecar-git.md"},
-				{SupportSkillName, all, "skill/sidecar-support/SKILL.md"},
-			} {
-				body, err := SkillRead(skill.set, skill.name, profile)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if body != testSkillReadFixture(t, skill.path) {
-					t.Errorf("%s does not match the release body in %s", skill.name, skill.path)
-				}
+		for _, skill := range []struct {
+			name string
+			set  []*SidecarSkill
+			path string
+		}{
+			{SkillName, defaultSet, "testdata/skill/sidecar." + string(profile) + ".md"},
+			{SkillGitName, all, "testdata/skill/sidecar-git.md"},
+			{SupportSkillName, all, "skill/sidecar-support/SKILL.md"},
+		} {
+			body, err := SkillRead(skill.set, skill.name, profile)
+			if err != nil {
+				t.Fatalf("reading %s for %s returned %v", skill.name, profile, err)
 			}
-		})
+			if body != testSkillReadFixture(t, skill.path) {
+				t.Errorf("%s for %s does not match the release body in %s", skill.name, profile, skill.path)
+			}
+		}
 	}
 }
 

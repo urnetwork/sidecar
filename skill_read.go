@@ -12,7 +12,7 @@ import (
 // ErrSkillReadUnknown means the name is absent from the selected release skills.
 var ErrSkillReadUnknown = errors.New("unknown skill")
 
-// SkillRead returns the rendered body for an exact name in the set selected by SkillSet.
+// Returns the rendered body for an exact name in the selected release skill set.
 func SkillRead(set []*SidecarSkill, name string, profile SkillProfile) (string, error) {
 	if !slices.Contains(SkillProfiles(), profile) {
 		return "", fmt.Errorf("%w: %q", ErrSkillProfileUnknown, profile)
