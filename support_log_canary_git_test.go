@@ -44,38 +44,68 @@ func testGitSupportLogRun(t *testing.T, run *DaemonMethod, core *Sidecar, dir st
 }
 
 // The command receives the canary in both argv and the remote resolver's error. No EVS client or transport is opened.
+func testGitDaemonFailedResolution(t *testing.T, instance *SidecarInstance, dir, command, canary string) {
+	t.Helper()
+	resolutions := 0
+	run := DaemonGitMethods(&DaemonGitBackends{
+		Instance: instance,
+		Network: func(call *DaemonCall, name string) (DaemonGitNetwork, error) {
+			if name != testGitSupportLogNetwork || call.Sidecar != nil {
+				t.Fatalf("resolved %q with a bound Sidecar %t", name, call.Sidecar != nil)
+			}
+			resolutions++
+			return nil, errors.New(canary)
+		},
+	})[0]
+	reply := testGitSupportLogRun(t, run, nil, dir, command, "origin", canary)
+	if reply.ExitCode != 128 || resolutions != 2 || !strings.Contains(reply.Stderr, canary) {
+		t.Fatalf("%s did not reach the command failure: exit %d, resolutions %d", command, reply.ExitCode, resolutions)
+	}
+}
+
 func testGitDaemonSupportLogCanary(t *testing.T, log *SupportLog) {
 	t.Helper()
 	dir := testGitSupportLogWorktree(t)
-	core := testComputeSidecar()
-	core.settings.SupportLog = log
+	instance := &SidecarInstance{supportLog: log}
 	before, _ := log.Occurrences(SupportLogCodeGitTransferFailed)
 	for index, canary := range testSupportLogCanaryStrings {
-		resolutions := 0
-		run := DaemonGitMethods(&DaemonGitBackends{
-			Network: func(call *DaemonCall, name string) (DaemonGitNetwork, error) {
-				if name != testGitSupportLogNetwork {
-					t.Fatalf("resolved %q instead of the worktree's network", name)
-				}
-				resolutions++
-				if resolutions == 1 {
-					return core, nil
-				}
-				return nil, errors.New(canary)
-			},
-		})[0]
 		command := "fetch"
 		if index%2 == 1 {
 			command = "push"
 		}
-		reply := testGitSupportLogRun(t, run, core, dir, command, "origin", canary)
-		if reply.ExitCode != 128 || resolutions != 2 || !strings.Contains(reply.Stderr, canary) {
-			t.Fatalf("canary %d did not reach the command failure: exit %d, resolutions %d", index, reply.ExitCode, resolutions)
-		}
+		testGitDaemonFailedResolution(t, instance, dir, command, canary)
 	}
 	after, _ := log.Occurrences(SupportLogCodeGitTransferFailed)
 	if after-before != len(testSupportLogCanaryStrings) {
 		t.Fatalf("the Git canaries wrote %d failures", after-before)
+	}
+}
+
+func TestGitDaemonSupportLogUsesProcessRingWhenResolutionsFail(t *testing.T) {
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	settings := DefaultSidecarSettings()
+	settings.SupportLog = log
+	instance, err := NewSidecarInstance(t.Context(), &SidecarInstanceArgs{Backend: NewSidecarMemoryBackend(), Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	testGitDaemonFailedResolution(t, instance, testGitSupportLogWorktree(t), "fetch", testSupportLogCanaryStrings[1])
+	bundle := testSupportLogBundle(t, log, nil)
+	outcomes := testSupportLogEvents(bundle.Document, "git.transfer_failed")
+	if len(outcomes) != 1 || len(testSupportLogEvents(bundle.Document, "git.transfer_completed")) != 0 {
+		t.Fatalf("the unresolved fetch produced %d failure events", len(outcomes))
+	}
+	if event := outcomes[0]; event.Severity != "degraded" || len(event.Fields) != 2 ||
+		event.Fields["git_operation"] != "fetch" || event.Fields["git_failure"] != "other" {
+		t.Fatalf("the unresolved fetch event is %+v", event)
+	}
+	rendered, err := json.Marshal(bundle.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findings := testSupportLogCanaryFindings("the unresolved fetch bundle", rendered); len(findings) != 0 {
+		t.Fatalf("the bundle contains canary data: %v", findings)
 	}
 }
 
@@ -84,12 +114,14 @@ func TestGitDaemonSupportLogUsesTheResolvedSidecarRing(t *testing.T) {
 	clock := newSupportLogTestClock()
 	other := openTestSupportLog(t, t.TempDir(), nil, clock)
 	resolved := openTestSupportLog(t, t.TempDir(), nil, clock)
+	process := openTestSupportLog(t, t.TempDir(), nil, clock)
 	caller := testComputeSidecar()
 	caller.settings.SupportLog = other
 	remote := testComputeSidecar()
 	remote.settings.SupportLog = resolved
 	resolutions := 0
 	run := DaemonGitMethods(&DaemonGitBackends{
+		Instance: &SidecarInstance{supportLog: process},
 		Network: func(call *DaemonCall, name string) (DaemonGitNetwork, error) {
 			if name != testGitSupportLogNetwork {
 				t.Fatalf("resolved %q instead of the worktree's network", name)
@@ -120,9 +152,11 @@ func TestGitDaemonSupportLogUsesTheResolvedSidecarRing(t *testing.T) {
 			t.Fatalf("the failed %s event is %+v", operation, event)
 		}
 	}
-	for _, event := range testSupportLogBundle(t, other, nil).Document.Events {
-		if event.Component == "git" {
-			t.Fatalf("the caller's other ring received %+v", event)
+	for _, ring := range []*SupportLog{other, process} {
+		for _, event := range testSupportLogBundle(t, ring, nil).Document.Events {
+			if event.Component == "git" {
+				t.Fatalf("a ring other than the resolved Sidecar's received %+v", event)
+			}
 		}
 	}
 }

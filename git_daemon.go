@@ -82,7 +82,9 @@ type DaemonGitBackends struct {
 	// A worktree directory's file system.
 	FileSystem func(dir string) (GitFileSystem, func() error, error)
 	Settings   *GitSettings
-	// The ring for a custom backend. Nil uses the resolved sidecar's support log.
+	// The daemon's instance provides the process ring when no resolved Sidecar has a writer.
+	Instance *SidecarInstance
+	// The fallback ring for a custom backend. Nil takes the instance's ring.
 	SupportLog SupportLogWriter
 }
 
@@ -153,7 +155,7 @@ func gitDaemonRemoteNetwork(ctx context.Context, parsed *GitParsedArgs, fileSyst
 
 // Records one explicit transfer's final outcome. GitRun assigns exit 1 to a rejected push, including a rejected
 // tag push. Other failures share a class because the command's printed error is not a support-log field.
-func recordGitDaemonTransfer(network DaemonGitNetwork, writer SupportLogWriter, command string, exitCode int) {
+func recordGitDaemonTransfer(network DaemonGitNetwork, fallback SupportLogWriter, command string, exitCode int) {
 	var operation SupportLogGitOperation
 	switch command {
 	case "fetch":
@@ -163,12 +165,9 @@ func recordGitDaemonTransfer(network DaemonGitNetwork, writer SupportLogWriter, 
 	default:
 		return
 	}
-	if writer == nil {
-		sidecar, ok := network.(*Sidecar)
-		if !ok || sidecar == nil || sidecar.settings == nil {
-			return
-		}
-		writer = sidecar.settings.SupportLog
+	writer := fallback
+	if hosted, ok := network.(*Sidecar); ok && hosted != nil && hosted.settings != nil && hosted.settings.SupportLog != nil {
+		writer = hosted.settings.SupportLog
 	}
 	if writer == nil {
 		return
@@ -195,7 +194,10 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 	if settings == nil {
 		settings = DefaultGitSettings()
 	}
-	supportLog := backends.SupportLog
+	fallbackSupportLog := backends.SupportLog
+	if fallbackSupportLog == nil && backends.Instance != nil {
+		fallbackSupportLog = backends.Instance.supportLog
+	}
 	networkOf := backends.Network
 	if networkOf == nil {
 		networkOf = func(call *DaemonCall, name string) (DaemonGitNetwork, error) {
@@ -328,7 +330,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			runArgs.AgentId = call.Agent.Id
 		}
 		result := GitRun(ctx, runArgs)
-		recordGitDaemonTransfer(transferNetwork, supportLog, parsed.Command, result.ExitCode)
+		recordGitDaemonTransfer(transferNetwork, fallbackSupportLog, parsed.Command, result.ExitCode)
 		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount)
 		return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 	}
