@@ -83,13 +83,10 @@ const (
 	DeviceRevokeKindKey          = "key"
 	DeviceRevokeKindConfirmation = "confirmation"
 	DeviceRevokeKindRevocation   = "revocation"
+	DeviceRevokeKindCloudAccess  = "cloud_access"
 )
 
-const (
-	deviceRevokePlanIdLabel = "urnetwork-sidecar-v1/revoke-plan"
-	// the previews a Sidecar keeps for RevokeDevice, the oldest going first
-	deviceRevokePreviewMaxCount = 32
-)
+const deviceRevokePlanIdLabel = "urnetwork-sidecar-v1/revoke-plan"
 
 // A reason that is neither lost nor compromise.
 var ErrSidecarRevokeReason = errors.New("a device revocation's reason is lost or compromise")
@@ -163,25 +160,42 @@ type sidecarRevokePreview struct {
 	derivation *deviceRevokeDerivation
 }
 
+type sidecarRevokePlanSettings struct {
+	// The number of previews kept for this Sidecar, with the oldest dropped first.
+	previewMaxCount int
+}
+
+func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
+	return &sidecarRevokePlanSettings{previewMaxCount: 32}
+}
+
 // The previews a Sidecar holds, in memory only, under their own lock.
 type sidecarRevokePlans struct {
 	stateLock sync.Mutex
+	settings  *sidecarRevokePlanSettings
 	// oldest first
 	previews []*sidecarRevokePreview
 	// what a landed revocation hands on (identity_revoke_device.go)
-	effects SidecarRevokeEffects
+	effects        SidecarRevokeEffects
+	effectsVersion uint64
+	// Once a cloud effect is registered, removing it leaves cloud access unconfirmed.
+	cloudEffectSeen bool
+	cloudAttempts   map[CloudRevokeAttempt]struct{}
 }
 
 // Keeps a derived plan for RevokeDevice, replacing one of the same PlanId.
 func (self *Sidecar) keepRevokePreview(derivation *deviceRevokeDerivation) {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
+	if self.revokePlans.settings == nil {
+		self.revokePlans.settings = defaultSidecarRevokePlanSettings()
+	}
 	self.revokePlans.previews = slices.DeleteFunc(self.revokePlans.previews, func(preview *sidecarRevokePreview) bool {
 		return preview.derivation.plan.PlanId == derivation.plan.PlanId
 	})
 	self.revokePlans.previews = append(self.revokePlans.previews, &sidecarRevokePreview{derivation: derivation})
-	if deviceRevokePreviewMaxCount < len(self.revokePlans.previews) {
-		self.revokePlans.previews = self.revokePlans.previews[len(self.revokePlans.previews)-deviceRevokePreviewMaxCount:]
+	if previewMaxCount := self.revokePlans.settings.previewMaxCount; previewMaxCount < len(self.revokePlans.previews) {
+		self.revokePlans.previews = self.revokePlans.previews[len(self.revokePlans.previews)-previewMaxCount:]
 	}
 }
 
@@ -457,7 +471,5 @@ func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reas
 		return nil, err
 	}
 	self.keepRevokePreview(derivation)
-	plan := *derivation.plan
-	plan.Items = slices.Clone(derivation.plan.Items)
-	return &plan, nil
+	return self.previewCloudRevoke(ctx, identity.NetworkId, derivation), nil
 }

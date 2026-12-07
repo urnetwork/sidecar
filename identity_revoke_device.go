@@ -72,6 +72,27 @@ type SidecarRevokeEffects interface {
 	TrackRevocation(position uint64)
 }
 
+// The network, device and standing log position that identify a cloud revocation across retries.
+type CloudRevokeAttempt struct {
+	NetworkId Id
+	SidecarId Id
+	RevokedAt uint64
+}
+
+// The optional cloud part of the installed effects. The host binds it to the current network and its authorized
+// cloud account. No credential or cloud identifier passes through the device revocation API.
+type SidecarCloudRevokeEffects interface {
+	SidecarRevokeEffects
+	// Reads the durable confirmation for the attempt without contacting the provider or using a credential.
+	// Confirms only when current inventory proves the provider verified the necessary removals on every
+	// relevant stack. Returns a zero value or an error when discovery or removal is incomplete.
+	ConfirmedCloudRevocation(ctx context.Context, attempt CloudRevokeAttempt) (CloudRevokeAttempt, error)
+	// Removes the device's cloud identities and the stack's identities no standing device holds, after the local
+	// revocation lands and under the host's existing cloud authorization. Repeating the same attempt must be
+	// safe after partial removal or a lost reply. A nil error by itself does not confirm removal.
+	RevokeCloudAccess(ctx context.Context, attempt CloudRevokeAttempt) error
+}
+
 // What RevokeDevicePlan did.
 type DeviceRevocation struct {
 	PlanId    Id
@@ -105,25 +126,122 @@ type sidecarRevokeWatches struct {
 // Installs effects as what a landed revocation hands on, replacing any before; the answer removes them, if they are
 // still the installed ones.
 func (self *Sidecar) InstallRevokeEffects(effects SidecarRevokeEffects) func() {
-	func() {
+	effectsVersion := func() uint64 {
 		self.revokePlans.stateLock.Lock()
 		defer self.revokePlans.stateLock.Unlock()
 		self.revokePlans.effects = effects
+		self.revokePlans.effectsVersion++
+		if _, ok := effects.(SidecarCloudRevokeEffects); ok {
+			self.revokePlans.cloudEffectSeen = true
+		}
+		return self.revokePlans.effectsVersion
 	}()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			self.revokePlans.stateLock.Lock()
 			defer self.revokePlans.stateLock.Unlock()
-			if self.revokePlans.effects == effects {
+			if self.revokePlans.effectsVersion == effectsVersion {
 				self.revokePlans.effects = nil
+				self.revokePlans.effectsVersion++
 			}
 		})
 	}
 }
 
+func (self *Sidecar) cloudRevokeEffects() (SidecarCloudRevokeEffects, uint64, bool) {
+	self.revokePlans.stateLock.Lock()
+	defer self.revokePlans.stateLock.Unlock()
+	effects, _ := self.revokePlans.effects.(SidecarCloudRevokeEffects)
+	return effects, self.revokePlans.effectsVersion, self.revokePlans.cloudEffectSeen
+}
+
+func (self *Sidecar) currentRevokeEffects(version uint64) bool {
+	self.revokePlans.stateLock.Lock()
+	defer self.revokePlans.stateLock.Unlock()
+	return version == self.revokePlans.effectsVersion
+}
+
+func (self *Sidecar) cloudRevocationConfirmed(ctx context.Context, effects SidecarCloudRevokeEffects, version uint64, attempt CloudRevokeAttempt) bool {
+	if effects == nil || attempt.RevokedAt == 0 || ctx.Err() != nil {
+		return false
+	}
+	confirmation, err := effects.ConfirmedCloudRevocation(ctx, attempt)
+	return err == nil && confirmation == attempt && ctx.Err() == nil && self.currentRevokeEffects(version)
+}
+
+// Adds the cloud status to the returned preview. The kept plan and its id still come from the verified log alone.
+func (self *Sidecar) previewCloudRevoke(ctx context.Context, networkId Id, derivation *deviceRevokeDerivation) *DeviceRevokePlan {
+	plan := *derivation.plan
+	plan.Items = slices.Clone(derivation.plan.Items)
+	effects, version, seen := self.cloudRevokeEffects()
+	attempt := CloudRevokeAttempt{NetworkId: networkId, SidecarId: plan.SidecarId, RevokedAt: derivation.revokedAt}
+	if seen && !self.cloudRevocationConfirmed(ctx, effects, version, attempt) {
+		plan.Items = append(plan.Items, DeviceRevokeItem{
+			Effect: DeviceRevokeEffectStands, Kind: DeviceRevokeKindCloudAccess,
+			Id: plan.SidecarId.Bytes(), Name: "Cloud access open", Position: derivation.revokedAt,
+		})
+	}
+	return &plan
+}
+
+// Runs cloud cleanup on the confirmed path. A standing revocation is also the retry point if the provider's reply
+// was lost or removal could not be completed. The provider's durable confirmation governs the preview.
+func (self *Sidecar) runCloudRevoke(ctx context.Context, sidecarId Id, revokedAt uint64) {
+	effects, version, _ := self.cloudRevokeEffects()
+	if effects == nil || revokedAt == 0 || ctx.Err() != nil {
+		return
+	}
+	identity, err := self.devicesReady()
+	if err != nil {
+		return
+	}
+	// A newer compromise revocation can extend the cascade without changing the target's standing entry.
+	if authority := self.authority(); authority != nil {
+		if target := authority.Admission(sidecarId); target != nil && target.Row.GetRevokedAt() != 0 {
+			revokedAt = target.Row.GetRevokedAt()
+		}
+	}
+	attempt := CloudRevokeAttempt{NetworkId: identity.NetworkId, SidecarId: sidecarId, RevokedAt: revokedAt}
+	started := func() bool {
+		self.revokePlans.stateLock.Lock()
+		defer self.revokePlans.stateLock.Unlock()
+		if self.revokePlans.effectsVersion != version {
+			return false
+		}
+		if _, active := self.revokePlans.cloudAttempts[attempt]; active {
+			return false
+		}
+		if self.revokePlans.cloudAttempts == nil {
+			self.revokePlans.cloudAttempts = map[CloudRevokeAttempt]struct{}{}
+		}
+		self.revokePlans.cloudAttempts[attempt] = struct{}{}
+		return true
+	}()
+	if !started {
+		return
+	}
+	defer func() {
+		self.revokePlans.stateLock.Lock()
+		defer self.revokePlans.stateLock.Unlock()
+		delete(self.revokePlans.cloudAttempts, attempt)
+	}()
+	if self.cloudRevocationConfirmed(ctx, effects, version, attempt) {
+		return
+	}
+	testHookBarrier("identity.revoke.cloud.before", sidecarId.String())
+	if ctx.Err() != nil || !self.currentRevokeEffects(version) {
+		return
+	}
+	defer testHookBarrier("identity.revoke.cloud.after", sidecarId.String())
+	if err := effects.RevokeCloudAccess(ctx, attempt); err != nil {
+		// Provider errors may contain authentication material.
+		self.log.Warningf("[identity]cloud access removal for the revocation at %d was incomplete", revokedAt)
+	}
+}
+
 // §5.6's effects row for a revocation of sidecarId that landed at entry: this device's Removes first, then the
-// revoker's tracking, then the bridge block's head where it needs one.
+// revoker's tracking and the bridge block's head where it needs one, followed by cloud cleanup.
 func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *bridge.AuthPin) {
 	effects := func() SidecarRevokeEffects {
 		self.revokePlans.stateLock.Lock()
@@ -141,6 +259,7 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 	}
 	self.saveBridgeBlockAfter(ctx, entry)
 	testHookBarrier("identity.revoke.effects.after", sidecarId.String())
+	self.runCloudRevoke(ctx, sidecarId, entry.GetVersion())
 }
 
 // A revocation's own save (the file's effects row; QD-1205): once this device's follower applied entry, the config
@@ -346,6 +465,7 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 		// the standing revocation covers the plan and no key is to be revoked: nothing to sign
 		revocation.Entry = &bridge.AuthPin{Version: derivation.revokedAt}
 		self.dropRevokePreview(planId)
+		self.runCloudRevoke(ctx, plan.SidecarId, derivation.revokedAt)
 		return revocation, nil
 	}
 	// the act's own reading of the log decides the check, whatever the plan said
@@ -390,6 +510,9 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 		}
 	} else if derivation.revokedAt != 0 {
 		revocation.Entry = &bridge.AuthPin{Version: derivation.revokedAt}
+		if runErr == nil {
+			self.runCloudRevoke(ctx, plan.SidecarId, derivation.revokedAt)
+		}
 	}
 	return revocation, runErr
 }
@@ -429,9 +552,7 @@ func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, er
 		return nil, err
 	}
 	self.keepRevokePreview(derivation)
-	plan := *derivation.plan
-	plan.Items = slices.Clone(derivation.plan.Items)
-	return &plan, nil
+	return self.previewCloudRevoke(self.ctx, identity.NetworkId, derivation), nil
 }
 
 // The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed.
