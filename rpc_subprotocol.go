@@ -660,7 +660,7 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 // dispatched borrowing it.
 func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	defer item.release(&self.stats)
-	whole, err := self.reassembler.offer(Id(item.sourceId), item.envelope())
+	whole, err := self.reassembler.offerBounded(Id(item.sourceId), item.envelope(), self.reassemblyBoundOf(item))
 	if err != nil {
 		// a body over a cap answers RESOURCE_EXHAUSTED at its first chunk; anything else that broke a
 		// group is dropped, and the reassembler counted it
@@ -696,6 +696,35 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	testHookBarrier("rpc.dispatch.before", barrierKey)
 	self.dispatch(message)
 	testHookBarrier("rpc.dispatch.after", barrierKey)
+}
+
+// What bounds the body item starts or extends past reassembly's own caps (§6.5's Hello row): a Hello or a
+// HelloResult is held to HelloMaxBodyByteCount, and from a peer with no verified Hello to one partial body of each at
+// a time, for HelloPartialTimeout from its first chunk. Each source's groups are its own, so no two peers share one.
+// An unchunked envelope needs no bound.
+func (self *Subprotocol) reassemblyBoundOf(item *subprotocolInbound) reassemblyBound {
+	if !item.hasChunk || item.sourceId == connect.ControlId {
+		return reassemblyBound{}
+	}
+	response := item.flags&EnvelopeFlagResponse != 0
+	switch protocol.MessageType(item.messageType) {
+	case protocol.MessageType_HELLO:
+		if response {
+			return reassemblyBound{}
+		}
+	case protocol.MessageType_HELLO_RESULT:
+		if !response {
+			return reassemblyBound{}
+		}
+	default:
+		return reassemblyBound{}
+	}
+	bound := reassemblyBound{maxBodyByteCount: self.settings.HelloMaxBodyByteCount}
+	if !self.peerVerified(item.sourceId) {
+		bound.holdTimeout = self.settings.HelloPartialTimeout
+		bound.solitary = true
+	}
+	return bound
 }
 
 // Routes one complete envelope: a response to the response dispatch, a Ping to its Pong, a request to
