@@ -261,10 +261,10 @@ type sshDeviceSigner struct {
 	public ed25519.PublicKey
 }
 
-// PublicKey returns a copy of the part the SSH peer may see.
+// PublicKey returns a copy of the handle's public key, including after the handle can no longer sign.
 func (self *sshDeviceSigner) PublicKey() ssh.PublicKey {
 	// Signer checks the seed's size before deriving this Ed25519 public key.
-	publicKey, _ := ssh.NewPublicKey(bytes.Clone(self.public))
+	publicKey, _ := ssh.NewPublicKey(ed25519.PublicKey(bytes.Clone(self.public)))
 	return publicKey
 }
 
@@ -608,7 +608,7 @@ func (self *SshKeyRegistry) HostKey(enclaveId Id, incarnationSidecarId Id, attes
 	if !ok || owner != incarnationSidecarId || sshKeyConfigState(self.client) != state {
 		return nil, ErrSshKeyRefused
 	}
-	return ssh.NewPublicKey(bytes.Clone(attestedKey))
+	return ssh.NewPublicKey(ed25519.PublicKey(bytes.Clone(attestedKey)))
 }
 
 // A verified state whose enclave feature allows SSH key rows.

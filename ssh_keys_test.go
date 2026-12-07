@@ -47,22 +47,35 @@ func TestSshKeyMadeOnceAndKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened := newTestSshEnrolledSidecar(t, instance, networkId)
+	original := first.PublicKey()
+	if original == nil || original.Type() != ssh.KeyAlgoED25519 {
+		t.Fatal("the issued signing handle has no Ed25519 public key")
+	}
+	originalBytes := original.Marshal()
 	device.Close()
+	instance.Lock()
+	closedPublic := first.PublicKey()
+	if closedPublic == nil || !bytes.Equal(closedPublic.Marshal(), originalBytes) {
+		t.Fatal("the closed handle lost its public key")
+	}
 	message := []byte("a synthetic SSH signature check")
 	if signature, err := first.Sign(nil, message); signature != nil || !errors.Is(err, ErrSidecarClosed) {
 		t.Fatalf("a handle used after close gave %v", err)
 	}
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newTestSshEnrolledSidecar(t, instance, networkId)
 	reopenedKeys := testSshComponent(t, reopened)
 	second, err := reopenedKeys.Signer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(first.PublicKey().Marshal(), second.PublicKey().Marshal()) {
+	if public := second.PublicKey(); public == nil || !bytes.Equal(public.Marshal(), originalBytes) {
 		t.Fatal("the public key changed when the component reopened")
 	}
 	signature, err := second.Sign(nil, message)
-	if err != nil || second.PublicKey().Verify(message, signature) != nil {
+	if err != nil || signature == nil || closedPublic.Verify(message, signature) != nil {
 		t.Fatalf("the kept key could not sign: %v", err)
 	}
 	nextKeys, err := enrollment.keys.withNewClientKey(rand.Reader)
@@ -93,9 +106,15 @@ func TestSshKeyMadeOnceAndKept(t *testing.T) {
 	if signature, err := second.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
 		t.Fatalf("an old generation's signing handle gave %v", err)
 	}
+	if public := second.PublicKey(); public == nil || !bytes.Equal(public.Marshal(), originalBytes) {
+		t.Fatal("a retired generation's handle lost its public key")
+	}
 	third, err := reopenedKeys.Signer()
-	if err != nil || !bytes.Equal(first.PublicKey().Marshal(), third.PublicKey().Marshal()) {
-		t.Fatalf("renewal did not keep the device's SSH key: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if public := third.PublicKey(); public == nil || !bytes.Equal(public.Marshal(), originalBytes) {
+		t.Fatal("renewal did not keep the device's SSH key")
 	}
 }
 
@@ -510,7 +529,8 @@ func TestSshKeyRegistryHostKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := registry.HostKey(enclaveId, incarnation.sidecarId, attested); err != nil || !bytes.Equal(got.Marshal(), want.Marshal()) {
+	if got, err := registry.HostKey(enclaveId, incarnation.sidecarId, attested); err != nil ||
+		got == nil || !bytes.Equal(got.Marshal(), want.Marshal()) {
 		t.Fatalf("the signed key of this incarnation did not match its attestation: %v", err)
 	}
 	for _, c := range []struct {
