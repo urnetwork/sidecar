@@ -30,6 +30,20 @@
 //	          own subject's rows alone (BridgeCompileLocal.Sources), never a whole state a host, and the implicit
 //	          listeners rule held to the network's acknowledgment as the host's own compile holds it
 //	          (Sidecar.ListenersNetworkAck)
+//	island    on a Community island (D-LSTN-14; §26.8's Community island row) the repo holds only this island's files,
+//	          and List answers lists own: a device of another island, which the config does not hold, shows only while
+//	          the viewer holds its live answer, never stored, and a device paired with this one shows by its answer
+//	          too, since neither's rules are this island's to compile. Each such answer's asker_view gives the
+//	          device's address, private name and badges, the host's word; the viewer adds its own conditions: offline
+//	          for an answer older than OfflineAge or a host whose last ask went unanswered, not from here, and no
+//	          address where the asker_view's address is no derivation of the host's id in the network's derived
+//	          block, at the i it names (CheckCommunityBridgeClaim, CommunityBridgeAddress, the ledger's check of
+//	          every cross-island claim), or where a sidecar of this island or a paired device holds it (§17.4's
+//	          route row). Another island's device gets no name of this island's: its private name is the asker_view's,
+//	          shown, never an entry's name. AskedRoutes answers the /32 each held answer gives another island's device
+//	          for a D-ACL-28 dial, which ends with the answer: at the next ask, or when the last view closes, which
+//	          drops every asker_view answer; the bridge compile's routing of it, and the device role's admission of
+//	          the dial, are the bridge lane's (held)
 //
 // Descriptions are cleaned again on read (R-LSTN-8). Showing changes nothing (R-LSTN-6): no rule, hook or file is
 // written here. Nothing a file holds reaches a log (I-13). Safe for concurrent use.
@@ -127,6 +141,9 @@ type ListenersViewDevice struct {
 	Address netip.Addr
 	// the device's rules as this viewer compiled them for it, this viewer's subject alone; nil where none compiled
 	State *bridge.BridgeState
+	// a device this island admits paired, capability bit 5 (DESIGN §8's D-ACL-29): its rules are its own island's, so
+	// it shows by its live answer's asker_view (the file's island row), never by State
+	Paired bool
 }
 
 // What one merge reads of the config, once.
@@ -139,6 +156,11 @@ type ListenersViewConfig struct {
 	Devices []*ListenersViewDevice
 	// nil judges nothing beyond the rows
 	Policy ListenersBadgePolicy
+	// the network's id, which an asker_view's address is checked against (the file's island row); zero where not known
+	NetworkId Id
+	// on Community, this device's store holds only its own island's files (the file's island row); false on Pro and
+	// Team and with a network store
+	Island bool
 }
 
 // The network's config as a viewer reads it.
@@ -210,7 +232,21 @@ type ListenersView struct {
 	At time.Time
 	// the network holds a listeners repo; false before its filer files one, when no other device's list is read
 	RepoStands bool
-	Devices    []*ListenersDeviceView
+	// the repo holds only this island's files, and other islands' devices show by their live answers (the file's
+	// island row): List's lists own
+	Island  bool
+	Devices []*ListenersDeviceView
+}
+
+// A D-ACL-28 dial's route the viewer holds (§17.4's route row; the file's island row): another island's device's /32
+// from its held answer's asker_view, checked as a derivation of its sidecar_id at the i it names, which no sidecar of
+// this island or paired device holds.
+type ListenersAskedRoute struct {
+	SidecarId  Id
+	Address    netip.Addr
+	Derivation int
+	// when the answer was taken, by the viewer's clock
+	At time.Time
 }
 
 // What NewListenersViewer takes.
@@ -254,6 +290,10 @@ type listenersLive struct {
 	file *protocol.ListenersFile
 	own  []*protocol.ListenersEntry
 	at   time.Time
+	// the host's word to a viewer outside its store (the file's island row), cleaned; nil from a host of this store
+	askerView *protocol.ListenersAskerView
+	// the host's last ask went unanswered: it shows offline, with no entry and no route, until it answers
+	unanswered bool
 }
 
 // Whose alarm and why: the viewer keeps the version it last alarmed for each, so it holds one a sidecar and reason
@@ -288,6 +328,8 @@ type ListenersViewer struct {
 	alarmed map[listenersAlarmKey]uint64
 	// an opened view's background ask of the person's other devices runs (listeners_ask.go)
 	askingOwn bool
+	// on a Community island, the peers RefreshOwn also asks (SetIslandPeers); nil asks none
+	islandPeers func(ctx context.Context) ([]Id, error)
 
 	// the background asks' context, which the close ends, and the asks it waits for
 	asksCtx    context.Context
@@ -360,6 +402,12 @@ func (self *ListenersViewer) Open(changed func()) (func(), error) {
 				delete(self.views, viewId)
 				if 0 < len(self.views) {
 					return nil
+				}
+				// the section closed: every answer from outside this store ends, and the routes it gave with it
+				for hostId, live := range self.live {
+					if live.askerView != nil {
+						delete(self.live, hostId)
+					}
 				}
 				release := self.release
 				self.release = nil
@@ -441,7 +489,8 @@ func (self *ListenersViewer) changed() {
 
 // Takes a live ask's answer from host (LSTN-M13-12, §26.8's live ask): its list as it would publish it, which stands as
 // the host's newest at the viewer's time, and its own view, which only the host's person's devices and a tagged host's
-// sponsor are given. The answer came on the pair's control-class contract from the host itself, so it needs no
+// sponsor are given; and from a host outside this viewer's store its asker_view, cleaned (the file's island row). The
+// answer came on the pair's control-class contract, or the restricted session, from the host itself, so it needs no
 // signer's check; a file that does not parse for the host is refused.
 func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResult) error {
 	file, err := ParseListenersFile(result.GetFile(), hostId, self.settings)
@@ -457,10 +506,100 @@ func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResul
 		cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount)
 		own = append(own, cleaned)
 	}
+	var askerView *protocol.ListenersAskerView
+	if view := result.GetAskerView(); view != nil {
+		askerView = listenersCleanAskerView(view, len(file.GetEntries()), self.settings)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.live[hostId] = &listenersLive{file: file, own: own, at: self.clock.Now()}
+	self.live[hostId] = &listenersLive{file: file, own: own, at: self.clock.Now(), askerView: askerView}
 	return nil
+}
+
+// An asker_view as the viewer keeps it (the file's island row): its private name only where it reads as a name, within
+// FieldMaxByteCount, lowercase; its address and derivation as given, checked at each use; and a badge each of the
+// file's entryCount entries at most, the rest dropped. Never shown as anything but the host's word.
+func listenersCleanAskerView(view *protocol.ListenersAskerView, entryCount int, settings *ListenersSettings) *protocol.ListenersAskerView {
+	cleaned := &protocol.ListenersAskerView{
+		OverlayAddress: view.GetOverlayAddress(),
+		DerivationI:    view.GetDerivationI(),
+		Badges:         []*protocol.ListenersAskerBadge{},
+	}
+	if name := strings.ToLower(view.GetPrivateName()); listenersPrivateNameValid(name, settings.FieldMaxByteCount) {
+		cleaned.PrivateName = name
+	}
+	for i, badge := range view.GetBadges() {
+		if entryCount <= i {
+			break
+		}
+		cleaned.Badges = append(cleaned.Badges, proto.Clone(badge).(*protocol.ListenersAskerBadge))
+	}
+	return cleaned
+}
+
+// Whether name reads as a private name, <client>.<net>.<root>: dot-separated labels of [a-z0-9-], none empty or past 63
+// bytes, at most maxByteCount bytes in all.
+func listenersPrivateNameValid(name string, maxByteCount int) bool {
+	if name == "" || maxByteCount < len(name) {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || 63 < len(label) || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, c := range []byte(label) {
+			if !(('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Marks hostId's held answer from outside this store unanswered (the file's island row), so it shows offline with no
+// entry and gives no route until it answers; whether that moved what a view shows. A host of this store keeps its last
+// answer, as before.
+func (self *ListenersViewer) unanswered(hostId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	live, ok := self.live[hostId]
+	if !ok || live.askerView == nil || live.unanswered {
+		return false
+	}
+	marked := *live
+	marked.unanswered = true
+	self.live[hostId] = &marked
+	return true
+}
+
+// On a Community island, the peers RefreshOwn and opening a view also ask (the file's island row; listeners_ask.go's
+// viewer row): api's online clients of the network by sidecar id, which only the apps' network credential lists. Nil
+// asks none. Each the config holds, this device among them, is asked as before or not at all.
+func (self *ListenersViewer) SetIslandPeers(peers func(ctx context.Context) ([]Id, error)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.islandPeers = peers
+}
+
+// The island peers' source, nil for none.
+func (self *ListenersViewer) islandPeersSource() func(ctx context.Context) ([]Id, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.islandPeers
+}
+
+// The hosts whose held asker_view names name as their private name, case aside, in id order.
+func (self *ListenersViewer) askedNamed(name string) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	found := []Id{}
+	for hostId, live := range self.live {
+		if live.askerView != nil && live.askerView.GetPrivateName() != "" && strings.EqualFold(live.askerView.GetPrivateName(), name) {
+			found = append(found, hostId)
+		}
+	}
+	slices.SortFunc(found, func(a Id, b Id) int { return a.Cmp(b) })
+	return found
 }
 
 // Raises listeners_alarm once for a path, version and reason: again only for another version than the last alarmed.
@@ -553,7 +692,8 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 		}
 		return taken, live
 	}()
-	view := &ListenersView{At: now, RepoStands: repoStands, Devices: []*ListenersDeviceView{}}
+	view := &ListenersView{At: now, RepoStands: repoStands, Island: config.Island, Devices: []*ListenersDeviceView{}}
+	asked := listenersAskedAddresses(config, live, viewerId)
 	for _, device := range config.Devices {
 		deviceView := &ListenersDeviceView{
 			SidecarId:   device.SidecarId,
@@ -566,15 +706,259 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 			Address:     device.Address,
 			Entries:     []*ListenersEntryView{},
 		}
-		if device.SidecarId == viewerId && own != nil {
+		held := live[device.SidecarId]
+		switch {
+		case device.SidecarId == viewerId && own != nil:
 			self.ownDeviceView(deviceView, own, config.Zone, now)
-		} else {
-			self.deviceView(deviceView, device, taken[device.SidecarId], live[device.SidecarId], viewerId, config, reach, overlay, now)
+		case device.Paired:
+			// a paired device's rules and file are its own island's: it shows by its answer alone, each badge the
+			// asker_view's, its address the asker_view's as checked, and its name this island's where the config
+			// gives one, else the asker_view's, which names no entry
+			deviceView.Address = asked[device.SidecarId].address
+			named := deviceView.PrivateName != ""
+			if !named && held != nil {
+				deviceView.PrivateName = held.askerView.GetPrivateName()
+			}
+			if device.Suspended {
+				break
+			}
+			if held == nil {
+				deviceView.Badge = ListenersBadge{Kind: ListenersBadgeWaiting}
+				break
+			}
+			self.askedDeviceView(deviceView, held, overlay, config.Zone, named, now)
+		default:
+			self.deviceView(deviceView, device, taken[device.SidecarId], held, viewerId, config, reach, overlay, now)
 		}
 		view.Devices = append(view.Devices, deviceView)
 	}
+	if config.Island {
+		// another island's devices, each while the viewer holds its answer
+		inConfig := map[Id]bool{viewerId: true}
+		for _, device := range config.Devices {
+			inConfig[device.SidecarId] = true
+		}
+		for hostId, held := range live {
+			if inConfig[hostId] || held.askerView == nil {
+				continue
+			}
+			deviceView := &ListenersDeviceView{
+				SidecarId:   hostId,
+				PrivateName: held.askerView.GetPrivateName(),
+				Group:       ListenersGroupMember,
+				Address:     asked[hostId].address,
+				Entries:     []*ListenersEntryView{},
+			}
+			self.askedDeviceView(deviceView, held, overlay, config.Zone, false, now)
+			view.Devices = append(view.Devices, deviceView)
+		}
+	}
 	listenersSortDevices(view.Devices)
 	return view, nil
+}
+
+// The routes the viewer's held answers give D-ACL-28 dials (the file's island row): each other island's device whose
+// held and answered asker_view's address checks as its derivation and is held by no sidecar of this island, paired
+// device or other island's device, in id order. None off an island; a paired device is routed by its pairing's reach
+// answer (bridge_community_paired.go), never here. The bridge compile's routing of them is the bridge lane's (held).
+func (self *ListenersViewer) AskedRoutes(ctx context.Context) ([]*ListenersAskedRoute, error) {
+	viewerId, ok := self.args.ViewerId()
+	if !ok {
+		return nil, ErrSidecarNoIdentity
+	}
+	config, err := self.args.Network.Config(ctx, viewerId)
+	if err != nil {
+		return nil, err
+	}
+	routes := []*ListenersAskedRoute{}
+	if !config.Island {
+		return routes, nil
+	}
+	live := func() map[Id]*listenersLive {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		live := map[Id]*listenersLive{}
+		for sidecarId, held := range self.live {
+			live[sidecarId] = held
+		}
+		return live
+	}()
+	inConfig := map[Id]bool{}
+	for _, device := range config.Devices {
+		inConfig[device.SidecarId] = true
+	}
+	for hostId, address := range listenersAskedAddresses(config, live, viewerId) {
+		if inConfig[hostId] || !address.address.IsValid() {
+			continue
+		}
+		routes = append(routes, &ListenersAskedRoute{SidecarId: hostId, Address: address.address, Derivation: address.derivation, At: live[hostId].at})
+	}
+	slices.SortFunc(routes, func(a *ListenersAskedRoute, b *ListenersAskedRoute) int { return a.SidecarId.Cmp(b.SidecarId) })
+	return routes, nil
+}
+
+// A held answer's checked address and the derivation it is.
+type listenersAskedAddress struct {
+	address    netip.Addr
+	derivation int
+}
+
+// The address each held asker_view answer gives its host (the file's island row): on an island, for a paired device
+// of the config or another island's device, the answer's address where it is the host's derivation at the i it names
+// in the network's derived block (bridgePairedAddress, the ledger's check of a cross-island claim) and no other
+// sidecar of this island, paired device or other island's device holds it; none for an unanswered host. A host the
+// map leaves out, or holds invalid, shows no address.
+func listenersAskedAddresses(config *ListenersViewConfig, live map[Id]*listenersLive, viewerId Id) map[Id]listenersAskedAddress {
+	devices := map[Id]*ListenersViewDevice{}
+	for _, device := range config.Devices {
+		devices[device.SidecarId] = device
+	}
+	checked := map[Id]listenersAskedAddress{}
+	if config.NetworkId == (Id{}) {
+		return checked
+	}
+	for hostId, held := range live {
+		if held.askerView == nil || held.unanswered || hostId == viewerId {
+			continue
+		}
+		device := devices[hostId]
+		if (device != nil && !device.Paired) || (device == nil && !config.Island) {
+			continue
+		}
+		view := held.askerView
+		if CommunityBridgeDerivationCount <= view.GetDerivationI() {
+			continue
+		}
+		peer := &BridgePairedPeer{SidecarId: hostId, Address: view.GetOverlayAddress(), Derivation: int(view.GetDerivationI())}
+		ipv4, err := bridgePairedAddress(config.NetworkId, peer)
+		if err != nil {
+			continue
+		}
+		checked[hostId] = listenersAskedAddress{address: bridgePairedAddr(ipv4), derivation: peer.Derivation}
+	}
+	// who holds each address: this island's sidecars by the config, and each answer's host by its checked address
+	holders := map[netip.Addr]int{}
+	for _, device := range config.Devices {
+		if device.Address.IsValid() && !device.Paired {
+			holders[device.Address] += 1
+		}
+	}
+	for _, address := range checked {
+		holders[address.address] += 1
+	}
+	for hostId, address := range checked {
+		if holders[address.address] != 1 {
+			checked[hostId] = listenersAskedAddress{}
+		}
+	}
+	return checked
+}
+
+// A device's view from its held answer's asker_view (the file's island row): its list as the answer gave it, aged from
+// the answer, each entry's badge the host's word under this viewer's own conditions, and the own view where the host
+// gave one; offline with no entry for a host whose last ask went unanswered. named keeps each entry's private name's
+// form, which only a device this island names answers.
+func (self *ListenersViewer) askedDeviceView(deviceView *ListenersDeviceView, held *listenersLive, overlay bool, zone string, named bool, now time.Time) {
+	if held.unanswered {
+		deviceView.Badge = ListenersBadge{Kind: ListenersBadgeOffline}
+		return
+	}
+	file := held.file
+	deviceView.Listed = true
+	deviceView.Updated = held.at
+	deviceView.Age = max(now.Sub(held.at), 0)
+	deviceView.Withheld = file.GetWithheld()
+	deviceView.Truncated = file.GetTruncated()
+	offline := self.settings.OfflineAge < deviceView.Age
+	switch deviceView.Withheld {
+	case protocol.ListenersWithheld_LISTENERS_WITHHELD_DISCLOSURE, protocol.ListenersWithheld_LISTENERS_WITHHELD_DEVICE,
+		protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK_ACK:
+		deviceView.Badge = ListenersBadge{Kind: ListenersBadgeWaiting, Waiting: deviceView.Withheld}
+	}
+	if offline {
+		deviceView.Badge = ListenersBadge{Kind: ListenersBadgeOffline}
+	}
+	badges := held.askerView.GetBadges()
+	for i, entry := range file.GetEntries() {
+		entryView := self.entryView(entry, deviceView, zone)
+		if !named {
+			entryView.Named = ""
+		}
+		var badge *protocol.ListenersAskerBadge
+		if i < len(badges) {
+			badge = badges[i]
+		}
+		entryView.Badge = listenersAskerBadgeOf(entryView.Entry, badge, deviceView.Address, offline, overlay)
+		deviceView.Entries = append(deviceView.Entries, entryView)
+	}
+	for _, entry := range held.own {
+		entryView := self.entryView(entry, deviceView, zone)
+		entryView.Badge = ListenersOwnBadgeOf(entryView.Entry)
+		deviceView.Entries = append(deviceView.Entries, entryView)
+	}
+}
+
+// An entry's badge from its host's word (the file's island row; §26.7's badge): this viewer's own conditions first,
+// the answer offline, no address for an overlay entry where the viewer routes none, and not from here; then the host's
+// badge, which the viewer cannot evaluate, the host's store's policy being one it does not hold. A badge the host did
+// not give, or that does not read, is blocked unevaluated.
+func listenersAskerBadgeOf(entry *protocol.ListenersEntry, badge *protocol.ListenersAskerBadge, address netip.Addr, offline bool, overlay bool) ListenersBadge {
+	kind := entry.GetKind()
+	overlayKind := kind == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SOCKET || kind == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_MAP ||
+		kind == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_FORWARD || kind == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SSH
+	switch {
+	case offline:
+		return ListenersBadge{Kind: ListenersBadgeOffline}
+	case overlayKind && !address.IsValid():
+		return ListenersBadge{Kind: ListenersBadgeNoAddress}
+	case overlayKind && !overlay:
+		return ListenersBadge{Kind: ListenersBadgeNotFromHere}
+	}
+	unevaluated := ListenersBadge{Kind: ListenersBadgeBlocked, Fix: ListenersFixUnevaluated}
+	switch badge.GetKind() {
+	case protocol.ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_REACHABLE:
+		admits, ok := listenersAskerAdmitsOf[badge.GetAdmits()]
+		if !ok {
+			return unevaluated
+		}
+		reachable := ListenersBadge{Kind: ListenersBadgeReachable, Admits: admits}
+		if grantId := badge.GetGrantId(); admits == ListenersAdmitsRule && slices.Contains(listenersAskerGrantIdByteCounts, len(grantId)) {
+			reachable.GrantId = bytes.Clone(grantId)
+		}
+		return reachable
+	case protocol.ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_BLOCKED:
+		fix, ok := listenersAskerFixOf[badge.GetFix()]
+		if !ok {
+			return unevaluated
+		}
+		return ListenersBadge{Kind: ListenersBadgeBlocked, Fix: fix}
+	case protocol.ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_SHARED_PORT:
+		return ListenersBadge{Kind: ListenersBadgeSharedPort}
+	case protocol.ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS:
+		return ListenersBadge{Kind: ListenersBadgeNoAddress}
+	}
+	return unevaluated
+}
+
+// The lengths a reachable badge's grant id takes, any other dropped: a policy rule's 16 B or a requested grant's 32, as
+// the bridge's rows hold them (bridge.proto's route_rule_ids row). Format values.
+var listenersAskerGrantIdByteCounts = []int{aclAtomByteCount, 32}
+
+// What admits a reachable entry, by the host's word.
+var listenersAskerAdmitsOf = map[protocol.ListenersAskerAdmits]ListenersAdmits{
+	protocol.ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_NO_POLICY:      ListenersAdmitsNoPolicy,
+	protocol.ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_LISTENERS_RULE: ListenersAdmitsListenersRule,
+	protocol.ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_RULE:           ListenersAdmitsRule,
+	protocol.ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_AUDIENCE:       ListenersAdmitsAudience,
+	protocol.ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_SOCKET_RULE:    ListenersAdmitsSocketRule,
+}
+
+// A blocked entry's fix, by the host's word.
+var listenersAskerFixOf = map[protocol.ListenersAskerFix]ListenersBlockedFix{
+	protocol.ListenersAskerFix_LISTENERS_ASKER_FIX_NO_LISTENERS_RULE: ListenersFixNoListenersRule,
+	protocol.ListenersAskerFix_LISTENERS_ASKER_FIX_NARROWED:          ListenersFixNarrowed,
+	protocol.ListenersAskerFix_LISTENERS_ASKER_FIX_NETWORK_ACK:       ListenersFixNetworkAck,
+	protocol.ListenersAskerFix_LISTENERS_ASKER_FIX_UNEVALUATED:       ListenersFixUnevaluated,
 }
 
 // Takes what a read found (the file's take row), under no lock but its own.
@@ -818,6 +1202,7 @@ func (self *listenersSidecarViewNetwork) Config(ctx context.Context, viewerId Id
 		// to as the host's own does
 		NetworkAck: self.sidecar.ListenersNetworkAck(ctx),
 		Zone:       listenersSidecarZone(self.sidecar),
+		Island:     self.sidecar.listenersIsland(),
 	}
 	if heads := follower.Heads(); heads != nil {
 		base := state.Base()
@@ -845,6 +1230,8 @@ type ListenersViewSource struct {
 	NetworkAck *BridgeListenersNetworkAck
 	// the network's name zone, <net>.<root>; empty where it is not known here
 	Zone string
+	// on Community, this device's store holds only its own island's files (ListenersViewConfig.Island)
+	Island bool
 }
 
 // The config as it stands for viewerId at source: each standing sidecar of the state with its names, its member or
@@ -862,9 +1249,11 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 	}
 	networkAck := source.NetworkAck
 	config := &ListenersViewConfig{
-		Zone:    source.Zone,
-		Devices: []*ListenersViewDevice{},
-		Policy:  &listenersAclBadgePolicy{acl: acl, state: state, viewer: viewerId, networkAck: networkAck},
+		Zone:      source.Zone,
+		Devices:   []*ListenersViewDevice{},
+		Policy:    &listenersAclBadgePolicy{acl: acl, state: state, viewer: viewerId, networkAck: networkAck},
+		NetworkId: state.NetworkId(),
+		Island:    source.Island,
 	}
 	if row := state.SidecarRow(viewerId); row != nil && len(row.GetTagIds()) == 0 {
 		config.ViewerMemberId, _ = IdFromBytes(row.GetMemberId())
@@ -875,13 +1264,7 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 		if view, err = NewBridgeConfigView(state, head, source.AclLocal, source.RepoKeyAt, nil); err != nil {
 			return nil, err
 		}
-		if table, err := head.Names(); err == nil {
-			rows := []*bridge.SidecarRow{}
-			for _, sidecarId := range state.SidecarIds() {
-				rows = append(rows, state.SidecarRow(sidecarId))
-			}
-			labels, _ = ConfigNames(table, rows, nil)
-		}
+		labels = listenersHeadLabels(state, head)
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		row, standing := state.standingSidecar(sidecarId, state.TimeMs())
@@ -893,6 +1276,9 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 			ClientName: labels[sidecarId],
 			Ephemeral:  row.GetEphemeral(),
 			Suspended:  state.Suspended(sidecarId),
+			// Community's bit 5 (D-ACL-29) on an island, which no Pro or Team admission carries; with a network
+			// store the device's file and rules are read as any device's
+			Paired: source.Island && acl.Paired(sidecarId),
 		}
 		if device.ClientName != "" && config.Zone != "" {
 			device.PrivateName = device.ClientName + "." + config.Zone
@@ -914,12 +1300,29 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 				device.SponsorId = sponsorId
 			}
 		}
-		if view != nil {
+		if view != nil && !device.Paired {
 			device.State, device.Address = listenersCompileHost(view, sidecarId, viewerId, networkAck)
 		}
 		config.Devices = append(config.Devices, device)
 	}
 	return config, nil
+}
+
+// Each sidecar's client name as head's names table gives it, none where the table does not read.
+func listenersHeadLabels(state *ConfigState, head *ConfigHead) map[Id]string {
+	table, err := head.Names()
+	if err != nil {
+		return map[Id]string{}
+	}
+	rows := []*bridge.SidecarRow{}
+	for _, sidecarId := range state.SidecarIds() {
+		rows = append(rows, state.SidecarRow(sidecarId))
+	}
+	labels, _ := ConfigNames(table, rows, nil)
+	if labels == nil {
+		return map[Id]string{}
+	}
+	return labels
 }
 
 // The state the host hostId enforces as this viewer compiles it at the view's pin, its subject's rows alone, the
@@ -937,7 +1340,7 @@ func listenersCompileHost(view BridgeConfigView, hostId Id, viewerId Id, network
 	}
 	address := netip.Addr{}
 	if addresses := rules.GetAddresses(); 0 < len(addresses) {
-		address = netip.AddrFrom4([4]byte{byte(addresses[0] >> 24), byte(addresses[0] >> 16), byte(addresses[0] >> 8), byte(addresses[0])})
+		address = bridgePairedAddr(addresses[0])
 	}
 	return compiled.State, address
 }

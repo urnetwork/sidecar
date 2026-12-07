@@ -25,6 +25,10 @@
 //	          answer by its cursor, the digest of its JSON, over a view of the network's lists the daemon holds open
 //	          while any caller polls, as an app's local listener holds one: a change the view is told answers at once,
 //	          and the answer is read again at DaemonWatchWait's end, so a change by time alone reaches the caller too
+//	island    on a Community island (D-LSTN-14) listeners.refresh and listeners.list's --device take another island's
+//	          device by its sidecar id, or by the private name its last answer's asker_view gave, and ask it over the
+//	          restricted session (listeners_ask.go's viewer row); list's reply marks the island's lists, and each such
+//	          device shows its asker_view's address, name and badges while its answer is held, never stored
 //	enclave   on an enclave's daemon the bind takes its agents' container, whose sockets its own view lists for its
 //	          sponsor, and its SSH server (listeners_enclave.go); listeners.map, a Confirm method, runs "map it" on an
 //	          enclave over the sponsor's root session (DaemonListenersArgs.RootSession), refused where none is
@@ -168,9 +172,12 @@ type DaemonListenersListParams struct {
 type DaemonListenersListReply struct {
 	AtMs int64 `json:"at_ms"`
 	// the network holds a listeners repo yet
-	RepoStands bool                     `json:"repo_stands"`
-	Devices    []*DaemonListenersDevice `json:"devices"`
-	// how many of the person's other devices --all asked and did not answer
+	RepoStands bool `json:"repo_stands"`
+	// a Community island's lists: this device's store holds only its own island's files, every other island's device
+	// showing by its live answer alone (D-LSTN-14; ListenersView.Island)
+	Island  bool                     `json:"island,omitempty"`
+	Devices []*DaemonListenersDevice `json:"devices"`
+	// how many of the devices --all asked did not answer: the person's others, and on an island its peers
 	UnansweredCount int `json:"unanswered_count,omitempty"`
 }
 
@@ -387,7 +394,7 @@ func (self *DaemonListeners) list(ctx context.Context, call *DaemonCall) (any, e
 	if err != nil {
 		return nil, err
 	}
-	reply.AtMs, reply.RepoStands = view.At.UnixMilli(), view.RepoStands
+	reply.AtMs, reply.RepoStands, reply.Island = view.At.UnixMilli(), view.RepoStands, view.Island
 	for _, device := range view.Devices {
 		if params.Device != "" && device.SidecarId != only {
 			continue
@@ -397,12 +404,20 @@ func (self *DaemonListeners) list(ctx context.Context, call *DaemonCall) (any, e
 	return reply, nil
 }
 
-// How many errors err joins: one for a plain error.
+// How many devices' asks err joins: one for a plain error, none for an island's peers' source that did not answer.
 func daemonListenersJoinedCount(err error) int {
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		return len(joined.Unwrap())
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return 1
 	}
-	return 1
+	count := 0
+	for _, each := range joined.Unwrap() {
+		// an island's peers' source that did not answer is no device's ask
+		if !errors.Is(each, ErrListenersIslandPeers) {
+			count += 1
+		}
+	}
+	return count
 }
 
 // listeners.refresh: one device asked live, or the person's others and this one's own tables.

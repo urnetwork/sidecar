@@ -676,7 +676,32 @@ message ListenersFile {
   repeated ListenersEntry entries = 6;
 }
 message ListenersRequest { bytes device_scope = 1; bool include_own_view = 2; }
-message ListenersResult { bytes file = 1; repeated ListenersEntry own_view_entries = 2; }
+// asker_view, §26.8's Community island row's answer to an asker outside the host's store (D-LSTN-14), which it names
+// {overlay_address, derivation_i, private_name, badges} without numbers: numbered in the order written, its badge §26.7's
+// words (storage-plan-wire-numbers, QD-1580; storage-listeners-community).
+message ListenersResult {
+  bytes file = 1; repeated ListenersEntry own_view_entries = 2; ListenersAskerView asker_view = 3;
+}
+enum ListenersAskerBadgeKind {
+  LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED = 0; LISTENERS_ASKER_BADGE_KIND_REACHABLE = 1;
+  LISTENERS_ASKER_BADGE_KIND_BLOCKED = 2; LISTENERS_ASKER_BADGE_KIND_SHARED_PORT = 3;
+  LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS = 4;
+}
+enum ListenersAskerAdmits {
+  LISTENERS_ASKER_ADMITS_UNSPECIFIED = 0; LISTENERS_ASKER_ADMITS_NO_POLICY = 1;
+  LISTENERS_ASKER_ADMITS_LISTENERS_RULE = 2; LISTENERS_ASKER_ADMITS_RULE = 3; LISTENERS_ASKER_ADMITS_AUDIENCE = 4;
+  LISTENERS_ASKER_ADMITS_SOCKET_RULE = 5;
+}
+enum ListenersAskerFix {
+  LISTENERS_ASKER_FIX_UNSPECIFIED = 0; LISTENERS_ASKER_FIX_NO_LISTENERS_RULE = 1; LISTENERS_ASKER_FIX_NARROWED = 2;
+  LISTENERS_ASKER_FIX_NETWORK_ACK = 3; LISTENERS_ASKER_FIX_UNEVALUATED = 4;
+}
+message ListenersAskerBadge {
+  ListenersAskerBadgeKind kind = 1; ListenersAskerAdmits admits = 2; bytes grant_id = 3; ListenersAskerFix fix = 4;
+}
+message ListenersAskerView {
+  string overlay_address = 1; uint32 derivation_i = 2; string private_name = 3; repeated ListenersAskerBadge badges = 4;
+}
 
 // sidecar/protocol/compute.proto
 // DESIGN-COMPUTE.md §14.3's POST compute/v1/budget/raise, §16.3's kind 21, whose bodies the design gives no fence:

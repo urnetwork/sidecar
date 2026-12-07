@@ -55,8 +55,11 @@ const (
 	ListenersAppDisclosureAcknowledged = "acknowledged"
 	ListenersAppDisclosureRequired     = "required"
 	ListenersAppDisclosureGrace        = "grace"
-	// every device's stored list; an island's own (owner decision 816) is not built here
+	// every device's stored list
 	ListenersAppListsAll = "all"
+	// a Community island's: this device's store holds only its own island's files, every peer's coming by the live
+	// ask (D-LSTN-14; ListenersView.Island)
+	ListenersAppListsOwn = "own"
 )
 
 // The prompts' file in the listeners' sealed store, and its format.
@@ -243,7 +246,7 @@ type ListenersAppList struct {
 	Disclosure string `json:"disclosure"`
 	// listeners:publish's current version, which a request names; absent where none reads
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
-	// all: every device's stored list (an island's own is not built here)
+	// all: every device's stored list; own: a Community island's (D-LSTN-14)
 	Lists   string                `json:"lists"`
 	Devices []*ListenersAppDevice `json:"devices"`
 }
@@ -451,6 +454,9 @@ func ListenersAppListOf(view *ListenersView, disclosure *ListenersAppDisclosure,
 	}
 	if view == nil {
 		return list
+	}
+	if view.Island {
+		list.Lists = ListenersAppListsOwn
 	}
 	for _, deviceView := range view.Devices {
 		list.Devices = append(list.Devices, listenersAppDeviceOf(deviceView, options, overlay, settings))
