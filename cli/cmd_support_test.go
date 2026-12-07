@@ -120,7 +120,7 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 		{network: second, version: "99.88.20", refs: []string{commonRef}},
 	} {
 		deviceSettings := sidecar.DefaultSidecarSettings()
-		deviceSettings.UserRoot = t.TempDir()
+		deviceSettings.UserRoot = "support.example"
 		device, err := world.AddSidecarIn(held.version, held.network, deviceSettings)
 		if err != nil {
 			t.Fatal(err)
