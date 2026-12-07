@@ -23,6 +23,7 @@
 //	           be read, its agent the session's
 //	answers    stdout and stderr apart, together at most GitSettings.OutputByteCount bytes with the cut said, the exit
 //	           status, and the details the git tool gives
+//	support    each settled fetch or push command writes its enumerated outcome once to the support log (§28.7)
 //
 // The call is held to the daemon's request bound (SidecarLocalSettings.RequestTimeout), so a clone or fetch of a long
 // history can pass it (incomplete: no longer bound for a git call). In an enclave the agents' container reaches git.run
@@ -81,6 +82,8 @@ type DaemonGitBackends struct {
 	// A worktree directory's file system.
 	FileSystem func(dir string) (GitFileSystem, func() error, error)
 	Settings   *GitSettings
+	// The ring for a custom backend. Nil uses the resolved sidecar's support log.
+	SupportLog SupportLogWriter
 }
 
 // git.run's params.
@@ -148,6 +151,39 @@ func gitDaemonRemoteNetwork(ctx context.Context, parsed *GitParsedArgs, fileSyst
 	return remote.Network
 }
 
+// Records one explicit transfer's final outcome. GitRun assigns exit 1 to a rejected push, including a rejected
+// tag push. Other failures share a class because the command's printed error is not a support-log field.
+func recordGitDaemonTransfer(network DaemonGitNetwork, writer SupportLogWriter, command string, exitCode int) {
+	var operation SupportLogGitOperation
+	switch command {
+	case "fetch":
+		operation = SupportLogGitOperationFetch
+	case "push":
+		operation = SupportLogGitOperationPush
+	default:
+		return
+	}
+	if writer == nil {
+		sidecar, ok := network.(*Sidecar)
+		if !ok || sidecar == nil || sidecar.settings == nil {
+			return
+		}
+		writer = sidecar.settings.SupportLog
+	}
+	if writer == nil {
+		return
+	}
+	if exitCode == 0 {
+		writer.Event(SupportLogCodeGitTransferCompleted, SupportLogFieldGitOperation(operation))
+		return
+	}
+	reason := SupportLogGitFailureOther
+	if operation == SupportLogGitOperationPush && exitCode == 1 {
+		reason = SupportLogGitFailureRejected
+	}
+	writer.Event(SupportLogCodeGitTransferFailed, SupportLogFieldGitOperation(operation), SupportLogFieldGitFailure(reason))
+}
+
 // The daemon's git methods over backends: git.run and git.status, neither a Confirm one (they sign nothing a person
 // alone may) and neither bound to one network, since a worktree's remote names its own. The daemon's composition
 // registers them with RegisterMethod.
@@ -159,6 +195,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 	if settings == nil {
 		settings = DefaultGitSettings()
 	}
+	supportLog := backends.SupportLog
 	networkOf := backends.Network
 	if networkOf == nil {
 		networkOf = func(call *DaemonCall, name string) (DaemonGitNetwork, error) {
@@ -257,11 +294,13 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 				return nil, fmt.Errorf("%w: %w", errGitDaemonUntrusted, err)
 			}
 		}
+		transferNetwork := network
 		connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 			held, err := networkOf(call, remote.Network)
 			if err != nil {
 				return nil, err
 			}
+			transferNetwork = held
 			client := held.EvsClient()
 			if client == nil {
 				return nil, ErrGitNotConnected
@@ -289,6 +328,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			runArgs.AgentId = call.Agent.Id
 		}
 		result := GitRun(ctx, runArgs)
+		recordGitDaemonTransfer(transferNetwork, supportLog, parsed.Command, result.ExitCode)
 		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount)
 		return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 	}
