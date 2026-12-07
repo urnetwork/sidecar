@@ -42,12 +42,23 @@ func testCatalogVerifiedTeePolicy(t *testing.T, at time.Time, change func(*sidec
 	if provider == nil || len(provider.Profiles) != 1 {
 		t.Fatal("missing synthetic TEE provider and profile")
 	}
+	fixtureProvider := provider.Id
 	provider.Id = string(testCatalogTeeProvider)
 	provider.Models = []*sidecar.ComputePolicyModel{{Model: testCatalogTeePart, ProviderModelId: testCatalogTeeId}}
 	provider.Profiles[0].ExpiresMs = at.Add(4 * time.Hour).UnixMilli()
 	policy.Direct.LimitedUse = []string{"directtest-test-model-35b"}
 	if change != nil {
 		change(&policy, provider)
+	}
+	for _, custody := range policy.Custody {
+		if custody.Provider == fixtureProvider {
+			custody.Provider = provider.Id
+		}
+	}
+	for _, disclosure := range policy.Disclosures {
+		if disclosure.Id == "inference:"+fixtureProvider {
+			disclosure.Id = "inference:" + provider.Id
+		}
 	}
 	document, err := json.Marshal(&policy)
 	if err != nil {
@@ -112,7 +123,7 @@ func TestCatalogTeeBuildRequiresVerifiedCoverage(t *testing.T) {
 			p.Models[0].Model = "different-model"
 		}},
 		{name: "exact provider", change: func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
-			p.Id = string(ComputeProviderIdSaygm)
+			p.Id = "catalogother"
 		}},
 		{name: "no profile", change: func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
 			p.Profiles = []*sidecar.ComputePolicyProfile{}
