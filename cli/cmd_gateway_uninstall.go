@@ -1,9 +1,7 @@
-// ur uninstall-harness <harness> (DESIGN-COMPUTE §8.8; GW-M12-07): takes the gateway's settings out of a harness's own
-// files again. What ur install-harness <h> --default replaced in the harness's own config is restored byte for byte,
-// from the values the install kept; the gateway's own files are removed; the harness's install is sealed again without
-// the gateway, so the daemon's config check holds what stays; and the harness's gateway grant on the network the
-// install sealed is revoked with its tokens. The change is shown as a diff and written once the person confirms on
-// /dev/tty.
+// ur uninstall <harness> --gateway and ur uninstall-harness <harness> take the gateway's settings out of a harness
+// (DESIGN-COMPUTE §8.8, GW-M12-07). The saved config values are restored byte for byte. The gateway's files are
+// removed, the remaining install is sealed again, and the grant on the sealed network is revoked with its tokens.
+// The change is shown as a diff and written once the person confirms on /dev/tty.
 //
 // ur's MCP entry, hooks and recURd skill stay installed: they are the harness's install whatever its models, and the
 // gateway only added the model calls (§8.8). A file changed since the diff was shown stops the write before the seal.
@@ -30,6 +28,7 @@ func init() {
 	})
 }
 
+// Previews and confirms removal of the sealed gateway before trying to revoke the grant.
 func runUrUninstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	harness := urOptionString(options, "<harness>")
 	urPath, err := urHarnessExecutable()
@@ -69,24 +68,28 @@ func runUrUninstallHarness(ctx context.Context, cli *urCli, options docopt.Opts)
 		return err
 	}
 	cli.printf("the gateway's settings are out of %s; ur's MCP entry, hooks and skill stay installed, sealed as %s\n", harness, plan.Seal.ConfigSha256)
-	for _, line := range urUninstallHarnessRevoke(ctx, cli, plan.Gateway.NetworkId.String(), harness, plan.Gateway.Agent) {
+	for _, line := range urUninstallHarnessRevoke(ctx, cli, plan.Gateway.NetworkId, harness, plan.Gateway.Agent) {
 		cli.printf("%s\n", line)
 	}
 	return nil
 }
 
-// Revokes harness's grant for agent's label on network, a network id, answering what it did.
-func urUninstallHarnessRevoke(ctx context.Context, cli *urCli, network string, harness string, agent string) []string {
+// Revokes harness's grants for the sealed network and agent, answering what it did.
+func urUninstallHarnessRevoke(ctx context.Context, cli *urCli, networkId sidecar.Id, harness string, agent string) []string {
 	label := agent
 	if label == "" {
 		label = harness
 	}
 	listed := &sidecar.GatewayGrantsReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayGrants, &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionList, Network: network}, false, listed); err != nil {
+	params := &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionList, Network: networkId.String()}
+	if err := callUrUninstallGatewayGrants(ctx, cli, params, listed); err != nil {
 		return []string{fmt.Sprintf("the gateway's grants did not read, so none was revoked: ur gateway grants lists them and ur gateway grants revoke <grant> revokes one (%s)", err)}
 	}
 	lines := []string{}
 	for _, view := range listed.Grants {
+		if view == nil || view.NetworkId != networkId {
+			continue
+		}
 		grant := view.Grant
 		if grant == nil || grant.Harness != harness || grant.AgentLabel != label {
 			continue
@@ -94,11 +97,27 @@ func urUninstallHarnessRevoke(ctx context.Context, cli *urCli, network string, h
 		grantId := grant.GrantId
 		reply := &sidecar.GatewayGrantsReply{}
 		params := &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionRevoke, GrantId: &grantId}
-		if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayGrants, params, false, reply); err != nil || !reply.Revoked {
+		if err := callUrUninstallGatewayGrants(ctx, cli, params, reply); err != nil || !reply.Revoked {
 			lines = append(lines, fmt.Sprintf("grant %s was not revoked: ur gateway grants revoke %s", grantId, grantId))
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("revoked    grant %s and its tokens", grantId))
 	}
 	return lines
+}
+
+// Calls gateway.grants on the instance's running daemon without starting it.
+func callUrUninstallGatewayGrants(ctx context.Context, cli *urCli, params *sidecar.GatewayGrantsParams, reply *sidecar.GatewayGrantsReply) error {
+	callCtx, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
+	defer cancel()
+	socketPath, err := cli.socketPath(cli.instance)
+	if err != nil {
+		return err
+	}
+	client, err := cli.dialDaemon(callCtx, socketPath, cli.hello(sidecar.DaemonModeControl))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.Call(callCtx, sidecar.DaemonMethodGatewayGrants, params, false, reply)
 }
