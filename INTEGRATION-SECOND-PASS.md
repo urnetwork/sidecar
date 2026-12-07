@@ -16,7 +16,7 @@ As of 2026-12-07: 152 new tests in ten entries, 55 of them P0, 93 P1 and 4 P2. T
 
 ## 1. What to build now, and what waits
 
-- **Now: TEEP-1 to TEEP-11** ([entry 10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-when-sn64-takes-gamma-co-82-co-84)). The owner decided entry 10 is built before the merge, so its tests gate version 0 at M12b, in wave 5 (CO-83: "Yes, build before the merge"). They run on fakes, a stand-in for Partner P among them, so none waits on Partner P's answers; only their live legs do, on the waits K-104 to K-112. Start with [TEE-PARTNER-E2E-HANDOFF.md](TEE-PARTNER-E2E-HANDOFF.md).
+- **Now: TEEP-1 to TEEP-11** ([entry 10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85)). The owner decided entry 10 is built before the merge, so its tests gate version 0 at M12b, in wave 5 (CO-83: "Yes, build before the merge"). They run on fakes, a stand-in for Partner P among them, so none waits on Partner P's answers; only their live legs do, on the waits K-104 to K-112. Start with [TEE-PARTNER-E2E-HANDOFF.md](TEE-PARTNER-E2E-HANDOFF.md).
 - **Now, with entry 10:** the TEE parts of [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2) move from M15 to M12b, and MODEL-4's live leg names Partner P before Chutes.
 - **With the second pass: everything else here.** Until the second pass starts, build to INTEGRATION.md as it reads (DESIGN-SECOND-PASS.md: "None of it governs the current build"). A test whose milestone reads "second pass, on M11" builds on M11's part of the current design.
 - **Changed at the fold.** BOT-6, PROG-3 and SITE-7 change when entries 1, 4, 6 and 8 fold in; until then they test the current design as it reads now. Section 2 lists every change by entry.
@@ -34,7 +34,7 @@ As of 2026-12-07: 152 new tests in ten entries, 55 of them P0, 93 P1 and 4 P2. T
 | [7](DESIGN-SECOND-PASS.md#7-uriocli-secrets-stay-secret-ui-47) | /cli "Secrets stay secret" (UI-47) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 6's patch | — |
 | [8](DESIGN-SECOND-PASS.md#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | Getting started and `ur doctor` (CO-77, CO-81) | INST-1 to INST-27 (27) | 10 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources, second hold and surfaces, for `ur setup` | `patch18_inst.py` |
 | [9](DESIGN-SECOND-PASS.md#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | Files and `open` (CO-78, UI-48) | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 (22) | 11 | second pass, wave 8 | none | `patch19_file.py` |
-| [10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-when-sn64-takes-gamma-co-82-co-84) | TEE inference at launch (CO-82, CO-84) | TEEP-1 to TEEP-11 (11) | 5 | version 0, M12b, wave 5 | [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2): TEE parts from M15 to M12b; PAR-14: its first hold skips Appendix K's `outside` rows | `patch20_teep.py` |
+| [10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85) | TEE inference at launch (CO-82, CO-84, CO-85) | TEEP-1 to TEEP-11 (11) | 5 | version 0, M12b, wave 5 | [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2): TEE parts from M15 to M12b; PAR-14: its first hold skips Appendix K's `outside` rows | `patch20_teep.py` |
 | **All** | | **152** | **55** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
@@ -58,7 +58,7 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 | SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 | ScriptedModel; FakeEnclaveProvider (10 tests, on M14); FakeInferenceProvider; recorded harnesses; a pseudo-terminal; the fake git host; a webhook sink; the bench's runner |
 | INST-1 to INST-27 | a pseudo-terminal; **fixture homes** (new), laid out as macOS's, Linux's and Windows' homes, whose stand-in programs leave a marker if anything runs them; recorded harnesses; **Linux containers** (new), one per install method, for uninstall.sh; a store and an island; Node and a headless browser for the docs page (INST-20) |
 | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 | ScriptedModel; a pseudo-terminal; recorded harnesses; FakeEnclaveProvider for remote attachments; **a scripted editor** (new), standing in for `$EDITOR`; the bench's runner |
-| TEEP-1 to TEEP-11 | FakeInferenceProvider's TEE half with FakeTeeEvidence; a fake provider account for direct payment; FakeGammaChain for Chutes; live legs on Partner P's staging endpoint once it answers, and after its gate |
+| TEEP-1 to TEEP-11 | FakeInferenceProvider's TEE half with FakeTeeEvidence; a fake provider account for Partner P's payment in US dollars; a fake Chutes account taking USDC on NewFakeBase; live legs on Partner P's staging endpoint once it answers, and after its gate |
 
 ## 5. Rules that bind these tests
 
@@ -253,7 +253,7 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [OPEN-10](DESIGN-SECOND-PASS.md#open-10) | Share and Export on each surface, and their record | P1 | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel, a pseudo-terminal) |
 | [OPEN-11](DESIGN-SECOND-PASS.md#open-11) | The console's editor: every key does one thing | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
 
-### Entry 10: TEE inference at launch (CO-82, CO-84)
+### Entry 10: TEE inference at launch (CO-82, CO-84, CO-85)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
@@ -267,4 +267,4 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [TEEP-8](DESIGN-SECOND-PASS.md#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
 | [TEEP-9](DESIGN-SECOND-PASS.md#teep-9) | A TEE request never reaches a route outside the TEE | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
 | [TEEP-10](DESIGN-SECOND-PASS.md#teep-10) | No codename reaches a person | **P0** | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-11](DESIGN-SECOND-PASS.md#teep-11) | Chutes is refused while SN64 takes no gamma, and joins once it does | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain) |
+| [TEEP-11](DESIGN-SECOND-PASS.md#teep-11) | Chutes joins once its gate passes, paid in USDC, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, NewFakeBase, a fake provider account) |
