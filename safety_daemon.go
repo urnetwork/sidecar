@@ -31,7 +31,7 @@ func DaemonSafetyApprovalSettingsMethod() *DaemonMethod {
 				return nil, errors.New("approval settings accepts only an optional network string")
 			}
 			settings, err := call.Sidecar.safetyApprovalSettingsFrom(ctx, call.Sidecar.daemonSafetyApprovalScope,
-				call.Sidecar.checkDaemonSafetyApprovalScope)
+				call.Sidecar.observeDaemonApprovalEvs, call.Sidecar.checkDaemonSafetyApprovalScope)
 			if err != nil {
 				return nil, err
 			}
@@ -72,7 +72,7 @@ func (self *Sidecar) daemonSafetyApprovalScope() (safetyApprovalScope, error) {
 	}
 	instanceState, instanceChanged := self.instance.State()
 	client, followerChanged := follower.daemonApprovalClient(identity.NetworkId)
-	evs := self.EvsClient()
+	evs := self.installedDaemonApprovalEvs()
 	if instanceState != SidecarInstanceOpen || client == nil || evs == nil || evs.NetworkId() != identity.NetworkId ||
 		client.NetworkId() != identity.NetworkId || client.Fork() != nil {
 		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
@@ -106,9 +106,9 @@ func (self *SidecarConfigFollower) daemonApprovalClient(networkId Id) (*ConfigCl
 	return client, changed
 }
 
-// Checks the standing daemon binding and that the same EVS client judges the same generation and config.
-func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) error {
-	evs := self.EvsClient()
+// Observes the daemon file client's verified config and device generation. Its getters can wait.
+func (self *Sidecar) observeDaemonApprovalEvs(scope safetyApprovalScope) error {
+	evs := self.installedDaemonApprovalEvs()
 	if evs != scope.evs || evs.args.Config == nil || evs.args.Identity == nil {
 		return ErrHarnessConfigUnavailable
 	}
@@ -120,16 +120,39 @@ func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) e
 		!bytes.Equal(identity.IdentityPublicKey, scope.identity.IdentityPublicKey) {
 		return ErrHarnessConfigUnavailable
 	}
+	return nil
+}
+
+// Rechecks the installed ownership after the file client's observations and the signed policy judgment.
+func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) error {
 	if err := self.checkSafetyApprovalScope(scope); err != nil {
 		return err
 	}
-	// The EVS getters can wait while the follower refuses a genesis or its client closes.
-	if self.EvsClient() != evs || self.ConfigFollower() != scope.follower {
+	if self.installedDaemonApprovalEvs() != scope.evs || self.ConfigFollower() != scope.follower {
 		return ErrHarnessConfigUnavailable
 	}
 	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
 	if client != scope.client || changed != scope.followerChanged {
 		return ErrHarnessConfigUnavailable
+	}
+	return nil
+}
+
+// Reads the daemon's attached EVS client from the component registry without invoking a client callback.
+func (self *Sidecar) installedDaemonApprovalEvs() *EvsClient {
+	if !self.memberReplicaLock.TryLock() {
+		return nil
+	}
+	hasReplica := self.memberReplica != nil
+	self.memberReplicaLock.Unlock()
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok || hasReplica {
+		return nil
+	}
+	for _, component := range leg.componentList() {
+		if evs, ok := component.(*EvsComponent); ok {
+			return evs.Client()
+		}
 	}
 	return nil
 }

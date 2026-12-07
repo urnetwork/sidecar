@@ -34,12 +34,13 @@ type SafetyApprovalSettings struct {
 // Reads the member's preference and acknowledgment through this Sidecar's already-open native
 // replica. The answer is a read-only snapshot. An unavailable or superseded scope returns no settings.
 func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprovalSettings, error) {
-	return self.safetyApprovalSettingsFrom(ctx, self.safetyApprovalScope, self.checkSafetyApprovalScope)
+	return self.safetyApprovalSettingsFrom(ctx, self.safetyApprovalScope, nil, self.checkSafetyApprovalScope)
 }
 
-// Reads one authorized vault snapshot and checks the same owner and signed disclosure at release.
+// Reads one vault snapshot. The optional source observation can wait, so the release judges the signed disclosure
+// afterward and then checks ownership without the source's callbacks.
 func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope func() (safetyApprovalScope, error),
-	checkScope func(safetyApprovalScope) error) (*SafetyApprovalSettings, error) {
+	observeSource, checkScope func(safetyApprovalScope) error) (*SafetyApprovalSettings, error) {
 	if self.isClosed() {
 		return nil, ErrSidecarClosed
 	}
@@ -90,6 +91,11 @@ func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope f
 	if !bindingMatches {
 		return nil, ErrHarnessConfigUnavailable
 	}
+	if observeSource != nil {
+		if err := observeSource(scope); err != nil {
+			return nil, err
+		}
+	}
 	if err := checkScope(scope); err != nil {
 		return nil, err
 	}
@@ -113,6 +119,11 @@ func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope f
 	defer self.enrollLock.Unlock()
 	if !self.safetyApprovalBindingMatches(scope.identity) {
 		return nil, ErrHarnessConfigUnavailable
+	}
+	if observeSource != nil {
+		if err := observeSource(scope); err != nil {
+			return nil, err
+		}
 	}
 	currentPolicy, currentVersion, err := safetyApprovalDisclosure(gate, registry)
 	if scopeErr := checkScope(scope); scopeErr != nil {

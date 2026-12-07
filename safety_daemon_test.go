@@ -223,7 +223,7 @@ func TestDaemonApprovalSettingsRefusesOtherModesAndParams(t *testing.T) {
 	}
 }
 
-// Refuses a stale or untrusted ownership snapshot before opening the vault or releasing its bytes.
+// Refuses settings read through a superseded owner or under an older signed disclosure policy.
 func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 	registerTestConfigAclCompiler(t)
 	refuseGenesis := func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
@@ -244,6 +244,7 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 	cases := []struct {
 		name       string
 		when       int
+		wantErr    error
 		transition func(*testing.T, *testSafetyApprovalWorld, *SidecarConfigFollower)
 	}{
 		{name: "refused genesis before read", when: beforeVault, transition: refuseGenesis},
@@ -256,6 +257,14 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		{name: "closed client still standing", when: inVault, transition: closeClient},
 		{name: "refused genesis in final EVS getter", when: inFinalEvsGetter, transition: refuseGenesis},
 		{name: "closed client in final EVS getter", when: inFinalEvsGetter, transition: closeClient},
+		{name: "new signed policy in final EVS getter", when: inFinalEvsGetter, wantErr: ErrDisclosureChanged,
+			transition: func(t *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
+				world.offerPolicy(t, 4, 2)
+			}},
+		{name: "policy expires in final EVS getter", when: inFinalEvsGetter, wantErr: ErrComputePolicyNotCurrent,
+			transition: func(_ *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
+				world.attest.clock.Set(world.policy.Newest().NotAfter().Add(time.Second))
+			}},
 		{name: "removed component in final EVS getter", when: inFinalEvsGetter,
 			transition: func(t *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
 				if !world.core.leg.(*sidecarConnectLeg).removeComponent(evsComponentName) {
@@ -281,7 +290,8 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		}},
 	}
 	for _, current := range cases {
-		world, follower := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"approvals":{"mode":"ask"}}`)
+		world, follower := newTestDaemonApprovalSettingsWorld(t,
+			`{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
 		daemon := newDispatchTestDaemon(t)
 		t.Cleanup(daemon.cancel)
 		if err := daemon.RegisterMethod(DaemonSafetyApprovalSettingsMethod()); err != nil {
@@ -301,43 +311,57 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		switch current.when {
 		case inVault:
 			world.vault.beforeRead = func(*protocol.EvsReadRequest) { transition() }
-		case inFinalPolicy, inFinalEvsGetter:
-			atPolicy := transition
-			if current.when == inFinalEvsGetter {
-				var atGetter atomic.Bool
-				atPolicy = func() { atGetter.Store(true) }
-				evs := world.core.EvsClient()
-				getIdentity := evs.args.Identity
-				evs.args.Identity = func() *SidecarIdentity {
-					identity := getIdentity()
-					if atGetter.Swap(false) {
-						transition()
-					}
-					return identity
-				}
-			}
+		case inFinalPolicy:
 			// After EVS reads the vault, the policy clock is next reached during final release.
 			var armed atomic.Bool
 			world.vault.beforeRead = func(*protocol.EvsReadRequest) { armed.Store(true) }
 			world.policy.clock = &testSafetyApprovalPolicyClock{Clock: world.policy.clock, wait: func() {
 				if armed.Swap(false) {
-					atPolicy()
+					transition()
 				}
 			}}
+		case inFinalEvsGetter:
+			var vaultRead atomic.Bool
+			world.vault.beforeRead = func(*protocol.EvsReadRequest) { vaultRead.Store(true) }
+			evs := world.core.EvsClient()
+			getIdentity := evs.args.Identity
+			evs.args.Identity = func() *SidecarIdentity {
+				identity := getIdentity()
+				// Final observation holds the persisted binding interlock. The vault's own EVS reads do not.
+				if vaultRead.Load() {
+					if world.core.enrollLock.TryLock() {
+						world.core.enrollLock.Unlock()
+					} else {
+						transition()
+					}
+				}
+				return identity
+			}
 		default:
 			transition()
 		}
 		head, chain := world.vault.head()
 		response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
 		if !changed.Load() {
-			t.Errorf("%s: the ownership change did not occur", current.name)
+			t.Errorf("%s: the fixture change did not occur", current.name)
 		}
-		if response.Error == nil || response.Error.Message != ErrHarnessConfigUnavailable.Error() || len(response.Result) != 0 {
-			t.Errorf("%s: an untrusted scope answered %s, %v", current.name, response.Result, response.Error)
+		wantErr := current.wantErr
+		if wantErr == nil {
+			wantErr = ErrHarnessConfigUnavailable
+		}
+		if response.Error == nil || response.Error.Message != wantErr.Error() || len(response.Result) != 0 {
+			t.Errorf("%s: wanted %v, obtained %s, %v", current.name, wantErr, response.Result, response.Error)
 		}
 		wantRead := current.when != beforeVault
 		if reached := 0 < world.vault.reads; reached != wantRead {
 			t.Errorf("%s: vault read was %t, want %t", current.name, reached, wantRead)
+		}
+		if wantErr == ErrDisclosureChanged {
+			response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
+			const want = `{"mode":"ask","disclosure_version":2,"acknowledged":false}`
+			if response.Error != nil || string(response.Result) != want {
+				t.Errorf("%s: a fresh read answered %s, %v", current.name, response.Result, response.Error)
+			}
 		}
 		if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain {
 			t.Errorf("%s: the settings read changed the vault head", current.name)
