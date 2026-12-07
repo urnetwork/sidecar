@@ -325,7 +325,10 @@ enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0;
   KEY_ALG_WEBAUTHN_ES256 = 1;        // webauthn-es256
   KEY_ALG_ECDSA_P256_SHA256 = 2;     // ecdsa-p256-sha256
-  KEY_ALG_SSH_ED25519 = 3;           // ssh-ed25519
+  KEY_ALG_SSH_ED25519 = 3;           // ssh-ed25519, resting on a 256-bit curve (§2.6)
+  KEY_ALG_SSH_RSA = 4;               // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
+  KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
+                                     // evidence alone
 }
 
 enum KeyPurpose {

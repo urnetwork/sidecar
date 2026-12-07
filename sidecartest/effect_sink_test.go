@@ -129,7 +129,6 @@ func TestEffectSinkThroughTheGate(t *testing.T) {
 		Approvals: log,
 		Runs:      sinkTestRuns{},
 		States:    func() (sidecar.ApprovalStates, error) { return states, nil },
-		Counter:   NewFakePresenceCounter(),
 		Clock:     clock,
 		Settings:  settings,
 	}

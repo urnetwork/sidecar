@@ -49,6 +49,9 @@ type SidecarMcpSettings struct {
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
 	PresenceKeyLifetime time.Duration
+	// How long an sshsig key ur keys add-ssh registers lasts, its KeyRegister's not_after from now: 365 days, as a
+	// presence key's, a reading, since §7.9 requires a not_after and states no value. A key past it is registered again.
+	SshSigningKeyLifetime time.Duration
 	// How long a run's file stays once its Coverage entry is sealed: 30 days (§16.6's retention row),
 	// for restore (§16.7). A later Coverage starts it again.
 	RunFileRetention time.Duration
@@ -327,6 +330,7 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 		ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
 		PresenceKeyLifetime:        365 * 24 * time.Hour,
+		SshSigningKeyLifetime:      365 * 24 * time.Hour,
 		RunFileRetention:           30 * 24 * time.Hour,
 		RunFileByteCount:           1024 * 1024,
 		SecretMatch:                DefaultSecretMatchSettings(),

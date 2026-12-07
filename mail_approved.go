@@ -10,8 +10,9 @@
 //	         which lists the recipient. The send's effect writes one a recipient once the gate passed it on such a
 //	         decision, created only if absent; a harness decision sends its one message and makes no record
 //	verify   each use re-verifies the record under this device's current P (the binding's SpendState): the decision's
-//	         signature under the key its channel names, its verdict approve, its payload the action's, its pin on P's
-//	         chain, a device signer approval-capable for the approver, and the approver and channel under the rule
+//	         signatures under the keys its channel names, a presence decision's identity signature first and its
+//	         countersignature beside it (D-MCP-43), its verdict approve, its payload the action's, its pin on P's
+//	         chain, its signing device approval-capable for the approver, and the approver and channel under the rule
 //	         that governs the action now (spendUnderRule), so a file an agent wrote, or one whose approver was revoked,
 //	         approves nothing. The decision's own not_after bounds its use, not the record, which lasts until a person
 //	         removes it. With no SpendState bound nothing is approved, the closed direction
@@ -277,12 +278,11 @@ func mailRecipientApprovalVerify(record *protocol.MailRecipientApproval, alias s
 	if !bytes.Equal(body.GetPayloadSha256(), payload[:]) {
 		return refused("a decision over another action")
 	}
+	// a presence decision's signer is a device too, whose decision the countersignature beside it shows a person made
 	approver := recordIdOf(body.GetApproverMemberId())
-	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE {
-		signerId, err := IdFromBytes(decision.Signed.GetSignerId())
-		if err != nil || !state.ApprovalCapable(signerId, approver) {
-			return refused("a signer no longer approval-capable")
-		}
+	signerId, err := IdFromBytes(decision.Signed.GetSignerId())
+	if err != nil || !state.ApprovalCapable(signerId, approver) {
+		return refused("a signer no longer approval-capable")
 	}
 	pin := body.GetAuthPin()
 	current := state.Pin()
