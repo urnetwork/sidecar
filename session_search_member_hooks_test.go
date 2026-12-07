@@ -3,9 +3,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestSessionSearchForMemberDiscardsAnEncodedReplyAfterSameNetworkPairing(t *testing.T) {
@@ -20,31 +23,24 @@ func TestSessionSearchForMemberDiscardsAnEncodedReplyAfterAdmissionLoss(t *testi
 	})
 }
 
-func TestSessionSearchForMemberDiscardsAnEncodedReplyAfterWriterRemoval(t *testing.T) {
-	testSessionMemberSearchDiscard(t, errSessionSearchSnapshot, func(world *testSessionMemberSearch) {
-		record := world.core.records.record
-		auth := record.writer.auth()
-		record.writer.authFunc = func() RecordAuthView {
-			return testSessionMemberSearchRemovedWriter{RecordAuthView: auth, writerId: world.writerId}
-		}
+func TestSessionSearchForMemberDiscardsAnEncodedReplyAfterSignedWriterRevocation(t *testing.T) {
+	world := testSessionMemberSearchDiscard(t, errSessionSearchSnapshot, func(world *testSessionMemberSearch) {
+		net, record := world.net, world.core.records.record
+		before := record.writer.auth().Pin()
+		net.mustPost(world.writer, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+			net.revocation(world.writer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 		scope, err := record.SessionReader().searchScope()
-		if err != nil || scope.member != world.net.ownerMemberId || scope.vault != world.vaultId || scope.writerAllowed(world.writerId) {
-			t.Fatal("the writer removal must leave this device's vault readable")
+		if err != nil || scope.member != net.ownerMemberId || scope.vault != world.vaultId || !scope.writerAllowed(world.writer.sidecarId) {
+			t.Fatal("the revocation must retain the historical attribution and the searching device's vault")
+		}
+		after := scope.auth.Pin()
+		row := net.log.State().SidecarRow(world.writer.sidecarId)
+		if after.GetVersion() != before.GetVersion()+1 || bytes.Equal(after.GetChain(), before.GetChain()) ||
+			row.GetRevokedAt() != after.GetVersion() {
+			t.Fatal("the signed writer revocation must advance the scan's authorization pin")
 		}
 	})
-}
-
-// Withdraws just the matched writer from the authorization view at the record boundary.
-type testSessionMemberSearchRemovedWriter struct {
-	RecordAuthView
-	writerId Id
-}
-
-func (self testSessionMemberSearchRemovedWriter) Member(sidecarId Id) (Id, bool) {
-	if sidecarId == self.writerId {
-		return Id{}, false
-	}
-	return self.RecordAuthView.Member(sidecarId)
+	testSessionMemberSearchMatch(t, world)
 }
 
 func TestSessionSearchForMemberDiscardsAnEncodedReplyAfterErasure(t *testing.T) {
@@ -84,15 +80,10 @@ func TestSessionSearchForMemberDiscardsAnEncodedReplyAfterReplicaCancellation(t 
 }
 
 // Retires the scope after the held scan and encoding but before the native caller receives the reply.
-func testSessionMemberSearchDiscard(t *testing.T, expected error, retire func(*testSessionMemberSearch)) {
+func testSessionMemberSearchDiscard(t *testing.T, expected error, retire func(*testSessionMemberSearch)) *testSessionMemberSearch {
 	t.Helper()
 	world := newTestSessionMemberSearch(t)
-	answer, err := world.search(world.net.ownerMemberId)
-	var result SessionSearchResult
-	if err != nil || json.Unmarshal([]byte(answer), &result) != nil || len(result.Runs) != 1 ||
-		result.Runs[0].RunId != world.runId || result.Runs[0].WriterSidecarId != world.writerId {
-		t.Fatalf("the control search returned %q, %v", answer, err)
-	}
+	testSessionMemberSearchMatch(t, world)
 	reachedDelivery := false
 	SetTestHooks(&TestHooks{Barrier: func(name string, key string) {
 		if name == "session.search.member.delivery.before" {
@@ -100,8 +91,21 @@ func testSessionMemberSearchDiscard(t *testing.T, expected error, retire func(*t
 			retire(world)
 		}
 	}})
-	t.Cleanup(func() { SetTestHooks(nil) })
+	defer SetTestHooks(nil)
 	if answer, err := world.search(world.net.ownerMemberId); !reachedDelivery || answer != "" || !errors.Is(err, expected) {
 		t.Fatalf("a retired search scope returned %q, %v at delivery=%v", answer, err, reachedDelivery)
+	}
+	return world
+}
+
+// A freshly submitted search retains the held run and the writer it was filed under.
+func testSessionMemberSearchMatch(t *testing.T, world *testSessionMemberSearch) {
+	t.Helper()
+	answer, err := world.search(world.net.ownerMemberId)
+	var result SessionSearchResult
+	if err != nil || json.Unmarshal([]byte(answer), &result) != nil || len(result.Runs) != 1 ||
+		result.Runs[0].RunId != world.runId || result.Runs[0].WriterSidecarId != world.writer.sidecarId ||
+		result.Incomplete != nil {
+		t.Fatalf("a fresh search returned %q, %v", answer, err)
 	}
 }

@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Searches the app's expected member's held history through its borrowed Harness. The JSON answer belongs to one
-// committed enrollment generation and one readable vault through delivery.
+// committed enrollment generation, one signed authorization pin and one readable vault through delivery.
 func (self *Sidecar) SearchSessionsForMember(ctx context.Context, expectedNetworkId Id, expectedMemberId Id, harness *Harness, query string) (string, error) {
 	if expectedNetworkId == (Id{}) || expectedMemberId == (Id{}) || harness == nil {
 		return "", errSessionSearchVault
@@ -52,7 +54,7 @@ func (self *Sidecar) SearchSessionsForMember(ctx context.Context, expectedNetwor
 		current.instanceChanged != admission.instanceChanged || current.scope.vault != admission.scope.vault {
 		return "", errSessionSearchVault
 	}
-	if !fresh {
+	if !fresh || !sessionSearchPinsMatch(admission.authPin, current.authPin) {
 		return "", errSessionSearchSnapshot
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -68,6 +70,7 @@ type sessionMemberSearchAdmission struct {
 	record          *SidecarRecord
 	replica         *MemberReplica
 	config          *ConfigClient
+	authPin         *bridge.AuthPin
 	scope           sessionSearchScope
 }
 
@@ -127,7 +130,7 @@ func (self *Sidecar) sessionMemberSearchAdmission(expectedNetworkId Id, expected
 		return sessionMemberSearchAdmission{}, false
 	}
 	authPin, configPin := scope.auth.Pin(), configState.Pin()
-	if authPin == nil || authPin.GetVersion() != configPin.GetVersion() || !bytes.Equal(authPin.GetChain(), configPin.GetChain()) {
+	if !sessionSearchPinsMatch(authPin, configPin) {
 		return sessionMemberSearchAdmission{}, false
 	}
 	fresh := witness.valid(record.reader, scope)
@@ -153,9 +156,15 @@ func (self *Sidecar) sessionMemberSearchAdmission(expectedNetworkId Id, expected
 		return sessionMemberSearchAdmission{}, false
 	default:
 		return sessionMemberSearchAdmission{
-			generation: generation, instanceChanged: changed, record: record, replica: replica, config: config, scope: scope,
+			generation: generation, instanceChanged: changed, record: record,
+			replica: replica, config: config, authPin: authPin, scope: scope,
 		}, fresh
 	}
+}
+
+// A signed authorization view is unchanged only at the same position on the same chain.
+func sessionSearchPinsMatch(a *bridge.AuthPin, b *bridge.AuthPin) bool {
+	return a != nil && b != nil && a.GetVersion() == b.GetVersion() && bytes.Equal(a.GetChain(), b.GetChain())
 }
 
 // A genesis refusal retires session reads as soon as the follower records it, before it emits the alarm.

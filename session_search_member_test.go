@@ -22,7 +22,7 @@ func TestSessionSearchForMemberUsesTheSignedVault(t *testing.T) {
 	answer, err := world.search(world.net.ownerMemberId)
 	var result SessionSearchResult
 	if err != nil || json.Unmarshal([]byte(answer), &result) != nil || len(result.Runs) != 1 ||
-		result.Runs[0].RunId != world.runId || result.Runs[0].WriterSidecarId != world.writerId ||
+		result.Runs[0].RunId != world.runId || result.Runs[0].WriterSidecarId != world.writer.sidecarId ||
 		result.Incomplete != nil || strings.Contains(answer, "held fixture text") {
 		t.Fatalf("the admitted search returned %q, %v", answer, err)
 	}
@@ -82,7 +82,7 @@ type testSessionMemberSearch struct {
 	net           *testConfigNet
 	harness       *Harness
 	vaultId       Id
-	writerId      Id
+	writer        testConfigDevice
 	runId         Id
 	otherMemberId Id
 }
@@ -126,7 +126,7 @@ func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 		component:    &sidecarHarness{harness: harness},
 	}}})
 	world := &testSessionMemberSearch{
-		t: t, core: core, net: net, harness: harness, vaultId: ownVaultId, writerId: writer.sidecarId,
+		t: t, core: core, net: net, harness: harness, vaultId: ownVaultId, writer: writer,
 		runId: runId, otherMemberId: otherMemberId,
 	}
 	world.bind(1, true)
