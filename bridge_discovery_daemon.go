@@ -596,3 +596,14 @@ func (self *BridgeDiscoveryComponent) HidesDevice() (hidden bool, ready bool) {
 	}
 	return self.state.HiddenDevice, true
 }
+
+// Whether the joined sealed settings record a device hide for Listeners diagnostics.
+func (self *listenersDiscoveryLabels) verifiedDeviceHide() bool {
+	if self.own.verifiedDeviceHide() {
+		return true
+	}
+	discovery := self.discovery
+	discovery.stateLock.Lock()
+	defer discovery.stateLock.Unlock()
+	return discovery.stateErr == nil && discovery.state != nil && discovery.state.HiddenDevice
+}

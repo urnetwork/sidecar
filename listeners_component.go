@@ -570,22 +570,19 @@ func (self *ListenersComponent) supportWaitKnown(labels ListenersLabelStore, wit
 		defer self.confirmation.stateLock.Unlock()
 		return self.confirmation.read && !self.confirmation.confirmed
 	case protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN:
-		own, ok := labels.(*ListenersLabels)
-		if !ok {
-			// A host joining discovery's hides can also read the component's local labels.
-			self.stateLock.Lock()
-			own = self.labels
-			self.stateLock.Unlock()
-		}
-		if own != nil {
-			own.stateLock.Lock()
-			defer own.stateLock.Unlock()
-			return own.stateErr == nil && (!ok || own.state.HiddenDevice)
-		}
+		verified, ok := labels.(interface{ verifiedDeviceHide() bool })
+		return ok && verified.verifiedDeviceHide()
 	case protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK:
 		return policyKnown
 	}
 	return true
+}
+
+// Whether the sealed local labels record a device hide.
+func (self *ListenersLabels) verifiedDeviceHide() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stateErr == nil && self.state.HiddenDevice
 }
 
 // The newest acknowledgment, whether a reading has finished, and whether that reading succeeded.

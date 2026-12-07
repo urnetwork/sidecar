@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -85,7 +85,7 @@ func (testListenersSupportDesktop) Destroyed() <-chan struct{}                  
 func (testListenersSupportDesktop) EphemeralFirstPort() uint16                       { return 49152 }
 func (testListenersSupportDesktop) Close() error                                     { return nil }
 
-func newTestListenersSupportHost(t *testing.T, log *SupportLog, desktop bool) *testListenersSupportHost {
+func newTestListenersSupportHost(t *testing.T, log *SupportLog, desktop bool, discovery *BridgeDiscoveryComponent) *testListenersSupportHost {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), testScaled(time.Minute))
 	t.Cleanup(cancel)
@@ -114,6 +114,9 @@ func newTestListenersSupportHost(t *testing.T, log *SupportLog, desktop bool) *t
 		})
 	}
 	bound := &ListenersHost{Labels: labels, Inputs: func() *ListenersInputs { return &ListenersInputs{Maps: maps} }}
+	if discovery != nil {
+		bound.Labels = &listenersDiscoveryLabels{own: labels, discovery: discovery}
+	}
 	if desktop {
 		bound.Discoverer = testListenersSupportDesktop{}
 		host.storeFailed.Store(true)
@@ -220,7 +223,7 @@ func TestListenersSupportLogReportsAcceptedChangedWrites(t *testing.T) {
 }
 
 func testListenersSupportLogAcceptedChangedWrites(t *testing.T, log *SupportLog) {
-	host := newTestListenersSupportHost(t, log, false)
+	host := newTestListenersSupportHost(t, log, false, nil)
 	file := host.nextWrite(host.settings.PublishDelay)
 	if !bytes.Equal(file.GetSidecar(), testSupportLogCanaryIds[0]) ||
 		len(file.GetEntries()) != len(testSupportLogCanaryStrings) || file.GetEntries()[0].GetDesc() != testSupportLogCanaryStrings[0] {
@@ -260,7 +263,7 @@ func testListenersSupportLogAcceptedChangedWrites(t *testing.T, log *SupportLog)
 
 func TestListenersSupportLogReportsKnownGateTransitions(t *testing.T) {
 	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
-	host := newTestListenersSupportHost(t, log, true)
+	host := newTestListenersSupportHost(t, log, true, nil)
 	host.sync()
 	assertListenersSupportEvents(t, log)
 
@@ -313,4 +316,72 @@ func TestListenersSupportLogReportsKnownGateTransitions(t *testing.T) {
 	host.sync()
 	wants = append(wants, "withheld_network")
 	assertListenersSupportEvents(t, log, wants...)
+}
+
+func TestListenersSupportLogDistinguishesJoinedDiscoveryHides(t *testing.T) {
+	const hidden = protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN
+	t.Run("unread and corrupt", func(t *testing.T) {
+		log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+		discovery, _, _ := newTestListenersDiscovery(t, false)
+		host := newTestListenersSupportHost(t, log, false, discovery)
+		host.clock.advance(host.settings.PublishDelay)
+		host.sync()
+		publication := host.component.currentBinding().publisher.Current()
+		if publication.ready || publication.withheld() != hidden || host.component.PublishCounts().Writes != 0 {
+			t.Fatal("an unread Discovery hide set must hold all writes")
+		}
+		assertListenersSupportEvents(t, log)
+
+		store := newDiscoveryTestStore()
+		writer, err := store.Create(bridgeDiscoveryStateName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		if _, err := writer.Write([]byte("corrupt sealed settings")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		discovery.loadState(store)
+		file := host.nextWrite(0)
+		if file.GetWithheld() != hidden || len(file.GetEntries()) != 0 {
+			t.Fatal("a corrupt Discovery hide set must write a withheld file with no entries")
+		}
+		host.finishWrite(nil)
+		assertListenersSupportEvents(t, log)
+
+		labels := host.component.currentBinding().labels.(*listenersDiscoveryLabels)
+		if err := labels.own.SetDeviceHidden(true); err != nil {
+			t.Fatal(err)
+		}
+		host.sync()
+		assertListenersSupportEvents(t, log, "withheld_hidden")
+	})
+
+	t.Run("verified visible and hidden", func(t *testing.T) {
+		log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+		discovery, _, _ := newTestListenersDiscovery(t, false)
+		host := newTestListenersSupportHost(t, log, false, discovery)
+		discovery.loadState(newDiscoveryTestStore())
+		host.sync()
+		file := host.nextWrite(host.settings.PublishDelay)
+		if file.GetWithheld() != protocol.ListenersWithheld_LISTENERS_WITHHELD_UNSPECIFIED || len(file.GetEntries()) == 0 {
+			t.Fatal("a verified visible set must allow the listeners list")
+		}
+		host.finishWrite(nil)
+		assertListenersSupportEvents(t, log, "published")
+
+		if err := discovery.Set(DaemonBridgeDiscoveryHide, DaemonBridgeDiscoveryDevice, false); err != nil {
+			t.Fatal(err)
+		}
+		file = host.nextWrite(0)
+		if file.GetWithheld() != hidden || len(file.GetEntries()) != 0 {
+			t.Fatal("a committed Discovery device hide must withhold the list")
+		}
+		host.finishWrite(nil)
+		host.sync()
+		assertListenersSupportEvents(t, log, "published", "withheld_hidden")
+	})
 }
