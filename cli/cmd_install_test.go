@@ -285,6 +285,180 @@ func TestInstallCodexWritesProjectConfig(t *testing.T) {
 	}
 }
 
+// Refuses a project file or ancestor that resolves outside the project before showing any preview.
+func TestInstallCodexProjectRefusesOutsidePaths(t *testing.T) {
+	for _, test := range []struct {
+		entry   string
+		command string
+		target  string
+	}{
+		{entry: ".codex", command: "install", target: "."},
+		{entry: ".ur", command: "install-harness", target: "config.toml"},
+	} {
+		home, project, state, outside := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+		configPath := filepath.Join(outside, "config.toml")
+		config := []byte("model = \"outside-fixture\"\n")
+		if err := os.WriteFile(configPath, config, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		target, err := filepath.Rel(project, filepath.Join(outside, test.target))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(project, test.entry)); err != nil {
+			t.Fatal(err)
+		}
+		cli, tty := newTestCodexInstallCli(t, home, state, "yes")
+		cli.cwd = func() (string, error) { return project, nil }
+		cli.openTty = func() (urTty, error) {
+			t.Error("an outside path reached confirmation")
+			return nil, errors.New("unexpected confirmation")
+		}
+		args := []string{"ur", "--instance=test", test.command, "codex", "--project"}
+		if exit := cli.main(t.Context(), args); exit != urExitFailed || tty.written.Len() != 0 {
+			t.Errorf("%s was not refused before preview: exit %d, output %s", test.entry, exit, tty.written.String())
+		}
+		if !bytes.Equal(readTestCodexInstallFile(t, configPath), config) {
+			t.Errorf("%s changed the outside fixture", test.entry)
+		}
+		entries, err := os.ReadDir(state)
+		if err != nil || len(entries) != 0 {
+			t.Errorf("%s added installer state: %v %v", test.entry, entries, err)
+		}
+	}
+}
+
+// A project, directory alias or .ur changed at consent must stop all of the planned writes.
+func TestInstallCodexProjectRejectsChangedScope(t *testing.T) {
+	for _, which := range []string{"root", "directory", "project file"} {
+		home, state, scratch := t.TempDir(), t.TempDir(), t.TempDir()
+		project := filepath.Join(scratch, "project")
+		parked := filepath.Join(scratch, "parked")
+		outside := filepath.Join(scratch, "outside")
+		for _, directory := range []string{
+			project, outside, filepath.Join(project, "first-skills"), filepath.Join(project, "other-skills"),
+		} {
+			if err := os.Mkdir(directory, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"first-project", "other-project"} {
+			if err := os.WriteFile(filepath.Join(project, name), []byte("# fixture\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink("first-skills", filepath.Join(project, ".agents")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("first-project", filepath.Join(project, ".ur")); err != nil {
+			t.Fatal(err)
+		}
+
+		original := project
+		command := "install"
+		if which == "root" {
+			original = parked
+			command = "install-harness"
+		}
+		cli, tty := newTestCodexInstallCli(t, home, state, "yes")
+		stderr := &bytes.Buffer{}
+		cli.stderr = stderr
+		cli.cwd = func() (string, error) { return project, nil }
+		cli.openTty = func() (urTty, error) {
+			switch which {
+			case "root":
+				if err := os.Rename(project, parked); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, project); err != nil {
+					t.Fatal(err)
+				}
+			case "directory":
+				changeTestCodexProjectLink(t, filepath.Join(project, ".agents"), "other-skills")
+			case "project file":
+				changeTestCodexProjectLink(t, filepath.Join(project, ".ur"), "other-project")
+			}
+			return tty, nil
+		}
+		args := []string{"ur", "--instance=test", command, "codex", "--project"}
+		if exit := cli.main(t.Context(), args); exit != urExitFailed ||
+			!strings.Contains(stderr.String(), "changed during install") {
+			t.Errorf("%s replacement returned exit %d: %s", which, exit, stderr)
+		}
+		if !strings.Contains(tty.written.String(), "[y/N]") {
+			t.Errorf("%s replacement did not exercise the confirmation boundary", which)
+		}
+		if _, err := os.Stat(filepath.Join(original, ".codex")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s replacement allowed an earlier project write: %v", which, err)
+		}
+		for _, directory := range []string{
+			filepath.Join(original, "first-skills"), filepath.Join(original, "other-skills"), outside, home, state,
+		} {
+			entries, err := os.ReadDir(directory)
+			if err != nil || len(entries) != 0 {
+				t.Errorf("%s replacement wrote to %s: %v, %v", which, directory, entries, err)
+			}
+		}
+	}
+}
+
+// Keeps stable relative links and replans an ordinary edit within the approved project directory.
+func TestInstallCodexProjectKeepsStableInTreeAliases(t *testing.T) {
+	home, project, state := t.TempDir(), t.TempDir(), t.TempDir()
+	codex := filepath.Join(project, "codex-settings")
+	if err := os.Mkdir(codex, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("codex-settings", filepath.Join(project, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	projectConfig := []byte("agent = \"existing-agent\"\n")
+	if err := os.WriteFile(filepath.Join(project, "project-settings"), projectConfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("project-settings", filepath.Join(project, ".ur")); err != nil {
+		t.Fatal(err)
+	}
+	cli, tty := newTestCodexInstallCli(t, home, state, "yes")
+	cli.cwd = func() (string, error) { return project, nil }
+	configPath := filepath.Join(codex, "config.toml")
+	userEdit := []byte("model = \"edited-at-confirmation\"\n")
+	cli.openTty = func() (urTty, error) {
+		if err := os.WriteFile(configPath, userEdit, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return tty, nil
+	}
+	args := []string{"ur", "--instance=test", "install", "codex", "--project"}
+	if exit := cli.main(t.Context(), args); exit != urExitOk {
+		t.Fatalf("stable in-project aliases failed: %s", cli.stderr)
+	}
+	config := readTestCodexInstallFile(t, configPath)
+	if !bytes.Contains(config, userEdit) || !bytes.Contains(config, []byte("[mcp_servers.ur]")) {
+		t.Errorf("the replan did not preserve the in-project edit: %s", config)
+	}
+	if target, err := os.Readlink(filepath.Join(project, ".codex")); err != nil || target != "codex-settings" {
+		t.Errorf("the project's config directory alias changed: %s (%v)", target, err)
+	}
+	if target, err := os.Readlink(filepath.Join(project, ".ur")); err != nil || target != "project-settings" {
+		t.Errorf("the project's .ur alias changed: %s (%v)", target, err)
+	}
+	if !bytes.Equal(readTestCodexInstallFile(t, filepath.Join(project, ".ur")), projectConfig) {
+		t.Error("the project settings reached by the stable alias changed")
+	}
+}
+
+// Retargets a link in a test-owned project between preview and write.
+func changeTestCodexProjectLink(t *testing.T, path string, target string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Uses the stock terminal fixture and answers the existing daemon settings lookup locally.
 func newTestCodexInstallCli(t *testing.T, home string, state string, answers ...string) (*urCli, *testTty) {
 	t.Helper()

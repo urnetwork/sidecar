@@ -198,6 +198,7 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 		gatewayInstall.undo(ctx, cli)
 		return err
 	}
+	defer plan.Close()
 	cli.printf("%s", requiredNote)
 	cli.printf("%s", urInstallHarnessMailLine(harness))
 	changed, err := plan.Changed()
