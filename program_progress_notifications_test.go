@@ -105,6 +105,13 @@ func TestProgramFinishOptInAndReceiptsSurviveRestart(t *testing.T) {
 	if notice, err := local.observeTerminal(otherRun, AgentWorkOutcomeStopped); err != nil || notice == nil {
 		t.Fatalf("a different run lost its receipt: %+v, %v", notice, err)
 	}
+	earlierRun := run
+	earlierRun.runId = NewId()
+	earlier := programFinishNotice{programId: earlierRun.programId, runId: earlierRun.runId, kind: programFinishStopped}
+	writeStoreFile(t, local.store, earlier.earlierPath(), []byte{programFinishMarker})
+	if notice, err := local.observeTerminal(earlierRun, AgentWorkOutcomeStopped); err != nil || notice != nil {
+		t.Fatalf("a receipt from the previous format was admitted again: %+v, %v", notice, err)
+	}
 	if err := local.setEnabled(run.programId, false); err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +208,142 @@ func TestProgramFinishRetriesShareOneReceipt(t *testing.T) {
 	}
 }
 
+// Reopens the encrypted state without re-enrolling the network.
+func reopenTestProgramFinishNotifications(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore,
+	memberId Id) (*SidecarInstance, *programFinishNotifications) {
+	t.Helper()
+	instance := newInstanceOn(t, backend, keyStore)
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	return instance, newTestProgramFinishNotifications(t, instance, memberId)
+}
+
+// Finds the backend path for a deterministic fault at its final directory sync.
+func testProgramFinishReceiptBackendPath(t *testing.T, local *programFinishNotifications, notice programFinishNotice) string {
+	t.Helper()
+	path, err := local.store.(*sealedStore).networkPath(notice.path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return networkFilePath(testNetworkId, path)
+}
+
+// A post-rename error can leave a readable receipt. A reopened owner must
+// make that same receipt durable before returning it for dispatch.
+func TestProgramFinishRecoversPendingAfterDirectorySyncFailure(t *testing.T) {
+	world := newCrashWorld(t)
+	backend := &syncFaultBackend{SidecarStoreBackend: &crashBackend{world: world}}
+	keyStore := world.keyStore()
+	instance, _ := scratchTestEnrolledInstance(t, backend, keyStore)
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	want := programFinishNotice{programId: run.programId, runId: run.runId, entryAgentId: run.entryAgentId, kind: programFinishFailed}
+	path := testProgramFinishReceiptBackendPath(t, local, want)
+	backend.failNextSync(path)
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeFailed); notice != nil || !errors.Is(err, errMediumFault) {
+		t.Fatalf("unexpected admission after failed directory sync: %+v, %v", notice, err)
+	}
+	requireStoreFile(t, local.store, want.path(), want.pendingBytes())
+	instance.Close()
+
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	backend.failNextSync(path)
+	if notice, err := local.nextPending(run); notice != nil || !errors.Is(err, errMediumFault) {
+		t.Fatalf("the dispatcher received a receipt before it was durable: %+v, %v", notice, err)
+	}
+	if notice, err := local.nextPending(run); err != nil || notice == nil || *notice != want {
+		t.Fatalf("the durable handoff lost its exact identity: %+v, %v", notice, err)
+	}
+	instance.Close()
+	world.reboot(true)
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	defer instance.Close()
+	if notice, err := local.nextPending(run); err != nil || notice == nil || *notice != want {
+		t.Fatalf("the durably re-committed receipt did not survive power loss: %+v, %v", notice, err)
+	}
+}
+
+// A lost acknowledgement retains the same delivery identity through power
+// loss. A durable acknowledgement suppresses both replay and redispatch.
+func TestProgramFinishPendingRetriesUntilDurableAcknowledgement(t *testing.T) {
+	world := newCrashWorld(t)
+	backend := &syncFaultBackend{SidecarStoreBackend: &crashBackend{world: world}}
+	keyStore := world.keyStore()
+	instance, _ := scratchTestEnrolledInstance(t, backend, keyStore)
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); err != nil || notice == nil {
+		t.Fatalf("the stopped run was not queued: %+v, %v", notice, err)
+	}
+	first, err := local.nextPending(run)
+	if err != nil || first == nil {
+		t.Fatalf("the first local handoff is missing: %+v, %v", first, err)
+	}
+	// Power loss before the dispatcher can acknowledge acceptance.
+	instance.Close()
+	world.reboot(true)
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	if err := local.setEnabled(run.programId, false); err != nil {
+		t.Fatal(err)
+	}
+	if notice, err := local.nextPending(run); err != nil || notice != nil {
+		t.Fatalf("the program was delivered while opted out: %+v, %v", notice, err)
+	}
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	otherEntry := run
+	otherEntry.entryAgentId = NewId()
+	if notice, err := local.nextPending(otherEntry); notice != nil || !errors.Is(err, errProgramFinishScope) {
+		t.Fatalf("another entry agent read the pending notice: %+v, %v", notice, err)
+	}
+	if err := local.acknowledge(otherEntry, *first); !errors.Is(err, errProgramFinishScope) {
+		t.Fatalf("another entry agent acknowledged the pending notice: %v", err)
+	}
+	retried, err := local.nextPending(run)
+	if err != nil || retried == nil || *retried != *first {
+		t.Fatalf("lost acknowledgement changed the delivery identity: %+v, %v", retried, err)
+	}
+	path := testProgramFinishReceiptBackendPath(t, local, *retried)
+	backend.failNextSync(path)
+	if err := local.acknowledge(run, *retried); !errors.Is(err, errMediumFault) {
+		t.Fatalf("the failed acknowledgement sync was reported as durable: %v", err)
+	}
+	backend.failNextSync(path)
+	if err := local.acknowledge(run, *retried); !errors.Is(err, errMediumFault) {
+		t.Fatalf("a visible but unsynced acknowledgement was reported as durable: %v", err)
+	}
+	instance.Close()
+	world.reboot(true)
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	if notice, err := local.nextPending(run); err != nil || notice == nil || *notice != *first {
+		t.Fatalf("the failed acknowledgement did not recover the same pending identity: %+v, %v", notice, err)
+	}
+	if err := local.acknowledge(run, *retried); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+	world.reboot(true)
+	instance, local = reopenTestProgramFinishNotifications(t, backend, keyStore, run.memberId)
+	defer instance.Close()
+	if notice, err := local.nextPending(run); err != nil || notice != nil {
+		t.Fatalf("an acknowledged notice was dispatched again: %+v, %v", notice, err)
+	}
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); err != nil || notice != nil {
+		t.Fatalf("an acknowledged outcome was admitted again: %+v, %v", notice, err)
+	}
+	if err := local.acknowledge(run, *retried); err != nil {
+		t.Fatalf("repeated acknowledgement failed: %v", err)
+	}
+}
+
 // Submits a synthetic local finish for an external test of the existing EVS wake encoders.
 func ObserveProgramFinishForWakeTest(t *testing.T) Id {
 	t.Helper()
@@ -216,6 +359,9 @@ func ObserveProgramFinishForWakeTest(t *testing.T) Id {
 	if err != nil || notice == nil || notice.programId != run.programId || notice.runId != run.runId || notice.kind != programFinishGoalDone {
 		t.Fatalf("missing local finish: %+v, %v", notice, err)
 	}
-	requireStoreFile(t, local.store, notice.path(), []byte{programFinishMarker})
+	requireStoreFile(t, local.store, notice.path(), notice.pendingBytes())
+	if pending, err := local.nextPending(run); err != nil || pending == nil || *pending != *notice {
+		t.Fatalf("missing durable finish handoff: %+v, %v", pending, err)
+	}
 	return NewId()
 }

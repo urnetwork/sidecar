@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // Local admission for opt-in finish notices (DESIGN-UI Q-UI-99). The member's
-// sealed store keeps preferences and receipts for observed finishes.
+// sealed store keeps preferences and one pending or settled receipt per finish.
 
 package sidecar
 
@@ -30,7 +30,12 @@ const (
 	programFinishGoalDone programFinishKind = 1
 	programFinishStopped  programFinishKind = 2
 	programFinishFailed   programFinishKind = 3
-	programFinishMarker   byte              = 1
+
+	programFinishMarker        byte = 1
+	programFinishPendingMarker byte = 2
+	programFinishRunKeyBytes        = 2 * len(Id{})
+	programFinishKeyBytes           = programFinishRunKeyBytes + 1 + 8
+	programFinishPendingBytes       = 1 + programFinishKeyBytes + len(Id{})
 )
 
 var errProgramFinishScope = errors.New("program finish notice has no matching local run")
@@ -40,20 +45,67 @@ var errProgramFinishScope = errors.New("program finish notice has no matching lo
 type programFinishNotice struct {
 	programId    Id
 	runId        Id
+	entryAgentId Id
 	goalRevision uint64
 	kind         programFinishKind
 }
 
-// The address is an opaque digest of typed identities. A goal and each run
-// outcome have distinct receipt keys.
-func (self programFinishNotice) path() string {
-	var key [2*len(Id{}) + 1 + 8]byte
+// The fixed key identifies the program, run, and distinct goal or outcome.
+func (self programFinishNotice) key() [programFinishKeyBytes]byte {
+	var key [programFinishKeyBytes]byte
 	copy(key[:len(Id{})], self.programId[:])
-	copy(key[len(Id{}):], self.runId[:])
-	key[2*len(Id{})] = byte(self.kind)
-	binary.BigEndian.PutUint64(key[2*len(Id{})+1:], self.goalRevision)
+	copy(key[len(Id{}):programFinishRunKeyBytes], self.runId[:])
+	key[programFinishRunKeyBytes] = byte(self.kind)
+	binary.BigEndian.PutUint64(key[programFinishRunKeyBytes+1:], self.goalRevision)
+	return key
+}
+
+// The recovered queue is scoped to one opaque program and run pair.
+func programFinishRunPrefix(programId Id, runId Id) string {
+	var key [programFinishRunKeyBytes]byte
+	copy(key[:len(Id{})], programId[:])
+	copy(key[len(Id{}):], runId[:])
+	digest := sha256.Sum256(key[:])
+	return "finishes/" + hex.EncodeToString(digest[:]) + "/"
+}
+
+// The stable receipt address is also the identity of any local dispatch.
+func (self programFinishNotice) path() string {
+	key := self.key()
+	digest := sha256.Sum256(key[:])
+	return programFinishRunPrefix(self.programId, self.runId) + hex.EncodeToString(digest[:])
+}
+
+// Keeps the one-byte receipts written by the earlier admission-only format settled.
+func (self programFinishNotice) earlierPath() string {
+	key := self.key()
 	digest := sha256.Sum256(key[:])
 	return "seen/" + hex.EncodeToString(digest[:])
+}
+
+// A pending receipt contains only the key and its verified entry agent.
+func (self programFinishNotice) pendingBytes() []byte {
+	key := self.key()
+	data := make([]byte, programFinishPendingBytes)
+	data[0] = programFinishPendingMarker
+	copy(data[1:1+len(key)], key[:])
+	copy(data[1+len(key):], self.entryAgentId[:])
+	return data
+}
+
+// Checks the recovered reason and the exact program, run and entry binding.
+func (self programFinishNotice) belongsTo(run programFinishRun) bool {
+	if self.programId != run.programId || self.runId != run.runId || self.entryAgentId != run.entryAgentId {
+		return false
+	}
+	switch self.kind {
+	case programFinishGoalDone:
+		return self.goalRevision > 0
+	case programFinishStopped, programFinishFailed:
+		return self.goalRevision == 0
+	default:
+		return false
+	}
 }
 
 // One owner per member and local store namespace. Safe for concurrent calls.
@@ -128,7 +180,8 @@ func (self *programFinishNotifications) observeGoal(run programFinishRun, agentI
 	if plan.GoalRevision == 0 || plan.GoalRevision > plan.Revision || plan.Revision != update.Revision {
 		return nil, errProgramFinishScope
 	}
-	return self.observe(programFinishNotice{programId: run.programId, runId: run.runId, goalRevision: plan.GoalRevision, kind: programFinishGoalDone})
+	return self.observe(programFinishNotice{programId: run.programId, runId: run.runId, entryAgentId: run.entryAgentId,
+		goalRevision: plan.GoalRevision, kind: programFinishGoalDone})
 }
 
 // Admits stopped or failed outcomes supplied by the authoritative run closer.
@@ -145,7 +198,7 @@ func (self *programFinishNotifications) observeTerminal(run programFinishRun, ou
 	default:
 		return nil, nil
 	}
-	return self.observe(programFinishNotice{programId: run.programId, runId: run.runId, kind: kind})
+	return self.observe(programFinishNotice{programId: run.programId, runId: run.runId, entryAgentId: run.entryAgentId, kind: kind})
 }
 
 // A member selects one verified local run and its entry agent.
@@ -153,13 +206,23 @@ func (self *programFinishNotifications) matchesRun(run programFinishRun) bool {
 	return run.memberId == self.memberId && run.programId != (Id{}) && run.runId != (Id{}) && run.entryAgentId != (Id{})
 }
 
-// Records the first observation. A retry of a finish seen while opted out
-// remains suppressed after the member changes their preference.
+// Records the first observation and any pending dispatch in the same file.
+// Reads for dispatch use nextPending, including after an uncertain commit.
 func (self *programFinishNotifications) observe(notice programFinishNotice) (*programFinishNotice, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	path := notice.path()
-	seen, err := self.hasMarkerWithLock(path)
+	seen, pending, err := self.readReceiptWithLock(path)
+	if err != nil {
+		return nil, err
+	}
+	if pending != nil && *pending != notice {
+		return nil, errProgramFinishScope
+	}
+	if seen {
+		return nil, nil
+	}
+	seen, err = self.hasMarkerWithLock(notice.earlierPath())
 	if err != nil || seen {
 		return nil, err
 	}
@@ -167,13 +230,103 @@ func (self *programFinishNotifications) observe(notice programFinishNotice) (*pr
 	if err != nil {
 		return nil, err
 	}
-	if err := self.writeMarkerWithLock(path); err != nil {
+	if !enabled {
+		return nil, self.writeMarkerWithLock(path)
+	}
+	if err := self.writeReceiptWithLock(path, notice.pendingBytes()); err != nil {
 		return nil, err
 	}
-	if !enabled {
-		return nil, nil
-	}
 	return &notice, nil
+}
+
+// Returns the next pending notice for the current verified run and preference.
+// A prior commit may have renamed the file before its directory sync failed.
+// Recommit the same pending identity before handing it to a local dispatcher.
+func (self *programFinishNotifications) nextPending(run programFinishRun) (*programFinishNotice, error) {
+	if !self.matchesRun(run) {
+		return nil, errProgramFinishScope
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	enabled, err := self.hasMarkerWithLock(programFinishPreferencePath(run.programId))
+	if err != nil || !enabled {
+		return nil, err
+	}
+	entries, err := self.store.List(programFinishRunPrefix(run.programId, run.runId))
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		_, notice, err := self.readReceiptWithLock(entry.Name)
+		if err != nil {
+			return nil, err
+		}
+		if notice == nil {
+			continue
+		}
+		if !notice.belongsTo(run) {
+			return nil, errProgramFinishScope
+		}
+		if err := self.writeReceiptWithLock(entry.Name, notice.pendingBytes()); err != nil {
+			return nil, err
+		}
+		return notice, nil
+	}
+	return nil, nil
+}
+
+// Settles a returned notice after a dispatcher accepts its stable identity.
+// The dispatcher can receive the same identity again if an acknowledgement
+// is lost. Repeating the acknowledgement makes the settled state durable.
+func (self *programFinishNotifications) acknowledge(run programFinishRun, notice programFinishNotice) error {
+	if !self.matchesRun(run) || !notice.belongsTo(run) {
+		return errProgramFinishScope
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	path := notice.path()
+	present, pending, err := self.readReceiptWithLock(path)
+	if err != nil {
+		return err
+	}
+	if !present || pending != nil && *pending != notice {
+		return errProgramFinishScope
+	}
+	return self.writeMarkerWithLock(path)
+}
+
+// Reads the canonical receipt and binds its data to its sealed path.
+func (self *programFinishNotifications) readReceiptWithLock(path string) (bool, *programFinishNotice, error) {
+	reader, err := self.store.Open(path)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, programFinishPendingBytes+1))
+	if err != nil {
+		return false, nil, err
+	}
+	if len(data) == 1 && data[0] == programFinishMarker {
+		return true, nil, nil
+	}
+	if len(data) != programFinishPendingBytes || data[0] != programFinishPendingMarker {
+		return false, nil, ErrSidecarStoreFailed
+	}
+	key := data[1 : 1+programFinishKeyBytes]
+	notice := &programFinishNotice{
+		programId:    Id(key[:len(Id{})]),
+		runId:        Id(key[len(Id{}):programFinishRunKeyBytes]),
+		entryAgentId: Id(data[1+programFinishKeyBytes:]),
+		goalRevision: binary.BigEndian.Uint64(key[programFinishRunKeyBytes+1:]),
+		kind:         programFinishKind(key[programFinishRunKeyBytes]),
+	}
+	if notice.path() != path {
+		return false, nil, ErrSidecarStoreFailed
+	}
+	return true, notice, nil
 }
 
 // Reads the whole small sealed marker and rejects a malformed preference or receipt.
@@ -197,15 +350,24 @@ func (self *programFinishNotifications) hasMarkerWithLock(path string) (bool, er
 	return false, ErrSidecarStoreFailed
 }
 
-// Commits a one-byte marker atomically before admitting a local notice.
+// Commits a one-byte preference or settled marker.
 func (self *programFinishNotifications) writeMarkerWithLock(path string) error {
+	return self.writeReceiptWithLock(path, []byte{programFinishMarker})
+}
+
+// Replaces a sealed record atomically and syncs it through the store.
+func (self *programFinishNotifications) writeReceiptWithLock(path string, data []byte) error {
 	writer, err := self.store.Create(path)
 	if err != nil {
 		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write([]byte{programFinishMarker}); err != nil {
+	count, err := writer.Write(data)
+	if err != nil {
 		return err
+	}
+	if count != len(data) {
+		return io.ErrShortWrite
 	}
 	testHookBarrier("program.finish.commit.before", path)
 	err = writer.Commit()
