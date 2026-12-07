@@ -413,7 +413,7 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	return self.labeler(ctx).StatementView(statement), nil
 }
 
-// Spend reads the server's omitted-width view with its IDs named on the device.
+// Reads the server's omitted-width view with its IDs named on the device.
 func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
 	api, err := self.api()
 	if err != nil {
@@ -428,7 +428,7 @@ func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*Compu
 	return self.labeler(ctx).SpendView(spend), nil
 }
 
-// SpendRecentJSON reads and encodes the app's 30 UTC days and all-time totals under one live Sidecar credential.
+// Reads and encodes the app's 30 UTC days and all-time totals under one live Sidecar credential.
 // An older server that rejects the day query can answer its omitted-width window under the same credential.
 func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendBy) (string, error) {
 	var encoded string
@@ -455,10 +455,12 @@ func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendB
 	return encoded, nil
 }
 
+// Reads the recent window for the daemon or app with its original enrollment scope.
 func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, encode func(*ComputeSpendView, error) error) (*ComputeSpendView, error) {
 	return self.readRecentSpend(ctx, by, computeSpendReadOptions{encode: encode})
 }
 
+// Optional consent checks and response handling for one scoped Spend read.
 type computeSpendReadOptions struct {
 	consent      *computeSpendPermission
 	hostConsent  func() error
@@ -730,6 +732,7 @@ func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation
 	}
 }
 
+// Whether the identities name the same network, Sidecar, client and generation.
 func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
 	return current != nil && current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
 		current.ClientId == expected.ClientId && current.Generation == expected.Generation

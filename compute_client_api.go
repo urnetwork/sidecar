@@ -1111,7 +1111,7 @@ type computeSpendField[T any] struct {
 	repeated    bool
 }
 
-// UnmarshalJSON keeps the usual value on null for scalars and merges repeated objects. The explicit view
+// Keeps the usual value on null for scalars and merges repeated objects. The explicit view
 // separately requires its fields to have appeared exactly once with a non-null value.
 func (self *computeSpendField[T]) UnmarshalJSON(encoded []byte) error {
 	self.repeated = self.seen

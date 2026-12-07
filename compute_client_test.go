@@ -191,7 +191,14 @@ func testRecentComputeSpendBody(t *testing.T, by ComputeSpendBy, dayCount int, l
 		HeldNanoUsd    int64               `json:"held_nano_usd"`
 		UpdateTimeMs   int64               `json:"update_time_ms"`
 		Lines          []*ComputeSpendLine `json:"lines"`
-	}{by, testRecentComputeSpendWindow(dayCount), "2026-01-02", 17, 1, lines})
+	}{
+		By:             by,
+		Days:           testRecentComputeSpendWindow(dayCount),
+		FirstChargeDay: "2026-01-02",
+		HeldNanoUsd:    17,
+		UpdateTimeMs:   1,
+		Lines:          lines,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,34 +382,34 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 		body   string
 		calls  int
 	}{
-		{"denied consent", http.StatusForbidden, `{"code":"consent_required"}`, 1},
-		{"authentication", http.StatusUnauthorized, testComputeSpendLegacyRefusal, 1},
-		{"invalid explicit width", http.StatusBadRequest, `{"code":"invalid_day_count"}`, 1},
-		{"malformed refusal", http.StatusBadRequest, testComputeSpendLegacyRefusal + " trailing", 1},
-		{"ambiguous refusal", http.StatusBadRequest, `{"code":"invalid_day_count","code":"bad_request","retry_after_ms":0}`, 1},
-		{"code only", http.StatusBadRequest, `{"code":"bad_request"}`, 1},
-		{"retry delay", http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":1000}`, 1},
-		{"negative delay", http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":-1}`, 1},
-		{"null delay", http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":null}`, 1},
-		{"quoted delay", http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":"0"}`, 1},
-		{"duplicate delay", http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":1000,"retry_after_ms":0}`, 1},
-		{"conflicting refusal", http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":0,"error":{"code":"consent_required"}}`, 1},
-		{"answer too large", http.StatusRequestEntityTooLarge, `{"code":"too_large"}`, 1},
-		{"unavailable", http.StatusServiceUnavailable, testComputeSpendLegacyRefusal, 1},
-		{"still refused after retry", http.StatusBadRequest, testComputeSpendLegacyRefusal, 2},
-		{"explicit answer has seven days", http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByMember, 7), 1},
-		{"another breakdown", http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByAgent, 30), 1},
-		{"missing first charge day", http.StatusOK, strings.Replace(valid, `"first_charge_day":"2026-01-02",`, "", 1), 1},
-		{"non-consecutive dates", http.StatusOK, strings.Replace(valid, "2026-10-27", "2026-10-28", 1), 1},
-		{"short breakdown row", http.StatusOK, withShortRow, 1},
-		{"missing refunded amount", http.StatusOK, strings.Replace(withLine, `"refunded_nano_usd":0,`, "", 1), 1},
-		{"repeated settlement amount", http.StatusOK, strings.Replace(withLine, `"amount_nano_usd":0`, `"amount_nano_usd":1,"amount_nano_usd":0`, 1), 1},
-		{"negative unit count", http.StatusOK, strings.Replace(withLine, `"searches":0`, `"searches":-1`, 1), 1},
-		{"repeated hold", http.StatusOK, strings.Replace(valid, `"held_nano_usd":17`, `"held_nano_usd":0,"held_nano_usd":17`, 1), 1},
-		{"repeated days", http.StatusOK, strings.Replace(valid, `"days":`, `"days":[],"days":`, 1), 1},
-		{"repeated lines", http.StatusOK, strings.Replace(withLine, `"lines":`, `"lines":[],"lines":`, 1), 1},
-		{"repeated kind", http.StatusOK, strings.Replace(withLine, `"kind":1`, `"kind":2,"kind":1`, 1), 1},
-		{"repeated total", http.StatusOK, strings.Replace(withLine, `"total":`, `"total":{},"total":`, 1), 1},
+		{name: "denied consent", status: http.StatusForbidden, body: `{"code":"consent_required"}`, calls: 1},
+		{name: "authentication", status: http.StatusUnauthorized, body: testComputeSpendLegacyRefusal, calls: 1},
+		{name: "invalid explicit width", status: http.StatusBadRequest, body: `{"code":"invalid_day_count"}`, calls: 1},
+		{name: "malformed refusal", status: http.StatusBadRequest, body: testComputeSpendLegacyRefusal + " trailing", calls: 1},
+		{name: "ambiguous refusal", status: http.StatusBadRequest, body: `{"code":"invalid_day_count","code":"bad_request","retry_after_ms":0}`, calls: 1},
+		{name: "code only", status: http.StatusBadRequest, body: `{"code":"bad_request"}`, calls: 1},
+		{name: "retry delay", status: http.StatusBadRequest, body: `{"code":"bad_request","retry_after_ms":1000}`, calls: 1},
+		{name: "negative delay", status: http.StatusBadRequest, body: `{"code":"bad_request","retry_after_ms":-1}`, calls: 1},
+		{name: "null delay", status: http.StatusBadRequest, body: `{"code":"bad_request","retry_after_ms":null}`, calls: 1},
+		{name: "quoted delay", status: http.StatusBadRequest, body: `{"code":"bad_request","retry_after_ms":"0"}`, calls: 1},
+		{name: "duplicate delay", status: http.StatusBadRequest, body: `{"code":"bad_request","retry_after_ms":1000,"retry_after_ms":0}`, calls: 1},
+		{name: "conflicting refusal", status: http.StatusBadRequest, body: `{"code":"bad_request","retry_after_ms":0,"error":{"code":"consent_required"}}`, calls: 1},
+		{name: "answer too large", status: http.StatusRequestEntityTooLarge, body: `{"code":"too_large"}`, calls: 1},
+		{name: "unavailable", status: http.StatusServiceUnavailable, body: testComputeSpendLegacyRefusal, calls: 1},
+		{name: "still refused after retry", status: http.StatusBadRequest, body: testComputeSpendLegacyRefusal, calls: 2},
+		{name: "explicit answer has seven days", status: http.StatusOK, body: testRecentComputeSpendBody(t, ComputeSpendByMember, 7), calls: 1},
+		{name: "another breakdown", status: http.StatusOK, body: testRecentComputeSpendBody(t, ComputeSpendByAgent, 30), calls: 1},
+		{name: "missing first charge day", status: http.StatusOK, body: strings.Replace(valid, `"first_charge_day":"2026-01-02",`, "", 1), calls: 1},
+		{name: "non-consecutive dates", status: http.StatusOK, body: strings.Replace(valid, "2026-10-27", "2026-10-28", 1), calls: 1},
+		{name: "short breakdown row", status: http.StatusOK, body: withShortRow, calls: 1},
+		{name: "missing refunded amount", status: http.StatusOK, body: strings.Replace(withLine, `"refunded_nano_usd":0,`, "", 1), calls: 1},
+		{name: "repeated settlement amount", status: http.StatusOK, body: strings.Replace(withLine, `"amount_nano_usd":0`, `"amount_nano_usd":1,"amount_nano_usd":0`, 1), calls: 1},
+		{name: "negative unit count", status: http.StatusOK, body: strings.Replace(withLine, `"searches":0`, `"searches":-1`, 1), calls: 1},
+		{name: "repeated hold", status: http.StatusOK, body: strings.Replace(valid, `"held_nano_usd":17`, `"held_nano_usd":0,"held_nano_usd":17`, 1), calls: 1},
+		{name: "repeated days", status: http.StatusOK, body: strings.Replace(valid, `"days":`, `"days":[],"days":`, 1), calls: 1},
+		{name: "repeated lines", status: http.StatusOK, body: strings.Replace(withLine, `"lines":`, `"lines":[],"lines":`, 1), calls: 1},
+		{name: "repeated kind", status: http.StatusOK, body: strings.Replace(withLine, `"kind":1`, `"kind":2,"kind":1`, 1), calls: 1},
+		{name: "repeated total", status: http.StatusOK, body: strings.Replace(withLine, `"total":`, `"total":{},"total":`, 1), calls: 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			transport := answerWith(c.status, c.body)
@@ -732,7 +739,10 @@ func TestComputeSpendRecentConcurrentBoundReads(t *testing.T) {
 	for _, read := range []struct {
 		group ComputeSpendBy
 		reply <-chan result
-	}{{ComputeSpendByMember, member}, {ComputeSpendByAgent, agent}} {
+	}{
+		{group: ComputeSpendByMember, reply: member},
+		{group: ComputeSpendByAgent, reply: agent},
+	} {
 		select {
 		case finished := <-read.reply:
 			if finished.err != nil {

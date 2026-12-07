@@ -609,7 +609,7 @@ func TestComputeSpendToolOnlyOnTheConsentedDevice(t *testing.T) {
 	if request.URL.RawQuery != "by=model&days=30" {
 		t.Fatal("the consented tool did not request the hosted 30-day view")
 	}
-	unbound := NewComputeTools(struct{ ComputeToolHost }{world.host})
+	unbound := NewComputeTools(struct{ ComputeToolHost }{ComputeToolHost: world.host})
 	if view, err := unbound.SpendView(ctx, ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
 		transport.requestCount() != 1 {
 		t.Fatalf("an unbound affirmative host borrowed the available owner's consent: %v", err)

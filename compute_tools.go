@@ -140,6 +140,7 @@ type computeSpendOwnerSource interface {
 	computeSpendOwner() *Sidecar
 }
 
+// The Sidecar that owns the credential for the tool read.
 func (self *Sidecar) computeSpendOwner() *Sidecar {
 	return self
 }
@@ -157,6 +158,7 @@ type computeSpendPermission struct {
 	follower  *SidecarConfigFollower
 }
 
+// Captures the credential and the installed verified consent before client lookup.
 func (self *Sidecar) captureComputeSpendPermission() (*computeSpendPermission, error) {
 	if self == nil {
 		return nil, ErrComputeSpendNotConsentedDevice
@@ -246,6 +248,7 @@ func (self *computeSpendPermission) current(core *Sidecar, api *SidecarApi, iden
 	return client.State() == self.state && client.ctx.Err() == nil
 }
 
+// Tries once for a nonblocking check and waits for ordinary state reads.
 func lockComputeSpendState(lock *sync.Mutex, nonblocking bool) bool {
 	if nonblocking {
 		return lock.TryLock()
@@ -411,7 +414,7 @@ func (self *ComputeTools) SpendView(ctx context.Context, by ComputeSpendBy) (*Co
 	return self.readSpend(ctx, by, computeSpendReadOptions{})
 }
 
-// SpendViewWithReleaseCheck keeps the tool's permission through a server's final response shaping.
+// Keeps the tool's permission through a server's final response shaping.
 // The check belongs to this request and runs after shaping, before any output is returned.
 func (self *ComputeTools) SpendViewWithReleaseCheck(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, func() error, error) {
 	var check func() error
@@ -419,6 +422,7 @@ func (self *ComputeTools) SpendViewWithReleaseCheck(ctx context.Context, by Comp
 	return view, check, err
 }
 
+// Applies the host's additional refusal for this caller.
 func (self *ComputeTools) checkHostSpendConsent() error {
 	if consented, err := self.host.ComputeConsentedDevice(); err != nil || !consented {
 		return ErrComputeSpendNotConsentedDevice
@@ -426,6 +430,7 @@ func (self *ComputeTools) checkHostSpendConsent() error {
 	return nil
 }
 
+// Reads Spend with the original owner's signed consent and the host's narrower veto.
 func (self *ComputeTools) readSpend(ctx context.Context, by ComputeSpendBy, options computeSpendReadOptions) (*ComputeSpendView, error) {
 	if source, ok := self.host.(computeSpendOwnerSource); ok {
 		// Keep the original owner through the host's consent callback and client lookup.
@@ -588,6 +593,7 @@ func (self *computeHarnessHost) ComputeClient() (*ComputeClient, error) {
 	return self.sidecar.ComputeClient()
 }
 
+// The Sidecar whose credential serves this Harness request.
 func (self *computeHarnessHost) computeSpendOwner() *Sidecar {
 	return self.sidecar
 }

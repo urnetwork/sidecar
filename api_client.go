@@ -355,11 +355,13 @@ type sidecarApiRequest struct {
 	responseMaxByteCount int64
 }
 
+// A transport that checks the caller's scope at the HTTP handoff.
 type scopedSidecarApiTransport struct {
 	transport http.RoundTripper
 	admit     func() error
 }
 
+// Sends the request only after admission and closes the unsent body on refusal.
 func (self scopedSidecarApiTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if err := self.admit(); err != nil {
 		if request.Body != nil {

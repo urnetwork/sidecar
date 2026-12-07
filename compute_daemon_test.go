@@ -195,10 +195,10 @@ func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
 		by   ComputeSpendBy
 		days int
 	}{
-		{"member", DaemonModeControl, ComputeSpendByMember, 30},
-		{"agent", DaemonModeControl, ComputeSpendByAgent, 30},
-		{"agent with an older server", DaemonModeMcp, ComputeSpendByAgent, 7},
-		{"consent refused", DaemonModeControl, ComputeSpendByNone, 0},
+		{name: "member", mode: DaemonModeControl, by: ComputeSpendByMember, days: 30},
+		{name: "agent", mode: DaemonModeControl, by: ComputeSpendByAgent, days: 30},
+		{name: "agent with an older server", mode: DaemonModeMcp, by: ComputeSpendByAgent, days: 7},
+		{name: "consent refused", mode: DaemonModeControl, by: ComputeSpendByNone, days: 0},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			core, _ := newTestRecentComputeSidecar(t)
