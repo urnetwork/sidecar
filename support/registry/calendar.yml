@@ -1,2 +1,8 @@
 # calendar owns identifiers 18000–18999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: write_done, number: 18000, severity: info, fields: []}
+  - {code: write_not_done, number: 18001, severity: failed, fields: []}
+  - {code: write_conflict, number: 18002, severity: degraded, fields: []}
+  - {code: write_uncertain, number: 18003, severity: degraded, fields: []}
