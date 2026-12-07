@@ -3,9 +3,10 @@
 // The holder's evs/store listener (storage_listen.go) on its socket component, with the scripted registrations service,
 // the pipe seam and a scripted store: the registration carries the mark, store_genesis, evs-store and max_streams
 // Storage.ListenStreamCount, with no Authorize and no grant; a restricted Hello is admitted at the store's word alone,
-// any classifier error denied; each admitted stream reaches the service with the caller its Hello verified; StoreChanged
-// resets with RST_REVOKED the streams whose caller the store now refuses every route; Handle takes only the Sidecar's
-// own routes; and Listen refuses evs/store.
+// any classifier error denied; each admitted stream reaches the service with the caller its Hello verified, its
+// StoreOpen header first; a header of another version or kind resets the stream RST_PROTOCOL and none within the
+// header timeout RST_PEER_TIMEOUT, neither reaching the service; StoreChanged resets with RST_REVOKED the streams whose
+// caller the store now refuses every route; Handle takes only the Sidecar's own routes; and Listen refuses evs/store.
 
 package sidecar
 
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -78,6 +80,9 @@ func (self *testStorageListenService) setRefuse(err error) {
 
 var testStoreGenesis = bytes.Repeat([]byte{0x5a}, 32)
 
+// The listeners' header timeout here, one no other timer of the fixture's arms.
+const testStorageHeaderTimeout = 47 * time.Second
+
 // A store ticket for listener: no position and no grant (owner decision 816).
 func testStorageTicket(t testing.TB, fixture *testListenFixture, listener *SocketListener) []byte {
 	return fixture.ticket(t, listener, func(ticket *protocol.SocketTicket) {
@@ -88,7 +93,7 @@ func testStorageTicket(t testing.TB, fixture *testListenFixture, listener *Socke
 func TestStorageListenRegistersAndJudgesEachCaller(t *testing.T) {
 	fixture := newTestListenFixture(t)
 	service := newTestStorageListenService()
-	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024)
+	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024, testStorageHeaderTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +175,41 @@ func TestStorageListenRegistersAndJudgesEachCaller(t *testing.T) {
 	}
 	service.setRefuse(nil)
 
+	// a header of another version or kind resets its stream PROTOCOL, and a stream with none resets PEER_TIMEOUT at
+	// the header timeout on the listener's clock; the service sees neither
+	for _, header := range [][]byte{{2, 1}, {1, 3}, {1, 0}} {
+		dialerEnd, err := fixture.open(socketListener, fixture.request(testStorageTicket(t, fixture, socketListener)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dialerEnd.Write(header); err != nil {
+			t.Fatal(err)
+		}
+		_, readErr := dialerEnd.Read(readBuffer[:])
+		if !errors.As(readErr, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_PROTOCOL {
+			t.Fatalf("header %x: %v", header, readErr)
+		}
+	}
+	fixture.clock.flushArmed()
+	silent, err := fixture.open(socketListener, fixture.request(testStorageTicket(t, fixture, socketListener)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.clock.awaitArmed(t, testStorageHeaderTimeout)
+	fixture.clock.advance(testStorageHeaderTimeout)
+	_, readErr = silent.Read(readBuffer[:])
+	if !errors.As(readErr, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_PEER_TIMEOUT {
+		t.Fatalf("a stream with no header: %v", readErr)
+	}
+	select {
+	case served := <-service.served:
+		t.Fatalf("a stream with no valid header was served: %+v", served)
+	default:
+	}
+	if listener.StreamCount() != 0 {
+		t.Fatalf("%d streams after the refused headers", listener.StreamCount())
+	}
+
 	// Listen and a second store listen of the name are refused
 	if _, err := fixture.component.listen(t.Context(), &SocketAddress{Name: SocketStoreName}, nil, false); err == nil {
 		t.Errorf("Listen took evs/store")
@@ -194,7 +234,7 @@ func TestStorageListenRestrictedPeerReachesNoOtherName(t *testing.T) {
 func TestStorageListenHandleTakesOnlyTheSidecarsRoutes(t *testing.T) {
 	fixture := newTestListenFixture(t)
 	service := newTestStorageListenService()
-	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeNetwork, testStoreGenesis, 4)
+	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeNetwork, testStoreGenesis, 4, testStorageHeaderTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,14 +245,14 @@ func TestStorageListenHandleTakesOnlyTheSidecarsRoutes(t *testing.T) {
 		access  StorageRouteAccess
 		ok      bool
 	}{
-		{StorageStorePairRoute, StorageRoutePairing, true},
-		{StorageStorePairRoute, StorageRouteScoped, false},
-		{StorageRemoteMailPrefix, StorageRoutePairedMail, true},
-		{StorageRemoteMailPrefix + "send", StorageRoutePairing, false},
-		{"/evs/v1/objects/", StorageRouteScoped, false},
-		{"/gkm/wraps", StorageRouteScoped, false},
-		{"/network/config/statement", StorageRoutePreAdmission, false},
-		{"/evs/v1", StorageRouteScoped, false},
+		{pattern: StorageStorePairRoute, access: StorageRoutePairing, ok: true},
+		{pattern: StorageStorePairRoute, access: StorageRouteScoped, ok: false},
+		{pattern: StorageRemoteMailPrefix, access: StorageRoutePairedMail, ok: true},
+		{pattern: StorageRemoteMailPrefix + "send", access: StorageRoutePairing, ok: false},
+		{pattern: "/evs/v1/objects/", access: StorageRouteScoped, ok: false},
+		{pattern: "/gkm/wraps", access: StorageRouteScoped, ok: false},
+		{pattern: "/network/config/statement", access: StorageRoutePreAdmission, ok: false},
+		{pattern: "/evs/v1", access: StorageRouteScoped, ok: false},
 	} {
 		err := listener.Handle(c.pattern, c.access, handler)
 		if (err == nil) != c.ok {

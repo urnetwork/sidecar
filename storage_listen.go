@@ -9,11 +9,14 @@
 //	          Storage.ListenStreamCount, no Authorize and no K_sock ring. Its target takes restricted Hellos
 //	          (D-PROTO-25), and admission's step 6 is the service's classifier at the store's tip, any error denied
 //	          (socket_admission.go)
-//	serve     each admitted stream goes to the service's ServeStream with the StoragePeer its Hello verified: the
-//	          StoreOpen header first (version 1, kind 1 http or 2 hints; anything else resets it), kind 1 to the
-//	          service's one http.Server (HTTP/1.1 alone, ConnContext putting the peer in each request, IdleTimeout
-//	          Storage.StreamIdleTimeout), which strips Authorization and Cookie and re-classifies the caller at the tip
-//	          on every request before the access matrix (storage_listen_routes.go)
+//	open      each admitted stream's StoreOpen header, which rode its OPEN as early data, is read here first: version 1
+//	          and kind 1 http or 2 hints pass, and any other version or kind resets the stream with RST_PROTOCOL, a
+//	          stream with no header within Storage.StreamIdleTimeout with RST_PEER_TIMEOUT, so the service never sees
+//	          either (§9.9's header row)
+//	serve     a stream that passed goes to the service's ServeStream as it came, header first, with the StoragePeer its
+//	          Hello verified: kind 1 to the service's one http.Server (HTTP/1.1 alone, ConnContext putting the peer in
+//	          each request, IdleTimeout Storage.StreamIdleTimeout), which strips Authorization and Cookie and
+//	          re-classifies the caller at the tip on every request before the access matrix (storage_listen_routes.go)
 //	revoke    StoreChanged, called as the store's verified state moves, asks the classifier again for each open
 //	          stream's caller and resets with RST_REVOKED each the store now refuses every route
 //
@@ -25,12 +28,18 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A stream whose StoreOpen header did not come within the listener's header timeout: it was reset.
+var errStorageListenNoHeader = errors.New("storage listener: no StoreOpen header in time")
 
 // What a storage listener serves: the storage service (StorageService), or a test's.
 type StorageListenService interface {
@@ -62,7 +71,7 @@ type StorageListenerArgs struct {
 	Mark string
 	// The SHA-256 of the store's Signed Genesis.
 	StoreGenesis []byte
-	// ListenStreamCount. nil for the defaults.
+	// ListenStreamCount and StreamIdleTimeout. nil for the defaults.
 	Settings *SidecarStorageSettings
 }
 
@@ -70,6 +79,10 @@ type StorageListenerArgs struct {
 type StorageListener struct {
 	service  StorageListenService
 	listener *SocketListener
+	// the socket component's clock, which the header timeout runs on
+	clock Clock
+	// how long an admitted stream's StoreOpen header may take: Storage.StreamIdleTimeout
+	headerTimeout time.Duration
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -87,12 +100,39 @@ type storageListenConn struct {
 	closeOnce sync.Once
 }
 
+// An admitted stream whose StoreOpen header the listener read and checked, handed to the service as it came: its
+// reads give the header first, then the stream's own bytes.
+type storageOpenedConn struct {
+	*storageListenConn
+
+	readLock sync.Mutex
+	header   [2]byte
+	// how much of the header the service has read
+	headerOffset int
+}
+
+// See net.Conn: the header, then the stream.
+func (self *storageOpenedConn) Read(b []byte) (int, error) {
+	n := func() int {
+		self.readLock.Lock()
+		defer self.readLock.Unlock()
+		n := copy(b, self.header[self.headerOffset:])
+		self.headerOffset += n
+		return n
+	}()
+	if 0 < n || len(b) == 0 {
+		return n, nil
+	}
+	return self.storageListenConn.Read(b)
+}
+
 // See net.Conn. The stream leaves the listener's count.
 func (self *storageListenConn) Close() error {
 	defer self.untrack()
 	return self.SocketConn.Close()
 }
 
+// Takes the stream out of the listener's count, once.
 func (self *storageListenConn) untrack() {
 	self.closeOnce.Do(func() {
 		self.listener.stateLock.Lock()
@@ -132,11 +172,14 @@ func NewStorageListener(ctx context.Context, args *StorageListenerArgs) (*Storag
 	if component == nil {
 		return nil, &net.OpError{Op: "listen", Net: "ur", Err: &SocketCodeError{Err: ErrSocketUnavailable}}
 	}
-	return newStorageListener(ctx, component, args.Service, args.Mark, args.StoreGenesis, settings.ListenStreamCount)
+	return newStorageListener(ctx, component, args.Service, args.Mark, args.StoreGenesis, settings.ListenStreamCount, settings.StreamIdleTimeout)
 }
 
 // NewStorageListener's body on component.
-func newStorageListener(ctx context.Context, component *SocketComponent, service StorageListenService, mark string, storeGenesis []byte, maxStreams int) (*StorageListener, error) {
+func newStorageListener(ctx context.Context, component *SocketComponent, service StorageListenService, mark string, storeGenesis []byte, maxStreams int, headerTimeout time.Duration) (*StorageListener, error) {
+	if headerTimeout <= 0 {
+		return nil, fmt.Errorf("%w: a store listener's header timeout is positive", errInvalidSettings)
+	}
 	listener, err := component.listenStore(ctx, &socketStoreListen{
 		mark:         mark,
 		storeGenesis: storeGenesis,
@@ -146,7 +189,7 @@ func newStorageListener(ctx context.Context, component *SocketComponent, service
 	if err != nil {
 		return nil, &net.OpError{Op: "listen", Net: "ur", Err: err}
 	}
-	return serveStorageListener(listener, service), nil
+	return serveStorageListener(listener, service, component.clock, headerTimeout), nil
 }
 
 // The admission's classifier over service.
@@ -162,16 +205,18 @@ func storageCallerClassifier(service StorageListenService) StorageCallerClassifi
 	}
 }
 
-// Serves service on listener's admitted streams until Close.
-func serveStorageListener(listener *SocketListener, service StorageListenService) *StorageListener {
+// Serves service on listener's admitted streams until Close, each stream's header within headerTimeout on clock.
+func serveStorageListener(listener *SocketListener, service StorageListenService, clock Clock, headerTimeout time.Duration) *StorageListener {
 	ctx, cancel := context.WithCancel(context.Background())
 	self := &StorageListener{
-		service:  service,
-		listener: listener,
-		ctx:      ctx,
-		cancel:   cancel,
-		served:   make(chan struct{}),
-		streams:  map[*storageListenConn]bool{},
+		service:       service,
+		listener:      listener,
+		clock:         clockOrReal(clock),
+		headerTimeout: headerTimeout,
+		ctx:           ctx,
+		cancel:        cancel,
+		served:        make(chan struct{}),
+		streams:       map[*storageListenConn]bool{},
 	}
 	go self.serve()
 	return self
@@ -205,13 +250,51 @@ func (self *StorageListener) serve() {
 			conn.Abort()
 			return
 		}
-		go func() {
-			// kind 1 hands the stream to the http.Server and returns; kind 2 serves until it ends
-			if err := self.service.ServeStream(self.ctx, tracked, peer); err != nil {
-				tracked.untrack()
-			}
-		}()
+		go self.serveStream(tracked)
 	}
+}
+
+// Checks one admitted stream's StoreOpen header and hands the stream to the service: see the file header's open and
+// serve rows.
+func (self *StorageListener) serveStream(conn *storageListenConn) {
+	header, err := self.readStoreOpen(conn)
+	if err != nil {
+		code := protocol.StreamResetCode_RST_PROTOCOL
+		if errors.Is(err, errStorageListenNoHeader) {
+			code = protocol.StreamResetCode_RST_PEER_TIMEOUT
+		}
+		// out of the count before the dialer can see the reset
+		conn.untrack()
+		conn.SocketConn.reset(code)
+		return
+	}
+	opened := &storageOpenedConn{storageListenConn: conn, header: header}
+	// kind 1 hands the stream to the http.Server and returns; kind 2 serves until it ends
+	if err := self.service.ServeStream(self.ctx, opened, conn.peer); err != nil {
+		conn.untrack()
+	}
+}
+
+// The stream's StoreOpen header once it passes ParseStoreOpen: ErrStoreOpenInvalid for another version or kind,
+// errStorageListenNoHeader once the header timeout has reset the stream, or the stream's error.
+func (self *StorageListener) readStoreOpen(conn *storageListenConn) ([2]byte, error) {
+	var header [2]byte
+	// the header rode the OPEN, so it is here at once; one that has not come in time ends the stream on this clock
+	stop := self.clock.AfterFunc(self.headerTimeout, func() {
+		conn.untrack()
+		conn.SocketConn.reset(protocol.StreamResetCode_RST_PEER_TIMEOUT)
+	})
+	_, err := io.ReadFull(conn.SocketConn, header[:])
+	if !stop() {
+		return header, errStorageListenNoHeader
+	}
+	if err != nil {
+		return header, err
+	}
+	if _, err := ParseStoreOpen(header); err != nil {
+		return header, err
+	}
+	return header, nil
 }
 
 // The socket listener under it, for its address and drain.
