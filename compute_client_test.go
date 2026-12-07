@@ -650,20 +650,19 @@ func TestComputeSpendRecentConcurrentBoundReads(t *testing.T) {
 	defer cancelProvider()
 	provider := start(providerCtx, ComputeSpendByProvider)
 
-	// Park the member's post-response check in the real Sidecar's committed network record read. All three
-	// transports already took their requests, so only that first check can own the enrollment lock.
+	// Park the member's post-response check in the committed network record read. Its occupied Spend gate is
+	// visible while both other responses are held, without taking any lock that the check needs to acquire.
 	core.instance.stateLock.Lock()
 	unlock := sync.OnceFunc(core.instance.stateLock.Unlock)
 	defer unlock()
 	close(pending[ComputeSpendByMember])
 	changes := time.NewTicker(time.Millisecond)
 	defer changes.Stop()
-	for core.enrollLock.TryLock() {
-		core.enrollLock.Unlock()
+	for len(client.spendScopeGate) == 0 {
 		select {
 		case <-changes.C:
 		case <-ctx.Done():
-			t.Fatal("the member's scope check did not take its enrollment lock")
+			t.Fatal("the member's scope check did not reach the spend gate")
 		}
 	}
 	close(pending[ComputeSpendByAgent])
@@ -691,11 +690,21 @@ func TestComputeSpendRecentConcurrentBoundReads(t *testing.T) {
 	}
 	unlock()
 
-	for _, reply := range []<-chan result{member, agent} {
+	for _, read := range []struct {
+		group ComputeSpendBy
+		reply <-chan result
+	}{{ComputeSpendByMember, member}, {ComputeSpendByAgent, agent}} {
 		select {
-		case finished := <-reply:
-			if finished.err != nil || !json.Valid([]byte(finished.encoded)) {
+		case finished := <-read.reply:
+			if finished.err != nil {
 				t.Fatalf("the unchanged binding lost a concurrent read: %v", finished.err)
+			}
+			var view ComputeSpendView
+			if err := json.Unmarshal([]byte(finished.encoded), &view); err != nil {
+				t.Fatal(err)
+			}
+			if view.By != read.group || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
+				t.Fatal("the concurrent response lost its breakdown or UTC window")
 			}
 		case <-ctx.Done():
 			t.Fatal("a live concurrent read did not finish")
