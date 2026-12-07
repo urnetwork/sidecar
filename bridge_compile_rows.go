@@ -7,7 +7,9 @@
 //	           its links the advertisers of that identical prefix (D-BRIDGE-8's replicas), a withdrawn one until its
 //	           drain's end; S may use one by a rule of via[its advertiser] whose CIDRs meet its prefix, or by one that
 //	           names no ip: destination and no autogroup:internet and whose subject destinations name the advertiser
-//	           for S too (owner decision 575)
+//	           for S too (owner decision 575); on Community a device this island is paired with is linked at its
+//	           derived address and through the routes its reach answer gives, as bridge_community_paired.go checks
+//	           them, S using a route of it as of any advertiser
 //	maps       S's maps in force, their match read into the block by host bits; one onto a block address or a daemon
 //	           listener, or one the device role would refuse, is void here and alarms map_refused
 //	served     S's routes in force, an exposed prefix read into the block, a withdrawn one until its drain's end
@@ -65,6 +67,9 @@ type bridgeCompileReach struct {
 	viaExit  []AclReachRule
 	// the listeners rule's rules by which X reaches S's listed entries (bridge_compile_listeners.go)
 	listener []AclReachRule
+	// on Community, what X's reach answer gives as a device this island is paired with, once checked; nil for any
+	// other X (bridge_community_paired.go)
+	paired *bridgeCompilePaired
 }
 
 // One route of S's in force.
@@ -113,6 +118,8 @@ func (self *bridgeCompiler) reachPass() {
 		}
 		self.reach = append(self.reach, reach)
 	}
+	// the devices this island is paired with, by their reach answers (bridge_community_paired.go)
+	self.pairedPass()
 	other := AclClientSubject(Id{}, Id{}, nil, "")
 	untagged := &bridge.BridgeRuleSubject{}
 	untagged.Dial = self.reachRows(self.acl.DialRules(other, self.selfSubject, self.now), bridgeCompileRowDial)
@@ -208,7 +215,8 @@ func (self *bridgeCompiler) servedRoutes() {
 // Every advertiser's subnet routes in force at t, S's own among them, as AclEngine.AllowRoute reads them for a route
 // rule that names no prefix (owner decision 575): each prefix of a route, and a remapped route's exposed prefix read into
 // each block, which is what a sender addresses; a withdrawn route until its drain's end, as the entries hold it. A remap
-// with no block reaches nothing, so it serves nothing here. Exits serve no subnet prefix and are left out.
+// with no block reaches nothing, so it serves nothing here. Exits serve no subnet prefix and are left out. On Community
+// a device this island is paired with serves the routes its checked answer gives (bridge_community_paired.go).
 func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 	netipPrefix := func(prefix bridgePrefix) netip.Prefix {
 		address := netip.AddrFrom4([4]byte{byte(prefix.address >> 24), byte(prefix.address >> 16), byte(prefix.address >> 8), byte(prefix.address)})
@@ -236,6 +244,17 @@ func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 			if prefix, err := bridgePrefixOf(wirePrefix); err == nil {
 				route.Prefixes = append(route.Prefixes, netipPrefix(prefix))
 			}
+		}
+		routes = append(routes, route)
+	}
+	// on Community, each paired device's routes as its checked answer gives them (bridge_community_paired.go)
+	for _, reach := range self.reach {
+		if reach.paired == nil || len(reach.paired.routes) == 0 {
+			continue
+		}
+		route := AclServedRoute{Advertiser: reach.sidecarId}
+		for _, prefix := range reach.paired.routes {
+			route.Prefixes = append(route.Prefixes, netipPrefix(prefix))
 		}
 		routes = append(routes, route)
 	}
@@ -334,6 +353,10 @@ func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 			continue
 		}
 		addresses := self.addressesOf(reach.sidecarId)
+		if reach.paired != nil && 1 < len(addresses) {
+			// a paired device holds its derived address in the derived block alone (bridge_community_paired.go)
+			addresses = addresses[:1]
+		}
 		if len(addresses) == 0 {
 			continue
 		}
@@ -346,11 +369,12 @@ func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 			entries = append(entries, entry)
 		}
 	}
-	// subnet routes S may use
+	// subnet routes S may use, its own island's and then its paired devices' (bridge_community_paired.go)
 	if !self.selfDenied {
 		for _, rule := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
 			self.routeEntries(rule, find, func(entry *bridgeCompileEntry) { entries = append(entries, entry) })
 		}
+		self.pairedEntries(find, func(entry *bridgeCompileEntry) { entries = append(entries, entry) })
 	}
 	// shares' aliases S may use (bridge_compile_share.go)
 	self.shareEntries(find, func(entry *bridgeCompileEntry) { entries = append(entries, entry) })

@@ -78,6 +78,14 @@ type BridgeCompileLocal struct {
 	// state with its own subject's rows alone (DESIGN-COMPUTE §26.7, §26.8; LSTN-M13-11), a state no host enforces, so
 	// the viewer's compile of a network's every host is one subject's work each.
 	Sources []Id
+	// Whether this device is on Community, its storage mode an island or the network store (Sidecar.StorageMode):
+	// PairedPeers are read under it alone, so on Pro and Team, false, the compile is as before whatever is handed.
+	Community bool
+	// On Community, each device this island is paired with, by its reach answer as the pairing route verified it
+	// (Sidecar.IslandPairReach), fetched off the compile path: the compile routes each at its derived address once
+	// that checks as a derivation of its bit-5-admitted id, and through the subnet routes it names
+	// (bridge_community_paired.go). None compiles as before, byte for byte.
+	PairedPeers []*BridgePairedPeer
 	// Nil is DefaultBridgeCompileSettings.
 	Settings *BridgeCompileSettings
 }
@@ -88,12 +96,17 @@ type BridgeCompileSettings struct {
 	// draining for max(drain_seconds, this) from its withdrawal: 600 s, §17.5's TCP idle, which is the longest of the
 	// device role's idles.
 	DrainMinimum time.Duration
+	// How many of a paired device's subnet routes the compile takes from its reach answer, in the answer's order: 256.
+	// One past it is dropped and reported, so no paired device's answer grows this host's rules past what the device
+	// role parses. Non-positive takes none.
+	PairedRouteMaxCount int
 }
 
 // §17.5's and §17.8's values.
 func DefaultBridgeCompileSettings() *BridgeCompileSettings {
 	return &BridgeCompileSettings{
-		DrainMinimum: 600 * time.Second,
+		DrainMinimum:        600 * time.Second,
+		PairedRouteMaxCount: 256,
 	}
 }
 
