@@ -34,6 +34,12 @@ type SafetyApprovalSettings struct {
 // Reads the member's preference and acknowledgment through this Sidecar's already-open native
 // replica. The answer is a read-only snapshot. An unavailable or superseded scope returns no settings.
 func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprovalSettings, error) {
+	return self.safetyApprovalSettingsFrom(ctx, self.safetyApprovalScope, self.checkSafetyApprovalScope)
+}
+
+// Reads one authorized vault snapshot and checks the same owner and signed disclosure at release.
+func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope func() (safetyApprovalScope, error),
+	checkScope func(safetyApprovalScope) error) (*SafetyApprovalSettings, error) {
 	if self.isClosed() {
 		return nil, ErrSidecarClosed
 	}
@@ -52,7 +58,7 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	if err != nil {
 		return nil, err
 	}
-	scope, err := self.safetyApprovalScope()
+	scope, err := takeScope()
 	if err != nil {
 		return nil, err
 	}
@@ -70,8 +76,8 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stopReplica := context.AfterFunc(scope.replica.ctx, cancel)
-	defer stopReplica()
+	stopScope := context.AfterFunc(scope.lifetime, cancel)
+	defer stopScope()
 	stopOwner := context.AfterFunc(self.ctx, cancel)
 	defer stopOwner()
 	bindingMatches := func() bool {
@@ -84,7 +90,7 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	if !bindingMatches {
 		return nil, ErrHarnessConfigUnavailable
 	}
-	if err := self.checkSafetyApprovalScope(scope); err != nil {
+	if err := checkScope(scope); err != nil {
 		return nil, err
 	}
 	if err := readCtx.Err(); err != nil {
@@ -95,7 +101,7 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	if readErr == nil {
 		settings, readErr = readSafetyApprovalSettings(config, version)
 	}
-	if current, scopeErr := self.safetyApprovalScope(); scopeErr != nil {
+	if current, scopeErr := takeScope(); scopeErr != nil {
 		return nil, scopeErr
 	} else if current != scope {
 		return nil, ErrHarnessConfigUnavailable
@@ -109,7 +115,7 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 		return nil, ErrHarnessConfigUnavailable
 	}
 	currentPolicy, currentVersion, err := safetyApprovalDisclosure(gate, registry)
-	if scopeErr := self.checkSafetyApprovalScope(scope); scopeErr != nil {
+	if scopeErr := checkScope(scope); scopeErr != nil {
 		return nil, scopeErr
 	}
 	if err := readCtx.Err(); err != nil {
@@ -243,6 +249,8 @@ func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope s
 // The lifetime and verified config that own one vault read.
 type safetyApprovalScope struct {
 	replica          *MemberReplica
+	follower         *SidecarConfigFollower
+	lifetime         context.Context
 	identity         *SidecarIdentity
 	client           *ConfigClient
 	state            *ConfigState
@@ -259,7 +267,7 @@ func (self safetyApprovalScope) ended() bool {
 		return true
 	case <-self.followerChanged:
 		return true
-	case <-self.replica.ctx.Done():
+	case <-self.lifetime.Done():
 		return true
 	default:
 		return false
@@ -306,8 +314,8 @@ func (self *Sidecar) safetyApprovalScope() (safetyApprovalScope, error) {
 		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
 	}
 	return safetyApprovalScope{
-		replica: replica, identity: identity, client: client, state: state, evs: evs, authorityChanges: changes,
-		instanceChanged: instanceChanged, followerChanged: followerChanged,
+		replica: replica, lifetime: replica.ctx, identity: identity, client: client, state: state, evs: evs,
+		authorityChanges: changes, instanceChanged: instanceChanged, followerChanged: followerChanged,
 	}, nil
 }
 

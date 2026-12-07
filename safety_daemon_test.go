@@ -1,11 +1,22 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Exercises the control read over a signed, in-process member network and vault.
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Dispatches one approvals.settings request through the daemon's network resolution.
@@ -21,9 +32,114 @@ func testDaemonApprovalSettingsCall(t *testing.T, daemon *Daemon, mode string, p
 	return dispatchTest(daemon, mode, string(line))
 }
 
+// Opens the same follower and EVS components a daemon attaches, over a signed in-memory config and vault.
+func newTestDaemonApprovalSettingsWorld(t *testing.T, data string) (*testSafetyApprovalWorld, *SidecarConfigFollower) {
+	t.Helper()
+	world := newTestSafetyApprovalWorld(t, data)
+	core := world.core
+	evs := core.EvsClient()
+	if evs == nil {
+		t.Fatal("the fixture has no vault client")
+	}
+	core.memberReplica = nil
+	core.authorities.authority = nil
+	core.leg = &sidecarConnectLeg{sidecar: core}
+	core.wakes = NewMonitorValue[uint64](0)
+
+	genesis := bridge.GenesisChain(world.config.signedGenesis)
+	pin := world.config.log.State().Pin()
+	if err := persistSidecarAnchor(core.coreSecrets, &SidecarAnchor{
+		GenesisSha256: genesis[:], Head: pin, Source: SidecarAnchorInvite,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	projection := newTestConfigProjection(world.config)
+	core.sidecarApi = testDaemonApprovalProjectionApi(t, core, projection, world.config.timeMs)
+	registerTestConfigAclCompiler(t)
+	settings := DefaultSidecarConfigFollowerSettings()
+	settings.ConfigClient = DefaultConfigClientSettings()
+	settings.ConfigClient.LogSettings = testConfigLogSettings()
+	// Use the follower's verified config, as the daemon's EVS client does.
+	evs.args.Config = func() GkmAuthView {
+		if follower := core.ConfigFollower(); follower != nil {
+			if state := follower.VerifiedState(); state != nil {
+				return state
+			}
+		}
+		return nil
+	}
+	removeEvs, err := core.AddComponent(NewEvsComponent(evs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(removeEvs)
+	follower, err := core.FollowConfig(&SidecarConfigFollowerArgs{
+		Heads: newTestConfigHeadReader(world.config), Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(follower.Close)
+	if err := follower.Attach(&SidecarEnv{Ctx: core.ctx, Identity: core.Identity()}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	client, err := follower.WaitStanding(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Pin().GetVersion() != pin.GetVersion() || core.MemberReplica() != nil || core.EvsClient() != evs {
+		t.Fatal("the anchored daemon components did not stand on the selected member vault")
+	}
+	return world, follower
+}
+
+// Serves signed projection pages and accepts the follower's acknowledgment in process.
+func testDaemonApprovalProjectionApi(t *testing.T, core *Sidecar, projection *testConfigProjection, timeMillis int64) *SidecarApi {
+	t.Helper()
+	transport := &scriptedApiTransport{
+		answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+			if request.Method == http.MethodPost && request.URL.Path == "/acl/ack" {
+				return syntheticResponse(request, http.StatusOK, `{"recorded":true}`, nil), nil
+			}
+			if request.Method != http.MethodGet || request.URL.Path != "/network/config/projection" {
+				return syntheticResponse(request, http.StatusNotFound, `{}`, nil), nil
+			}
+			after, err := strconv.ParseUint(request.URL.Query().Get("after"), 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			page, err := projection.ReadConfigProjection(request.Context(), after)
+			if err != nil {
+				return nil, err
+			}
+			reply := &sidecarConfigProjectionReply{Genesis: page.SignedGenesis, Entries: page.Entries, Rows: page.Rows, More: page.More}
+			if page.Tip != nil {
+				reply.Tip = &sidecarConfigPinReply{N: page.Tip.GetVersion(), Chain: page.Tip.GetChain()}
+			}
+			body, err := json.Marshal(reply)
+			if err != nil {
+				return nil, err
+			}
+			return syntheticResponse(request, http.StatusOK, string(body), nil), nil
+		},
+	}
+	api, err := newSidecarApi(core.settings, transport, func() time.Time { return time.UnixMilli(timeMillis) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt(testByJwt)
+	return api
+}
+
 // Reads the selected Sidecar's verified member vault and leaves its head intact.
 func TestDaemonApprovalSettingsReadsSelectedVault(t *testing.T) {
-	world := newTestSafetyApprovalWorld(t, `{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+	world, _ := newTestDaemonApprovalSettingsWorld(t,
+		`{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+	if settings, err := world.core.SafetyApprovalSettings(t.Context()); settings != nil || !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("the native reader without a replica returned %v, %v", settings, err)
+	}
 	daemon := newDispatchTestDaemon(t)
 	t.Cleanup(daemon.cancel)
 	method := DaemonSafetyApprovalSettingsMethod()
@@ -76,7 +192,7 @@ func TestDaemonApprovalSettingsReadsSelectedVault(t *testing.T) {
 
 // Refuses other modes and params before reading any settings.
 func TestDaemonApprovalSettingsRefusesOtherModesAndParams(t *testing.T) {
-	world := newTestSafetyApprovalWorld(t, `{"version":1}`)
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1}`)
 	daemon := newDispatchTestDaemon(t)
 	t.Cleanup(daemon.cancel)
 	if err := daemon.RegisterMethod(DaemonSafetyApprovalSettingsMethod()); err != nil {
@@ -103,5 +219,95 @@ func TestDaemonApprovalSettingsRefusesOtherModesAndParams(t *testing.T) {
 	}
 	if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain || world.vault.reads != 0 {
 		t.Fatal("a refused settings call touched the vault")
+	}
+}
+
+// Refuses a stale or untrusted ownership snapshot before opening the vault or releasing its bytes.
+func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
+	refuseGenesis := func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
+		// A genesis refusal marks the follower before it leaves Standing and drops the installed authority.
+		follower.stateLock.Lock()
+		defer follower.stateLock.Unlock()
+		follower.genesisRefused = true
+	}
+	const (
+		beforeVault = iota
+		inVault
+		inFinalPolicy
+	)
+	cases := []struct {
+		name       string
+		when       int
+		transition func(*testing.T, *testSafetyApprovalWorld, *SidecarConfigFollower)
+	}{
+		{name: "refused genesis before read", when: beforeVault, transition: refuseGenesis},
+		{name: "refused genesis during read", when: inVault, transition: refuseGenesis},
+		{name: "refused genesis during final disclosure", when: inFinalPolicy, transition: refuseGenesis},
+		{name: "closed follower still standing", when: inVault,
+			transition: func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
+				follower.cancel()
+			}},
+		{name: "closed client still standing", when: inVault,
+			transition: func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
+				follower.Client().Close()
+			}},
+		{name: "reinstalled authority", when: inVault,
+			transition: func(t *testing.T, world *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
+				t.Cleanup(world.core.InstallAuthority(follower.Client().Authority()))
+			}},
+		{name: "another EVS config source", transition: func(_ *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
+			world.core.EvsClient().args.Config = func() GkmAuthView { return world.config.log.State() }
+		}},
+		{name: "superseded generation", transition: func(t *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
+			row, ok := world.core.networkRecordOf(world.config.networkId)
+			if !ok {
+				t.Fatal("the fixture has no enrolled network record")
+			}
+			row.Generation++
+			if err := world.core.instance.RecordNetwork(row); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, current := range cases {
+		t.Run(current.name, func(t *testing.T) {
+			world, follower := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"approvals":{"mode":"ask"}}`)
+			daemon := newDispatchTestDaemon(t)
+			t.Cleanup(daemon.cancel)
+			if err := daemon.RegisterMethod(DaemonSafetyApprovalSettingsMethod()); err != nil {
+				t.Fatal(err)
+			}
+			if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
+				t.Fatal(err)
+			}
+			var once sync.Once
+			transition := func() { once.Do(func() { current.transition(t, world, follower) }) }
+			switch current.when {
+			case inVault:
+				world.vault.beforeRead = func(*protocol.EvsReadRequest) { transition() }
+			case inFinalPolicy:
+				var armed atomic.Bool
+				world.vault.beforeRead = func(*protocol.EvsReadRequest) { armed.Store(true) }
+				world.policy.clock = &testSafetyApprovalPolicyClock{Clock: world.policy.clock, wait: func() {
+					if armed.Swap(false) {
+						transition()
+					}
+				}}
+			default:
+				transition()
+			}
+			head, chain := world.vault.head()
+			response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
+			if response.Error == nil || response.Error.Message != ErrHarnessConfigUnavailable.Error() || len(response.Result) != 0 {
+				t.Errorf("an untrusted scope answered %s, %v", response.Result, response.Error)
+			}
+			wantRead := current.when != beforeVault
+			if reached := 0 < world.vault.reads; reached != wantRead {
+				t.Errorf("vault read was %t, want %t", reached, wantRead)
+			}
+			if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain {
+				t.Error("the settings read changed the vault head")
+			}
+		})
 	}
 }

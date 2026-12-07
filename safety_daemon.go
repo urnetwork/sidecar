@@ -1,8 +1,10 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// The daemon's passive approval settings read uses the existing network follower and EVS component.
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,7 +30,8 @@ func DaemonSafetyApprovalSettingsMethod() *DaemonMethod {
 			if !validDaemonApprovalsSettingsParams(call.Params) {
 				return nil, errors.New("approval settings accepts only an optional network string")
 			}
-			settings, err := call.Sidecar.SafetyApprovalSettings(ctx)
+			settings, err := call.Sidecar.safetyApprovalSettingsFrom(ctx, call.Sidecar.daemonSafetyApprovalScope,
+				call.Sidecar.checkDaemonSafetyApprovalScope)
 			if err != nil {
 				return nil, err
 			}
@@ -55,4 +58,68 @@ func validDaemonApprovalsSettingsParams(params json.RawMessage) bool {
 	member := object.members[0]
 	var network *string
 	return json.Unmarshal(params[member.valueStart:member.valueEnd], &network) == nil && network != nil
+}
+
+// Takes the existing daemon follower and file client under the member's verified network authority.
+func (self *Sidecar) daemonSafetyApprovalScope() (safetyApprovalScope, error) {
+	if self.isClosed() || self.ctx == nil || self.ctx.Err() != nil {
+		return safetyApprovalScope{}, ErrSidecarClosed
+	}
+	identity := self.safetyApprovalIdentity()
+	follower := self.ConfigFollower()
+	if identity == nil || self.instance == nil || follower == nil || follower.sidecar != self {
+		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+	}
+	instanceState, instanceChanged := self.instance.State()
+	client, followerChanged := follower.daemonApprovalClient(identity.NetworkId)
+	evs := self.EvsClient()
+	if instanceState != SidecarInstanceOpen || client == nil || evs == nil || evs.NetworkId() != identity.NetworkId ||
+		client.NetworkId() != identity.NetworkId || client.Fork() != nil {
+		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+	}
+	state := client.State()
+	self.authorities.stateLock.Lock()
+	authority, _ := self.authorities.authority.(*ConfigAuthority)
+	changes := self.authorities.changes
+	self.authorities.stateLock.Unlock()
+	if authority == nil || authority.client != client || state == nil || state.NetworkId() != identity.NetworkId ||
+		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
+		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+	}
+	return safetyApprovalScope{
+		follower: follower, lifetime: follower.ctx, identity: identity, client: client, state: state, evs: evs,
+		authorityChanges: changes, instanceChanged: instanceChanged, followerChanged: followerChanged,
+	}, nil
+}
+
+// Returns the client's standing lifetime only while the anchored network remains trusted.
+func (self *SidecarConfigFollower) daemonApprovalClient(networkId Id) (*ConfigClient, <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, changed := self.state.Get()
+	client := self.client
+	if state != SidecarConfigFollowerStanding || self.genesisRefused || self.ctx == nil || self.ctx.Err() != nil ||
+		self.removeAuthority == nil || self.networkId == nil || *self.networkId != networkId ||
+		client == nil || client.ctx == nil || client.ctx.Err() != nil {
+		return nil, nil
+	}
+	return client, changed
+}
+
+// Checks the standing daemon binding and that the same EVS client judges the same generation and config.
+func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) error {
+	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
+	if client != scope.client || changed != scope.followerChanged || self.ConfigFollower() != scope.follower ||
+		self.EvsClient() != scope.evs || scope.evs.args.Config == nil || scope.evs.args.Identity == nil {
+		return ErrHarnessConfigUnavailable
+	}
+	state, _ := scope.evs.args.Config().(*ConfigState)
+	identity := scope.evs.args.Identity()
+	if state != scope.state || identity == nil || identity.NetworkId != scope.identity.NetworkId ||
+		identity.SidecarId != scope.identity.SidecarId || identity.ClientId != scope.identity.ClientId ||
+		identity.Generation != scope.identity.Generation ||
+		!bytes.Equal(identity.IdentityPublicKey, scope.identity.IdentityPublicKey) {
+		return ErrHarnessConfigUnavailable
+	}
+	return self.checkSafetyApprovalScope(scope)
 }
