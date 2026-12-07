@@ -1,2 +1,10 @@
 # listeners owns identifiers 12000–12999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: published, number: 12000, severity: info, fields: []}
+  - {code: withheld_disclosure, number: 12001, severity: degraded, fields: []}
+  - {code: withheld_device, number: 12002, severity: degraded, fields: []}
+  - {code: withheld_network_ack, number: 12003, severity: degraded, fields: []}
+  - {code: withheld_hidden, number: 12004, severity: info, fields: []}
+  - {code: withheld_network, number: 12005, severity: degraded, fields: []}
