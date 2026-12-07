@@ -37,9 +37,12 @@
 // store takes no write under the network's proj/ or projrows/ keys, and api's Quota counts no byte for it (FS-128's
 // clause, which every rerun keeps).
 //
-// Island alone: a network store exists only from M5, whose tracks add the network store's runs. Registered on T2;
-// the T3 runs the catalog and the gate file name for these cases (server's sidecart3) are not registered here: a T3
-// Net's holder is server's, outside this package. FS-98's community gate stays M3-out, the catalog's.
+// Island alone: a network store exists only from M5, whose tracks add the network store's runs. Registered on T2
+// alone. The catalog also names T3 for the community cases of FS-19, FS-98, FS-102 and FS-124, and the gate file names
+// their sidecart3 tests: those are not registered here and read missing on T3. server's sidecart3 runs a T3 case from
+// a Builder a non-test file exports (§22.8's builders rule), and these builders are in this test file, QD-1751's
+// track's whole list; the track that writes the sidecart3 tests moves them out. FS-98's community gate stays M3-out,
+// the catalog's.
 //
 // The rows' other clauses that name api, each a named hosted schedule a T2 test runs fixed (fs_team.go), run fixed
 // on the island too (TestCommunityClauses), outside the catalog: they are no case of their own.
@@ -114,6 +117,13 @@ type communityIsland struct {
 	cluster   sidecar.BlobCluster
 }
 
+// How often an island's deletion view reads its clocks, in place of §19.6's every second (storage_clock.go). The view
+// gates the engines' deleting jobs, and these islands' engines are inert, so no rerun reads it; but its samples run on
+// the Net's clock, one for every second a schedule moves it, each between two barriers under the hooks. FS-16 moves
+// the clock across its recovery windows, days at a time, which at a second's interval cost one of its runs over half
+// a minute under the hooks, the hosted run taking 50 ms.
+const communityClockSampleInterval = time.Hour
+
 // The first step: every admission tier asked from here on appends to and reads the holder.
 func (self *communityHolder) stand(ctx context.Context, net *Net) error {
 	self.net = net
@@ -139,6 +149,9 @@ func (self *communityHolder) island(networkId sidecar.Id) (*communityIsland, err
 	}
 	net := self.net
 	island := &communityIsland{networkId: networkId, clock: net.Clock()}
+	tuning := sidecar.DefaultStorageServiceTuning()
+	tuning.Clock = sidecar.DefaultStorageClockSettings()
+	tuning.Clock.SampleInterval = communityClockSampleInterval
 	service, err := sidecar.OpenStorageService(&sidecar.StorageServiceArgs{
 		NetworkId: networkId,
 		Fs:        sidecartest.NewFakeFs(net.Faults(), nil),
@@ -148,6 +161,7 @@ func (self *communityHolder) island(networkId sidecar.Id) (*communityIsland, err
 		Clock:   net.Clock(),
 		OsClock: fs128OsClock{clock: net.Clock()},
 		States:  communityIslandStates{island: island, ctx: net.Context()},
+		Tuning:  tuning,
 	})
 	if err != nil {
 		return nil, err
@@ -725,9 +739,18 @@ func TestCommunityClauses(t *testing.T) {
 		{"FS-124 five-statement act", Fs124FiveStatementAct},
 		{"FS-124 no key and sign-out", Fs124NoKeyAndSignOut},
 	} {
-		t.Run(clause.name, func(t *testing.T) {
-			fsTeamRun(t, communityRerun(clause.builder))
-		})
+		communityClauseRun(t, clause.name, clause.builder)
+	}
+}
+
+// One clause's schedule on a Net of its own, an island's holder in api's place, a failure reported under the clause's
+// name with its trace, so the table's later clauses still run.
+func communityClauseRun(t *testing.T, name string, builder Builder) {
+	t.Helper()
+	net := sidecartest.NewNet(t.Context(), nil)
+	defer net.Close()
+	if result := Run(t.Context(), communityRerun(builder)(net), net); result.Err != nil {
+		t.Errorf("%s: %s", name, result)
 	}
 }
 
