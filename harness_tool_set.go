@@ -13,14 +13,23 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"unicode/utf8"
 )
 
 var (
 	// The named tools and the skill take more of the model's window than the tool budget holds.
-	ErrHarnessToolBudget = errors.New("the tools and the skill pass the model's tool budget")
+	ErrHarnessToolBudget         = errors.New("the tools and the skill pass the model's tool budget")
+	errHarnessToolOutsideCeiling = errors.New("the tool is outside this agent's tool list")
+	errHarnessToolUnavailable    = errors.New("the tool is currently unavailable")
+	errHarnessToolNameMismatch   = errors.New("the tool declaration does not match its registration name")
+	errHarnessToolTextInvalid    = errors.New("the tool catalog contains invalid UTF-8")
+	errHarnessToolSkillReserved  = errors.New("the tool skill uses a reserved system section")
+	errHarnessToolSkillConflict  = errors.New("the tool skills have different text for the same system section")
 )
 
 // The tokens text takes, estimated as Pi does: its bytes over settings' TokenEstimateByteCount, rounded up.
@@ -59,64 +68,190 @@ type harnessToolSet struct {
 	specs []*HarnessToolSpec
 	// the skills the tools come with, each once, in the order their first tool is declared
 	skills []*HarnessToolSkill
+	// Declarations captured by a strict proposal. A guided set keeps live tool references.
+	declarations []HarnessPiTool
+	coreSkill    string
 	// whether the profile's whole set did not fit and the small set was taken
 	small bool
+}
+
+// Which tools a selection requires. An empty ceiling allows all tools in the profile.
+type harnessToolSelection struct {
+	ceiling           []string
+	requireRegistered bool
+	requireAvailable  bool
+	deferDeclarations bool
+}
+
+// Builds a fresh ordered set from the current registry, with the live cost for guided selection.
+func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
+	names []string, skillText string, selection harnessToolSelection) (*harnessToolSet, int64, error) {
+	set := &harnessToolSet{}
+	tokens := harnessEstimateTokens(settings, len(skillText))
+	seen := map[string]bool{}
+	skills := map[string]bool{}
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if len(selection.ceiling) > 0 && !slices.Contains(selection.ceiling, name) {
+			return nil, 0, fmt.Errorf("%w: %q", errHarnessToolOutsideCeiling, name)
+		}
+		tool, spec, ok := registry.Tool(name, profile)
+		if !ok {
+			if selection.requireRegistered {
+				return nil, 0, fmt.Errorf("%w: %s is not served in %s", ErrHarnessToolOutsideProfile, name, profile)
+			}
+			continue
+		}
+		if available, conditional := tool.(HarnessToolAvailable); conditional && !available.Available(ctx) {
+			if selection.requireAvailable {
+				return nil, 0, fmt.Errorf("%w: %q", errHarnessToolUnavailable, name)
+			}
+			// Guided selection leaves tools out while their feature is unavailable.
+			continue
+		}
+		set.names = append(set.names, name)
+		set.tools = append(set.tools, tool)
+		set.specs = append(set.specs, spec)
+		if selection.deferDeclarations {
+			continue
+		}
+		tokens += harnessToolTokens(settings, tool)
+		if spec.Skill != nil && !skills[spec.Skill.Name] {
+			skills[spec.Skill.Name] = true
+			set.skills = append(set.skills, spec.Skill)
+			tokens += harnessEstimateTokens(settings, len(spec.Skill.Text))
+		}
+	}
+	return set, tokens, nil
+}
+
+// Requires the full tool set and its skills to fit the model's tool budget.
+func harnessToolSetWithinBudget(set *harnessToolSet, tokens, budget int64) (*harnessToolSet, error) {
+	if budget < tokens {
+		return nil, fmt.Errorf("%w: %d tokens for a budget of %d", ErrHarnessToolBudget, tokens, budget)
+	}
+	return set, nil
 }
 
 // The tools an agent in profile gets (§7.4): named, each served by profile and together with the skill within
 // budget, else refused; or, naming none, the profile's whole set where it fits, else the small set.
 func newHarnessToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile, named []string, skillText string, budget int64) (*harnessToolSet, error) {
-	skillTokens := harnessEstimateTokens(settings, len(skillText))
-	take := func(names []string, refuseMissing bool) (*harnessToolSet, int64, error) {
-		set := &harnessToolSet{}
-		tokens := skillTokens
-		seen := map[string]bool{}
-		skills := map[string]bool{}
-		for _, name := range names {
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			tool, spec, ok := registry.Tool(name, profile)
-			if available, offered := tool.(HarnessToolAvailable); ok && offered && !available.Available(context.Background()) {
-				// not offered now: left out, never refused (web_search without a search line, §21.11)
-				continue
-			}
-			if !ok {
-				if refuseMissing {
-					return nil, 0, fmt.Errorf("%w: %s is not served in %s", ErrHarnessToolOutsideProfile, name, profile)
-				}
-				continue
-			}
-			set.names = append(set.names, name)
-			set.tools = append(set.tools, tool)
-			set.specs = append(set.specs, spec)
-			tokens += harnessToolTokens(settings, tool)
-			if spec.Skill != nil && !skills[spec.Skill.Name] {
-				skills[spec.Skill.Name] = true
-				set.skills = append(set.skills, spec.Skill)
-				tokens += harnessEstimateTokens(settings, len(spec.Skill.Text))
-			}
-		}
-		return set, tokens, nil
-	}
+	ctx := context.Background()
 	if 0 < len(named) {
-		set, tokens, err := take(named, true)
+		set, tokens, err := selectHarnessTools(ctx, settings, registry, profile, named, skillText, harnessToolSelection{requireRegistered: true})
 		if err != nil {
 			return nil, err
 		}
-		if budget < tokens {
-			return nil, fmt.Errorf("%w: %d tokens for a budget of %d", ErrHarnessToolBudget, tokens, budget)
-		}
-		return set, nil
+		return harnessToolSetWithinBudget(set, tokens, budget)
 	}
-	whole, tokens, _ := take(registry.Names(profile), false)
+	whole, tokens, _ := selectHarnessTools(ctx, settings, registry, profile, registry.Names(profile), skillText, harnessToolSelection{})
 	if tokens <= budget {
 		return whole, nil
 	}
-	small, _, _ := take(settings.SmallToolNames, false)
+	small, _, _ := selectHarnessTools(ctx, settings, registry, profile, settings.SmallToolNames, skillText, harnessToolSelection{})
 	small.small = true
 	return small, nil
+}
+
+// Captures and counts owned declarations on a freshly selected proposal. Already captured declarations and skills
+// stay fixed, while the executable tools and specs come from the current selection.
+func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previous *harnessToolSet, coreSkill string) (int64, error) {
+	self.declarations = make([]HarnessPiTool, 0, len(self.names))
+	var tokens int64
+	skills := map[string]string{}
+	addSkill := func(skill *HarnessToolSkill) error {
+		if skill == nil {
+			return nil
+		}
+		captured := *skill
+		if !utf8.ValidString(captured.Name) || !utf8.ValidString(captured.Text) {
+			return fmt.Errorf("%w: tool skill %q", errHarnessToolTextInvalid, captured.Name)
+		}
+		if captured.Name == sessionHarnessSectionFirst || captured.Name == sessionHarnessSectionLast {
+			return fmt.Errorf("%w: %q", errHarnessToolSkillReserved, captured.Name)
+		}
+		if text, seen := skills[captured.Name]; seen {
+			if text != captured.Text {
+				return fmt.Errorf("%w: %q", errHarnessToolSkillConflict, captured.Name)
+			}
+			return nil
+		}
+		skills[captured.Name] = captured.Text
+		self.skills = append(self.skills, &captured)
+		tokens += harnessEstimateTokens(settings, len(captured.Text))
+		return nil
+	}
+	if previous.declarations != nil {
+		coreSkill = previous.coreSkill
+		for _, skill := range previous.skills {
+			if err := addSkill(skill); err != nil {
+				return 0, err
+			}
+		}
+	}
+	if !utf8.ValidString(coreSkill) {
+		return 0, fmt.Errorf("%w: core skill", errHarnessToolTextInvalid)
+	}
+	self.coreSkill = coreSkill
+	tokens += harnessEstimateTokens(settings, len(coreSkill))
+	for index, name := range self.names {
+		tool, spec := self.tools[index], self.specs[index]
+		if spec.Name != name || tool.Name() != name {
+			return 0, fmt.Errorf("%w: %q", errHarnessToolNameMismatch, name)
+		}
+		if !utf8.ValidString(name) {
+			return 0, fmt.Errorf("%w: tool name %q", errHarnessToolTextInvalid, name)
+		}
+		var declaration HarnessPiTool
+		// An additive load keeps the prior names as an ordered prefix.
+		if index < len(previous.declarations) {
+			declaration = previous.declarations[index]
+			if declaration.Name != name {
+				return 0, fmt.Errorf("%w: %q", errHarnessToolNameMismatch, name)
+			}
+			declaration.Parameters = bytes.Clone(declaration.Parameters)
+		} else {
+			schema := tool.Schema()
+			if schema == nil {
+				// A nil RawMessage in a Pi declaration is recorded as JSON null.
+				schema = []byte("null")
+			}
+			canonical, err := CanonicalJson(schema)
+			if err != nil {
+				return 0, fmt.Errorf("the tool %q has an invalid schema: %w", name, err)
+			}
+			declaration = HarnessPiTool{Name: name, Description: tool.Description(), Parameters: canonical}
+			if err := addSkill(spec.Skill); err != nil {
+				return 0, err
+			}
+		}
+		if !utf8.ValidString(declaration.Description) {
+			return 0, fmt.Errorf("%w: description of %q", errHarnessToolTextInvalid, name)
+		}
+		self.declarations = append(self.declarations, declaration)
+		tokens += harnessEstimateTokens(settings, len(declaration.Name)+len(declaration.Description)+len(declaration.Parameters))
+	}
+	return tokens, nil
+}
+
+// Prepares an additive catalog using the original spec's tool ceiling and the current profile, registry and budget.
+// The first capture from live tools is provisional. The turn loop owns proving, journaling and activating it.
+func (self *harnessToolSet) prepareLoad(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
+	ceiling, requested []string, skillText string, budget int64) (*harnessToolSet, error) {
+	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true}
+	names := slices.Concat(self.names, requested)
+	set, _, err := selectHarnessTools(ctx, settings, registry, profile, names, skillText, selection)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := set.captureDeclarations(settings, self, skillText)
+	if err != nil {
+		return nil, err
+	}
+	return harnessToolSetWithinBudget(set, tokens, budget)
 }
 
 // The tool named name in the set, and its registration.
