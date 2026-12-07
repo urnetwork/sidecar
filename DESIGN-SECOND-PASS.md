@@ -17,7 +17,7 @@ Each entry gives:
 - the text it adds, written as it will stand once folded in ("To become DESIGN-COMPUTE.md §34");
 - the changes to the current text, one numbered item per edit, quoting enough of the current words to find them, so that folding it in is mechanical;
 - where it changes a position the owner took before, the earlier words and the change;
-- its tests, in INTEGRATION.md section 10's format, with the gate "second pass";
+- its tests, in INTEGRATION.md section 10's format, with the gate "second pass", which [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) indexes with notes for the integration test developer;
 - the research it rests on, filed in factury's research/papers.
 
 IDs continue the current documents' series. CO-67 follows DESIGN-COMPUTE.md's CO-66, for example, so an entry folds in without renumbering. An entry that changes text an earlier entry also changes says so.
