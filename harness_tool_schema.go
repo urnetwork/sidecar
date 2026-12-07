@@ -1,0 +1,498 @@
+//go:build !ios_extension && !sidecar_http
+
+// Tool argument admission for the Harness's published schema vocabulary (DESIGN-COMPUTE §31.5).
+
+package sidecar
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// One turn's tools, taken from its rendered request. Compiled declarations own their data and never change.
+type harnessToolAdmission struct {
+	names   []string
+	schemas map[string]*harnessToolSchema
+	mode    HarnessMode
+}
+
+func newHarnessToolAdmission(request *InferRequest, mode HarnessMode) *harnessToolAdmission {
+	admission := &harnessToolAdmission{schemas: map[string]*harnessToolSchema{}, mode: mode}
+	for _, tool := range request.Tools {
+		if tool == nil || tool.Name == "" || request.ToolChoice == "none" {
+			continue
+		}
+		if request.ToolChoice != "" && request.ToolChoice != "auto" && request.ToolChoice != "required" &&
+			request.ToolChoice != tool.Name {
+			continue
+		}
+		if _, repeated := admission.schemas[tool.Name]; repeated {
+			admission.schemas[tool.Name] = nil
+			continue
+		}
+		shape, ok := readHarnessToolSchemaJSON(tool.Schema)
+		if ok {
+			admission.schemas[tool.Name] = compileHarnessToolSchema(shape)
+		} else {
+			admission.schemas[tool.Name] = nil
+		}
+	}
+	admission.names = slices.Sorted(maps.Keys(admission.schemas))
+	return admission
+}
+
+// The schema keywords used by the native tools. Unsupported keywords and invalid declarations refuse the tool.
+// Properties omitted by a declaration are permitted unless its additionalProperties rule says otherwise.
+type harnessToolSchema struct {
+	never                bool
+	types, required      []string
+	properties           map[string]*harnessToolSchema
+	propertyNames        []string
+	additional, items    *harnessToolSchema
+	enum                 []harnessToolSchemaChoice
+	bounds               []harnessToolSchemaBound
+	minLength, maxLength *int
+	minItems, maxItems   *int
+	pattern              *regexp.Regexp
+	patternText          string
+}
+
+type harnessToolSchemaChoice struct {
+	value  any
+	text   string
+	number *harnessToolSchemaNumber
+}
+
+type harnessToolSchemaBound struct {
+	kind   string
+	number harnessToolSchemaNumber
+	text   string
+}
+
+// Reads one JSON value while keeping numeric lexemes. encoding/json bounds nesting. A field with no constraint
+// needs no further work on its value, including no conversion of its numbers.
+func readHarnessToolSchemaJSON(raw []byte) (any, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, false
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, false
+	}
+	return value, true
+}
+
+func compileHarnessToolSchema(value any) *harnessToolSchema {
+	if permits, ok := value.(bool); ok {
+		return &harnessToolSchema{never: !permits}
+	}
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	schema := &harnessToolSchema{}
+	for _, name := range slices.Sorted(maps.Keys(object)) {
+		if !schema.set(name, object[name]) {
+			return nil
+		}
+	}
+	schema.propertyNames = slices.Sorted(maps.Keys(schema.properties))
+	slices.Sort(schema.required)
+	return schema
+}
+
+func (self *harnessToolSchema) set(name string, value any) bool {
+	switch name {
+	case "type":
+		switch value := value.(type) {
+		case string:
+			self.types = []string{value}
+		default:
+			var ok bool
+			self.types, ok = harnessToolSchemaStrings(value)
+			if !ok || len(self.types) == 0 {
+				return false
+			}
+		}
+		for _, kind := range self.types {
+			switch kind {
+			case "null", "boolean", "object", "array", "number", "integer", "string":
+			default:
+				return false
+			}
+		}
+	case "properties":
+		properties, ok := value.(map[string]any)
+		if !ok {
+			return false
+		}
+		self.properties = make(map[string]*harnessToolSchema, len(properties))
+		for key, property := range properties {
+			compiled := compileHarnessToolSchema(property)
+			if compiled == nil {
+				return false
+			}
+			self.properties[key] = compiled
+		}
+	case "required":
+		var ok bool
+		self.required, ok = harnessToolSchemaStrings(value)
+		return ok
+	case "additionalProperties":
+		self.additional = compileHarnessToolSchema(value)
+		return self.additional != nil
+	case "items":
+		self.items = compileHarnessToolSchema(value)
+		return self.items != nil
+	case "enum":
+		var ok bool
+		self.enum, ok = harnessToolSchemaEnum(value)
+		return ok
+	case "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum":
+		lexeme, ok := value.(json.Number)
+		if !ok {
+			return false
+		}
+		number, ok := readHarnessToolSchemaNumber(lexeme)
+		if !ok {
+			return false
+		}
+		self.bounds = append(self.bounds, harnessToolSchemaBound{kind: name, number: number, text: string(lexeme)})
+	case "minLength", "maxLength", "minItems", "maxItems":
+		token, ok := value.(json.Number)
+		if !ok {
+			return false
+		}
+		count, err := strconv.Atoi(string(token))
+		if err != nil || count < 0 {
+			return false
+		}
+		switch name {
+		case "minLength":
+			self.minLength = &count
+		case "maxLength":
+			self.maxLength = &count
+		case "minItems":
+			self.minItems = &count
+		case "maxItems":
+			self.maxItems = &count
+		}
+	case "pattern":
+		text, ok := value.(string)
+		if !ok {
+			return false
+		}
+		compiled, err := regexp.Compile(text)
+		if err != nil {
+			return false
+		}
+		self.pattern, self.patternText = compiled, text
+	case "description", "title":
+		_, ok := value.(string)
+		return ok
+	case "default":
+		// An annotation. The tool keeps its own default behavior.
+	default:
+		return false
+	}
+	return true
+}
+
+func harnessToolSchemaStrings(value any) ([]string, bool) {
+	values, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	result := make([]string, 0, len(values))
+	for _, item := range values {
+		text, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		result = append(result, text)
+	}
+	return result, true
+}
+
+func harnessToolSchemaEnum(value any) ([]harnessToolSchemaChoice, bool) {
+	values, ok := value.([]any)
+	if !ok || len(values) == 0 {
+		return nil, false
+	}
+	result := make([]harnessToolSchemaChoice, 0, len(values))
+	for _, value := range values {
+		choice := harnessToolSchemaChoice{value: value}
+		switch value := value.(type) {
+		case nil:
+			choice.text = "null"
+		case bool:
+			choice.text = strconv.FormatBool(value)
+		case string:
+			choice.text = strconv.Quote(value)
+		case json.Number:
+			number, ok := readHarnessToolSchemaNumber(value)
+			if !ok {
+				return nil, false
+			}
+			choice.number, choice.text = &number, string(value)
+		default:
+			return nil, false
+		}
+		result = append(result, choice)
+	}
+	return result, true
+}
+
+// Returns a refusal from the trusted declaration and fixed words only. Empty means the tool may check its
+// arguments and act in the ordinary way. Neither validation nor hint construction changes the argument bytes.
+func (self *harnessToolSchema) checkArguments(raw []byte, limit int) string {
+	if self == nil {
+		return "The advertised argument schema is unavailable."
+	}
+	if len(raw) == 0 {
+		raw = []byte("{}")
+	}
+	value, ok := readHarnessToolSchemaJSON(raw)
+	if !ok {
+		return "Provide one JSON object as the tool arguments."
+	}
+	if _, ok := value.(map[string]any); !ok {
+		return "Provide one JSON object as the tool arguments."
+	}
+	return self.check(value, "Arguments", limit)
+}
+
+func (self *harnessToolSchema) check(value any, subject string, limit int) string {
+	if self.never {
+		return subject + " is not permitted."
+	}
+	if len(self.types) > 0 && !slices.ContainsFunc(self.types, func(kind string) bool { return harnessToolSchemaType(kind, value) }) {
+		if token, numeric := value.(json.Number); numeric && slices.Contains(self.types, "integer") {
+			if _, supported := readHarnessToolSchemaNumber(token); !supported {
+				return subject + " is outside the supported numeric range."
+			}
+		}
+		return subject + " must have type " + strings.Join(self.types, " or ") + "."
+	}
+	if len(self.enum) > 0 && !slices.ContainsFunc(self.enum, func(choice harnessToolSchemaChoice) bool { return choice.matches(value) }) {
+		choices := make([]string, 0, len(self.enum))
+		for _, choice := range self.enum {
+			choices = append(choices, choice.text)
+		}
+		return harnessToolChoicesRefusal(subject+" must be one of ", choices, limit)
+	}
+	switch value := value.(type) {
+	case map[string]any:
+		return self.checkObject(value, subject, limit)
+	case []any:
+		if issue := harnessToolSchemaLength(len(value), self.minItems, self.maxItems, subject, "items"); issue != "" {
+			return issue
+		}
+		if self.items != nil {
+			for _, item := range value {
+				if issue := self.items.check(item, subject+" item", limit); issue != "" {
+					return issue
+				}
+			}
+		}
+	case string:
+		if self.minLength != nil || self.maxLength != nil {
+			if issue := harnessToolSchemaLength(utf8.RuneCountInString(value), self.minLength, self.maxLength, subject, "characters"); issue != "" {
+				return issue
+			}
+		}
+		if self.pattern != nil && !self.pattern.MatchString(value) {
+			return subject + " must match " + strconv.Quote(self.patternText) + "."
+		}
+	case json.Number:
+		if len(self.bounds) > 0 {
+			number, ok := readHarnessToolSchemaNumber(value)
+			if !ok {
+				return subject + " is outside the supported numeric range."
+			}
+			for _, bound := range self.bounds {
+				if issue := bound.check(number, subject); issue != "" {
+					return issue
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (self harnessToolSchemaBound) check(number harnessToolSchemaNumber, subject string) string {
+	order := number.compare(self.number)
+	switch self.kind {
+	case "minimum":
+		if order < 0 {
+			return subject + " must be at least " + self.text + "."
+		}
+	case "maximum":
+		if order > 0 {
+			return subject + " must be at most " + self.text + "."
+		}
+	case "exclusiveMinimum":
+		if order <= 0 {
+			return subject + " must be greater than " + self.text + "."
+		}
+	case "exclusiveMaximum":
+		if order >= 0 {
+			return subject + " must be less than " + self.text + "."
+		}
+	}
+	return ""
+}
+
+func (self *harnessToolSchema) checkObject(object map[string]any, subject string, limit int) string {
+	for _, name := range self.required {
+		if _, present := object[name]; !present {
+			return subject + " needs the required member " + strconv.Quote(name) + "."
+		}
+	}
+	for _, name := range self.propertyNames {
+		if value, present := object[name]; present {
+			if issue := self.properties[name].check(value, subject+" member "+strconv.Quote(name), limit); issue != "" {
+				return issue
+			}
+		}
+	}
+	if self.additional == nil {
+		return ""
+	}
+	var extraIssue string
+	for name, value := range object {
+		if _, declared := self.properties[name]; declared {
+			continue
+		}
+		if self.additional.never {
+			if len(self.propertyNames) == 0 {
+				return subject + " accepts no members."
+			}
+			known := make([]string, 0, len(self.propertyNames))
+			for _, name := range self.propertyNames {
+				known = append(known, strconv.Quote(name))
+			}
+			return harnessToolChoicesRefusal(subject+" accepts only ", known, limit)
+		}
+		if issue := self.additional.check(value, subject+" additional member", limit); issue != "" &&
+			(extraIssue == "" || issue < extraIssue) {
+			extraIssue = issue
+		}
+	}
+	return extraIssue
+}
+
+func harnessToolSchemaType(kind string, value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return kind == "null"
+	case bool:
+		return kind == "boolean"
+	case string:
+		return kind == "string"
+	case map[string]any:
+		return kind == "object"
+	case []any:
+		return kind == "array"
+	case json.Number:
+		if kind == "integer" {
+			number, ok := readHarnessToolSchemaNumber(value)
+			return ok && number.integer()
+		}
+		return kind == "number"
+	default:
+		return false
+	}
+}
+
+func (self harnessToolSchemaChoice) matches(value any) bool {
+	if self.number == nil {
+		// The compiled choice is a comparable scalar.
+		return self.value == value
+	}
+	token, ok := value.(json.Number)
+	if !ok {
+		return false
+	}
+	number, ok := readHarnessToolSchemaNumber(token)
+	return ok && number.compare(*self.number) == 0
+}
+
+func harnessToolSchemaLength(length int, minimum, maximum *int, subject, units string) string {
+	if minimum != nil && length < *minimum {
+		return subject + " must have at least " + strconv.Itoa(*minimum) + " " + units + "."
+	}
+	if maximum != nil && length > *maximum {
+		return subject + " must have at most " + strconv.Itoa(*maximum) + " " + units + "."
+	}
+	return ""
+}
+
+// The wire bound in §31.5 also applies if a settings override is larger.
+func harnessToolRefusalLimit(configured int) int {
+	if configured > 0 {
+		return min(configured, 1024)
+	}
+	return 1024
+}
+
+// Falls back to fixed words instead of cutting into a quoted declaration.
+func harnessBoundToolRefusal(text string, configured int) string {
+	limit := harnessToolRefusalLimit(configured)
+	if len(text) <= limit {
+		return text
+	}
+	const fallback = "Tool call refused."
+	return fallback[:min(len(fallback), limit)]
+}
+
+// Offers complete trusted choices, skipping any entry that cannot fit. The omission count leaves no ambiguity
+// about whether the reply lists every choice. When none fit, report the count instead.
+func harnessToolChoicesRefusal(prefix string, choices []string, configured int) string {
+	limit := harnessToolRefusalLimit(configured)
+	remaining := limit - len(prefix) - len(".")
+	allFit := remaining >= 0
+	for index, choice := range choices {
+		if index > 0 {
+			remaining -= len(", ")
+		}
+		if len(choice) > remaining {
+			allFit = false
+			break
+		}
+		remaining -= len(choice)
+	}
+	if allFit {
+		return prefix + strings.Join(choices, ", ") + "."
+	}
+	omission := func(count int) string {
+		return " (" + strconv.Itoa(count) + " more)."
+	}
+	remaining = limit - len(prefix)
+	visible := []string{}
+	for _, choice := range choices {
+		separatorSize := 0
+		if len(visible) > 0 {
+			separatorSize = len(", ")
+		}
+		suffixSize := len(omission(len(choices) - len(visible) - 1))
+		if len(choice) > remaining-separatorSize-suffixSize {
+			continue
+		}
+		visible = append(visible, choice)
+		remaining -= separatorSize + len(choice)
+	}
+	if len(visible) == 0 {
+		return harnessBoundToolRefusal(strconv.Itoa(len(choices))+" valid choices are listed.", limit)
+	}
+	return prefix + strings.Join(visible, ", ") + omission(len(choices)-len(visible))
+}

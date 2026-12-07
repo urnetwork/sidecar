@@ -6,11 +6,11 @@
 // two writes to one file land as the model ordered them; the results journaled and emitted in call order. A response
 // cut by length fails every tool call it carries, none run, since their arguments may be truncated.
 //
-// Each call runs through harnessRunToolCall (harness_tool.go): its profile, its tier and an O call's before-hook, and
-// an untrusted result's taint before it returns. A built-in tool's keep: false details are held in memory only: the
-// event carries them, the journal never does (§24.9). A call past HarnessSettings.ToolCallSlowAfter calls the turn
-// hooks' ToolCallSlow. On a phone no call starts while the app is in the background: the batch pauses at the call
-// boundary, and Resume runs what is left.
+// Each model call passes the schema offered on its turn before it can reach the mutation queue, the tool's tier,
+// or the outward gate. harnessRunToolCall (harness_tool.go) checks its profile and taints untrusted results. A built-in
+// tool's keep: false details are held in memory only: the event carries them, the journal never does (§24.9). A call past
+// HarnessSettings.ToolCallSlowAfter calls the turn hooks' ToolCallSlow. On a phone no call starts while the app is in
+// the background: the batch pauses at the call boundary, and Resume runs what is left.
 
 package sidecar
 
@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strconv"
 	"sync"
 )
 
@@ -112,6 +114,53 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	return result
 }
 
+// Refuses a model call before it can affect scheduling or ask a tool for its tier. The offered schema validates
+// the arguments, while the current set still governs whether the tool may execute.
+func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harnessToolAdmission, call *HarnessPiToolCall) *harnessCallResult {
+	limit := self.harness.settings.ToolRefusalByteCount
+	_, spec, allowed := self.toolSet.tool(call.Name)
+	if admission != nil && allowed {
+		if schema, offered := admission.schemas[call.Name]; offered {
+			issue := schema.checkArguments(call.Arguments, limit)
+			if issue == "" {
+				return nil
+			}
+			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn}
+		}
+	}
+	issue := self.modelToolChoices(ctx, admission, call.Name)
+	return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true}
+}
+
+// Names only tools from the registry and the current offered set. Lean can suggest loading a known tool when
+// tools_load is offered and the agent's ceiling, profile and feature availability permit the requested tool.
+func (self *harnessAgent) modelToolChoices(ctx context.Context, admission *harnessToolAdmission, requested string) string {
+	if admission == nil {
+		return "This turn has no available tools."
+	}
+	if admission.mode == HarnessModeLean && admission.schemas["tools_load"] != nil {
+		_, _, canLoad := self.toolSet.tool("tools_load")
+		if _, declared := admission.schemas[requested]; canLoad && !declared &&
+			(len(self.spec.Tools) == 0 || slices.Contains(self.spec.Tools, requested)) {
+			if tool, spec, ok := self.harness.tools.Tool(requested, self.profile); ok {
+				if available, dynamic := tool.(HarnessToolAvailable); !dynamic || available.Available(ctx) {
+					return "Use tools_load to load " + strconv.Quote(spec.Name) + " before calling it."
+				}
+			}
+		}
+	}
+	choices := make([]string, 0, len(admission.names))
+	for _, name := range admission.names {
+		if _, spec, ok := self.toolSet.tool(name); ok && admission.schemas[name] != nil {
+			choices = append(choices, strconv.Quote(spec.Name))
+		}
+	}
+	if len(choices) == 0 {
+		return "This turn has no available tools."
+	}
+	return harnessToolChoicesRefusal("That tool is unavailable. Available tools: ", choices, self.harness.settings.ToolRefusalByteCount)
+}
+
 // Whether a call writes: its tool's tier is W or O, or it names no tool the set holds.
 func (self *harnessAgent) callWrites(toolCall *HarnessPiToolCall) bool {
 	tool, _, ok := self.toolSet.tool(toolCall.Name)
@@ -123,8 +172,11 @@ func (self *harnessAgent) callWrites(toolCall *HarnessPiToolCall) bool {
 }
 
 // Whether any call of the batch is a sequential tool's.
-func (self *harnessAgent) batchSequential(toolCalls []*HarnessPiToolCall) bool {
-	for _, toolCall := range toolCalls {
+func (self *harnessAgent) batchSequential(toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) bool {
+	for index, toolCall := range toolCalls {
+		if refusals[index] != nil {
+			continue
+		}
 		if tool, _, ok := self.toolSet.tool(toolCall.Name); ok && tool.Mode() == HarnessToolSequential {
 			return true
 		}
@@ -141,6 +193,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return self.failTruncated(ctx, toolCalls, settleMeter)
 	}
 	results := make([]*harnessCallResult, len(toolCalls))
+	for index, toolCall := range toolCalls {
+		results[index] = self.modelToolRefusal(ctx, message.toolAdmission, toolCall)
+	}
 	meterFor := func(index int) func() *HarnessTurnMeter {
 		if index == len(toolCalls)-1 {
 			return settleMeter
@@ -154,7 +209,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		self.emit(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
 			result.durationMs))
 	}
-	if self.batchSequential(toolCalls) {
+	if self.batchSequential(toolCalls, results) {
 		for i, toolCall := range toolCalls {
 			if !self.foreground() {
 				self.pause(message, toolCalls[i:], done, turnCount)
@@ -164,10 +219,13 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			var resultMessage *HarnessPiMessage
 			var err error
 			tool, _, _ := self.toolSet.tool(toolCall.Name)
-			if work, ok := tool.(*harnessWorkTool); ok {
+			result := results[i]
+			if work, ok := tool.(*harnessWorkTool); ok && result == nil {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
-				result := self.runCall(ctx, self.run, toolCall)
+				if result == nil {
+					result = self.runCall(ctx, self.run, toolCall)
+				}
 				emitEnd(result)
 				resultMessage, err = self.persistResult(ctx, result, meterFor(i))
 			}
@@ -190,7 +248,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	previousWrite := make(chan struct{})
 	close(previousWrite)
 	for i, toolCall := range toolCalls {
-		writes := self.callWrites(toolCall)
+		writes := results[i] == nil && self.callWrites(toolCall)
 		waitFor := previousWrite
 		var finished chan struct{}
 		if writes {
@@ -207,7 +265,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				case <-ctx.Done():
 				}
 			}
-			results[i] = self.runCall(ctx, self.run, toolCall)
+			if results[i] == nil {
+				results[i] = self.runCall(ctx, self.run, toolCall)
+			}
 			emitEnd(results[i])
 		}()
 	}
@@ -278,7 +338,7 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 	for i, toolCall := range toolCalls {
 		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
 		result := &harnessCallResult{toolCall: toolCall, keep: true, isError: true,
-			text: fmt.Sprintf("Tool call %q was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.", toolCall.Name)}
+			text: "The response hit the output token limit. Shorten or split the tool call and try again."}
 		self.emit(NewHarnessToolExecutionEndEvent(toolCall.Id, toolCall.Name, result.payload(), true, nil))
 		var meter func() *HarnessTurnMeter
 		if i == len(toolCalls)-1 {

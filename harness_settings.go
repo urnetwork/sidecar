@@ -62,6 +62,8 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// Maximum bytes in a model-facing argument refusal (§31.5). Unset takes the 1 KiB protocol bound.
+	ToolRefusalByteCount int
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -184,6 +186,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		},
 		TokenEstimateByteCount: 4,
 		ToolCallSlowAfter:      10 * time.Second,
+		ToolRefusalByteCount:   1024,
 		Work:                   DefaultAgentWorkSettings(),
 		WorkUpdateMinInterval:  500 * time.Millisecond,
 

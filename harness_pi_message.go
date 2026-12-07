@@ -186,6 +186,8 @@ func (self *HarnessPiBlock) UnmarshalJSON(data []byte) error {
 // One AgentMessage, its members in Pi's order.
 type HarnessPiMessage struct {
 	object harnessPiObject
+	// The offered tools of the live inference that produced this assistant. Never part of the message's JSON.
+	toolAdmission *harnessToolAdmission
 }
 
 // A user message: content a string, or blocks where there are images (the text first).
@@ -464,5 +466,6 @@ func (self *HarnessPiMessage) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("a message with no role")
 	}
 	self.object = object
+	self.toolAdmission = nil
 	return nil
 }

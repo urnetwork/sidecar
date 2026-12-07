@@ -562,6 +562,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		return nil, refused, fatal
 	}
 	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	toolAdmission := newHarnessToolAdmission(request, resolution.Entry.HarnessMode.effective())
 	var observed *inferDispatchedCall
 	if receipt != nil {
 		observed = &receipt.dispatched
@@ -647,6 +648,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	end := NewHarnessMessageEndEvent(message)
 	end.turnReceipt = receipt
 	self.emit(end)
+	message.toolAdmission = toolAdmission
 	return message, nil, nil
 }
 
