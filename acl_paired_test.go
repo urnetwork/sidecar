@@ -1,0 +1,317 @@
+// Capability bit 5, paired, and SidecarRevoke{unpaired} at M2's readers (D-PHASE-15; §7.9's pair, unpair and retire
+// rows; D-TEAM-41, D-TEAM-42's reader clauses, D-ACL-29; FS-148's config clauses): a bit-5 device is admitted for reach
+// alone, taking no key, gkm delivery, leaf, k-of-n count, consent, kind default, grant or evs right while it passes reach
+// rules; a store indexer's designation retires it; an unpaired revocation rotates nothing; and the same-sidecar_id
+// replacements and an unpaired revocation's lift are refused alike by every verifier while their rule is not in the
+// design.
+
+package sidecar
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The owner's paired device on the test network: an island's bit-5 admission of the owner member's other device,
+// signed by the owner's device.
+func (self *testConfigNet) admitPaired(label string) testConfigDevice {
+	self.t.Helper()
+	paired := self.device(label, self.ownerMemberId)
+	self.admitDevice(self.owner, paired, configCapabilityPaired)
+	return paired
+}
+
+// A store designation of subject at network scope, store-only: no services.
+func (self *testConfigNet) storeIndexerSet(subject testConfigDevice) *protocol.IndexerSet {
+	return &protocol.IndexerSet{Header: self.header(), SidecarId: subject.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}
+}
+
+// Every verifier, a new full reader and a rows-only gate, reaches the net's verdict at every entry.
+func (self *testConfigNet) everyVerifierAgrees() {
+	self.t.Helper()
+	full := self.newReader()
+	gate, err := NewConfigLogRowsOnly(testConfigLogSettings(), self.signedGenesis)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for i, entryBytes := range self.entries {
+		n := uint64(i + 1)
+		verdict, err := gate.Apply(entryBytes, self.rowsOnlySource())
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		want := self.verdicts[n]
+		if verdict.Accepted() != want.Accepted() || testConfigRefusalClass(verdict.Refusal) != testConfigRefusalClass(want.Refusal) {
+			self.t.Errorf("at %d the gate %v, the reader under test %v", n, verdict.Refusal, want.Refusal)
+		}
+	}
+	if full.State().n != self.log.State().n {
+		self.t.Errorf("the new reader stands at %d, the net at %d", full.State().n, self.log.State().n)
+	}
+}
+
+// Rows that let every member dial every member and send mail, and a mixed rule that would give reach and a send.
+func testPairedAclRows() *protocol.AclRows {
+	member := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()
+	return &protocol.AclRows{
+		HasDocument: true,
+		Rules: []*protocol.AclRule{
+			{RuleId: testConfigId("dial rule").Bytes(), SrcAtoms: [][]byte{member}, Targets: []*protocol.AclTarget{{Atom: member}},
+				Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)}},
+			{RuleId: testConfigId("send rule").Bytes(), SrcAtoms: [][]byte{member}, Targets: []*protocol.AclTarget{{MailSend: true}},
+				Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_SEND)}},
+		},
+	}
+}
+
+// A bit-5 device: no signer, leaf, key holder, commit, consent, config writer, evs right or send, but the reach rules'
+// dial; and the island's own device's rights unchanged.
+func TestPairedDeviceIsForReachAlone(t *testing.T) {
+	net := newTestConfigNet(t)
+	configRepoId := testConfigId("config repo")
+	before, err := KeyHolders(net.log.State(), configRepoId, time.UnixMilli(net.timeMs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired := net.admitPaired("paired phone")
+	state := net.log.State()
+	row := state.SidecarRow(paired.sidecarId)
+	if row.GetCapabilities() != configCapabilityPaired || row.GetLiveSince() != net.n {
+		t.Fatalf("the row: %v", row)
+	}
+	if configRowSigner(row) || state.IsConfigWriter(paired.sidecarId) {
+		t.Error("a paired device signs")
+	}
+	if _, live := state.LeafRank(paired.sidecarId); live || state.LeafEntitled(paired.sidecarId) {
+		t.Error("a paired device holds a leaf")
+	}
+	if commits := state.MayCommit(net.owner.sidecarId, paired.sidecarId); commits != (ConfigCommits{}) {
+		t.Errorf("a paired device's admission commits %+v", commits)
+	}
+	after, err := KeyHolders(state, configRepoId, time.UnixMilli(net.timeMs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(before, after, func(a GkmHolder, b GkmHolder) bool { return gkmHolderCmp(a, b) == 0 }) {
+		t.Errorf("the key holders moved: %v to %v", before, after)
+	}
+
+	acl, err := state.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !acl.Paired(paired.sidecarId) || acl.Paired(net.owner.sidecarId) {
+		t.Error("the paired class")
+	}
+	if acl.ConsentedFor(paired.sidecarId, net.ownerMemberId) || acl.ConfigSigner(paired.sidecarId, net.ownerMemberId) {
+		t.Error("a paired device is consented")
+	}
+	now := time.UnixMilli(net.timeMs)
+	if access := acl.EvsAccess(AclSidecarSubject(paired.sidecarId), configRepoId, AclTokenAudienceEvs, now); access.Rights != 0 || access.Allowed {
+		t.Errorf("a paired device's config right: %+v", access)
+	}
+	if access := acl.EvsAccess(AclSidecarSubject(net.owner.sidecarId), configRepoId, AclTokenAudienceEvs, now); !access.Rights.Has(AclEvsRead) {
+		t.Errorf("the island's device lost its config read: %+v", access)
+	}
+	if slices.Contains(acl.RepoReaders(configRepoId, now), paired.sidecarId) {
+		t.Error("a paired device reads the config")
+	}
+
+	// reach rules alone
+	rules, err := NewAclState(testPairedAclRows(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision := rules.MayDial(AclSidecarSubject(paired.sidecarId), AclSidecarSubject(net.owner.sidecarId), now); !decision.Allowed {
+		t.Errorf("a paired device's dial: %+v", decision)
+	}
+	if decision := rules.MayDial(AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(paired.sidecarId), now); !decision.Allowed {
+		t.Errorf("a dial to a paired device: %+v", decision)
+	}
+	if decision := rules.MaySend(AclSidecarSubject(paired.sidecarId), now); decision.Allowed {
+		t.Error("a paired device sends by a member's rule")
+	}
+	if decision := rules.MaySend(AclSidecarSubject(net.owner.sidecarId), now); !decision.Allowed {
+		t.Errorf("the island's device's send: %+v", decision)
+	}
+	mixed := testPairedAclRows()
+	mixed.Rules[0].Actions = append(mixed.Rules[0].Actions, uint32(protocol.AclAction_ACL_ACTION_SEND))
+	mixed.Rules[0].Targets = append(mixed.Rules[0].Targets, &protocol.AclTarget{MailSend: true})
+	mixed.Rules = mixed.Rules[:1]
+	if rules, err := NewAclState(mixed, state); err != nil {
+		t.Fatal(err)
+	} else if rules.MayDial(AclSidecarSubject(paired.sidecarId), AclSidecarSubject(net.owner.sidecarId), now).Allowed ||
+		rules.MaySend(AclSidecarSubject(paired.sidecarId), now).Allowed {
+		t.Error("a rule mixing reach and a send gives a paired device either")
+	}
+
+	// it signs nothing: an admission, a k of n, a designation
+	other := net.device("another device", net.ownerMemberId)
+	net.mustRefuse(paired, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(other, nil, false, 0, 0), ErrConfigAuthority)
+	net.mustRefuse(paired, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false), ErrConfigAuthority)
+	net.everyVerifierAgrees()
+}
+
+// Bit 5's shape: an untagged, non-ephemeral device, bit 5 alone, no not_after, one Owner's device's signature; a
+// member's consented device, an admin's, a tagged, ephemeral, read_only or invited one, and a paired designation are
+// refused, by every verifier alike.
+func TestPairedAdmissionShape(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, first := net.consentedMember("m")
+	net.mustRefuse(first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("m paired", member), nil, false, 0, configCapabilityPaired), ErrConfigAuthority)
+	adminDevice := net.admitAdmin("store")
+	net.mustRefuse(adminDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("m paired by admin", member), nil, false, 0, configCapabilityPaired), ErrConfigAuthority)
+
+	device := net.device("paired shapes", net.ownerMemberId)
+	tag := testConfigId("a tag")
+	for name, admit := range map[string]*protocol.SidecarAdmit{
+		"tagged":    net.admission(device, []Id{tag}, false, net.timeMs+60*60*1000, configCapabilityPaired),
+		"ephemeral": net.admission(device, nil, true, net.timeMs+60*60*1000, configCapabilityPaired),
+		"read_only": net.admission(device, nil, false, 0, configCapabilityPaired|uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)),
+		"invited":   net.admission(device, nil, false, 0, configCapabilityPaired|uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)),
+		"not_after": net.admission(device, nil, false, net.timeMs+60*60*1000, configCapabilityPaired),
+		"bit 4":     net.admission(device, nil, false, 0, configCapabilityPaired|configCapabilityPersistentDisk),
+	} {
+		verdict := net.post(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+		if verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Errorf("%s: %v", name, verdict.Refusal)
+		}
+	}
+	paired := net.admitPaired("paired laptop")
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(paired, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false), ErrConfigRule)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(paired), ErrConfigRule)
+	net.everyVerifierAgrees()
+}
+
+// §7.9's retire row: once a store indexer's designation stands a paired admission grants nothing and no device pairs;
+// its retirement restores reach.
+func TestPairedRetiresAtTheStoreIndexersDesignation(t *testing.T) {
+	net := newTestConfigNet(t)
+	paired := net.admitPaired("paired phone")
+	holder := net.device("the holder", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	now := func() time.Time { return time.UnixMilli(net.timeMs) }
+	dial := func() AclDecision {
+		rules, err := NewAclState(testPairedAclRows(), net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules.MayDial(AclSidecarSubject(paired.sidecarId), AclSidecarSubject(net.owner.sidecarId), now())
+	}
+	if !dial().Allowed {
+		t.Fatal("no reach before the designation")
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	acl, _ := net.log.State().Acl()
+	if !acl.StoreIndexerStands() {
+		t.Fatal("the store indexer does not stand")
+	}
+	if decision := dial(); decision.Allowed || decision.Reason != AclReasonUnadmitted {
+		t.Errorf("a retired pairing's dial: %+v", decision)
+	}
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("a later pairing", net.ownerMemberId), nil, false, 0, configCapabilityPaired), ErrConfigRule)
+	net.mustPost(holder, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: net.header(), SidecarId: holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	if !dial().Allowed {
+		t.Error("no reach once the designation retires")
+	}
+	net.everyVerifierAgrees()
+}
+
+// §7.9's unpair row: unpaired names a bit-5 admission alone, is read as removed and rotates nothing; a lost revocation of
+// a paired device rotates nothing either.
+func TestUnpairedRevocationRotatesNothing(t *testing.T) {
+	net := newTestConfigNet(t)
+	configRepoId := testConfigId("config repo")
+	full := net.device("full device", net.ownerMemberId)
+	net.admitDevice(net.owner, full, 0)
+	paired := net.admitPaired("paired phone")
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(full, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED), ErrConfigRule)
+	withSince := net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+	withSince.SinceN = 1
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, withSince, ErrConfigRule)
+
+	before := net.log.State()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	after := net.log.State()
+	if after.SidecarRow(paired.sidecarId).GetRevokedAt() != net.n {
+		t.Fatal("unpaired did not revoke")
+	}
+	if dropped, err := GkmHoldersDropped(before, after, configRepoId, time.UnixMilli(net.timeMs)); err != nil || len(dropped) != 0 {
+		t.Errorf("unpaired dropped %v, %v", dropped, err)
+	}
+	if commits := after.MayCommit(net.owner.sidecarId, paired.sidecarId); commits != (ConfigCommits{}) {
+		t.Errorf("unpaired commits %+v", commits)
+	}
+	// a full device's removal rotates, the closed comparison
+	if commits := func() ConfigCommits {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(full, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		return net.log.State().MayCommit(net.owner.sidecarId, full.sidecarId)
+	}(); !commits.Rotate {
+		t.Errorf("a removal's commits %+v", commits)
+	}
+	// a repeat is nothing, as any revocation's
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+
+	lost := net.admitPaired("paired tablet")
+	before = net.log.State()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(lost, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	if dropped, err := GkmHoldersDropped(before, net.log.State(), configRepoId, time.UnixMilli(net.timeMs)); err != nil || len(dropped) != 0 {
+		t.Errorf("a lost paired device dropped %v, %v", dropped, err)
+	}
+	net.everyVerifierAgrees()
+}
+
+// Questions storage-plan-paired-row-reason and storage-plan-same-id-readmission: their answers (QD-1561, QD-1570) are
+// not in the design or the rows yet, so a later bit-5 admission lifting an unpaired revocation, a full admission
+// replacing a bit-5 one at a join and a bit-5 one replacing a full one at a removal are each refused, by every verifier
+// alike, even under the same identity key.
+func TestPairedReplacementsAndUnpairedLiftAreRefused(t *testing.T) {
+	net := newTestConfigNet(t)
+	joining := net.admitPaired("joining device")
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(joining, nil, false, 0, 0), ErrConfigRule)
+
+	removed := net.device("removed to one", net.ownerMemberId)
+	net.admitDevice(net.owner, removed, 0)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(removed, nil, false, 0, configCapabilityPaired), ErrConfigRule)
+
+	unpaired := net.admitPaired("unpaired device")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(unpaired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(unpaired, nil, false, 0, configCapabilityPaired), ErrConfigRule)
+	if row := net.log.State().SidecarRow(unpaired.sidecarId); row.GetRevokedAt() == 0 {
+		t.Error("the lift took effect")
+	}
+	net.everyVerifierAgrees()
+}
+
+// Capability bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id> is refused; on the indexer
+// enclave's admission and an agents' enclave's it rides the enclaves feature's hold.
+func TestPersistentDiskRidesTheEnclaveAdmission(t *testing.T) {
+	net := newTestConfigNet(t)
+	device := net.device("a disk", net.ownerMemberId)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, configCapabilityPersistentDisk), ErrConfigRule)
+	tag := testConfigId("a tag")
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, []Id{tag}, false, net.timeMs+60*60*1000, configCapabilityPersistentDisk), ErrConfigRule)
+	// before the feature, the enclave shape is refused whatever it carries
+	before := net.indexerEnclaveAdmission(net.incarnation("before the feature"), testConfigId("an enclave"))
+	before.Capabilities = configCapabilityPersistentDisk
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, before, ErrAuthFeatureOff)
+	net.everyVerifierAgrees()
+
+	enclaves := newTestEnclaveNet(t)
+	indexer := enclaves.indexerEnclaveAdmission(enclaves.incarnation("indexer with a disk"), testConfigId("the indexer enclave"))
+	indexer.Capabilities = configCapabilityPersistentDisk
+	enclaves.mustPost(enclaves.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, indexer)
+	agents := enclaves.enclaveAdmission(enclaves.incarnation("agents with a disk"), enclaves.member, testConfigId("the agents' enclave"))
+	agents.Capabilities |= configCapabilityPersistentDisk
+	enclaves.mustPost(enclaves.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, agents)
+	read := enclaves.indexerEnclaveAdmission(enclaves.incarnation("indexer read_only"), testConfigId("the indexer enclave"))
+	read.Capabilities = configCapabilityPersistentDisk | uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	enclaves.mustRefuse(enclaves.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, read, ErrConfigRule)
+}
