@@ -101,7 +101,7 @@ func NewDnsSignerService(ctx context.Context, host *sidecar.ServiceHost, setting
 		if local, err = NewDnsZskLocal(deps.Zsk, settings, clock); err != nil {
 			return nil, err
 		}
-		publicText, _ = dnsP256PublicKeyText(deps.Zsk.Public())
+		publicText, _ = dnsP384PublicKeyText(deps.Zsk.Public())
 	}
 	listener := deps.Listener
 	var socketInfo fs.FileInfo
