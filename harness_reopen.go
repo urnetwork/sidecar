@@ -307,6 +307,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		if node == nil || node.Entry == nil {
 			continue
 		}
+		if _, err := harnessRecordedBlocks(node.Entry.Message()); err != nil {
+			return nil, err
+		}
 		keyNodes[node.Entry.Id()] = node
 		order = append(order, node.Entry.Id())
 	}

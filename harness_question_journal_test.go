@@ -448,6 +448,236 @@ func TestHarnessAskPersonFailedTimeoutCommitLeavesDurableWait(t *testing.T) {
 	}
 }
 
+// Public reopen recovers ordinary Ask history and refuses null assistant blocks.
+func TestHarnessAskPersonRestoreChecksArchivedBlocks(t *testing.T) {
+	for _, fixture := range []struct {
+		name      string
+		malformed bool
+	}{
+		{name: "ordinary"},
+		{name: "malformed", malformed: true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+			openStore := func() (SidecarStore, error) {
+				return instance.Store(&testNetworkId).Directory("harness", "harness")
+			}
+			openRuns := &harnessStoreOpenRuns{store: openStore}
+			tools := testHarnessAskTools()
+			world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
+			agent := world.agent(t, nil).(*harnessAgent)
+			runId := agent.run.Id()
+			now := world.clock.Now()
+			const bashOutput = "report prepared\n"
+			opaqueContent := json.RawMessage(`[null]`)
+			bash := &HarnessPiMessage{}
+			bash.object.set("role", HarnessPiRoleBashExecution)
+			bash.object.set("command", "printf 'report prepared\\n'")
+			bash.object.set("output", bashOutput)
+			bash.object.setRaw("content", opaqueContent)
+			bash.object.set("timestamp", now.UnixMilli())
+			bashEntry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), agent.systemNodeId, now, bash)
+			prompt := NewHarnessPiUserMessage("Prepare the report.", nil, now.UnixMilli())
+			prompt.object.set(harnessQuestionStartsPrompt, true)
+			promptEntry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), bashEntry.Id(), now, prompt)
+			const callId = "archived-ask"
+			call := &HarnessPiToolCall{Id: callId, Name: HarnessToolAskPerson, Arguments: []byte(testHarnessAskArguments)}
+			blocks := []*HarnessPiBlock{NewHarnessPiToolCallBlock(call)}
+			if fixture.malformed {
+				blocks = append(blocks, nil)
+			}
+			assistant := NewHarnessPiAssistantMessage(&HarnessPiAssistant{
+				Content: blocks, Model: harnessTestModel, StopReason: HarnessPiStopToolUse, TimestampMs: now.UnixMilli(),
+			})
+			assistant.object.set(harnessQuestionPromptIdMember, promptEntry.Id())
+			assistantEntry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), promptEntry.Id(), now, assistant)
+			for _, entry := range []*HarnessPiEntry{bashEntry, promptEntry, assistantEntry} {
+				if err := world.journal.Journal(t.Context(), &HarnessJournalNode{RunId: runId, AgentId: agent.id, Entry: entry}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			position := harnessQuestionPromptPosition{Entry: world.journal.questionEntryIdentity(t.Context(), runId, promptEntry.Id()), Order: 1}
+			turn := world.journal.questionEntryIdentity(t.Context(), runId, assistantEntry.Id())
+			if !position.Entry.valid() || !turn.valid() {
+				t.Fatal("the test journal did not establish the prompt and assistant identities")
+			}
+			questions, err := decodeHarnessQuestions(call.Arguments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := HarnessQuestionRequest{
+				Id: NewId(), AgentId: agent.id, RunId: runId, Questions: questions, AskedAt: now, Attended: true,
+			}
+			broker := world.harness.questions
+			document := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion, Prompt: position,
+				Records: []harnessQuestionRecord{{Turn: turn, TurnCount: 1, CallId: callId, Request: request}},
+			}
+			if err := broker.journal.save(runId, document); err != nil {
+				t.Fatal(err)
+			}
+			reader := &harnessTestRunReader{journal: world.journal}
+			if fixture.malformed {
+				nodes, err := reader.Nodes(t.Context(), runId)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := agent.run.replayWork(t.Context(), nodes, 0, world.harness.workSettings()); !errors.Is(err, ErrHarnessWorkHistory) {
+					t.Fatalf("Work replay of malformed history gave %v", err)
+				}
+				probe := &harnessAgent{id: agent.id, run: agent.run, toolSet: agent.toolSet}
+				if err := broker.restore(t.Context(), probe, nodes, nodes); !errors.Is(err, ErrHarnessQuestionInvalid) || probe.paused != nil {
+					t.Fatalf("the Ask broker accepted malformed history: %v", err)
+				}
+			}
+			restarted, err := NewHarness(&HarnessArgs{
+				Router: world.router, Clock: world.clock, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+				Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), Foreground: &harnessTestForeground{},
+				OpenRuns: &harnessStoreOpenRuns{store: openStore}, RunReader: reader,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(restarted.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			reopened, err := restarted.Reopen(ctx)
+			if fixture.malformed {
+				if !errors.Is(err, ErrHarnessReopenUnread) || len(reopened) != 0 {
+					t.Fatalf("malformed history reopened %d runs: %v", len(reopened), err)
+				}
+				held, err := openRuns.List()
+				if err != nil || len(held) != 1 || held[0].RunId != runId || len(world.router.made()) != 0 {
+					t.Fatalf("refused history changed the saved run or dispatched inference: %v", err)
+				}
+				return
+			}
+			if err != nil || len(reopened) != 1 || reopened[0].Run().Id() != runId {
+				t.Fatalf("valid history reopened %d runs: %v", len(reopened), err)
+			}
+			restored := reopened[0].(*harnessAgent)
+			if err := restored.WaitForIdle(ctx); err != nil || len(world.router.made()) != 0 {
+				t.Fatalf("the backgrounded run did not settle without inference: %v", err)
+			}
+			if !slices.ContainsFunc(restored.contextNodes, func(node *harnessContextNode) bool {
+				message := node.entry.Message()
+				return node.entry.Id() == bashEntry.Id() && message != nil && message.Role() == HarnessPiRoleBashExecution &&
+					message.Text() == bashOutput && bytes.Equal(message.Field("content"), opaqueContent)
+			}) {
+				t.Fatal("reopen lost the archived Bash output or opaque content")
+			}
+			if restored.paused == nil || restored.paused.recoveredQuestion == nil || restored.paused.recoveredQuestion.Request.Id != request.Id ||
+				len(restored.paused.remaining) != 1 || restored.paused.remaining[0].Id != callId {
+				t.Fatal("ordinary history did not restore the original pending question")
+			}
+		})
+	}
+}
+
+// The native history reader restores held text and checks content used as Pi blocks.
+func TestHarnessAskPersonReopenChecksNativeParts(t *testing.T) {
+	for _, fixture := range []struct {
+		name      string
+		role      HarnessPiRole
+		partField string
+		malformed bool
+	}{
+		{name: "held", role: HarnessPiRoleAssistant},
+		{name: "malformed", role: HarnessPiRoleAssistant, malformed: true},
+		{name: "malformed_user", role: HarnessPiRoleUser, malformed: true},
+		{name: "malformed_tool_result", role: HarnessPiRoleToolResult, malformed: true},
+		{name: "opaque_bash", role: HarnessPiRoleBashExecution, partField: "output"},
+		{name: "opaque_system", role: HarnessPiRoleSystem, partField: "metadataText"},
+		{name: "opaque_branch_summary", role: HarnessPiRoleBranchSummary, partField: "summary"},
+		{name: "opaque_compaction_summary", role: HarnessPiRoleCompactionSummary, partField: "summary"},
+		{name: "opaque_custom", role: HarnessPiRoleCustom, partField: "details"},
+		{name: "opaque_future_role", role: "futureNotice", partField: "metadataText"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			runId, writerId, nodeId := NewId(), NewId(), NewId()
+			now := time.UnixMilli(1)
+			content := []byte("Restored record text.")
+			digest := sha256.Sum256(content)
+			pointer := "/message/content/0/text"
+			if fixture.partField != "" {
+				pointer = "/message/" + fixture.partField
+			}
+			part := &protocol.SessionPart{
+				Pointer: pointer, Sha256: digest[:], Size: uint64(len(content)),
+				BlobEntryIds: [][]byte{NewId().Bytes(), NewId().Bytes()},
+			}
+			reference, err := sessionPartRefText(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opaqueContent := json.RawMessage(`[null]`)
+			archived := &HarnessPiMessage{}
+			archived.object.set("role", fixture.role)
+			archived.object.set("timestamp", now.UnixMilli())
+			if fixture.partField != "" {
+				archived.object.setRaw("content", opaqueContent)
+				archived.object.setRaw(fixture.partField, reference)
+			} else {
+				text := NewHarnessPiTextBlock("")
+				text.object.setRaw("text", reference)
+				blocks := []*HarnessPiBlock{text}
+				if fixture.role == HarnessPiRoleAssistant {
+					blocks = append(blocks, NewHarnessPiToolCallBlock(&HarnessPiToolCall{
+						Id: "work", Name: AgentToolWorkPlan, Arguments: []byte("{}"),
+					}))
+					archived.object.set("stopReason", HarnessPiStopToolUse)
+				}
+				if fixture.malformed {
+					blocks = append(blocks, nil)
+				}
+				archived.object.set("content", blocks)
+			}
+			entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, archived)
+			item, err := entry.Json()
+			if err != nil {
+				t.Fatal(err)
+			}
+			item, err = CanonicalJson(item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			itemHash := sessionItemSha256(item)
+			chain := sessionChainSha256(nil, itemHash[:])
+			body := &protocol.SessionEntryBody{
+				NodeId: nodeId.Bytes(), Type: uint32(SessionNodeMessage), Item: item, ItemSha256: itemHash[:],
+				ChainSha256: chain[:], Parts: []*protocol.SessionPart{part},
+			}
+			view := &SessionRunView{RunId: runId, Nodes: []*SessionReadNode{{
+				EntryId: NewId(), WriterSidecarId: writerId, Seq: 1, State: RecordEntryLive, Source: RecordSourceObserved,
+				Body: body, PartBytes: map[string][]byte{part.GetPointer(): content},
+			}}}
+			nodes, err := harnessNodesFromSessionView(view, writerId)
+			if fixture.malformed {
+				if !errors.Is(err, ErrHarnessReopenUnread) || len(nodes) != 0 {
+					t.Fatalf("malformed multipart history read %d nodes: %v", len(nodes), err)
+				}
+				return
+			}
+			if err != nil || len(nodes) != 1 || nodes[0].recorded == nil {
+				t.Fatalf("the held entry lost its archive: %v", err)
+			}
+			message := nodes[0].Entry.Message()
+			if message == nil || message.Role() != fixture.role {
+				t.Fatalf("the restored entry lost its %q message", fixture.role)
+			}
+			if fixture.partField != "" {
+				if nodes[0].recorded.workEntry != nil || message.object.str(fixture.partField) != string(content) ||
+					!bytes.Equal(message.Field("content"), opaqueContent) {
+					t.Fatal("the restored message lost its held text or opaque content")
+				}
+				return
+			}
+			if nodes[0].recorded.workEntry != body || message.Text() != string(content) {
+				t.Fatal("the restored Work entry lost its held text")
+			}
+		})
+	}
+}
+
 func TestHarnessAskPersonRecoveryRejectsMismatchedOrDuplicateResults(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
 	agent := world.agent(t, nil).(*harnessAgent)
@@ -484,6 +714,11 @@ func TestHarnessAskPersonRecoveryRejectsMismatchedOrDuplicateResults(t *testing.
 	forged.object.set("details", &HarnessQuestionResolution{Id: NewId()})
 	if err := broker.resumeQuestionBatch(t.Context(), agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{forged}, tail, result, nodes); !errors.Is(err, ErrHarnessQuestionInvalid) {
 		t.Fatalf("a result with the right call id and a wrong answer was accepted: %v", err)
+	}
+	malformed := result.Entry.Message()
+	malformed.object.set("content", []*HarnessPiBlock{nil})
+	if err := broker.resumeQuestionBatch(t.Context(), agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{malformed}, tail, result, nodes); !errors.Is(err, ErrHarnessQuestionInvalid) {
+		t.Fatalf("a result with a malformed block was accepted: %v", err)
 	}
 	duplicate := append(slices.Clone(nodes), result)
 	if err := broker.resumeQuestionBatch(t.Context(), agent, prompt, batch, batch.Entry.Message(), []*HarnessPiMessage{result.Entry.Message()}, tail, result, duplicate); !errors.Is(err, ErrHarnessQuestionInvalid) {

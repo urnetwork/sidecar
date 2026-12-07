@@ -967,8 +967,12 @@ func matchesHarnessQuestionOnPath(agent *harnessAgent, position harnessQuestionP
 		turn.node.RunId != agent.run.Id() || identify(turn.node) != record.Turn {
 		return false
 	}
+	calls, err := harnessRecordedToolCalls(turn.node.Entry.Message())
+	if err != nil {
+		return false
+	}
 	matched := 0
-	for _, call := range turn.node.Entry.Message().ToolCalls() {
+	for _, call := range calls {
 		if call.Id == record.CallId && call.Name == HarnessToolAskPerson {
 			matched++
 		}
@@ -1278,7 +1282,10 @@ func (self *harnessQuestions) reopenedQuestionStopProof(agent *harnessAgent, wit
 	if err != nil {
 		return nil
 	}
-	toolCalls := turn.node.Entry.Message().ToolCalls()
+	toolCalls, err := harnessRecordedToolCalls(turn.node.Entry.Message())
+	if err != nil {
+		return nil
+	}
 	next := 0
 	for _, node := range path[slices.Index(path, turn.node)+1:] {
 		message := node.Entry.Message()
@@ -1352,8 +1359,8 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 	if len(records) == 0 {
 		return nil
 	}
-	calls := message.ToolCalls()
-	if len(finished) > len(calls) {
+	calls, err := harnessRecordedToolCalls(message)
+	if err != nil || len(finished) > len(calls) {
 		return ErrHarnessQuestionInvalid
 	}
 	seen := map[string]bool{}
@@ -1366,7 +1373,10 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 			continue
 		}
 		result := finished[i]
-		if result.ToolCallId() != call.Id || result.ToolName() != call.Name {
+		if result == nil || result.ToolCallId() != call.Id || result.ToolName() != call.Name {
+			return ErrHarnessQuestionInvalid
+		}
+		if _, err := harnessRecordedBlocks(result); err != nil {
 			return ErrHarnessQuestionInvalid
 		}
 		if record := records[call.Id]; record != nil {
