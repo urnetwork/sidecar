@@ -17,8 +17,11 @@ import (
 func TestHarnessInstalledSkillStatusUsesSeal(t *testing.T) {
 	args := testHarnessArgs(codexHookHarness, testHarnessHome(t, codexHookHarness), t.TempDir())
 	args.SupportSkill = true
-	testInstallHarness(t, args)
-	seal := testHarnessSkillStatusSeal(t, args)
+	plan := testInstallHarness(t, args)
+	seal := testLegacyHarnessSkillSeal(t, plan)
+	if err := writeHarnessSeal(args.StateDirectory, seal); err != nil {
+		t.Fatal(err)
+	}
 	wantInstalled := []string{sidecar.SkillName, sidecar.SupportSkillName}
 	status := testHarnessSkillStatus(t, args)
 	if status.Harness != args.Harness || status.Project != "" || !slices.Equal(status.Installed, wantInstalled) || len(status.Changed)+len(status.Different)+len(status.Missing) != 0 {
@@ -45,6 +48,7 @@ func TestHarnessInstalledSkillStatusUsesSeal(t *testing.T) {
 func TestHarnessInstalledSkillStatusNeedsCoherentHistory(t *testing.T) {
 	args := testHarnessArgs(codexHookHarness, testHarnessHome(t, codexHookHarness), t.TempDir())
 	plan := testInstallHarness(t, args)
+	seal := testLegacyHarnessSkillSeal(t, plan)
 	path := filepath.Join(args.Home, ".agents", "skills", sidecar.SkillName, "SKILL.md")
 	current, err := os.ReadFile(path)
 	if err != nil {
@@ -53,9 +57,15 @@ func TestHarnessInstalledSkillStatusNeedsCoherentHistory(t *testing.T) {
 	if err := os.WriteFile(path, []byte("unknown replacement\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := writeHarnessSeal(args.StateDirectory, seal); err != nil {
+		t.Fatal(err)
+	}
+	if status := testHarnessSkillStatus(t, args); !slices.Equal(status.Installed, []string{sidecar.SkillName}) || !slices.Equal(status.Changed, []string{sidecar.SkillName}) || len(status.Different)+len(status.Missing) != 0 {
+		t.Fatalf("coherent historical metadata: %+v", status)
+	}
 	for _, inconsistent := range []string{"", hex.EncodeToString(make([]byte, sha256.Size))} {
-		plan.Seal.ConfigSha256 = inconsistent
-		if err := writeHarnessSeal(args.StateDirectory, plan.Seal); err != nil {
+		seal.ConfigSha256 = inconsistent
+		if err := writeHarnessSeal(args.StateDirectory, seal); err != nil {
 			t.Fatal(err)
 		}
 		status := testHarnessSkillStatus(t, args)
@@ -110,8 +120,7 @@ func TestHarnessInstalledSkillStatusProjectDrift(t *testing.T) {
 	if err := os.MkdirAll(args.ProjectDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	testInstallHarness(t, args)
-	seal := testHarnessSkillStatusSeal(t, args)
+	plan := testInstallHarness(t, args)
 	status := testHarnessSkillStatus(t, args)
 	wantProject := filepath.Join("projects", "example")
 	if status.Project != wantProject || !slices.Equal(status.Installed, []string{sidecar.SkillName}) || len(status.Changed)+len(status.Different)+len(status.Missing) != 0 {
@@ -124,6 +133,7 @@ func TestHarnessInstalledSkillStatusProjectDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Model a previous rendering whose bytes still match its seal.
+	seal := testLegacyHarnessSkillSeal(t, plan)
 	previous := []byte("previous release's skill\n")
 	if err := os.WriteFile(path, previous, 0o644); err != nil {
 		t.Fatal(err)
@@ -140,7 +150,7 @@ func TestHarnessInstalledSkillStatusProjectDrift(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("project install did not seal its skill")
+		t.Fatal("historical project receipt has no skill entry")
 	}
 	writeCoherentHarnessSkillStatusSeal(t, args.StateDirectory, seal)
 	status = testHarnessSkillStatus(t, args)
@@ -148,8 +158,9 @@ func TestHarnessInstalledSkillStatusProjectDrift(t *testing.T) {
 		t.Fatalf("outdated project: %+v", status)
 	}
 
-	seal.Files = slices.DeleteFunc(seal.Files, func(file *HarnessSealFile) bool { return file.Path == path })
-	writeCoherentHarnessSkillStatusSeal(t, args.StateDirectory, seal)
+	if err := writeHarnessSeal(args.StateDirectory, plan.Seal); err != nil {
+		t.Fatal(err)
+	}
 	status = testHarnessSkillStatus(t, args)
 	if status.Project != wantProject || len(status.Installed)+len(status.Changed)+len(status.Missing) != 0 || !slices.Equal(status.Different, []string{sidecar.SkillName}) {
 		t.Fatalf("different plain project skill: %+v", status)
@@ -256,8 +267,11 @@ func TestHarnessInstalledSkillStatusBindsSealFilename(t *testing.T) {
 
 func TestHarnessInstalledSkillStatusRefusesUnrelatedOrUnsafeFiles(t *testing.T) {
 	args := testHarnessArgs(codexHookHarness, testHarnessHome(t, codexHookHarness), t.TempDir())
-	testInstallHarness(t, args)
-	seal := testHarnessSkillStatusSeal(t, args)
+	plan := testInstallHarness(t, args)
+	seal := testLegacyHarnessSkillSeal(t, plan)
+	if err := writeHarnessSeal(args.StateDirectory, seal); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	outside := t.TempDir()
 	if status := InspectHarnessSkills(ctx, outside, args.UrPath, args.StateDirectory, args.Ingest); len(status) != 0 {

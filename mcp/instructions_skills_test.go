@@ -149,19 +149,19 @@ func TestInstalledSkillInstructionsNeedProtectedScope(t *testing.T) {
 			t.Fatalf("%s: got %q, want %q", label, got, want)
 		}
 	}
-	assert("legacy install scope", mcpCodexSkillPresentInstructions)
-
-	plain := *plan.Seal
-	plain.Files = slices.DeleteFunc(slices.Clone(plain.Files), func(file *HarnessSealFile) bool {
-		return file.Path == filepath.Join(args.Home, ".agents", "skills", sidecar.SkillName, "SKILL.md")
-	})
+	plain := plan.Seal
 	if len(plain.Files) != 2 {
 		t.Fatalf("the fixture should hold only the two protected config entries: %+v", plain.Files)
 	}
-	writeCoherentHarnessSkillStatusSeal(t, args.StateDirectory, &plain)
 	assert("plain skill with protected config scope", mcpCodexSkillPresentInstructions)
 
-	other := plain
+	legacy := testLegacyHarnessSkillSeal(t, plan)
+	if err := writeHarnessSeal(args.StateDirectory, legacy); err != nil {
+		t.Fatal(err)
+	}
+	assert("legacy install scope", mcpCodexSkillPresentInstructions)
+
+	other := *plain
 	other.Instance = "other"
 	if err := writeHarnessSeal(args.StateDirectory, &other); err != nil {
 		t.Fatal(err)
@@ -173,8 +173,8 @@ func TestInstalledSkillInstructionsNeedProtectedScope(t *testing.T) {
 		seal  *HarnessSeal
 		index int
 	}{
-		{label: "redirected protected entry", seal: &plain, index: 0},
-		{label: "unknown historical skill path", seal: plan.Seal, index: 2},
+		{label: "redirected protected entry", seal: plain, index: 0},
+		{label: "unknown historical skill path", seal: legacy, index: len(legacy.Files) - 1},
 	} {
 		wrong := *check.seal
 		wrong.Files = slices.Clone(wrong.Files)
@@ -186,7 +186,7 @@ func TestInstalledSkillInstructionsNeedProtectedScope(t *testing.T) {
 		}
 		assert(check.label, mcpCodexInstallSkillInstructions)
 	}
-	if err := writeHarnessSeal(args.StateDirectory, &plain); err != nil {
+	if err := writeHarnessSeal(args.StateDirectory, plain); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(configPath, []byte("# Unrelated fixture configuration.\n"), 0o600); err != nil {

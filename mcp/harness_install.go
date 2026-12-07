@@ -363,11 +363,10 @@ var harnessInstallAdapters = map[string]harnessInstallAdapter{
 	cursorHookHarness: &cursorInstallAdapter{},
 }
 
-// Every file an install writes and seals, in order: the adapter's, then the skills' (harness_install_skill.go), then
-// the gateway's own where the template holds the gateway (harness_install_gateway.go).
-func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
+// The adapter's files and then the gateway's own. An install preview includes the plain skill files between them.
+func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate, skills ...*harnessFile) []*harnessFile {
 	files := adapter.files(home, projectDirectory)
-	files = append(files, harnessSkillFiles(adapter.skillDirectory(home, projectDirectory), projectDirectory, template)...)
+	files = append(files, skills...)
 	return append(files, harnessGatewayFiles(adapter, home, template)...)
 }
 
@@ -455,7 +454,7 @@ type HarnessFilePlan struct {
 	After   []byte
 	// The file's mode after: an existing file's kept.
 	Mode os.FileMode
-	// Whether the seal covers it: every harness file, not `.ur`.
+	// Whether the seal covers it. The installed skills and `.ur` are plain files.
 	sealed bool
 	file   *harnessFile
 }
@@ -519,12 +518,14 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	}
 	template.gateway = gateway
 	plan := &HarnessInstallPlan{args: args, template: template, replaced: replaced}
-	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template) {
+	skills := harnessSkillFiles(adapter.skillDirectory(args.Home, args.ProjectDirectory), args.ProjectDirectory, template)
+	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template, skills...) {
 		filePlan, err := planHarnessFile(file, template, args.Ingest)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file.path, err)
 		}
-		filePlan.sealed = true
+		_, skill := file.kind.(*harnessSkillFile)
+		filePlan.sealed = !skill
 		plan.Files = append(plan.Files, filePlan)
 	}
 	if args.ProjectDirectory != "" {
