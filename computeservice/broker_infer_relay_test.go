@@ -105,13 +105,13 @@ func awaitComputeInferRelayTestValue[T any](t *testing.T, ctx context.Context, v
 // Complete frames travel byte for byte under the exact wire bound, and the broker can send its own event after EOF.
 func TestComputeInferRelayPreservesFrames(t *testing.T) {
 	frames := []string{
-		"\xef\xbb\xbf: synthetic comment\r\n\r\n",
-		"event:synthetic_init\r\ndata:sealed-zero\r\nid: synthetic\n\r\n",
-		"event: synthetic_chunk\rdata:\tsealed-one\rdata: sealed-two\r\r",
-		": spaced  comment\r\nunknown:x:y\ndata: event: ur_usage\r\n\n",
+		": synthetic comment\n\n",
+		"event:synthetic_init\ndata:sealed-zero\nid: synthetic\n\n",
+		"event: synthetic_chunk\ndata:\tsealed-one\ndata: sealed-two\n\n",
+		": spaced  comment\nunknown:x:y\ndata: event: ur_usage\n\n",
 		"event:  ur_usage\ndata: sealed-three\n\n",
 		"\n",
-		"data:\x00sealed-four\r\r",
+		"data:\x00sealed-four\n\n",
 	}
 	maxFrameByteCount := 0
 	for _, frame := range frames {
@@ -120,7 +120,7 @@ func TestComputeInferRelayPreservesFrames(t *testing.T) {
 	writer := &computeInferRelayTestWriter{ResponseRecorder: httptest.NewRecorder()}
 	stream := openComputeInferRelayTestStream(t, t.Context(), writer)
 	body := &computeInferRelayTestBody{Reader: iotest.OneByteReader(strings.NewReader(strings.Join(frames, "")))}
-	if err := relayComputeInferBody(t.Context(), stream, body, maxFrameByteCount); err != nil {
+	if err := relayComputeInferBody(t.Context(), stream, body, computeInferChutesSseLf, maxFrameByteCount); err != nil {
 		t.Fatal(err)
 	}
 	if body.closeCount.Load() != 1 || !slices.Equal(writer.frameStrings, frames) {
@@ -148,15 +148,9 @@ func TestComputeInferRelayRefusesBadFrames(t *testing.T) {
 	}{
 		{
 			name:              "reserved event with optional space",
-			input:             accepted + "event: ur_usage\r\ndata: synthetic\r\n\r\n" + accepted,
+			input:             accepted + "event: ur_usage\ndata: synthetic\n\n" + accepted,
 			maxFrameByteCount: 128,
 			wantBody:          accepted,
-			wantError:         errComputeInferReservedEvent,
-		},
-		{
-			name:              "reserved event after the leading BOM",
-			input:             "\xef\xbb\xbfevent:ur_usage\rdata:synthetic\r\r" + accepted,
-			maxFrameByteCount: 128,
 			wantError:         errComputeInferReservedEvent,
 		},
 		{
@@ -167,9 +161,9 @@ func TestComputeInferRelayRefusesBadFrames(t *testing.T) {
 			wantError:         errComputeInferReservedEvent,
 		},
 		{
-			name:              "final LF of a CRLF exceeds the bound",
-			input:             accepted + "data:y\r\n\r\n" + accepted,
-			maxFrameByteCount: len("data:y\r\n\r"),
+			name:              "blank line exceeds the bound",
+			input:             accepted + "data:yyy\n\n" + accepted,
+			maxFrameByteCount: len("data:yyy\n"),
 			wantBody:          accepted,
 			wantError:         errComputeInferFrameTooLarge,
 		},
@@ -182,7 +176,7 @@ func TestComputeInferRelayRefusesBadFrames(t *testing.T) {
 		},
 		{
 			name:              "EOF before the blank line",
-			input:             accepted + "data:partial\r",
+			input:             accepted + "data:partial\n",
 			maxFrameByteCount: 128,
 			wantBody:          accepted,
 			wantError:         io.ErrUnexpectedEOF,
@@ -199,9 +193,32 @@ func TestComputeInferRelayRefusesBadFrames(t *testing.T) {
 		writer := httptest.NewRecorder()
 		stream := openComputeInferRelayTestStream(t, t.Context(), writer)
 		body := &computeInferRelayTestBody{Reader: strings.NewReader(c.input)}
-		err := relayComputeInferBody(t.Context(), stream, body, c.maxFrameByteCount)
+		err := relayComputeInferBody(t.Context(), stream, body, computeInferChutesSseLf, c.maxFrameByteCount)
 		if !errors.Is(err, c.wantError) || writer.Body.String() != c.wantBody || body.closeCount.Load() != 1 {
 			t.Errorf("%s: relay returned %v, wrote %q and closed the body %d times", c.name, err, writer.Body.String(), body.closeCount.Load())
+		}
+		stream.Close()
+	}
+}
+
+// A CR or a leading BOM is enough to refuse the frame even if the provider pauses there.
+func TestComputeInferRelayRefusesUnapprovedFramingWithoutAnotherRead(t *testing.T) {
+	for _, prefix := range []string{"data:synthetic\r", "\xef\xbb\xbf"} {
+		readCount := 0
+		body := &computeInferRelayTestBody{Reader: computeInferRelayTestReadFunc(func(p []byte) (int, error) {
+			readCount++
+			if readCount == 1 {
+				return copy(p, prefix), nil
+			}
+			t.Error("read again after an unsupported framing prefix")
+			return 0, io.ErrNoProgress
+		})}
+		writer := httptest.NewRecorder()
+		stream := openComputeInferRelayTestStream(t, t.Context(), writer)
+		err := relayComputeInferBody(t.Context(), stream, body, computeInferChutesSseLf, 128)
+		if !errors.Is(err, errComputeInferSseFormat) || writer.Body.Len() != 0 || body.closeCount.Load() != 1 {
+			t.Errorf("%q: relay returned %v, wrote %q and closed the body %d times",
+				prefix, err, writer.Body.String(), body.closeCount.Load())
 		}
 		stream.Close()
 	}
@@ -210,43 +227,45 @@ func TestComputeInferRelayRefusesBadFrames(t *testing.T) {
 // Bytes returned with a provider read error can complete earlier frames. An unfinished frame stays buffered.
 func TestComputeInferRelayKeepsCompletedFramesOnReadError(t *testing.T) {
 	readError := errors.New("synthetic provider read error")
-	cases := []struct {
-		input    string
-		wantBody string
-	}{
-		{input: "data:x\n\ndata:partial", wantBody: "data:x\n\n"},
-		{input: "data:x\r\r", wantBody: "data:x\r\r"},
-	}
-	for _, c := range cases {
-		body := &computeInferRelayTestBody{Reader: computeInferRelayTestReadFunc(func(p []byte) (int, error) {
-			return copy(p, c.input), readError
-		})}
-		writer := httptest.NewRecorder()
-		stream := openComputeInferRelayTestStream(t, t.Context(), writer)
-		err := relayComputeInferBody(t.Context(), stream, body, 128)
-		if !errors.Is(err, readError) || writer.Body.String() != c.wantBody || body.closeCount.Load() != 1 {
-			t.Errorf("%q: relay returned %v, wrote %q and closed the body %d times",
-				c.input, err, writer.Body.String(), body.closeCount.Load())
-		}
-		stream.Close()
+	const accepted = "data:x\n\n"
+	body := &computeInferRelayTestBody{Reader: computeInferRelayTestReadFunc(func(p []byte) (int, error) {
+		return copy(p, accepted+"data:partial"), readError
+	})}
+	writer := httptest.NewRecorder()
+	stream := openComputeInferRelayTestStream(t, t.Context(), writer)
+	err := relayComputeInferBody(t.Context(), stream, body, computeInferChutesSseLf, 128)
+	if !errors.Is(err, readError) || writer.Body.String() != accepted || body.closeCount.Load() != 1 {
+		t.Errorf("relay returned %v, wrote %q and closed the body %d times",
+			err, writer.Body.String(), body.closeCount.Load())
 	}
 }
 
-// A missing bound or unavailable destination closes its provider body without reading.
+// Missing wire format, missing limit or unavailable destination closes its provider body before reading.
 func TestComputeInferRelayRejectsInvalidInputsBeforeRead(t *testing.T) {
 	writer := httptest.NewRecorder()
 	stream := openComputeInferRelayTestStream(t, t.Context(), writer)
-	body := &computeInferRelayTestBody{Reader: computeInferRelayTestReadFunc(func([]byte) (int, error) {
+	read := computeInferRelayTestReadFunc(func([]byte) (int, error) {
 		t.Error("read the provider body")
 		return 0, io.EOF
-	})}
-	if err := relayComputeInferBody(t.Context(), stream, body, 0); err == nil || body.closeCount.Load() != 1 {
-		t.Fatalf("unbounded relay returned %v and closed its body %d times", err, body.closeCount.Load())
+	})
+	for _, format := range []computeInferSseWireFormat{0, 2} {
+		body := &computeInferRelayTestBody{Reader: read}
+		err := relayComputeInferBody(t.Context(), stream, body, format, 128)
+		if !errors.Is(err, errComputeInferSseUnsupported) || body.closeCount.Load() != 1 {
+			t.Errorf("wire format %d returned %v and closed its body %d times", format, err, body.closeCount.Load())
+		}
+	}
+
+	body := &computeInferRelayTestBody{Reader: read}
+	err := relayComputeInferBody(t.Context(), stream, body, computeInferChutesSseLf, 0)
+	if err == nil || body.closeCount.Load() != 1 {
+		t.Errorf("unbounded relay returned %v and closed its body %d times", err, body.closeCount.Load())
 	}
 	stream.Close()
-	otherBody := &computeInferRelayTestBody{Reader: body.Reader}
-	if err := relayComputeInferBody(t.Context(), stream, otherBody, 128); !errors.Is(err, ErrComputeStreamEnded) || otherBody.closeCount.Load() != 1 {
-		t.Fatalf("closed destination returned %v and closed its body %d times", err, otherBody.closeCount.Load())
+	body = &computeInferRelayTestBody{Reader: read}
+	err = relayComputeInferBody(t.Context(), stream, body, computeInferChutesSseLf, 128)
+	if !errors.Is(err, ErrComputeStreamEnded) || body.closeCount.Load() != 1 {
+		t.Errorf("closed destination returned %v and closed its body %d times", err, body.closeCount.Load())
 	}
 	if writer.Body.Len() != 0 {
 		t.Fatalf("wrote %q to the destination", writer.Body.String())
@@ -286,7 +305,7 @@ func TestComputeInferRelayClosesBlockedProvider(t *testing.T) {
 		stream := openComputeInferRelayTestStream(t, requestCtx, writer)
 		result := make(chan error, 1)
 		go func() {
-			result <- relayComputeInferBody(ctx, stream, body, 128)
+			result <- relayComputeInferBody(ctx, stream, body, computeInferChutesSseLf, 128)
 		}()
 		awaitComputeInferRelayTestValue(t, testCtx, readStarted)
 		var wantError error = ErrComputeStreamEnded
@@ -317,7 +336,7 @@ func TestComputeInferRelayStopsOnPartialWrite(t *testing.T) {
 	}
 	stream := openComputeInferRelayTestStream(t, t.Context(), writer)
 	body := &computeInferRelayTestBody{Reader: strings.NewReader("data:x\n\ndata:y\n\n")}
-	err := relayComputeInferBody(t.Context(), stream, body, 128)
+	err := relayComputeInferBody(t.Context(), stream, body, computeInferChutesSseLf, 128)
 	stream.Close()
 	if !errors.Is(err, ErrComputeStreamEnded) || !errors.Is(err, io.ErrShortWrite) ||
 		writer.Body.String() != "d" || body.closeCount.Load() != 1 {
@@ -325,58 +344,77 @@ func TestComputeInferRelayStopsOnPartialWrite(t *testing.T) {
 	}
 }
 
-// While a downstream flush is blocked, cancellation closes the provider. The relay still waits for the frame's
-// acknowledgment and returns its writer error.
-func TestComputeInferRelayWaitsForFrameAcknowledgment(t *testing.T) {
-	testCtx, cancelTest := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelTest()
-	ctx, cancel := context.WithCancel(testCtx)
-	defer cancel()
-	flushEntered := make(chan struct{})
-	releaseFlush := make(chan struct{})
-	flushError := errors.New("synthetic flush error")
-	flushCount := 0
-	writer := &computeInferRelayTestWriter{ResponseRecorder: httptest.NewRecorder()}
-	writer.onFlush = func() error {
-		flushCount++
-		if flushCount == 1 {
-			return nil
-		}
-		close(flushEntered)
-		select {
-		case <-releaseFlush:
-			return flushError
-		case <-testCtx.Done():
-			return testCtx.Err()
-		}
-	}
-	stream := openComputeInferRelayTestStream(t, testCtx, writer)
-	bodyClosed := make(chan struct{})
-	var readCount atomic.Int32
-	body := &computeInferRelayTestBody{
-		Reader: computeInferRelayTestReadFunc(func(p []byte) (int, error) {
-			if readCount.Add(1) == 1 {
-				return copy(p, "data:x\n\n"), nil
+// The relay waits before reading another frame. Cancellation returns the relay and closes its body while the
+// accepted frame is still owned by the writer.
+func TestComputeInferRelayFrameAcknowledgment(t *testing.T) {
+	for _, cancelDuringFlush := range []bool{false, true} {
+		testCtx, cancelTest := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancelTest()
+		ctx, cancel := context.WithCancel(testCtx)
+		defer cancel()
+
+		flushEntered := make(chan struct{})
+		releaseFlush := make(chan struct{})
+		flushReleased := make(chan struct{})
+		flushCount := 0
+		writer := &computeInferRelayTestWriter{ResponseRecorder: httptest.NewRecorder()}
+		writer.onFlush = func() error {
+			flushCount++
+			if flushCount == 1 {
+				return nil
 			}
-			return 0, io.EOF
-		}),
-		onClose: func() { close(bodyClosed) },
-	}
-	result := make(chan error, 1)
-	go func() {
-		result <- relayComputeInferBody(ctx, stream, body, 128)
-	}()
-	awaitComputeInferRelayTestValue(t, testCtx, flushEntered)
-	cancel()
-	awaitComputeInferRelayTestValue(t, testCtx, bodyClosed)
-	if readCount.Load() != 1 {
-		t.Errorf("provider read %d times while the frame awaited acknowledgment", readCount.Load())
-	}
-	close(releaseFlush)
-	err := awaitComputeInferRelayTestValue(t, testCtx, result)
-	stream.Close()
-	if !errors.Is(err, ErrComputeStreamEnded) || !errors.Is(err, flushError) ||
-		writer.Body.String() != "data:x\n\n" || body.closeCount.Load() != 1 {
-		t.Fatalf("relay returned %v, wrote %q and closed the body %d times", err, writer.Body.String(), body.closeCount.Load())
+			close(flushEntered)
+			select {
+			case <-releaseFlush:
+				close(flushReleased)
+				return nil
+			case <-testCtx.Done():
+				return testCtx.Err()
+			}
+		}
+		stream := openComputeInferRelayTestStream(t, testCtx, writer)
+
+		const firstFrame = "data:x\n\n"
+		var readCount atomic.Int32
+		body := &computeInferRelayTestBody{Reader: computeInferRelayTestReadFunc(func(p []byte) (int, error) {
+			if readCount.Add(1) == 1 {
+				return copy(p, firstFrame), nil
+			}
+			select {
+			case <-flushReleased:
+				return 0, io.EOF
+			default:
+				return 0, errors.New("provider read before the previous flush was released")
+			}
+		})}
+		result := make(chan error, 1)
+		go func() {
+			result <- relayComputeInferBody(ctx, stream, body, computeInferChutesSseLf, 128)
+		}()
+		awaitComputeInferRelayTestValue(t, testCtx, flushEntered)
+		if got := readCount.Load(); got != 1 {
+			t.Errorf("provider read %d times while the frame awaited acknowledgment", got)
+		}
+
+		if cancelDuringFlush {
+			cancel()
+			err := awaitComputeInferRelayTestValue(t, testCtx, result)
+			if !errors.Is(err, context.Canceled) || body.closeCount.Load() != 1 || readCount.Load() != 1 {
+				t.Errorf("canceled relay returned %v, closed the body %d times and read it %d times",
+					err, body.closeCount.Load(), readCount.Load())
+			}
+			close(releaseFlush)
+		} else {
+			close(releaseFlush)
+			err := awaitComputeInferRelayTestValue(t, testCtx, result)
+			if err != nil || body.closeCount.Load() != 1 || readCount.Load() != 2 {
+				t.Errorf("acknowledged relay returned %v, closed the body %d times and read it %d times",
+					err, body.closeCount.Load(), readCount.Load())
+			}
+		}
+		stream.Close()
+		if got := writer.Body.String(); got != firstFrame {
+			t.Errorf("response = %q, want %q", got, firstFrame)
+		}
 	}
 }

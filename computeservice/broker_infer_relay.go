@@ -13,25 +13,42 @@ import (
 // The broker's settlement event (§6.6).
 const computeInferUsageEvent = "ur_usage"
 
+// The relay's framing contract for a policy-pinned codec.
+type computeInferSseWireFormat uint8
+
+// Chutes' encrypted SSE uses LF-delimited frames without a leading UTF-8 BOM
+// (chutes 08d79872854a664de16b32b14cd0bf947e427517, chutes/entrypoint/run.py).
+const computeInferChutesSseLf computeInferSseWireFormat = 1
+
+const computeInferSseBom = "\xef\xbb\xbf"
+
 var (
-	errComputeInferFrameTooLarge = errors.New("provider SSE frame exceeds its byte limit")
-	errComputeInferReservedEvent = errors.New("provider SSE frame names the broker's usage event")
+	errComputeInferFrameTooLarge  = errors.New("provider SSE frame exceeds its byte limit")
+	errComputeInferReservedEvent  = errors.New("provider SSE frame names the broker's usage event")
+	errComputeInferSseFormat      = errors.New("provider SSE must use LF endings and omit the leading BOM")
+	errComputeInferSseUnsupported = errors.New("unsupported provider SSE wire format")
 )
 
-// Takes ownership of the provider's body. Its Close must run concurrently with Read and unblock it. The caller
-// supplies the wire byte limit for each frame, including its delimiters, and owns the destination stream so it
-// can write settlement after a clean EOF.
-func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.ReadCloser, maxFrameByteCount int) error {
+// Takes ownership of the provider's body. Its Close must unblock a concurrent Read. The caller supplies the pinned
+// codec's wire format and a positive byte limit for a frame with its delimiters. The caller owns the destination
+// stream and must bound stalled writes and flushes with a downstream deadline or interruption mechanism before
+// joining its writer. Clean EOF leaves the stream open for settlement.
+func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.ReadCloser, wireFormat computeInferSseWireFormat, maxFrameByteCount int) error {
 	if body == nil {
 		return errors.New("missing provider inference stream body")
 	}
-	if stream == nil || stream.request == nil {
-		body.Close()
-		return ErrComputeStreamEnded
+	var validationError error
+	switch {
+	case stream == nil || stream.request == nil:
+		validationError = ErrComputeStreamEnded
+	case wireFormat != computeInferChutesSseLf:
+		validationError = errComputeInferSseUnsupported
+	case maxFrameByteCount <= 0:
+		validationError = errors.New("provider SSE frame byte limit must be positive")
 	}
-	if maxFrameByteCount <= 0 {
+	if validationError != nil {
 		body.Close()
-		return errors.New("provider SSE frame byte limit must be positive")
+		return validationError
 	}
 
 	requestDone := stream.request.Ctx.Done()
@@ -70,7 +87,7 @@ func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.R
 	reader := &computeInferFrameReader{
 		input:             bufio.NewReader(body),
 		maxFrameByteCount: maxFrameByteCount,
-		firstLine:         true,
+		firstFrame:        true,
 	}
 	for {
 		if err := endError(); err != nil {
@@ -99,10 +116,19 @@ func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.R
 		case <-streamDone:
 			return ErrComputeStreamEnded
 		}
-		// Once the writer takes a frame it will acknowledge the write and flush. The body watcher can still
-		// interrupt the provider while the writer owns this frame.
-		if err := <-frame.result; err != nil {
-			return err
+		// The writer owns this frame through Write and Flush. Its buffered result can receive an acknowledgment
+		// after the relay returns on cancellation.
+		select {
+		case err := <-frame.result:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-requestDone:
+			return ErrComputeStreamEnded
+		case <-stream.closed:
+			return ErrComputeStreamEnded
 		}
 	}
 }
@@ -111,16 +137,14 @@ func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.R
 type computeInferFrameReader struct {
 	input             *bufio.Reader
 	maxFrameByteCount int
-	firstLine         bool
-	terminalError     error
+	firstFrame        bool
 }
 
-// Reads through the blank line, retaining every byte of the input. Inspects only the line framing and the reserved
-// SSE event field. EOF partway through a frame is an error.
+// Reads one LF-delimited frame through its blank line. Framing violations and reserved event fields stop the
+// relay before it submits the frame. EOF between frames is clean.
 func (self *computeInferFrameReader) readFrame() ([]byte, error) {
-	if self.terminalError != nil {
-		return nil, self.terminalError
-	}
+	firstFrame := self.firstFrame
+	self.firstFrame = false
 	var frameBytes []byte
 	lineStart := 0
 	for {
@@ -131,47 +155,27 @@ func (self *computeInferFrameReader) readFrame() ([]byte, error) {
 			}
 			return nil, err
 		}
+		if nextByte == '\r' {
+			return nil, errComputeInferSseFormat
+		}
 		if len(frameBytes) == self.maxFrameByteCount {
 			return nil, errComputeInferFrameTooLarge
 		}
 		frameBytes = append(frameBytes, nextByte)
-		if nextByte != '\r' && nextByte != '\n' {
+		if firstFrame && len(frameBytes) == len(computeInferSseBom) && bytes.Equal(frameBytes, []byte(computeInferSseBom)) {
+			return nil, errComputeInferSseFormat
+		}
+		if nextByte != '\n' {
 			continue
 		}
 
 		lineBytes := frameBytes[lineStart : len(frameBytes)-1]
-		if self.firstLine {
-			lineBytes = bytes.TrimPrefix(lineBytes, []byte("\xef\xbb\xbf"))
-			self.firstLine = false
+		if len(lineBytes) == 0 {
+			return frameBytes, nil
 		}
 		if value, ok := bytes.CutPrefix(lineBytes, []byte("event:")); ok &&
 			bytes.Equal(bytes.TrimPrefix(value, []byte(" ")), []byte(computeInferUsageEvent)) {
 			return nil, errComputeInferReservedEvent
-		}
-
-		if nextByte == '\r' {
-			// A following LF belongs to this line ending, including at the end of a frame.
-			nextBytes, err := self.input.Peek(1)
-			switch {
-			case err != nil:
-				// A terminal read error leaves the received CR as the line ending.
-				self.terminalError = err
-			case nextBytes[0] == '\n':
-				if len(frameBytes) == self.maxFrameByteCount {
-					return nil, errComputeInferFrameTooLarge
-				}
-				nextByte, _ := self.input.ReadByte()
-				frameBytes = append(frameBytes, nextByte)
-			}
-		}
-		if len(lineBytes) == 0 {
-			return frameBytes, nil
-		}
-		if self.terminalError == io.EOF {
-			return nil, io.ErrUnexpectedEOF
-		}
-		if self.terminalError != nil {
-			return nil, self.terminalError
 		}
 		lineStart = len(frameBytes)
 	}
