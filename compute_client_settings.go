@@ -56,8 +56,8 @@ type ComputeClientSettings struct {
 
 	// The omitted-width spend view's recent window (§9.13), 7 UTC days by default.
 	SpendDayCount int
-	// The successful explicit app spend reply's byte limit, up to the protocol's 16 MiB ceiling. Zero takes
-	// that ceiling. Refusals and omitted-width requests use the ordinary API limit.
+	// The successful explicit member spend reply's byte limit, up to the protocol's 16 MiB ceiling. Zero takes
+	// that ceiling. Other breakdowns, refusals and omitted-width requests use the ordinary API limit.
 	SpendRecentAnswerMaxByteCount int64
 	// A label is shown only within this many characters, else as unknown: 96, the bound §9.13 and §6.3 set for a
 	// label no signed source vouches for, which holds a signed one too, so no answer reaches a model unbounded.

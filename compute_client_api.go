@@ -32,6 +32,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1107,11 +1108,13 @@ type computeSpendField[T any] struct {
 	value       T
 	seen        bool
 	presentOnce bool
+	repeated    bool
 }
 
 // UnmarshalJSON keeps the usual value on null for scalars and merges repeated objects. The explicit view
 // separately requires its fields to have appeared exactly once with a non-null value.
 func (self *computeSpendField[T]) UnmarshalJSON(encoded []byte) error {
+	self.repeated = self.seen
 	self.presentOnce = !self.seen && string(encoded) != "null"
 	self.seen = true
 	return json.Unmarshal(encoded, &self.value)
@@ -1143,7 +1146,9 @@ func (self *computeSpendFiguresAnswer) read(requireComplete bool) (*ComputeSpend
 	units := &self.Units.value
 	if requireComplete && (!self.AmountNanoUsd.presentOnce || !self.RefundedNanoUsd.presentOnce || !self.Count.presentOnce || !self.Units.presentOnce ||
 		!units.InputTokens.presentOnce || !units.OutputTokens.presentOnce || !units.CachedTokens.presentOnce ||
-		!units.Seconds.presentOnce || !units.EgressBytes.presentOnce || !units.Searches.presentOnce) {
+		!units.Seconds.presentOnce || !units.EgressBytes.presentOnce || !units.Searches.presentOnce ||
+		units.InputTokens.value < 0 || units.OutputTokens.value < 0 || units.CachedTokens.value < 0 ||
+		units.Seconds.value < 0 || units.EgressBytes.value < 0 || units.Searches.value < 0) {
 		return nil, false
 	}
 	return &ComputeSpendFigures{
@@ -1179,21 +1184,21 @@ func computeSpendDaysOf(days []*computeSpendFiguresAnswer, dayCount int, require
 
 // One spend row's body.
 type computeSpendRowAnswer struct {
-	Provider  *int16                       `json:"provider"`
-	CatalogId *string                      `json:"catalog_id"`
-	EnclaveId *Id                          `json:"enclave_id"`
-	MemberId  *Id                          `json:"member_id"`
-	AgentId   *Id                          `json:"agent_id"`
-	Total     *computeSpendFiguresAnswer   `json:"total"`
-	Days      []*computeSpendFiguresAnswer `json:"days"`
+	Provider  computeSpendField[*int16]                       `json:"provider"`
+	CatalogId computeSpendField[*string]                      `json:"catalog_id"`
+	EnclaveId computeSpendField[*Id]                          `json:"enclave_id"`
+	MemberId  computeSpendField[*Id]                          `json:"member_id"`
+	AgentId   computeSpendField[*Id]                          `json:"agent_id"`
+	Total     computeSpendField[*computeSpendFiguresAnswer]   `json:"total"`
+	Days      computeSpendField[[]*computeSpendFiguresAnswer] `json:"days"`
 }
 
 // One spend line's body.
 type computeSpendLineAnswer struct {
-	Kind  *ComputeChargeKind           `json:"kind"`
-	Total *computeSpendFiguresAnswer   `json:"total"`
-	Days  []*computeSpendFiguresAnswer `json:"days"`
-	Rows  []*computeSpendRowAnswer     `json:"rows"`
+	Kind  computeSpendField[*ComputeChargeKind]           `json:"kind"`
+	Total computeSpendField[*computeSpendFiguresAnswer]   `json:"total"`
+	Days  computeSpendField[[]*computeSpendFiguresAnswer] `json:"days"`
+	Rows  computeSpendField[[]*computeSpendRowAnswer]     `json:"rows"`
 }
 
 // The row by by, held to its key: by provider a code alone, by model a catalog id or none, by enclave an enclave or
@@ -1203,52 +1208,58 @@ func (self *computeSpendRowAnswer) read(by ComputeSpendBy, dayCount int, setting
 	if self == nil {
 		return nil, false
 	}
+	if requireComplete && (!self.Days.presentOnce || self.Total.repeated || self.Provider.repeated ||
+		self.CatalogId.repeated || self.EnclaveId.repeated || self.MemberId.repeated || self.AgentId.repeated) {
+		return nil, false
+	}
+	provider, catalog, enclave := self.Provider.value, self.CatalogId.value, self.EnclaveId.value
+	member, agent := self.MemberId.value, self.AgentId.value
 	row := &ComputeSpendRow{}
 	switch by {
 	case ComputeSpendByProvider:
-		if self.Provider == nil || *self.Provider < 0 || self.CatalogId != nil || self.EnclaveId != nil || self.MemberId != nil || self.AgentId != nil {
+		if provider == nil || *provider < 0 || catalog != nil || enclave != nil || member != nil || agent != nil {
 			return nil, false
 		}
-		provider := *self.Provider
-		row.Provider = &provider
+		code := *provider
+		row.Provider = &code
 	case ComputeSpendByModel:
-		if self.Provider != nil || self.EnclaveId != nil || self.MemberId != nil || self.AgentId != nil {
+		if provider != nil || enclave != nil || member != nil || agent != nil {
 			return nil, false
 		}
-		if self.CatalogId != nil {
-			if !computeCatalogIdValid(*self.CatalogId, settings) {
+		if catalog != nil {
+			if !computeCatalogIdValid(*catalog, settings) {
 				return nil, false
 			}
-			catalogId := *self.CatalogId
+			catalogId := *catalog
 			row.CatalogId = &catalogId
 		}
 	case ComputeSpendByEnclave:
-		if self.Provider != nil || self.CatalogId != nil || self.MemberId != nil || self.AgentId != nil {
+		if provider != nil || catalog != nil || member != nil || agent != nil {
 			return nil, false
 		}
-		row.EnclaveId = computeIdCopy(self.EnclaveId)
+		row.EnclaveId = computeIdCopy(enclave)
 	case ComputeSpendByMember:
-		if self.Provider != nil || self.CatalogId != nil || self.EnclaveId != nil || self.AgentId != nil {
+		if provider != nil || catalog != nil || enclave != nil || agent != nil {
 			return nil, false
 		}
-		row.MemberId = computeIdCopy(self.MemberId)
+		row.MemberId = computeIdCopy(member)
 	case ComputeSpendByAgent:
-		if self.Provider != nil || self.CatalogId != nil || self.EnclaveId != nil || self.Total != nil {
+		if provider != nil || catalog != nil || enclave != nil || self.Total.value != nil {
 			return nil, false
 		}
-		row.AgentId = computeIdCopy(self.AgentId)
-		row.MemberId = computeIdCopy(self.MemberId)
+		row.AgentId = computeIdCopy(agent)
+		row.MemberId = computeIdCopy(member)
 	default:
 		return nil, false
 	}
 	if by != ComputeSpendByAgent {
-		total, ok := self.Total.read(requireComplete)
+		total, ok := self.Total.value.read(requireComplete)
 		if !ok {
 			return nil, false
 		}
 		row.Total = total
 	}
-	days, ok := computeSpendDaysOf(self.Days, dayCount, requireComplete)
+	days, ok := computeSpendDaysOf(self.Days.value, dayCount, requireComplete)
 	if !ok {
 		return nil, false
 	}
@@ -1288,30 +1299,27 @@ func (self *SidecarApi) computeSpend(ctx context.Context, by ComputeSpendBy, bea
 	if explicit {
 		dayCount = defaults.DayCount
 		query.Set("days", strconv.Itoa(dayCount))
-		request.responseMaxByteCount = defaults.MemberAnswerMaxByteCount
-		if limit := settings.SpendRecentAnswerMaxByteCount; 0 < limit {
-			request.responseMaxByteCount = min(limit, request.responseMaxByteCount)
-		}
-		// The pre-window route refuses the unrecognized query key after authorizing the caller. The request's
-		// refusal reader is called only with a complete bounded body. The normal typed refusal still stands.
-		request.refusal = func(status int, body []byte) error {
-			if status == http.StatusBadRequest {
-				var refusal struct {
-					Code computeSpendField[string] `json:"code"`
-				}
-				legacyRefusal = json.Unmarshal(body, &refusal) == nil && refusal.Code.presentOnce && refusal.Code.value == "bad_request"
+		if by == ComputeSpendByMember {
+			request.responseMaxByteCount = defaults.MemberAnswerMaxByteCount
+			if limit := settings.SpendRecentAnswerMaxByteCount; 0 < limit {
+				request.responseMaxByteCount = min(limit, request.responseMaxByteCount)
 			}
-			return nil
+		}
+		// The pre-window route writes this frame after authorizing the caller. Its mount writes the
+		// original JSON bytes and no Retry-After for a zero hint.
+		request.observeRefusal = func(status int, header http.Header, body []byte) {
+			legacyRefusal = status == http.StatusBadRequest && len(header.Values("Retry-After")) == 0 &&
+				bytes.Equal(bytes.TrimSpace(body), []byte(`{"code":"bad_request","retry_after_ms":0}`))
 		}
 	}
 	request.url = self.computeUrl("/compute/spend", query)
 	answer := struct {
-		By             *ComputeSpendBy           `json:"by"`
-		Days           []string                  `json:"days"`
-		FirstChargeDay computeSpendField[string] `json:"first_charge_day"`
-		HeldNanoUsd    *int64                    `json:"held_nano_usd"`
-		UpdateTimeMs   *int64                    `json:"update_time_ms"`
-		Lines          []*computeSpendLineAnswer `json:"lines"`
+		By             computeSpendField[*ComputeSpendBy]           `json:"by"`
+		Days           computeSpendField[[]string]                  `json:"days"`
+		FirstChargeDay computeSpendField[string]                    `json:"first_charge_day"`
+		HeldNanoUsd    computeSpendField[*int64]                    `json:"held_nano_usd"`
+		UpdateTimeMs   computeSpendField[*int64]                    `json:"update_time_ms"`
+		Lines          computeSpendField[[]*computeSpendLineAnswer] `json:"lines"`
 	}{}
 	if err := self.sendJson(ctx, request, nil, &answer); err != nil {
 		var refusal *SidecarApiError
@@ -1322,86 +1330,89 @@ func (self *SidecarApi) computeSpend(ctx context.Context, by ComputeSpendBy, bea
 		query.Del("days")
 		request.url = self.computeUrl("/compute/spend", query)
 		request.responseMaxByteCount = 0
-		request.refusal = nil
+		request.observeRefusal = nil
 		if err := self.sendJson(ctx, request, nil, &answer); err != nil {
 			return nil, err
 		}
 		explicit = false
-		if len(answer.Days) == defaults.LegacyDayCount {
+		if len(answer.Days.value) == defaults.LegacyDayCount {
 			dayCount = defaults.LegacyDayCount
 		}
 	}
-	if answer.By == nil || *answer.By != by || answer.HeldNanoUsd == nil || *answer.HeldNanoUsd < 0 ||
-		answer.UpdateTimeMs == nil || *answer.UpdateTimeMs < 0 || answer.Lines == nil {
+	if explicit && (!answer.By.presentOnce || !answer.Days.presentOnce || !answer.FirstChargeDay.presentOnce ||
+		!answer.HeldNanoUsd.presentOnce || !answer.UpdateTimeMs.presentOnce || !answer.Lines.presentOnce) {
+		return nil, computeReplyError(computeSpendRoute, "a required field must appear once")
+	}
+	if answer.By.value == nil || *answer.By.value != by || answer.HeldNanoUsd.value == nil || *answer.HeldNanoUsd.value < 0 ||
+		answer.UpdateTimeMs.value == nil || *answer.UpdateTimeMs.value < 0 || answer.Lines.value == nil {
 		return nil, computeReplyError(computeSpendRoute, "another breakdown, or a required field absent or negative")
 	}
-	if len(answer.Days) != dayCount {
-		return nil, computeReplyError(computeSpendRoute, "%d days, not %d", len(answer.Days), dayCount)
+	window := answer.Days.value
+	if len(window) != dayCount {
+		return nil, computeReplyError(computeSpendRoute, "%d days, not %d", len(window), dayCount)
 	}
-	for index, day := range answer.Days {
+	for index, day := range window {
 		if !computeDayValid(day) {
 			return nil, computeReplyError(computeSpendRoute, "day %d is not a UTC day", index)
 		}
 		if 0 < index {
-			previous, _ := time.ParseInLocation(computeDayLayout, answer.Days[index-1], time.UTC)
+			previous, _ := time.ParseInLocation(computeDayLayout, window[index-1], time.UTC)
 			if previous.AddDate(0, 0, 1).Format(computeDayLayout) != day {
 				return nil, computeReplyError(computeSpendRoute, "day %d does not follow the day before it", index)
 			}
 		}
-	}
-	if explicit && !answer.FirstChargeDay.presentOnce {
-		return nil, computeReplyError(computeSpendRoute, "the first charge day must appear once")
 	}
 	firstChargeDay := answer.FirstChargeDay.value
 	if firstChargeDay != "" && !computeDayValid(firstChargeDay) {
 		return nil, computeReplyError(computeSpendRoute, "the first charge day is not a UTC day")
 	}
 	rowCount := 0
-	for _, line := range answer.Lines {
+	for _, line := range answer.Lines.value {
 		if line != nil {
-			rowCount += len(line.Rows)
+			rowCount += len(line.Rows.value)
 		}
 	}
-	if settings.AnswerMaxRowCount < len(answer.Lines)+rowCount {
+	if settings.AnswerMaxRowCount < len(answer.Lines.value)+rowCount {
 		return nil, computeReplyError(computeSpendRoute, "past %d rows", settings.AnswerMaxRowCount)
 	}
 	spend := &ComputeSpend{
 		By:             by,
-		Days:           slices.Clone(answer.Days),
+		Days:           slices.Clone(window),
 		FirstChargeDay: firstChargeDay,
-		HeldNanoUsd:    *answer.HeldNanoUsd,
-		UpdateTime:     computeTimeOf(*answer.UpdateTimeMs),
+		HeldNanoUsd:    *answer.HeldNanoUsd.value,
+		UpdateTime:     computeTimeOf(*answer.UpdateTimeMs.value),
 		Lines:          []*ComputeSpendLine{},
 	}
 	kinds := []ComputeChargeKind{}
-	for index, line := range answer.Lines {
-		if line == nil || line.Kind == nil || !computeChargeKindValid(*line.Kind) || slices.Contains(kinds, *line.Kind) {
+	for index, line := range answer.Lines.value {
+		if line == nil || line.Kind.value == nil || !computeChargeKindValid(*line.Kind.value) || slices.Contains(kinds, *line.Kind.value) {
 			return nil, computeReplyError(computeSpendRoute, "line %d's kind is absent, unknown or repeated", index)
 		}
-		kinds = append(kinds, *line.Kind)
-		if explicit && line.Rows == nil {
-			return nil, computeReplyError(computeSpendRoute, "line %d's rows are absent", index)
+		if explicit && (!line.Kind.presentOnce || !line.Total.presentOnce || !line.Days.presentOnce || !line.Rows.presentOnce) {
+			return nil, computeReplyError(computeSpendRoute, "line %d's required fields must appear once", index)
 		}
-		total, ok := line.Total.read(explicit)
+		kind := *line.Kind.value
+		kinds = append(kinds, kind)
+		total, ok := line.Total.value.read(explicit)
 		if !ok {
 			return nil, computeReplyError(computeSpendRoute, "line %d's total", index)
 		}
-		days, ok := computeSpendDaysOf(line.Days, dayCount, explicit)
+		days, ok := computeSpendDaysOf(line.Days.value, dayCount, explicit)
 		if !ok {
 			return nil, computeReplyError(computeSpendRoute, "line %d's days", index)
 		}
-		if by == ComputeSpendByNone && len(line.Rows) != 0 {
+		if by == ComputeSpendByNone && len(line.Rows.value) != 0 {
 			return nil, computeReplyError(computeSpendRoute, "line %d has rows and no breakdown was asked", index)
 		}
 		rows := []*ComputeSpendRow{}
-		for rowIndex, rowAnswer := range line.Rows {
+		for rowIndex, rowAnswer := range line.Rows.value {
 			row, ok := rowAnswer.read(by, dayCount, settings, explicit)
 			if !ok {
 				return nil, computeReplyError(computeSpendRoute, "line %d's row %d is not a %s row", index, rowIndex, by)
 			}
 			rows = append(rows, row)
 		}
-		spend.Lines = append(spend.Lines, &ComputeSpendLine{Kind: *line.Kind, Total: total, Days: days, Rows: rows})
+		spend.Lines = append(spend.Lines, &ComputeSpendLine{Kind: kind, Total: total, Days: days, Rows: rows})
 	}
 	return spend, nil
 }

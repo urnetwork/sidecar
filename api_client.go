@@ -349,8 +349,25 @@ type sidecarApiRequest struct {
 	// Reads a refusal's whole body as the route's own, when set: the error it answers stands for the refusal, and nil
 	// leaves it a *SidecarApiError. It reads only fields of known shape, never the body's text.
 	refusal func(status int, body []byte) error
+	// Observes a complete, bounded refusal before its fields are normalized into a SidecarApiError.
+	observeRefusal func(status int, header http.Header, body []byte)
 	// Optional byte limit for a successful response. Refusals use the usual API limit.
 	responseMaxByteCount int64
+}
+
+type scopedSidecarApiTransport struct {
+	transport http.RoundTripper
+	admit     func() error
+}
+
+func (self scopedSidecarApiTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if err := self.admit(); err != nil {
+		if request.Body != nil {
+			_ = request.Body.Close()
+		}
+		return nil, err
+	}
+	return self.transport.RoundTrip(request)
 }
 
 // Sends request and returns the body of its 2xx answer. A refusal is a *SidecarApiError, and a
@@ -439,6 +456,9 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		httpRequest.Header.Set("DPoP", proof)
 	}
 
+	if request.beforeSend != nil {
+		transport = scopedSidecarApiTransport{transport: transport, admit: request.beforeSend}
+	}
 	client := &http.Client{
 		Transport: transport,
 		CheckRedirect: func(redirect *http.Request, via []*http.Request) error {
@@ -447,11 +467,6 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 	}
 	testHookBarrier("api.send.before", request.operation)
 	sentAt := self.now()
-	if request.beforeSend != nil {
-		if err := request.beforeSend(); err != nil {
-			return nil, err
-		}
-	}
 	response, err := client.Do(httpRequest)
 	receivedAt := self.now()
 	testHookBarrier("api.send.after", request.operation)
@@ -481,6 +496,9 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		self.log.Infof("[api]%s %d\n", request.route, response.StatusCode)
 	}
 	if !succeeded {
+		if request.observeRefusal != nil && !tooLarge {
+			request.observeRefusal(response.StatusCode, response.Header, responseBody)
+		}
 		if request.refusal != nil && !tooLarge {
 			if refusalErr := request.refusal(response.StatusCode, responseBody); refusalErr != nil {
 				return nil, refusalErr

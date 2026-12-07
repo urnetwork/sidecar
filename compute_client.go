@@ -31,6 +31,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -423,55 +424,67 @@ func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*Compu
 	return self.labeler(ctx).SpendView(spend), nil
 }
 
-// SpendRecent reads the app's 30 UTC days and all-time totals under one live Sidecar credential. An older server
-// that rejects the day query can answer its omitted-width window under the same credential.
-func (self *ComputeClient) SpendRecent(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
+// SpendRecentJSON reads and encodes the app's 30 UTC days and all-time totals under one live Sidecar credential.
+// An older server that rejects the day query can answer its omitted-width window under the same credential.
+func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendBy) (string, error) {
 	api, err := self.api()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	ctx, cancel := self.bounded(ctx)
 	defer cancel()
 	stopOnClose := context.AfterFunc(self.ctx, cancel)
 	defer stopOnClose()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return "", err
 	}
 	identity := self.host.currentIdentity()
 	if identity == nil {
-		return nil, ErrSidecarNoIdentity
+		return "", ErrSidecarNoIdentity
 	}
 	bearer, epoch := api.currentBearer()
 	if bearer == "" {
-		return nil, ErrSidecarApiNoToken
+		return "", ErrSidecarApiNoToken
 	}
 	// The token's claims only check consistency with the enrolled identity. The route verifies the bearer and
 	// enforces its caller's role and spend consent on every attempt.
 	network, client, ok := sidecarJwtClient(bearer)
 	if !ok || network != identity.NetworkId || client != identity.ClientId || identity.SidecarId == (Id{}) || identity.Generation <= 0 {
-		return nil, errComputeSpendScope
+		return "", errComputeSpendScope
 	}
 	core, _ := self.host.(*Sidecar)
 	var generation *sidecarGeneration
+	var instanceChanged <-chan struct{}
 	if core != nil {
-		generation = core.runningGeneration()
-		if generation == nil || !computeSpendIdentityMatches(identity, generation.identity) {
-			return nil, errComputeSpendScope
+		if core.instance == nil {
+			return "", errComputeSpendScope
 		}
+		state, changed := core.instance.State()
+		generation = core.runningGeneration()
+		if state != SidecarInstanceOpen || generation == nil || generation.generation != identity.Generation ||
+			!computeSpendIdentityMatches(identity, generation.identity) {
+			return "", errComputeSpendScope
+		}
+		instanceChanged = changed
 		stopOnGenerationEnd := context.AfterFunc(generation.ctx, cancel)
 		defer stopOnGenerationEnd()
 	}
-	checkScope := func() error {
+	// checkCurrent reads the committed identity with enrollment excluded on a real Sidecar.
+	checkCurrent := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if self.isClosed() {
 			return ErrComputeClientClosed
 		}
-		// Pairing can commit a newer identity to the keychain before the run loop cancels this generation.
 		if core != nil {
 			enrolledNetwork := core.enrolledNetworkId()
-			if core.instance == nil || enrolledNetwork == nil || *enrolledNetwork != identity.NetworkId {
+			if enrolledNetwork == nil || *enrolledNetwork != identity.NetworkId {
+				return errComputeSpendScope
+			}
+			row, found := core.networkRecordOf(identity.NetworkId)
+			if !found || row.ReplaceRequired || row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId ||
+				(row.Generation != 0 && row.Generation != identity.Generation) {
 				return errComputeSpendScope
 			}
 			record, err := loadSidecarIdentity(core.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace))
@@ -494,20 +507,65 @@ func (self *ComputeClient) SpendRecent(ctx context.Context, by ComputeSpendBy) (
 		if !computeSpendIdentityMatches(identity, current) || currentEpoch != epoch {
 			return errComputeSpendScope
 		}
+		select {
+		case <-instanceChanged:
+			return errComputeSpendScope
+		default:
+		}
 		return ctx.Err()
 	}
-	spend, err := api.computeSpend(ctx, by, bearer, checkScope)
-	if scopeErr := checkScope(); scopeErr != nil {
-		return nil, scopeErr
+	// Admission is serialized with the durable binding commit. The transport and the labeler run outside this lock.
+	lockScope := func() (func(), error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		release := func() {}
+		if core != nil {
+			if !core.enrollLock.TryLock() {
+				return nil, errComputeSpendScope
+			}
+			release = core.enrollLock.Unlock
+		}
+		if err := checkCurrent(); err != nil {
+			release()
+			return nil, err
+		}
+		return release, nil
 	}
-	if err != nil {
-		return nil, err
+	admit := func() error {
+		release, err := lockScope()
+		if err == nil {
+			release()
+		}
+		return err
 	}
-	view := self.labeler(ctx).SpendView(spend)
-	if err := checkScope(); err != nil {
-		return nil, err
+
+	spend, err := api.computeSpend(ctx, by, bearer, admit)
+	if scopeErr := admit(); scopeErr != nil {
+		return "", scopeErr
 	}
-	return view, nil
+	var reply any
+	if err == nil {
+		reply = self.labeler(ctx).SpendView(spend)
+	} else {
+		var refusal *SidecarApiError
+		if !errors.As(err, &refusal) || refusal.Code == "" {
+			return "", err
+		}
+		// The app's existing refusal shape contains only the typed code and its optional retry hint.
+		reply = map[string]any{"refusal": struct {
+			Code         string `json:"code"`
+			RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
+		}{Code: refusal.Code, RetryAfterMs: refusal.RetryAfterMs}}
+	}
+	body, err := json.Marshal(reply)
+	encoded := string(body)
+	release, scopeErr := lockScope()
+	if scopeErr != nil {
+		return "", scopeErr
+	}
+	defer release()
+	return encoded, err
 }
 
 func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
