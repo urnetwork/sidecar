@@ -17,6 +17,8 @@
 //	baseline  a device's first view takes what stands as seen, telling none of it, so a new phone is not flooded
 //
 // Passes run at most once a SkillSettings.WatchPassMinInterval, and again after WatchRetryWait where one fails.
+// An accepted callback whose marker failed leaves an in-memory receipt for this client to retry. Only committed
+// seen records and the committed baseline survive process restart.
 //
 // On the compute legs. Safe for concurrent use.
 
@@ -26,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -404,27 +407,147 @@ func (self *AgentPersonWatch) lease(repoId Id, repo AgentsRepoAccess, agentsRepo
 	return true
 }
 
-// Whether this device's person view has taken its baseline.
-func (self *AgentPersonWatch) baselined() (bool, SidecarStore, error) {
-	if self.client.args.Store == nil {
-		return false, nil, ErrAgentsOutboxUnavailable
-	}
-	store, err := self.client.args.Store()
-	if err != nil {
-		return false, nil, err
-	}
-	directory, err := store.Directory(agentsTakenDirectory+"/"+string(agentsPersonSeenName), "")
-	if err != nil {
-		return false, nil, err
-	}
-	baselined, err := agentsPersonBaselineExists(directory)
-	if err != nil {
-		return false, nil, err
-	}
-	return baselined, directory, nil
+var errAgentsPersonSeenOwnerChanged = errors.New("agents: the inbox seen records lost their verified owner")
+
+// A verified reader of one member's inbox and the actual keychain containing its seen records.
+type agentsPersonSeenOwner struct {
+	network  Id
+	sidecar  Id
+	member   Id
+	repo     Id
+	keychain *keychain
 }
 
-func agentsPersonBaselineExists(directory SidecarStore) (bool, error) {
+type agentsPersonSeen struct {
+	owner agentsPersonSeenOwner
+	store agentsStoreTaken
+}
+
+// The old keychain refuses writes after logout closes it. A network-scoped sealedStore alone would resolve the
+// keychain anew, including after re-enrolling in the same network.
+type agentsPersonSeenDirectory struct {
+	store    *sealedStore
+	keychain *keychain
+}
+
+func (self agentsPersonSeenDirectory) Open(name string) (io.ReadCloser, error) {
+	path, err := self.store.networkPath(name)
+	if err != nil {
+		return nil, err
+	}
+	return self.keychain.openSealed(self.store.class, path)
+}
+
+func (self agentsPersonSeenDirectory) Create(name string) (SidecarStoreWriter, error) {
+	path, err := self.store.networkPath(name)
+	if err != nil {
+		return nil, err
+	}
+	writer, err := self.keychain.createSealed(self.store.class, path)
+	if err != nil {
+		return nil, err
+	}
+	return writer, nil
+}
+
+func pinAgentsPersonSeenDirectory(store *sealedStore, network Id) (agentsPersonSeenDirectory, error) {
+	if network == (Id{}) || store.networkId == nil || *store.networkId != network || store.instance == nil ||
+		store.class != agentsStoreName || store.scratch {
+		return agentsPersonSeenDirectory{}, errAgentsPersonSeenOwnerChanged
+	}
+	keychain, err := store.openKeychain()
+	if err != nil {
+		return agentsPersonSeenDirectory{}, err
+	}
+	return agentsPersonSeenDirectory{store: store, keychain: keychain}, nil
+}
+
+// The enrolled identity agrees with the member's verified config and the EVS client on this instance.
+func agentsPersonSeenIdentity(place *agentsPlace, instance *SidecarInstance) *SidecarIdentity {
+	authority, verified := place.authority.(*agentsStateAuthority)
+	repo, native := place.agentsRepo.(*EvsRepo)
+	if !verified || !native || repo.RepoId() != place.agentsRepoId {
+		return nil
+	}
+	client := repo.Client()
+	networkId := authority.state.NetworkId()
+	transportStore, local := client.args.Store.(*sealedStore)
+	if !local || transportStore.instance != instance || client.NetworkId() != networkId || client.args.Identity == nil {
+		return nil
+	}
+	identity := client.args.Identity()
+	if identity == nil || identity.NetworkId != networkId || identity.SidecarId != place.sidecarId ||
+		identity.ClientId == (Id{}) || identity.Generation <= 0 {
+		return nil
+	}
+	return identity
+}
+
+// Captures one pass's seen directory for its authenticated actor. Alternate AgentsClient backends supply
+// their own verified placement and a directory capability, which is kept through any retry.
+func (self *AgentPersonWatch) personSeen(place *agentsPlace) (*agentsPersonSeen, error) {
+	store := agentsStoreTaken{client: self.client}
+	directory, err := store.file(agentsPersonSeenName)
+	if err != nil {
+		return nil, err
+	}
+	owner := agentsPersonSeenOwner{sidecar: place.sidecarId, member: place.memberId, repo: place.agentsRepoId}
+	if owner.sidecar == (Id{}) || owner.member == (Id{}) || owner.repo == (Id{}) {
+		return nil, ErrAgentsUnavailable
+	}
+	sealed, nativeStore := directory.(*sealedStore)
+	_, nativeAuthority := place.authority.(*agentsStateAuthority)
+	_, nativeRepo := place.agentsRepo.(*EvsRepo)
+	if nativeStore || nativeAuthority || nativeRepo {
+		if !nativeStore {
+			return nil, errAgentsPersonSeenOwnerChanged
+		}
+		before := agentsPersonSeenIdentity(place, sealed.instance)
+		if before == nil {
+			return nil, errAgentsPersonSeenOwnerChanged
+		}
+		pinned, err := pinAgentsPersonSeenDirectory(sealed, before.NetworkId)
+		if err != nil {
+			return nil, err
+		}
+		// An empty keychain created before enrollment commits is not evidence of a replacement.
+		if !slices.ContainsFunc(sealed.instance.Networks(), func(record SidecarNetworkRecord) bool {
+			return record.NetworkId == before.NetworkId && record.SidecarId == before.SidecarId && record.ClientId == before.ClientId
+		}) {
+			return nil, errAgentsPersonSeenOwnerChanged
+		}
+		after := agentsPersonSeenIdentity(place, sealed.instance)
+		if after == nil || after.ClientId != before.ClientId || after.Generation != before.Generation {
+			return nil, errAgentsPersonSeenOwnerChanged
+		}
+		owner.network = before.NetworkId
+		owner.keychain = pinned.keychain
+		directory = pinned
+	}
+	store.directory = directory
+	return &agentsPersonSeen{owner: owner, store: store}, nil
+}
+
+// Rechecks ownership before making a captured claim current. It does not choose another store for the claim.
+func (self *AgentPersonWatch) checkSeenOwner(owner agentsPersonSeenOwner) error {
+	place, err := self.client.placeWithRepo()
+	if err != nil {
+		return err
+	}
+	if place.sidecarId != owner.sidecar || place.memberId != owner.member || place.agentsRepoId != owner.repo {
+		return errAgentsPersonSeenOwnerChanged
+	}
+	if owner.keychain != nil {
+		identity := agentsPersonSeenIdentity(place, owner.keychain.instance)
+		if identity == nil || identity.NetworkId != owner.network {
+			return errAgentsPersonSeenOwnerChanged
+		}
+		return owner.keychain.requireOpen()
+	}
+	return nil
+}
+
+func agentsPersonBaselineExists(directory agentsTakenDirectoryAccess) (bool, error) {
 	reader, err := directory.Open(agentsPersonBaselineFile)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return false, nil
@@ -437,8 +560,8 @@ func agentsPersonBaselineExists(directory SidecarStore) (bool, error) {
 }
 
 // Publishes the first baseline once the admitted silent seen write has committed.
-func (self *AgentPersonWatch) finishBaseline(directory SidecarStore, seen *agentsStoreTaken) error {
-	if err := self.retryBaselineMarker(seen); err != nil {
+func (self *AgentPersonWatch) finishBaseline(seen *agentsPersonSeen) error {
+	if err := self.retrySeenMarkers(seen.owner); err != nil {
 		return err
 	}
 	client := self.client
@@ -447,12 +570,16 @@ func (self *AgentPersonWatch) finishBaseline(directory SidecarStore, seen *agent
 	if err := self.ctx.Err(); err != nil {
 		return err
 	}
+	if err := self.checkSeenOwner(seen.owner); err != nil {
+		return err
+	}
+	directory := seen.store.directory
 	baselined, err := agentsPersonBaselineExists(directory)
 	if err != nil || baselined {
 		return err
 	}
-	if _, pending := client.baselineMessageWithLock(); pending != nil {
-		self.waitForBaselineWrite(pending)
+	if pending := client.baselineMessageWithLock(seen.owner); pending != nil {
+		self.waitForSeenWrite(pending)
 		return nil
 	}
 	writer, err := directory.Create(agentsPersonBaselineFile)
@@ -476,15 +603,19 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		return err
 	}
 	client := self.client
-	baselined, directory, err := self.baselined()
+	seen, err := self.personSeen(place)
 	if err != nil {
 		return err
 	}
-	seen := &agentsStoreTaken{client: client}
-	if !baselined {
-		if err := self.retryBaselineMarker(seen); err != nil {
-			return err
-		}
+	baselined, err := agentsPersonBaselineExists(seen.store.directory)
+	if err != nil {
+		return err
+	}
+	if err := self.retireOtherSeenOwners(seen.owner); err != nil {
+		return err
+	}
+	if err := self.retrySeenMarkers(seen.owner); err != nil {
+		return err
 	}
 	repoIds, err := agentsMemberRepos(ctx, client, place)
 	if err != nil {
@@ -513,7 +644,7 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 				continue
 			}
 			for _, message := range thread.Messages {
-				waiting, err := self.takeMessage(seen, message, person, directory, baselined)
+				waiting, err := self.takeMessage(seen, message, person, baselined)
 				if err != nil {
 					return err
 				}
@@ -525,13 +656,14 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		}
 	}
 	if !baselined && firstErr == nil && !waitingForDelivery {
-		return self.finishBaseline(directory, seen)
+		return self.finishBaseline(seen)
 	}
 	return firstErr
 }
 
 // The same thread and message identity the durable seen record uses.
 type agentsPersonMessageKey struct {
+	owner   agentsPersonSeenOwner
 	thread  AgentThreadId
 	message AgentMessageId
 }
@@ -541,6 +673,8 @@ type agentsPersonMessageClaim struct {
 	busy          bool
 	delivered     bool
 	baselineWrite bool
+	retired       bool
+	directory     agentsTakenDirectoryAccess
 	waiters       map[*AgentPersonWatch]struct{}
 }
 
@@ -552,13 +686,53 @@ func (self *agentsPersonMessageClaim) addWaiter(watch *AgentPersonWatch) {
 	self.waiters[watch] = struct{}{}
 }
 
+// An authenticated replacement retires old claims explicitly. A temporarily unavailable place or store never
+// reaches this point. A callback there can return, but its claim can no longer commit.
+func (self *AgentPersonWatch) retireOtherSeenOwners(owner agentsPersonSeenOwner) error {
+	client := self.client
+	client.takenLock.Lock()
+	defer client.takenLock.Unlock()
+	if err := self.ctx.Err(); err != nil {
+		return err
+	}
+	if err := self.checkSeenOwner(owner); err != nil {
+		return err
+	}
+	replaced := false
+	for key, claim := range client.personMessageClaims {
+		if key.owner == owner || claim.retired {
+			continue
+		}
+		replaced = true
+		if claim.busy {
+			claim.retired = true
+		} else {
+			delete(client.personMessageClaims, key)
+		}
+		for waiter := range claim.waiters {
+			waiter.signal()
+		}
+		claim.waiters = nil
+	}
+	if replaced {
+		return errAgentsPersonSeenOwnerChanged
+	}
+	return nil
+}
+
 // Reads the durable marker and takes the delivery claim together, so watches cannot both take an unread message.
 func (self *AgentPersonWatch) claimMessage(seen *agentsStoreTaken, key agentsPersonMessageKey) (*agentsPersonMessageClaim, bool, error) {
 	client := self.client
 	client.takenLock.Lock()
 	defer client.takenLock.Unlock()
+	if err := self.checkSeenOwner(key.owner); err != nil {
+		return nil, false, err
+	}
 	claim := client.personMessageClaims[key]
 	if claim != nil {
+		if claim.retired {
+			return nil, false, errAgentsPersonSeenOwnerChanged
+		}
 		if claim.busy {
 			claim.addWaiter(self)
 			return nil, true, nil
@@ -568,7 +742,15 @@ func (self *AgentPersonWatch) claimMessage(seen *agentsStoreTaken, key agentsPer
 		if err != nil || taken[key.message.String()] {
 			return nil, false, err
 		}
-		claim = &agentsPersonMessageClaim{}
+		// A delivered marker failure stops new admissions until it settles. Only callbacks that already
+		// hold a claim can add debt now, so it cannot grow with subsequent unread messages.
+		for pendingKey, pending := range client.personMessageClaims {
+			if pendingKey.owner == key.owner && pending.delivered && !pending.retired {
+				self.waitForSeenWrite(pending)
+				return nil, true, nil
+			}
+		}
+		claim = &agentsPersonMessageClaim{directory: seen.directory}
 		if client.personMessageClaims == nil {
 			client.personMessageClaims = map[agentsPersonMessageKey]*agentsPersonMessageClaim{}
 		}
@@ -579,18 +761,18 @@ func (self *AgentPersonWatch) claimMessage(seen *agentsStoreTaken, key agentsPer
 }
 
 // The client admits one silent seen write at a time while its baseline is missing.
-func (self *AgentsClient) baselineMessageWithLock() (agentsPersonMessageKey, *agentsPersonMessageClaim) {
+func (self *AgentsClient) baselineMessageWithLock(owner agentsPersonSeenOwner) *agentsPersonMessageClaim {
 	for key, claim := range self.personMessageClaims {
-		if claim.baselineWrite {
-			return key, claim
+		if key.owner == owner && claim.baselineWrite && !claim.retired {
+			return claim
 		}
 	}
-	return agentsPersonMessageKey{}, nil
+	return nil
 }
 
 // An active write will wake this watch. An unowned write must be picked up on the next pass.
 // The caller holds takenLock.
-func (self *AgentPersonWatch) waitForBaselineWrite(claim *agentsPersonMessageClaim) {
+func (self *AgentPersonWatch) waitForSeenWrite(claim *agentsPersonMessageClaim) {
 	if claim.busy {
 		claim.addWaiter(self)
 	} else {
@@ -599,50 +781,68 @@ func (self *AgentPersonWatch) waitForBaselineWrite(claim *agentsPersonMessageCla
 }
 
 // Rechecks the baseline after the message was read and admits a silent write before publication.
-func (self *AgentPersonWatch) baselineForMessage(directory SidecarStore, claim *agentsPersonMessageClaim) (baselined, waiting bool, err error) {
+func (self *AgentPersonWatch) baselineForMessage(key agentsPersonMessageKey, claim *agentsPersonMessageClaim) (baselined, waiting bool, err error) {
 	self.client.takenLock.Lock()
 	defer self.client.takenLock.Unlock()
-	baselined, err = agentsPersonBaselineExists(directory)
+	if claim.retired {
+		return false, false, errAgentsPersonSeenOwnerChanged
+	}
+	baselined, err = agentsPersonBaselineExists(claim.directory)
 	if err != nil || baselined {
 		return baselined, false, err
 	}
-	if _, pending := self.client.baselineMessageWithLock(); pending != nil {
-		self.waitForBaselineWrite(pending)
+	if pending := self.client.baselineMessageWithLock(key.owner); pending != nil {
+		self.waitForSeenWrite(pending)
 		return false, true, nil
 	}
 	claim.baselineWrite = true
 	return false, false, nil
 }
 
-// Settles a silent seen write by its exact identity, even if the current listing omits the message.
-func (self *AgentPersonWatch) retryBaselineMarker(seen *agentsStoreTaken) error {
+// Settles an owed seen write by identity against the captured directory, even if its message is absent from the list.
+func (self *AgentPersonWatch) retrySeenMarkers(owner agentsPersonSeenOwner) error {
 	client := self.client
-	client.takenLock.Lock()
-	key, claim := client.baselineMessageWithLock()
-	if claim == nil || claim.busy {
+	for {
+		if err := self.ctx.Err(); err != nil {
+			return err
+		}
+		var key agentsPersonMessageKey
+		var claim *agentsPersonMessageClaim
+		client.takenLock.Lock()
+		for pendingKey, pending := range client.personMessageClaims {
+			if pendingKey.owner == owner && !pending.busy && !pending.retired && (pending.delivered || pending.baselineWrite) {
+				key, claim = pendingKey, pending
+				claim.busy = true
+				break
+			}
+		}
 		client.takenLock.Unlock()
-		return nil
+		if claim == nil {
+			return nil
+		}
+		if err := self.releaseMessage(key, claim, claim.delivered, true); err != nil {
+			return err
+		}
 	}
-	claim.busy = true
-	client.takenLock.Unlock()
-
-	marked := false
-	defer func() { self.releaseMessage(key, claim, false, marked) }()
-	if err := self.ctx.Err(); err != nil {
-		return err
-	}
-	err := seen.Take(agentsPersonSeenName, key.thread, key.message)
-	marked = err == nil
-	return err
 }
 
-// Releases the active owner. Failed markers retain the silent or delivered disposition for the next attempt.
-func (self *AgentPersonWatch) releaseMessage(key agentsPersonMessageKey, claim *agentsPersonMessageClaim, delivered, marked bool) {
+// Completes the claim without changing stores. A failed commit and the debt it creates are published together.
+func (self *AgentPersonWatch) releaseMessage(key agentsPersonMessageKey, claim *agentsPersonMessageClaim, delivered, write bool) error {
 	client := self.client
 	client.takenLock.Lock()
+	var err error
+	if claim.retired {
+		err = errAgentsPersonSeenOwnerChanged
+	} else if write {
+		err = self.checkSeenOwner(key.owner)
+		if err == nil {
+			seen := &agentsStoreTaken{client: client, directory: claim.directory}
+			err = seen.takeWithLock(agentsPersonSeenName, key.thread, key.message)
+		}
+	}
 	waiters := claim.waiters
 	claim.waiters = nil
-	if !marked && (delivered || claim.baselineWrite) {
+	if !claim.retired && (!write || err != nil) && (delivered || claim.baselineWrite) {
 		claim.busy = false
 		claim.delivered = delivered
 	} else {
@@ -652,6 +852,7 @@ func (self *AgentPersonWatch) releaseMessage(key agentsPersonMessageKey, claim *
 	for waiter := range waiters {
 		waiter.signal()
 	}
+	return err
 }
 
 // A closed watch no longer needs another pass after a competing callback finishes.
@@ -664,19 +865,23 @@ func (self *AgentPersonWatch) dropMessageWaits() {
 }
 
 // Delivers one claimed message and commits its seen marker. A concurrent claim holds the rest of this thread.
-func (self *AgentPersonWatch) takeMessage(seen *agentsStoreTaken, read *AgentMessageRead, person AgentName, directory SidecarStore, baselined bool) (bool, error) {
+func (self *AgentPersonWatch) takeMessage(seen *agentsPersonSeen, read *AgentMessageRead, person AgentName, baselined bool) (bool, error) {
 	if err := self.ctx.Err(); err != nil {
 		return false, err
 	}
-	key := agentsPersonMessageKey{thread: read.Message.Thread, message: read.Message.Id}
-	claim, waiting, err := self.claimMessage(seen, key)
+	key := agentsPersonMessageKey{owner: seen.owner, thread: read.Message.Thread, message: read.Message.Id}
+	claim, waiting, err := self.claimMessage(&seen.store, key)
 	if claim == nil {
 		return waiting, err
 	}
-	delivered, marked := claim.delivered, false
-	defer func() { self.releaseMessage(key, claim, delivered, marked) }()
+	delivered, finished := claim.delivered, false
+	defer func() {
+		if !finished {
+			self.releaseMessage(key, claim, delivered, false)
+		}
+	}()
 	if !delivered && !baselined && !claim.baselineWrite {
-		baselined, waiting, err = self.baselineForMessage(directory, claim)
+		baselined, waiting, err = self.baselineForMessage(key, claim)
 		if waiting || err != nil {
 			return waiting, err
 		}
@@ -698,11 +903,8 @@ func (self *AgentPersonWatch) takeMessage(seen *agentsStoreTaken, read *AgentMes
 	if !delivered && self.ctx.Err() != nil {
 		return false, self.ctx.Err()
 	}
-	if err := seen.Take(agentsPersonSeenName, key.thread, key.message); err != nil {
-		return false, err
-	}
-	marked = true
-	return false, nil
+	finished = true
+	return false, self.releaseMessage(key, claim, delivered, true)
 }
 
 // The notification a message gives: another sender's message to the person's me, to one of the member's agents or to

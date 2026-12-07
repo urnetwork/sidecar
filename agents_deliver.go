@@ -116,14 +116,24 @@ type AgentTakenRecord interface {
 // The taken directory of the agents store: taken/<name>/<thread>.json, the ids taken in the thread.
 const agentsTakenDirectory = "taken"
 
+// A directory capability for the sealed seen records of one reader.
+type agentsTakenDirectoryAccess interface {
+	Open(name string) (io.ReadCloser, error)
+	Create(name string) (SidecarStoreWriter, error)
+}
+
 // The device's own taken record, in its sealed store, until CTXH's session entries are wired (see the file header).
 // Every record over one client serializes on the client's takenLock, so two of them never lose each other's takes.
 type agentsStoreTaken struct {
-	client *AgentsClient
+	client    *AgentsClient
+	directory agentsTakenDirectoryAccess
 }
 
 // The record's file of agent's thread.
-func (self *agentsStoreTaken) file(agent AgentName) (SidecarStore, error) {
+func (self *agentsStoreTaken) file(agent AgentName) (agentsTakenDirectoryAccess, error) {
+	if self.directory != nil {
+		return self.directory, nil
+	}
 	if self.client.args.Store == nil {
 		return nil, ErrAgentsOutboxUnavailable
 	}
@@ -178,6 +188,10 @@ func (self *agentsStoreTaken) Taken(agent AgentName, thread AgentThreadId, id Ag
 func (self *agentsStoreTaken) Take(agent AgentName, thread AgentThreadId, id AgentMessageId) error {
 	self.client.takenLock.Lock()
 	defer self.client.takenLock.Unlock()
+	return self.takeWithLock(agent, thread, id)
+}
+
+func (self *agentsStoreTaken) takeWithLock(agent AgentName, thread AgentThreadId, id AgentMessageId) error {
 	taken, err := self.readWithLock(agent, thread)
 	if err != nil {
 		return err

@@ -104,6 +104,15 @@ func (self *testAgentsPersonStateEnv) requireQuiet() {
 	}
 }
 
+func testAgentsPersonBaselined(watch *AgentPersonWatch) (bool, error) {
+	seen := &agentsStoreTaken{client: watch.client}
+	directory, err := seen.file(agentsPersonSeenName)
+	if err != nil {
+		return false, err
+	}
+	return agentsPersonBaselineExists(directory)
+}
+
 // The 15-minute edge wakes the person's listener even during the inbox pause, using the verified push time.
 func TestAgentsPersonStateWakesAtExpiry(t *testing.T) {
 	env := newTestAgentsPersonStateEnv(t)
@@ -433,7 +442,7 @@ func TestAgentsPersonWatchRefusedAdmissionKeepsInboxUnread(t *testing.T) {
 			default:
 				t.Fatal("the refused watch was left running")
 			}
-			if got, _, err := prepared.baselined(); err != nil || got != test.baselined {
+			if got, err := testAgentsPersonBaselined(prepared); err != nil || got != test.baselined {
 				t.Fatalf("the refused watch changed the baseline to %t, %v", got, err)
 			}
 			seen := &agentsStoreTaken{client: env.reader}
@@ -531,7 +540,7 @@ func TestAgentsPersonWatchCloseJoinsAdmittedStartup(t *testing.T) {
 	case <-env.ctx.Done():
 		t.Fatal("the admitted startup did not return")
 	}
-	if baselined, _, err := watch.baselined(); err != nil || baselined {
+	if baselined, err := testAgentsPersonBaselined(watch); err != nil || baselined {
 		t.Fatalf("the canceled startup took a baseline: %t, %v", baselined, err)
 	}
 	if got := env.world.watcherCount(env.world.agentsRepo().repoId); got != 0 {
@@ -705,6 +714,13 @@ func (self testAgentsPersonSeenWriter) Commit() error {
 func TestAgentsPersonWatchRetriesSeenCommitAfterDelivery(t *testing.T) {
 	env := newTestAgentsPersonStateEnv(t)
 	message := env.openUnreadThread()
+	if _, err := env.writer.Register(env.ctx, &AgentRegisterArgs{Name: "reviewer", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	repoId, err := env.reader.AgentRepo(env.ctx, "builder")
+	if err != nil {
+		t.Fatal(err)
+	}
 	threadId, err := ParseAgentThreadId(message.Thread)
 	if err != nil {
 		t.Fatal(err)
@@ -713,18 +729,34 @@ func TestAgentsPersonWatchRetriesSeenCommitAfterDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var hideOriginal atomic.Bool
+	repo := env.reader.args.Repo
+	env.reader.args.Repo = func(id Id) AgentsRepoAccess {
+		access := repo(id)
+		if id != repoId {
+			return access
+		}
+		return testAgentsPersonBaselineRepo{
+			AgentsRepoAccess: access, agentsRepoSubscriber: access.(agentsRepoSubscriber),
+			listInbox: func(context.Context) bool { return !hideOriginal.Load() },
+		}
+	}
+
 	commitFailed := errors.New("seen marker commit failed")
-	var firstAttempt sync.Once
+	var allowCommit atomic.Bool
+	var attempts atomic.Int32
 	store := env.reader.args.Store
 	env.reader.args.Store = func() (SidecarStore, error) {
 		current, err := store()
-		if err != nil {
-			return nil, err
+		if err != nil || hideOriginal.Load() {
+			return current, err
 		}
 		return testAgentsPersonSeenStore{SidecarStore: current, name: message.Thread + ".json", refuse: func() error {
-			var refused error
-			firstAttempt.Do(func() { refused = commitFailed })
-			return refused
+			attempts.Add(1)
+			if !allowCommit.Load() {
+				return commitFailed
+			}
+			return nil
 		}}, nil
 	}
 	received := make(chan string, 4)
@@ -740,11 +772,226 @@ func TestAgentsPersonWatchRetriesSeenCommitAfterDelivery(t *testing.T) {
 		t.Fatalf("the failed marker appeared committed: %t, %v", taken, err)
 	}
 	first.Close()
-	_, passed = env.beginDelivery(nil, deliver)
-	env.awaitDeliveryPass(passed, nil)
+	hideOriginal.Store(true)
+	fresh, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{To: "reviewer", Body: "new thread"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, passed := env.beginDelivery(nil, deliver)
+	env.awaitDeliveryPass(passed, commitFailed)
 	testAgentsPersonExpectMessages(t, received)
+
+	clock := env.world.timers
+	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(env.world.settings.WatchRetryWait - time.Nanosecond)
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("the replacement retried before its backoff elapsed: %d attempts", got)
+	}
+	allowCommit.Store(true)
+	clock.Advance(time.Nanosecond)
+	env.awaitDeliveryPass(passed, nil)
+	if got := attempts.Load(); got != 3 {
+		t.Fatalf("the omitted message should have one successful retry on its original directory, got %d attempts", got)
+	}
+	testAgentsPersonExpectMessages(t, received, fresh.Id)
 	if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || !taken {
 		t.Fatalf("the accepted marker was not retried: %t, %v", taken, err)
+	}
+	hideOriginal.Store(false)
+	replacement.Poke()
+	env.awaitDeliveryPass(passed, nil)
+	testAgentsPersonExpectMessages(t, received)
+}
+
+// An unavailable replacement store leaves the old claim in place. A verified replacement can retire it while
+// its callback is still running, and the callback's return cannot write a seen marker into either enrollment.
+func TestAgentsPersonWatchRetiresSeenClaimOnVerifiedReplacement(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	message := env.openUnreadThread()
+	threadId, err := ParseAgentThreadId(message.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageId, err := ParseAgentMessageId(message.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternate := env.world.client(env.world.otherDevice)
+	if _, err := alternate.Register(env.ctx, &AgentRegisterArgs{Name: "reviewer", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	place, err := env.reader.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared := &AgentPersonWatch{client: env.reader, ctx: env.ctx}
+	old, err := prepared.personSeen(place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replace, available atomic.Bool
+	env.reader.args.Self = func() (Id, error) {
+		if replace.Load() {
+			return env.world.otherDevice, nil
+		}
+		return env.world.phone, nil
+	}
+	initial := env.reader.args.Store
+	env.reader.args.Store = func() (SidecarStore, error) {
+		if !replace.Load() {
+			return initial()
+		}
+		if !available.Load() {
+			return nil, ErrSidecarStoreLocked
+		}
+		return alternate.args.Store()
+	}
+
+	admitted := make(chan string, 1)
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	original, originalPass := env.beginDelivery(nil, func(message *AgentThreadMessage, _ *AgentNotification) error {
+		admitted <- message.IdHex
+		<-release
+		return nil
+	})
+	select {
+	case id := <-admitted:
+		if id != message.Id {
+			t.Fatalf("the first watch admitted %s, want %s", id, message.Id)
+		}
+	case <-env.ctx.Done():
+		t.Fatal("the first callback did not start")
+	}
+	unexpected := make(chan string, 4)
+	replacement, replacementPass := env.beginDelivery(nil, func(message *AgentThreadMessage, _ *AgentNotification) error {
+		unexpected <- message.IdHex
+		return nil
+	})
+	env.awaitDeliveryPass(replacementPass, nil)
+	key := agentsPersonMessageKey{owner: old.owner, thread: threadId, message: messageId}
+	requireHeld := func(retired bool) {
+		t.Helper()
+		env.reader.takenLock.Lock()
+		defer env.reader.takenLock.Unlock()
+		claim := env.reader.personMessageClaims[key]
+		if claim == nil || !claim.busy || claim.retired != retired {
+			t.Fatalf("the blocked callback should hold its claim with retired=%t", retired)
+		}
+	}
+
+	replace.Store(true)
+	replacement.Poke()
+	env.awaitDeliveryPass(replacementPass, ErrSidecarStoreLocked)
+	requireHeld(false)
+	clock := env.world.timers
+	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	available.Store(true)
+	clock.Advance(env.world.settings.WatchRetryWait)
+	env.awaitDeliveryPass(replacementPass, errAgentsPersonSeenOwnerChanged)
+	requireHeld(true)
+
+	resume()
+	env.awaitDeliveryPass(originalPass, errAgentsPersonSeenOwnerChanged)
+	original.Close()
+	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(env.world.settings.WatchRetryWait)
+	env.awaitDeliveryPass(replacementPass, nil)
+	if baselined, err := testAgentsPersonBaselined(replacement); err != nil || !baselined {
+		t.Fatalf("the replacement did not establish its own baseline: %t, %v", baselined, err)
+	}
+	current := &agentsStoreTaken{client: env.reader}
+	for _, store := range []*agentsStoreTaken{&old.store, current} {
+		if taken, err := store.Taken(agentsPersonSeenName, threadId, messageId); err != nil || taken {
+			t.Fatalf("the retired callback changed a seen record: %t, %v", taken, err)
+		}
+	}
+	testAgentsPersonExpectMessages(t, unexpected)
+	env.reader.takenLock.Lock()
+	defer env.reader.takenLock.Unlock()
+	if _, retained := env.reader.personMessageClaims[key]; retained {
+		t.Fatal("the finished retired callback left a claim")
+	}
+}
+
+// Even the same network path must not follow re-enrollment to a new keychain. That also applies to a writer
+// which the old enrollment opened before its keychain closed.
+func TestAgentsPersonSeenMarkerRefusesReplacementKeychain(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	store := storeOf(t, instance, testNetworkId, agentsStoreName)
+	client := &AgentsClient{args: &AgentsClientArgs{Store: func() (SidecarStore, error) { return store, nil }}}
+	prepared := &AgentPersonWatch{client: client, ctx: t.Context()}
+	repoId := NewId()
+	enrollment := instance.Networks()[0]
+	evs := &EvsClient{args: &EvsClientArgs{
+		NetworkId: testNetworkId,
+		Store:     store,
+		Identity: func() *SidecarIdentity {
+			return &SidecarIdentity{
+				NetworkId: testNetworkId, SidecarId: enrollment.SidecarId, ClientId: enrollment.ClientId, Generation: 1,
+			}
+		},
+	}}
+	place := &agentsPlace{
+		sidecarId: enrollment.SidecarId, memberId: NewId(), agentsRepoId: repoId,
+		agentsRepo: &EvsRepo{client: evs, repoId: repoId},
+		authority:  &agentsStateAuthority{state: &ConfigState{networkId: testNetworkId}},
+	}
+	old, err := prepared.personSeen(place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, message := AgentThreadId{1}, AgentMessageId{2}
+	writer, err := old.store.directory.Create(thread.String() + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := io.WriteString(writer, `["`+message.String()+`"]`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := instance.forgetNetwork(testNetworkId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := instance.createKeychain(testNetworkId); err != nil {
+		t.Fatal(err)
+	}
+	if seen, err := prepared.personSeen(place); !errors.Is(err, errAgentsPersonSeenOwnerChanged) || seen != nil {
+		t.Fatalf("the empty keychain looked like a verified enrollment: %v", err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
+	enrollment = instance.Networks()[0]
+	place.sidecarId = enrollment.SidecarId
+	fresh, err := prepared.personSeen(place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.owner.keychain == old.owner.keychain {
+		t.Fatal("the replacement retained the old keychain")
+	}
+	if err := writer.Commit(); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("the writer from the previous keychain committed with %v", err)
+	}
+	if writer, err := old.store.directory.Create(agentsPersonBaselineFile); !errors.Is(err, ErrSidecarStoreLocked) || writer != nil {
+		t.Fatalf("the previous keychain admitted a new writer: %v", err)
+	}
+	record := &fresh.store
+	if taken, err := record.Taken(agentsPersonSeenName, thread, message); err != nil || taken {
+		t.Fatalf("the old marker reached the replacement keychain: %t, %v", taken, err)
+	}
+	if err := record.Take(agentsPersonSeenName, thread, message); err != nil {
+		t.Fatal(err)
+	}
+	if taken, err := record.Taken(agentsPersonSeenName, thread, message); err != nil || !taken {
+		t.Fatalf("the current keychain did not record its marker: %t, %v", taken, err)
 	}
 }
 
@@ -783,7 +1030,7 @@ func TestAgentsPersonWatchDeliversPushAfterConcurrentBaseline(t *testing.T) {
 	}
 	second, secondPassed := env.beginDelivery(nil, deliver)
 	env.awaitDeliveryPass(secondPassed, nil)
-	if baselined, _, err := second.baselined(); err != nil || !baselined {
+	if baselined, err := testAgentsPersonBaselined(second); err != nil || !baselined {
 		t.Fatalf("the second watch did not take the empty baseline: %t, %v", baselined, err)
 	}
 	second.Close()
@@ -806,34 +1053,43 @@ func TestAgentsPersonWatchBaselineWaitsForSilentSeenWrite(t *testing.T) {
 	env := newTestAgentsPersonStateEnv(t)
 	env.world.settings.WatchPassMinInterval = 0
 	silent := &AgentPersonWatch{client: env.reader, ctx: env.ctx}
-	baselined, directory, err := silent.baselined()
+	place, err := env.reader.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, err := silent.personSeen(place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baselined, err := agentsPersonBaselineExists(seen.store.directory)
 	if err != nil || baselined {
 		t.Fatalf("the inbox should start without a baseline: %t, %v", baselined, err)
 	}
-	seen := &agentsStoreTaken{client: env.reader}
-	key := agentsPersonMessageKey{thread: AgentThreadId{1}, message: AgentMessageId{1}}
-	claim, waiting, err := silent.claimMessage(seen, key)
+	key := agentsPersonMessageKey{owner: seen.owner, thread: AgentThreadId{1}, message: AgentMessageId{1}}
+	claim, waiting, err := silent.claimMessage(&seen.store, key)
 	if err != nil || waiting || claim == nil {
 		t.Fatalf("the silent claim was refused: %+v, %t, %v", claim, waiting, err)
 	}
-	marked := false
-	settled := sync.OnceFunc(func() { silent.releaseMessage(key, claim, false, marked) })
-	defer settled()
-	if baselined, waiting, err := silent.baselineForMessage(directory, claim); err != nil || baselined || waiting {
+	released := false
+	defer func() {
+		if !released {
+			silent.releaseMessage(key, claim, false, false)
+		}
+	}()
+	if baselined, waiting, err := silent.baselineForMessage(key, claim); err != nil || baselined || waiting {
 		t.Fatalf("the message should precede the baseline: %t, %t, %v", baselined, waiting, err)
 	}
 	publisher, passed := env.beginDelivery(nil, nil)
 	env.awaitDeliveryPass(passed, nil)
-	if baselined, _, err := publisher.baselined(); err != nil || baselined {
+	if baselined, err := testAgentsPersonBaselined(publisher); err != nil || baselined {
 		t.Fatalf("the baseline passed an unsettled silent write: %t, %v", baselined, err)
 	}
-	if err := seen.Take(agentsPersonSeenName, key.thread, key.message); err != nil {
+	released = true
+	if err := silent.releaseMessage(key, claim, false, true); err != nil {
 		t.Fatal(err)
 	}
-	marked = true
-	settled()
 	env.awaitDeliveryPass(passed, nil)
-	if baselined, _, err := publisher.baselined(); err != nil || !baselined {
+	if baselined, err := testAgentsPersonBaselined(publisher); err != nil || !baselined {
 		t.Fatalf("the baseline did not publish after the write: %t, %v", baselined, err)
 	}
 }
@@ -934,7 +1190,7 @@ func TestAgentsPersonWatchBaselineRetriesFailedSilentMarker(t *testing.T) {
 	hideHistory.Store(true)
 	resume()
 	env.awaitDeliveryPass(publishing, commitFailed)
-	if baselined, _, err := publisher.baselined(); err != nil || baselined {
+	if baselined, err := testAgentsPersonBaselined(publisher); err != nil || baselined {
 		t.Fatalf("the baseline passed a failed silent marker: %t, %v", baselined, err)
 	}
 	testAgentsPersonExpectMessages(t, received)
@@ -957,7 +1213,7 @@ func TestAgentsPersonWatchBaselineRetriesFailedSilentMarker(t *testing.T) {
 	if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || !taken {
 		t.Fatalf("the omitted historical marker was not committed: %t, %v", taken, err)
 	}
-	if baselined, _, err := publisher.baselined(); err != nil || !baselined {
+	if baselined, err := testAgentsPersonBaselined(publisher); err != nil || !baselined {
 		t.Fatalf("the baseline did not finish after the retry: %t, %v", baselined, err)
 	}
 	hideHistory.Store(false)
