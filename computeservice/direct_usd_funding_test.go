@@ -48,6 +48,15 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 	noId.EntryId = operator.Id{}
 	negative := low
 	negative.AmountNanoUsd = -dollar
+	reviewText := "synthetic review"
+	withDay := low
+	withDay.Day = &now
+	withNote := low
+	withNote.Note = &reviewText
+	withReviewedTime := low
+	withReviewedTime.ReviewedTime = &now
+	withReviewReference := low
+	withReviewReference.ReviewReference = &reviewText
 
 	cases := []struct {
 		name      string
@@ -68,6 +77,10 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 		{name: "treasury review", balance: &review, wantError: true},
 		{name: "observation without identity", balance: &noId, wantError: true},
 		{name: "negative prepaid balance", balance: &negative, wantError: true},
+		{name: "balance with a review day", balance: &withDay, wantError: true},
+		{name: "balance with a review note", balance: &withNote, wantError: true},
+		{name: "balance with a review time", balance: &withReviewedTime, wantError: true},
+		{name: "balance with a review reference", balance: &withReviewReference, wantError: true},
 	}
 	for _, c := range cases {
 		plan, err := computeservice.PlanComputeDirectUSDFunding(now, forecast, c.balance, lead, maxBalanceAge)
@@ -102,6 +115,14 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 	if err != nil || fractional.Status != computeservice.ComputeDirectUSDFundingTopUp ||
 		fractional.AlertBelowNanoUsd != 2 || fractional.TargetNanoUsd != 3 || fractional.TopUpNanoUsd != 2 {
 		t.Errorf("a fractional alert floor: got %+v, %v", fractional, err)
+	}
+
+	exactLimit := *forecast
+	exactLimit.DailyNanoUsd = math.MaxInt64 / 7
+	largest, err := computeservice.PlanComputeDirectUSDFunding(now, &exactLimit, &empty, 4*24*time.Hour, maxBalanceAge)
+	if err != nil || largest.Status != computeservice.ComputeDirectUSDFundingTopUp ||
+		largest.BalanceEntryId != observationId || largest.TargetNanoUsd != math.MaxInt64 || largest.TopUpNanoUsd != math.MaxInt64 {
+		t.Errorf("the largest representable target: got %+v, %v", largest, err)
 	}
 
 	hugeForecast := *forecast

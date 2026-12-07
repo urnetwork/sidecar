@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
@@ -53,10 +54,13 @@ func PlanComputeDirectUSDFunding(now time.Time, forecast *ComputeTreasuryForecas
 	if now.IsZero() || maxBalanceAge <= 0 || railLead < 0 || time.Duration(math.MaxInt64)-3*computeTreasuryDay < railLead {
 		return ComputeDirectUSDFundingPlan{}, fmt.Errorf("%w: invalid observation or rail timing", ErrComputeDirectUSDFundingInput)
 	}
-	target := computeTreasuryScale(forecast.DailyNanoUsd, int64(railLead+3*computeTreasuryDay), int64(computeTreasuryDay))
-	if target == math.MaxInt64 {
+	// Round down as in the treasury forecast, checking the exact result before conversion.
+	target := new(big.Int).Mul(big.NewInt(forecast.DailyNanoUsd), big.NewInt(int64(railLead+3*computeTreasuryDay)))
+	target.Quo(target, big.NewInt(int64(computeTreasuryDay)))
+	if !target.IsInt64() {
 		return ComputeDirectUSDFundingPlan{}, fmt.Errorf("%w: the target exceeds the funding range", ErrComputeDirectUSDFundingInput)
 	}
+	targetNanoUsd := target.Int64()
 	alertUnder := railLead + 36*time.Hour
 	floor := computeTreasuryScale(forecast.DailyNanoUsd, int64(alertUnder), int64(computeTreasuryDay))
 	// The first whole nano-USD amount that lasts to the alert boundary.
@@ -66,14 +70,15 @@ func PlanComputeDirectUSDFunding(now time.Time, forecast *ComputeTreasuryForecas
 	plan := ComputeDirectUSDFundingPlan{
 		Status:            ComputeDirectUSDFundingNeedsBalance,
 		AlertBelowNanoUsd: floor,
-		TargetNanoUsd:     target,
+		TargetNanoUsd:     targetNanoUsd,
 	}
 	if balance == nil {
 		return plan, nil
 	}
 	if balance.EntryId == (operator.Id{}) || balance.Provider != int16(provider) ||
 		balance.Kind != model.ComputeProviderLedgerBalance || balance.EntryTime.IsZero() ||
-		now.Before(balance.EntryTime) || balance.AmountNanoUsd < 0 {
+		now.Before(balance.EntryTime) || balance.AmountNanoUsd < 0 ||
+		balance.Day != nil || balance.Note != nil || balance.ReviewedTime != nil || balance.ReviewReference != nil {
 		return ComputeDirectUSDFundingPlan{}, fmt.Errorf("%w: invalid provider balance observation", ErrComputeDirectUSDFundingInput)
 	}
 	if maxBalanceAge <= now.Sub(balance.EntryTime) {
@@ -83,7 +88,7 @@ func PlanComputeDirectUSDFunding(now time.Time, forecast *ComputeTreasuryForecas
 	plan.Status = ComputeDirectUSDFundingSufficient
 	if balance.AmountNanoUsd < floor {
 		plan.Status = ComputeDirectUSDFundingTopUp
-		plan.TopUpNanoUsd = target - balance.AmountNanoUsd
+		plan.TopUpNanoUsd = targetNanoUsd - balance.AmountNanoUsd
 	}
 	return plan, nil
 }
