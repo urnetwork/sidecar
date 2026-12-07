@@ -1,0 +1,281 @@
+//go:build !ios_extension
+
+// Merges by kind (§11.12's merge table, D-EVS-78, D-UI-6; FS-133): a clash's merge writes the source's content into
+// the destination's repo through this device, which reads both stores.
+//
+//	registry  RegisterStorageMerge(kind, merge), one merge per RepoKind. A kind with none offers keep both and skip
+//	          alone, and a singleton skip alone, so no clash offers a merge that is not built: never a false merge.
+//	          This track registers general (file-mode refs file by file, git-mode refs' branches beside the
+//	          destination's; storage_migrate_merge_files.go, storage_migrate_merge_git.go), config (ST9's review;
+//	          storage_migrate_merge_config.go), mailcfg (the union, the destination's record kept) and agents (the
+//	          union, D-SKILL-13's suffix). Mail, the vault and listeners register from their own tracks (M7, M13a)
+//	contract  every write a merge makes is create-only or held to the version it read (QD-721's IfVersion), so a rerun
+//	          after a kill takes what the last run wrote as its own; a merge that cannot take the repo whole answers
+//	          ErrStorageMergeRefused before it writes, and the engine reopens the clash without merge
+//	          (storage_migrate_clash.go's reopen)
+//	same id   a diverged repo of the same id merges by its kind's merge with Forks set: a general repo's replay
+//	          writes the source's versions past each ref's fork as a write queue would (storage_migrate_replay.go),
+//	          the union kinds take the union; a repo whose source extends the destination writes its later versions
+//	          by the same replay, its first version check that fails a destination that moved meanwhile
+//	          (ErrStorageMergeConflict), and a prefix writes nothing
+//	memory    a files merge and a replay read each version into a Blob (blob.go), never whole in memory past the
+//	          budget, and list a directory at a time: §11.15's working set; a mailcfg record and an agent's card are
+//	          read whole within RecordMaxByteCount, and a config's policies within ConfigPolicyMaxByteCount
+//
+// Each merge runs after the source's cut-over, so nothing the source takes meanwhile is left behind.
+//
+// Incomplete: where two repos merge, the source's id is moved to the destination's store with no repo there, so a
+// device's queued write for it fails at the holder's answer, as a write to a moved repo with no destination would.
+// StorageMergeSettings rides the engine's args: SidecarStorageMigrateSettings (settings_storage.go, outside this
+// track's files) does not carry it yet, so a host tunes it only through the engine. No child-process working-set
+// probe (sidecartest/heapprobe) measures these paths yet.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+var (
+	// The merge cannot take this repo whole: a ref or a file it has no way to carry, or a seam it needs not wired.
+	ErrStorageMergeRefused = errors.New("storage: the merge cannot take this repo whole")
+	// A same-id repo's destination moved since its clash was detected: a replay's version check refused.
+	ErrStorageMergeConflict = errors.New("storage: the destination moved since the clash was detected")
+)
+
+// The merges' limits (QD-702).
+type StorageMergeSettings struct {
+	// 64 KiB: the most bytes of a mailcfg record or an agent's card a merge reads, past which it refuses.
+	RecordMaxByteCount int64
+	// 1,000: the most items a config review offers, each a device name, a tag or a rule, past which the merge
+	// refuses: the review rides the migration's record (storage_migrate_record.go's 1 MiB bound).
+	ConfigItemMaxCount int
+	// 512 KiB: the most bytes of a config's policy source a config merge reads, past which it refuses: a merge holds
+	// both policies with their standardized copies and the merged one, so a policy at the ACL parse's own 4 MiB
+	// (AclPolicySettings.SourceMaxByteCount) would pass §11.15's working set.
+	ConfigPolicyMaxByteCount int64
+	// 160: the most bytes of a review item's label, the wizard's line.
+	ConfigLabelMaxByteCount int
+}
+
+// The merges' defaults.
+func DefaultStorageMergeSettings() *StorageMergeSettings {
+	return &StorageMergeSettings{
+		RecordMaxByteCount:       64 * 1024,
+		ConfigItemMaxCount:       1000,
+		ConfigPolicyMaxByteCount: 512 * 1024,
+		ConfigLabelMaxByteCount:  160,
+	}
+}
+
+// What a merge is given.
+type StorageMergeArgs struct {
+	MigrationId Id
+	Kind        protocol.RepoKind
+	// The source's repo and the destination's it merges into, each through this device's client of its store: one id
+	// for a same-id repo, whose Forks name each ref's last common version; nil Forks for two repos.
+	Source      *EvsRepo
+	Destination *EvsRepo
+	Forks       []*StorageMigrateFork
+	// Where each repo of the migration ends in the destination: its own id where it moves or is kept beside, the
+	// destination's repo it merges into, none where it is skipped. A record naming a repo (mailcfg's mailbox) follows.
+	Targets map[Id]Id
+	// The source's name in a suffix (storage_migrate_clash.go's label): the device's, "hosted" or "export 20 Nov".
+	SourceLabel string
+	// The mover's sealed store, which a merge's Blobs spill to.
+	Store SidecarStore
+	// The config merge's seam and the review items its config writer approved (storage_migrate_merge_config.go).
+	Config   StorageConfigMergeSeam
+	Approved []string
+	// A git merge's scratch directory and the system git (storage_migrate_merge_git.go).
+	ScratchDir string
+	GitPath    string
+	// A same-id replay's: whether a path both sides changed keeps both (a diverged repo's merge) or stops the replay
+	// as ErrStorageMergeConflict (a repo that extended the destination at its detection).
+	KeepBoth bool
+	Settings *StorageMergeSettings
+}
+
+// What a merge did, for the wizard's summary.
+type StorageMergeResult struct {
+	// Files and records written into the destination's repo, those written beside one of the destination's under
+	// the source's suffix, the destination's own kept where both held one, and git refs imported.
+	Written int
+	Beside  int
+	Kept    int
+	Refs    int
+}
+
+// A merge of one kind: see the file header's contract.
+type StorageMergeFunc func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error)
+
+// Merges by RepoKind. Safe for concurrent use.
+type StorageMergeRegistry struct {
+	stateLock sync.Mutex
+	byKind    map[protocol.RepoKind]StorageMergeFunc
+}
+
+// An empty registry: a kind with no merge offers none.
+func NewStorageMergeRegistry() *StorageMergeRegistry {
+	return &StorageMergeRegistry{byKind: map[protocol.RepoKind]StorageMergeFunc{}}
+}
+
+// Registers kind's merge, replacing any; nil removes it. The unspecified kind takes none.
+func (self *StorageMergeRegistry) Register(kind protocol.RepoKind, merge StorageMergeFunc) {
+	if kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if merge == nil {
+		delete(self.byKind, kind)
+		return
+	}
+	self.byKind[kind] = merge
+}
+
+// kind's merge, nil for none.
+func (self *StorageMergeRegistry) Lookup(kind protocol.RepoKind) StorageMergeFunc {
+	if self == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.byKind[kind]
+}
+
+// The kinds with a merge, in kind order.
+func (self *StorageMergeRegistry) Kinds() []protocol.RepoKind {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kinds := []protocol.RepoKind{}
+	for kind := range self.byKind {
+		kinds = append(kinds, kind)
+	}
+	slices.Sort(kinds)
+	return kinds
+}
+
+// A copy, which a caller extends without changing this one.
+func (self *StorageMergeRegistry) Clone() *StorageMergeRegistry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	copied := NewStorageMergeRegistry()
+	for kind, merge := range self.byKind {
+		copied.byKind[kind] = merge
+	}
+	return copied
+}
+
+// A git-mode ref's merge on the desktop legs (storage_migrate_merge_git.go), nil elsewhere, where a git ref refuses
+// its merge before anything is written: ready says whether it can run at all, before a merge writes anything.
+var (
+	storageMergeGitReady func(args *StorageMergeArgs) error
+	storageMergeGitRef   func(ctx context.Context, args *StorageMergeArgs, refName []byte, result *StorageMergeResult) error
+)
+
+// Whether a git-mode ref's merge can run for args: ErrStorageMergeRefused where this leg has none or a seam it needs
+// is not wired.
+func storageMergeGitCheck(args *StorageMergeArgs) error {
+	if storageMergeGitReady == nil || storageMergeGitRef == nil {
+		return fmt.Errorf("%w: a git ref, which a desktop leg's import merges", ErrStorageMergeRefused)
+	}
+	return storageMergeGitReady(args)
+}
+
+// The process's merges, which an engine with none of its own uses.
+var storageMerges = NewStorageMergeRegistry()
+
+// Registers kind's merge in the process's registry (see the file header).
+func RegisterStorageMerge(kind protocol.RepoKind, merge StorageMergeFunc) {
+	storageMerges.Register(kind, merge)
+}
+
+// A copy of the process's merges, for an engine's own registry.
+func StorageMerges() *StorageMergeRegistry {
+	return storageMerges.Clone()
+}
+
+// The engine's merges.
+func (self *StorageMigrationEngine) merges() *StorageMergeRegistry {
+	if self.args.Merges != nil {
+		return self.args.Merges
+	}
+	return storageMerges
+}
+
+// Where each repo of the migration ends in the destination (StorageMergeArgs.Targets).
+func (self *storageMigrationRun) mergeTargets() map[Id]Id {
+	targets := map[Id]Id{}
+	for _, repo := range self.migration.Repos {
+		switch self.routeOf(repo) {
+		case storageMigrateRouteSkip:
+		case storageMigrateRouteMerge:
+			if clash := self.migration.clashOfRepo(repo.RepoId); clash != nil && clash.WithRepoId != nil {
+				targets[repo.RepoId] = *clash.WithRepoId
+			}
+		default:
+			if repo.Step != SidecarMigrationStepSkipped {
+				targets[repo.RepoId] = repo.RepoId
+			}
+		}
+	}
+	return targets
+}
+
+// What repo's merge is given: the destination's repo its clash meets, else its own id.
+func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *SidecarMigrationClash) *StorageMergeArgs {
+	destinationId := repo.RepoId
+	if clash != nil && clash.WithRepoId != nil {
+		destinationId = *clash.WithRepoId
+	}
+	args := &StorageMergeArgs{
+		MigrationId: self.migration.MigrationId, Kind: repo.Kind,
+		Source: self.source.Repo(repo.RepoId), Destination: self.destination.Repo(destinationId), Targets: self.mergeTargets(),
+		SourceLabel: storageMigrateSourceLabel(self.migration), Store: self.engine.args.Store,
+		Config: self.engine.args.Config, ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
+		Settings: self.engine.mergeSettings,
+	}
+	if destinationId == repo.RepoId {
+		args.Forks = repo.Forks
+	}
+	if clash != nil {
+		args.Approved = slices.Clone(clash.Approved)
+	}
+	return args
+}
+
+// The merge step: the clash's merge by kind, or a same-id repo's later versions (storage_migrate_replay.go), a
+// prefix's none. A refusal reopens the clash without merge; a version check a same-id repo's replay meets reopens it
+// as diverged.
+func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrationRepo, route storageMigrateRoute) error {
+	switch route {
+	case storageMigrateRoutePrefix:
+		return nil
+	case storageMigrateRouteExtends:
+		_, err := storageMigrateReplay(ctx, self.mergeArgs(repo, nil))
+		if errors.Is(err, ErrStorageMergeConflict) || errors.Is(err, ErrStorageMergeRefused) {
+			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
+		}
+		return err
+	}
+	merge := self.engine.merges().Lookup(repo.Kind)
+	if merge == nil {
+		return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: no merge of a %s repo", ErrStorageMergeRefused, repo.Kind))
+	}
+	args := self.mergeArgs(repo, self.migration.clashOfRepo(repo.RepoId))
+	args.KeepBoth = true
+	if _, err := merge(ctx, args); err != nil {
+		if errors.Is(err, ErrStorageMergeRefused) || errors.Is(err, ErrStorageMergeConflict) {
+			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
+		}
+		return err
+	}
+	return nil
+}

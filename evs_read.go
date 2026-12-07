@@ -658,7 +658,8 @@ type evsReadReply struct {
 	behind     uint64
 	paths      []*protocol.EvsReadPathReply
 	// The ref's Signed EvsReseed as evs keeps it, served after a head below the request's pin_version (§11.13;
-	// QD-725); nil when the reply carried none. Unverified: EvsVerifier.AcceptReseed checks it.
+	// QD-725); nil when the reply carried none. Unverified: EvsVerifier.AcceptReseed checks it. A merged ref's
+	// EvsMoved, which the same frame carries with every head, is never left here (acceptMovedServed).
 	reseed []byte
 	// Set by postReadSeeingOwnPushes: whether the request this answers was sent fresh, and the version this device's
 	// own push on the ref had committed at when it was, which the head is noted against only once it verifies
@@ -673,7 +674,8 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 	return self.postReadWithin(ctx, repoId, request, nil)
 }
 
-// postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own.
+// postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
+// EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	response, err := self.http.send(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
@@ -742,6 +744,8 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 		objects.close()
 		return nil, nil, err
 	}
+	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
+	self.acceptMovedServed(repoId, request, reply)
 	return reply, objects, nil
 }
 
@@ -955,4 +959,29 @@ func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *
 		info.Drop = &drop
 	}
 	return info
+}
+
+// A merged ref's Signed EvsMoved, which evs keeps at reseed/<repo>/<ref> and serves in the reseed frame with every head
+// (§11.13.1's boundary row): checked and kept as the ref's boundary (EvsVerifier.AcceptMoved), then taken off the
+// reply, so the reseed row never reads it as an EvsReseed. Every read of a head passes here (postReadWithin), a
+// path's, a directory's, an epoch map's, an export's and the mirror's, so whichever read meets the ref first after a
+// start keeps its boundary before anything walks. The bytes already kept for the ref are not checked again. One that
+// does not verify is warned of and dropped: the history below it is then judged as any, and refuses where its pins
+// lie in another log.
+func (self *EvsClient) acceptMovedServed(repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply) {
+	if reply.reseed == nil || !evsSignedIsMoved(reply.reseed) {
+		return
+	}
+	moved := reply.reseed
+	reply.reseed = nil
+	refId, err := IdFromBytes(request.GetRefId())
+	if err != nil || self.verifier == nil {
+		return
+	}
+	if kept := self.MovedBoundary(repoId, refId); kept != nil && bytes.Equal(kept.Signed, moved) {
+		return
+	}
+	if _, err := self.verifier.AcceptMoved(moved, repoId, refId); err != nil {
+		self.log.Warningf("[evs]the EvsMoved served for repo %s ref %s is refused: %v", repoId, refId, err)
+	}
 }

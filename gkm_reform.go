@@ -342,7 +342,9 @@ func (self *GkmGroupClient) adoptedForm(repoId Id) (*gkmVerifiedForm, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: a stored GroupForm", ErrGkmMalformed)
 	}
-	return &gkmVerifiedForm{signedBytes: encoded, groupId: groupId, previousGroupId: previousGroupId, generation: body.GetGeneration()}, nil
+	// its pin too: the floor a moved repo's ladder generations answer to in this store's log (§10.5's merge row;
+	// gkmGroupManager.movedFloor)
+	return &gkmVerifiedForm{signedBytes: encoded, groupId: groupId, previousGroupId: previousGroupId, generation: body.GetGeneration(), auth: body.GetAuth()}, nil
 }
 
 // The re-form's GroupForm naming groupId, for a device that meets a re-formed group it never adopted, a joiner or a

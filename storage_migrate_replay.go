@@ -1,0 +1,400 @@
+//go:build !ios_extension
+
+// A same-id repo's later versions, replayed as writes under version checks (§11.12's same-id row, §11.11's queue row,
+// D-TEST-20; FS-133): the source's history past each ref's fork goes into the destination's repo as this device's
+// own writes, as a write queue delivers its pushes, since evs takes the source's signed pushes by its migrate route
+// only into an arriving repo (evsservice/migrate.go: "by a write queue, never by this row"), and its push check takes
+// a statement only from the writing sidecar's token.
+//
+//	refs      each ref the source holds past its fork, as the source lists it now (cut over, so it takes no more),
+//	          checked before anything is written: a file-mode shared ref is replayed here, a git-mode one goes
+//	          through the git merge (storage_migrate_merge_git.go: oids kept, a branch whose tip the destination's
+//	          contains taking nothing, another history imported as <branch>-<device>), and any other ref, an owned
+//	          or a deposit one, or one the source deleted past its fork, refuses the replay, ErrStorageMergeRefused
+//	paths     file by file: every path the source's head lists, then every path the destination's lists that the
+//	          source removed past the fork; for each, the source's versions committed past the fork, oldest first,
+//	          each written held to the destination's path version (EvsPathWrite.IfVersion), starting from the
+//	          version the path stood at at the fork, which both stores share
+//	conflict  a version check that fails is a path the destination changed past the fork: a diverged repo's merge
+//	          (KeepBoth) writes the source's newest beside it under its name suffixed with the source's, "report
+//	          (Pixel).txt", and goes on; a repo that extended the destination at its detection stops,
+//	          ErrStorageMergeConflict, which reopens it as diverged
+//	resume    a rerun finds a path the destination holds past the fork and matches its content to the source's
+//	          versions, newest first: one that matches is this replay's own, and it goes on after it
+//	versions  a version this device ignores under the repo's prefix rules, or one evs no longer serves, is passed
+//	          over, so the replay launders nothing a reader would refuse
+//
+// A path created and removed past the fork, which neither head lists, leaves no trace in the destination (the
+// files merge's older-versions rule: they stay with the source, which keep both or an export carries).
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// One ref a replay writes: its name and the version past which the source's history moves.
+type storageMigrateReplayed struct {
+	name  []byte
+	since uint64
+	mode  protocol.EvsRefMode
+}
+
+// See the file header.
+func storageMigrateReplay(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+	forkOf := map[Id]*StorageMigrateFork{}
+	for _, fork := range args.Forks {
+		forkOf[fork.RefId] = fork
+	}
+	listing, err := args.Source.ListRefs(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	replayed := []*storageMigrateReplayed{}
+	for _, head := range listing.Refs {
+		refId, err := IdFromBytes(head.GetRefId())
+		if err != nil {
+			return nil, fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
+		}
+		since := uint64(0)
+		if fork := forkOf[refId]; fork != nil {
+			since = fork.Version
+		}
+		if head.GetVersion() <= since {
+			continue
+		}
+		switch {
+		case head.GetRefKind() != protocol.EvsRefKind_EVS_REF_SHARED:
+			return nil, fmt.Errorf("%w: a %s ref's versions, which only its owner writes", ErrStorageMergeRefused, head.GetRefKind())
+		case head.GetDeleted():
+			return nil, fmt.Errorf("%w: a ref the source deleted past its fork", ErrStorageMergeRefused)
+		case head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT:
+			if err := storageMergeGitCheck(args); err != nil {
+				return nil, err
+			}
+		case head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE:
+			return nil, fmt.Errorf("%w: a ref of mode %s", ErrStorageMergeRefused, head.GetRefMode())
+		}
+		name, err := args.Source.prefixRefName(ctx, refId)
+		if err != nil {
+			return nil, err
+		}
+		replayed = append(replayed, &storageMigrateReplayed{name: name, since: since, mode: head.GetRefMode()})
+	}
+	result := &StorageMergeResult{}
+	for _, ref := range replayed {
+		if ref.mode == protocol.EvsRefMode_EVS_REF_GIT {
+			if err := storageMergeGitRef(ctx, args, ref.name, result); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := storageMigrateReplayRef(ctx, args, ref, result); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// One file-mode ref's replay: the source's head paths, then the destination's the source removed.
+func storageMigrateReplayRef(ctx context.Context, args *StorageMergeArgs, ref *storageMigrateReplayed, result *StorageMergeResult) error {
+	err := storageMergeWalk(ctx, args.Source, ref.name, func(filePath string) error {
+		return storageMigrateReplayPath(ctx, args, ref, filePath, result)
+	})
+	if err != nil {
+		return err
+	}
+	return storageMergeWalk(ctx, args.Destination, ref.name, func(filePath string) error {
+		history, err := args.Source.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath})
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(history.Versions) == 0 || !history.Versions[0].Removed {
+			// standing in the source: its walk took it
+			return nil
+		}
+		return storageMigrateReplayPath(ctx, args, ref, filePath, result)
+	})
+}
+
+// One path's versions past the fork (see the file header's paths, conflict and resume rows).
+func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *storageMigrateReplayed, filePath string, result *StorageMergeResult) error {
+	history, err := args.Source.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	later := []*EvsHistoryVersion{}
+	reachedFork := false
+	atFork := uint64(0)
+	for _, version := range history.Versions {
+		if version.CommitVersion <= ref.since {
+			reachedFork = true
+			if !version.Removed {
+				atFork = version.Version
+			}
+			break
+		}
+		if version.Ignored || version.State == "collected" || version.State == "dropped" {
+			continue
+		}
+		later = append(later, version)
+	}
+	if len(later) == 0 {
+		return nil
+	}
+	if !reachedFork && !history.Whole {
+		return fmt.Errorf("%w: a path whose history past the fork is longer than one walk reads", ErrStorageMergeRefused)
+	}
+	slices.Reverse(later)
+	start, expected, conflict, err := storageMigrateReplayResume(ctx, args, ref, filePath, atFork, later)
+	if err != nil {
+		return err
+	}
+	for i := start; !conflict && i < len(later); i += 1 {
+		version := later[i]
+		if version.Removed && expected == 0 {
+			continue
+		}
+		write := &EvsPathWrite{Path: filePath, Remove: version.Removed}
+		held := expected
+		write.IfVersion = &held
+		var content *Blob
+		if !version.Removed {
+			blob, info, err := storageMergeReadBlob(ctx, args.Source, args.Store, ref.name, filePath, version.Version)
+			if err != nil {
+				return err
+			}
+			content = blob
+			write.Content, write.Mode, write.Options = blob, info.Mode, &EvsWriteOptions{}
+		}
+		written, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: ref.name, Writes: []*EvsPathWrite{write}})
+		if content != nil {
+			content.Close()
+		}
+		if storageMergeConflicted(err) {
+			conflict = true
+			break
+		}
+		if err != nil {
+			return err
+		}
+		result.Written += 1
+		expected = written.PathVersions[0]
+		if version.Removed {
+			expected = 0
+		}
+	}
+	if !conflict {
+		return nil
+	}
+	if !args.KeepBoth {
+		return fmt.Errorf("%w: a path the destination changed", ErrStorageMergeConflict)
+	}
+	// both changed it: the source's newest beside the destination's, a removal leaving the destination's alone
+	newest := later[len(later)-1]
+	if newest.Removed {
+		return nil
+	}
+	return storageMergeWriteBeside(ctx, args, ref.name, filePath, newest.Version, result)
+}
+
+// Where a rerun goes on for a path: the index into later past the source's versions the destination holds already as
+// its newest, the path version a write is held to, and whether the destination changed the path itself.
+func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref *storageMigrateReplayed, filePath string, atFork uint64, later []*EvsHistoryVersion) (int, uint64, bool, error) {
+	history, err := args.Destination.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return 0, 0, atFork != 0, nil
+	}
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if len(history.Versions) == 0 || history.Versions[0].CommitVersion <= ref.since {
+		// the destination holds the path as both did at the fork
+		return 0, atFork, false, nil
+	}
+	newest := history.Versions[0]
+	if newest.Removed {
+		// a removal past the fork: this replay's own where the source's last version is one
+		if later[len(later)-1].Removed {
+			return len(later), 0, false, nil
+		}
+		return 0, 0, true, nil
+	}
+	oid, err := storageMergeOid(ctx, args.Destination, ref.name, filePath, newest.Version)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	for i := len(later) - 1; 0 <= i; i -= 1 {
+		if later[i].Removed {
+			continue
+		}
+		sourceOid, err := storageMergeOid(ctx, args.Source, ref.name, filePath, later[i].Version)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if sourceOid == oid {
+			return i + 1, newest.Version, false, nil
+		}
+	}
+	return 0, newest.Version, true, nil
+}
+
+// Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path.
+func storageMergeConflicted(err error) bool {
+	var conflict *EvsPathConflictError
+	return errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+}
+
+// Visits every file of refName's head, a directory listed at a time, depth first in name order. A ref with no root
+// visits nothing.
+func storageMergeWalk(ctx context.Context, repo *EvsRepo, refName []byte, visit func(filePath string) error) error {
+	var walk func(directory string) error
+	walk = func(directory string) error {
+		listing, err := repo.List(ctx, &EvsReadArgs{RefName: refName, Path: directory})
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		entries := slices.Clone(listing.Entries)
+		slices.SortFunc(entries, func(a *EvsListEntry, b *EvsListEntry) int { return strings.Compare(string(a.Name), string(b.Name)) })
+		for _, entry := range entries {
+			child := string(entry.Name)
+			if directory != "" {
+				child = directory + "/" + child
+			}
+			switch entry.Kind {
+			case protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY:
+				if err := walk(child); err != nil {
+					return err
+				}
+			case protocol.EvsEntryKind_EVS_ENTRY_FILE:
+				if err := visit(child); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk("")
+}
+
+// A file version's content as a Blob in store's scratch past the default budget, with its info: version 0 is the
+// newest.
+func storageMergeReadBlob(ctx context.Context, repo *EvsRepo, store SidecarStore, refName []byte, filePath string, version uint64) (*Blob, *EvsFileInfo, error) {
+	writer := NewBlobWriter(store, nil)
+	var info *EvsFileInfo
+	var err error
+	if version == 0 {
+		info, err = repo.ReadHead(ctx, &EvsReadArgs{RefName: refName, Path: filePath}, writer)
+	} else {
+		info, err = repo.ReadVersion(ctx, &EvsReadArgs{RefName: refName, Path: filePath, Version: version}, writer)
+	}
+	if err != nil {
+		writer.Abort()
+		return nil, nil, err
+	}
+	blob, err := writer.Blob()
+	if err != nil {
+		return nil, nil, err
+	}
+	return blob, info, nil
+}
+
+// A file version's git blob oid as its verified read gives it, the content read and dropped: version 0 is the newest.
+func storageMergeOid(ctx context.Context, repo *EvsRepo, refName []byte, filePath string, version uint64) (EvsGitOid, error) {
+	var info *EvsFileInfo
+	var err error
+	if version == 0 {
+		info, err = repo.ReadHead(ctx, &EvsReadArgs{RefName: refName, Path: filePath}, io.Discard)
+	} else {
+		info, err = repo.ReadVersion(ctx, &EvsReadArgs{RefName: refName, Path: filePath, Version: version}, io.Discard)
+	}
+	if err != nil {
+		return EvsGitOid{}, err
+	}
+	return info.GitOid, nil
+}
+
+// A path's name with the source's suffix before its extension, as a kept-both file is named: "notes/report.txt" with
+// "Pixel" is "notes/report (Pixel).txt", and a name with no extension, or a dot file, takes it at its end.
+func StorageMergeBesideName(filePath string, sourceLabel string) string {
+	directory, name := path.Split(filePath)
+	extension := path.Ext(name)
+	if extension == name || strings.HasPrefix(name, ".") && strings.Count(name, ".") == 1 {
+		extension = ""
+	}
+	return directory + strings.TrimSuffix(name, extension) + " (" + sourceLabel + ")" + extension
+}
+
+// The source's version of filePath written beside the destination's under its suffixed name, create-only: a rerun
+// finds its own copy there by content; another file of that name refuses the merge.
+func storageMergeWriteBeside(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, version uint64, result *StorageMergeResult) error {
+	if args.SourceLabel == "" {
+		return fmt.Errorf("%w: the source has no name to suffix a kept copy with", ErrStorageMergeRefused)
+	}
+	beside := StorageMergeBesideName(filePath, args.SourceLabel)
+	blob, info, err := storageMergeReadBlob(ctx, args.Source, args.Store, refName, filePath, version)
+	if err != nil {
+		return err
+	}
+	defer blob.Close()
+	outcome, err := storageMergeCreate(ctx, args, refName, beside, blob, info, EvsVersioningKeepSetting)
+	if err != nil {
+		return err
+	}
+	if outcome == storageMergeOther {
+		return fmt.Errorf("%w: the kept copy's name is another file's", ErrStorageMergeRefused)
+	}
+	result.Beside += 1
+	return nil
+}
+
+// What a create-only write found.
+type storageMergeOutcome int
+
+const (
+	// The path was absent and now holds the content.
+	storageMergeCreated storageMergeOutcome = iota
+	// The path holds the same content already: a rerun's own write, or the same change on both sides.
+	storageMergeSame
+	// The path holds other content, which stays.
+	storageMergeOther
+)
+
+// A create-only write of blob at filePath, judged by the content the destination then holds.
+func storageMergeCreate(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, blob BlobSource, info *EvsFileInfo, versioning string) (storageMergeOutcome, error) {
+	absent := uint64(0)
+	_, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{{
+		Path: filePath, Content: blob, Mode: info.Mode, IfVersion: &absent, Options: &EvsWriteOptions{Versioning: versioning},
+	}}})
+	if err == nil {
+		return storageMergeCreated, nil
+	}
+	if !storageMergeConflicted(err) {
+		return storageMergeOther, err
+	}
+	held, err := storageMergeOid(ctx, args.Destination, refName, filePath, 0)
+	if err != nil {
+		return storageMergeOther, err
+	}
+	if held == info.GitOid {
+		return storageMergeSame, nil
+	}
+	return storageMergeOther, nil
+}

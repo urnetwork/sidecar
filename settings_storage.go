@@ -78,8 +78,14 @@ type SidecarStoragePairingSettings struct {
 	UnpairRefusedTryCount int
 }
 
-// Store migrations' settings.
+// Store migrations' settings (storage-migrate-engine).
 type SidecarStorageMigrateSettings struct {
+	// 3: copy rounds while the source keeps moving, before the cut-over and its final round (§11.13.1's copy row).
+	CopyRoundCount int
+	// 1 MiB: the most bytes one mirror read of a copy round asks, inside §11.15's 4 MiB working set.
+	CopyRangeByteCount int64
+	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row).
+	EstimateByteRate int64
 }
 
 // The cache's settings beyond its cap.
@@ -117,9 +123,13 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		OsBackup:               true,
 		Hints:                  &SidecarStorageHintsSettings{},
 		Pairing:                &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: 7 * 24 * time.Hour, UnpairRetryInterval: 30 * time.Second, UnpairRefusedTryCount: 10},
-		Migrate:                &SidecarStorageMigrateSettings{},
-		Cache:                  &SidecarStorageCacheSettings{},
-		Queue:                  &SidecarStorageQueueSettings{},
+		Migrate: &SidecarStorageMigrateSettings{
+			CopyRoundCount:     3,
+			CopyRangeByteCount: 1024 * 1024,
+			EstimateByteRate:   4 * 1024 * 1024,
+		},
+		Cache: &SidecarStorageCacheSettings{},
+		Queue: &SidecarStorageQueueSettings{},
 		Device: &SidecarStorageDeviceSettings{
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,

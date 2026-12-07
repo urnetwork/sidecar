@@ -175,6 +175,10 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 	if err := GkmDirectoryRepoCheck(repo); err != nil {
 		return nil, err
 	}
+	// a repo a merge moved in rotates at this store's pin before its first write here (§10.5's merge row)
+	if err := self.migrationRotateInFlow(ctx); err != nil {
+		return nil, err
+	}
 
 	// 2 and 3, unless gkm cannot be reached (KF7); a token refused for good ends the write here
 	err = self.takeGenerationsInFlow(ctx, state)
@@ -327,4 +331,35 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 	delete(self.repoIdHeads, repoId)
 	delete(self.repoIdWantAskedAt, repoId)
 	return nil
+}
+
+// The first-write rotation a merge marked (GkmGroupClient.MarkMigrationRotation): rotated with its cause, then the
+// mark dropped; a rotation that fails keeps the mark, so the write waits for it.
+func (self *gkmGroupManager) migrationRotateInFlow(ctx context.Context) error {
+	client := self.client
+	cause, marked, err := client.migrationRotation(self.repoId)
+	if err != nil || !marked {
+		return err
+	}
+	pins, err := client.repoPins(self.repoId)
+	if err != nil {
+		return err
+	}
+	top, err := client.newestHeldGeneration(self.repoId)
+	if err != nil {
+		return err
+	}
+	form, err := client.adoptedForm(self.repoId)
+	if err != nil {
+		return err
+	}
+	// a generation past the form's already names the new group at this store's pin: the re-form's finishing rotation,
+	// or another writer's, was the merge's, and nothing rotates twice
+	rotated := form != nil && form.groupId == pins.groupId && form.generation < top.generation.Rotate.GetGeneration()
+	if !rotated {
+		if _, err := self.rotateInFlow(ctx, cause); err != nil {
+			return fmt.Errorf("%w: the moved repo's first rotation: %w", ErrGkmWait, err)
+		}
+	}
+	return client.args.Secrets.Delete(gkmMigrationRotationRecordName(self.repoId))
 }

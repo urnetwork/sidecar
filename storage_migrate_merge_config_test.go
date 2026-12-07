@@ -1,0 +1,324 @@
+//go:build !ios_extension && !sidecar_http
+
+// The config merge (storage-migrate-clash; §11.12's config row, DESIGN-UI ST9, D-EVS-78; FS-133): the source's device
+// names, tags and rules the destination lacks offered for review, a name the destination gives another device coming
+// over with the source's added; only what a config writer approves signed into the destination's policy, its
+// comments and order kept and the result parsing as a policy; a rerun signing nothing twice; the engine's config
+// clash waiting for its review alone while the other repos go on, the approval a person's confirmed act that a kill
+// between it and its effect keeps.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Pixel's island config: its policy and device names.
+const storageConfigTestSource = `{
+	// Pixel's island policy
+	"tagOwners": {
+		"tag:ci":     ["autogroup:admin"],
+		"tag:shared": ["autogroup:admin"],
+	},
+	"grants": [
+		{ "src": ["tag:ci"], "dst": ["evs:builds"], "allow": ["write"] },
+		{ "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"] },
+	],
+	"requests": [
+		{ "src": ["tag:ci"], "dst": ["dns:*-preview"], "allow": ["publish"],
+		  "approver": ["autogroup:sponsor"], "maxExpiry": "24h", "evidence": ["device", "presence"] },
+	],
+}`
+
+// The hosted config the source's meets, its writer's comments among it.
+const storageConfigTestDestination = `{
+	// the hosted policy, as its writer keeps it
+	"tagOwners": { "tag:shared": ["autogroup:admin"] },
+	"grants": [
+		// members dial themselves
+		{"src":["autogroup:member"],"dst":["autogroup:self"],"allow":["dial"]},
+	],
+}`
+
+// Both configs, by the ids of the two config repos.
+func storageConfigTestSeam() (*storageClashTestConfig, Id, Id) {
+	sourceId, destinationId := evsTestId("source config"), evsTestId("destination config")
+	seam := &storageClashTestConfig{configs: map[Id]*StorageConfigState{
+		sourceId: {Policy: []byte(storageConfigTestSource), Names: []*StorageConfigName{
+			{ClientId: evsTestId("laptop client"), Name: "laptop"}, {ClientId: evsTestId("phone client"), Name: "phone"},
+		}},
+		destinationId: {Policy: []byte(storageConfigTestDestination), Names: []*StorageConfigName{
+			{ClientId: evsTestId("desk client"), Name: "laptop"},
+		}},
+	}}
+	return seam, sourceId, destinationId
+}
+
+// The review's items by kind and label, and their ids by label.
+func storageConfigTestItems(t *testing.T, items []*StorageConfigReviewItem) map[string]string {
+	t.Helper()
+	ids := map[string]string{}
+	for _, item := range items {
+		ids[item.Kind+" "+item.Label] = item.Id
+	}
+	return ids
+}
+
+// The review offers what the destination lacks, and the sign takes only what was approved.
+func TestStorageMigrateMergeConfigSignsOnlyWhatIsApproved(t *testing.T) {
+	seam, sourceId, destinationId := storageConfigTestSeam()
+	client := newEvsTestClient(t, newStorageClashTestStore(nil), newEvsTestStore(t)).client
+	settings := DefaultStorageMergeSettings()
+	planned, _, err := storageConfigPlanOf(t.Context(), seam, client.Repo(sourceId), client.Repo(destinationId), "Pixel", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := []*StorageConfigReviewItem{}
+	for _, item := range planned {
+		if !item.present {
+			offered = append(offered, item.review)
+		}
+	}
+	ids := storageConfigTestItems(t, offered)
+	for _, label := range []string{
+		"name laptop as laptop-pixel", "name phone", "tag tag:ci", "rule grant tag:ci", "rule request tag:ci",
+	} {
+		if ids[label] == "" && !strings.HasPrefix(label, "rule") {
+			t.Fatalf("the review lacks %q: %v", label, ids)
+		}
+	}
+	rules := 0
+	for label := range ids {
+		if strings.HasPrefix(label, "rule ") {
+			rules += 1
+		}
+	}
+	if len(offered) != 5 || rules != 2 {
+		t.Fatalf("the review offers %d items, %d rules: %v", len(offered), rules, ids)
+	}
+	approved := []string{ids["name laptop as laptop-pixel"], ids["tag tag:ci"]}
+	for label, id := range ids {
+		if strings.HasPrefix(label, "rule grant") {
+			approved = append(approved, id)
+		}
+	}
+	args := &StorageMergeArgs{
+		Kind: protocol.RepoKind_REPO_KIND_CONFIG, Source: client.Repo(sourceId), Destination: client.Repo(destinationId),
+		SourceLabel: "Pixel", Config: seam, Approved: approved, Settings: settings, KeepBoth: true,
+	}
+	result, err := storageMergeConfig(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Written != 3 || len(seam.signed) != 1 {
+		t.Fatalf("the merge: %+v, %d signs", result, len(seam.signed))
+	}
+	signed := seam.signed[0]
+	text := string(signed.Policy)
+	for _, kept := range []string{"// the hosted policy, as its writer keeps it", "// members dial themselves", `"tag:ci": ["autogroup:admin"]`, `"evs:builds"`} {
+		if !strings.Contains(text, kept) {
+			t.Fatalf("the signed policy lacks %q:\n%s", kept, text)
+		}
+	}
+	if strings.Contains(text, "dns:*-preview") || strings.Contains(text, "Pixel's island policy") {
+		t.Fatalf("the signed policy holds what was not approved:\n%s", text)
+	}
+	policy, err := ParseAclPolicy(signed.Policy)
+	if err != nil {
+		t.Fatalf("the signed policy does not parse: %v\n%s", err, text)
+	}
+	if len(policy.Grants) != 2 || len(policy.TagOwners) != 2 || len(policy.Requests) != 0 {
+		t.Fatalf("the signed policy: %d grants, %d tags, %d requests", len(policy.Grants), len(policy.TagOwners), len(policy.Requests))
+	}
+	if len(signed.Names) != 1 || signed.Names[0].ClientId != evsTestId("laptop client") || signed.Names[0].Name != "laptop-pixel" {
+		t.Fatalf("the signed names: %+v", signed.Names)
+	}
+	// a rerun after the sign finds each approved item held and signs nothing
+	again, err := storageMergeConfig(t.Context(), args)
+	if err != nil || again.Written != 0 || len(seam.signed) != 1 {
+		t.Fatalf("a rerun: %+v, %v, %d signs", again, err, len(seam.signed))
+	}
+	// an approved item the source no longer holds refuses the merge
+	args.Approved = append(args.Approved, "0123456789abcdef0123456789abcdef")
+	if _, err := storageMergeConfig(t.Context(), args); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Fatalf("an approved item the source lacks: %v", err)
+	}
+	// no seam refuses before anything is read
+	args.Config = nil
+	if _, err := storageMergeConfig(t.Context(), args); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Fatalf("no seam: %v", err)
+	}
+}
+
+// A destination policy lacking a container takes it whole; an empty one becomes the containers alone.
+func TestStorageMigrateMergeConfigAddsAMissingContainer(t *testing.T) {
+	settings := DefaultStorageMergeSettings()
+	for name, destination := range map[string]string{
+		"empty":         "",
+		"an empty doc":  "{ }",
+		"no grants yet": "{\n\t// tags only\n\t\"tagOwners\": {},\n}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			planned, err := storageConfigPlan(&StorageConfigState{Policy: []byte(storageConfigTestSource)}, &StorageConfigState{Policy: []byte(destination)}, "Pixel", settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := []*storageConfigItem{}
+			for _, item := range planned {
+				if !item.present && item.container != "" {
+					items = append(items, item)
+				}
+			}
+			if len(items) != 5 {
+				t.Fatalf("%d items offered", len(items))
+			}
+			merged, err := storageConfigApply([]byte(destination), items, settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy, err := ParseAclPolicy(merged)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, merged)
+			}
+			if len(policy.Grants) != 2 || len(policy.TagOwners) != 2 || len(policy.Requests) != 1 {
+				t.Fatalf("%d grants, %d tags, %d requests:\n%s", len(policy.Grants), len(policy.TagOwners), len(policy.Requests), merged)
+			}
+		})
+	}
+}
+
+// The merge's bounds are its settings: a review past its count of items, or a policy past its bytes, refuses.
+func TestStorageMigrateMergeConfigHoldsItsBounds(t *testing.T) {
+	source, destination := &StorageConfigState{Policy: []byte(storageConfigTestSource)}, &StorageConfigState{Policy: []byte(storageConfigTestDestination)}
+	settings := DefaultStorageMergeSettings()
+	settings.ConfigItemMaxCount = 3
+	if _, err := storageConfigPlan(source, destination, "Pixel", settings); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Fatalf("past the item bound: %v", err)
+	}
+	settings = DefaultStorageMergeSettings()
+	settings.ConfigPolicyMaxByteCount = 64
+	if _, err := storageConfigPlan(source, destination, "Pixel", settings); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Fatalf("past the byte bound: %v", err)
+	}
+	// the seam is asked for no more than the bound, so a policy past it is never read whole
+	seam, sourceId, destinationId := storageConfigTestSeam()
+	client := newEvsTestClient(t, newStorageClashTestStore(nil), newEvsTestStore(t)).client
+	if _, _, err := storageConfigPlanOf(t.Context(), seam, client.Repo(sourceId), client.Repo(destinationId), "Pixel", settings); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Fatalf("a seam's read past the byte bound: %v", err)
+	}
+	if 1024*1024 < DefaultStorageMergeSettings().ConfigPolicyMaxByteCount {
+		t.Fatal("a config merge's two policies past a quarter of §11.15's working set each")
+	}
+	settings = DefaultStorageMergeSettings()
+	settings.ConfigLabelMaxByteCount = 8
+	planned, err := storageConfigPlan(source, destination, "Pixel", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range planned {
+		if 8 < len(item.review.Label) {
+			t.Fatalf("a label past its bound: %q", item.review.Label)
+		}
+	}
+	if _, err := storageConfigPlan(&StorageConfigState{Policy: []byte("{ not json")}, destination, "Pixel", DefaultStorageMergeSettings()); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Fatalf("a policy that does not parse: %v", err)
+	}
+}
+
+// A device name the destination gives another device comes over with the source's name added, as an LDH label.
+func TestStorageMigrateMergeConfigNameBeside(t *testing.T) {
+	taken := map[string]bool{"laptop": true, "laptop-pixel": true}
+	if got := storageConfigNameBeside("laptop", "Pixel", taken); got != "laptop-pixel-2" {
+		t.Fatalf("beside a taken one: %q", got)
+	}
+	if got := storageConfigNameBeside("laptop", "export 20 Nov", map[string]bool{}); got != "laptop-export-20-nov" {
+		t.Fatalf("an export's: %q", got)
+	}
+	if got := storageConfigNameBeside(strings.Repeat("a", 63), "Pixel", map[string]bool{}); len(got) != 63 || !strings.HasSuffix(got, "-pixel") {
+		t.Fatalf("a long name: %q", got)
+	}
+}
+
+// The engine's config clash: merge waits for its review while the other repos go on; the approval is a person's
+// confirmed act naming only offered items, recorded before its effect so a kill keeps it; the run then signs it.
+func TestStorageMigrateMergeConfigWaitsForItsReview(t *testing.T) {
+	test := newStorageClashTest(t)
+	seam, sourceId, destinationId := storageConfigTestSeam()
+	test.config = seam
+	test.merges = StorageMerges()
+	test.merges.Register(protocol.RepoKind_REPO_KIND_GENERAL, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		return &StorageMergeResult{}, nil
+	})
+	config := &SidecarMigrationRepo{RepoId: sourceId, Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admin: true}
+	test.repos = append(test.repos, config)
+	test.held = append(test.held, &SidecarMigrationRepo{RepoId: destinationId, Kind: protocol.RepoKind_REPO_KIND_CONFIG})
+	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 10)
+	test.heldRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos")
+	engine := test.engine()
+	test.propose(engine)
+	migration := test.startClashed(engine)
+	configClash := storageClashTestClashOf(t, migration, config)
+	if !slices.Equal(configClash.Choices, []SidecarMigrationResolution{SidecarMigrationMerge, SidecarMigrationSkip}) || configClash.Order != 1 {
+		t.Fatalf("the config's clash offers %v at %d", configClash.Choices, configClash.Order)
+	}
+	if _, err := engine.ResolveClash(t.Context(), *storageClashTestClashOf(t, migration, photos).ClashId, string(SidecarMigrationMerge), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := engine.ResolveClash(t.Context(), *configClash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil || waiting.State != SidecarMigrationClashed {
+		t.Fatalf("the merge's review: %v, %v", waiting, err)
+	}
+	review := storageClashTestClashOf(t, waiting, config)
+	if !review.Review || review.Reviewed || len(review.ReviewItems) != 5 || storageClashTestRepoOf(t, waiting, config).Step != SidecarMigrationStepReview {
+		t.Fatalf("the review: %v, %d items, step %s", review.Review, len(review.ReviewItems), storageClashTestRepoOf(t, waiting, config).Step)
+	}
+	if calls := test.source.callsOf(config.RepoId); len(calls) != 0 {
+		t.Fatalf("the config's source moved before its review: %v", calls)
+	}
+	if step := storageClashTestRepoOf(t, waiting, photos).Step; step != SidecarMigrationStepFreed {
+		t.Fatalf("the other repo waited at %s", step)
+	}
+	ids := storageConfigTestItems(t, review.ReviewItems)
+	approved := []string{ids["tag tag:ci"], ids["name phone"]}
+	if _, err := engine.ApproveConfigMerge(t.Context(), *configClash.ClashId, approved, SidecarActMcp); !errors.Is(err, ErrStorageRefused) {
+		t.Fatalf("an agent's approval: %v", err)
+	}
+	if _, err := engine.ApproveConfigMerge(t.Context(), *configClash.ClashId, []string{"not offered"}, SidecarActConfirmed); !errors.Is(err, ErrStorageClashChoice) {
+		t.Fatalf("an item not offered: %v", err)
+	}
+	test.kill = StorageMigrateBarrierResolve
+	if _, err := engine.ApproveConfigMerge(t.Context(), *configClash.ClashId, approved, SidecarActConfirmed); !errors.Is(err, errStorageMigrateKill) {
+		t.Fatalf("the approval killed before its effect: %v", err)
+	}
+	if len(seam.signed) != 0 {
+		t.Fatal("a sign before the approval's effect")
+	}
+	restarted := test.engine()
+	recorded, err := restarted.Get(test.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept := storageClashTestClashOf(t, recorded, config); !kept.Reviewed || kept.Review || !slices.Equal(kept.Approved, approved) {
+		t.Fatalf("the approval after the kill: %v, %v, %v", kept.Reviewed, kept.Review, kept.Approved)
+	}
+	done, err := restarted.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || storageClashTestRepoOf(t, done, config).Step != SidecarMigrationStepFreed {
+		t.Fatalf("the approval's effect: %v, %v", done, err)
+	}
+	if len(seam.signed) != 1 || len(seam.signed[0].Names) != 1 || seam.signed[0].Names[0].Name != "phone" ||
+		!strings.Contains(string(seam.signed[0].Policy), `"tag:ci"`) || strings.Contains(string(seam.signed[0].Policy), "evs:builds") {
+		t.Fatalf("signed %d: %+v", len(seam.signed), seam.signed)
+	}
+	if calls := test.source.callsOf(config.RepoId); !slices.Equal(calls, []string{"move EVS_REPO_MOVING", "move EVS_REPO_MOVED"}) {
+		t.Fatalf("the config's source: %v", calls)
+	}
+	if _, err := restarted.ApproveConfigMerge(t.Context(), *configClash.ClashId, approved, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationState) {
+		t.Fatalf("an approval with no review waiting: %v", err)
+	}
+}

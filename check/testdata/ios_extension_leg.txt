@@ -159,6 +159,7 @@ evs_http.go
 evs_key.go
 evs_merkle.go
 evs_mirror_layout.go
+evs_moved_statement.go
 evs_name.go
 evs_padme.go
 evs_payload.go
@@ -392,6 +393,7 @@ state_log.go
 state_seal.go
 state_store.go
 storage_engines_none.go
+storage_migrate_boundary.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go

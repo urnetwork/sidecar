@@ -46,6 +46,15 @@ type EvsSettings struct {
 	PushPartReadCount int
 	// The most versions one History walks: 1,000, a page of the log's.
 	HistoryVersionCount int
+	// The versions of a merged ref's log one read of its boundary's proof asks for, and the least distance between two
+	// chains the proof keeps (§11.13.1's boundary row; storage_migrate_boundary.go): 1,000, a page of the log's, so the
+	// fold holds one log reply at a time whatever the moved history's length and asks for no version twice. evs
+	// serves a page of 1,000 from the version asked whatever the reader keeps of it (§11.9's log row), so a lower
+	// value reads the same replies and drops the rest of each.
+	MovedFoldPageCount int
+	// The most chains a merged ref's boundary proof keeps in memory, C_0 and the boundary's own beside them: 1,024,
+	// under 64 KiB for any history, a longer one keeping them further apart.
+	MovedVouchChainCount int
 	// The trees a replay's tree builder keeps decoded, least recently used out: 64 MiB (DESIGN-DETAILS 8.2.2's
 	// settings), which with the sink's pending chunk and one commit's changes is all a replay holds in memory.
 	TreeCacheByteCount int64
@@ -379,6 +388,8 @@ func DefaultEvsSettings() *EvsSettings {
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
+		MovedFoldPageCount:       1000,
+		MovedVouchChainCount:     1024,
 		TreeCacheByteCount:       64 * 1024 * 1024,
 		ObjectSinkChunkByteCount: 64 * 1024 * 1024,
 		OverlayBaseSearchCount:   10000,
