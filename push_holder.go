@@ -2,14 +2,18 @@
 // its store's hints from the holder over evs/store's kind 2 stream (storage_hints.go's dialer), not from api, and
 // each holder's stream feeds the client's one machine (push_state.go) through a lane of its own:
 //
-//	seq       the lane's own: a stream numbers its hints from 1 after its reset, apart from the resident's
+//	seq       the lane's own: a stream numbers its hints after its reset, apart from the resident's, and a hint that is
+//	          not the last plus one, or one inside an open run, answers reopen
+//	topics    the ones a holder serves alone, evs:<repo_id>, gkm, gkm:<group_id> and team; a holder's frame naming
+//	          any other, api's core or dns say, moves nothing
 //	versions  shared with the resident's and the poll's, so a subscriber hears each topic once, from whichever
-//	          source raised it first; a lane applies rises alone, of any class
-//	team      a lane never lowers a durable topic, team among them, and raises no alarm: only a versions page
-//	          judges a fall, and api serves no team for a Community network
-//	versions  a lane never calls GET /sidecar/sync/versions: its gap, its abandoned run or a frame that does not
-//	          decode answers reopen, and its dialer closes the stream and opens another, whose reset carries what
-//	          moved (a holder that must reset closes the stream, STORAGE-814.md section 7's reading)
+//	          source raised it first; a rise applies, a hint at or below what is held is ignored, a clock's fall in a
+//	          complete reset is adopted as a gap, and a durable topic, team among them, is never lowered: a reset that
+//	          shows one lower tells its subscribers to fetch it, and its owner judges the holder's state against its
+//	          pins (I-16), since no versions page covers a holder's topic and the lane raises no alarm
+//	resync    a lane never calls GET /sidecar/sync/versions: its gap or its abandoned run answers reopen, and its
+//	          dialer closes the stream and opens another, whose reset carries what moved (a holder that must reset
+//	          closes the stream, STORAGE-814.md section 7's reading)
 //
 // The lane's state is the feed's, under its lock; its subscribers' callbacks run on the caller's goroutine, the
 // dialer's, and must not block. Safe for concurrent use, though one dialer feeds one lane in order.
