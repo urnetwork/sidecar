@@ -708,12 +708,13 @@ func (self *HarnessInstallPlan) Write() error {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
 	}
-	if self.project != nil {
-		if err := self.project.check(); err != nil {
-			return err
-		}
+	if self.project == nil {
+		return writeHarnessSeal(self.args.StateDirectory, self.Seal)
 	}
-	return writeHarnessSeal(self.args.StateDirectory, self.Seal)
+	if err := self.project.check(); err != nil {
+		return err
+	}
+	return writeHarnessSealChecked(self.args.StateDirectory, self.Seal, self.project.check)
 }
 
 // One file's write.
