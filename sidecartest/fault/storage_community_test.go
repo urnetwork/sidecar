@@ -38,11 +38,12 @@
 // clause, which every rerun keeps).
 //
 // Island alone: a network store exists only from M5, whose tracks add the network store's runs. Registered on T2
-// alone. The catalog also names T3 for the community cases of FS-19, FS-98, FS-102 and FS-124, and the gate file names
-// their sidecart3 tests: those are not registered here and read missing on T3. server's sidecart3 runs a T3 case from
-// a Builder a non-test file exports (§22.8's builders rule), and these builders are in this test file, QD-1751's
-// track's whole list; the track that writes the sidecart3 tests moves them out. FS-98's community gate stays M3-out,
-// the catalog's.
+// alone. The gate file names a sidecart3 test for every community case but FS-18's, and none of the nine is written:
+// the catalog names T3 for the community cases of FS-19, FS-98, FS-102 and FS-124, which are not registered there and
+// read missing on T3 (fault.Missing), and a forged case's twin runs on T3 too, FS-14's, FS-16's and FS-17's and the
+// two community-forged cases'. server's sidecart3 runs a T3 case, or a twin, from a Builder a non-test file exports
+// (§22.8's builders rule), and these builders are in this test file, QD-1751's track's whole list; the track that
+// writes the sidecart3 tests moves them out. FS-98's community gate stays M3-out, the catalog's.
 //
 // The rows' other clauses that name api, each a named hosted schedule a T2 test runs fixed (fs_team.go), run fixed
 // on the island too (TestCommunityClauses), outside the catalog: they are no case of their own.
@@ -754,20 +755,24 @@ func communityClauseRun(t *testing.T, name string, builder Builder) {
 	}
 }
 
-// The ten cases QD-1751 names, each registered on T2 here, and FS-98's at its own gate.
+// The ten cases QD-1751 names and no other, each registered here on T2 alone, at M2-out but for FS-98's at M3-out, so
+// neither gate reads a rerun missing on T2.
 func TestCommunityCasesRegistered(t *testing.T) {
-	for _, want := range [][2]string{
+	wants := [][2]string{
 		{"FS-14", "community"}, {"FS-16", "community"}, {"FS-17", "community"}, {"FS-18", "community"},
 		{"FS-19", "community"}, {"FS-98", "community"}, {"FS-102", "community"}, {"FS-102", "community-forged"},
 		{"FS-124", "community"}, {"FS-124", "community-forged"},
-	} {
+	}
+	for _, want := range wants {
 		testCase := DefaultCatalog().Case(want[0], want[1])
 		if testCase == nil {
 			t.Errorf("the catalog holds no %s %s", want[0], want[1])
 			continue
 		}
-		if Lookup(want[0], want[1], TierT2) == nil {
+		if registration := Lookup(want[0], want[1], TierT2); registration == nil {
 			t.Errorf("%s %s is not registered on T2", want[0], want[1])
+		} else if !slices.Equal(registration.Tiers, []Tier{TierT2}) {
+			t.Errorf("%s %s is registered on %v, want T2 alone", want[0], want[1], registration.Tiers)
 		}
 		gate := "M2-out"
 		if want[0] == "FS-98" {
@@ -775,6 +780,23 @@ func TestCommunityCasesRegistered(t *testing.T) {
 		}
 		if len(testCase.Gates) != 1 || testCase.Gates[0] != gate {
 			t.Errorf("%s %s gates at %v, want %s", want[0], want[1], testCase.Gates, gate)
+		}
+	}
+	// in row and case order, as Registered lists them
+	registered := [][2]string{}
+	for _, registration := range Registered() {
+		if registration.Case == "community" || registration.Case == "community-forged" {
+			registered = append(registered, [2]string{registration.Row, registration.Case})
+		}
+	}
+	if !slices.Equal(registered, wants) {
+		t.Errorf("the tier rule's registered cases are %v, want %v", registered, wants)
+	}
+	for _, gate := range []string{"M2-out", "M3-out"} {
+		for _, testCase := range Missing(gate, TierT2) {
+			if testCase.Name == "community" || testCase.Name == "community-forged" {
+				t.Errorf("%s reads missing at %s on T2", testCase, gate)
+			}
 		}
 	}
 }
