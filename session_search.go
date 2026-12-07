@@ -142,6 +142,11 @@ type sessionSearchSnapshot struct {
 
 // Checks held text in the selected runs under the session settings' budgets.
 func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFilter) (*SessionSearchResult, error) {
+	return self.search(ctx, filter, nil)
+}
+
+// A member-bound app read supplies the vault and authorization used to admit it.
+func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFilter, scope *sessionSearchScope) (*SessionSearchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -169,9 +174,12 @@ func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFil
 		return nil, errSessionSearchQuery
 	}
 	reader := self.record.SessionReader()
-	scope, err := reader.searchScope()
-	if err != nil {
-		return nil, err
+	if scope == nil {
+		current, err := reader.searchScope()
+		if err != nil {
+			return nil, err
+		}
+		scope = &current
 	}
 	result := &SessionSearchResult{Runs: []*SessionRunSize{}}
 	if query.matchesNothing() {
@@ -180,7 +188,7 @@ func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFil
 	incomplete := &SessionSearchIncomplete{}
 	record := self.record.reader
 	remaining := settings.SearchBodyByteCount
-	snapshot := sessionSearchCandidates(searchCtx, record, scope, filter, self.openRuns(), settings, &remaining, incomplete)
+	snapshot := sessionSearchCandidates(searchCtx, record, *scope, filter, self.openRuns(), settings, &remaining, incomplete)
 	slices.SortFunc(snapshot.runs, func(a, b *sessionSearchRun) int {
 		return sessionRunSizeNewest(a.size, b.size)
 	})
