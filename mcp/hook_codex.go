@@ -27,6 +27,11 @@ import (
 // `ur hook`'s argument for Codex.
 const codexHookHarness = "codex"
 
+// Registers Codex's hook parser.
+func init() {
+	registerMcpHarness(mcpHarness{hook: &codexHookAdapter{}})
+}
+
 // Codex's adapter, version 1.
 type codexHookAdapter struct{}
 
