@@ -417,15 +417,55 @@ func (self *AgentPersonWatch) baselined() (bool, SidecarStore, error) {
 	if err != nil {
 		return false, nil, err
 	}
-	reader, err := directory.Open(agentsPersonBaselineFile)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return false, directory, nil
-	}
+	baselined, err := agentsPersonBaselineExists(directory)
 	if err != nil {
 		return false, nil, err
 	}
+	return baselined, directory, nil
+}
+
+func agentsPersonBaselineExists(directory SidecarStore) (bool, error) {
+	reader, err := directory.Open(agentsPersonBaselineFile)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
 	reader.Close()
-	return true, directory, nil
+	return true, nil
+}
+
+// Publishes the first baseline after every silent seen write already admitted by another pass has settled.
+func (self *AgentPersonWatch) finishBaseline(directory SidecarStore) error {
+	client := self.client
+	client.takenLock.Lock()
+	defer client.takenLock.Unlock()
+	if err := self.ctx.Err(); err != nil {
+		return err
+	}
+	baselined, err := agentsPersonBaselineExists(directory)
+	if err != nil || baselined {
+		return err
+	}
+	for _, claim := range client.personMessageClaims {
+		if claim.baselineWrite {
+			claim.addWaiter(self)
+			return nil
+		}
+	}
+	writer, err := directory.Create(agentsPersonBaselineFile)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte("1")); err != nil {
+		return err
+	}
+	if err := self.ctx.Err(); err != nil {
+		return err
+	}
+	return writer.Commit()
 }
 
 // An inbox pass reads every thread of the member's repos. Their new messages are told or, at baseline, marked seen.
@@ -467,7 +507,7 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 				continue
 			}
 			for _, message := range thread.Messages {
-				waiting, err := self.takeMessage(seen, message, person, baselined)
+				waiting, err := self.takeMessage(seen, message, person, directory, baselined)
 				if err != nil {
 					return err
 				}
@@ -479,26 +519,7 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		}
 	}
 	if !baselined && firstErr == nil && !waitingForDelivery {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		writer, err := directory.Create(agentsPersonBaselineFile)
-		if err != nil {
-			return err
-		}
-		if _, err := writer.Write([]byte("1")); err != nil {
-			writer.Close()
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			writer.Close()
-			return err
-		}
-		if err := writer.Commit(); err != nil {
-			writer.Close()
-			return err
-		}
-		writer.Close()
+		return self.finishBaseline(directory)
 	}
 	return firstErr
 }
@@ -511,9 +532,18 @@ type agentsPersonMessageKey struct {
 
 // A watch owns the in-flight callback or the retry of its accepted receipt. Other watches can read other threads.
 type agentsPersonMessageClaim struct {
-	busy      bool
-	delivered bool
-	waiters   map[*AgentPersonWatch]struct{}
+	busy          bool
+	delivered     bool
+	baselineWrite bool
+	waiters       map[*AgentPersonWatch]struct{}
+}
+
+// Registers a pass to wake once the claim settles, with takenLock held.
+func (self *agentsPersonMessageClaim) addWaiter(watch *AgentPersonWatch) {
+	if self.waiters == nil {
+		self.waiters = map[*AgentPersonWatch]struct{}{}
+	}
+	self.waiters[watch] = struct{}{}
 }
 
 // Reads the durable marker and takes the delivery claim together, so watches cannot both take an unread message.
@@ -524,10 +554,7 @@ func (self *AgentPersonWatch) claimMessage(seen *agentsStoreTaken, key agentsPer
 	claim := client.personMessageClaims[key]
 	if claim != nil {
 		if claim.busy {
-			if claim.waiters == nil {
-				claim.waiters = map[*AgentPersonWatch]struct{}{}
-			}
-			claim.waiters[self] = struct{}{}
+			claim.addWaiter(self)
 			return nil, true, nil
 		}
 	} else {
@@ -545,12 +572,25 @@ func (self *AgentPersonWatch) claimMessage(seen *agentsStoreTaken, key agentsPer
 	return claim, false, nil
 }
 
+// Rechecks the baseline after the message was read. A silent write takes its place before publication under the
+// same lock and holds it through the seen commit.
+func (self *AgentPersonWatch) baselineForMessage(directory SidecarStore, claim *agentsPersonMessageClaim) (bool, error) {
+	self.client.takenLock.Lock()
+	defer self.client.takenLock.Unlock()
+	baselined, err := agentsPersonBaselineExists(directory)
+	if err == nil && !baselined {
+		claim.baselineWrite = true
+	}
+	return baselined, err
+}
+
 // Finishes the claim. An admitted callback whose marker failed is retried from the receipt without another callback.
 func (self *AgentPersonWatch) releaseMessage(key agentsPersonMessageKey, claim *agentsPersonMessageClaim, retryMarker bool) {
 	client := self.client
 	client.takenLock.Lock()
 	waiters := claim.waiters
 	claim.waiters = nil
+	claim.baselineWrite = false
 	if retryMarker {
 		claim.busy = false
 		claim.delivered = true
@@ -573,7 +613,7 @@ func (self *AgentPersonWatch) dropMessageWaits() {
 }
 
 // Delivers one claimed message and commits its seen marker. A concurrent claim holds the rest of this thread.
-func (self *AgentPersonWatch) takeMessage(seen *agentsStoreTaken, read *AgentMessageRead, person AgentName, baselined bool) (bool, error) {
+func (self *AgentPersonWatch) takeMessage(seen *agentsStoreTaken, read *AgentMessageRead, person AgentName, directory SidecarStore, baselined bool) (bool, error) {
 	if err := self.ctx.Err(); err != nil {
 		return false, err
 	}
@@ -584,6 +624,12 @@ func (self *AgentPersonWatch) takeMessage(seen *agentsStoreTaken, read *AgentMes
 	}
 	delivered, marked := claim.delivered, false
 	defer func() { self.releaseMessage(key, claim, delivered && !marked) }()
+	if !delivered && !baselined {
+		baselined, err = self.baselineForMessage(directory, claim)
+		if err != nil {
+			return false, err
+		}
+	}
 	if err := self.ctx.Err(); err != nil {
 		return false, err
 	}

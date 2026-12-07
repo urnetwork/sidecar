@@ -5,7 +5,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -658,8 +660,9 @@ func TestAgentsPersonWatchSerializesDeliveryAcrossWatches(t *testing.T) {
 
 type testAgentsPersonSeenStore struct {
 	SidecarStore
-	name   string
-	refuse func() error
+	name                 string
+	refuse               func() error
+	afterMissingBaseline func()
 }
 
 func (self testAgentsPersonSeenStore) Directory(name, class string) (SidecarStore, error) {
@@ -669,6 +672,14 @@ func (self testAgentsPersonSeenStore) Directory(name, class string) (SidecarStor
 	}
 	self.SidecarStore = directory
 	return self, nil
+}
+
+func (self testAgentsPersonSeenStore) Open(name string) (io.ReadCloser, error) {
+	reader, err := self.SidecarStore.Open(name)
+	if name == agentsPersonBaselineFile && self.afterMissingBaseline != nil && errors.Is(err, ErrSidecarStoreAbsent) {
+		self.afterMissingBaseline()
+	}
+	return reader, err
 }
 
 func (self testAgentsPersonSeenStore) Create(name string) (SidecarStoreWriter, error) {
@@ -734,5 +745,93 @@ func TestAgentsPersonWatchRetriesSeenCommitAfterDelivery(t *testing.T) {
 	testAgentsPersonExpectMessages(t, received)
 	if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || !taken {
 		t.Fatalf("the accepted marker was not retried: %t, %v", taken, err)
+	}
+}
+
+// The first watch observes no baseline, then the second finishes an empty baseline and closes before the push.
+// The first watch must treat the push as new even though its initial baseline read was stale.
+func TestAgentsPersonWatchDeliversPushAfterConcurrentBaseline(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	entered, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	var firstRead atomic.Bool
+	store := env.reader.args.Store
+	env.reader.args.Store = func() (SidecarStore, error) {
+		current, err := store()
+		if err != nil {
+			return nil, err
+		}
+		return testAgentsPersonSeenStore{SidecarStore: current, afterMissingBaseline: func() {
+			if firstRead.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+		}}, nil
+	}
+	received := make(chan string, 4)
+	deliver := func(message *AgentThreadMessage, _ *AgentNotification) error {
+		received <- message.IdHex
+		return nil
+	}
+	first, firstPassed := env.beginDelivery(nil, deliver)
+	select {
+	case <-entered:
+	case <-env.ctx.Done():
+		t.Fatal("the first watch did not observe the missing baseline")
+	}
+	second, secondPassed := env.beginDelivery(nil, deliver)
+	env.awaitDeliveryPass(secondPassed, nil)
+	if baselined, _, err := second.baselined(); err != nil || !baselined {
+		t.Fatalf("the second watch did not take the empty baseline: %t, %v", baselined, err)
+	}
+	second.Close()
+	testAgentsPersonExpectMessages(t, received)
+	message, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{To: "builder", Body: "after baseline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resume()
+	env.awaitDeliveryPass(firstPassed, nil)
+	testAgentsPersonExpectMessages(t, received, message.Id)
+	first.Poke()
+	env.awaitDeliveryPass(firstPassed, nil)
+	testAgentsPersonExpectMessages(t, received)
+}
+
+// Keep a pre-baseline message between its silent admission and its seen write. A pass that sees an empty inbox
+// cannot publish the shared baseline across that gap.
+func TestAgentsPersonWatchBaselineWaitsForSilentSeenWrite(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	silent := &AgentPersonWatch{client: env.reader, ctx: env.ctx}
+	baselined, directory, err := silent.baselined()
+	if err != nil || baselined {
+		t.Fatalf("the inbox should start without a baseline: %t, %v", baselined, err)
+	}
+	seen := &agentsStoreTaken{client: env.reader}
+	key := agentsPersonMessageKey{thread: AgentThreadId{1}, message: AgentMessageId{1}}
+	claim, waiting, err := silent.claimMessage(seen, key)
+	if err != nil || waiting || claim == nil {
+		t.Fatalf("the silent claim was refused: %+v, %t, %v", claim, waiting, err)
+	}
+	settled := sync.OnceFunc(func() { silent.releaseMessage(key, claim, false) })
+	defer settled()
+	if baselined, err := silent.baselineForMessage(directory, claim); err != nil || baselined {
+		t.Fatalf("the message should precede the baseline: %t, %v", baselined, err)
+	}
+	publisher, passed := env.beginDelivery(nil, nil)
+	env.awaitDeliveryPass(passed, nil)
+	if baselined, _, err := publisher.baselined(); err != nil || baselined {
+		t.Fatalf("the baseline passed an unsettled silent write: %t, %v", baselined, err)
+	}
+	if err := seen.Take(agentsPersonSeenName, key.thread, key.message); err != nil {
+		t.Fatal(err)
+	}
+	settled()
+	env.awaitDeliveryPass(passed, nil)
+	if baselined, _, err := publisher.baselined(); err != nil || !baselined {
+		t.Fatalf("the baseline did not publish after the write: %t, %v", baselined, err)
 	}
 }
