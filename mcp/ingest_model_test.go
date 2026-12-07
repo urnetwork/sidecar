@@ -50,22 +50,28 @@ func TestGrokOtlpIdentity(t *testing.T) {
 		{label: "unrelated vendor", value: `{"stringValue":"vendor.editor"}`},
 		{label: "invalid old name type", value: `{"intValue":"cursor"}`},
 		{label: "invalid current name type", value: `{"intValue":"grok"}`},
-		{label: "ambiguous value type", value: `{"stringValue":"grok","intValue":"7"}`},
+		{label: "ambiguous integer", value: `{"stringValue":"grok","intValue":"7"}`},
+		{label: "ambiguous double", value: `{"stringValue":"grok","doubleValue":0}`},
+		{label: "ambiguous boolean", value: `{"stringValue":"grok","boolValue":false}`},
+		{label: "ambiguous bytes", value: `{"stringValue":"grok","bytesValue":""}`},
+		{label: "ambiguous array", value: `{"stringValue":"grok","arrayValue":{"values":[]}}`},
+		{label: "ambiguous key-value list", value: `{"stringValue":"grok","kvlistValue":{"values":[]}}`},
+		{label: "ambiguous profile index", value: `{"stringValue":"grok","stringValueStrindex":0}`},
+		{label: "malformed competing arm", value: `{"stringValue":"vendor.Cursor.Editor","boolValue":"false"}`},
 	} {
 		var export otlpLogsExport
 		raw := testOtlpRecords("placeholder", map[string]string{
 			"event.name": "api_request", "session.id": sessionId, "request_id": strings.ReplaceAll(fixture.label, " ", "-"),
 			"model": "fixture-model", "input_tokens": "4",
 		})
+		placeholder := []byte(`{"stringValue":"placeholder"}`)
+		if bytes.Count(raw, placeholder) != 1 {
+			t.Fatalf("%s: service name placeholder is missing or ambiguous", fixture.label)
+		}
+		raw = bytes.Replace(raw, placeholder, []byte(fixture.value), 1)
 		if err := json.Unmarshal(raw, &export); err != nil {
 			t.Fatalf("%s: %v", fixture.label, err)
 		}
-		attribute := export.ResourceLogs[0].Resource.Attributes[0]
-		var service otlpValue
-		if err := json.Unmarshal([]byte(fixture.value), &service); err != nil {
-			t.Fatalf("%s: %v", fixture.label, err)
-		}
-		attribute.Value = &service
 		if got := otlpHarness(otlpAttributes(export.ResourceLogs[0].Resource.Attributes)); got != fixture.harness {
 			t.Fatalf("%s: service name mapped to %q, want %q", fixture.label, got, fixture.harness)
 		}
