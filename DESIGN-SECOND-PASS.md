@@ -43,6 +43,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 7 | [ur.io/cli: "Secrets stay secret"](#7-uriocli-secrets-stay-secret-ui-47) | UI-47 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 6, whose human-only input and redaction it names | decided |
 | 8 | [Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`](#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | CO-77, CO-81, CO-79 | 2026-12-07 | DESIGN-COMPUTE.md: a new §38, 32 edits across the front matter, §2, §7, §8, §15, §18 to §20 and the registers, and 3 to Appendix K; DESIGN.md: 10 edits to §4.10, §5.8, §16.7 and §16.16; DESIGN-UI.md: 3 edits, and the site mockup's install box; INTEGRATION.md section 10: INST-1 to INST-27, with SITE-7's change for the install box's `ur setup`; its notes in research_notes/Getting started with ur install/. It folds in after entry 6, changes no earlier owner position, and records the owner's answers (CO-79) | decided |
 | 9 | [Files: names indexed, mentions linked, and `open`](#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | CO-78, UI-48, CO-80 | 2026-12-07 | DESIGN-COMPUTE.md: a new §39, 57 edits across the front matter, §2, §7, §15, §18 to §20, §24, §32, §33, §36, §37 and the registers, and 3 to Appendix K; DESIGN.md: 11 edits to §11.14, §16.5, §16.7, §16.10 and §18.5; RECORD.md: 7 edits to section 6.4's bodies and section 7's search text; DESIGN-UI.md: 8 edits; INTEGRATION.md section 10: FILE-1 to FILE-11 and OPEN-1 to OPEN-11. It folds in after entry 8, changes no earlier owner position, and records the owner's answers to its two questions (CO-80) | decided |
+| 10 | [TEE inference at launch: Partner P, and Chutes when SN64 takes gamma](#10-tee-inference-at-launch-partner-p-and-chutes-when-sn64-takes-gamma-co-82-co-84) | CO-82, CO-84, CO-83 | 2026-12-07 | DESIGN-COMPUTE.md: 135 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes five earlier owner positions, two approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its six questions (CO-83) | decided; blocks the current build: built before the merge |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -17304,3 +17305,2288 @@ getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass t
 SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
 joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
 OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests.
+
+## 10. TEE inference at launch: Partner P, and Chutes when SN64 takes gamma (CO-82, CO-84)
+
+### The owner's words
+
+> CO-82: "I also want to give a partner called [Partner P] the ability to get their tee models ready in time for our launch. What questions do we have for them to help them get ready?" Restated the same day: "… What questions do we have for them to help them get ready and integrated?" Then, on learning that the design drops from launch any provider without gamma (CO-32): "[Partner P] doesn't have a subnet so drop the gamma requirement for them" (2026-12-07)
+
+> CO-84: "can we add chutes also for lajunch?" (2026-12-07)
+
+> CO-83: Asked how the public design should name the partner, the owner chose "Codename for now (Recommended)": "Add the provider, its gate and the gamma exception now under a neutral name such as "TEE partner P", so work starts in parallel. The real name goes in once they agree to be named." Then, asked this entry's questions one at a time: Q-TEEP-1, whether Partner P's gate waits for the external audit of §5 and §6.6, "Launch now, audit after (Recommended)"; Q-TEEP-2, whether its models launch at AP if its evidence proves only its base image, "Yes, launch at AP (Recommended)"; Q-TEEP-3, whether its models launch if it won't agree to be named by launch, "No, naming is required (Recommended)"; then, asked for CO-84 "To add Chutes' TEE models at launch, how should we pay them?", Q-TEEP-4, "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch.", over "Pay directly, gamma later", a dated exception like Cathedral's; then, asked "Entry 10 question 1 of 2. Every other second-pass entry is built after the current design lands. For Partner P's models to make launch, entry 10 has to be built before the merge, with the current build: the encrypted TEE path, attestation checks and Partner P's adapter move from milestone M15 to M12b. Is that OK?", Q-TEEP-9, "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs."; and, asked "Entry 10 question 2 of 2. Your earlier rule (Q-CPHASE-1) is that nothing gets built for a provider until it commits in writing, so no work is stranded if one declines. Chutes hasn't committed: it needs SN64 to turn on gamma and a signed agreement. Should Chutes' adapter be built now, alongside Partner P's?", Q-TEEP-10, "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits." (2026-12-07) Told then that the design puts Chutes' adapter at 1 to 1.5 engineer-months, not "a week or two", the owner was asked again, "Given the real cost, should Chutes' adapter still be built now, before the merge?", and chose "Build it now anyway": "Chutes' adapter is built before the merge alongside Partner P's, so Chutes can join the day SN64 turns on gamma and signs. That's 1 to 1.5 engineer-months spent before launch that's stranded if Chutes never commits." (2026-12-07)
+
+Drafted 2026-12-07 and decided the same day: the owner answered each of its six questions (CO-83), CO-84's about Chutes among them. It is the first entry built before the merge rather than after it, as the owner agreed (Q-TEEP-9; When it lands, below): in HANDOFF.md section 11's words, it blocks the current build, since the launch can't go without it. Its fold into the documents keeps its place, after entry 9.
+
+**The partner's name.** At the owner's choice (CO-83) its name is withheld until it agrees to be named: this document calls it Partner P, its adapter id `partner-p`, its gate `G-PROV-partner-p`, its binding scheme `partner-p-e2e-v1` and its disclosure `inference:partner-p`, and URnetwork's private notes hold its name. One rename swaps "Partner P" and `partner-p` for its name and slug everywhere this entry reaches. No person ever sees the codename: Partner P's models reach no one before it agrees to be named (Q-TEEP-3), and the production policy refuses a codename (D-TEEP-7).
+
+### Summary
+
+Launch is version 0, released at the merge, and version 0 waits for one provider of models in verified hardware (INTEGRATION.md 10.9, decision 7). Under CO-32 none could come: Chutes, the one TEE provider, waits for SN64's gamma. Partner P, a TEE inference provider with no Bittensor subnet, is that provider. The owner dropped the gamma requirement for it (CO-82), so URnetwork pays it directly, in US dollars, by a path whose usage it checks request by request (E5d). The exception is not dated, as Cathedral's is, since Partner P has no subnet to enable.
+Its gate, G-PROV-partner-p, is E1 to E4, E5d, E6 and E7, its evidence host open to URnetwork's tunnel, §18's vectors recorded from its staging endpoint, and its written agreement to be named in the catalog and its disclosure, since an honest disclosure names who can read what (CO-33, Q-TEEP-3). Its models launch at AP if its evidence proves only its base image, the label and the disclosure saying its own code is inside the boundary (Q-TEEP-2), and at A1 if its measurements cover the code that reads the plaintext. They don't wait for the external audit of the attestation code, which follows the merge as sidecar's own audit does; until it passes, the disclosure says it is pending (Q-TEEP-1). Chutes follows the same rule on the audit (Q-TEEP-5).
+§6.6's TEE path, written for Chutes, serves any TEE provider: each provider's endpoints, headers, envelope and binding scheme come from its line in the signed policy, and Chutes is its first instance. A TEE request goes only to the TEE route the policy pins, sealed to a key that verified evidence binds. The TEE path and §5's GPU check, through NRAS first, move from M15 to M12b with Chutes' adapter, and Partner P's adapter joins them there, so all are ready for the merge, as the owner agreed (Q-TEEP-9, Q-TEEP-10). Chutes still joins only once SN64 takes gamma, at launch or after (Q-TEEP-4).
+Every fact the design needs from Partner P is a wait with a date and a default (Appendix K's K-104 to K-110), one per area of the questionnaire URnetwork sent it, so nothing else waits on its answers. The audit after the merge (K-111) and SN64's gamma (K-112) are waits too.
+
+### When it lands
+
+Launch, in the owner's words (CO-32, CO-82), is version 0, released at the merge. INTEGRATION.md 10.7 ships version 0 when its tests pass, and it "waits for the two enclave providers the owner named for the merge and for one provider of models in verified hardware" (10.9, decision 7). CO-53 said it again: "Version 0 still waits for a verified model provider, as you decided." The owner's "We have two providers at merge" put enclaves there (design/reports/Cathedral enclave integration.md, Q-OB-35), and the owner's "all of these are in the first release" put TEE models there too (DESIGN-UI.md's follow-on for Q-OB-10). DESIGN-COMPUTE.md's own "first release" (§19.3) is narrower, the free work alone, and is not the launch.
+
+So this entry can't wait for the second pass, which starts after the current design lands. It is built before the merge, with the current build, as a change the current build can't launch without (HANDOFF.md section 11), and the owner agreed: "Yes, build before the merge (Recommended)" (CO-83, Q-TEEP-9). Its fold into the documents keeps its place after entry 9, since its items quote the text entries 1 to 9 leave. Its tests gate version 0, not the second pass: their milestone is M12b, where the TEE path now lands. For this entry alone, that changes the owner's rule that design changes land after the current design (Changes to the owner's earlier positions, item 5).
+
+### Changes to the current text
+
+This entry adds no section. Partner P is one more provider in §4's tables, and every place the design needs it already holds Chutes' counterpart: its gate, its disclosure, its binding scheme, its catalog entries, its payment. So the edits put it beside Chutes, and make §6.6's TEE path, written for Chutes, serve any TEE provider; a section of its own would split the provider rules in two.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 9 folded in: origin/sidecar 2d14215d, then entry 1's 121 items, entry 3's 114, entry 4's 75, entry 6's 73, entry 8's 45 and entry 9's 78, as fold8.py and entry 9's fold9.py build it. Each quote occurs once in its document, or twice where the item says "both places". An item marked "entry N's text" quotes words that entry adds or changes, and changes them again. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in the document's order. Appendix K's changes follow these items, in their own section, and Appendix H's rows are those of "Changes to the owner's earlier positions", below.
+
+#### DESIGN-COMPUTE.md: front matter, §2 and §3
+
+1. **Item 1 of the list of additions.** Replace:
+
+```text
+or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not
+```
+
+with:
+
+```text
+or remote inference on Bittensor subnet providers and on Partner P, a TEE provider with no subnet that the owner added for launch (CO-82), in a TEE (trusted execution environment) or not
+```
+
+2. **Item 2 of the list of additions.** Replace:
+
+```text
+URnetwork pays the Bittensor providers in Gamma, and Parallel, which is not on Bittensor, per search in USDC.
+```
+
+with:
+
+```text
+URnetwork pays the Bittensor providers in Gamma, Parallel, which is not on Bittensor, per search in USDC, and Partner P, which has no subnet, directly, in US dollars (CO-82, §10.10).
+```
+
+3. **Owner statements, the lead-in** (entry 9's text). Replace:
+
+```text
+and for CO-72 to CO-81 2026-12-07, in the order given.
+```
+
+with:
+
+```text
+and for CO-72 to CO-84 2026-12-07, in the order given.
+```
+
+4. **Owner statements, the table** (entry 8's text). After the row that starts `` | CO-81 | "we also need `ur doctor` that fixes ``, add:
+
+```text
+| CO-82 | "I also want to give a partner called [Partner P] the ability to get their tee models ready in time for our launch. What questions do we have for them to help them get ready?" Restated the same day: "… What questions do we have for them to help them get ready and integrated?" Then, on learning that the design drops from launch any provider without gamma (CO-32): "[Partner P] doesn't have a subnet so drop the gamma requirement for them" (2026-12-07; the partner's name withheld at the owner's choice, CO-83) | §4.1 to §4.11; Appendix K; §2.3 to §2.5, §2.8, §3.2, §5.3 to §5.8, §6.3, §6.6, §6.7, §6.12, §9.4, §9.6, §10.1, §10.3 to §10.5, §10.7, §10.10, §10.11, §10.14, §14, §18, §19, §34.5; Appendices A to I |
+| CO-83 | Asked how the public design should name the partner, the owner chose "Codename for now (Recommended)": "Add the provider, its gate and the gamma exception now under a neutral name such as "TEE partner P", so work starts in parallel. The real name goes in once they agree to be named." Then, asked entry 10's questions one at a time: Q-TEEP-1 "Launch now, audit after (Recommended)"; Q-TEEP-2 "Yes, launch at AP (Recommended)"; Q-TEEP-3 "No, naming is required (Recommended)"; then, asked for CO-84 "To add Chutes' TEE models at launch, how should we pay them?", Q-TEEP-4 "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch.", over "Pay directly, gamma later", a dated exception like Cathedral's; then, asked "Entry 10 question 1 of 2. Every other second-pass entry is built after the current design lands. For Partner P's models to make launch, entry 10 has to be built before the merge, with the current build: the encrypted TEE path, attestation checks and Partner P's adapter move from milestone M15 to M12b. Is that OK?", Q-TEEP-9, "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs."; and, asked "Entry 10 question 2 of 2. Your earlier rule (Q-CPHASE-1) is that nothing gets built for a provider until it commits in writing, so no work is stranded if one declines. Chutes hasn't committed: it needs SN64 to turn on gamma and a signed agreement. Should Chutes' adapter be built now, alongside Partner P's?", Q-TEEP-10, "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits." (2026-12-07) Told then that the design puts Chutes' adapter at 1 to 1.5 engineer-months, not "a week or two", the owner was asked again, "Given the real cost, should Chutes' adapter still be built now, before the merge?", and chose "Build it now anyway": "Chutes' adapter is built before the merge alongside Partner P's, so Chutes can join the day SN64 turns on gamma and signs. That's 1 to 1.5 engineer-months spent before launch that's stranded if Chutes never commits." (2026-12-07) | the questions named; §2.8, §4.4, §4.7, §4.10, §5.4, §6.3, §19.1 to §19.3, §19.9, §19.10; Appendices B, F, G and H |
+| CO-84 | "can we add chutes also for lajunch?" (2026-12-07) | §4.4, §4.7, §4.9, §4.10, §6.6, §10.10, §19.1 to §19.4, §19.9, §19.10; Appendices A, B, F, G, H and K |
+```
+
+5. **How to read, Codes** (entry 9's text). Replace:
+
+```text
+INST §38, FILE and OPEN §39.
+```
+
+with:
+
+```text
+INST §38, FILE and OPEN §39, TEEP §4 (a second TEE provider, and TEE inference at launch).
+```
+
+6. **How to read, the second pass.** Replace:
+
+```text
+fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does.
+```
+
+with:
+
+```text
+fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does, but for entry 10 (CO-82, CO-84), TEE inference at launch, which is built before the merge (§19.1).
+```
+
+7. **§2.3, the provider company at AP.** Replace:
+
+```text
+| The provider company at AP (Chutes) | could change the unmeasured serving code that reads plaintext, and releases the disk keys; that code reads the member's cache salt, the same in each of the member's requests, so Chutes could link a member's requests to each other, never to the member (§6.6); trusted, as the AP label says |
+```
+
+with:
+
+```text
+| The provider company at AP (Chutes; Partner P while its evidence proves only its base image) | could change the unmeasured serving code that reads plaintext, and, as Chutes does, release the disk keys; that code reads the member's cache salt, the same in each of the member's requests, so the provider could link a member's requests to each other, never to the member (§6.6); trusted, as the AP label says |
+```
+
+8. **§2.4, IC-1.** Replace:
+
+```text
+and verified within 10 minutes against the newest signed policy and a current freshness ticket (§5); a failure refuses,
+```
+
+with:
+
+```text
+and verified within 10 minutes against the newest signed policy and a current freshness ticket (§5), and only by the TEE route the policy pins for its provider, never another of the provider's routes (§6.6); a failure refuses,
+```
+
+9. **§2.5, the instance keys.** Replace:
+
+```text
+| Chutes' instance E2E keys | made in Chutes' TEEs | the TEE's software, the serving code included (§4.5) |
+```
+
+with:
+
+```text
+| A TEE provider's instance E2E keys, Chutes' and Partner P's | made in its TEEs | the TEE's software, the serving code included where it is unmeasured (§4.5) |
+```
+
+10. **§2.8, the AP label.** Replace:
+
+```text
+wherever it applies (Chutes for inference today)
+```
+
+with:
+
+```text
+wherever it applies (for inference, Chutes, and Partner P while its evidence proves only its base image, CO-83)
+```
+
+11. **§2.8, the cache salt.** Replace:
+
+```text
+and on the TEE path Chutes' code reads the member's cache salt
+```
+
+with:
+
+```text
+and on the TEE path the provider's code inside the boundary, Chutes' or Partner P's at AP, reads the member's cache salt
+```
+
+12. **§2.8, what servers learn** (entry 9's text). After the paragraph that starts `Files (§39) add nothing to these lists.`, add:
+
+```text
+
+A second TEE provider (CO-82) adds nothing to these lists. A call to Partner P's models shows URnetwork's servers what a Chutes call shows (compute-1), and paying it directly adds URnetwork's own top-ups and the reads of its account's balance, which name no person, network or request (compute-7).
+```
+
+13. **§2.8, the disclosures' table.** After the row that starts `` | `inference:chutes` | ``, add:
+
+```text
+| `inference:partner-p` | Partner P's models, AP while its evidence proves only its base image, else A1 (CO-83); the policy's text names it, never the codename | nothing | each of its models' badges |
+```
+
+14. **§2.8, Chutes' text: the audit.** Replace:
+
+```text
+- The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it
+  has, someone could fake the check without touching a machine.
+```
+
+with:
+
+```text
+- The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it
+  has, someone could fake the check without touching a machine.
+- The external audit of the code on your device that checks the TEE is still pending.
+```
+
+15. **§2.8, Partner P's text.** Before the line that starts `inference:engy · version 1 · none: not in a TEE`, add:
+
+```text
+inference:partner-p · version 1 · <label> · asks nothing
+Summary: In a TEE that keeps the machines' holders out, short of a physical attack; <trusted>.
+
+Could be exposed
+- <inside>
+- <tenants>
+- Its code inside the TEE reads a value fixed for you at the head of each request, which keeps others
+  out of your cache and lets Partner P tell your requests from others', never who you are.
+- The machine's holder, by a physical attack on its memory that no check detects. Published attacks
+  need under $1,000 in parts, and a holder who has done this once can fake the check on every
+  machine they run.
+- <chip>
+- <kept>
+- The external audit of the code on your device that checks the TEE is still pending.
+- URnetwork's servers see the model, the token counts, the sizes, the times and the charge.
+
+Private
+- Your conversation is encrypted on this device to a key made inside a Partner P TEE whose evidence
+  this device checked. URnetwork, Partner P's API and <holders> see only ciphertext.
+- Partner P sees URnetwork's account, never you, your device or your address.
+- <cache>
+- One-time codes and sign-in or password-reset links in your mail stay on this device, unless you
+  turn that off in settings.
+
+```
+
+16. **§2.8, after the texts.** After the paragraph that starts `` Each `harness:<binary>` id takes ``, add:
+
+```text
+
+`inference:partner-p` takes `inference:chutes`' form, a TEE provider's, filled with Partner P's lines, each a fact its answers give (Appendix K's K-104 to K-109) and its gate checks (§4.7):
+- `<label>`: "AP: in a TEE, Partner P trusted" while its evidence proves only its base image (Q-TEEP-2); "A1: in a TEE, its code measured" once its measurements cover the code that reads the plaintext (Q-TEEP-6).
+- `<trusted>`: at AP, "Partner P itself is trusted"; at A1, "Partner P can't change what reads it without the check showing it".
+- `<inside>`: at AP, "Partner P itself. The check does not cover its code that reads your conversation inside the TEE, so Partner P could change what reads it without the check showing it.", naming too any key service or operator access its answers show; at A1 the line goes.
+- `<tenants>`: whether other customers' models share the TEE, and what keeps them apart (K-104); where none do, the line goes.
+- `<chip>`: the vendor's signature line, Intel's as Chutes' text has it for TDX, or AMD's, stronger for now, for SEV-SNP (K-105).
+- `<kept>`: what Partner P keeps outside the TEE, its subprocessors and how it answers legal requests (K-109); where it keeps nothing, the line goes.
+- `<holders>`: who holds the machines: Partner P's own staff, a cloud's, or operators' (K-104).
+- `<cache>`: "Other Partner P customers, and other members of your Team, cannot probe your prompts through its cache.", where its answers show its cache keeps them apart or the salt does (K-106).
+
+It is a version 1 draft (D-CTRUST-5): no policy's `disclosures` line carries it until G-PROV-partner-p passes, which needs Partner P's agreement to be named, so the policy's text names it and never the codename (Q-TEEP-3, D-TEEP-7), and Partner P reviews it before then (E6). The audit's line, in its text and in Chutes', goes in a new version once the external audit of §5 and §6.6 passes, its findings fixed (Q-TEEP-1, Q-TEEP-5; K-111).
+```
+
+17. **§3.2, the component map.** Replace:
+
+```text
+PROVIDERS: Chutes (TEE inference), engy,
+```
+
+with:
+
+```text
+PROVIDERS: Chutes, Partner P (TEE inference), engy,
+```
+
+#### DESIGN-COMPUTE.md: §4
+
+18. **§4.1, scope.** Replace:
+
+```text
+How the device checks the evidence is §5; how URnetwork pays is §10. The full evidence is [Rpt:bt].
+```
+
+with:
+
+```text
+How the device checks the evidence is §5; how URnetwork pays is §10. The full evidence is [Rpt:bt]. Since CO-82 it also takes in Partner P, a TEE inference provider with no Bittensor subnet that the owner added for launch, its name withheld until it agrees to be named (CO-83), and paid directly (E5d).
+```
+
+19. **§4.2, R-PROV-4.** Replace:
+
+```text
+| R-PROV-4 | The provider accepts Gamma | CO-10 |
+```
+
+with:
+
+```text
+| R-PROV-4 | The provider accepts Gamma, but a provider with no Bittensor subnet that the owner excepts by name, which URnetwork pays directly by a path whose usage it checks request by request (E5d) | CO-10; CO-82 |
+```
+
+20. **§4.2, after R-PROV-7.** After the row that starts `| R-PROV-7 |`, add:
+
+```text
+| R-TEEP-1 | A second TEE inference provider, Partner P, gets its TEE models ready for launch | CO-82: "the ability to get their tee models ready in time for our launch" |
+| R-TEEP-2 | URnetwork knows what to ask Partner P, and asks it, so that it gets ready and integrated | CO-82: "What questions do we have for them to help them get ready and integrated?" |
+| R-TEEP-3 | Partner P is not held to gamma: it has no subnet | CO-82: "[Partner P] doesn't have a subnet so drop the gamma requirement for them" |
+| R-TEEP-4 | The design names Partner P by a codename until it agrees to be named, and by its name from then | CO-83: "Codename for now (Recommended)" |
+| R-TEEP-5 | Chutes' TEE models can join at launch, once SN64 takes gamma | CO-84: "can we add chutes also for lajunch?"; CO-83: "Wait for gamma" |
+```
+
+21. **§4.3, the lead.** Replace:
+
+```text
+A TEE provider enters the catalog when it meets every eligibility rule E1-E7, and carries the label A1, A2 or AP.
+```
+
+with:
+
+```text
+A TEE provider enters the catalog when it meets every eligibility rule E1-E7, or, for a provider with no Bittensor subnet that the owner excepts from E5 by name, E1-E4, E5d, E6 and E7 (CO-82), and carries the label A1, A2 or AP.
+```
+
+22. **§4.3, E5d.** After the row that starts `| E5 Gamma |`, add:
+
+```text
+| E5d Direct payment | only for a provider with no Bittensor subnet that the owner excepts from E5 by name, today Partner P alone (CO-82): its written agreement fixes how URnetwork pays it, in US dollars into URnetwork's own account there, by a rail whose lead time is known; it answers URnetwork's usage lookup for each request by URnetwork's request id, `unknown`, `in progress` or `finished` with the model, tokens and charge, as N2 has it, and puts the usage inside the ciphertext too (§6.7); URnetwork reads the account's balance and its statements; a prepaid balance is sized as §10.10 says, and a credit limit on invoice is no larger |
+```
+
+23. **§4.3, the exception's bounds.** Replace:
+
+```text
+Every surface shows the label: the catalog, the badge on each message (§7.6), the enclave card and the record.
+```
+
+with:
+
+```text
+Every surface shows the label: the catalog, the badge on each message (§7.6), the enclave card and the record. E5d replaces E5 only for a provider the owner names, and the exception is not dated, since such a provider has no subnet to enable; a provider with a subnet whose gamma is off stays out (CO-32), Chutes among them, as the owner kept it (CO-83: "Wait for gamma").
+```
+
+24. **§4.4, Chutes' gamma.** Replace:
+
+```text
+| **no**: SN64's flag is off and no service is published |
+```
+
+with:
+
+```text
+| **no**: SN64's flag is off and no service is published (2026-11-23, and still on 2026-12-07) |
+```
+
+25. **§4.4, Partner P's row.** After the row that starts `| **Chutes** (SN64) |`, add:
+
+```text
+| **Partner P** (no subnet; its name withheld until it agrees to be named, CO-83) | its TEE models, at launch (CO-82): which ones, their ids and weights, who runs the machines and how a TEE request is kept off any other route wait on its answers (K-104) | none | waits on its answers (K-105): the TEE and GPUs, per-model instance lists, evidence bound to the device's nonce, the report data's layout, published measurements with notice before they change, what they cover, TCB status | waits on its answers (K-106): the protocol, keys made in the TEE, one-use nonces, the usage inside the ciphertext | **not needed**: no subnet; paid directly by E5d (CO-82; K-108) | waits on its answers (K-109): the agreement, a DPA, no training, notice before suspension, what it keeps outside the TEE, subprocessors, legal requests, and its agreement to be named | **AP at launch** while its evidence proves only its base image, A1 once its measurements cover the code that reads the plaintext (Q-TEEP-2, Q-TEEP-6), after G-PROV-partner-p |
+```
+
+26. **§4.4, the providers chosen.** Replace:
+
+```text
+**The providers chosen (CO-28).** Inference: Chutes, in a TEE (AP), and engy and SayGM, without one (`none`).
+```
+
+with:
+
+```text
+**The providers chosen (CO-28).** Inference: Chutes and, since CO-82, Partner P, in a TEE (AP), and engy and SayGM, without one (`none`).
+```
+
+27. **§4.4, who is dropped from launch.** Replace:
+
+```text
+and any of them without gamma at launch is dropped from launch (CO-32), which today is Chutes.
+```
+
+with:
+
+```text
+and any of them without gamma at launch is dropped from launch (CO-32), which today is Chutes, as the owner kept it (CO-83: "Wait for gamma"); Partner P, which has no subnet, the owner excepted (CO-82).
+```
+
+28. **§4.4, item 2, the launch.** Replace:
+
+```text
+so remote TEE inference launches only if SN64 takes gamma or SayGM's pass-through (Q-PROV-1) is in place;
+```
+
+with:
+
+```text
+so remote TEE inference launches with Partner P once G-PROV-partner-p passes (CO-82), Chutes joining when SN64 takes gamma or SayGM's pass-through (Q-PROV-1) is in place;
+```
+
+29. **§4.4, item 2, a TEE floor.** Replace:
+
+```text
+until Chutes joins, a person or network whose floor is a TEE label has local models alone (§6.3, §19.2).
+```
+
+with:
+
+```text
+until Partner P or Chutes passes its gate, a person or network whose floor is a TEE label has local models alone (§6.3, §19.2).
+```
+
+30. **§4.4, item 6.** After the paragraph that starts `5. **Without a TEE (CO-18): engy first;`, add:
+
+```text
+6. Since CO-82, **Partner P: TEE inference at launch.** A TEE inference provider with no Bittensor subnet, which the owner added so that its TEE models are ready for the launch, its name withheld until it agrees to be named (CO-83). It takes no gamma, so it is paid directly (E5d), and its gate is G-PROV-partner-p (4.7). What the design needs from it was asked in writing on 2026-12-07, in 49 questions across seven areas, each the source of a wait in Appendix K (K-104 to K-110): its platform and models; attestation (E1, E2, E4); encryption (E3); its API and capacity (E7); usage, prices and payment (E5d); its terms (E6) and its agreement to be named; and testing, a staging endpoint and sample evidence as test vectors. Its label is AP while its evidence proves only its base image, and A1 once its measurements cover the code that reads the plaintext (Q-TEEP-2, Q-TEEP-6).
+```
+
+31. **§4.5, Partner P's gaps.** After the row that starts `| The live measurement list |`, add:
+
+```text
+
+Partner P's column waits on its answers (K-104 to K-106, K-109): whether its serving code is measured, which decides A1 or AP; whether its VMs are multi-tenant; how its prompt cache keeps tenants apart; how a physical attack is bounded where its machines are held; how it changes terms and prices; and whether its measurement list is signed. Each gap gets Chutes' design response: the label, the disclosure, the member's cache salt, A2 where custody covers a machine, the hourly price reads, and the signed policy's reviewed profiles, never the live list.
+```
+
+32. **§4.6, the adapter's ids.** Replace:
+
+```text
+Id() ComputeProviderId                  // stable: "chutes", "engy", "saygm", "hippius", "lium", "cathedral"; never a netuid
+```
+
+with:
+
+```text
+Id() ComputeProviderId                  // stable: "chutes", "partner-p", "engy", "saygm", "hippius", "lium", "cathedral"; never a netuid
+```
+
+33. **§4.6, `Payment()`.** Replace:
+
+```text
+Payment() ComputeProviderPayment        // gamma: netuid, service hotkey, API-key hotkey (§10)
+```
+
+with:
+
+```text
+Payment() ComputeProviderPayment        // gamma: netuid, service hotkey, API-key hotkey (§10); direct: rail, account, floor, cap (§10.10)
+```
+
+34. **§4.6, the halves.** Replace:
+
+```text
+A provider that offers inference only answers `ErrComputeNotOffered` for the VM calls, and the reverse.
+```
+
+with:
+
+```text
+A provider that offers inference only answers `ErrComputeNotOffered` for the VM calls, and the reverse. A TEE provider's device half takes its endpoints, headers, envelope and binding scheme from its line in the signed policy (§5.4), so one TEE path serves every TEE provider (§6.6, D-TEEP-3). The code's `ComputeProviderPayment` already has a method for a provider paid on an API key's account, `ComputeProviderPaymentApiKey` (sidecar/computeservice/provider.go:500-502), written for Chutes before SN64 takes gamma; the direct form, E5d's, is that method, with no netuid where the provider has no subnet.
+```
+
+35. **§4.7, Chutes' gate: when.** Replace:
+
+```text
+| G-PROV-chutes | M12's entry, and again whenever SN64 enables gamma, Chutes joining then (CO-32) |
+```
+
+with:
+
+```text
+| G-PROV-chutes | M12b's entry, and again whenever SN64 enables gamma, Chutes joining then, at launch or after (CO-32; CO-83: "Wait for gamma") |
+```
+
+36. **§4.7, Chutes' gate: the audit.** Replace:
+
+```text
+§18's attestation vectors recorded; the external audit of §5 and §6.6 done (§19.2) |
+```
+
+with:
+
+```text
+§18's attestation vectors recorded; the external audit of §5 and §6.6 commissioned, its models not held for it: the audit follows the merge, and the disclosure says it is pending until it passes (Q-TEEP-5; §19.2) |
+```
+
+37. **§4.7, Partner P's gate.** After the row that starts `| G-PROV-chutes |`, add:
+
+```text
+| G-PROV-partner-p | Partner P's models in the catalog, by the merge (CO-82): M12b's entry, once Partner P commits in writing, and again at each answer that changes a fact | E1-E4, E5d, E6 and E7 shown, not E5 (CO-82): its TEE and GPUs in confidential-computing mode (E1); evidence a device fetches through URnetwork's tunnel, bound to its own nonce, with the GPUs' (E2); E2E to a key made in the TEE and bound in the report data, its layout recorded as `partner-p-e2e-v1` (§5.5), with one-use nonces and the usage inside the ciphertext (E3); published measurements with notice before they change, each catalog model bound to Partner P's own id for it and its instance list per model, and A1 only if the measurements cover the code that reads the plaintext, else AP (E4, Q-TEEP-2); E5d's payment working and checked: a staging week's charges matching its usage records request by request, the balance read and a top-up credited (§10.10); a signed agreement covering E6 (relay for URnetwork's users, a DPA, no training, notice before suspension), with what it keeps outside the TEE, its subprocessors and how it answers legal requests recorded, and its review of its disclosure (§2.8); at least 2 instances per catalog model and a status API (E7); its written answer on how its API keeps a TEE request off any other route (§6.6); its evidence host open to URnetwork's tunnel at a rate the agreement fixes for URnetwork's addresses (§5.7); §18's attestation vectors recorded from its staging endpoint, good and bad; the `limited_use` record every inference gate makes (below); and its written agreement to be named in the catalog and its disclosure before any of its models reaches a person, the policy's lines carrying its name and slug, never the codename (CO-33; Q-TEEP-3). Not the external audit of §5 and §6.6, which follows the merge, the disclosure saying it is pending until it passes (Q-TEEP-1; K-111) |
+```
+
+38. **§4.7, the 90-day recheck.** Replace:
+
+```text
+| G-PROV-any | each provider, every 90 days | E1-E7, or N1-N5 for a provider without a TEE, re-checked,
+```
+
+with:
+
+```text
+| G-PROV-any | each provider, every 90 days | E1-E7, E1-E4, E5d, E6 and E7 for a provider the owner excepted from E5, or N1-N5 for a provider without a TEE, re-checked,
+```
+
+39. **§4.8, the alternatives.** After the row that starts `| Pay Chutes in TAO or alpha, which it accepts |`, add:
+
+```text
+| Pay Chutes directly, gamma later: a dated exception, as Cathedral's (design/reports/Cathedral enclave integration.md, Q-CATH-5) | Chutes' TEE models at launch whatever SN64 does | against CO-10 and CO-32 for a provider whose subnet could take gamma | declined by the owner (CO-83: "Wait for gamma"): Chutes joins once SN64 takes gamma, at launch or after |
+| Hold Partner P to gamma, as every provider since CO-32 | one rail | it has no subnet, so no gamma can pay it, and version 0 would have no TEE provider | declined by the owner (CO-82): "drop the gamma requirement for them" |
+| Name Partner P in the design now | one name everywhere from the start | the repository is public, and the partner hasn't agreed to be named | not taken (CO-83): a codename until it agrees, its name then |
+```
+
+40. **§4.9 and Appendix A, D-PROV-2** (both places). Replace:
+
+```text
+and joins when SN64 takes gamma, or through SayGM's pass-through (Q-PROV-1).
+```
+
+with:
+
+```text
+and joins when SN64 takes gamma, or through SayGM's pass-through (Q-PROV-1), at launch or after; its adapter is built with the TEE path, so it joins the day its gate passes (CO-84, D-TEEP-5).
+```
+
+41. **§4.9 and Appendix A, D-PROV-7** (both places). Replace:
+
+```text
+The providers are those CO-28 names: Chutes, engy and SayGM for inference,
+```
+
+with:
+
+```text
+The providers are those CO-28 names, and Partner P, which the owner added (CO-82): Chutes, Partner P, engy and SayGM for inference,
+```
+
+42. **§4.9, after D-PROV-7.** After the paragraph that starts `**D-PROV-7 (proposed).**`, add:
+
+```text
+
+**D-TEEP-1 (proposed).** Partner P, a TEE inference provider with no Bittensor subnet, joins the catalog by G-PROV-partner-p: E1-E4, E5d in place of E5, E6 and E7; its evidence host open to URnetwork's tunnel; §18's vectors recorded from its staging endpoint; its written answer on keeping TEE requests off its other routes; and its written agreement to be named. Its models are labeled A1 if its measurements cover the code that reads the plaintext, else AP, and don't wait for the external audit. *Why:* CO-82; CO-83 (Q-TEEP-1 to Q-TEEP-3); CO-33's honest disclosure names who can read what.
+
+**D-TEEP-2 (proposed).** E5d: a provider with no Bittensor subnet that the owner excepts from E5 by name is paid directly, in US dollars into URnetwork's account at it, by the rail its agreement fixes; its usage is read request by request by URnetwork's request id and checked against the charge and against the usage inside the ciphertext; its balance is read hourly; a prepaid balance is kept between the rail's lead time plus 1.5 days and plus 3 days of forecast; no other provider takes it, and a provider with a subnet stays held to gamma (CO-32). *Why:* CO-82; R-GAMMA-3's bounded loss and R-GAMMA-4's reconciliation; CO-10, and CO-83 for Chutes.
+
+**D-TEEP-3 (proposed).** One TEE path serves every TEE provider: the provider's line in the signed policy names its evidence and instance-list endpoints, the provider id each model is pinned to, its binding scheme, its E2E envelope and headers, and its TEE invoke route; the device's steps and the broker's are the same for each, and Chutes' are the first instance. *Why:* one verifier and one envelope check for every provider; the policy, not a broker, decides what passes (R-ATTEST-3).
+
+**D-TEEP-4 (proposed).** A TEE request is sealed only to a key that a listed instance's verified evidence binds, and sent only to the TEE route the policy pins for its provider; a provider whose API also serves models outside a TEE is reached for a TEE model on its TEE route alone, and a provider that can't keep TEE requests off its other routes fails E3. *Why:* R-INFER-3; IC-1; a misrouted envelope reaches no one who can open it.
+
+**D-TEEP-5 (proposed).** The TEE path, its E2E clients, §5's GPU check through NRAS first and the adapters of Partner P and Chutes are built at M12b, before the merge, from M12a's broker: Partner P's once Partner P commits in writing, and Chutes' with the path, tested on a development account that serves CI and staging alone until G-PROV-chutes passes; Chutes joins when SN64 takes gamma, at launch or after; M15 keeps GPU enclaves, beacon nonces, the local GPU verifier, custody lists and A2. *Why:* CO-82; CO-83: "Yes, build before the merge (Recommended)" and "Build it now (Recommended)", confirmed as "Build it now anyway" once told its cost (Q-TEEP-9, Q-TEEP-10), and "Wait for gamma" for CO-84; version 0 waits for one provider of models in verified hardware (CO-53).
+
+**D-TEEP-6 (proposed).** Neither Partner P's models nor Chutes' wait for the external audit of §5 and §6.6: it is commissioned before the merge and runs within 90 days after it, as sidecar's own audit follows the merge, and each TEE provider's disclosure says it is pending until it passes, its findings fixed, when a new version drops the line; a finding that breaks the check is fixed in a release, and a new policy revokes what it let pass. *Why:* CO-83 (Q-TEEP-1) for Partner P; the designer's Q-TEEP-5 for Chutes, one rule on one path.
+
+**D-TEEP-7 (proposed).** Until Partner P agrees to be named, the design calls it by a codename, and its lines live in the staging policy alone; the production signer refuses any line, text, translation or name holding a codename on the pipeline's list, and each release's strings are scanned for them; once it is named, a rename swaps the codename for its name and slug everywhere. *Why:* CO-83: "Codename for now (Recommended)" and "No, naming is required (Recommended)"; CO-33.
+
+**D-TEEP-8 (proposed).** Every fact the design needs from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with the date it is needed by and what happens without it: one for each area of the questions sent to Partner P, one for the audit after the merge and one for SN64's gamma (K-104 to K-112); each answer, dated, moves 19.6's row and, where a disclosure states the fact, its version; no code's `Wait` names these rows. *Why:* CO-67: nothing else waits on what they hold; §19.8.
+```
+
+43. **§4.10 and Appendix B, Q-PROV-1** (both places). Replace:
+
+```text
+So (a): Chutes, and with it every TEE model, is out of the launch unless SN64 takes gamma by then, and joins when it does;
+```
+
+with:
+
+```text
+So (a): Chutes is out of the launch unless SN64 takes gamma by then, and joins when it does, as the owner kept it (CO-83: "Wait for gamma"); since CO-82 the launch's TEE models are Partner P's, which has no subnet and which the owner excepted from gamma;
+```
+
+44. **§4.10 and Appendix B, Q-PROV-5** (both places). Replace:
+
+```text
+A provider off Bittensor would need the direct path (N1) and USD payment, which is Later.
+```
+
+with:
+
+```text
+A provider off Bittensor would need the direct path (N1) and USD payment, which is Later, but for the one the owner added for launch: Partner P, a TEE provider with no Bittensor subnet, paid directly (CO-82, E5d; Appendix H).
+```
+
+45. **§4.10, after Q-PROV-10.** After the paragraph that starts `**Q-PROV-10.**`, add:
+
+```text
+
+**Q-TEEP-1.** Does Partner P's gate wait for the external audit of §5 and §6.6, as Chutes' gate did? *Options:* (a) no: its models reach people at launch, and the audit follows the merge, as sidecar's own audit does, the disclosure saying the external audit of the attestation code is still pending; (b) yes: its models wait for the audit, even past launch. *Answer:* (a), decided by the owner (CO-83): "Launch now, audit after (Recommended)". The audit is a dated follow-up, K-111: commissioned before the merge (§19.2) and run within 90 days after it. Until it passes, `inference:partner-p`'s text says "The external audit of the code on your device that checks the TEE is still pending."; once it passes, its findings fixed, a new version drops the line, which shows "changed" and asks no one (§2.8). A finding that breaks the check is fixed in a release, and a new policy revokes what it let pass. *Decider:* owner, decided (CO-83).
+
+**Q-TEEP-2.** If Partner P's evidence proves only its base image, so that its own serving code is inside the boundary unmeasured, do its models launch at AP? *Options:* (a) yes, at AP, the lowest TEE label, as Chutes would be (Q-PROV-3); (b) no: they wait for A1. *Answer:* (a), decided by the owner (CO-83): "Yes, launch at AP (Recommended)". AP is the lowest TEE label, the label and the disclosure say Partner P's own code is inside the boundary, and a person or network whose floor is A1 doesn't use these models (§16.4). Q-TEEP-6 says what moves them to A1. *Decider:* owner, decided (CO-83).
+
+**Q-TEEP-3.** If Partner P won't agree to be named by launch, do its models launch anyway? *Options:* (a) no: a disclosure must name who can read what (CO-33), so naming is part of its gate; (b) yes, under a neutral label. *Answer:* (a), decided by the owner (CO-83): "No, naming is required (Recommended)". Its agreement to be named is part of G-PROV-partner-p, and no person ever sees the codename (D-TEEP-7); without it, its models wait (K-109). *Decider:* owner, decided (CO-83).
+
+**Q-TEEP-4.** To add Chutes' TEE models at launch (CO-84), how should URnetwork pay Chutes? *Options:* (a) "Wait for gamma": Chutes joins only once SN64 turns gamma on; (b) "Pay directly, gamma later", a dated exception like Cathedral's. *Answer:* (a), decided by the owner (CO-83): "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch." So G-PROV-chutes keeps E5 and E6's written agreement, CO-32 holds for Chutes, and its adapter is built with the TEE path, so it joins the day its gate passes (D-TEEP-5). SN64's flag was off at this design's check on 2026-11-23 and still off on 2026-12-07 (§19.8). *Decider:* owner, decided (CO-83).
+
+**Q-TEEP-5.** Does Chutes' gate still wait for the external audit of §5 and §6.6? *Options:* (a) no, as Partner P's (Q-TEEP-1): its models are not held for it, and its disclosure says it is pending until it passes; (b) yes, since it joins later. *Answer:* (a). Both providers run on one TEE path and one verifier, so one audit covers both, and one rule keeps their disclosures alike; if Chutes joins after the audit has passed, its text carries no such line. The owner answered for Partner P alone, so this is the designer's. *Decider:* peer review.
+
+**Q-TEEP-6.** What would move Partner P to A1? *Answer:* measurements that cover the code that reads the plaintext: its serving code, the image it runs in and the model files' loader, measured into a register the evidence carries (TDX's RTMRs, SEV-SNP's launch digest) or as a signed image digest bound into the evidence, each profile reproduced from its published build (`reproduced`, §5.4); a disk or key service that releases keys by measurement, never by Partner P's platform alone; and single-tenant VMs or a key per tenant. Then a re-gate, G-PROV-partner-p's E4 again with new vectors, a policy whose line says A1, and a new version of its disclosure that no longer names Partner P among what could be exposed, marked "changed" (§2.8). G-PROV-any asks each 90 days. *Decider:* peer review.
+
+**Q-TEEP-7.** How is Partner P paid: prepaid, or on invoice? *Options:* (a) prepaid US dollars into URnetwork's account at it, topped up by its rail; (b) a monthly invoice under a credit limit; (c) a card on file. *Answer:* (a), as its agreement allows, sized by §10.4's forecast and the rail's lead time (§10.10), so a failure loses a bounded few days of spend and a slow transfer stops nothing; (b) where the agreement offers terms and its usage per request is as readable, the credit limit no more than (a)'s cap; (c) only as the rail's fallback, since a card's issuer sets its limits. K-108 holds the choice until its answers come. *Decider:* peer review.
+
+**Q-TEEP-8.** May Partner P's line run in staging and CI under the codename before it is named? *Options:* (a) yes: the staging policy alone carries it, and the production signer refuses a codename; (b) no, nothing before the name. *Answer:* (a). The staging policy already carries gated lines before their gates pass (D-ATTEST-8), and no production build verifies it, so work starts in parallel, as the owner wanted (CO-83), with nothing a person sees carrying the codename. *Decider:* peer review.
+
+**Q-TEEP-9.** Is this entry built before the merge, with the current build, its TEE path, attestation checks and Partner P's adapter moving from M15 to M12b? *Options:* (a) yes, before the merge, as a change the current build can't launch without, its tests gating launch; (b) no: in the second pass, after the merge, like the other entries, Partner P's models missing launch. *Answer:* (a), decided by the owner (CO-83): "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs." Its fold into the documents keeps its place after entry 9 (When it lands), and its TEEP tests gate version 0 at M12b. *Decider:* owner, decided (CO-83).
+
+**Q-TEEP-10.** Is Chutes' adapter built now, with the shared TEE path, though Chutes hasn't committed in writing (Q-CPHASE-1)? *Options:* (a) yes, built now, so Chutes can join the day SN64 turns on gamma and the agreement is signed; (b) no: it waits for Chutes' written commitment, as Q-CPHASE-1 has it. *Answer:* (a), decided by the owner (CO-83): "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits." Told that the design puts it at 1 to 1.5 engineer-months, the owner chose again: "Build it now anyway". What is stranded then is Chutes' own part, its evidence wrapper, envelope and instance listing; §19.4's line-by-line inference puts Chutes' adapter and envelope at 1 to 1.5 engineer-months, the TEE path serving Partner P either way. *Decider:* owner, decided (CO-83).
+```
+
+46. **§4.11, the risks.** After the row that starts `| A published measurement list itself is malicious |`, add:
+
+```text
+| Partner P's answers come late, or show it can't meet E1-E4 by the merge | medium | version 0 waits for a provider of models in verified hardware (INTEGRATION.md 10.9, decision 7), and Chutes waits for SN64's gamma | its waits' dates and defaults (K-104 to K-110), the owner hearing at each; the TEE path built and tested meanwhile on Chutes' formats and fakes |
+| Partner P won't agree to be named by launch | low | its models wait (Q-TEEP-3) | asked first, with the agreement (K-109); no person ever sees a codename |
+| A provider paid directly fails or leaves with URnetwork's prepaid balance | low | at most the rail's lead time plus 3 days of its spend | §10.10's sizing; E6's notice clause; the reconciliation request by request |
+```
+
+#### DESIGN-COMPUTE.md: §5 and §6
+
+47. **§5.3, Partner P's evidence.** Before the line that starts `NVIDIA GPU (SPDM evidence, Hopper and Blackwell)`, add:
+
+```text
+Partner P's evidence (scheme partner-p-e2e-v1)
+  source       as its answers give it (K-105, K-106): the device fetches it itself, for the provider id the
+               policy binds to the catalog model, through the broker's tunnel (5.7), and uses only instance
+               ids the provider's own list for that model names
+  binding      the report data binds the device's nonce and the instance's E2E key as 5.5's row requires; a
+               wrapper the provider adds is checked as Chutes' is, under a root the policy pins
+```
+
+48. **§5.3, the GPU verifier.** Replace:
+
+```text
+The Chutes path, which M15 builds (§19.3), verifies through NRAS at first,
+```
+
+with:
+
+```text
+The TEE path, which M12b builds before the merge for Partner P and Chutes (§19.3; D-TEEP-5), verifies through NRAS at first,
+```
+
+49. **§5.3, what a pass is.** Replace:
+
+```text
+and, for a provider like Chutes, an instance the provider itself lists for the model asked for.
+```
+
+with:
+
+```text
+and an instance the provider itself lists for the model asked for, Chutes' or Partner P's.
+```
+
+50. **§5.3, every TEE provider.** After the paragraph that starts `**What a pass is.**`, add:
+
+```text
+
+**Every TEE provider.** The checks above hold for Partner P as for Chutes (D-TEEP-1): a measurement no profile pins, a TCB that isn't UpToDate or an allowed advisory, debug on, a key the report data doesn't bind, an instance the provider's list for the model doesn't name, or GPU evidence that fails refuses, before the request is sealed, with nothing sent and nothing tried elsewhere (R-ATTEST-4). Which CPU and GPUs Partner P runs, and so which of the blocks above apply, waits on its answers (K-105).
+```
+
+51. **§5.4, the providers line.** Replace:
+
+```text
+providers      per provider id: allowed CPU types (tdx, snp), the binding scheme (5.5), the label (A1, AP), the
+```
+
+with:
+
+```text
+providers      per provider id: allowed CPU types (tdx, snp), the binding scheme (5.5), the label (A1, AP), its
+               evidence and instance-list endpoints, its E2E envelope and headers and its TEE invoke route
+               (§6.6), the
+```
+
+52. **§5.4, codenames.** After the paragraph that starts `**Staging.** A staging key,`, add:
+
+```text
+
+**Codenames** (CO-83). A provider the design names by a codename until it agrees to be named, Partner P today, has its lines in the staging policy alone. The production signer keeps a list of codenames, "Partner P" and `partner-p` today, and refuses to sign a policy whose provider line, disclosure text in any locale, model name or catalog entry holds one, naming it; each release's strings are scanned for them too (§18). A rename puts the provider's name and slug in their place once it agrees (D-TEEP-7).
+```
+
+53. **§5.5, the schemes.** After the row that starts `` | `chutes-e2e-v1` | ``, add:
+
+```text
+| `partner-p-e2e-v1` | Partner P inference | its layout waits on its answers (K-105); required: the device's nonce and a hash of the instance's E2E public key in the report data, with nothing that lets one evidence answer two nonces | the instance's E2E key, its algorithm as its answers give it (K-106) |
+```
+
+54. **§5.5, the instance list.** Replace:
+
+```text
+it reads the instance list and evidence for the model's pinned `chute_id` from Chutes over its own TLS session
+```
+
+with:
+
+```text
+it reads the instance list and evidence for the model's pinned provider id (Chutes: its `chute_id`) from the provider over its own TLS session
+```
+
+55. **§5.7, the tunnel's hosts.** Replace:
+
+```text
+`api.chutes.ai:443` first
+```
+
+with:
+
+```text
+`api.chutes.ai:443` and Partner P's, as its answers name it (K-106)
+```
+
+56. **§5.7, the rate.** Replace:
+
+```text
+G-PROV-chutes's agreement fixes anonymous access to the evidence endpoint and a rate for URnetwork's addresses (§4.7)
+```
+
+with:
+
+```text
+each TEE provider's agreement fixes anonymous access to its evidence endpoint and a rate for URnetwork's addresses (G-PROV-chutes, G-PROV-partner-p, §4.7)
+```
+
+57. **§5.8, the provider.** Replace:
+
+```text
+string provider = 1;                 // "chutes"
+```
+
+with:
+
+```text
+string provider = 1;                 // "chutes", "partner-p"
+```
+
+58. **§5.8, the scheme.** Replace:
+
+```text
+string scheme = 3;                   // "chutes-e2e-v1"
+```
+
+with:
+
+```text
+string scheme = 3;                   // "chutes-e2e-v1", "partner-p-e2e-v1"
+```
+
+59. **§5.11 and Appendix B, Q-ATTEST-2** (both places). Replace:
+
+```text
+(a) when the Chutes path ships, (b) once GPU enclaves need the local verifier, both in M15 (§19.3).
+```
+
+with:
+
+```text
+(a) when the TEE path ships, at M12b before the merge (D-TEEP-5), (b) once GPU enclaves need the local verifier, in M15 (§19.3).
+```
+
+60. **§6.3, a TEE floor.** Replace:
+
+```text
+as a TEE floor does while no TEE provider has passed its gate (Chutes until SN64 takes gamma, CO-32)
+```
+
+with:
+
+```text
+as a TEE floor does while no TEE provider has passed its gate (Partner P until G-PROV-partner-p passes, Chutes until SN64 takes gamma, CO-32, CO-83)
+```
+
+61. **§6.3, Partner P's entries.** Before the paragraph that starts `**Plan entries** (CO-54).`, add:
+
+```text
+**Partner P's entries** (CO-82, CO-83). Its models are named `<slug>-<model>-<effort>` with the slug Partner P agrees to, and its name beside them. `partner-p` is this document's codename, which this section's rule refuses as a slug, since it holds a hyphen, so no catalog name can carry it (D-TEEP-7). Their kind is `tee`, their label AP or A1 as its gate sets it, with the profiles they may run on and, at AP, "serving code measured: no".
+
+```
+
+62. **§6.6, the TEE path's lead.** Replace:
+
+```text
+**The TEE path**, for models labeled A1, A2 or AP:
+```
+
+with:
+
+```text
+**The TEE path**, for models labeled A1, A2 or AP, one path for every TEE provider (D-TEEP-3). The provider's line in the signed policy names what differs (§5.4): the host and paths of its evidence and instance list, the provider id each model is pinned to, its binding scheme (§5.5), its E2E envelope, the headers its invoke takes and its TEE invoke route; the device's steps and the broker's are the same for each. Chutes' are below, the first instance; Partner P's take the same steps with its own, as its answers give them (K-104 to K-107):
+```
+
+63. **§6.6, the cache salt.** Replace:
+
+```text
+Chutes' prompt cache is shared across all its accounts and ignores a client's `cache_salt` (issue #78), so the device separates caches itself,
+```
+
+with:
+
+```text
+Chutes' prompt cache is shared across all its accounts and ignores a client's `cache_salt` (issue #78), so the device separates caches itself, on every TEE provider's calls whatever the provider's own cache does (Partner P's isolation is asked, K-106),
+```
+
+64. **§6.6, what the provider sees.** Replace:
+
+```text
+Chutes' serving code, inside the boundary at AP, reads the salt,
+```
+
+with:
+
+```text
+Chutes' serving code, inside the boundary at AP, reads the salt, as Partner P's does at AP,
+```
+
+65. **§6.6, only TEE routes, and Partner P's instance.** After the paragraph that starts `- **No prompt.** A TEE call asks nothing first`, add:
+
+```text
+- **Only TEE routes** (D-TEEP-4). The device seals a TEE request only to a key that a listed instance's verified evidence binds, and the broker forwards it only to the TEE invoke route the policy pins for the provider; the device opens only what that instance seals, so an answer from anywhere else is refused, `tee_unverified`, and nothing falls back to another route or model (R-INFER-3). A provider whose API also serves models outside a TEE, as Chutes' does (§4.4), is reached for a TEE model on its TEE route alone; Partner P's gate records how its API keeps TEE requests off its other routes (K-104).
+- **Partner P's instance.** Its instance list and evidence come over the tunnel from its evidence host; its E2E envelope, nonces, headers and invoke route are as its answers give them (K-104 to K-107), recorded in its policy line, with its test vectors in §18; its usage inside the ciphertext is required (G-PROV-partner-p, 6.7). Until its answers come, the path is built and tested on Chutes' formats and on FakeInferenceProvider's TEE half (INTEGRATION.md's TEEP tests).
+```
+
+66. **§6.7, the usage.** Replace:
+
+```text
+The provider's TEE answers inside the ciphertext with the usage it served (the Chat Completions `usage` object), which only the device can read and which the broker cannot alter.
+```
+
+with:
+
+```text
+The provider's TEE answers inside the ciphertext with the usage it served (the Chat Completions `usage` object, or the provider's own form as its gate records it), which only the device can read and which the broker cannot alter; Chutes' does, and G-PROV-partner-p requires Partner P's to (K-106).
+```
+
+67. **§6.12, the risks.** Replace:
+
+```text
+| Chutes changes its E2E format |
+```
+
+with:
+
+```text
+| A TEE provider, Chutes or Partner P, changes its E2E format |
+```
+
+#### DESIGN-COMPUTE.md: §9, §10 and §14
+
+68. **§9.4, what URnetwork pays.** Replace:
+
+```text
+-- what URnetwork pays the provider: in gamma (§10), or for a search in USDC (§21.8)
+```
+
+with:
+
+```text
+-- what URnetwork pays the provider: in gamma (§10), in US dollars for a provider paid directly (§10.10), or for a search in USDC (§21.8)
+```
+
+69. **§9.6, prices.** Replace:
+
+```text
+**Prices.** A price is the provider's price for the same unit, in gamma, times the compute markup,
+```
+
+with:
+
+```text
+**Prices.** A price is the provider's price for the same unit, in gamma, or in US dollars for a provider paid directly (§10.10), times the compute markup,
+```
+
+70. **§10.1, scope.** Replace:
+
+```text
+This section designs the second half: the treasury that turns fiat into TAO and TAO into gamma,
+```
+
+with:
+
+```text
+This section designs the second half, and since CO-82 the direct payment of a provider with no subnet (10.10): the treasury that turns fiat into TAO and TAO into gamma,
+```
+
+71. **§10.3, R-GAMMA-1.** Replace:
+
+```text
+| R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma; Parallel, which is not one, per search in USDC (§21.8) | CO-10, CO-16, CO-28 |
+```
+
+with:
+
+```text
+| R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma; Parallel, which is not one, per search in USDC (§21.8); and Partner P, which has no subnet, directly in US dollars (10.10) | CO-10, CO-16, CO-28; CO-82 |
+```
+
+72. **§10.4, the use.** Replace:
+
+```text
+(Chutes: its API key; gamma-native providers: btauth/1
+```
+
+with:
+
+```text
+(Chutes: its API key; Partner P: as its agreement fixes, 10.10; gamma-native providers: btauth/1
+```
+
+73. **§10.5, the credential.** Replace:
+
+```text
+For Chutes, which takes no gamma, the credential is its API key, held the same way.
+```
+
+with:
+
+```text
+For Chutes, which takes no gamma, the credential is its API key, held the same way, and so is Partner P's, with which a leak can spend at most its prepaid balance (10.10).
+```
+
+74. **§10.7, what the provider billed.** Replace:
+
+```text
+| What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports`, `/users/me` usage; Lium, Hippius: their billing APIs) | what the provider says it served |
+```
+
+with:
+
+```text
+| What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports`, `/users/me` usage; Lium, Hippius: their billing APIs; Partner P: its usage record per request, by URnetwork's request id, E5d) | what the provider says it served |
+```
+
+75. **§10.7, what URnetwork paid.** Replace:
+
+```text
+| What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs | what left the treasury |
+```
+
+with:
+
+```text
+| What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs; for a provider paid directly, its top-ups, from the bank's records and its statements (10.10) | what left the treasury |
+```
+
+76. **§10.7, request by request.** Replace:
+
+```text
+A gap over 1% between the first two opens a review;
+```
+
+with:
+
+```text
+A gap over 1% between the first two opens a review, and for a provider paid directly the two are matched request by request too: a charged request the provider has no record of a day later pages, and one it bills that URnetwork never charged opens a review;
+```
+
+77. **§10.10, Chutes.** Replace:
+
+```text
+The adapter's `Payment()` is configuration, `gamma` for every Bittensor provider, so admitting Chutes when SN64 enables gamma is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7).
+```
+
+with:
+
+```text
+The adapter's `Payment()` is configuration, `gamma` for every Bittensor provider and `direct` for Partner P (below), so admitting Chutes when SN64 enables gamma is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7): its adapter is built with the TEE path, before the merge (CO-84, D-TEEP-5), and Chutes joins whenever SN64 takes gamma, at launch or after, as the owner kept it (CO-83: "Wait for gamma").
+```
+
+78. **§10.10, Partner P.** After the paragraph that starts `Parallel (§21) is not a Bittensor provider and takes no gamma;`, add:
+
+```text
+
+**Partner P** (CO-82) has no Bittensor subnet, so no gamma can pay it, and the owner dropped the gamma requirement for it by name: "[Partner P] doesn't have a subnet so drop the gamma requirement for them". The exception is not dated, as Cathedral's is (design/reports/Cathedral enclave integration.md, Q-CATH-5: USD at launch, gamma later), since there is no subnet to enable. URnetwork pays it directly, by E5d (§4.3, D-TEEP-2), on the path written for Chutes' API key (10.5), its adapter's `Payment()` saying `direct`:
+- **The rail.** US dollars into URnetwork's account at Partner P, by the transfer, card or other rail its agreement fixes, with its lead time (K-108); the account's API key in vault, held as Chutes' is (10.5).
+- **Sizing.** The forecast of 10.4, as for every provider. `compute_direct_topup`, a taskworker job, reads the account's balance hourly and, when it falls under the rail's lead time plus 1.5 days of forecast, asks for a transfer raising it to the lead time plus 3 days, which an operator on the treasury rota sends through the rail and records; the bank's own approvals bound a mistake. So a slow transfer stops nothing, and a provider that fails or leaves keeps at most that much. Where the agreement offers a monthly invoice instead, its credit limit is no larger (Q-TEEP-7).
+- **Use and the check.** The broker refuses a new call whose hold the account, as last read less what it has served since, cannot cover: `capacity`, with a retry time, as for any provider (10.4). Every call's usage is read by URnetwork's request id and reconciled request by request (10.7), and the device checks the usage inside the ciphertext (§6.7). A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and E6's notice clause is raised.
+- **The stop** (CO-53). Partner P's rail is no chain's, but the stop pauses paid models as the owner set it, Partner P's among them, as the designer reads CO-53, and clearing it resumes them.
+- **The closed loop.** Users still pay fiat for the compute balance and never see the rail (R-GAMMA-2), and Partner P sees URnetwork's account, never a user.
+```
+
+79. **§10.11, the alternatives.** Replace:
+
+```text
+| Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1) |
+```
+
+with:
+
+```text
+| Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1), Chutes among them (CO-83); Partner P, which has no subnet, is paid directly in US dollars by the owner's exception (CO-82, 10.10) |
+```
+
+80. **§10.14, the risks.** After the row that starts `| The week's USD at Coinbase Prime |`, add:
+
+```text
+| A provider paid directly holds URnetwork's prepaid balance | low | at most the rail's lead time plus 3 days of its spend, if it fails or leaves | 10.10's sizing; E6's notice clause; the reconciliation request by request; a credit limit no larger on invoice |
+```
+
+81. **§14.2, the adapters.** Replace:
+
+```text
+| Adapters | Chutes, engy, SayGM, Hippius, Lium, Cathedral and, in development,
+```
+
+with:
+
+```text
+| Adapters | Chutes, Partner P, engy, SayGM, Hippius, Lium, Cathedral and, in development,
+```
+
+82. **§14.5, the jobs.** After the row that starts `` | `compute_gamma_watch` | ``, add:
+
+```text
+| `compute_direct_topup` | hourly | for a provider paid directly: its account's balance read, and a transfer asked of the treasury rota when it falls under the rail's lead time plus 1.5 days of forecast (§10.10) |
+```
+
+83. **§14.6, compute-7.** Replace:
+
+```text
+| compute-7 | URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain) | 7 years |
+```
+
+with:
+
+```text
+| compute-7 | URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain), and its top-ups to providers paid directly | 7 years |
+```
+
+84. **§14.10, the operations.** Replace:
+
+```text
+| The provider adapters (Chutes, engy, SayGM, Hippius, Lium, Cathedral);
+```
+
+with:
+
+```text
+| The provider adapters (Chutes, Partner P, engy, SayGM, Hippius, Lium, Cathedral);
+```
+
+#### DESIGN-COMPUTE.md: §18 and §19
+
+85. **§18, the attestation vectors.** Replace:
+
+```text
+recorded evidence per provider (Chutes TDX quotes with SPDM GPU evidence,
+```
+
+with:
+
+```text
+recorded evidence per provider (Chutes TDX quotes with SPDM GPU evidence, Partner P's from its staging endpoint (K-110),
+```
+
+86. **§18, the E2E client.** Replace:
+
+```text
+| The E2E client | Chutes' envelope round trips against its live E2E path per provider release,
+```
+
+with:
+
+```text
+| The E2E client | each TEE provider's envelope, Chutes' and Partner P's, round trips against its live E2E path per provider release,
+```
+
+87. **§18, the disclosures.** Replace:
+
+```text
+and a local or Chutes model asks nothing
+```
+
+with:
+
+```text
+and a local, Chutes or Partner P model asks nothing
+```
+
+88. **§18, the table** (entry 9's text). After the row that starts `| Files (CO-78) |`, add:
+
+```text
+| TEE inference at launch (CO-82, CO-84) | INTEGRATION.md's TEEP-1 to TEEP-11: a second TEE provider's models answering attested; every refusal of §5.3 on its vectors; its binding scheme and envelope; the usage inside the ciphertext against the charge; paying it directly, checked request by request; its disclosure, the audit's line included; the 90-day recheck; no TEE request on another route; no codename reaching a person, the production signer refusing one and each release's strings scanned; and Chutes refused until SN64 takes gamma, then joining |
+```
+
+89. **§19.1, M12b's scope.** Replace:
+
+```text
+| **M12b Remote models without a TEE** (once engy commits in writing) | §6.6's direct path and the member's cache secret,
+```
+
+with:
+
+```text
+| **M12b Remote models** (the TEE path from M12a's broker, built before the merge; each provider's part once it commits in writing, Chutes' with the path) | §6.6's TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS (§5.3), with the adapters of Partner P, once it commits in writing, and Chutes, and Partner P's direct payment (CO-82, CO-84; D-TEEP-5); §6.6's direct path and the member's cache secret,
+```
+
+90. **§19.1, M12b's exit.** Replace:
+
+```text
+| an engy model without a TEE answers through the Harness and Codex by the direct path,
+```
+
+with:
+
+```text
+| a model of Partner P's answers through the Harness and Codex with a verified `AttestationResult` in the record, and a failed attestation refuses with nothing sent; two devices of one member and their agents' enclave send one cache salt to a TEE provider, and a tagged device its own; a TEE request reaches no route but the pinned one; Chutes' adapter passes on its development account, its models refused to users until G-PROV-chutes passes; Partner P's models reach users after G-PROV-partner-p and Chutes' after G-PROV-chutes, neither waiting for the external audit of §5 and §6.6; an engy model without a TEE answers through the Harness and Codex by the direct path,
+```
+
+91. **§19.1, M15.** Replace:
+
+```text
+| **M15 TEE inference, GPUs, scale** (each part at its gate) | the Chutes path, once SN64 takes gamma and Chutes signs E6's agreement (D-CPHASE-3): the Chutes adapter, §6.6's TEE path and E2E client, GPU evidence through NRAS (§5); GPU enclaves and Lium's adapter (G-PROV-lium); beacon nonces (§5.6); the local GPU verifier; custody lists and A2 | a TEE model answers through the Harness and Codex with a verified `AttestationResult` in the record; two devices of one member and their agents' enclave send one cache salt to Chutes, and a tagged device its own; a failed attestation refuses; production use of Chutes waits on G-PROV-chutes, which includes the external audit of §5 and §6.6; a GPU enclave verifies its GPUs locally |
+```
+
+with:
+
+```text
+| **M15 GPUs and scale** (each part at its gate) | GPU enclaves and Lium's adapter (G-PROV-lium); beacon nonces (§5.6); the local GPU verifier; custody lists and A2. The TEE path, which was here, is M12b's since CO-82 and CO-84 (D-TEEP-5) | a GPU enclave verifies its GPUs locally; a TEE provider's instances verify on beacon nonces as they do on a device's own |
+```
+
+92. **§19.1, TEE inference at launch** (entry 9's text). After the paragraph that starts `**Files** (CO-78). In the second pass`, add:
+
+```text
+
+**TEE inference at launch** (CO-82, CO-84). Not in the second pass: before the merge, with the current build (DESIGN-SECOND-PASS.md, entry 10). M12b builds the TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, from M12a's broker; Partner P's adapter once Partner P commits in writing, and Chutes' with the path; and the direct payment of a provider paid in US dollars (§10.10). Partner P's models reach people after G-PROV-partner-p, Chutes' after G-PROV-chutes, at launch or after; the external audit of §5 and §6.6 follows the merge (K-111). M12b's exit adds INTEGRATION.md's TEEP-1 to TEEP-11 passing.
+```
+
+93. **§19.2, Chutes' gate.** Replace:
+
+```text
+Meanwhile Chutes is dropped from launch (CO-32): remote inference opens on engy's models, then SayGM's; a TEE floor leaves local models alone; the Chutes adapter and its E2E client wait for SN64's gamma and Chutes' signature (M15, 19.3), and are then tested on a development account that serves CI and staging only, never a user's call;
+```
+
+with:
+
+```text
+Meanwhile Chutes waits (CO-32; CO-83: "Wait for gamma"), at launch or after: remote TEE inference opens on Partner P's models once G-PROV-partner-p passes, remote inference without a TEE on engy's, then SayGM's, and a TEE floor leaves local models alone until a TEE provider passes; the Chutes adapter and its E2E client are built with the TEE path at M12b (CO-84, D-TEEP-5) and tested on a development account that serves CI and staging only, never a user's call; SN64's flag was off at this design's check on 2026-11-23 and still off on 2026-12-07 (19.8);
+```
+
+94. **§19.2, Partner P's gate.** After the row that starts `| G-PROV-chutes (gamma on SN64`, add:
+
+```text
+| G-PROV-partner-p: Partner P's written answers to the questions URnetwork sent it on 2026-12-07, 49 in seven areas (K-104 to K-110), and its written commitment to its gate's asks; E1-E4, E5d, E6 and E7 shown; its agreement to be named (Q-TEEP-3). Meanwhile its adapter waits for the commitment, and the TEE path is built and tested on Chutes' formats and fakes | Partner P's models in production, by the merge (CO-82) | URnetwork business, then §4.7's checks |
+```
+
+95. **§19.2, the audit.** Replace:
+
+```text
+| any user's remote inference: the direct path's part before a user's first direct call (G-PROV-engy), the verifier's and the E2E client's before a user's first TEE call (G-PROV-chutes), so a launch without Chutes (CO-32) waits on no audit of code it does not run | owner |
+```
+
+with:
+
+```text
+| any user's remote inference without a TEE: the direct path's part before a user's first direct call (G-PROV-engy). The verifier's and the E2E client's follow the merge, within 90 days of it, holding no TEE provider's models: each TEE provider's disclosure says the audit is pending until it passes, its findings fixed (CO-83, Q-TEEP-1, Q-TEEP-5; K-111) | owner |
+```
+
+96. **§19.3, the asks.** Replace:
+
+```text
+**Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); gamma on SN64 and E6's agreement from Chutes;
+```
+
+with:
+
+```text
+**Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); gamma on SN64 and E6's agreement from Chutes; Partner P's 49 questions (CO-82), sent on 2026-12-07, its answers wanted at least 8 weeks before the merge (K-104 to K-110);
+```
+
+97. **§19.3, M12b.** Replace:
+
+```text
+**M12b, once engy commits in writing.** A short paid trial against engy's live service first (D-CPHASE-4);
+```
+
+with:
+
+```text
+**M12b: the TEE path, and each provider once it commits in writing.** The TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, from M12a's broker and before the merge, with Chutes' adapter, Partner P's once Partner P commits in writing, and its direct payment (CO-82, CO-84; D-TEEP-5). Once engy commits in writing, a short paid trial against engy's live service first (D-CPHASE-4);
+```
+
+98. **§19.3, M12b reaches people.** Replace:
+
+```text
+**Reaches people:** engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
+```
+
+with:
+
+```text
+**Reaches people:** Partner P's TEE models after G-PROV-partner-p, at the merge (CO-82); Chutes' after G-PROV-chutes, when SN64 takes gamma, at launch or after (CO-83); engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
+```
+
+99. **§19.3, M15.** Replace:
+
+```text
+**M15, at its gates.** The Chutes path once SN64 takes gamma and Chutes signs E6's agreement (D-CPHASE-3); GPU enclaves once Lium commits; beacon nonces, the local GPU verifier, custody lists and A2. **Reaches people:** TEE inference after G-PROV-chutes; GPU enclaves after G-PROV-lium.
+```
+
+with:
+
+```text
+**M15, at its gates.** GPU enclaves once Lium commits; beacon nonces, the local GPU verifier, custody lists and A2. **Reaches people:** GPU enclaves after G-PROV-lium.
+```
+
+100. **§19.3, a provider that declines.** Replace:
+
+```text
+gets no adapter, and the owner hears, since CO-28 names the providers and only the owner replaces one (Q-CPHASE-1).
+```
+
+with:
+
+```text
+gets no adapter, and the owner hears, since CO-28 names the providers and only the owner replaces one (Q-CPHASE-1); but Chutes' adapter is built with the TEE path before Chutes commits, so that Chutes joins the day SN64 takes gamma (CO-84; the owner's "Build it now (Recommended)" and, told its cost, "Build it now anyway", Q-TEEP-10; D-TEEP-5).
+```
+
+101. **§19.4, M12b's effort.** Replace:
+
+```text
+| M12b | the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 5.5-7 | (M12) | the lookups and the provider canary added |
+```
+
+with:
+
+```text
+| M12b | the TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, 2-2.5; Chutes' adapter and envelope 1-1.5; Partner P's adapter, envelope and binding scheme 1-1.5; its direct payment, `compute_direct_topup` and the checks 0.5-0.75; the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 10-12.75 | (M12) | the lookups and the provider canary added; the TEE path and Chutes' adapter moved in from M15, and Partner P's adapter and payment added (CO-82, CO-84) |
+```
+
+102. **§19.4, M15's effort.** Replace:
+
+```text
+| M15 | the Chutes path 3-4; GPU enclaves and Lium's adapter 2-3; beacon nonces, the local GPU verifier, custody lists and A2 1-1.5 | 6-8.5 | 3-5 | the Chutes path moved in from M12 |
+```
+
+with:
+
+```text
+| M15 | GPU enclaves and Lium's adapter 2-3; beacon nonces, the local GPU verifier, custody lists and A2 1-1.5 | 3-4.5 | 3-5 | the Chutes path moved in from M12, then out to M12b with the TEE path (CO-82, CO-84) |
+```
+
+103. **§19.4, the effort** (entry 9's text). After the paragraph that starts `Files (CO-78) add about`, add:
+
+```text
+
+TEE inference at launch (CO-82, CO-84) moves the Chutes path's 3 to 4 engineer-months from M15 to M12b, as the TEE path for every TEE provider, 2 to 2.5, and Chutes' adapter, 1 to 1.5, and adds about 1.5 to 2.25 by inference: Partner P's adapter, envelope and binding scheme 1 to 1.5, and its direct payment with the checks 0.5 to 0.75, track E's and track C's. All of it is built before the merge, and only Partner P's adapter waits on another company, its written commitment and answers. So the whole goes from 163 to 235.25 to 164.5 to 237.5.
+```
+
+104. **§19.4, track E.** Replace:
+
+```text
+| E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
+```
+
+with:
+
+```text
+| E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M12b's TEE path, with Chutes' adapter and Partner P's once it commits (CO-82, CO-84); M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
+```
+
+105. **§19.4, the critical paths.** After the paragraph that starts `- **Remote models**: engy's written commitment,`, add:
+
+```text
+- **TEE models at launch**: the TEE path on track E from M12a's broker, about 1.5 to 2 months; then Partner P's adapter, its vectors and G-PROV-partner-p, about 1 to 1.5 months after its answers and written commitment, so its answers are wanted at least 8 weeks before the merge (K-104 to K-110); no audit on the path (CO-83).
+```
+
+106. **§19.6, TEE inference.** Replace:
+
+```text
+| TEE inference | CO-2, CO-28 | none: a TEE floor leaves local models (CO-32) | G-PROV-chutes | SN64 enables gamma with a published service; Chutes signs E6's agreement | — | — |
+```
+
+with:
+
+```text
+| TEE inference | CO-2, CO-28, CO-82, CO-84 | none: a TEE floor leaves local models until a TEE provider passes its gate | G-PROV-partner-p, at the merge (CO-82); G-PROV-chutes, when SN64 takes gamma (CO-83) | Partner P: its answers to the 49 questions (K-104 to K-110), a written commitment, a signed agreement and its agreement to be named. Chutes: SN64 enables gamma with a published service, off on 2026-11-23 and on 2026-12-07; Chutes signs E6's agreement | Partner P: 2026-12-07 | — |
+```
+
+107. **§19.7, the Chutes path.** Replace:
+
+```text
+The Chutes path still moves to M15 at its gate (D-CPHASE-3), which changes when it is built, not whether.
+```
+
+with:
+
+```text
+The Chutes path is built with the TEE path at M12b, before the merge, and Chutes joins at its gate (D-TEEP-5).
+```
+
+108. **§19.8, SN64 and Partner P.** After the row that starts `| Providers' features, gamma services, endpoints and terms |`, add:
+
+```text
+| SN64's gamma: `SubnetGammaEnabled` and a published service (off at this design's check on 2026-11-23, and at a search on 2026-12-07) | §4.4, 19.2, 19.6 | each week until it is on, and G-PROV-chutes's check | Chutes' gate is run, and Chutes joins once it passes (K-112) |
+| Partner P's answers, each dated | §4.4, §5.5, §10.10, 19.6, Appendix K | as each arrives, and at G-PROV-partner-p and G-PROV-any | its wait closes; 19.6's row and the gate move; a disclosure that states the fact takes a new version |
+```
+
+109. **§19.9 and Appendix A, D-CPHASE-2** (both places). Replace:
+
+```text
+No provider's adapter is built before that provider commits in writing to its gate's asks;
+```
+
+with:
+
+```text
+No provider's adapter is built before that provider commits in writing to its gate's asks, but Chutes', which is built with the TEE path so that Chutes joins the day SN64 takes gamma (CO-84; Q-TEEP-10, D-TEEP-5);
+```
+
+110. **§19.9 and Appendix A, D-CPHASE-3** (both places). Replace:
+
+```text
+The Chutes path, its adapter, the E2E client, §6.6's TEE path and GPU evidence through NRAS, moves to M15 and starts once SN64 takes gamma and Chutes signs E6's agreement; the policy pipeline stays in M12a, and the CPU verifier moves to M14, which needs it first.
+```
+
+with:
+
+```text
+The TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, with the adapters of Partner P and Chutes, is built at M12b, before the merge (CO-82, CO-84; D-TEEP-5); the policy pipeline stays in M12a, and the CPU verifier is built at M8 with the enclave platform ([owner decision 817](DESIGN.md#od-817)); Chutes joins once SN64 takes gamma and Chutes signs E6's agreement (CO-83).
+```
+
+111. **§19.9, D-CPHASE-3's reason.** Replace:
+
+```text
+*Why:* CO-32 drops Chutes from launch, so until then nothing on the path reaches a user.
+```
+
+with:
+
+```text
+*Why:* CO-82: Partner P's TEE models at launch, and version 0 waits for one provider of models in verified hardware (CO-53); CO-84 with CO-83's "Wait for gamma": Chutes joins when its gate passes.
+```
+
+112. **§19.10, Q-CPHASE-2.** Replace:
+
+```text
+*Answer:* (b). Until then no user can reach the path, and M12's exits then need no TEE call. *Decider:* owner.
+```
+
+with:
+
+```text
+*Answer:* (a), as the designer reads CO-82 and CO-84, and as the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path is built at M12b, before the merge, for every TEE provider, Partner P's models reaching people at launch and Chutes' when SN64 takes gamma (CO-83), and M12b's exit needs a TEE call; GPU enclaves and the local GPU verifier stay in M15. (b) held while Chutes was the only TEE provider. *Decider:* owner, decided (CO-82, CO-84; CO-83).
+```
+
+#### DESIGN-COMPUTE.md: §34 and the registers
+
+113. **§34.5, one register** (entry 1's text). Replace:
+
+```text
+each row with an id, `K-n`, that the code's `Row` names.
+```
+
+with:
+
+```text
+each row with an id, `K-n`, that the code's `Row` names, but its rows of cause `outside`, which hold the build rather than a run (D-TEEP-8).
+```
+
+114. **Appendix A, the count** (entry 9's text). Replace:
+
+```text
+Every D- item, 434 in all
+```
+
+with:
+
+```text
+Every D- item, 442 in all
+```
+
+115. **Appendix A, after D-OPEN-8** (entry 9's text). After the row that starts `| D-OPEN-8 | §39 |`, add:
+
+```text
+| D-TEEP-1 | §4 | Partner P, a TEE provider with no Bittensor subnet, joins by G-PROV-partner-p: E1-E4, E5d for E5, E6, E7, the tunnel's access, §18's vectors, its answer on keeping TEE requests off other routes, and its agreement to be named; A1 if its measurements cover the code that reads the plaintext, else AP; not held for the audit. |
+| D-TEEP-2 | §4 | E5d: a provider the owner excepts from E5 by name is paid directly in US dollars, by its agreement's rail, its usage checked request by request and against the ciphertext's, its balance read hourly and kept between the rail's lead time plus 1.5 and plus 3 days of forecast. |
+| D-TEEP-3 | §4 | One TEE path serves every TEE provider, each provider's endpoints, headers, envelope, binding scheme and TEE route from its policy line; Chutes' are the first instance. |
+| D-TEEP-4 | §4 | A TEE request is sealed only to a key verified evidence binds and sent only to the TEE route the policy pins; a provider that can't keep TEE requests off its other routes fails E3. |
+| D-TEEP-5 | §4 | The TEE path, its E2E clients, GPU checks through NRAS and the adapters of Partner P (once it commits) and Chutes are built at M12b, before the merge; Chutes joins when SN64 takes gamma; M15 keeps GPU enclaves, beacons, the local GPU verifier and A2. |
+| D-TEEP-6 | §4 | No TEE provider's models wait for the external audit of §5 and §6.6, which runs within 90 days after the merge; each disclosure says it is pending until it passes. |
+| D-TEEP-7 | §4 | Until Partner P is named, the design calls it by a codename, kept to the staging policy; the production signer refuses a codename, each release's strings are scanned, and a rename swaps in its name once it agrees. |
+| D-TEEP-8 | §4 | Every fact needed from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with its date and its default (K-104 to K-112); each answer is dated, and no code names these rows. |
+```
+
+116. **Appendix B, the count** (entry 9's text). Replace:
+
+```text
+Every Q- item, 378 in all
+```
+
+with:
+
+```text
+Every Q- item, 388 in all
+```
+
+117. **Appendix B, Q-CPHASE-2.** Replace:
+
+```text
+| (b). Until then no user can reach the path, and M12's exits then need no TEE call. | owner |
+```
+
+with:
+
+```text
+| (a), as the designer reads CO-82 and CO-84 and the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path at M12b, before the merge, for every TEE provider; Partner P's models at launch, Chutes' when SN64 takes gamma. | owner, decided (CO-82, CO-84; CO-83) |
+```
+
+118. **Appendix B, after Q-OPEN-11** (entry 9's text). After the row that starts `| Q-OPEN-11 | §39 |`, add:
+
+```text
+| Q-TEEP-1 | §4 | Does Partner P's gate wait for the external audit of §5 and §6.6? | (a), decided by the owner (CO-83): "Launch now, audit after (Recommended)": the audit runs within 90 days after the merge (K-111), the disclosure saying it is pending until it passes. | owner, decided (CO-83) |
+| Q-TEEP-2 | §4 | If Partner P's evidence proves only its base image, do its models launch at AP? | (a), decided by the owner (CO-83): "Yes, launch at AP (Recommended)": the label and the disclosure say its own code is inside the boundary. | owner, decided (CO-83) |
+| Q-TEEP-3 | §4 | If Partner P won't agree to be named by launch, do its models launch anyway? | (a), decided by the owner (CO-83): "No, naming is required (Recommended)": naming is part of its gate. | owner, decided (CO-83) |
+| Q-TEEP-4 | §4 | To add Chutes' TEE models at launch, how is Chutes paid? | (a), decided by the owner (CO-83): "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch." | owner, decided (CO-83) |
+| Q-TEEP-5 | §4 | Does Chutes' gate still wait for the external audit? | (a): no, as Partner P's; one path, one audit, one rule for the disclosures. | peer review |
+| Q-TEEP-6 | §4 | What would move Partner P to A1? | measurements covering the code that reads the plaintext, keys released by measurement, single tenancy or a key per tenant; then a re-gate and a new version of its disclosure. | peer review |
+| Q-TEEP-7 | §4 | How is Partner P paid: prepaid, or on invoice? | (a): prepaid US dollars sized by the forecast and the rail's lead time; an invoice's credit limit no larger; a card only as the rail's fallback. | peer review |
+| Q-TEEP-8 | §4 | May Partner P's line run in staging and CI under the codename? | (a): yes, in the staging policy alone; the production signer refuses a codename. | peer review |
+| Q-TEEP-9 | §4 | Is entry 10 built before the merge, its TEE path, attestation checks and Partner P's adapter moving from M15 to M12b? | (a), decided by the owner (CO-83): "Yes, build before the merge (Recommended)": a change the current build can't launch without, its tests gating launch. | owner, decided (CO-83) |
+| Q-TEEP-10 | §4 | Is Chutes' adapter built now, before Chutes commits in writing (Q-CPHASE-1)? | (a), decided by the owner (CO-83): "Build it now (Recommended)", and again, told its cost of 1 to 1.5 engineer-months, "Build it now anyway": built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma. | owner, decided (CO-83) |
+```
+
+119. **Appendix C, the labels.** Replace:
+
+```text
+(Chutes' inference; Hippius', Lium's and Cathedral's enclaves)
+```
+
+with:
+
+```text
+(Chutes' inference, and Partner P's while its evidence proves only its base image; Hippius', Lium's and Cathedral's enclaves)
+```
+
+120. **Appendix C, E2E path.** Replace:
+
+```text
+| E2E path | a provider's request encryption to a key generated inside its TEE (Chutes: ML-KEM-768) |
+```
+
+with:
+
+```text
+| E2E path | a provider's request encryption to a key generated inside its TEE (Chutes: ML-KEM-768; Partner P's as its answers give it), on the one TEE path every TEE provider takes (§6.6) |
+```
+
+121. **Appendix C, First release.** Replace:
+
+```text
+| First release | M11, M13a, the listeners track and Codex on local models through M12a's gateway: what a person can use with no outside party's act (§19.3) |
+```
+
+with:
+
+```text
+| First release | M11, M13a, the listeners track and Codex on local models through M12a's gateway: what a person can use with no outside party's act (§19.3); not the launch (Launch) |
+```
+
+122. **Appendix C, Written commitment.** Replace:
+
+```text
+| Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2) |
+```
+
+with:
+
+```text
+| Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2), but Chutes', built with the TEE path (Q-TEEP-10, D-TEEP-5) |
+```
+
+123. **Appendix C, after Turn document** (entry 9's text). After the row that starts `| Turn document |`, add:
+
+```text
+| Codename | the name this design gives a provider until it agrees to be named, Partner P today: kept to the staging policy, refused by the production signer, never shown to a person (§5.4, D-TEEP-7) |
+| Direct payment (E5d) | paying a provider with no Bittensor subnet, which the owner excepted from gamma by name, in US dollars into URnetwork's account there, its usage checked request by request (§4.3, §10.10) |
+| Launch | version 0's release at the merge, which waits for the two enclave providers the owner named and for one provider of models in verified hardware (INTEGRATION.md 10.7; CO-82) |
+| Partner P | the codename of the TEE inference provider with no subnet that the owner added for launch (CO-82), its name withheld until it agrees to be named (CO-83) |
+| `outside` (a wait's cause) | an Appendix K row that holds the build rather than a run: a fact needed from an outside party, with the date it is needed by and its default (D-TEEP-8) |
+```
+
+124. **Appendix D, owner/DECISIONS.md** (entry 9's text). Replace:
+
+```text
+| CO-56 to CO-81 entered as numbered owner decisions | front matter |
+```
+
+with:
+
+```text
+| CO-56 to CO-84 entered as numbered owner decisions | front matter |
+```
+
+125. **Appendix E, sources** (entry 9's text). After the paragraph that starts `**Finding and opening files (2026-12-07).**`, add:
+
+```text
+
+**A second TEE provider (2026-12-07).** For the changes of DESIGN-SECOND-PASS.md's entry 10: design/reports/Cathedral enclave integration.md's owner decisions, for the exception Cathedral's payment set (Q-CATH-5), and the questions URnetwork sent Partner P, which URnetwork's private notes keep with its answers, outside this repository.
+```
+
+126. **Appendix F, CO-2.** Replace:
+
+```text
+| supported once G-PROV-chutes |
+```
+
+with:
+
+```text
+| supported once G-PROV-partner-p or G-PROV-chutes, each for its own models (CO-82) |
+```
+
+127. **Appendix F, after CO-80** (entry 9's text). After the row that starts `| CO-80 | the owner's answers to CO-78's questions`, add:
+
+```text
+| CO-82 | a TEE provider with no subnet gets its models ready for launch, and is paid directly; e.g. dana picks one of Partner P's models under its agreed name, her device checks its TEE before anything leaves, and URnetwork pays Partner P in US dollars and checks each call's usage | Partner P's gate (§4.7) → the TEE path for every provider (§6.6) → E5d's payment (§10.10) → its disclosure (§2.8) → its waits (Appendix K, K-104 to K-110); INTEGRATION.md's TEEP-1 to TEEP-10 | supported once G-PROV-partner-p |
+| CO-83 | the owner's answers on Partner P and Chutes: a codename until it agrees to be named; its models at launch, at AP if its evidence proves only its base image, not held for the audit, and never without its name; Chutes only once SN64 takes gamma, its adapter built now; this entry built before the merge, its tests gating launch | the gate's items (§4.7), the labels (§4.3), the disclosure's audit line (§2.8), the codename's refusal (§5.4), Chutes' gate (§4.7) | supported |
+| CO-84 | Chutes' TEE models can join at launch once SN64 takes gamma; e.g. the week SN64 turns gamma on, Chutes' gate passes and its models appear in dana's TEE-only list with no new release | Chutes' adapter built with the TEE path (§19.1, D-TEEP-5) → G-PROV-chutes (§4.7) → a new policy and catalog (§10.10); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes |
+```
+
+128. **Appendix G, the counts** (entry 9's text). Replace:
+
+```text
+101 are open; the owner has already settled 106 others,
+```
+
+with:
+
+```text
+100 are open; the owner has already settled 113 others,
+```
+
+129. **Appendix G, settled in** (entry 9's text). Replace:
+
+```text
+CO-73, CO-74, CO-75, CO-79 and CO-80 (
+```
+
+with:
+
+```text
+CO-73, CO-74, CO-75, CO-79, CO-80, CO-82, CO-83 and CO-84 (
+```
+
+130. **Appendix G, the settled list** (entry 9's text). Replace:
+
+```text
+Q-FILE-1, Q-OPEN-1). G.1 puts first
+```
+
+with:
+
+```text
+Q-FILE-1, Q-OPEN-1, Q-CPHASE-2, Q-TEEP-1, Q-TEEP-2, Q-TEEP-3, Q-TEEP-4, Q-TEEP-9, Q-TEEP-10). G.1 puts first
+```
+
+131. **Appendix G.1, providers beyond Bittensor.** Replace:
+
+```text
+| Providers beyond Bittensor | M12a's catalog | not at launch; yes | not at launch | CO-10 pays providers in gamma; another rail is a new payment path | Q-PROV-5 |
+```
+
+with:
+
+```text
+| Providers beyond Bittensor | M12a's catalog | not at launch; yes | not at launch, but Partner P, which the owner added for launch (CO-82) | CO-10 pays providers in gamma; Partner P's rail, E5d, is a new payment path (§10.10) | Q-PROV-5 |
+```
+
+132. **Appendix G.1, engineers** (entry 9's text). Replace:
+
+```text
+163 to 235.25 with files (CO-78); fewer engineers move every date
+```
+
+with:
+
+```text
+163 to 235.25 with files (CO-78), 164.5 to 237.5 with TEE inference at launch (CO-82, CO-84); fewer engineers move every date
+```
+
+133. **Appendix G.2, M11's entry** (entry 6's text). Replace:
+
+```text
+| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3,
+```
+
+with:
+
+```text
+| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-3,
+```
+
+134. **Appendix H, after its last row** (entry 4's text). After the row that starts `| A harness's permission prompt comes to the person where they are:`, add the rows of "Changes to the owner's earlier positions", below.
+
+135. **Appendix I, after its last row** (entry 9's text). After the row that starts `| An attached harness's write to a file the person's editor has open in place`, add:
+
+```text
+| Partner P's own code inside the boundary reads every conversation sent to its models, at AP | Partner P | nothing | each request's plaintext, as the label and the disclosure say | §4.3, §2.8 | the owner (Q-TEEP-2; CO-83) |
+| The code that checks a TEE runs before its external audit, until the audit after the merge | whoever finds a flaw in the check | a flaw the audit would have found | a TEE model's requests sent to a machine that isn't what the check passed, until a release and a policy fix it | §5, §6.6, §19.2 | the owner (Q-TEEP-1; CO-83), and the designer for Chutes (Q-TEEP-5) |
+| A provider paid directly keeps URnetwork's prepaid balance when it fails or leaves | the provider | nothing | at most the rail's lead time plus 3 days of its spend | §10.10 | the owner (CO-82) |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so every item here changes its text, as entries 3, 4, 6, 8 and 9 left it. The items continue the numbering above. Its nine new rows, K-104 to K-112, are of a new cause, `outside`: each holds the build rather than a run, a fact the design needs from an outside party, with the date it is needed by and what happens without it, so that nothing else waits on it (CO-67; D-TEEP-8). Seven are the areas of the questions URnetwork sent Partner P; one is the external audit after the merge, a dated follow-up (Q-TEEP-1); and one is SN64's gamma, which has no deadline (Q-TEEP-4). No runtime wait changes: K-4's attestation and K-6's stream hold a call to any TEE provider as they held one to Chutes.
+
+136. **Appendix K, the lead-in** (entry 9's text). Replace:
+
+```text
+Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree.
+```
+
+with:
+
+```text
+Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree, but for the rows of cause `outside`: they hold the build rather than a run, each a fact the design needs from an outside party, with the date it is needed by and what happens without it, so nothing else waits on it (CO-67; D-TEEP-8), and no code names them.
+```
+
+137. **After K-103** (entry 9's text). After the row that starts `| K-103 |`, add:
+
+```text
+| K-104 | Partner P's answers on its platform and models: which models, their ids and weights, who runs the machines, and how a TEE request is kept off any other route | §4.4, §6.3, §6.6 | its catalog entries, the policy's model pins and its adapter's model list | the TEE path for every provider, built and tested on Chutes' formats and FakeInferenceProvider's TEE half; the rest of the build | 8 weeks before the merge, the time its adapter, vectors and gate need (§19.4) | its models wait past the merge, nothing else of the build waiting; the owner hears, since version 0 waits for one provider of models in verified hardware (INTEGRATION.md 10.9, decision 7) | outside | new: D-TEEP-8 |
+| K-105 | Partner P's answers on attestation (E1, E2, E4): its TEE and GPUs, its instance lists per model, evidence bound to the device's nonce, its report data's layout, its published measurements and notice before they change, what they cover, its TCB status | §4.3, §5.3 to §5.5 | the `partner-p-e2e-v1` row, its policy profiles and roots, and its label, A1 or AP | as K-104; the verifier's TDX, SEV-SNP and NRAS checks on Chutes' and the reference provider's vectors | as K-104 | as K-104; where its evidence proves only its base image, AP (Q-TEEP-2) | outside | new: D-TEEP-8 |
+| K-106 | Partner P's answers on encryption (E3): its E2E protocol, keys made in the TEE, one-use nonces, the usage inside the ciphertext, its evidence endpoints open to URnetwork's tunnel at an agreed rate, beacon nonces, and cache isolation | §5.6, §5.7, §6.6, §6.7 | its E2E envelope, its tunnel allowlist entry and its rate | as K-104; Chutes' envelope on the same path | as K-104 | as K-104 | outside | new: D-TEEP-8 |
+| K-107 | Partner P's answers on its API and capacity (E7): its API's shape, limits and errors, at least 2 instances per model, a status API, an SLA and regions | §4.3, §6.6 | its adapter's invoke and error mapping, and E7's check | as K-104 | as K-104 | as K-104 | outside | new: D-TEEP-8 |
+| K-108 | Partner P's answers on usage, prices and payment (E5d): its prices, usage per request by URnetwork's request id, receipts, how a stream closed early is billed, how URnetwork pays it and reads its balance | §4.3, §9.6, §10.10 | its catalog prices, its `Payment()`, and `compute_direct_topup`'s rail and lead time | as K-104; the direct payment built against a fake provider account | as K-104 | as K-104 | outside | new: D-TEEP-2, D-TEEP-8 |
+| K-109 | Partner P's terms (E6) and its agreement to be named: the agreement (relay for URnetwork's users, a DPA, no training, notice before suspension), what it keeps outside the TEE, its subprocessors, how it answers legal requests, and its review of its disclosure | §2.8, §4.7 | its disclosure's text, E6 and its gate; its name in every string a person sees | as K-104; its disclosure drafted with its facts open | the merge | its models wait (Q-TEEP-3), the owner hearing as for K-104 | outside | new: D-TEEP-7, D-TEEP-8 |
+| K-110 | Partner P's testing: a staging endpoint, sample evidence as test vectors, contacts and dates | §18, §4.7 | §18's vectors, and the live legs of TEEP-1 and TEEP-4 | as K-104; the TEEP tests on fakes | as K-104 | as K-104 | outside | new: D-TEEP-8 |
+| K-111 | The external audit of §5 and §6.6, after the merge | §19.2, §2.8 | each TEE provider's disclosure line, "The external audit of the code on your device that checks the TEE is still pending." | Partner P's and Chutes' models serve, labeled and disclosed (Q-TEEP-1, Q-TEEP-5) | 90 days after the merge | the owner hears and sets a new date; the line stays until the audit passes, its findings fixed | outside | new: D-TEEP-6 |
+| K-112 | SN64's gamma, with a published service, and Chutes' signed E6 agreement | §4.7, §10.10 | Chutes' models (G-PROV-chutes) | Chutes' adapter, built and tested on a development account; Partner P's models | none: Chutes joins whenever its gate passes, which may be after launch (Q-TEEP-4) | — | outside | new: D-TEEP-5 |
+```
+
+### Changes to the owner's earlier positions
+
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner approved the third and the fifth on 2026-12-07 (CO-83: Q-TEEP-10, Q-TEEP-9). The first follows from the owner's own words in CO-82. The second and the fourth are the designer's reading of CO-82 and CO-84, and like every row of Appendix H they stand unless the owner refuses them. Appendix H gains a row for each (below).
+
+1. **A provider without gamma at launch is dropped from launch** (CO-32, answering Q-PROV-1). The owner: "Any provider that does not accept gamma at launch will be dropped from launch." **What changes:** Partner P, which has no Bittensor subnet, launches without gamma, paid directly by E5d; its exception is not dated, since there is no subnet to enable. Every provider with a subnet stays held to gamma, Chutes among them (CO-83: "Wait for gamma"). **Moved by the owner's words (CO-82):** "[Partner P] doesn't have a subnet so drop the gamma requirement for them".
+
+2. **No inference providers off Bittensor at launch** (CO-42, Q-PROV-5, with CO-1's "a bittensor subnet inference provider" and CO-10's gamma). The owner chose "Not at launch". **What changes:** Partner P, a TEE inference provider with no Bittensor subnet, is in the catalog at launch, paid in US dollars; every other provider off Bittensor still waits, and every Bittensor provider is still paid in gamma. **Moved by CO-82, as the designer reads it:** "the ability to get their tee models ready in time for our launch" needs Partner P, a provider with no Bittensor subnet, in the catalog at launch.
+
+3. **No adapter before its provider commits in writing** (CO-42, Q-CPHASE-1). The owner confirmed "Reachable work first": "no adapter before its provider commits in writing". **What changes:** Chutes' adapter is built with the TEE path before Chutes commits, so that Chutes joins the day SN64 takes gamma, at launch or after; every other provider's adapter, Partner P's included, still waits for its provider's written commitment. What is stranded if Chutes never commits is Chutes' own part: its evidence wrapper, envelope and instance listing. The owner was told "a week or two of work"; §19.4's line-by-line inference puts Chutes' adapter and envelope at 1 to 1.5 engineer-months, the TEE path serving Partner P either way. **Moved by CO-84** ("can we add chutes also for lajunch?"), and **approved by the owner 2026-12-07 (CO-83, Q-TEEP-10):** "Build it now (Recommended)", and again, told that the design puts Chutes' adapter at 1 to 1.5 engineer-months, not "a week or two", "Build it now anyway".
+
+4. **The TEE path waits for Chutes, in M15** (Q-CPHASE-2, whose recommended answer, (b), stood by CO-44's "Let recommendations stand"). **What changes:** the TEE path, its E2E clients and GPU evidence through NRAS are built at M12b, before the merge, for every TEE provider; GPU enclaves and the local GPU verifier stay in M15. Q-CPHASE-2 is decided, (a). **Moved by CO-82 and CO-84, as the designer reads them,** and borne out by the owner's answer to Q-TEEP-9 (CO-83), which moved the TEE path from M15 to M12b.
+
+5. **Design changes land after the current design** (the owner, 2026-12-06): "this design change will be implemented after the current design lands. Can we mark design changes going forward in an addendum of changes to land in the second pass?", and of fixes, "yes all fixes in design should go into the second pass design". **What changes:** this entry is built before the merge, with the current build, and its tests gate version 0; its fold into the documents keeps its place after entry 9, and every other entry still lands after the current design. **Moved by the owner's words (CO-82):** "ready in time for our launch", and **approved by the owner 2026-12-07 (CO-83, Q-TEEP-9):** "Yes, build before the merge (Recommended)".
+
+Appendix H's rows:
+
+```text
+| A provider without gamma at launch is dropped from launch: "Any provider that does not accept gamma at launch will be dropped from launch." | CO-32 (Q-PROV-1) | Partner P, which has no Bittensor subnet, launches without gamma, paid directly in US dollars (E5d), its exception not dated; every provider with a subnet stays held to gamma, Chutes among them | CO-82; CO-83 (Q-TEEP-4) | §4.3, §4.4, §4.7, §10.10 |
+| No inference providers off Bittensor at launch: "Not at launch" | CO-42 (Q-PROV-5), with CO-1 and CO-10 | Partner P, a TEE provider with no Bittensor subnet, is in the catalog at launch; every other provider off Bittensor still waits | CO-82, as the designer reads it | §4.4, §4.10, Appendix G.1 |
+| No adapter before its provider commits in writing: "Reachable work first" | CO-42 (Q-CPHASE-1) | Chutes' adapter is built with the TEE path before Chutes commits, so that it joins the day SN64 takes gamma; every other adapter still waits for its provider's commitment | CO-84; approved by the owner, CO-83 (Q-TEEP-10) | §19.3, §19.9 |
+| The TEE path waits for Chutes, in M15 | Q-CPHASE-2, standing by CO-44 | built at M12b, before the merge, for every TEE provider | CO-82, CO-84, as the designer reads them; borne out by CO-83 (Q-TEEP-9) | §19.1, §19.3, §19.9 |
+| Design changes land after the current design: "this design change will be implemented after the current design lands" | the owner, 2026-12-06 (DESIGN-SECOND-PASS.md) | entry 10 is built before the merge and its tests gate version 0, its fold keeping its place after entry 9 | CO-82; approved by the owner, CO-83 (Q-TEEP-9) | How to read; §19.1 |
+```
+
+### DESIGN-UI.md
+
+None now. Every place DESIGN-UI.md would change for Partner P shows its name, and its name waits on its agreement to be named (Q-TEEP-3; K-109). Once it agrees:
+- ur.io/cli's "Works with" group for private decentralized infrastructure, which UI-41 made for "cathedral, whatever model provider we are using in version 1", names Partner P beside Cathedral and engy, with the same plain-text rule;
+- the model lists (T4) and each of its models' badges show its name and label, as Chutes' do; the line "Chutes' TEE models join the group when SN64 takes gamma (CO-32)" stands, now CO-83's "Wait for gamma" too.
+
+No screen is new. This entry also carries out, for TEE models, the follow-on change DESIGN-UI.md records from Q-OB-10 ("all of these are in the first release"), whose row the fold may mark done.
+
+### Tests
+
+*2026-12-07. TEEP-1 to TEEP-11: INTEGRATION.md section 10's tests for CO-82 and CO-84, with the owner's answers in
+CO-83: TEE inference at launch, a second TEE provider, Partner P, and Chutes when SN64 takes gamma, in section 10's
+format. Unlike the tests of entries 1 to 9, they gate version 0, not the second pass: this entry is built before the
+merge (its status, above), since version 0 waits for one provider of models in verified hardware (10.7; 10.9, decision
+7). So their milestone is M12b, where the TEE path now lands, and wave 5 orders them with the other models' tests. The
+stack runs them on fakes, a stand-in for Partner P among them, so none waits on Partner P's answers; their live legs,
+Partner P's and Chutes', hold only that provider's models. Links to the tests of entries 1 to 9 point to those entries'
+tests in this document, and links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 10 is folded in, after entries 1 to 9:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the TEEP area, after the OPEN area, and the milestones of MODEL-4, GATE-1, MAIL-6 and BOT-2 |
+| TEEP. TEE inference at launch | 10.10, a new area after OPEN |
+| MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14, changed at the fold | 10.10: MODEL-4's milestone, live leg, sources and people; the TEE parts of GATE-1, MAIL-6 and BOT-2 at M12b; PAR-14's first hold |
+| The map | 10.5: CO-82's and CO-84's new rows, and the rows the TEEP tests join |
+| Coverage by surface | 10.6: the rows the TEEP tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, waves 5 and 6, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1 to 9, in the section-10 generator (e2e-plan), run
+`python3 patch20_teep.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand, as for the earlier entries. patch20_teep.py runs
+only after patch19_file.py, whose words it anchors on, and adds specs11.txt, which spec.py reads after specs10.txt.
+Since this entry is built before the merge, its tests are built from this text before the fold puts them into section
+10.
+
+#### The tests at a glance
+
+*Into 10.4: the TEEP area after the OPEN area; MODEL-4's, GATE-1's, MAIL-6's and BOT-2's rows, whose milestones
+change.*
+
+**MAIL.** Email, burners and groups
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [MAIL-6](INTEGRATION.md#mail-6) | Mail that tidies itself | P1 | M13a; TEE models at M12b | stack (hosted, store) |
+
+**MODEL.** Models
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [MODEL-4](INTEGRATION.md#model-4) | A model inside verified hardware | P1 | M12b | stack; live (Partner P, then Chutes, each after its gate) |
+
+**GATE.** The gateway for harnesses people already have
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [GATE-1](INTEGRATION.md#gate-1) | Codex on any model, on one balance | P0 | M12a; direct and TEE models at M12b | stack (recorded); live (current and previous Codex) |
+
+**BOT.** The bot and its agents
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [BOT-2](INTEGRATION.md#bot-2) | An agent hires others | P1 | M11; direct and TEE models at M12b | stack |
+
+**TEEP.** TEE inference at launch: a second TEE provider, and Chutes at its gate
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TEEP-1](#teep-1) | A second TEE provider's models answer in verified hardware | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) |
+| [TEEP-2](#teep-2) | Every refusal of the checks, on the provider's vectors | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-3](#teep-3) | The binding scheme ties the key to the device's own nonce | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-4](#teep-4) | The E2E envelope round trips, streaming included | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its answers) |
+| [TEEP-5](#teep-5) | The usage inside the ciphertext checks the charge | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-6](#teep-6) | Paying the provider directly, checked request by request | P1 | M12b | stack (FakeInferenceProvider's TEE half, a fake provider account) |
+| [TEEP-7](#teep-7) | The disclosure: shown, never asked, and honest about the audit | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-8](#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-9](#teep-9) | A TEE request never reaches a route outside the TEE | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
+| [TEEP-10](#teep-10) | No codename reaches a person | P0 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-11](#teep-11) | Chutes is refused while SN64 takes no gamma, and joins once it does | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain) |
+
+#### TEEP. TEE inference at launch: a second TEE provider, and Chutes at its gate
+
+<a id="teep-1"></a>
+
+##### TEEP-1. A second TEE provider's models answer in verified hardware
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) · from CO-82,
+CO-2, CO-18, CF-2*
+
+Once G-PROV-partner-p passes on its recorded vectors, Partner P's models join the catalog under its agreed name and
+label; a call from the Harness, the gateway or the apps is sealed on the device to a key that a listed instance's
+verified evidence binds, the broker relaying only ciphertext, and the record carries the verified result.
+
+**Who:** dana (laptop, phone) with credit, a staging policy whose `providers` line pins a stand-in for Partner P under
+the slug `ptest`, its two catalog models, its measurement profiles and roots, and two instances of each model on
+FakeInferenceProvider's TEE half, with FakeTeeEvidence's TDX quotes and NVIDIA GPU evidence.
+
+1. The gate's check runs on the recorded vectors: E1 to E4, E5d's payment path, E6's record, E7's two instances a
+   model, the evidence host's access through the tunnel and every vector's expected verdict pass, and the policy gains
+   the provider's line.
+2. Dana picks one of its models in the app: its badge shows the label, AP, and the disclosure's summary line, and
+   nothing asks first.
+3. She chats: her device reads the model's instance list and evidence over its own TLS through the broker's tunnel,
+   verifies them, seals the request to a listed instance's bound key, and opens the streamed answer itself.
+4. Codex, through the gateway, and an agent on her phone call the same model; each call carries its own verified
+   result.
+
+**Holds**
+
+- Each `model_call` holds the `AttestationResult`: the provider, the label, the scheme, the profile, the TCB, the GPUs
+  and the instance, with evidence level 4 on `platform` and the model's name at level 2.
+- The broker and the provider's API see the clear header, sizes and times, never the request or the answer.
+- Dana's two devices and her agents' enclave send one cache salt to the provider, and another member's device derives
+  none of hers.
+
+**Also:** A model the policy doesn't pin is listed unusable, with its reason, and never called.
+
+*Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener), `Disclosures`; CLI:
+`ur models`, `ur infer`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep1`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-partner-p; D-TEEP-1, D-TEEP-3),
+§5.3, §5.5, §6.6, §6.8.
+
+<a id="teep-2"></a>
+
+##### TEEP-2. Every refusal of the checks, on the provider's vectors
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-82, CO-2, CF-2*
+
+The device refuses an instance, with nothing sent and no other model or provider tried, for each failure §5.3 names,
+and says which check failed.
+
+**Who:** dana with TEE only on, the stand-in provider's model, and FakeTeeEvidence's negative vectors for it.
+
+1. The instances present, one failure each: a measurement no profile of the policy pins; a TCB that is OutOfDate, and
+   one at SWHardeningNeeded for an advisory the policy doesn't name; TD attributes with DEBUG set; an E2E key the
+   report data doesn't bind; an instance id the provider's list for the model doesn't name; GPU evidence with
+   confidential computing off, in DevTools mode, or whose NRAS token doesn't chain to the pinned root; and evidence
+   for another nonce.
+2. With every instance failing, Dana's call fails `tee_unverified`, naming each failed check.
+3. One instance's evidence then passes: the call goes to it, and to no other.
+
+**Holds**
+
+- Every failure refuses before the request is sealed: no byte of it leaves the device for a failed instance.
+- No failure moves the call to another model, provider or label.
+- The record names the refusal and holds no `AttestationResult`.
+
+**Also:** Collateral older than the policy's maximum age for its vendor, or under its minimum TCB evaluation data
+number, is refused the same way.
+
+*Uses* sdk: `Models` (SetSettings), `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur models set --tee-only on`,
+`ur infer`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep2`. *Builds on* DESIGN-COMPUTE §5.3, §5.4 (D-ATTEST-1, D-ATTEST-10,
+D-TEEP-1), §4.7; §18's attestation row.
+
+<a id="teep-3"></a>
+
+##### TEEP-3. The binding scheme ties the key to the device's own nonce
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-82, CF-2*
+
+The device recomputes `partner-p-e2e-v1`'s report data from its own nonce and the key it will seal to, takes a key
+only from an instance whose evidence binds it, and never lets the broker choose the instance.
+
+**Who:** dana, the stand-in provider with four instances of a model, and a broker fake that can swap or withhold the
+keys `prepare` returns.
+
+1. Dana's device reads the instance list and evidence through the tunnel; `prepare` returns the instances' E2E keys
+   and one-use nonces; each key is checked against its instance's report data.
+2. The broker fake swaps two instances' keys: both are refused. It withholds all but one key: the `prepare` is
+   refused, its keys covering fewer than half of the listed instances.
+3. Evidence fetched for one call's nonce is offered for the next call's: it doesn't verify.
+4. Over 200 calls the device picks among the verified instances at random, weighted by their load hints.
+
+**Holds**
+
+- No key reaches the seal but one that its instance's evidence binds together with the device's nonce.
+- The broker never narrows the choice below half of the listed instances.
+
+**Also:** An instance that the list names for another model is refused for this one.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur infer`; services: compute, api; outside: FakeInferenceProvider's
+TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep3`. *Builds on* DESIGN-COMPUTE §5.5 (D-ATTEST-3, D-ATTEST-6, D-ATTEST-10),
+§6.6.
+
+<a id="teep-4"></a>
+
+##### TEEP-4. The E2E envelope round trips, streaming included
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its
+answers) · from CO-82, CF-2*
+
+A request sealed on the device to an instance's key, with a fresh ephemeral key and the provider's one-use nonce,
+opens only inside that instance, and its streamed answer opens chunk by chunk on the device; the envelope matches the
+provider's test vectors, and a relay that alters, drops or replays a chunk stops the stream.
+
+**Who:** dana, the stand-in provider's model on FakeInferenceProvider's TEE half, the provider's test vectors, and,
+for the live leg, Partner P's staging endpoint.
+
+1. Dana's request is sealed with the vectors' keys and nonce: the ciphertext equals the vectors', byte for byte.
+2. The answer streams in 40 chunks, a tool call among them; each opens on the device in order, the broker relaying
+   them byte for byte with its keepalives.
+3. A relay flips a byte in chunk 7; another drops chunk 12; another replays chunk 1: each stream stops with
+   `tee_unverified`, nothing after the fault opened.
+4. A one-use nonce sent a second time is refused by the instance.
+
+**Holds**
+
+- No plaintext of the request or the answer exists outside Dana's device and the instance.
+- The live leg sends the same request to Partner P's staging endpoint once its answers and vectors are in.
+
+**Also:** An answer that streams past the call's hold is cut there.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur infer`; services: compute, api; outside:
+FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep4`. *Builds on* DESIGN-COMPUTE §6.6 (D-INFER-3, D-TEEP-3); §18's E2E client
+row.
+
+<a id="teep-5"></a>
+
+##### TEEP-5. The usage inside the ciphertext checks the charge
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-82, CO-3, CO-22*
+
+The TEE's own usage, inside the ciphertext, is compared on the device with the charge the broker made from the
+provider's clear usage; a difference over 2% or 50 tokens raises `charge_mismatch` and holds the charge for review,
+where the provider's usage record for the request id settles it.
+
+**Who:** dana with credit, the stand-in provider's model, and a provider fake whose clear usage can be set apart from
+the usage it seals.
+
+1. Dana's call ends: the sealed usage and the clear usage agree, and the charge is that usage at the prices of the
+   catalog version the call named.
+2. The fake reports clear usage 5% over the sealed usage: Dana's device raises `charge_mismatch` in
+   `ur compute status` and the apps and reports the request id, and the charge is held for review.
+3. The provider's usage record, read by the request id, agrees with the sealed usage, and the review settles at it.
+4. A call Dana stops mid-answer is charged as the provider bills a stream closed early.
+
+**Holds**
+
+- The device's check reads only the usage inside the ciphertext, which the broker cannot alter.
+- Disputes count by network, at most 10 a day, and change no catalog by themselves.
+
+**Also:** An answer that carries no usage inside the ciphertext fails E3 at the gate and in the canary.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute`; CLI: `ur compute status`, `ur infer`; services: compute, api;
+outside: FakeInferenceProvider's TEE half.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep5`. *Builds on* DESIGN-COMPUTE §6.7 (D-BAL-3, D-BAL-11), §9.7, §4.3's E3.
+
+<a id="teep-6"></a>
+
+##### TEEP-6. Paying the provider directly, checked request by request
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, a fake provider account) · from CO-82, CO-10*
+
+URnetwork's account at the provider is paid in US dollars by the rail its agreement fixes, sized by the forecast and
+the rail's lead time; its balance is read hourly; each day's charges reconcile request by request with the provider's
+usage records; a shortfall refuses new calls with `capacity`; no gamma is minted or spent for it.
+
+**Who:** the treasury's jobs and an operator on the stack, the stand-in provider with a fake account whose top-ups
+land two days after they are sent, a recorded week of forecast, and dana with credit.
+
+1. The forecast puts the provider's daily cost at $400: when the account falls under the lead time plus 1.5 days,
+   $1,400, the top-up job asks for a transfer raising it to the lead time plus 3 days, $2,000, and the operator sends
+   it and records it.
+2. Dana's calls run: each charge's request id matches one of the provider's usage records, and the day's
+   reconciliation balances within 1%.
+3. A charged call that the provider has no usage record for after a day pages; a request the provider bills that
+   URnetwork never charged opens a review.
+4. A transfer is late: once the account can't cover a new call's hold, new calls fail `capacity` with a retry time,
+   running calls finishing.
+5. An operator raises the chain stop: the provider's calls answer `paused`, as every paid model's do, and resume when
+   two operators clear it.
+
+**Holds**
+
+- No gamma, mint or spend is made for the provider, and its cost is booked in US dollars.
+- The provider sees URnetwork's account, never Dana.
+
+**Also:** A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and the
+agreement's notice clause is raised.
+
+*Uses* sdk: `Compute`, `NewHarness` (NewAgent, Prompt); CLI: `ur compute status`; services: compute, taskworker, api;
+outside: FakeInferenceProvider's TEE half, a fake provider account.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep6`. *Builds on* DESIGN-COMPUTE §10.10 (D-TEEP-2), §10.4, §10.7, §9.4, §4.3's
+E5d.
+
+<a id="teep-7"></a>
+
+##### TEEP-7. The disclosure: shown, never asked, and honest about the audit
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-82, CO-33, CO-34*
+
+The provider's disclosure line shows on each of its models' badges and asks nothing, as a TEE provider's does; its
+text says what AP leaves inside the boundary and that the external audit of the attestation code is still pending;
+when the audit passes, a new version drops that line, marked changed and asking no one; a move to A1 is a new gate
+check and a new version.
+
+**Who:** dana (laptop, phone), the stand-in provider's model at AP, and a staging policy whose disclosure texts the
+test sets.
+
+1. Dana picks the model: no `disclosure` request is raised; the badge shows the summary line, and the full text opens
+   from it, naming the provider itself among what could be exposed and saying the external audit of the code on her
+   device that checks the TEE is still pending.
+2. A child agent and a gateway call reach the model with no acknowledgment, and neither is refused for one.
+3. The audit passes: the next policy carries version 2 without that line; the line shows "changed" on both devices
+   until Dana opens it, and nothing asks.
+4. The provider's evidence starts covering its serving code: the gate runs again, the label becomes A1, and version 3
+   no longer names the provider among what could be exposed.
+
+**Holds**
+
+- No text shows that the newest verified policy doesn't carry.
+- A changed fact is a new version; a change of words alone is a revision.
+
+**Also:** Chutes' text carries the same audit line, and loses it with the same version change.
+
+*Uses* sdk: `Models` (Catalog), `Disclosures`, `NewHarness` (NewAgent, Prompt); CLI: `ur disclosures`, `ur models`;
+services: compute, api; outside: FakeInferenceProvider's TEE half.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep7`. *Builds on* DESIGN-COMPUTE §2.8 (D-CTRUST-3, D-CTRUST-4, D-TEEP-6),
+§4.3, Q-TEEP-1, Q-TEEP-2, Q-TEEP-6.
+
+<a id="teep-8"></a>
+
+##### TEEP-8. The 90-day recheck: a changed fact, a failed rule
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-82, CO-33*
+
+G-PROV-any runs the provider's gate again every 90 days, E1 to E4, E5d, E6 and E7, and its disclosure's text against
+them; a changed fact makes a new version, and a failure takes its models out of the catalog for new work.
+
+**Who:** the compute rota's recheck on the stack's clock, the stand-in provider, and its fakes changed between checks.
+
+1. At 90 days the recheck passes, and nothing changes.
+2. The provider adds a subprocessor that keeps logs outside the TEE: the recheck records it, and the disclosure's next
+   version names it.
+3. The provider rolls a new image without the notice its agreement asks for: the new measurement matches no profile,
+   its instances fail, the recheck fails E4, and its models leave the catalog for new work, calls already running
+   ending as they would.
+4. The new profile, reviewed, enters a new policy: the models return.
+
+**Holds**
+
+- Devices never read the provider's live measurement list, only the signed policy's reviewed profiles.
+- A failed recheck never moves a call to another provider.
+
+**Also:** A recheck that finds fewer than two instances of a model (E7) pages, and the model is listed unavailable
+with its reason.
+
+*Uses* sdk: `Models` (Catalog), `Disclosures`; CLI: `ur models`; services: compute, api; outside:
+FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep8`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-any), §5.4's review, §2.8.
+
+<a id="teep-9"></a>
+
+##### TEEP-9. A TEE request never reaches a route outside the TEE
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) · from CO-82, CO-2, CO-18*
+
+A request for a TEE model goes only to the TEE route the policy pins for its provider, sealed to a verified key; a
+broker that sends it anywhere else delivers ciphertext no one there can open, and the device refuses what comes back;
+the provider's plain API never receives a TEE model's request.
+
+**Who:** dana, a model the stand-in provider serves both in its TEE and on a plain route, as Chutes' API does for some
+of its models, a broker fake that can rewrite a call's route, and FakeInferenceProvider recording what its plain route
+receives.
+
+1. Dana calls the TEE model: the envelope goes to the pinned TEE route, and the plain route receives nothing.
+2. The broker fake rewrites the route to the plain one: the plain route receives ciphertext it cannot open, and
+   whatever it answers, Dana's device opens nothing and fails the call `tee_unverified`.
+3. A catalog that lists the TEE model at the plain route's host is refused on the device: the host isn't the policy's.
+4. With TEE only on, Dana's list holds the TEE models alone; a plain twin, where one exists, is another entry with its
+   own name, label `none` and disclosure.
+
+**Holds**
+
+- No byte of a TEE request reaches any route in plaintext, and in ciphertext none but the pinned one unless the broker
+  misroutes it, which the device detects.
+- The device never falls back to a plain route or to a model without a TEE.
+
+**Also:** The provider's written answer on how its API keeps TEE requests off its other routes is part of its gate's
+record.
+
+*Uses* sdk: `Models` (SetSettings), `NewHarness` (NewAgent, Prompt); CLI: `ur models set --tee-only on`, `ur infer`;
+services: compute, api; outside: FakeInferenceProvider's TEE half, FakeInferenceProvider.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep9`. *Builds on* DESIGN-COMPUTE §6.6 (D-TEEP-4), §2.4's IC-1, §6.2's
+R-INFER-3.
+
+<a id="teep-10"></a>
+
+##### TEEP-10. No codename reaches a person
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-82, CO-33*
+
+Until Partner P agrees to be named, its line lives in the staging policy alone; the production signer refuses any
+line, text or name holding a codename; once it is named, every string a person sees carries its name and none the
+codename.
+
+**Who:** the policy pipeline with its staging and production keys and its list of codenames, "Partner P" and
+`partner-p`, the stand-in provider's line under the codename in staging, and dana on a production build.
+
+1. The pipeline signs the staging policy with the codename's line: staging and CI builds verify it, and show the
+   staging banner.
+2. The production signer is given a policy holding that line: it refuses, naming the codename; a disclosure text, a
+   catalog entry or a locale's translation holding "Partner P" is refused the same way.
+3. A catalog name with the slug `partner-p` is refused by §6.3's rule, which allows no hyphen in a slug.
+4. With the provider named and its line renamed, the production policy signs; a scan of the release's catalog, its
+   disclosure texts in every locale, model names, `ur models`, `ur disclosures`, `ur infer`'s errors and the apps'
+   strings finds neither codename.
+
+**Holds**
+
+- A production device never renders a codename.
+- The scan runs on every release.
+
+**Also:** A badge or card for a provider whose line a production policy lacks shows nothing, not the codename.
+
+*Uses* sdk: `Models` (Catalog), `Disclosures`; CLI: `ur models`, `ur disclosures`, `ur infer`; services: compute, api;
+outside: FakeInferenceProvider's TEE half.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep10`. *Builds on* DESIGN-COMPUTE §5.4 (D-ATTEST-8, D-TEEP-7), §6.3, Q-TEEP-3,
+Q-TEEP-8.
+
+<a id="teep-11"></a>
+
+##### TEEP-11. Chutes is refused while SN64 takes no gamma, and joins once it does
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain) · from CO-84, CO-32, CO-28*
+
+Chutes' adapter, built with the TEE path, runs against a development account in staging and CI alone; while SN64 takes
+no gamma, G-PROV-chutes fails and no production policy or catalog lists Chutes' models; when SN64 turns gamma on and
+the gate passes, a new policy and catalog admit them, with no release.
+
+**Who:** the compute rota, Chutes' adapter on FakeInferenceProvider's TEE half with Chutes' evidence format and
+`chute_id`s, FakeGammaChain with SN64's flag off, and dana with TEE only on.
+
+1. The gate's check runs: SN64's `SubnetGammaEnabled` is false and no service is published, so the gate fails on E5
+   alone, every other check passing on the development account.
+2. The production catalog lists no `chutes-*` model; Dana's TEE-only list holds the stand-in provider's models; a call
+   naming a Chutes model is refused `model_refused` with its reason.
+3. FakeGammaChain turns SN64's gamma on with a published service, and a test hotkey's spend is credited: the gate
+   passes, the signed policy gains Chutes' line, and the broker's catalog lists its models at its next read.
+4. Dana calls a Chutes model: it answers attested, sealed with Chutes' envelope on the same TEE path.
+
+**Holds**
+
+- No Chutes model reaches a person before its gate passes, and none is paid by any rail but gamma.
+- Joining takes a policy and a catalog, never a release.
+
+**Also:** The external audit, still pending, holds neither provider's models, and both disclosures say it is pending.
+
+*Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt); CLI: `ur models`, `ur infer`; services:
+compute, taskworker, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep11`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-chutes; D-PROV-2, D-TEEP-5),
+§10.10, Q-TEEP-4, Q-TEEP-5.
+
+#### MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14, changed at the fold
+
+*Into 10.10: the TEE parts of MODEL-4, GATE-1, MAIL-6 and BOT-2 move from M15 to M12b, MODEL-4's live leg naming
+Partner P before Chutes; PAR-14's first hold leaves out Appendix K's rows of cause `outside`.*
+
+In [MODEL-4](INTEGRATION.md#model-4), "A model inside verified hardware", its header now reads:
+
+*P1 · M12b · stack; live (Partner P, then Chutes, each after its gate) · from CO-2, CO-28, CO-32, CF-2, CO-82, CO-84*
+
+In [MODEL-4](INTEGRATION.md#model-4), "A model inside verified hardware", its people now read:
+
+**Who:** dana, a model of each of two TEE providers, stand-ins for Partner P's and Chutes', instances good and bad.
+
+In [GATE-1](INTEGRATION.md#gate-1), "Codex on any model, on one balance", its header now reads:
+
+*P0 · M12a; direct and TEE models at M12b · stack (recorded); live (current and previous Codex) · from CO-4, CF-3,
+CO-26*
+
+In [MAIL-6](INTEGRATION.md#mail-6), "Mail that tidies itself", its header now reads:
+
+*P1 · M13a; TEE models at M12b · stack (hosted, store) · from UI-12, PLAN-email*
+
+In [BOT-2](INTEGRATION.md#bot-2), "An agent hires others", its header now reads:
+
+*P1 · M11; direct and TEE models at M12b · stack · from CO-11, CO-12, CF-1, CF-15*
+
+In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
+
+- Every `Row` the code names is a row of Appendix K, every row is named by a call but those of cause `outside`, which
+  hold the build rather than a run (entry 10), and each matches its calls in cause, holds, deadline and default; a
+  mismatch fails, naming the row and the call.
+
+#### The map
+
+*Into 10.5: CO-82's and CO-84's rows are new; the TEEP tests join the others. Rows read as they will once entries 1 to
+10 are folded in.*
+
+**DESIGN-COMPUTE §3, the flows.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| CF-2 | Remote inference in a TEE | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4) |
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9) |
+| CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](INTEGRATION.md#model-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [TEEP-5](#teep-5) |
+| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](INTEGRATION.md#pay-5), [TEEP-6](#teep-6) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9) |
+| CO-22 | Where credits went | [PAY-1](INTEGRATION.md#pay-1), [TEEP-5](#teep-5) |
+| CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [TEEP-11](#teep-11) |
+| CO-32 | A provider that takes no gamma waits | [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [TEEP-11](#teep-11) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10) |
+| CO-34 | The first call to a model without a TEE asks | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7) |
+| CO-82 | A second TEE inference provider, Partner P, ready at launch, paid directly since it has no subnet | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10) |
+| CO-84 | Chutes for launch too, joining once SN64 takes gamma | [MODEL-4](INTEGRATION.md#model-4), [TEEP-11](#teep-11) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the TEEP tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 117 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11) |
+| `Models` | 34 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
+| `Compute` | 19 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6) |
+| `Disclosures` | 11 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-6](INTEGRATION.md#model-6), [MODEL-7](INTEGRATION.md#model-7), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur compute` | 8 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6) |
+| `ur disclosures` | 6 | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10) |
+| `ur infer` | 10 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
+| `ur models` | 23 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 253 |
+| compute | 94 |
+| connect | 82 |
+| taskworker | 17 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeGammaChain | [PAY-7](INTEGRATION.md#pay-7), [TEEP-11](#teep-11) |
+| FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9) |
+| FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
+| FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11) |
+| a fake provider account | [TEEP-6](#teep-6) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T4 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [BOT-6](INTEGRATION.md#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, waves 5 and 6, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 100 |
+| P1 | every other use case, at its milestone | 173 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](INTEGRATION.md#net-6), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [PAY-1](INTEGRATION.md#pay-1), [PAY-4](INTEGRATION.md#pay-4), [BOT-1](INTEGRATION.md#bot-1), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-6](INTEGRATION.md#bot-6), [BOT-10](INTEGRATION.md#bot-10), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-6](INTEGRATION.md#model-6), [MODEL-8](INTEGRATION.md#model-8), [MODEL-10](INTEGRATION.md#model-10), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-2](INTEGRATION.md#safe-2), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](INTEGRATION.md#model-2), [SITE-7](INTEGRATION.md#site-7) |
+| 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](INTEGRATION.md#enc-1), [SAFE-4](INTEGRATION.md#safe-4); **P1** [BOT-5](INTEGRATION.md#bot-5), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-7](INTEGRATION.md#enc-7); **P2** [BOT-12](INTEGRATION.md#bot-12) |
+
+All 435 `stack` leg-runs take at most 59 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 39 shards a night and 44 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11 and OPEN-1 to OPEN-11 gate the second pass alone, by the same rule: neither version 0 nor a
+  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
+  orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **288 tests** in 30 areas: 100 P0, 173 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold.
