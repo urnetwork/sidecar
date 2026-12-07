@@ -1,22 +1,40 @@
 //go:build !ios_extension && !sidecar_http
 
-// The bundled SSH's settings, DESIGN-COMPUTE §12's, which SSH's tasks fill. Every limit, size, count, time, interval,
-// threshold, retry or budget the component reads is a field here, its default set only in DefaultSshSettings, protocol
-// and format limits included; only identifiers stay constants (QD-702). The struct is created empty by the compute
-// skeleton (CARCH-M11-01, CONTRACTS C-38), so no later task edits settings.go: SidecarSettings holds it, and
-// DefaultSidecarSettings sets it from DefaultSshSettings.
-//
-// Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
-// decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
-// an empty stand-in instead (sidecar_compute_leg.go).
+// The bundled SSH's limits and paths for the device, enclave and agent (DESIGN-COMPUTE §12).
 
 package sidecar
 
-// DESIGN-COMPUTE §12, the bundled SSH: its client, the enclave's server, login rules, host keys and receipts. Empty
-// until SSH's tasks add their fields.
-type SshSettings struct{}
+import "time"
+
+// The bundled SSH settings (DESIGN-COMPUTE §12). The forwarding and sidecar_http legs use the empty stand-in
+// in sidecar_compute_leg.go.
+type SshSettings struct {
+	// The number of concurrent sessions admitted from one client, and across the enclave.
+	ClientSessionMaxCount  int
+	EnclaveSessionMaxCount int
+	// A session idle for this long closes.
+	SessionIdleTimeout time.Duration
+	// The bytes retained per stream and the default deadline for ssh_exec.
+	ExecStreamMaxByteCount int
+	ExecTimeout           time.Duration
+	// The default time for which an SSH login's approval satisfies a check rule.
+	CheckPeriod time.Duration
+	// The limit on waiting for a session's evidence answer.
+	EvidenceTimeout time.Duration
+	// The agent socket's path relative to the user's home directory.
+	AgentSocketPath string
+}
 
 // The component's defaults, the only place one is set.
 func DefaultSshSettings() *SshSettings {
-	return &SshSettings{}
+	return &SshSettings{
+		ClientSessionMaxCount:  16,
+		EnclaveSessionMaxCount: 64,
+		SessionIdleTimeout:    12 * time.Hour,
+		ExecStreamMaxByteCount: 256 * 1024,
+		ExecTimeout:           30 * time.Second,
+		CheckPeriod:           12 * time.Hour,
+		EvidenceTimeout:       30 * time.Second,
+		AgentSocketPath:       ".local/state/ur/ssh-agent.sock",
+	}
 }
