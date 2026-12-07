@@ -1,0 +1,221 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+// Opens one sealed local store without bringing a Sidecar client online.
+func newTestProgramFinishNotifications(t *testing.T, instance *SidecarInstance, memberId Id) *programFinishNotifications {
+	t.Helper()
+	local, err := newProgramFinishNotifications(instance.Store(&testNetworkId), memberId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return local
+}
+
+// Applies a synthetic report through the existing Work Plan validation and revision logic.
+func testProgramFinishGoal(t *testing.T, work *agentWorkRun, runId Id, callId string, report string) *HarnessWorkUpdate {
+	t.Helper()
+	settings := DefaultAgentWorkSettings()
+	update, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(report), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := work.apply(t.Context(), callId, update, testHarnessTime, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &HarnessWorkUpdate{RunId: runId, Revision: revision, Work: work.snapshot(testHarnessTime, settings)}
+}
+
+// Starts with a private synthetic goal and step whose words may never appear in a wake.
+const testProgramFinishDone = `{"goal":"private-fixture-goal","steps":[{"id":"private-fixture-step-id","title":"private-fixture-step","note":"private-fixture-note","state":"done"}]}`
+
+// Tests one program's private preference and the retained identities after reopening the sealed disk store.
+func TestProgramFinishOptInAndReceiptsSurviveRestart(t *testing.T) {
+	backend, err := NewSidecarOsBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyStore := newFakeKeyStore()
+	instance, _ := scratchTestEnrolledInstance(t, backend, keyStore)
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	if enabled, err := local.enabled(run.programId); err != nil || enabled {
+		t.Fatalf("a fresh program preference is enabled: %t, %v", enabled, err)
+	}
+	var work agentWorkRun
+	first := testProgramFinishGoal(t, &work, run.runId, "first", testProgramFinishDone)
+	if notice, err := local.observeGoal(run, run.entryAgentId, first); err != nil || notice != nil {
+		t.Fatalf("a default-off program admitted a finish: %+v, %v", notice, err)
+	}
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	if notice, err := local.observeGoal(run, run.entryAgentId, first); err != nil || notice != nil {
+		t.Fatalf("enabling replayed a finish seen while off: %+v, %v", notice, err)
+	}
+	if enabled, err := local.enabled(NewId()); err != nil || enabled {
+		t.Fatalf("the opt-in changed another program: %t, %v", enabled, err)
+	}
+	otherMember := newTestProgramFinishNotifications(t, instance, NewId())
+	if enabled, err := otherMember.enabled(run.programId); err != nil || enabled {
+		t.Fatalf("the opt-in changed another member: %t, %v", enabled, err)
+	}
+	testProgramFinishGoal(t, &work, run.runId, "clear", `{"goal":null}`)
+	second := testProgramFinishGoal(t, &work, run.runId, "second", testProgramFinishDone)
+	if notice, err := local.observeGoal(run, run.entryAgentId, second); err != nil || notice == nil ||
+		notice.kind != programFinishGoalDone || notice.goalRevision != second.Work.GoalRevision {
+		t.Fatalf("a new goal with the same text was missed: %+v, %v", notice, err)
+	}
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); err != nil || notice == nil || notice.kind != programFinishStopped {
+		t.Fatalf("missing stopped notice: %+v, %v", notice, err)
+	}
+	instance.Close()
+
+	reopened := newInstanceOn(t, backend, keyStore)
+	if err := reopened.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	local = newTestProgramFinishNotifications(t, reopened, run.memberId)
+	if enabled, err := local.enabled(run.programId); err != nil || !enabled {
+		t.Fatalf("reopen lost the preference: %t, %v", enabled, err)
+	}
+	revised := testProgramFinishGoal(t, &work, run.runId, "revised", `{"goal":"private-fixture-goal","steps":[{"id":"private-fixture-step-id","title":"private-fixture-step-edited","state":"done"}]}`)
+	if revised.Revision <= second.Revision || revised.Work.GoalRevision != second.Work.GoalRevision {
+		t.Fatal("the edited report must share only the goal revision")
+	}
+	if notice, err := local.observeGoal(run, run.entryAgentId, revised); err != nil || notice != nil {
+		t.Fatalf("reopen admitted another finish for the same goal: %+v, %v", notice, err)
+	}
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeStopped); err != nil || notice != nil {
+		t.Fatalf("reopen admitted the same terminal outcome: %+v, %v", notice, err)
+	}
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeFailed); err != nil || notice == nil || notice.kind != programFinishFailed {
+		t.Fatalf("a distinct outcome lost its receipt: %+v, %v", notice, err)
+	}
+	otherRun := run
+	otherRun.runId = NewId()
+	if notice, err := local.observeTerminal(otherRun, AgentWorkOutcomeStopped); err != nil || notice == nil {
+		t.Fatalf("a different run lost its receipt: %+v, %v", notice, err)
+	}
+	if err := local.setEnabled(run.programId, false); err != nil {
+		t.Fatal(err)
+	}
+	if enabled, err := local.enabled(run.programId); err != nil || enabled {
+		t.Fatalf("the program remained opted in: %t, %v", enabled, err)
+	}
+}
+
+// Checks the local source binding and the exact set of qualifying goal and terminal states.
+func TestProgramFinishRequiresBoundRunAndEntry(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	if notice, err := local.observeGoal(run, run.entryAgentId, nil); err != nil || notice != nil {
+		t.Fatalf("a run without work admitted a finish: %+v, %v", notice, err)
+	}
+	var work agentWorkRun
+	finished := testProgramFinishGoal(t, &work, run.runId, "done", testProgramFinishDone)
+	wrongMember := run
+	wrongMember.memberId = NewId()
+	wrongRun := *finished
+	wrongRun.RunId = NewId()
+	wrongProgram := *finished
+	wrongProgramId := NewId()
+	wrongProgram.ProgramId = &wrongProgramId
+	for _, test := range []struct {
+		name    string
+		run     programFinishRun
+		agentId Id
+		update  *HarnessWorkUpdate
+	}{
+		{name: "wrong member", run: wrongMember, agentId: run.entryAgentId, update: finished},
+		{name: "helper", run: run, agentId: NewId(), update: finished},
+		{name: "wrong run", run: run, agentId: run.entryAgentId, update: &wrongRun},
+		{name: "wrong program", run: run, agentId: run.entryAgentId, update: &wrongProgram},
+	} {
+		if notice, err := local.observeGoal(test.run, test.agentId, test.update); notice != nil || !errors.Is(err, errProgramFinishScope) {
+			t.Errorf("%s: %+v, %v", test.name, notice, err)
+		}
+	}
+	for _, report := range []struct{ callId, args string }{
+		{callId: "open", args: `{"goal":"some open work","steps":[{"id":"a","title":"a task","state":"todo"}]}`},
+		{callId: "indefinite", args: `{"goal":"some open-ended work","open_ended":true,"steps":[{"id":"a","title":"a task","state":"done"}]}`},
+		{callId: "cleared", args: `{"goal":null}`},
+	} {
+		update := testProgramFinishGoal(t, &work, run.runId, report.callId, report.args)
+		if notice, err := local.observeGoal(run, run.entryAgentId, update); err != nil || notice != nil {
+			t.Errorf("%s admitted a finish: %+v, %v", report.callId, notice, err)
+		}
+	}
+	for _, outcome := range []AgentWorkOutcome{"", AgentWorkOutcomeDone, AgentWorkOutcomeEnded} {
+		if notice, err := local.observeTerminal(run, outcome); err != nil || notice != nil {
+			t.Errorf("%q admitted a terminal finish: %+v, %v", outcome, notice, err)
+		}
+	}
+	if notice, err := local.observeGoal(run, run.entryAgentId, finished); err != nil || notice == nil {
+		t.Fatalf("the exact finish was refused: %+v, %v", notice, err)
+	}
+}
+
+// A failed write leaves the finish retryable. Parallel retries share one receipt.
+func TestProgramFinishRetriesShareOneReceipt(t *testing.T) {
+	backend := &scratchTestCountingBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance, _ := scratchTestEnrolledInstance(t, backend, newFakeKeyStore())
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	backend.rejectFileSync.Store(true)
+	if notice, err := local.observeTerminal(run, AgentWorkOutcomeFailed); err == nil || notice != nil {
+		t.Fatalf("the failed commit admitted a finish: %+v, %v", notice, err)
+	}
+	backend.rejectFileSync.Store(false)
+	var admitted atomic.Int64
+	var group sync.WaitGroup
+	for range 4 {
+		group.Go(func() {
+			notice, err := local.observeTerminal(run, AgentWorkOutcomeFailed)
+			if err != nil {
+				t.Error(err)
+			}
+			if notice != nil {
+				admitted.Add(1)
+			}
+		})
+	}
+	group.Wait()
+	if count := admitted.Load(); count != 1 {
+		t.Fatalf("admitted %d times after retry", count)
+	}
+}
+
+// Submits a synthetic local finish for an external test of the existing EVS wake encoders.
+func ObserveProgramFinishForWakeTest(t *testing.T) Id {
+	t.Helper()
+	instance, _, _ := enrolledInstance(t)
+	run := programFinishRun{memberId: NewId(), programId: NewId(), runId: NewId(), entryAgentId: NewId()}
+	local := newTestProgramFinishNotifications(t, instance, run.memberId)
+	if err := local.setEnabled(run.programId, true); err != nil {
+		t.Fatal(err)
+	}
+	var work agentWorkRun
+	finished := testProgramFinishGoal(t, &work, run.runId, "done", testProgramFinishDone)
+	notice, err := local.observeGoal(run, run.entryAgentId, finished)
+	if err != nil || notice == nil || notice.programId != run.programId || notice.runId != run.runId || notice.kind != programFinishGoalDone {
+		t.Fatalf("missing local finish: %+v, %v", notice, err)
+	}
+	requireStoreFile(t, local.store, notice.path(), []byte{programFinishMarker})
+	return NewId()
+}
