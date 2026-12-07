@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -13,6 +14,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -251,6 +254,91 @@ func TestSshKeyRegisteredOnce(t *testing.T) {
 	}
 }
 
+// A registration awaiting a reply leaves the same enrolled key usable by local signers.
+func TestSshKeySigningDuringRegistration(t *testing.T) {
+	device, _, _, transport := newTestSshRegistration(t)
+	keys := testSshComponent(t, device)
+	existing, err := keys.Signer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	reachedReply := make(chan struct{})
+	releaseReply := make(chan struct{})
+	transport.beforeReply = func(ctx context.Context) error {
+		close(reachedReply)
+		select {
+		case <-releaseReply:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	registered := make(chan error, 1)
+	go func() {
+		registered <- keys.Register(ctx, SidecarActConfirmed, nil)
+	}()
+	select {
+	case <-reachedReply:
+	case err := <-registered:
+		t.Fatalf("registration exited before the reply barrier: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	signed := make(chan error, 1)
+	go func() {
+		current, err := keys.Signer()
+		if err != nil {
+			signed <- err
+			return
+		}
+		message := []byte("synthetic SSH signature while registration awaits its reply")
+		for _, signer := range []ssh.Signer{existing, current} {
+			signature, err := signer.Sign(nil, message)
+			if err != nil {
+				signed <- err
+				return
+			}
+			if err := existing.PublicKey().Verify(message, signature); err != nil {
+				signed <- err
+				return
+			}
+		}
+		signed <- nil
+	}()
+	select {
+	case err := <-signed:
+		if err != nil {
+			t.Fatalf("signing while the reply was held: %v", err)
+		}
+	case err := <-registered:
+		t.Fatalf("registration exited before local signing: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	close(releaseReply)
+	select {
+	case err := <-registered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	device.enrollLock.Lock()
+	defer device.enrollLock.Unlock()
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("an unrelated enrollment holder admitted a signer: %v", err)
+	}
+	message := []byte("synthetic SSH signature during enrollment")
+	if signature, err := existing.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+		t.Fatalf("an unrelated enrollment holder admitted a signature: %v", err)
+	}
+}
+
 // A reply lost after the server applied the signed registration leaves the exact bytes for a retry. The local
 // follower starts behind the committed entry, so it cannot satisfy that retry by reading the local row.
 func TestSshKeyRegistrationRetriesExactPendingBytes(t *testing.T) {
@@ -446,6 +534,81 @@ func TestSshKeyRegistryHostKey(t *testing.T) {
 	}
 }
 
+// A snapshot read waits for concurrent config bookkeeping before deciding the standing key.
+func TestSshKeyRegistryWaitsForConfigRead(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	client := newTestSshConfigClient(t, net)
+	registry := NewSshKeyRegistry(client)
+	enclaveId := testConfigId("SSH registry concurrency enclave")
+	incarnation := net.incarnation("SSH registry concurrency incarnation")
+	public := testConfigDeviceKey("SSH registry concurrency public key").Public().(ed25519.PublicKey)
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+	testFileSshKey(net, incarnation, testConfigId("SSH registry concurrency key"), public)
+	key, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lookup := range []struct {
+		name string
+		lock *sync.Mutex
+		read func() bool
+	}{
+		{name: "sidecar", lock: &client.stateLock, read: func() bool {
+			owner, ok := registry.Sidecar(key)
+			return ok && owner == incarnation.sidecarId
+		}},
+		{name: "host", lock: &net.log.stateLock, read: func() bool {
+			host, err := registry.HostKey(enclaveId, incarnation.sidecarId, public)
+			return err == nil && host != nil && bytes.Equal(host.Marshal(), key.Marshal())
+		}},
+	} {
+		t.Run(lookup.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			result := make(chan bool, 1)
+			func() {
+				lookup.lock.Lock()
+				defer lookup.lock.Unlock()
+				go func() {
+					result <- lookup.read()
+				}()
+				testWaitForSshRegistryLock(t, ctx, result)
+			}()
+			select {
+			case found := <-result:
+				if !found {
+					t.Fatal("the verified key was unavailable after the state lock was released")
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
+// Observes the actual mutex wait before releasing it so scheduling cannot let a TryLock pass the regression.
+func testWaitForSshRegistryLock(t *testing.T, ctx context.Context, result <-chan bool) {
+	t.Helper()
+	stacks := make([]byte, 1024*1024)
+	for {
+		select {
+		case found := <-result:
+			t.Fatalf("lookup answered %t while its state lock was held", found)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		default:
+		}
+		n := runtime.Stack(stacks, true)
+		for _, stack := range bytes.Split(stacks[:n], []byte("\n\n")) {
+			if bytes.Contains(stack, []byte("[sync.Mutex.Lock]")) &&
+				bytes.Contains(stack, []byte(".sshKeyConfigState(")) {
+				return
+			}
+		}
+		runtime.Gosched()
+	}
+}
+
 // Opens just the registered production key component on the fixture sidecar.
 func testSshComponent(t *testing.T, device *Sidecar) *SshKeys {
 	t.Helper()
@@ -601,12 +764,13 @@ func newTestSshRegistrationSidecar(t *testing.T, instance *SidecarInstance, clie
 
 // Separate signed server and follower logs, with a one-shot reply loss after the server commits.
 type testSshConfigTransport struct {
-	net       *testEnclaveNet
-	local     *ConfigLog
-	posts     [][]byte
-	committed []byte
-	pin       *bridge.AuthPin
-	loseReply bool
+	net         *testEnclaveNet
+	local       *ConfigLog
+	posts       [][]byte
+	committed   []byte
+	pin         *bridge.AuthPin
+	loseReply   bool
+	beforeReply func(context.Context) error
 }
 
 // Delivers the server's signed entries to the local follower through its verifier.
@@ -642,6 +806,11 @@ func (self *testSshConfigTransport) RoundTrip(request *http.Request) (*http.Resp
 	if self.loseReply {
 		self.loseReply = false
 		return nil, errors.New("the fixture lost the reply after signed application")
+	}
+	if self.beforeReply != nil {
+		if err := self.beforeReply(request.Context()); err != nil {
+			return nil, err
+		}
 	}
 	if err := self.publish(); err != nil {
 		return nil, err

@@ -41,8 +41,10 @@ func init() {
 // The component and its signers are safe for concurrent use.
 type SshKeys struct {
 	sidecar      *Sidecar
-	seedLock     sync.Mutex
 	registerLock sync.Mutex
+	signingLock  sync.Mutex
+	// Set under signingLock while this component holds the enrollment lock for a registration.
+	posting bool
 }
 
 // The SSH key component of this Sidecar.
@@ -176,6 +178,22 @@ func sshSameOwner(first *SidecarIdentity, second *SidecarIdentity) bool {
 		bytes.Equal(first.ClientPublicKey, second.ClientPublicKey)
 }
 
+// Takes enrollment exclusion for local key use. A concurrent registration already provides that exclusion.
+func (self *SshKeys) lockSigningEnrollment() (func(), error) {
+	self.signingLock.Lock()
+	if self.posting {
+		return self.signingLock.Unlock, nil
+	}
+	if !self.sidecar.enrollLock.TryLock() {
+		self.signingLock.Unlock()
+		return nil, ErrSshKeyRefused
+	}
+	return func() {
+		self.sidecar.enrollLock.Unlock()
+		self.signingLock.Unlock()
+	}, nil
+}
+
 // Signer returns a handle to the device's Ed25519 key, creating it on first use. A client renewal keeps the same
 // key for this sidecar. A handle from the old enrollment refuses to sign after the renewal.
 func (self *SshKeys) Signer() (ssh.Signer, error) {
@@ -188,12 +206,11 @@ func (self *SshKeys) Signer() (ssh.Signer, error) {
 
 // Loads the client seed, creating it only when the keychain reports absence.
 func (self *SshKeys) signer() (*sshDeviceSigner, error) {
-	self.seedLock.Lock()
-	defer self.seedLock.Unlock()
-	if !self.sidecar.enrollLock.TryLock() {
-		return nil, ErrSshKeyRefused
+	unlock, err := self.lockSigningEnrollment()
+	if err != nil {
+		return nil, err
 	}
-	defer self.sidecar.enrollLock.Unlock()
+	defer unlock()
 	owner, opened, err := self.owner()
 	if err != nil {
 		return nil, err
@@ -253,10 +270,11 @@ func (self *sshDeviceSigner) PublicKey() ssh.PublicKey {
 
 // Sign temporarily unwraps the bound key for one Ed25519 signature.
 func (self *sshDeviceSigner) Sign(_ io.Reader, message []byte) (*ssh.Signature, error) {
-	if !self.keys.sidecar.enrollLock.TryLock() {
-		return nil, ErrSshKeyRefused
+	unlock, err := self.keys.lockSigningEnrollment()
+	if err != nil {
+		return nil, err
 	}
-	defer self.keys.sidecar.enrollLock.Unlock()
+	defer unlock()
 	opened, err := self.keys.ownedKeychain(self.owner)
 	if err != nil {
 		return nil, err
@@ -397,10 +415,20 @@ func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuth
 	state *ConfigState, act *sidecarAct, pending *sidecarPendingStatement, keyId []byte, public ed25519.PublicKey,
 ) (*bridge.AuthPin, error) {
 	sidecar := self.sidecar
+	self.signingLock.Lock()
 	if !sidecar.enrollLock.TryLock() {
+		self.signingLock.Unlock()
 		return nil, ErrSshKeyRefused
 	}
-	defer sidecar.enrollLock.Unlock()
+	self.posting = true
+	self.signingLock.Unlock()
+	defer func() {
+		// Wait for any signer using this registration's enrollment lock before handing it back.
+		self.signingLock.Lock()
+		self.posting = false
+		sidecar.enrollLock.Unlock()
+		self.signingLock.Unlock()
+	}()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -601,14 +629,13 @@ func sshKeyConfigState(client *ConfigClient) *ConfigState {
 		client.clock == nil || client.starting.Load() != nil || client.unconfirmed.Load() != nil {
 		return nil
 	}
-	log := client.Log()
-	if log == nil || log.rowsOnly || !client.stateLock.TryLock() {
-		return nil
-	}
+	client.stateLock.Lock()
 	defer client.stateLock.Unlock()
-	if !log.stateLock.TryLock() {
+	log := client.Log()
+	if log == nil || log.rowsOnly {
 		return nil
 	}
+	log.stateLock.Lock()
 	defer log.stateLock.Unlock()
 	state := log.State()
 	if state == nil || state.NetworkId() != client.NetworkId() || client.Log() != log || client.startFork.Load() != nil ||
