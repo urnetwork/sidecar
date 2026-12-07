@@ -190,8 +190,8 @@ func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
 	}
 }
 
-// A cached broker answer is joined to each new verified policy. Profile expiry and signed model withdrawal each remove
-// the TEE row while the broker version and the direct row remain available.
+// A cached broker answer is joined to each new verified policy. Profile expiry, profile revocation and model withdrawal
+// each remove the TEE row while the broker version and the direct row remain available.
 func TestRemoteCatalogRechecksTEEOnRetainedAnswer(t *testing.T) {
 	world := newTestAttestGateWorld(t, false)
 	active, err := world.gate.PolicyCurrent()
@@ -256,7 +256,24 @@ func TestRemoteCatalogRechecksTEEOnRetainedAnswer(t *testing.T) {
 	profile.ExpiresMs = originalExpiry
 	offer(&ComputePolicyChangeSet{Profiles: []*ComputePolicyProfileChange{{Provider: providerId, Profile: &profile}}})
 	check(true)
-	offer(&ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Models: []*ComputePolicyModelRef{{Provider: providerId, Model: modelName}}}})
+	revoked := &ComputePolicyRevoked{Profiles: []string{profile.Id}}
+	offer(&ComputePolicyChangeSet{Revoke: revoked})
+	check(false)
+	offer(&ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Revoked: revoked}})
+	check(true)
+
+	// The policy requires limited-use names to reference models it still lists.
+	directLine := active.Direct
+	directLine.LimitedUse = slices.DeleteFunc(slices.Clone(directLine.LimitedUse), func(name string) bool {
+		return name == providerId+"-"+modelName
+	})
+	if len(directLine.LimitedUse)+1 != len(active.Direct.LimitedUse) {
+		t.Fatal("the fixture must name the TEE model exactly once in limited_use")
+	}
+	offer(&ComputePolicyChangeSet{
+		Direct: &directLine,
+		Remove: &ComputePolicyRemovals{Models: []*ComputePolicyModelRef{{Provider: providerId, Model: modelName}}},
+	})
 	check(false)
 	version, err := catalog.Version(t.Context())
 	if err != nil || version != 1 {
