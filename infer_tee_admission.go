@@ -1,11 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
 // Prepares the device's evidence and one-use handoff for an admitted TEE call
-// (DESIGN-COMPUTE §5.5, §5.7 and §6.6). The device reads aggregate evidence
-// through its tunnel. The broker's authenticated prepare supplies only the
-// instance keys and invocation nonces. Broker serialization, response
-// authentication and an active remote-work ticket at invoke are prerequisites
-// for registering the remote path.
+// (DESIGN-COMPUTE §5.5–5.7 and §6.6). The device reads aggregate evidence
+// through its tunnel. The broker's authenticated prepare supplies the instance
+// keys and invocation nonces, with per-instance evidence in beacon mode.
+// Broker serialization, response authentication and an active remote-work
+// ticket at invoke are prerequisites for registering the remote path.
 
 package sidecar
 
@@ -202,6 +202,10 @@ type inferTeeVerifiedInvocation struct {
 // Consumes the admission before checking an attempt. Only prepared records
 // with independent model evidence can supply the key used for this invoke.
 func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string) (*inferTeeVerifiedInvocation, error) {
+	return self.takeScopedInvocation(ctx, prepared, method, endpoint, envelope, nil)
+}
+
+func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string, beacon *inferTeeBeaconPrepare) (*inferTeeVerifiedInvocation, error) {
 	if self == nil || self.state == nil || self.scope == nil {
 		return nil, newInferError(InferErrorTeeUnverified, "the invoke has no device TEE admission")
 	}
@@ -231,36 +235,71 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 	if err != nil {
 		return nil, err
 	}
+	var beacons *inferTeeBeaconEvidenceSet
+	if beacon != nil {
+		if scope.binding != AttestSchemeChutesE2e {
+			return nil, newInferError(InferErrorTeeUnverified, "the signed TEE binding does not accept beacon evidence")
+		}
+		beacons, err = beacon.evidenceSet(state.verifier.settings)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	passing := make([]inferTeeVerifiedCandidate, 0, len(candidates))
 	provider := scope.policy.Provider(scope.provider)
 	scopeExpires := attestEarlier(state.evidenceExpires, time.UnixMilli(scope.policy.NotAfterMs))
 	var failedChecks []string
+	addFailedChecks := func(checks ...string) {
+		for _, check := range checks {
+			if !slices.Contains(failedChecks, check) {
+				failedChecks = append(failedChecks, check)
+			}
+		}
+	}
 	for _, candidate := range candidates {
 		if ctx.Err() != nil {
 			return nil, inferErrorOf(ctx.Err())
 		}
-		pass, err := state.verifier.Verify(ctx, &AttestEvidence{
+		evidence := &AttestEvidence{
 			Provider: scope.provider, InstanceId: candidate.InstanceId, Chutes: state.evidence,
-		}, scope.binding, &AttestExpected{
-			Nonce: state.nonce, Model: scope.model, E2ePublicKey: candidate.E2ePublicKey,
-		})
-		if err != nil {
-			for _, check := range AttestChecksOf(err) {
-				if !slices.Contains(failedChecks, check) {
-					failedChecks = append(failedChecks, check)
-				}
+		}
+		expected := &AttestExpected{Model: scope.model, E2ePublicKey: candidate.E2ePublicKey}
+		var relay *inferTeeBeaconCandidateEvidence
+		if beacons == nil {
+			expected.Nonce = state.nonce
+		} else {
+			var failedCheck string
+			relay, failedCheck = beacons.candidate(state, provider, candidate.InstanceId)
+			if relay == nil {
+				addFailedChecks(failedCheck)
+				continue
 			}
+			evidence.Chutes = relay.document
+			expected.Beacon = &relay.round
+			expected.ListedInstanceIds = listed
+		}
+		pass, err := state.verifier.Verify(ctx, evidence, scope.binding, expected)
+		if err != nil {
+			addFailedChecks(AttestChecksOf(err)...)
 			continue
 		}
 		if !scope.matchesPass(pass, candidate) {
 			continue
 		}
 		profile := provider.Profile(pass.Result.GetProfileId())
-		if profile != nil {
-			expires := attestEarlier(scopeExpires, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs)))
-			passing = append(passing, inferTeeVerifiedCandidate{instance: candidate, pass: pass, expires: expires})
+		if profile == nil {
+			continue
 		}
+		expires := attestEarlier(scopeExpires, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs)))
+		if relay != nil {
+			expires = attestEarlier(expires, relay.expires)
+			if !beacons.acceptDistinctKeys(relay.vmKey, pass.KeySha256) {
+				addFailedChecks(AttestCheckInstance)
+				continue
+			}
+		}
+		passing = append(passing, inferTeeVerifiedCandidate{instance: candidate, pass: pass, expires: expires})
 	}
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
@@ -310,7 +349,7 @@ func (self *inferTeeScope) matchesPass(pass *AttestPass, candidate inferTeePrepa
 		pass.KeySha256 == key && bytes.Equal(result.GetKeySha256(), key[:])
 }
 
-// Drops candidates whose evidence, profile, pass or signed policy has expired.
+// Drops candidates at the first expiry of their evidence, profile, pass, policy or beacon round.
 func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.Time) []inferTeeVerifiedCandidate {
 	return slices.DeleteFunc(candidates, func(candidate inferTeeVerifiedCandidate) bool {
 		return !now.Before(candidate.expires)
