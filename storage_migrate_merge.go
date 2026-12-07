@@ -7,8 +7,9 @@
 //	          alone, and a singleton skip alone, so no clash offers a merge that is not built: never a false merge.
 //	          This track registers general (file-mode refs file by file, git-mode refs' branches beside the
 //	          destination's; storage_migrate_merge_files.go, storage_migrate_merge_git.go), config (ST9's review;
-//	          storage_migrate_merge_config.go), mailcfg (the union, the destination's record kept) and agents (the
-//	          union, D-SKILL-13's suffix). Mail, the vault and listeners register from their own tracks (M7, M13a)
+//	          storage_migrate_merge_config.go) and mailcfg (the union, the destination's record kept). Agents (the
+//	          union, D-SKILL-13's suffix; agents_merge.go), mail, the vault and listeners register from their own
+//	          tracks (M5, M7, M13a)
 //	contract  every write a merge makes is create-only or held to the version it read (QD-721's IfVersion), so a rerun
 //	          after a kill takes what the last run wrote as its own; a merge that cannot take the repo whole answers
 //	          ErrStorageMergeRefused before it writes, and the engine reopens the clash without merge
@@ -19,8 +20,9 @@
 //	          by the same replay, its first version check that fails a destination that moved meanwhile
 //	          (ErrStorageMergeConflict), and a prefix writes nothing
 //	memory    a files merge and a replay read each version into a Blob (blob.go), never whole in memory past the
-//	          budget, and list a directory at a time: §11.15's working set; a mailcfg record and an agent's card are
-//	          read whole within RecordMaxByteCount, and a config's policies within ConfigPolicyMaxByteCount
+//	          budget, and list a directory at a time: §11.15's working set; a mailcfg record is read whole within
+//	          RecordMaxByteCount, an agent's files within the skill's read bounds (agents_merge.go), and a config's
+//	          policies within ConfigPolicyMaxByteCount
 //
 // Each merge runs after the source's cut-over, so nothing the source takes meanwhile is left behind.
 //
@@ -51,7 +53,7 @@ var (
 
 // The merges' limits (QD-702).
 type StorageMergeSettings struct {
-	// 64 KiB: the most bytes of a mailcfg record or an agent's card a merge reads, past which it refuses.
+	// 64 KiB: the most bytes of a mailcfg record a merge reads, past which it refuses.
 	RecordMaxByteCount int64
 	// 1,000: the most items a config review offers, each a device name, a tag or a rule, past which the merge
 	// refuses: the review rides the migration's record (storage_migrate_record.go's 1 MiB bound).

@@ -1111,7 +1111,8 @@ func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToo
 	return &agentsToolSend{client: client, send: send, all: true, outward: outward, tool: caller.tool(AgentToolBroadcast)}, nil
 }
 
-// agent_broadcast opens an all-agents thread in the member's or the Team's inbox.
+// agent_broadcast opens an all-agents thread in the member's or the Team's inbox; on a Community island the answer
+// to the member's names the island whose agents alone it reaches (AgentsIsland, D-SKILL-13).
 func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller, args *AgentBroadcastToolArgs) (*AgentsToolAnswer, error) {
 	resolved, err := self.resolveBroadcast(ctx, caller, args)
 	if err != nil {
@@ -1122,7 +1123,12 @@ func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller
 		return nil, err
 	}
 	result := agentSendToolResultOf(sent)
-	return &AgentsToolAnswer{Text: result.text() + " Replies come back in this thread: read them with agent_inbox.", Data: result}, nil
+	text := result.text() + " Replies come back in this thread: read them with agent_inbox."
+	if island := resolved.client.island(); island != nil && resolved.send.teamInboxId == (Id{}) {
+		// the member's own agents repo, the island's alone; a Team inbox is no island's
+		text += " " + island.Note()
+	}
+	return &AgentsToolAnswer{Text: text, Data: result}, nil
 }
 
 // agent_close's arguments.

@@ -1,12 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
-// The file-shaped merges (storage-migrate-clash; §11.12's merge table's files, mailcfg and agents rows, D-UI-6,
-// D-SKILL-13; FS-133): two repos on two stand-in stores, the source's merged into the destination's through this
-// device's writes. Files: a file both changed keeps both, the source's beside under "(Pixel)"; a file the destination
-// lacks is written; the same content is kept; a rerun writes nothing. Mailcfg: the union, the destination's record kept
-// where both hold one, a mailbox that merged named again, and a record this device did not create, or whose mailbox
-// stays behind, refusing the merge before it writes. Agents: the union, another agent's name taking the next free
-// suffix with its card, status, summary and the cards naming it as parent.
+// The file-shaped merges (storage-migrate-clash; §11.12's merge table's files and mailcfg rows, D-UI-6; FS-133): two
+// repos on two stand-in stores, the source's merged into the destination's through this device's writes. Files: a file
+// both changed keeps both, the source's beside under "(Pixel)"; a file the destination lacks is written; the same
+// content is kept; a rerun writes nothing. Mailcfg: the union, the destination's record kept where both hold one, a
+// mailbox that merged named again, and a record this device did not create, or whose mailbox stays behind, refusing
+// the merge before it writes. The agents merge's tests are agents_merge_test.go's.
 
 package sidecar
 
@@ -14,7 +13,6 @@ import (
 	"bytes"
 	"errors"
 	"testing"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -211,57 +209,5 @@ func TestStorageMigrateMergeMailcfgRefusesWhatWouldNotCount(t *testing.T) {
 				t.Fatal("a refused merge wrote")
 			}
 		})
-	}
-}
-
-// An agent's card as its file holds it.
-func storageMergeTestCard(t *testing.T, name AgentName, agentId Id, parent AgentName) []byte {
-	t.Helper()
-	encoded, err := EncodeAgentCard(&AgentCard{
-		Name: name, AgentId: agentId, SidecarId: evsTestId("agent host"), Harness: "ur-harness 1.0", Model: "a-model",
-		Started: time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC), Parent: parent,
-	}, DefaultSkillSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return encoded
-}
-
-// The agents union (D-SKILL-13): another agent of a name the destination holds takes the next free suffix, its card,
-// status and summary moving with it and the cards naming it as parent naming the suffix; one agent on both keeps the
-// destination's files; a thread keeps its path.
-func TestStorageMigrateMergeAgentsSuffixesAnotherAgentsName(t *testing.T) {
-	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_AGENTS)
-	ana, otherAna, bob, dee := evsTestId("ana"), evsTestId("another ana"), evsTestId("bob"), evsTestId("dee")
-	test.write(test.source, AgentCardPath("ana"), storageMergeTestCard(t, "ana", ana, ""))
-	test.write(test.source, "status/ana.json", []byte(`{"state":"working"}`))
-	test.write(test.source, "summary/ana.md", []byte("ana's summary"))
-	test.write(test.source, AgentCardPath("bob"), storageMergeTestCard(t, "bob", bob, "ana"))
-	test.write(test.source, AgentCardPath("dee"), storageMergeTestCard(t, "dee", dee, ""))
-	test.write(test.source, "summary/dee.md", []byte("dee's summary, the source's"))
-	test.write(test.source, "threads/t1/1.json", []byte("a thread's entry"))
-	test.write(test.destination, AgentCardPath("ana"), storageMergeTestCard(t, "ana", otherAna, ""))
-	test.write(test.destination, AgentCardPath("ana-2"), storageMergeTestCard(t, "ana-2", evsTestId("a third"), ""))
-	test.write(test.destination, AgentCardPath("dee"), storageMergeTestCard(t, "dee", dee, ""))
-	test.write(test.destination, "summary/dee.md", []byte("dee's summary, the destination's"))
-	test.destination.server.know(AgentCardPath("ana-3"), "status/ana-3.json", "summary/ana-3.md")
-	result, err := storageMergeAgents(t.Context(), test.args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Written != 5 || result.Kept != 2 {
-		t.Fatalf("the merge: %+v", result)
-	}
-	test.require(AgentCardPath("ana"), storageMergeTestCard(t, "ana", otherAna, ""))
-	test.require(AgentCardPath("ana-3"), storageMergeTestCard(t, "ana-3", ana, ""))
-	test.require("status/ana-3.json", []byte(`{"state":"working"}`))
-	test.require("summary/ana-3.md", []byte("ana's summary"))
-	test.require(AgentCardPath("bob"), storageMergeTestCard(t, "bob", bob, "ana-3"))
-	test.require("summary/dee.md", []byte("dee's summary, the destination's"))
-	test.require("threads/t1/1.json", []byte("a thread's entry"))
-	// a rerun finds its own writes
-	again, err := storageMergeAgents(t.Context(), test.args)
-	if err != nil || again.Written != 0 || again.Kept != 7 {
-		t.Fatalf("a rerun: %+v, %v", again, err)
 	}
 }
