@@ -402,8 +402,7 @@ func (self *admissionIdentityPins) dropFirstUsePinsWithLock(authority SidecarAut
 			pin = nil
 		}
 		if pin != nil {
-			if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil &&
-				!bytes.Equal(admission.IdentityKey, pin.identityPublicKey[:]) {
+			if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil && !pin.namedBy(admission) {
 				conflictId := sidecarId
 				self.raiseEvent(SidecarEvent{Kind: SidecarEventKeyChanged, SidecarId: &conflictId})
 			}

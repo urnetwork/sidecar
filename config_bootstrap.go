@@ -65,7 +65,8 @@ import (
 type ConfigBootstrapArgs struct {
 	NetworkId     Id
 	OwnerMemberId Id
-	// This device, the owner's first and untagged, and its Ed25519 identity key.
+	// This device, the owner's first and untagged, and its identity key, which the Genesis carries whole and its owner's
+	// row by its hash (identity_key_sha256; D-TEAM-44), as an invite fragment, a pin and its safety number do.
 	SidecarId         Id
 	IdentityPublicKey []byte
 	Sign              ConfigSignFunction

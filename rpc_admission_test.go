@@ -443,8 +443,7 @@ func TestHelloResolvesAFirstUsePinForTheAdmission(t *testing.T) {
 	pair, _, aIdentity, bIdentity := newTestAdmissionPair(t)
 	// b's store holds M1's pins: a's under another key at generation 3, and one for a sidecar that
 	// agrees with nothing the state names
-	conflicting := &identityPin{generation: 3}
-	copy(conflicting.identityPublicKey[:], testSigningPublicKeyFromSeed(newTestRpcIdentity().identitySeed))
+	conflicting := newIdentityPin(testSigningPublicKeyFromSeed(newTestRpcIdentity().identitySeed), 3)
 	unknownId := NewId()
 	for sidecarId, pin := range map[Id]*identityPin{aIdentity.sidecarId: conflicting, unknownId: {generation: 1}} {
 		writer, err := bIdentity.store.Create(identityPinName(sidecarId))
