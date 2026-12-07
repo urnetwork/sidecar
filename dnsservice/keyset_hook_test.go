@@ -28,7 +28,7 @@ func TestLoadZskHandsTheScalarToTheHarness(t *testing.T) {
 	if _, err := dnsservice.LoadZsk([]byte(keysetTestFile(key))); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 1 || calls[0].kind != "dns_zsk" || !bytes.Equal(calls[0].secret, key.D.FillBytes(make([]byte, 32))) {
+	if len(calls) != 1 || calls[0].kind != "dns_zsk" || !bytes.Equal(calls[0].secret, key.D.FillBytes(make([]byte, 48))) {
 		t.Errorf("calls %v", calls)
 	}
 }
