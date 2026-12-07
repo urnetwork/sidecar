@@ -27,8 +27,12 @@ description: Talk with URnetwork's support team for your person: report a proble
   or behaves unexpectedly and you cannot fix it, or when your person asks you to contact support.
 ---`
 
+// The selected Support skill's final section follows the original legacy body.
+const supportSkillSendSection = "\n## Send a message\n"
+
 // Renders the legacy support text for existing Harness and installer callers.
 func SupportSkillText() string {
 	_, body, _ := strings.Cut(supportSkillText, "\n---\n")
-	return legacySupportSkillFrontMatter + "\n" + body
+	legacyBody, _, _ := strings.Cut(body, supportSkillSendSection)
+	return legacySupportSkillFrontMatter + "\n" + legacyBody
 }
