@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -211,6 +212,69 @@ func TestTunnelEvidenceEndsAtPolicyExpiry(t *testing.T) {
 	requireTunnelRefusal(t, err, http.StatusForbidden, ComputeRefusalTunnelRefused)
 	if world.dialer.dialCount() != 1 {
 		t.Fatal("the expired evidence host was dialed again")
+	}
+}
+
+func TestTunnelEvidenceExpiryClosesWithStalledPolicyRead(t *testing.T) {
+	start := sidecartest.DefaultClockStart()
+	recheck := DefaultComputeTunnelSettings().SetupRecheckInterval
+	expires := start.Add(recheck + time.Second)
+	_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, expires)
+	var stall atomic.Bool
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	returned := make(chan struct{})
+	world := newTestTunnelWorld(t, &testTunnelWorldOptions{policy: func() *sidecar.ComputePolicy {
+		if stall.Load() {
+			close(entered)
+			<-release
+			defer close(returned)
+		}
+		return signed
+	}})
+	releaseRead := sync.OnceFunc(func() { close(release) })
+	defer releaseRead()
+
+	tunnel, _ := world.device(world.fixture.token())
+	conn, err := tunnel.DialTls(context.Background(), testTunnelEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	testTunnelAwaitTimerAt(t, world.fixture.clock, start.Add(recheck))
+	stall.Store(true)
+	world.fixture.clock.Advance(recheck)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the open tunnel did not recheck the policy")
+	}
+
+	world.fixture.clock.Advance(time.Second)
+	requireEvidenceTunnelClosed(t, conn)
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		count, changed := world.fixture.engine.inFlightCount.Get()
+		if count == 0 {
+			break
+		}
+		select {
+		case <-changed:
+		case <-deadline.C:
+			t.Fatal("the expired tunnel is still in flight")
+		}
+	}
+	select {
+	case <-returned:
+		t.Fatal("the test policy read returned before the tunnel drained")
+	default:
+	}
+	releaseRead()
+	select {
+	case <-returned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the released policy read remained blocked")
 	}
 }
 
