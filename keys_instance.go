@@ -67,7 +67,7 @@ type SidecarInstanceArgs struct {
 	// SidecarMachineId on a desktop. Empty on a host with none, where restored or copied state cannot
 	// be told.
 	MachineId []byte
-	// Read for its KeychainSettings, its service urls and its Log.
+	// Read for KeychainSettings, the service URLs, Log and SupportLog.
 	Settings *SidecarSettings
 }
 
@@ -81,6 +81,8 @@ type SidecarInstance struct {
 	urls      sidecarStateUrls
 	settings  *SidecarKeychainSettings
 	log       Logger
+	// The host's process ring, which the host also closes.
+	supportLog SupportLogWriter
 	// seams, so a test runs on its own clock and bytes
 	now    func() time.Time
 	after  func(timeout time.Duration) <-chan time.Time
@@ -134,6 +136,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		urls:               stateUrlsFromSettings(args.Settings),
 		settings:           args.Settings.KeychainSettings,
 		log:                loggerOrDefault(args.Settings.Log),
+		supportLog:         args.Settings.SupportLog,
 		now:                now,
 		after:              after,
 		random:             random,

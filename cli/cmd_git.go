@@ -40,6 +40,7 @@ func urGitMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	daemon := network.daemon
 	return sidecar.DaemonGitMethods(&sidecar.DaemonGitBackends{
+		Instance: network.instance,
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) {
 			networkId, err := daemon.ResolveNetwork(call.Hello, name)
 			if err != nil {

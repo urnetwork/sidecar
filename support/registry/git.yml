@@ -1,2 +1,14 @@
 # git owns identifiers 29000–29999. Bump version when adding definitions.
-version: 1
+version: 2
+
+enums:
+  git_operation: {29200: fetch, 29201: push}
+  git_failure: {29202: rejected, 29203: other}
+
+fields:
+  - {name: git_operation, number: 29100, type: enum, enum: git_operation}
+  - {name: git_failure, number: 29101, type: enum, enum: git_failure}
+
+codes:
+  - {code: transfer_completed, number: 29000, severity: info, fields: [git_operation]}
+  - {code: transfer_failed, number: 29001, severity: degraded, fields: [git_operation, git_failure]}
