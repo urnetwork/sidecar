@@ -304,7 +304,7 @@ message GkmRecoveryWrap {
   bytes group_id = 1;
   uint64 generation = 2;         // g
   bytes commitment_prefix = 3;   // C_g[0:8], which c8 writes as hex
-  bytes binding_prefix = 4;      // SHA-256(the binding's Ed25519 key)[0:8], which b8 writes as hex
+  bytes binding_prefix = 4;      // the binding's signing key hash (§6.9)[0:8], which b8 writes as hex
   bytes ciphertext = 5;          // RecoveryWrap_{m,g}
 }
 message GkmRecoveryWrapsReply {

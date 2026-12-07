@@ -424,7 +424,7 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			}
 			signerId := sidecarSignerOf(effect.Signers)
 			events = append(events, SidecarEvent{Kind: SidecarEventRecoveryRebind, SidecarId: signerId})
-			subject := rebind.GetEd25519PublicKeySha256()
+			subject := rebind.GetSigningKeySha256()
 			itemId := sidecarApprovalItemId(SidecarApprovalRecoveryRebind, subject, n)
 			record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryRebind, SidecarId: signerId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
 		}

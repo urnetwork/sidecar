@@ -72,7 +72,7 @@ type urRecoveryAnchorReply struct {
 
 // keychain.recovery_bind's params: a binding's public half.
 type urRecoveryBindParams struct {
-	Ed25519PublicKey []byte `json:"ed25519_public_key"`
+	SigningPublicKey []byte `json:"signing_public_key"`
 	XwingPublicKey   []byte `json:"xwing_public_key"`
 	GenesisSig       []byte `json:"genesis_sig"`
 	Compromise       bool   `json:"compromise,omitempty"`
@@ -118,11 +118,11 @@ func urKeychainRecoveryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urRecoveryBindParams{}
-				if err := decodeUrParams(call, params); err != nil || len(params.Ed25519PublicKey) == 0 {
+				if err := decodeUrParams(call, params); err != nil || len(params.SigningPublicKey) == 0 {
 					return nil, errors.New("a recovery binding takes its two public keys and its genesis signature")
 				}
 				rotation, err := recovery.bindRecovery(ctx, &sidecar.RecoveryBinding{
-					Ed25519PublicKey: params.Ed25519PublicKey,
+					SigningPublicKey: params.SigningPublicKey,
 					XwingPublicKey:   params.XwingPublicKey,
 					GenesisSig:       params.GenesisSig,
 				}, params.Compromise)
@@ -189,7 +189,7 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	}
 	genesisSig, err := keys.SignGenesis(anchor.NetworkId, anchor.GenesisSha256)
 	params := &urRecoveryBindParams{
-		Ed25519PublicKey: keys.Ed25519PublicKey(),
+		SigningPublicKey: keys.SigningPublicKey(),
 		XwingPublicKey:   keys.XwingPublicKey(),
 		GenesisSig:       genesisSig,
 		Compromise:       compromise,
