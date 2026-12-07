@@ -17,7 +17,7 @@ var ErrMemberTeamScopeRefused = errors.New("the current member configuration is 
 // memberTeamIdentityRecord is the committed identity's name in the already open keychain.
 const memberTeamIdentityRecord = sidecarCoreSecretsNamespace + "/" + sidecarIdentityRecordName
 
-// MemberTeamScope pins the local enrollment and an immutable verified config state for a Team read.
+// The local enrollment and immutable verified config state pinned for a Team read.
 type MemberTeamScope struct {
 	host            *Sidecar
 	owner           connectionStatusOwner
@@ -35,7 +35,7 @@ type MemberTeamScope struct {
 	authorityEpoch  uint64
 }
 
-// CaptureMemberTeamScope verifies that the expected member owns the active local replica.
+// Verifies that the expected member owns the active local replica.
 func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -124,7 +124,7 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	return scope, nil
 }
 
-// MemberRole answers the member's role in the captured signed config. Check Current before publishing it.
+// Answers the member's role in the captured signed config. Check Current before publishing it.
 func (self *MemberTeamScope) MemberRole(memberId Id) (bridge.MemberRole, bool) {
 	if self == nil || self.state == nil {
 		return 0, false
@@ -136,7 +136,7 @@ func (self *MemberTeamScope) MemberRole(memberId Id) (bridge.MemberRole, bool) {
 	return row.GetRole(), true
 }
 
-// NetworkId is the network of the captured enrolled identity.
+// The network of the captured enrolled identity.
 func (self *MemberTeamScope) NetworkId() Id {
 	if self == nil || self.owner.identity == nil {
 		return Id{}
@@ -144,7 +144,7 @@ func (self *MemberTeamScope) NetworkId() Id {
 	return self.owner.identity.NetworkId
 }
 
-// cachedMemberTeamNetwork samples the committed row and open keychain without opening storage.
+// Samples the committed network row and open keychain without opening storage.
 func cachedMemberTeamNetwork(instance *SidecarInstance, networkId Id) (SidecarNetworkRecord, *keychain) {
 	if !instance.stateLock.TryLock() {
 		return SidecarNetworkRecord{}, nil
@@ -160,7 +160,7 @@ func cachedMemberTeamNetwork(instance *SidecarInstance, networkId Id) (SidecarNe
 	return SidecarNetworkRecord{}, nil
 }
 
-// memberTeamFollowerClient samples the exact standing client and its lifetime.
+// Samples the exact standing config client and its lifetime.
 func memberTeamFollowerClient(follower *SidecarConfigFollower) (*ConfigClient, <-chan struct{}) {
 	if !follower.stateLock.TryLock() {
 		return nil, nil
@@ -169,7 +169,7 @@ func memberTeamFollowerClient(follower *SidecarConfigFollower) (*ConfigClient, <
 	return memberTeamFollowerClientWithLock(follower)
 }
 
-// memberTeamFollowerClientWithLock also checks refusals and closes before public standing state changes.
+// Checks refusals and closes before public standing state changes. The follower lock is held.
 func memberTeamFollowerClientWithLock(follower *SidecarConfigFollower) (*ConfigClient, <-chan struct{}) {
 	if follower.state == nil || follower.genesisRefused || follower.ctx == nil || follower.ctx.Err() != nil ||
 		!follower.state.stateLock.TryLock() {
@@ -183,7 +183,7 @@ func memberTeamFollowerClientWithLock(follower *SidecarConfigFollower) (*ConfigC
 	return client, follower.state.notify
 }
 
-// Current rechecks the pinned enrollment and config without waiting on a busy owner or opening storage.
+// Rechecks the pinned enrollment and config without waiting on a busy owner or opening storage.
 func (self *MemberTeamScope) Current() bool {
 	if self == nil || self.host == nil {
 		return false
