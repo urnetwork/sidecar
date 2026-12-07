@@ -686,15 +686,35 @@ func (testCalendarDeclinedClient) Audience(context.Context) (*CalendarAudience, 
 	return &CalendarAudience{Reported: true}, nil
 }
 
-// A signed selection and saved receipts yield one declined notice. A conflict or a write awaiting reconciliation is
-// kept as its own outcome, and the native journal and replay never publish the notice early or twice.
+// A real gate and its Calendar receipts are the authority for a decline, including a restored outcome. The native
+// journal publishes it once and only after saving the ordinary result.
 func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	host := newTestCalendarProposalHost(t, false)
+	approval := newTestApprovalWorld(t)
+	t.Cleanup(host.sidecar.InstallGate(approval.gate))
+	openRuns := newHarnessTestOpenRuns()
+	tools := map[string]*HarnessToolSpec{CalendarToolAdd: harnessToolSpecs[CalendarToolAdd]}
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Gate: host.sidecar, OpenRuns: openRuns,
+		Network: &harnessSidecarNetwork{sidecar: host.sidecar}})
+	world.router.script(harnessTextCall("Ready."))
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Review the calendar.")
+	waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+
+	const callId = "declined"
+	run := agent.Run()
+	ctx := harnessCallContext(t.Context(), NewHarnessCall(&HarnessCallArgs{
+		Run: run, Profile: HarnessProfileLocal, ToolCallId: callId, ToolName: CalendarToolAdd,
+	}))
+	approval.runId, approval.agentId = run.Id(), agent.Id()
+	if err := approval.runs.Create(ctx, &RunFile{RunId: run.Id(), Harness: HarnessRunHarnessName}); err != nil {
+		t.Fatal(err)
+	}
 	core, err := host.sidecar.CalendarTools()
 	if err != nil {
 		t.Fatal(err)
 	}
-	approval := newTestApprovalWorld(t)
 	component, err := NewCalendarComponent(&CalendarComponentArgs{
 		Links:     core.links,
 		Transport: core.transport,
@@ -715,113 +735,161 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 		Writable: true,
 	}}
 	call := &calendarToolCall{entry: entry, client: testCalendarDeclinedClient{}}
-	var live []*calendarWriteItem
 	var actions []*CalendarActionEvent
-	result := &CalendarWriteResult{Kind: "calendar_write", Tool: CalendarToolAdd, Calendar: entry.Link.Label,
-		Events: []*CalendarEventAnswer{{Index: 0, State: CalendarStateExists}}}
+	args := &calendarAddArgs{Calendar: entry.Link.Label,
+		Events: []*calendarEventArgs{{Title: new("Already exists"), Start: new("2026-12-04T08:00:00Z")}}}
+	writeKey, err := CalendarWriteKey(run.Id(), callId)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, hour := range []int{9, 10, 11, 12} {
 		action := testCalendarApproveAddition("private-title", hour, "private-description", "invitee@calendar.example")
-		// The first original item was filtered out before filing this batch. The card uses the original index.
-		answer := &CalendarEventAnswer{Index: i + 1, Uid: action.Event.Uid}
-		live = append(live, &calendarWriteItem{index: answer.Index, operation: action.Operation, event: action.Event, answer: answer})
-		actions = append(actions, action)
-		result.Events = append(result.Events, answer)
-	}
-
-	ctx := t.Context()
-	pending := &CalendarToolEnv{Authorize: func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
-		return nil, &ApprovalPendingError{ApprovalId: NewId()}
-	}}
-	waiting, err := core.writeOutward(ctx, pending, call, live, actions, result)
-	if err != nil || waiting == nil || waiting.calendarProposals != nil || live[1].answer.State != CalendarStatePending {
-		t.Fatalf("the pending batch proposed a notice or failed: %v", err)
-	}
-	result.ApprovalId = ""
-
-	var stored *StoredCanonicalAction
-	var outcome *SidecarOutcome
-	env := &CalendarToolEnv{Authorize: func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
-		if request.Kind != SidecarActionCalendarWrite {
-			t.Fatalf("the Calendar gate received kind %d", request.Kind)
-		}
-		stored = request.Action
-		asked := approval.pendingRequest(approval.gate.Authorize(ctx, approval.action(stored), nil))
-		approvalId := asked.ApprovalId()
-		selected := []uint32{0, 2, 3}
-		decision := testComputeSelectingDecision(t, approval, asked, selected)
-		approval.log.putDecision(approvalId, decision)
-		if err := approval.inbox.Poll(ctx); err != nil {
-			t.Fatal(err)
-		}
-		actionId := stored.ActionId(approvalId)
-		key := ApprovalEffectKey(approvalId, actionId)
-		payload := stored.PayloadSha256()
-		hold := approval.ledger.Hold(approvalId)
-		_, _, err := hold.ReserveUse(stored.Bytes, actionId[:], payload[:], key[:], 1)
-		hold.Release()
+		uid, err := NewCalendarEventUid(writeKey, i+1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, saved := range []struct {
-			index uint32
-			state CalendarReceiptState
-			code  CalendarErrorCode
-		}{
-			{index: 0, state: CalendarReceiptDone},
-			{index: 2, state: CalendarReceiptConflict, code: CalendarCodeConflict},
-			{index: 3, state: CalendarReceiptUncertain},
-		} {
-			event := stored.Action.GetCalendarEvents()[saved.index]
-			receipt := &CalendarReceipt{ActionId: actionId[:], Index: saved.index, Operation: event.GetOperation(),
-				Uid: event.GetUid(), State: saved.state, Code: saved.code}
-			if err := approval.ledger.Append(approvalId, receipt); err != nil {
-				t.Fatal(err)
-			}
-		}
-		spend := &ApprovalSpend{ApprovalId: approvalId, Decisions: [][]byte{decision}, Action: stored.Bytes}
-		outcome, err = component.Lookup(withApprovalSpend(ctx, spend), stored.Bytes, key[:])
-		return outcome, err
-	}}
-	answer, err := core.writeOutward(ctx, env, call, live, actions, result)
-	if err != nil || answer == nil || answer.calendarProposals == nil || len(answer.calendarProposals.notices) != 1 {
-		t.Fatalf("the settled batch did not produce one declined notice: %v", err)
+		action.Event.Uid, action.Source = uid.Uid(), ""
+		actions = append(actions, action)
+		event := action.Event
+		args.Events = append(args.Events, &calendarEventArgs{Title: new(event.Title), Start: new(calendarActionTime(event.Start, false)),
+			End: new(calendarActionTime(event.End, false)), TimeZone: new(event.Zone), Description: new(event.Description),
+			Attendees: calendarActionAttendees(event)})
 	}
-	if result.Events[0].State != CalendarStateExists || live[0].answer.State != CalendarStateAdded ||
-		live[1].answer.State != CalendarStateDeclined || live[2].answer.Code != CalendarCodeConflict ||
-		live[3].answer.State != CalendarStateUncertain || host.forbidden.Load() != 0 {
-		t.Fatal("the ordinary result or provider behavior changed")
+	arguments, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, change := range []struct {
-		name string
-		edit func(*CalendarWriteAnswers)
-	}{
-		{name: "missing answer", edit: func(answers *CalendarWriteAnswers) { answers.Events[1] = nil }},
-		{name: "duplicated index", edit: func(answers *CalendarWriteAnswers) { answers.Events[1].Index = 0 }},
-		{name: "wrong event", edit: func(answers *CalendarWriteAnswers) { answers.Events[1].Uid = answers.Events[0].Uid }},
-		{name: "decline contradicts a conflict", edit: func(answers *CalendarWriteAnswers) { answers.Events[1].Code = CalendarCodeConflict }},
-	} {
-		var answers CalendarWriteAnswers
-		if err := json.Unmarshal(outcome.EffectRef, &answers); err != nil {
-			t.Fatal(err)
+	write := func(authorize func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*HarnessToolResult, *CalendarWriteResult) {
+		t.Helper()
+		var live []*calendarWriteItem
+		// The first tool item already existed. The approval and its receipts index only the remaining items.
+		result := &CalendarWriteResult{Kind: "calendar_write", Tool: CalendarToolAdd, Calendar: entry.Link.Label,
+			Events: []*CalendarEventAnswer{{Index: 0, State: CalendarStateExists}}}
+		for i, action := range actions {
+			answer := &CalendarEventAnswer{Index: i + 1, Uid: action.Event.Uid}
+			live = append(live, &calendarWriteItem{index: answer.Index, operation: action.Operation, event: action.Event, answer: answer})
+			result.Events = append(result.Events, answer)
 		}
-		change.edit(&answers)
-		if calendarDeclinesOf(core, stored, live, &answers) != nil {
-			t.Errorf("%s produced a decline", change.name)
+		env := &CalendarToolEnv{AgentId: agent.Id(), RunId: run.Id(), ToolCallId: callId, Authorize: authorize}
+		answer, err := core.writeOutward(ctx, env, call, live, actions, result)
+		if err != nil || answer == nil {
+			t.Fatalf("the Calendar result failed: %v", err)
 		}
+		return answer, result
+	}
+	pending, result := write(func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+		return nil, &ApprovalPendingError{ApprovalId: NewId()}
+	})
+	if pending.calendarProposals != nil || result.Events[2].State != CalendarStatePending {
+		t.Fatal("the waiting batch showed a decline")
 	}
 
-	openRuns := newHarnessTestOpenRuns()
-	world := host.world(t, nil, nil, &HarnessArgs{OpenRuns: openRuns})
-	world.router.script(harnessTextCall("Ready."))
-	agent := world.agent(t, nil).(*harnessAgent)
-	log := harnessCollect(t, agent)
-	harnessPromptIdle(t, agent, "Review the calendar.")
-	waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+	var approvalId Id
+	var savedReceipts []*CalendarReceipt
+	var nativeOutcome *SidecarOutcome
+	var effectRan bool
+	authorize := func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+		if request.Kind != SidecarActionCalendarWrite {
+			t.Fatalf("the Calendar gate received kind %d", request.Kind)
+		}
+		stored := request.Action
+		action, err := NewSidecarAction(stored, request.PolicyRisk, request.AgentAskedRisk, &approval.runId, &approval.agentId)
+		if err != nil {
+			return nil, err
+		}
+		action.Effect = request.Effect
+		if approvalId == (Id{}) {
+			asked := approval.pendingRequest(approval.gate.Authorize(ctx, action, nil))
+			approvalId = asked.ApprovalId()
+			decision := testComputeSelectingDecision(t, approval, asked, []uint32{0, 2, 3})
+			approval.log.putDecision(approvalId, decision)
+			if err := approval.inbox.Poll(ctx); err != nil {
+				t.Fatal(err)
+			}
+			actionId := stored.ActionId(approvalId)
+			key, payload := ApprovalEffectKey(approvalId, actionId), stored.PayloadSha256()
+			hold := approval.ledger.Hold(approvalId)
+			_, _, err := hold.ReserveUse(stored.Bytes, actionId[:], payload[:], key[:], 1)
+			hold.Release()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, saved := range []struct {
+				index uint32
+				state CalendarReceiptState
+				code  CalendarErrorCode
+			}{
+				{index: 0, state: CalendarReceiptDone},
+				{index: 2, state: CalendarReceiptConflict, code: CalendarCodeConflict},
+				{index: 3, state: CalendarReceiptUncertain},
+			} {
+				event := stored.Action.GetCalendarEvents()[saved.index]
+				receipt := &CalendarReceipt{ActionId: actionId[:], Index: saved.index, Operation: event.GetOperation(),
+					Uid: event.GetUid(), State: saved.state, Code: saved.code}
+				if err := approval.ledger.Append(approvalId, receipt); err != nil {
+					t.Fatal(err)
+				}
+				savedReceipts = append(savedReceipts, receipt)
+			}
+		}
+		if err := approval.gate.Authorize(ctx, action, nil); err != nil {
+			return nil, err
+		}
+		effectRan = request.Effect.(*CalendarWriteEffect).Answers() != nil
+		nativeOutcome = action.Outcome
+		return nativeOutcome, nil
+	}
+	live, result := write(authorize)
+	if !effectRan || live.calendarProposals == nil || len(live.calendarProposals.notices) != 1 ||
+		result.Events[2].State != CalendarStateDeclined || result.Events[3].Code != CalendarCodeConflict ||
+		result.Events[4].State != CalendarStateUncertain {
+		t.Fatal("the live effect confused a decline with a conflict or an unresolved write")
+	}
+	settledReceipt := *savedReceipts[2]
+	settledReceipt.State, settledReceipt.Answer = CalendarReceiptDone, CalendarReceiptAnswerApplied
+	if err := approval.ledger.Append(approvalId, &settledReceipt); err != nil {
+		t.Fatal(err)
+	}
+	write(authorize)
+	answer, result := write(authorize)
+	if effectRan || answer.calendarProposals == nil || len(answer.calendarProposals.notices) != 1 ||
+		result.Events[0].State != CalendarStateExists || result.Events[1].State != CalendarStateAdded ||
+		result.Events[2].State != CalendarStateDeclined || result.Events[3].Code != CalendarCodeConflict ||
+		result.Events[4].State != CalendarStateAdded || host.forbidden.Load() != 0 {
+		t.Fatal("the gate's restored result lost the proven decline or reran the effect")
+	}
+
+	var forged CalendarWriteAnswers
+	if err := json.Unmarshal(nativeOutcome.EffectRef, &forged); err != nil {
+		t.Fatal(err)
+	}
+	forged.Events[0].State = calendarWriteDeclined
+	forged.Events[1] = nil
+	forgedRef, err := json.Marshal(&forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invented, result := write(func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+		return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: forgedRef}, nil
+	})
+	if invented.calendarProposals != nil || result.Events[1].State != CalendarStateUncertain ||
+		result.Events[2].State != CalendarStateUncertain {
+		t.Fatal("an unproven decline or a missing item became a settled result")
+	}
+	copied := *nativeOutcome
+	copied.EffectRef = forgedRef
+	forgedAnswer, result := write(func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) { return &copied, nil })
+	if forgedAnswer.calendarProposals == nil || len(forgedAnswer.calendarProposals.notices) != 1 ||
+		*forgedAnswer.calendarProposals.notices[0].Index != 2 || result.Events[1].State != CalendarStateAdded ||
+		result.Events[2].State != CalendarStateDeclined {
+		t.Fatal("a copied gate key gave forged answers authority over the saved receipts")
+	}
+
 	tool, err := newCalendarAddHarnessTool(world.harness)
 	if err != nil {
 		t.Fatal(err)
 	}
-	toolCall := &HarnessPiToolCall{Id: "declined", Name: CalendarToolAdd, Arguments: json.RawMessage(testCalendarProposalArgs)}
+	toolCall := &HarnessPiToolCall{Id: callId, Name: CalendarToolAdd, Arguments: arguments}
 	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(toolCall)},
 		Api: HarnessPiApi, Provider: "engy", Model: harnessTestModel, StopReason: HarnessPiStopToolUse,
 		TimestampMs: world.clock.Now().UnixMilli()})
@@ -871,8 +939,8 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 
 	restarted, err := NewHarness(&HarnessArgs{
 		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock,
-		Tools: map[string]*HarnessToolSpec{CalendarToolAdd: harnessToolSpecs[CalendarToolAdd]},
-		TurnHooks: map[string]HarnessTurnHook{}, Network: &harnessSidecarNetwork{sidecar: host.sidecar},
+		Tools: tools, Gate: host.sidecar, TurnHooks: map[string]HarnessTurnHook{},
+		Network:         &harnessSidecarNetwork{sidecar: host.sidecar},
 		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal},
 	})
 	if err != nil {

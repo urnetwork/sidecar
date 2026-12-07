@@ -7,6 +7,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"time"
@@ -93,6 +95,101 @@ func calendarProposalsOf(core *CalendarTools, proposals []*CalendarProposal, rea
 		return nil
 	}
 	return &calendarProposalProjection{core: core, notices: notices}
+}
+
+// The Sidecar whose native Calendar Add made this call.
+func calendarNativeAddSidecar(ctx context.Context, env *CalendarToolEnv) *Sidecar {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok || call.Profile() != HarnessProfileLocal || call.ToolName() != CalendarToolAdd ||
+		call.ToolCallId() != env.ToolCallId || call.Run() == nil || call.Run().Id() != env.RunId || call.AgentId() != env.AgentId {
+		return nil
+	}
+	sidecar, _ := call.Run().gate.(*Sidecar)
+	return sidecar
+}
+
+// Reads a native Add's saved use and Calendar receipts. The gate's key locates the use, while the decisions and
+// receipts determine its answer. Reading the use can neither run its effect nor open a calendar link.
+func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *CalendarToolEnv, stored *StoredCanonicalAction,
+	outcome *SidecarOutcome, effect SidecarEffect) *CalendarWriteAnswers {
+	calendar, ok := effect.(*CalendarWriteEffect)
+	if !ok || outcome == nil || len(outcome.effectKey) != recordHashByteCount {
+		return nil
+	}
+	core, err := sidecar.CalendarTools()
+	if err != nil || core != self {
+		return nil
+	}
+	gate, err := sidecar.ApprovalGate()
+	if err != nil {
+		return nil
+	}
+	ledger, err := calendar.component.ledger()
+	if err != nil || ledger != gate.args.Ledger {
+		return nil
+	}
+	for _, candidate := range gate.Inbox().candidates(stored, nil, &env.RunId, &env.AgentId) {
+		request := candidate.request
+		approvalId := request.ApprovalId()
+		actionId := stored.ActionId(approvalId)
+		key := ApprovalEffectKey(approvalId, actionId)
+		if !bytes.Equal(key[:], outcome.effectKey) || !bytes.Equal(request.Action.Bytes, stored.Bytes) ||
+			recordIdOf(request.Request.GetRequesterSidecarId()) != gate.args.SidecarId {
+			continue
+		}
+		state, err := ledger.State(approvalId)
+		if err != nil || !bytes.Equal(state.Request, request.Bytes) {
+			return nil
+		}
+		reserve, recorded := state.FindReserve(actionId[:]), state.Outcome(actionId[:])
+		payload := stored.PayloadSha256()
+		if reserve == nil || !bytes.Equal(reserve.EffectKey, key[:]) || !bytes.Equal(reserve.PayloadSha256, payload[:]) ||
+			(len(reserve.Canonical) != 0 && !bytes.Equal(reserve.Canonical, stored.Bytes)) ||
+			recorded == nil || recorded.State != outcome.State {
+			return nil
+		}
+		return calendar.component.calendarAnswersFromLedger(stored, request, state, reserve, recorded)
+	}
+	return nil
+}
+
+// Rebuilds what the reserved use came to from one ledger read, including which items its approving set left out.
+func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonicalAction, request *StoredApprovalRequest,
+	state *ApprovalLedgerState, reserve *ApprovalReserve, recorded *ApprovalOutcome) *CalendarWriteAnswers {
+	spend := &ApprovalSpend{ApprovalId: state.ApprovalId, Action: stored.Bytes}
+	kept, _ := approvalKeptDecisions(state)
+	for _, decision := range kept {
+		if !decision.decision.Binds(request) {
+			return nil
+		}
+		spend.Decisions = append(spend.Decisions, decision.stored)
+	}
+	use, err := calendarUseOf(spend, stored.Bytes, reserve.EffectKey)
+	if err != nil {
+		return nil
+	}
+	events := stored.Action.GetCalendarEvents()
+	receipts, err := CalendarReceiptsOf(state, use.actionId[:], len(events))
+	if err != nil {
+		return nil
+	}
+	for index, receipt := range receipts {
+		event := events[index]
+		if receipt.Uid != event.GetUid() || receipt.Operation != event.GetOperation() ||
+			receipt.Occurrence != event.GetOccurrence() || receipt.Expected != event.GetExpected() {
+			return nil
+		}
+	}
+	rebuilt, err := self.outcome(use, receipts)
+	if err != nil || rebuilt.State != recorded.State ||
+		(len(recorded.EffectRef) != 0 && !bytes.Equal(recorded.EffectRef, rebuilt.EffectRef)) {
+		return nil
+	}
+	answers := &CalendarWriteAnswers{}
+	if err := jsonv2.Unmarshal(rebuilt.EffectRef, answers); err != nil {
+		return nil
+	}
+	return answers
 }
 
 // Projects the additions the approval left out, from the component's matching per-event answers and the action's times.
