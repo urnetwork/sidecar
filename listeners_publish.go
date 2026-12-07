@@ -71,6 +71,8 @@ type listenersPublication struct {
 	// the gate's inputs have been read once: before, nothing is written, since whether the device may publish is not
 	// known yet
 	ready bool
+	// the reported gate reason follows an available input rather than a fail-closed default
+	waitKnown bool
 }
 
 // The withheld reason the publication's file carries.
@@ -128,6 +130,7 @@ type listenersPublisherArgs struct {
 	settings      *ListenersSettings
 	clock         Clock
 	log           Logger
+	supportLog    SupportLogWriter
 }
 
 // The publisher (the file's comment).
@@ -174,6 +177,8 @@ type listenersPublisher struct {
 	lastChangeAt  time.Time
 	failed        bool
 	urgent        bool
+	// the last observed gate reason, held across builds with unavailable inputs
+	reportedWithheld protocol.ListenersWithheld
 	// the last set's generation the sink took
 	generation  uint64
 	hookRetryAt time.Time
@@ -406,13 +411,29 @@ func (self *listenersPublisher) adopt(publication *listenersPublication, urgent 
 		rebuilt = self.rebuilt
 		self.rebuilt = make(chan struct{})
 	}()
+	withheld := publication.withheld()
+	if publication.waitKnown && withheld != self.reportedWithheld {
+		self.reportedWithheld = withheld
+		switch withheld {
+		case protocol.ListenersWithheld_LISTENERS_WITHHELD_DISCLOSURE:
+			self.args.supportLog.Event(SupportLogCodeListenersWithheldDisclosure)
+		case protocol.ListenersWithheld_LISTENERS_WITHHELD_DEVICE:
+			self.args.supportLog.Event(SupportLogCodeListenersWithheldDevice)
+		case protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK_ACK:
+			self.args.supportLog.Event(SupportLogCodeListenersWithheldNetworkAck)
+		case protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN:
+			self.args.supportLog.Event(SupportLogCodeListenersWithheldHidden)
+		case protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK:
+			self.args.supportLog.Event(SupportLogCodeListenersWithheldNetwork)
+		}
+	}
 	close(rebuilt)
 	if viewChanged && self.args.onViewChanged != nil {
 		self.args.onViewChanged()
 	}
 	differs := self.written == nil || self.written.key != publication.key
-	withholds := publication.withheld() != protocol.ListenersWithheld_LISTENERS_WITHHELD_UNSPECIFIED &&
-		(self.written == nil || self.written.withheld() != publication.withheld())
+	withholds := withheld != protocol.ListenersWithheld_LISTENERS_WITHHELD_UNSPECIFIED &&
+		(self.written == nil || self.written.withheld() != withheld)
 	switch {
 	case !differs:
 		// the newest build is what the last write holds: nothing is owed at once
@@ -481,6 +502,8 @@ func (self *listenersPublisher) nextWakeAt() time.Time {
 // Starts writing the newest build, its updated now, on a goroutine of its own.
 func (self *listenersPublisher) startWrite(now time.Time) {
 	publication := self.Current()
+	changedList := publication.withheld() == protocol.ListenersWithheld_LISTENERS_WITHHELD_UNSPECIFIED &&
+		(self.written == nil || self.written.key != publication.key)
 	self.lastAttemptAt, self.urgent = now, false
 	func() {
 		self.stateLock.Lock()
@@ -514,6 +537,10 @@ func (self *listenersPublisher) startWrite(now time.Time) {
 		ctx, cancel := context.WithTimeout(self.ctx, self.args.settings.PublishWriteTimeout)
 		defer cancel()
 		err := self.args.writer.WriteListenersFile(ctx, data)
+		// The repository accepted the changed list even if the publisher closes before taking the result.
+		if err == nil && changedList {
+			self.args.supportLog.Event(SupportLogCodeListenersPublished)
+		}
 		testHookBarrier("listeners_publish.write.after", "")
 		func() {
 			self.stateLock.Lock()

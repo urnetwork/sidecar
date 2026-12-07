@@ -122,6 +122,8 @@ type ListenersComponentArgs struct {
 	Clock Clock
 	// Nil is the default logger.
 	Log Logger
+	// The local support log; nil drops events.
+	SupportLog SupportLogWriter
 	// The listeners' sealed store, read as it is first needed, since a Sidecar enrolls after it starts.
 	Store func() (SidecarStore, error)
 	// listeners:publish's acknowledgments. Nil reads none standing, so a device withholds disclosure.
@@ -178,6 +180,7 @@ type ListenersComponent struct {
 	// the newest acknowledgment read, nil before the first; closed once the first is
 	ack      *ListenersAck
 	ackReady chan struct{}
+	ackKnown bool // the newest reading succeeded, so its withholding can be reported
 	// the overlay address claimed on this desktop, and the last claim's start
 	addressClaimed bool
 	lastClaimAt    time.Time
@@ -265,9 +268,10 @@ func newSidecarListenersComponent(sidecar *Sidecar) (*ListenersComponent, error)
 			}
 			return identity.SidecarId, true
 		},
-		Settings: sidecar.settings.Listeners,
-		Clock:    sidecar.clock,
-		Log:      sidecar.log,
+		Settings:   sidecar.settings.Listeners,
+		Clock:      sidecar.clock,
+		Log:        sidecar.log,
+		SupportLog: sidecar.settings.SupportLog,
 		Store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(listenersStoreName, listenersStoreName)
 		},
@@ -416,9 +420,10 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 					go self.viewer.changed()
 				}
 			},
-			settings: self.settings,
-			clock:    self.clock,
-			log:      self.log,
+			settings:   self.settings,
+			clock:      self.clock,
+			log:        self.log,
+			supportLog: SupportLogOrNone(self.args.SupportLog),
 		})
 		go self.watch(binding)
 		self.binding = binding
@@ -490,12 +495,15 @@ func (self *ListenersComponent) build(binding *listenersBinding, now time.Time) 
 	list := BuildListenersList(inputs, self.settings)
 	// the acknowledgment and whether one has been read at all, in one reading, so a build never pairs a gate read
 	// before the first reading with the readiness of one after it
-	ack, ackRead := self.currentAck()
-	publishes := false
+	ack, ackRead, ackKnown := self.currentAck()
+	publishes, policyKnown := false, false
 	if self.args.Network != nil {
 		held, err := self.args.Network.Publishes(now)
-		publishes = err == nil && held
+		policyKnown = err == nil
+		publishes = policyKnown && held
 	}
+	// A daemon's hides becoming ready during the build can leave an earlier fail-closed hide in the file.
+	labelsWereReady := self.args.SupportLog != nil && listenersLabelsReady(binding.labels)
 	withheld := listenersGate(&listenersGateInput{
 		ack:          ack,
 		now:          now,
@@ -518,6 +526,8 @@ func (self *ListenersComponent) build(binding *listenersBinding, now time.Time) 
 	publication := newListenersPublication(file, list.Own, listed, changesAt)
 	// nothing is written before the gate's inputs, and the hides a daemon reads in discovery's set, are in hand
 	publication.ready = ackRead && listenersLabelsReady(binding.labels)
+	publication.waitKnown = publication.ready && ackKnown && labelsWereReady &&
+		self.supportWaitKnown(binding.labels, withheld, policyKnown)
 	publication.whole = list.File
 	publication.viewKey = listenersViewKeyOf(publication)
 	return publication
@@ -552,16 +562,41 @@ func listenersEarlier(a time.Time, b time.Time) time.Time {
 	return b
 }
 
-// The newest acknowledgment read, none standing before the first, and whether one has been read since the component
-// was made.
-func (self *ListenersComponent) currentAck() (*ListenersAck, bool) {
+// Only report an observed wait. The gate also withholds while an input cannot be read.
+func (self *ListenersComponent) supportWaitKnown(labels ListenersLabelStore, withheld protocol.ListenersWithheld, policyKnown bool) bool {
+	switch withheld {
+	case protocol.ListenersWithheld_LISTENERS_WITHHELD_DEVICE:
+		self.confirmation.stateLock.Lock()
+		defer self.confirmation.stateLock.Unlock()
+		return self.confirmation.read && !self.confirmation.confirmed
+	case protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN:
+		own, ok := labels.(*ListenersLabels)
+		if !ok {
+			// A host joining discovery's hides can also read the component's local labels.
+			self.stateLock.Lock()
+			own = self.labels
+			self.stateLock.Unlock()
+		}
+		if own != nil {
+			own.stateLock.Lock()
+			defer own.stateLock.Unlock()
+			return own.stateErr == nil && (!ok || own.state.HiddenDevice)
+		}
+	case protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK:
+		return policyKnown
+	}
+	return true
+}
+
+// The newest acknowledgment, whether a reading has finished, and whether that reading succeeded.
+func (self *ListenersComponent) currentAck() (*ListenersAck, bool, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.ack == nil {
-		return &ListenersAck{}, false
+		return &ListenersAck{}, false, false
 	}
 	copied := *self.ack
-	return &copied, true
+	return &copied, true, self.ackKnown
 }
 
 // The watch (the file's watch row): the acknowledgments read again each AcknowledgmentRecheckInterval and at a wake,
@@ -601,12 +636,14 @@ func (self *ListenersComponent) watch(binding *listenersBinding) {
 // Reads the acknowledgments once, within AcknowledgmentReadTimeout, and asks for a build where they changed.
 func (self *ListenersComponent) readAck(binding *listenersBinding) {
 	ack := &ListenersAck{}
+	known := false
 	if self.args.Acknowledgments != nil {
 		ctx, cancel := context.WithTimeout(binding.ctx, self.settings.AcknowledgmentReadTimeout)
 		read, err := self.args.Acknowledgments.Publish(ctx)
 		cancel()
 		if read != nil {
 			ack = read
+			known = self.args.SupportLog != nil && err == nil
 		}
 		if err != nil {
 			// none stands where they do not read; whose would cover it stays as read
@@ -616,13 +653,13 @@ func (self *ListenersComponent) readAck(binding *listenersBinding) {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.ack != nil && *self.ack == *ack {
+		if self.ack != nil && *self.ack == *ack && self.ackKnown == known {
 			return false
 		}
 		if self.ack == nil {
 			close(self.ackReady)
 		}
-		self.ack = ack
+		self.ack, self.ackKnown = ack, known
 		return true
 	}()
 	if changed {
@@ -637,7 +674,7 @@ func (self *ListenersComponent) claimAddress(binding *listenersBinding) {
 		return
 	}
 	now := self.clock.Now()
-	ack, _ := self.currentAck()
+	ack, _, _ := self.currentAck()
 	if ack.Network || !ack.standsAt(now) || !self.confirmation.Confirmed() {
 		return
 	}
@@ -806,7 +843,7 @@ type ListenersPublishStatus struct {
 
 // This device's publishing as it stands (ListenersPublishStatus).
 func (self *ListenersComponent) Status() *ListenersPublishStatus {
-	ack, _ := self.currentAck()
+	ack, _, _ := self.currentAck()
 	status := &ListenersPublishStatus{
 		Network:   ack.Network,
 		Confirmed: self.confirmation.Confirmed(),
