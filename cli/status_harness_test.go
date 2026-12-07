@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -18,10 +19,8 @@ func TestStatusNamesFailClosedHarnesses(t *testing.T) {
 	directory := shortTestDirectory(t)
 	cli, stdout, _ := newTestUrCli(filepath.Join(directory, "s"))
 	cli.instance = sidecar.DefaultSidecarSettings().Instance
-	state, err := cli.stateDirectory(cli.instance)
-	if err != nil {
-		t.Fatal(err)
-	}
+	state := t.TempDir()
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
 	install := func(harness string, required bool) {
 		home := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
@@ -50,7 +49,69 @@ func TestStatusNamesFailClosedHarnesses(t *testing.T) {
 	if !strings.Contains(out, "claude-code in your own files: fail-closed") || !strings.Contains(out, "codex in your own files: fail-closed only while each hook runs") {
 		t.Errorf("the fail-closed harnesses are not named: %q", out)
 	}
-	if strings.Contains(out, "cursor") {
-		t.Errorf("a fail-open harness is named: %q", out)
+	if strings.Contains(out, "harness:    cursor") {
+		t.Errorf("a fail-open harness is named in the fail-closed lines: %q", out)
+	}
+}
+
+func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the install names POSIX paths")
+	}
+	state, home := t.TempDir(), t.TempDir()
+	const executable = "/opt/ur/bin/ur"
+	previousHome, previousExecutable := urHarnessHome, urHarnessExecutable
+	urHarnessHome = func() (string, error) { return home, nil }
+	urHarnessExecutable = func() (string, error) { return executable, nil }
+	t.Cleanup(func() { urHarnessHome, urHarnessExecutable = previousHome, previousExecutable })
+	project := filepath.Join(home, "example")
+	for _, directory := range []string{filepath.Join(home, ".codex"), project} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, directory := range []string{"", project, t.TempDir()} {
+		plan, err := mcp.PlanHarnessInstall(&mcp.HarnessInstallArgs{
+			Harness:          "codex",
+			Home:             home,
+			ProjectDirectory: directory,
+			UrPath:           executable,
+			StateDirectory:   state,
+			Ingest:           sidecar.DefaultSidecarSettings().Ingest,
+			SupportSkill:     directory == "",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := plan.Write(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projectSkill := filepath.Join(project, ".agents", "skills", sidecar.SkillName, "SKILL.md")
+	const edit = "owner's project edit\n"
+	if err := os.WriteFile(projectSkill, []byte(edit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	daemon := startTestControlDaemon(t, &testUrDaemonTarget{}, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	if code := cli.main(context.Background(), []string{"ur", "status"}); code != urExitOk {
+		t.Fatalf("status exited %d: %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, line := range []string{
+		"skills:     codex in your own files, 2 installed (sidecar, sidecar-support)\n",
+		"skills:     codex in project \"example\", 1 installed (sidecar), changed (sidecar)\n",
+	} {
+		if !strings.Contains(out, line) {
+			t.Errorf("status missing %q: %s", line, out)
+		}
+	}
+	if strings.Count(out, "skills:     ") != 2 || strings.Contains(out, "harness:    codex") || strings.Contains(out, home) {
+		t.Errorf("unexpected status output: %s", out)
+	}
+	if content, err := os.ReadFile(projectSkill); err != nil || string(content) != edit {
+		t.Fatalf("status changed the edited project skill: got %q, %v", content, err)
 	}
 }
