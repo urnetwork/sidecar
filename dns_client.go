@@ -197,10 +197,15 @@ func (self *DnsClient) Labels() *NetworkLabelTable {
 	return self.labels
 }
 
-// One call to the block returns the final HTTP status, its answer's body for a 2xx, and the error on failure. dns's
-// first 401 drops the token it refused and goes once more at once, the same request under a token minted after it, and
-// that request's answer stands, a 401 included (see the file header).
-func (self *DnsClient) do(ctx context.Context, route string, method string, path string, body []byte, header http.Header) ([]byte, int, error) {
+// Calls the block with the usual token retry and returns the reply body or error.
+func (self *DnsClient) do(ctx context.Context, route string, method string, path string, body []byte, header http.Header) ([]byte, error) {
+	answer, _, err := self.doWithStatus(ctx, route, method, path, body, header)
+	return answer, err
+}
+
+// Also returns the final HTTP status for write diagnostics. The first 401 drops the token and retries once under
+// a fresh token. The retry's reply and status stand, including a second 401 (see the file header).
+func (self *DnsClient) doWithStatus(ctx context.Context, route string, method string, path string, body []byte, header http.Header) ([]byte, int, error) {
 	answer, status, err := self.doOnce(ctx, route, method, path, body, header)
 	var apiError *DnsApiError
 	if err == nil || !errors.As(err, &apiError) || apiError.Status != http.StatusUnauthorized {
@@ -276,7 +281,7 @@ func (self *DnsClient) doOnce(ctx context.Context, route string, method string, 
 
 // GET /dns/zone now, kept and fed to the label table.
 func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
-	answer, _, err := self.do(ctx, "GET "+DnsZonePath, http.MethodGet, DnsZonePath, nil, nil)
+	answer, err := self.do(ctx, "GET "+DnsZonePath, http.MethodGet, DnsZonePath, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +373,7 @@ func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, ef
 	if len(effectKey) != 0 {
 		header.Set(DnsIdempotencyKeyHeader, base64.RawURLEncoding.EncodeToString(effectKey))
 	}
-	answer, status, err = self.do(ctx, "POST "+DnsRecordsPath, http.MethodPost, DnsRecordsPath, body, header)
+	answer, status, err = self.doWithStatus(ctx, "POST "+DnsRecordsPath, http.MethodPost, DnsRecordsPath, body, header)
 	if err != nil {
 		return nil, err
 	}
