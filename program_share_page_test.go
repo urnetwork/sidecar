@@ -107,6 +107,9 @@ func testProgramShareStepOrdinals(t *testing.T, list *html.Node) []int {
 		if ordinal <= 0 {
 			t.Fatal("missing or invalid declared step ordinal")
 		}
+		if !slices.Contains(row.Attr, html.Attribute{Key: "tabindex", Val: "-1"}) {
+			t.Fatal("a declared step must take transferred focus without adding a tab stop")
+		}
 		ordinals = append(ordinals, ordinal)
 	}
 	return ordinals

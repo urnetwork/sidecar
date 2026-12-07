@@ -52,8 +52,8 @@ type programShareDeclaredStepsView struct {
 }
 
 // Writes the partial under the graph after the caller admits the viewer to the frozen share.
-// The caller supplies the preview of those same approved archive bytes and includes
-// programpage/declared_steps.css in the graph page's stylesheet.
+// The caller supplies the preview of those same approved archive bytes. The graph page's
+// same-origin assets include the declared_steps stylesheet and focus enhancement.
 func renderProgramShareDeclaredSteps(writer io.Writer, preview *agentxWorkPreview) error {
 	if preview == nil || preview.declaredWork == nil {
 		return nil

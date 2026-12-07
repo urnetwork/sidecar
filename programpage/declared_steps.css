@@ -1,4 +1,6 @@
 .program-share-work {
+  container: program-share-work / inline-size;
+  inline-size: 100%;
   max-inline-size: 40rem;
   margin-block-start: 2rem;
   margin-inline: auto;
@@ -52,17 +54,20 @@
   cursor: pointer;
 }
 
-.program-share-work__group > summary:focus-visible {
+.program-share-work__group > summary:focus-visible,
+.program-share-work__step:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
 
-@media screen and (width < 600px) {
-  .program-share-work__list--wide {
-    display: none;
-  }
+@media screen {
+  @container program-share-work (inline-size < 600px) {
+    .program-share-work__list--wide {
+      display: none;
+    }
 
-  .program-share-work__compact[hidden] {
-    display: block;
+    .program-share-work__compact[hidden] {
+      display: block;
+    }
   }
 }
