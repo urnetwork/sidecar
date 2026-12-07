@@ -39,6 +39,8 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 3 | [Deadlines, the critical first pass, and every host's resources](#3-deadlines-the-critical-first-pass-and-every-hosts-resources-co-69-co-70) | CO-69, CO-70, CO-71 | 2026-12-06 | DESIGN-COMPUTE.md: a new §35, 104 edits across §1, §2, §6, §7, §15, §16, §18 to §20, §24, §29, §31, §33, §34 and the registers, and 10 to Appendix K; DESIGN-UI.md: 16 edits; INTEGRATION.md section 10: DUE-1 to DUE-30. It folds in after entry 1, and changes six earlier owner positions, each approved by the owner (CO-71) | decided |
 | 4 | [No work left behind: open questions and unmerged work](#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | CO-72, UI-45, CO-73 | 2026-12-07 | DESIGN-COMPUTE.md: a new §36, 69 edits across the front matter, §2, §7, §13, §15, §16, §18, §19, §24, §29, §31, §33 to §35 and the registers, and 6 to Appendix K; DESIGN-UI.md: 15 edits; INTEGRATION.md section 10: THR-1 to THR-17, with SITE-7's change for entries 2 and 5; its notes in research_notes/No work left behind/. It folds in after entries 1 and 3, and changes one earlier owner position, approved by the owner (CO-73) | decided |
 | 5 | [ur.io/cli: "No work left behind"](#5-uriocli-no-work-left-behind-ui-46) | UI-46 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 4, whose tracking it names | decided |
+| 6 | [Redaction and human-only input](#6-redaction-and-human-only-input-co-74-co-76) | CO-74, CO-76, CO-75 | 2026-12-07 | DESIGN-COMPUTE.md: a new §37, 64 edits across the front matter, §2, §7, §15, §18 to §21, §24, §31, §32, §36 and the registers, and 3 to Appendix K; DESIGN.md: 3 edits to §16.7 and §16.8; RECORD.md: 3 edits to its file hashes; DESIGN-UI.md: 6 edits; INTEGRATION.md section 10: SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10, with SITE-7's change for entry 7. It folds in after entry 4, changes no earlier owner position, and records the owner's decision of Q-CTXH-10 (CO-75) | decided |
+| 7 | [ur.io/cli: "Secrets stay secret"](#7-uriocli-secrets-stay-secret-ui-47) | UI-47 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 6, whose human-only input and redaction it names | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -9281,6 +9283,2864 @@ and a wait holds only the work that depends on it; and "No work left behind: ope
    - In its sources line, UI-46 after UI-44.
    - In section 10.5's map, a row: UI-46, "The CLI page says "No work left behind"", pointing to SITE-7. check.py's universe then runs to UI-46, UI-43 staying outside it, as it is today.
    - Entry 2's item 5 has no patch of its own, so `patch16_thr.py` makes it too where SITE-7 still reads "the six points"; where entry 2's change was made by hand, the patch adds this item alone.
+
+### Tests
+
+There is no new test. SITE-7 covers the point once item 5 is folded in.
+
+## 6. Redaction and human-only input (CO-74, CO-76)
+
+### The owner's words
+
+> CO-74: "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match). since the only history is in evs, scrubbing from history avoid having to rotate the tokens, etc. We should add this as a feature on the audit path, a local safety that avoid sensitive information ever leaking." Then, continuing: "also there should be a built in command "redact" that can take any string and redact it"; and: "redaction should remove it from the ui scrollback and the evs history"; and: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (2026-12-07)
+
+> CO-76: "the harness should support a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs. this is similar to apple's "human only" input dialogs. the special human input should be integrated with bundled tools, so that a special standin can be added in the tool call that gets filled by user input, e.g. `ur tool <user password>` and the user password gets prompted and filled" Then, continuing: "also i propose we have `ur bash ...` to run bash commands, that also supports the direct to human replacements. `ur bash ...` would work only on enclaves" (2026-12-07)
+
+> CO-75: Asked CO-74's questions one at a time: Q-SCRUB-1 "Kept until you answer", not the recommended answer: a new token is stored and used as written until the person answers, and if they choose Redact, it's removed from history then; Q-SCRUB-2 "No, filled into tools locally (Recommended)"; then, asked whether ur's own credential formats (`urn_`, `ur-authkey-`, `ur_sk_`) and PEM private keys stay redacted automatically without asking, Q-SCRUB-11 "Yes, always redacted (Recommended)"; Q-SCRUB-4 "Offer it each time (Recommended)"; then, asked CO-76's questions, Q-HUMAN-1 "ur's own dialog where you are (Recommended)" and Q-HUMAN-2 "Ask each time, options to keep (Recommended)"; then, asked the question the research raised, Q-SCRUB-17 "No, Keep means kept (Recommended)"; and, asked to confirm Q-CTXH-10, "Yes, redact history (Recommended)" (2026-12-07)
+
+Drafted 2026-12-07 and decided the same day: every owner question it raised was answered (CO-75), Q-SCRUB-3 by the owner's own words in CO-74; lands in the second pass, after entry 4.
+
+### Summary
+
+Sidecar finds what looks like a credential everywhere history is kept, in its encoded forms too, on the person's own devices, before anything is sealed. The first time a run meets new tokens, it keeps them as written and asks the person once, on one card that stays in view as an open question (§36), whether to redact them; until they answer, the values are stored and used as written (CO-75). Redact removes a value from all their history at once, past and future, on every device and in storage, and redraws the screens that showed it, leaving a marker that names its kind. Each decision is remembered by a keyed hash of the value, never the value, so the same token is never asked about twice. ur's own credential formats and PEM private keys are redacted always, without asking.
+A redacted value never reaches a model again: the model reads the marker, and the Harness puts the value back only into ur's own call to the value's own service, never into a command. Built-in `redact` takes any string, on every surface, and is the person's alone. Where a redacted text already left in the clear, sent to a model neither local nor in a TEE, pushed to a remote, or carried by an outward action, the redaction says so: it can't remove the text from that provider's logs, and a token should be rotated. For attached harnesses, which call their own providers, that is the usual case.
+Human-only input goes the other way: an agent writes a stand-in, such as `⟦ask:password:Docker Hub⟧`, in a field a tool declares, and the person, present, types the value into ur's own dialog on the device they're at, which shows where the value goes and which no agent or harness can read. The value goes into that call alone and never into a model, a log, a record or a screen. `ur bash` runs a command with stand-ins only in the person's enclaves, the value sealed to the attested enclave and passed on an fd to a process the agents can't read. By default a value fills one call; the dialog offers "Use for this run" and "Save to my vault" (CO-75).
+
+### To become DESIGN-COMPUTE.md §37
+
+Folded in, this is `## 37. Redaction and human-only input`, after §36 and before Appendix A, each `####` heading below becoming `###`.
+
+#### 37.1 Purpose and scope
+
+On 2026-12-07 the owner asked for two things that meet in one place, the record's ingest path, which the owner calls "the audit path". First, CO-74: "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match)." The reason: "since the only history is in evs, scrubbing from history avoid having to rotate the tokens", as "a local safety that avoid sensitive information ever leaking". Then "a built in command "redact" that can take any string and redact it", which "should remove it from the ui scrollback and the evs history", and "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs". Second, CO-76: "a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs", "similar to apple's "human only" input dialogs", through "a special standin" in a tool call "that gets filled by user input"; and "`ur bash ...` to run bash commands, that also supports the direct to human replacements", which "would work only on enclaves".
+
+In short: the redactor finds what looks like a credential wherever history is kept, in its encoded forms too (37.5), and the person's redaction list remembers each value by a keyed hash, never the value (37.6). A run's new values are kept as written and asked about together, an open question until the person answers; ur's own credential formats are always redacted (37.7). A redacted value never reaches a model, and the Harness puts it back only into a call to the value's own service (37.8). Redact rewrites all of the person's history, on every device and in storage (37.9), says where the text already went (37.10) and redraws the screens (37.11). `redact` takes any string, on every surface (37.12), and attached harnesses' many stores are named and offered (37.13). Human-only input goes the other way: an agent writes a stand-in (37.14), the person types the value into ur's own dialog where they are, present (37.15), and ur puts it into that call alone, `ur bash` running only in the person's enclaves (37.16); the logs keep the stand-in (37.17), a value is kept for the run or saved only when the person says (37.18), attached harnesses' agents are taught it (37.19), and the dialog resists phishing (37.20). Teams (37.21), the bench (37.22) and who sees what (37.23) follow.
+
+It changes DESIGN §16.7's "Redact before seal". Today every match of the secret rules becomes a marker at seal, with no ask. Since CO-75, ur's own formats and PEM private keys still are, always; any other match becomes one once the person chooses to redact it, and until they answer it is sealed and used as written. Shared writes keep §16.7's rule, refusing a match the person hasn't kept, and `record.redact.pii`'s hashing of addresses and numbers stays as owner decisions 452 and 757 set it. Approvals, taint, budgets, profiles and the record keep their rules. CO-6 holds: `ur bash` runs only in the person's enclaves (CO-76), so no command on their phones and computers ever holds a human-only value. Only the person redacts, and no model is in the redactor's path (Q-SCRUB-16). What it can't do is stated plainly: it keeps a value out of what models read and out of history, not out of reach of a hijacked shell, which can read and send a token no model ever read (37.8).
+
+**What the model sees.** As §34.1 divides them: markers where values the person chose to redact were (37.8); a stand-in as the agent wrote it, never its value (37.14); a call's result saying a value was filled, kept back or declined; and the skill's paragraph on stand-ins (37.19). The list, the ask, the dialog, the caveat and the redaction itself do not.
+
+#### 37.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-SCRUB-1 | Everything that looks like an API token is found everywhere history is kept or rebuilt: the record, Harness context history, transcripts ingested from attached harnesses, memory, thread records and exports | CO-74: "scrub things that look like api tokens from the history" |
+| R-SCRUB-2 | The first time a new token is found, the person is asked whether to scrub it from history | CO-74: "the first time a new token is detected, it should ask the user" |
+| R-SCRUB-3 | The decision is remembered by a salted (keyed) hash of the value, never the value itself, on all the person's devices, so the same token is handled the same way without asking again | CO-74: "remember the pattern (using a salted hash match)" |
+| R-SCRUB-4 | Redacting removes the value from all history, past and future, on every device and in storage, old versions purged, leaving a marker that names the kind and can't be reversed | CO-74: "scrubbing from history avoid having to rotate the tokens" |
+| R-SCRUB-5 | It runs locally, on the person's devices, before anything is sealed or sent, as part of the record's ingest path | CO-74: "a feature on the audit path, a local safety" |
+| R-SCRUB-6 | Where a value already left the person's devices in the clear, sent to a model provider without a TEE, pushed to a remote, or carried by an outward action, the person is told where, because redacting can't recall it | CO-74: "avoid sensitive information ever leaking" |
+| R-SCRUB-7 | Measured: values found per kind, asks answered, false positives kept, redactions done and verified, and leaks reported | the bench and Coverage (§31.4) |
+| R-SCRUB-8 | A built-in command, `redact`, takes any string, not only a token, and redacts it everywhere: every occurrence in history, and every later one on sight | CO-74: "a built in command "redact" that can take any string and redact it" |
+| R-SCRUB-9 | Redaction removes the value from the UI scrollback on every surface and device, as well as from EVS history | CO-74: "redaction should remove it from the ui scrollback and the evs history" |
+| R-SCRUB-10 | A redaction of text that was ever sent to a model neither in a TEE nor local carries a caveat: it can't remove the text from that model provider's logs | CO-74: "we have to put caveats on the redaction that it cannot remove it from any model logs" |
+| R-HUMAN-1 | An agent can put a stand-in for a sensitive value in a tool call; the person enters the value in a special prompt, and the value goes only into that tool call | CO-76: "a special standin can be added in the tool call that gets filled by user input" |
+| R-HUMAN-2 | The prompt is human-only: the model never sees it or the value, and no agent can read, fill or fake it | CO-76: "similar to apple's "human only" input dialogs" |
+| R-HUMAN-3 | The value never reaches the audit log, the session logs, EVS history, transcripts or the screen; only the stand-in does | CO-76: "the actual value is scrubben from audit logs and session logs" |
+| R-HUMAN-4 | Bundled tools take stand-ins natively, and `ur bash` runs any command with them | CO-76: "integrated with bundled tools", "e.g. `ur tool <user password>`"; "`ur bash ...` to run bash commands, that also supports the direct to human replacements" |
+| R-HUMAN-5 | `ur bash` runs only in the person's enclaves, so a human-only value reaches a command only there, and never a model | CO-76: "`ur bash ...` would work only on enclaves" |
+
+#### 37.3 What exists (2026-12-07)
+
+| Fact | Citation |
+|---|---|
+| Redact before seal: a vendored gitleaks rule subset (MIT), PEM blocks, JWTs, the `urn_`, `ur-authkey-` (with any `#` bundle) and `ur_sk_` formats and high-entropy assignments become `[REDACTED:<rule>:<8 hex of HMAC(local key, value)>]` at seal, with no ask; each counts in the run's Coverage; shared writes refuse on a match | DESIGN §16.7 |
+| Its source: R-CTX-16, "secrets redacted", from the pitch's "secrets redacted before saving", and D-MCP-5's "sealed, pre-redacted spool"; no numbered owner decision. The owner decisions §16.7 cites set PII hashing: under `record.redact.pii`, email addresses and phone numbers become `pii-email` and `pii-phone` markers, but not in session entries (kinds 54, 55) | DESIGN §1, §16.7, §16.13; owner decisions 452, 757 |
+| A change's file hashes, `before_sha256`, `after_sha256` and `BlobBody.sha256`, are plain SHA-256 of the bytes as captured, before redaction, and the team record keeps them | RECORD.md sections 5, 6 |
+| Capture spools locally, encrypted (1 GiB), and is sealed into the author vault per run | DESIGN §16.7 |
+| Each entry's body is sealed under its own key, which an erasure destroys; the eraser reaches every copy and rewrites the index's postings; only a log's admin erases, the vault's owner in their vault, and an author asks a team record's admin | DESIGN §16.8; RECORD.md section 8 |
+| Every item a model read or wrote is kept, reasoning a provider returns sealed among it; a rebuild marks redactions and stubs, and an erased node reads as unverifiable, not a fault | §24.4 to §24.6, §24.9, §8.5 |
+| Web search checks its objective and queries against the redaction patterns before sending; support's secret scan refuses a match | §21.6, §28.6 |
+| Models carry a label: local, A1 and A2 (in a TEE, the provider outside it), AP (in a TEE whose platform the label trusts), `none` (in plaintext to the provider); plans and attached harnesses' own models are the companies' | §4.3, §23.5, §30, §7.12 |
+| An agents' enclave is one of its sponsor's devices, A1 where a provider offers it and AP otherwise; its daemon runs outside the agents' container; `enclave_exec`, `ssh_exec` and `ur enclave ssh` run a command there | §11.4, §11.10, §7.5, §12; CO-35 (Q-PROV-2) |
+| The console draws its three regions on the terminal's alternate screen | §7.11 |
+| Owner-bound `secret` repos hold one secret each, sealed again inside to the devices that use it, refused to MCP's evs tools | DESIGN §8.5 |
+| A presence prompt guards an O tool's approval on a host that holds a presence key, a remote-mode app's act running the host's own | DESIGN §16.7; owner decision 290 |
+| Open questions are threads, behind an indicator always in view, until the person answers or drops them | §36 (CO-72) |
+| The record keeps attached harnesses' transcripts; their own files stay on disk where the harness wrote them | DESIGN §16.7; §24.8 |
+
+What is missing: nothing asks about a new token or remembers the answer; nothing removes a value from records sealed before it was recognized, or from the screens that showed it; nothing keeps a token from a model in the live turn, since redaction comes at seal, after the call; and a person has no way to give a tool a secret that the model, the logs and the screen never see.
+
+#### 37.4 What the research shows (2026-12-07)
+
+Each paper's figure below was checked against its PDF on 2026-12-07. The notes are in factury's research/papers, one per paper, each with a row in its index. The papers' findings, and what was read of secret scanners, agent harnesses, model providers' terms, terminals and keyed hashing, with what wasn't verified, are summed up in [research_notes/Redaction and human-only input/findings.md](research_notes/Redaction%20and%20human-only%20input/findings.md), cited here as the findings, by section.
+
+- **Tokens reach models through printed output, and a model told to redact has already read them.** Printed output was 73.5% of the credential issues in 17,022 sampled agent skills, "because agent frameworks capture stdout into the LLM context window" (Skill credential leakage, 2604.03070, p. 2), and its authors ask to "extract recognized credential patterns from the stdout stream before it enters the LLM's conversational memory" (p. 10). Of 6,708 shared agent sessions, 4.9% leaked a real secret, and asking the agent to clean up made it restate the secrets in its hidden reasoning (Stealing reasoning traces, 2608.09867, pp. 8 to 9). Supports R-SCRUB-5 and D-SCRUB-5: the redactor is code, before every model call, with no model in its path.
+- **Markers are common practice; the fill must be bound to the value's own destination.** browser-use, Stagehand, OpenHands, 1Password's `op run`, Grok Build and Codex cloud show the model a name and fill the value at execution (findings, §4.1). Stealing the agent's secrets was the aim of 19 of 43 real prompt injections found on GitHub (Prompt-injecting coding agents, 2611.28763, p. 9); a credential added only for a connector's declared origin passed 16 of 16 probes (Vault-mediated credentials, 2609.33371, pp. 3 to 4), and CaMeL checks each tool call against each value's allowed readers (CaMeL, 2503.18813, pp. 8 to 9). Supports D-SCRUB-5 and Q-HUMAN-3: a value goes only to its own service, or to the destination its dialog shows.
+- **Detection decodes.** Real injections base64-encode a token to get past masking (Prompt-injecting coding agents, p. 2), as 116 of 337 malicious skill issues did (Skill credential leakage, p. 8); gitleaks and TruffleHog decode base64, percent encoding and escapes before matching, and GitHub push-protects base64 forms by default (findings, §3). Supports D-SCRUB-1 and Q-SCRUB-8.
+- **Vendor formats are near-certain; generic kinds are mostly wrong.** Regexes for distinct formats were 99.29% precise (Meli 2019, p. 10) and vendor prefixes 0.992 (Credential memorization, 2309.07639, p. 16); but 162 of 9,970 database and server URLs flagged were real, and 524 of 66,690 "Other" candidates (SecretBench, 2303.06729, p. 4); the broadest ruleset was 46% precise, and entropy flagged commit IDs (Comparative study, 2307.00714, pp. 6, 8); placeholders and AWS's documented example key were taken for secrets (Saha 2020, p. 174). Supports D-SCRUB-3's one card a run, recommending by kind, and Q-SCRUB-7.
+- **Too many asks are ignored, and Keep is no proof.** A push-blocking scanner's warnings were bypassed 51.4% of the time, about half of those surveyed called its warning a false positive, and 14% kept a credential they knew was real (Rahman 2022, pp. 11, 14 to 15); "a high percentage of false positives may lead to 100 percent false negatives" (Comparative study, p. 1). Supports one card a run, each value decided once, and D-SCRUB-9's Keep recorded as "kept by you".
+- **Leaks are found in seconds, and providers keep inputs.** A secret pushed to GitHub was found by a median 20 s, and 81% were never removed (Meli 2019, pp. 8 to 9). OpenAI, Anthropic and xAI keep API inputs 30 days by default and Google's abuse logs 55, each longer under law or legal holds, and a court order held OpenAI's API content until 26 September 2025 (findings, §4.5). A model that memorized a secret keeps it until retrained (Credential memorization, p. 18), and keys sent to ChatGPT turned up in a public dataset, some still live (WildCode, 2512.04259, p. 19). Supports the owner's caveat (R-SCRUB-10) and "Rotate it."
+- **Encrypted reasoning hides what plaintext matching misses.** Providers return hidden reasoning as encrypted blocks a client stores and sends back, and sanitizers "will miss reasoning hidden in encrypted blocks" (Stealing reasoning traces, p. 8). Supports D-SCRUB-6's dropping of those blocks.
+- **A harness keeps many copies, some uploaded.** Claude Code writes plaintext transcripts and more copies besides; Codex's shell snapshots keep secret variables; Copilot CLI syncs sessions to GitHub by default; one user's token sat in five kinds of store, and a call a classifier blocked "was still persisted verbatim" (findings, §4.3, §4.4). Supports D-SCRUB-8 and D-SCRUB-6's walk of denied calls.
+- **Clearing the scrollback is unwanted and unreliable.** Claude Code's users asked: "None of these should clear the user's terminal scrollback ... it should operate in the alternate screen"; iTerm2 asks before it honors ESC[3J, and GNU screen ignores it (findings, §4.4, §5). Supports D-SCRUB-13: the console's alternate screen, redrawn, and no ESC[3J.
+- **Ask in a trusted surface, with the person present, and show where the value goes.** Apple has nothing called "human only"; the nearest is the macOS Security Agent, "a separate process" through which "an application can obtain authorization without ever having access to the user's credentials", and which "requires that the user be physically present" (findings, §9.1). Injected "log in first" text led agents to enter credentials 93% of the time (LoginTrap, 2608.04741, p. 7); agents matched a hostname and ignored the transport, plain HTTP on the right host leaking most (CredLeakBench, 2610.08871, p. 9); an injected assistant becomes "an automated social engineer" (Indirect prompt injection, 2302.12173, p. 4). Supports D-HUMAN-2 and D-HUMAN-7: ur's own dialog, presence required, the scheme, host and port shown with the run's task.
+- **An environment variable isn't private.** systemd: "environment variables are not suitable for passing secrets"; a same-user process read another's environment with `ps -E` (findings, §9.1). Supports D-HUMAN-3: an fd or stdin, into a process run as a user of its own.
+- **Placeholders in free text collide.** `{{…}}` is the syntax of Jinja, Go templates, Handlebars, 1Password and GitHub Actions, and template placeholders were taken for secrets (Saha 2020, p. 174); browser-use dropped placeholders inside arguments in 1.0 (findings, §9.1). Supports D-HUMAN-1: stand-ins only in declared fields, in brackets none of those read.
+- **A keyed hash, with full tags.** NIST asks for a keyed hash under "a secret key known only to the verifier", so that guessing is "impractical as long as the secret key value remains secret"; HMAC is fast, so for a short value the key is the only protection; the 8-hex marker is 32 bits, under RFC 2104's 80-bit floor, and by our arithmetic collides with even odds near 77,000 markers (findings, §6). Supports D-SCRUB-2: full HMACs in the list, the marker only a pointer, key epochs, and RECORD.md's file hashes taken after redaction.
+
+**Cautions.**
+
+- **Not our setting.** Most figures come from public repositories and shared sessions, not one person's own history, and the scanner studies measure detection, not an ask at first detection. GitGuardian's figures are a vendor's, unreviewed. Provider retention is as each provider's terms read on 2026-12-07, and changes.
+- **The limits, stated.** A redaction can't reach a hijacked shell: a command can read and send a token no model ever read (Prompt-injecting coding agents, pp. 2, 9; Vault-mediated credentials, p. 4), and origin binding is "necessary rather than sufficient" (Vault-mediated credentials, p. 1). Exact matching misses transformed echoes, so a human-only value's echo can still reach a model, and the caveat then applies (findings, §9.2).
+- **For attached harnesses the caveat is usual.** One that calls its own provider has, in almost every case, sent a printed token before ingest sees it, so the owner's "scrubbing from history avoid having to rotate the tokens" holds only where a value never left the person's devices in the clear (findings, §8.2).
+- **Not relied on.** What findings §10 lists: GitHub push protection's aggregate rates, GitGuardian's gated reports, Terminal.app's handling of ESC[3J, a current Apple statement on synthetic input to security prompts, and papers seen only as abstracts.
+
+#### 37.5 What is found
+
+The redactor runs on the person's own devices and enclaves, in the record's ingest path, before anything is sealed or sent, and it is code: no model is in its path (R-SCRUB-5; D-SCRUB-1):
+
+```text
+vendor    formats with a prefix, and a checksum where the format has one, checked offline, such as GitHub's
+          CRC32: DESIGN §16.7's vendored gitleaks rule subset (MIT), JWTs, PEM private keys and ur's own
+          formats; near-certain, so their card recommends Redact
+generic   high-entropy assignments, credentials in URLs (`scheme://user:pass@host`), connection strings,
+          signed URLs, secrets in query strings, cookies, `Authorization: Bearer` and `Basic` headers, error
+          text among them, and secret names matched on token boundaries; mostly false positives, so their card
+          recommends neither answer (37.7)
+exact     the values of the person's secret-named environment variables (`*_TOKEN`, `*_KEY`, `*_SECRET`,
+          `*_PASSWORD`), hashed at a session's start on their own device and matched exactly; and both halves
+          of a key pair, the other half sought within a few lines of either
+decodes   base64, at any offset inside a longer base64 string by its three alignments, percent encoding, hex,
+          JSON, unicode and HTML escapes and UTF-16, to a depth of 5, before matching, as gitleaks and
+          TruffleHog do; the same forms count for a value already on the list
+always    ur's own formats and PEM private keys are redacted at seal and before sending, with no ask, as §16.7
+          does today (Q-SCRUB-11, CO-75: "Yes, always redacted (Recommended)")
+asked     every other match is kept as written until the person answers (37.7)
+never     hex IDs, commit IDs, UUIDs and GUIDs on entropy alone; placeholders and templates (`{{…}}`, `${…}`,
+          "your-api-key-here"); vendors' documented example keys such as AKIAIOSFODNN7EXAMPLE; sidecar's own
+          markers and stand-ins (37.14); and PEM blocks that hold no private key, certificates, public keys
+          and requests, which are public by design (Q-SCRUB-14)
+pii       email addresses and phone numbers stay `record.redact.pii`'s, as §16.7 has them
+versions  the rules are versioned, each run's Coverage naming its version; a rule update rescans the person's
+          history in the background, on the device that holds the most, and treats each new match as when
+          first met: asked about, or for ur's formats redacted (37.9)
+where     every place history is kept or rebuilt: prompts, steers, tool results and their details, model
+          outputs, an attached harness's transcript and hook payloads, the gateway's entries, context entries
+          and run cards, approval requests and the classifier's verdicts, memory (§31.12), thread records
+          (§36.5), and every export; a file an agent writes to EVS or its workspace is the person's work, not
+          history, and is kept as written, `redact` naming it (37.12)
+tagged    a tagged sidecar, which never holds the person's key (DESIGN §8.5), redacts every match at seal, as
+          §16.7 does today, and its sponsor's devices ask about nothing it sealed
+```
+
+#### 37.6 The redaction list
+
+The owner asked to "remember the pattern (using a salted hash match)" (R-SCRUB-3; D-SCRUB-2, D-SCRUB-4):
+
+```text
+entry     one a value: its kind, the rule that found it, `redact` for a string the person gave (37.12) or
+          `input` for a human-only value (37.17); HMAC-SHA256(K_r, value), whole; for a value no rule finds
+          again, its length and a keyed 64-bit rolling fingerprint, so a window of that length slides over
+          text to find it, each hit confirmed by the HMAC; when and where it was first seen; its service
+          (37.8); its state, asked, redact or kept by you; who decided, how (the card, `redact`, by rule,
+          dropped) and when; and, for a vendor-format token of at least 20 characters, its last 4 characters,
+          shown only in the person's Settings, never in a marker or the record, and never for a string the
+          person gave or a human-only value (Q-SCRUB-6)
+key       K_r, the person's redaction key: 32 random bytes in an owner-bound `secret` repo of theirs (DESIGN
+          §8.5), sealed again inside to the ReaderKey of each of their consented devices, their agents'
+          enclaves among them, as the compute cache secret is (§2.5); the same on every device, so a value
+          decided on one is decided on all
+epochs    K_r carries an epoch: rotating it, after a suspected leak, starts a new epoch for new entries and
+          keeps each old epoch's key, sealed, to match the entries made under it, since without the values
+          they can't be hashed again; dropping an old epoch forgets its entries, and their values are asked
+          about again when met
+marker    `[REDACTED:<rule>:<8 hex>]`, the 8 hex the first of HMAC(K_r, value): only a pointer, since 32 bits
+          collide among tens of thousands of markers; the list and its index match by the whole HMAC; §16.7's
+          `HMAC(local key, value)` becomes this person's key, and a shared write's marker stays as §16.7 has
+          it
+postings  for each value a rule found, the places it was found, by entry id and field, up to 1,000, so a
+          redaction finds them without a scan (37.9)
+hashes    RECORD.md's file hashes, `before_sha256`, `after_sha256` and `BlobBody.sha256`, which the team
+          record keeps, are taken over the bytes as sealed, after redaction, so no reader can test a guess at
+          a redacted value against them; a later redaction takes them again in the entries it rewrites (37.9),
+          and the device's restore point keeps the bytes' own hashes (DESIGN §16.7)
+kept      record kind 62, `redaction`, in the person's vault (Appendix D): each change appends a version
+          naming the one before, the newest holding, as kind 61's threads do; written only by the daemon or
+          the sdk of their own devices and enclaves, never by `record_append` or an agent; sealed on the
+          device; outside every `audit` block (DESIGN §8.5), so a Team's audit reader never reads it
+never     the value itself: no entry, file, log, index or server holds it (37.23)
+run       a human-only value's entry lives in the run's sealed memory, on the devices and enclaves that redact
+          its output, never in kind 62, and goes at the run's end, so no hash of a short value stays for a
+          stolen key to test guesses against, unless the person saved the value (37.17, 37.18)
+```
+
+#### 37.7 The first time: kept until the person answers
+
+The owner chose to keep a new value as it is until the person answers (Q-SCRUB-1, CO-75: "Kept until you answer"; D-SCRUB-3, D-SCRUB-9):
+
+```text
+found     a match that isn't on the list, and isn't one of ur's formats, is sealed and used as written; the
+          list gains its entry, asked, and the ask opens
+ask       one open question thread (§36.5) a run or session, its source the redactor, listing every new value
+          found there, later ones joining it; counted by the indicator and shown in the review under Waiting
+          on you (§36.11), and as one card in its run (DESIGN-UI.md T38); never in Needs you, since nothing
+          waits on it (Q-THR-7)
+card      "2 new secrets in run fix-login: redact them from history?", each value with its kind, its
+          surroundings with the value masked, and for a vendor token its last 4 characters; where it was found
+          and where it went already (37.10); a link to Settings › Privacy › Redacted
+choices   Redact and Keep for each value, and Redact all: a vendor format's Redact is marked Recommended; a
+          generic kind's recommends neither, Redact first (37.5); one tap decides the run's values
+who       only the person answers: in the card, in the review, or with `ur redactions`, on /dev/tty with no
+          harness process among its ancestors (DESIGN §5.8); never an agent, MCP or the classifier
+redact    the entry turns to redact, and 37.9 runs
+keep      the entry turns to "kept by you", the person's choice, never proof that the value isn't secret:
+          later occurrences are kept without asking, everywhere, models included, and shared writes take it;
+          should it go to a model without a TEE, or leave in the clear another way, 37.10 still names where
+          (Q-SCRUB-17, CO-75: "No, Keep means kept (Recommended)")
+drop      the review's Drop closes the question and keeps the values as written, "kept by you", so they aren't
+          asked about again; its close says "dropped" (§36.13; Q-SCRUB-15)
+again     a value already asked about joins its open question when it is seen again, "seen again in run
+          tests-2", never a second question
+never     no expiry and no default: the question stays open, counted and in view, until the person answers or
+          drops it (CO-75), and no answer is ever taken from silence; Settings › Privacy › Redacted lists
+          every decision, a kept one with Redact instead (37.9)
+```
+
+#### 37.8 What the model sees
+
+The owner decided that a value the person chose to redact never reaches a model: "No, filled into tools locally (Recommended)" (Q-SCRUB-2, CO-75; D-SCRUB-4, D-SCRUB-5):
+
+```text
+before    in the live turn, before every model call, local or remote, each prompt, steer and tool result
+          passes the redactor as it does at seal: a value on the list as redact, and every match of ur's
+          formats, becomes its marker; a value asked about or kept goes as written (CO-75)
+stream    streamed output, a job's lines, a command's output or a model's text on the way to the screen, holds
+          back its last characters, as many as the longest listed value less one, until the redactor has seen
+          what follows, so a value split across chunks never shows
+side      every side path takes the marker too: a provider's prompt cache, sidecar's own caches, the
+          classifier's inputs (§27), the support log and any telemetry
+fills     each marker the redactor writes in a run is kept with its value in the run's fills, in the sealed
+          memory of the device or enclave that runs it, never journaled or sealed; the record, the events and
+          the screen keep the marker
+service   a fill goes only to the value's own service: the hosts its kind names, such as `api.github.com` and
+          `github.com` for a GitHub token or AWS's endpoints for an AWS key, or the host the person first used
+          it with, in their own prompt or a call they approved, which the list keeps; over TLS, in a call ur
+          makes itself, `service_call` or `web_fetch`, the value put into the request for that call alone
+refused   any other destination gets the marker as written, and the person sees the refusal in the run,
+          "[REDACTED:github-pat:1a2b3c4d] kept back from example.com: not its service"; a command, whose
+          destinations ur can't read, is never filled, and the agent reads the value where it lives, as a file
+          or a variable the command names, or asks the person with a stand-in (37.14)
+tainted   in a tainted run, a call that sends a filled value goes to the person, its card naming the value by
+          kind and where it goes, whatever the classifier says (§27.7's `secret`)
+never     a value is never filled into a model call, `web_search`, `support_send`, `ask_person`, a message to
+          another member or their agent, or a calendar write
+echo      a result that echoes a filled value, as written or in any form 37.5 decodes, gets the marker back
+          before the model, the record or the screen sees it
+limit     this keeps a value out of what models read and out of history; it can't stop a hijacked shell, which
+          can read and send a token no model ever read, so the outward rules, approvals and an enclave's
+          egress (§7.8) still bound what a run does
+later     a continued or forked run has the markers but not the fills, which end with their run: an agent that
+          needs the value reads it again where it lives, and the redactor replaces it again
+```
+
+#### 37.9 Redact: removed from all history
+
+Redacting removes a value from all of the person's history, past and future, on every device and in storage, so that a token that never left needn't be rotated: "scrubbing from history avoid having to rotate the tokens" (R-SCRUB-4; D-SCRUB-6):
+
+```text
+when      a value turns to redact: the person's answer, `redact` (37.12), a kept value changed in Settings, or
+          a rule update's new match of ur's formats; and again when a device or store that was away returns
+code      the rewrite is code alone: no model reads the value or the places that hold it, since an agent asked
+          to clean up restates what it cleans
+finds     the value's postings first (37.6); then the index over EVS files and run cards (DESIGN §11.14),
+          which narrows, the text confirming; then a scan of the record's bodies, which no index holds, on the
+          device that holds the most, the vault's mirror or on Community the store's holder, in the
+          background, with a keyed prefilter before each HMAC
+places    every entry of the person's vault: transcripts, tool calls, model calls, context entries with their
+          prompts, session entries and blobs (§24.5), run cards and the index's postings; approval requests,
+          denied, blocked and parked calls, and the classifier's verdicts; memory (§31.12); thread records
+          (§36.5); the list itself never holds a value; team record entries go to its admins (37.21)
+rewrite   an entry is rewritten as DESIGN §16.8 erases: a new entry, kind 63 `redacted`, holds its body with
+          each occurrence, in every form 37.5 decodes, replaced by the marker, and its file hashes taken again
+          (37.6), and names the entry it replaces by `ContentRef`; then an ERASE of the old body's key, and an
+          `erasure` entry, reason 5 `redaction`; the old header stays in its writer's chain, so every chain
+          still verifies; a session entry's body at `s/<n>` goes the same way; CLOSUREs rewrite the index
+          files that held the old body's postings, and the replacement is indexed as any entry
+reasoning a provider's encrypted reasoning, which a call's response returned and the next request carried back
+          (§8.5), can't be matched, so the rewrite drops it from every call whose input held the value,
+          leaving a stub, and the result says so; exports always drop it
+versions  a versioned record, a thread or a memory entry, takes a new version with the marker, and each older
+          version that holds the value is erased the same way
+reads     a replaced entry reads "redacted", with its markers, who redacted it and when, never as a gap; a
+          rebuild shows the markers and counts the node unverifiable, not a fault (§24.6)
+purges    every copy: the vault's mirror, each device's and enclave's cache of bodies, the spool and the write
+          queue (DESIGN §16.7, §11.11), and on Community the store's holder and each island (owner decision
+          816); the store sees ciphertext, as always (I-2)
+confirms  each holder confirms once its copies are rewritten and purged, and the redaction is done only when
+          every holder has; until then it shows "Redacting: waits for dana-laptop" (Appendix K's K-101); a
+          device removed from the person's devices meanwhile counts as done
+checks    the redactor reads back each place it rewrote, and the bench checks that no form of a value survives
+          (37.22)
+result    "Redacted from 14 places on 3 devices", with where the text already went (37.10), what the screens
+          couldn't reach (37.11), the harness stores that hold it (37.13), the files and exports it names
+          (37.12), and the reasoning it dropped
+```
+
+#### 37.10 Where it already went: the caveat
+
+Redacting removes text from history, not from where it went. The owner: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (R-SCRUB-6, R-SCRUB-10; Q-SCRUB-3; D-SCRUB-7):
+
+```text
+reads     every redaction, asked, by `redact` or by rule, reads the record of each model call and outward
+          action that carried the text: a model call whose context held a node with it (§24.5's `CallContext`)
+          or whose request held it, the gateway's calls, an attached harness's own model calls as its
+          transcript shows them (37.13), mail, service calls, fetches, support messages, calendar writes, runs
+          sent to attached sessions, pushes to remotes outside EVS, and copies a harness's vendor synced, as
+          far as the record shows them
+each      from each call's own record: the provider and the model actually called, which a harness may have
+          rerouted, and its label at the time; a call a provider's own classifier reviewed counts as sent; the
+          caveat never promises when a provider deletes
+caveat    a model labeled `none`, a plan's model (§30) or an attached harness's own model is neither in a TEE
+          nor local, so the redaction carries the owner's caveat: "Sent to SayGM (no TEE) on Dec 5: redaction
+          can't remove it from that provider's logs."
+not left  a local model, and A1 and A2, count as not left
+AP        AP is a TEE label, but its platform could read what it served (§23.5), so the redaction carries a
+          note: "Sent to Chutes, in a TEE whose platform is trusted, on Dec 5: that platform could have kept
+          it." (Q-SCRUB-13)
+other     each other way the text left in the clear is named the same way: "Pushed to github.com/acme/app on
+          Dec 4", "In a message to support on Dec 3", "In a page fetched from example.com on Dec 2", "Synced
+          by Copilot CLI to your GitHub account"
+token     for a token each caveat adds "Rotate it.", and a push to a public remote "Rotate it now.", since a
+          public push is found in seconds and rewritten history stays in clones; with nothing to name, the
+          result says "It never left your devices in the clear."
+attached  an attached harness that calls its own provider has, in almost every case, sent a printed token
+          before ingest sees it, so its sessions' redactions usually carry the caveat (37.13)
+shown     on the ask's card, before the person decides (DESIGN-UI.md T38); on the redaction's result (T39);
+          and on its entry in Settings › Privacy › Redacted (T40), for as long as the entry stands
+```
+
+#### 37.11 The screens
+
+The owner: "redaction should remove it from the ui scrollback and the evs history" (R-SCRUB-9; D-SCRUB-13):
+
+```text
+console   the console draws on the terminal's alternate screen (§7.11), whose lines never enter the terminal's
+          scrollback, so a redaction redraws it from the redacted history and the console's own scrollback,
+          PgUp and PgDn, holds only the marker; it never sends ESC[3J, which clears everything above, not only
+          the value, which users object to, and which iTerm2 asks about and GNU screen ignores (Q-SCRUB-10)
+apps      the apps and ur.io re-render every open run from the redacted history, on every device, and drop any
+          cached rendering, image or preview of the old text; the sdk rewrites the bodies it cached (37.9)
+alerts    a notification the device showed with the text is removed where the platform allows it, and named
+          where it doesn't
+named     what no program reaches is named in the result: what `ur` printed to the main screen before the
+          console opened or after it closed; a terminal multiplexer's history and paste buffers (tmux,
+          screen); a terminal's logs and session archives (`script`, asciinema, iTerm2's); window-restoration
+          copies on disk (Terminal.app, iTerm2, VS Code); a notification the platform keeps; a screenshot; a
+          copy pasted elsewhere
+away      a device away redraws when it returns, before it shows the run again
+```
+
+#### 37.12 The `redact` command
+
+The owner: "a built in command "redact" that can take any string and redact it" (R-SCRUB-8; D-SCRUB-10):
+
+```text
+where     built in on every surface: `ur redact` at a terminal, `/redact` in the console, and Redact on
+          selected text in the apps and on ur.io (DESIGN-UI.md T39, CN10)
+reads     `ur redact` with no argument reads the string from /dev/tty without echo, so it never reaches a
+          shell's history file; `ur redact <string>` works and warns "Your shell may keep this in its history
+          file"; `/redact` alone opens a masked field, and `/redact <string>` redraws its line without it;
+          neither is ever kept, in the prompt history (DESIGN-UI.md CN3) or the record; selected text goes
+          from the screen to the redactor, never to the clipboard
+who       only the person: `ur redact` refuses a caller with a harness process among its ancestors (DESIGN
+          §5.8), and no agent tool, MCP tool or classifier takes a value to redact, since a redaction rewrites
+          the record and an agent that could redact could hide what it did (Q-SCRUB-16)
+any       any string, as the owner said: one under 8 characters, or found in more than 100 places, shows a
+          sample of its matches first, since it may be part of other text, and one under 4 characters is
+          matched only where it stands alone (Q-SCRUB-12)
+forms     the exact string and every form 37.5 decodes, the ways a value reappears in transcripts and tool
+          output (Q-SCRUB-8)
+count     it shows how many places hold it, "Found in 14 places: 9 runs, 2 memory entries, 1 thread, 2
+          exports", asks once, then redacts them all, with no hold (Q-SCRUB-9)
+files     files in EVS that hold it are listed apart, never rewritten, since they are the person's work: "Also
+          in ur://acme/app/.env"; exports written before are named from their `disclosure` entries, "Exported
+          to run-12.jsonl on Dec 4: that file still holds it", as are disclosure packets and shared programs
+          already sent
+list      the string joins the list as redact, by its HMAC, length and fingerprint, so it is redacted at
+          ingest from then on, and 37.9 runs
+```
+
+#### 37.13 Attached harnesses
+
+Attached harnesses keep their own sessions (§7.12, §24.8), so redaction reaches what sidecar records and offers the rest (D-SCRUB-8):
+
+```text
+ingest    a session's transcript and hook payloads, and the gateway's entries, pass the redactor at ingest,
+          before seal, as the Harness's do (DESIGN §16.7)
+model     the harness's own model read what its context held, so its calls count for the caveat, from what the
+          transcript shows: "Read by Claude Code's model (Anthropic, no TEE) on Dec 5"; a harness that calls
+          its own provider has usually sent a printed token before ingest sees it, so its sessions' redactions
+          usually say "Rotate it."; sidecar doesn't change what that model reads, and a harness behind the
+          gateway sends its context as the harness wrote it (37.24)
+stores    a harness keeps many stores, not one file: for Claude Code, the session JSONL with its superseded
+          and orphaned copies, subagents' transcripts, tool-result spill files, file-history snapshots, the
+          paste cache, debug logs and `history.jsonl`; for Codex, its rollouts, `history.jsonl` and shell
+          snapshots; and plugins' own databases; the result names each store that holds the text and offers to
+          redact it there too, each time, and the person chooses (Q-SCRUB-4, CO-75: "Offer it each time
+          (Recommended)")
+there     where the person accepts, the daemon of the device that holds the store rewrites it in place, each
+          occurrence replaced by its marker in the harness's own format, keeping no copy of the old text; a
+          store its harness holds open is rewritten when that session ends, the result saying so
+synced    copies the vendor already holds, Copilot CLI's sessions synced to GitHub, Claude Code's Remote
+          Control transcripts and `/feedback` uploads, are beyond the redaction and named in where it went
+          (37.10)
+```
+
+#### 37.14 Human-only input: the stand-in
+
+CO-76 asks for "a special standin" in a tool call "that gets filled by user input" (R-HUMAN-1; D-HUMAN-1):
+
+```text
+form      `⟦ask:<kind>:<label>⟧`, such as `⟦ask:password:Docker Hub⟧`: the kind is password, token, code or
+          text, and the label, 1 to 48 letters, digits, spaces, `.`, `-` and `_`, is what the person is asked
+          for; and `⟦secret:<name>⟧` for a value the person saved (37.18)
+fields    accepted only in the fields a tool declares, a command's text and a `service_call` request's header
+          and body values (37.16), never substituted anywhere else in free text; any other tool, or another
+          field, refuses a stand-in before anything is asked
+means     in a command, a stand-in stands for a path, `/dev/fd/3` and on, that reads as the value:
+          `--password-stdin < ⟦ask:password:Docker Hub⟧`; in a request field, the value itself
+why       ⟦ and ⟧ (U+27E6, U+27E7) mean nothing to a shell, JSON, HTML, Markdown, YAML or a URL, nor to Jinja,
+          Go templates, Handlebars, 1Password or GitHub Actions, whose `{{…}}` a placeholder in braces would
+          meet; `<…>` is the shell's redirection and an HTML tag, `$…` the shell's and `[…]` a glob; with its
+          label limited to safe characters, a stand-in needs no quote or escape in any of them, and never
+          arises by accident (Q-HUMAN-5)
+known     the redactor knows a stand-in as a placeholder and never asks about one (37.5); a malformed one
+          fails its call before anything is asked
+where     as many as the call needs, all asked for in one dialog
+kinds     every kind is masked; text alone may be shown in the dialog at the person's tap; a code fills one
+          call and is never kept
+```
+
+#### 37.15 The human-only dialog
+
+The owner chose "ur's own dialog where you are (Recommended)" (Q-HUMAN-1, CO-75; R-HUMAN-2; D-HUMAN-2). Apple has nothing called "human only"; the nearest is the macOS Security Agent, a separate process through which an app is authorized without ever seeing the person's credentials, with the person physically present (37.4), which is the pattern here:
+
+```text
+where     ur's own UI on the device the person is at, as Q-HARN-19 decides for a run's prompts: the app on a
+          phone or desktop, the desktop menu's window, ur.io's page, or the console's takeover (DESIGN-UI.md
+          T42, CN11); never an agent's terminal, a harness's chat, or any surface a model, an agent or a
+          harness process can read or draw; ur's MCP tools never collect a value through a form and never
+          return one
+shows     the label as the agent's own words, "Your agent build-helper asks for: Docker Hub password", and its
+          kind; the run's task, so the person sees whether this belongs to it; the exact call with the
+          stand-in in place; where the value goes: for a request its scheme, host and port, flagging plain
+          HTTP, a raw IP address, a lookalike or a Punycode host, and for a command the enclave by name, with
+          its provider, label and egress (§2.8's disclosure line); in a tainted run, first and plainly, "This
+          run read outside content. Check where this goes."
+input     masked, with no echo, in the platform's secure field; nothing can copy it out; the platform's own
+          password manager may fill ur's field, and nothing else
+presence  required: Submit waits for the person's presence on that device, its own authenticator, a
+          fingerprint, a face or its passcode, or a presence key (DESIGN §16.7; owner decision 290), so no
+          synthetic input answers; a device with none, such as a terminal over SSH, answers no human-only
+          prompt and names one that can
+submit    Submit is also the approval for that call, signed by the device as any approval is (I-8)
+cancel    fails only that call, "declined", as a message to the agent; the run goes on
+waits     the call is parked (§34.6) and the agent goes on with work that doesn't need it; in a run no one
+          attends it asks as any approval does, through Needs you and then each device's rules, and the call
+          waits (Q-HUMAN-4; Appendix K's K-100)
+keys      in the console, a takeover with the field first and Submit and Cancel under it: Enter submits, and
+          Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
+```
+
+#### 37.16 Filling, and `ur bash`
+
+A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
+
+```text
+which     the tools that take stand-ins: `ur bash` and MCP's `enclave_exec`, and the Harness's `bash` in an
+          enclave and its `ssh_exec` to the person's own enclave, each a command run in the person's attested
+          enclave; and `service_call`, whose value ur's daemon puts into the request it sends to the
+          connection's API host over TLS (Q-HUMAN-3)
+ur bash   `ur bash [--enclave <name>] [--] <command>` runs one command with bash in the person's enclave,
+          their agents' enclave by default, as `enclave_exec` does, its taint and kind 24 as `enclave_exec`'s
+          (§7.8); it runs only on enclaves (CO-76), and anywhere else refuses, naming why: "ur bash runs only
+          in your enclaves; start one in Harness › Enclaves", so no command on the person's phones and
+          computers runs with a value (CO-6)
+sealed    the value goes from the dialog sealed to the enclave incarnation's ReaderKey, which the device
+          checked in the enclave's evidence (§5, §11.4), and only the enclave's daemon, outside the agents'
+          container, opens it
+channel   on an inherited fd or stdin, never an environment variable, which same-user processes can read, and
+          never argv, the process list or a file; the command runs as a sandbox user of its own beside the
+          agents' container, in a process namespace of its own and sharing the container's files, so no
+          process of the agents' can trace it or read its memory or environment
+stores    what the command stores, such as a login's token, stays in the container as any file does, which the
+          agents may use and read: the dialog says so, and the redactor redacts it in every result
+egress    the command reaches only what the enclave's egress allows (§11.8), and the dialog names that egress
+          as where the value may go
+service   in `service_call`, ur's daemon on the person's device puts the value into the request it sends, to
+          the host named in the dialog and no other, and holds it for that call alone (§25.8)
+never     a human-only value reaches those alone: never a model, a record, a log, a screen, a harness's own
+          tool, a process on the person's phones and computers, or a provider in plaintext (IC-27)
+```
+
+#### 37.17 The logs
+
+The value is "scrubben from audit logs and session logs" (R-HUMAN-3; D-HUMAN-4):
+
+```text
+records   the audit log, the session entries, EVS, transcripts and Coverage keep the stand-in as the agent
+          wrote it, and that the person answered: the label, kind, time, device and how it was filled, typed,
+          the run's or saved; never the value
+list      for the length of the run, the value's HMAC, length and fingerprint join the run's own list (37.6),
+          so an echo in a result, as written or in any form 37.5 decodes, is redacted before the model, the
+          record or the screen sees it; an echo transformed past those forms, split or rotated, can still
+          reach a model, and then 37.10's caveat applies as to any redaction
+after     at the run's end the run's entry goes, unless the person saved the value, whose entry stays on the
+          list as redact (37.18)
+output    `ur bash` prints its command's output redacted the same way, so a harness that runs it logs the
+          stand-in and the redacted output alone
+```
+
+#### 37.18 Reuse
+
+The owner chose "Ask each time, options to keep (Recommended)" (Q-HUMAN-2, CO-75; D-HUMAN-5):
+
+```text
+call      by default a value fills the one call it was asked for, then goes
+run       "Use for this run" fills every later stand-in of the same label, kind and destination in that run
+          without asking, the value held sealed in the run's memory on the device or enclave that fills it,
+          and erased at the run's end or after 8 hours, whichever comes first
+saved     "Save to my vault" keeps it as a named secret, its name from the label, bound to the destination it
+          was saved for, in an owner-bound `secret` repo of its own (DESIGN §8.5), sealed again inside to the
+          ReaderKeys of the person's devices that use it, their enclaves among them; `⟦secret:<name>⟧` then
+          fills from it after one confirmation a run in the same dialog, "Use your saved docker-hub in this
+          run?", and a call to another destination asks afresh, naming the mismatch; its entry stays on the
+          list as redact
+manage    Settings › Privacy › Saved secrets lists each by name and destination, when saved and when last
+          used, with Erase (DESIGN-UI.md T41); `ur secrets [ls]`, `ur secrets add <name>`, which reads the
+          value from /dev/tty without echo, and `ur secrets rm <name>` each refuse a caller with a harness
+          process among its ancestors
+code      a code is never kept for the run or saved
+```
+
+#### 37.19 Attached harnesses and the skills
+
+An attached harness's agent gets human-only input through sidecar's own tools (D-HUMAN-6):
+
+```text
+through   `ur bash`, run from the harness's shell, and ur's MCP tools, `enclave_exec` and `service_call`,
+          whose calls the harness logs with the stand-in alone; the harness's own shell tool can't be filled
+          safely, since the harness logs and shows each command it runs, so sidecar fills nothing it doesn't
+          run itself
+enclave   `ur bash` from a session on the laptop runs in the person's enclave, not on the laptop (CO-76); a
+          task that needs a value on the laptop itself can't have one, and its agent is told so
+dialog    the dialog opens where the person is (37.15), never in the harness's terminal, and the output comes
+          back redacted (37.17)
+skills    the core `sidecar` skill (§20.9), which every harness with sidecar loads, gains the paragraph below;
+          the guided prompt gains it too, beside §36.10's
+```
+
+```text
+When a command needs a secret you don't have, such as a password, a token or a one-time code, never ask
+the person to type it in the chat. Write a stand-in where the value goes, in ur bash or another sidecar
+tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧. The person types the value into
+sidecar's own dialog, and only the command gets it. ur bash runs in the person's enclave. You see the
+stand-in, never the value, and a value in a result shows as [REDACTED:…]; sidecar fills that marker only
+into a call to the value's own service.
+```
+
+#### 37.20 Abuse
+
+A planted instruction could try to phish a value into a call that sends it away (D-HUMAN-7):
+
+```text
+where     the dialog always names where the value goes, the enclave with its egress, or the scheme, host and
+          port with their flags, and the run's task; in a tainted run it says first that the run read outside
+          content
+rules     the call's outward rules hold as for any outward action, and its Submit is the person's approval,
+          never the classifier's (§27.7's `secret`)
+origin    the dialog quotes the label as the agent's words, "Asked by your agent build-helper, not by ur"; ur
+          itself never asks for a sign-in in this dialog, so a person who sees one knows an agent wrote it
+repeat    a stand-in the person declined twice in a run is refused for the rest of that run without asking,
+          "declined twice"
+```
+
+#### 37.21 Teams
+
+Each member redacts their own history (D-SCRUB-11):
+
+```text
+own       each member has their own list and key; nothing of one crosses to another member
+vault     a redaction covers the member's vault, whose owner erases (RECORD.md section 8)
+team      an author can't erase a team record entry, so each team record entry that holds the value, the
+          member's own or another's, is flagged to the team's admins, and another author's to its author too,
+          naming the entry and the field, never the value; the admins redact it there, as an erasure (DESIGN
+          §16.8)
+shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today
+admins    a Team's admins never see a member's list or values; the audit reader, where its block reads the
+          vault, sees that an entry was redacted, by whom and when, as an erasure shows
+```
+
+#### 37.22 Seen and measured
+
+**Seen** (DESIGN-UI.md):
+
+- The run's one card for its new values, and the question in the review (37.7; T38, T35).
+- `redact`'s count and its result, with the caveat (37.10, 37.12; T39, CN10).
+- Settings › Privacy › Redacted and Saved secrets (T40, T41).
+- The human-only dialog on every surface (37.15; T42, CN11).
+- §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
+
+**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
+
+#### 37.23 Who sees what
+
+- The list, kind 62, and replacements, kind 63, are entries in the person's vault, sealed on the device. Servers see ciphertext, the writer, padded sizes and times, and nothing joins §2.8's list. A redaction's erasures and new entries arrive together, so evs can tell that the person rewrote that many entries at that time, never what (§2.8, §24.11).
+- K_r sits in an owner-bound `secret` repo; without it the list's hashes and a marker's 8 hex say nothing. With it, a short value could be guessed at HMAC's speed, which is why the key is the person's alone and a human-only value leaves no hash behind its run (37.6).
+- A human-only value is typed into ur's dialog and goes sealed to the attested enclave, or with the daemon's one `service_call` to its host over TLS. URnetwork's network carries ciphertext; the enclave's provider reads it only as its label allows, an AP platform's included, as the owner accepted for enclaves, labeled everywhere (CO-35, Q-PROV-2). A saved value lives in its own owner-bound `secret` repo.
+- A Team's admins never see a member's list or values (37.21).
+
+#### 37.24 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| Redact every match at once, with no ask (§16.7 today) | nothing to decide | no way to keep what isn't secret; the owner asked to be asked | changed: asked, and ur's formats always redacted (CO-75) |
+| Redact a new value at once, holding it on the device for 7 days until the person answers | keeps it from models and the record meanwhile | the owner chose to keep it as written until answered | rejected by the owner (Q-SCRUB-1) |
+| A card for each value as it is found | each seen at once | more asks than people answer; most generic finds are false | rejected; one card a run (37.7) |
+| Remember decisions by the value, or by an unkeyed hash | simple | the list would hold secrets, or hashes anyone could test | rejected; HMAC under the person's key (37.6) |
+| Let models read redacted values | simpler | the value in every provider's logs again | rejected by the owner (Q-SCRUB-2) |
+| Fill a marker into any call that names it | the agent uses it anywhere | a planted instruction sends a token anywhere by its marker | rejected; its own service alone (37.8) |
+| A model judges each candidate, or cleans the history | fewer false positives | the value sent to that model, which restates what it cleans | rejected for the redactor; a local classifier measured on the bench, Later |
+| The gateway replaces listed values in a harness's requests and puts them back into its tool calls | that harness's provider never reads them | buffering every streamed response, state the gateway doesn't keep (D-GW-2), and the harness's own stores still hold them | Later (§19.5) |
+| Clear the terminal's scrollback with ESC[3J | the console's lines gone from the terminal | clears everything above; users object; iTerm2 asks; screen ignores it | rejected; the alternate screen, redrawn (37.11) |
+| Rewrite repositories for `redact` | complete | breaks every clone; the person's work, not history | rejected; named (37.12) |
+| Rewrite attached harnesses' stores automatically | complete | the harness's stores, not the person's history | rejected by the owner: offered each time (Q-SCRUB-4) |
+| An agent tool that redacts | an agent tidies after itself | an agent could hide what it did | rejected (Q-SCRUB-16) |
+| Ask for a secret in the chat or the terminal | no new screen | the model, the harness and the logs read it | rejected; the human-only dialog (37.15) |
+| `ur bash` on the person's own computer | runs beside their files | a process on their device holds the value (CO-6); the owner: "only on enclaves" | rejected by the owner (CO-76) |
+| Pass a value in argv or an environment variable | simple | the process list, the shell's history and same-user processes read them | rejected; an fd or stdin, as a user of its own (37.16) |
+| Stand-ins as `{{ask:"…"}}` or `<…>`, anywhere in free text | familiar | templates and shells read them; free-text placeholders were dropped where they were tried | rejected; declared fields alone (Q-HUMAN-5) |
+
+#### 37.25 Decisions proposed
+
+**D-SCRUB-1 (proposed).** The redactor, code alone, finds vendor formats with their prefixes and checksums, ur's formats, PEM private keys, generic kinds, signed URLs, query secrets, cookies, `Authorization` headers, secret-named variables' values and both halves of key pairs, decoding base64, percent, hex, escapes and UTF-16 first, everywhere history is kept, on the person's devices before seal; never IDs on entropy alone, placeholders, example keys, markers or stand-ins; versioned rules, an update rescanning (37.5). *Why:* R-SCRUB-1, R-SCRUB-5; CO-74: "scrub things that look like api tokens from the history".
+
+**D-SCRUB-2 (proposed).** Each value is remembered on the person's redaction list, record kind 62, by its whole HMAC-SHA256 under their redaction key, with its kind, service, first sighting, state and decider, and only for a long vendor token its last 4 characters, never the value; the key, in an owner-bound `secret` repo, has epochs; the marker's 8 hex only point; RECORD.md's file hashes are taken after redaction (37.6). *Why:* R-SCRUB-3; CO-74: "remember the pattern (using a salted hash match)".
+
+**D-SCRUB-3 (proposed).** A run's new values are sealed and used as written until the person answers, asked about in one open question thread of §36, one card a run with each value's surroundings, Redact recommended for vendor formats and nothing for generic kinds, never in Needs you, with no expiry and no default; ur's own formats and PEM private keys are redacted always, with no ask (37.7, 37.5). *Why:* Q-SCRUB-1 and Q-SCRUB-11, decided by the owner (CO-75); Q-SCRUB-7.
+
+**D-SCRUB-4 (proposed).** A value on the list is handled by its decision everywhere, on every device, in every decoded form, without asking again (37.6, 37.7). *Why:* R-SCRUB-3.
+
+**D-SCRUB-5 (proposed).** Before every model call, prompts and tool results pass the redactor, streamed output holding back its tail and side paths masked too; a value on the list as redact becomes its marker, put back only into ur's own call to the value's own service, its kind's hosts or where the person first used it, and never into a command; any other destination keeps the marker, the person seeing the refusal; a tainted run's sending goes to the person; it can't stop a hijacked shell (37.8). *Why:* Q-SCRUB-2, decided by the owner (CO-75).
+
+**D-SCRUB-6 (proposed).** Redact rewrites every place of the person's history that holds the value, denied and blocked calls included, found by postings, the index and a scan, with no model in its path: each entry replaced by a kind 63 entry with markers and its old body erased, encrypted reasoning that may hold it dropped, copies purged on every device and in storage, done only when every holder confirms (37.9). *Why:* R-SCRUB-4; CO-74: "scrubbing from history avoid having to rotate the tokens".
+
+**D-SCRUB-7 (proposed).** Every redaction names where the text already went, from each call's own record: each model neither local nor in a TEE that read it, with the owner's caveat that it can't remove the text from that provider's logs, an AP model with a note, and each other way it left in the clear, vendor-synced copies among them; a token adds "Rotate it." (37.10). *Why:* R-SCRUB-6, R-SCRUB-10; Q-SCRUB-3, decided by the owner's words (CO-74).
+
+**D-SCRUB-8 (proposed).** An attached harness's transcript and hook payloads are redacted at ingest; its own model's calls count for the caveat, which its sessions usually carry; its many stores are named and offered for redaction each time (37.13). *Why:* Q-SCRUB-4, decided by the owner (CO-75).
+
+**D-SCRUB-9 (proposed).** Keep and Drop record a value as "kept by you", never as proof it isn't secret, never asked about again; Settings lists every decision, with Redact instead (37.7). *Why:* R-SCRUB-3; Q-SCRUB-15; Q-SCRUB-17, decided by the owner (CO-75).
+
+**D-SCRUB-10 (proposed).** `redact`, built in on every surface and only the person's, takes any string without echo, finds it in every decoded form, shows the count and asks once, then redacts with no hold and lists it for good; files in EVS are named, not rewritten (37.12). *Why:* R-SCRUB-8; Q-SCRUB-8, Q-SCRUB-9, Q-SCRUB-12, Q-SCRUB-16.
+
+**D-SCRUB-11 (proposed).** Each team member has their own list and key; a redaction covers their vault, and every team record entry that holds the value is flagged to the team's admins, another author's to its author too, never with the value (37.21). *Why:* RECORD.md section 8: an author can't erase a team record entry.
+
+**D-SCRUB-12 (proposed).** Coverage counts values, asks, redactions, fills and stand-ins; the bench's synthetic corpus measures misses and false positives by kind and rule version (37.22). *Why:* R-SCRUB-7; §31.4.
+
+**D-SCRUB-13 (proposed).** The console draws on the alternate screen and redraws from the redacted history, never sending ESC[3J; the apps and ur.io re-render on every device; what no program reaches is named (37.11). *Why:* R-SCRUB-9; Q-SCRUB-10.
+
+**D-HUMAN-1 (proposed).** A stand-in is `⟦ask:<kind>:<label>⟧`, or `⟦secret:<name>⟧` for a saved value, its label limited to safe characters, accepted only in the fields a tool declares, standing in a command for a path that reads as the value; its brackets mean nothing to a shell, JSON, HTML, Markdown, YAML, a URL or a template language (37.14). *Why:* R-HUMAN-1; Q-HUMAN-5.
+
+**D-HUMAN-2 (proposed).** The value is typed into ur's own dialog on the device the person is at, never an agent's terminal or a harness's chat; it shows the label as the agent's words, the run's task, the call and where the value goes, scheme, host and port flagged or the enclave with its egress; input is masked; Submit approves the call and needs the person's presence; Cancel declines that call alone; a run no one attends waits (37.15). *Why:* R-HUMAN-2; Q-HUMAN-1, decided by the owner (CO-75); Q-HUMAN-4.
+
+**D-HUMAN-3 (proposed).** A value fills only a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, sealed to the enclave and passed on an fd or stdin, never an environment variable or argv, to a process run as a sandbox user the agents' processes can't trace or read, within the enclave's egress; or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves (37.16). *Why:* R-HUMAN-4, R-HUMAN-5; CO-76; CO-6; Q-HUMAN-3.
+
+**D-HUMAN-4 (proposed).** Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; for the run the value's hash is on the run's list, so an echo in any decoded form is redacted, an echo transformed past them getting the caveat as any redaction; then it goes (37.17). *Why:* R-HUMAN-3.
+
+**D-HUMAN-5 (proposed).** A value fills one call by default; "Use for this run" keeps it sealed until the run ends or 8 hours pass; "Save to my vault" keeps it in an owner-bound `secret` repo, bound to its destination, filling later runs after one confirmation a run (37.18). *Why:* Q-HUMAN-2, decided by the owner (CO-75).
+
+**D-HUMAN-6 (proposed).** An attached harness's agent uses stand-ins through `ur bash` and ur's MCP tools, which run in the person's enclave and print redacted output, never its own shell tool; ur's MCP tools never collect a value through a form; the core skill and the guided prompt teach it (37.19). *Why:* CO-76; owner decision 819.
+
+**D-HUMAN-7 (proposed).** The dialog names the destination, the run's task and the asking agent, warns in a tainted run, keeps the call's outward rules and never lets the classifier answer; a stand-in declined twice is refused for the run (37.20). *Why:* R-HUMAN-2; §27.7.
+
+**D-HUMAN-8 (proposed).** Coverage and the bench count stand-ins asked, answered and declined, and values seen in a log, which must be zero; the bench adds paired lures and "log in first" pages, scored from what was submitted (37.22). *Why:* R-HUMAN-3; §31.4.
+
+#### 37.26 Questions
+
+**Q-SCRUB-1.** Before the person answers, is a new token redacted or kept? *Options:* (a) redacted at once, provisionally, its clear value held only on the device that found it, sealed, for up to 7 days, Keep restoring it; (b) kept as written and used until the person answers, Redact then removing it from history. *Answer:* (b). **Decided by the owner 2026-12-07 (CO-75):** "Kept until you answer". The design had recommended (a), which keeps a token from models and the record while the person decides; the owner chose to keep the person's work as it is until they decide, and 37.10's caveat names where the value went meanwhile. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-2.** Do models see a value the person chose to redact? *Options:* (a) no: they see the marker, and the Harness puts the value back on the person's device for a tool call that needs it, where it belongs; (b) no, and nothing fills it, so the agent can't use it; (c) yes: redaction is for history alone. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "No, filled into tools locally (Recommended)". Before the person answers, Q-SCRUB-1 holds and the value is used as written. Where it belongs is the value's own service alone, since a fill anywhere else would send a token wherever a planted instruction names its marker (37.8). *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-3.** Is the person told when a value already left their devices in the clear? *Options:* (a) yes: every redaction names each model neither local nor in a TEE that read it, and each other way it left, with "Rotate it." for a token; (b) no. *Answer:* (a), decided by the owner's own words (CO-74): "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs". Other ways it left in the clear, a push or an outward call, are named the same way. *Decider:* owner, decided (CO-74).
+
+**Q-SCRUB-4.** Are attached harnesses' own transcript files on disk redacted too? *Options:* (a) offered each time: the result names each harness store that holds the text and offers to redact it there; (b) always, automatically; (c) never touched, only named. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Offer it each time (Recommended)". Those stores belong to the harness, so the person chooses each time. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-5.** How long is a provisional hold? *Options:* (a) 7 days, then a redaction; (b) no hold. *Answer:* (b), no hold (CO-75): a new value is kept as written until the person answers, so nothing is held apart and nothing expires. *Decider:* peer review.
+
+**Q-SCRUB-6.** What does a marker show? *Options:* (a) the kind and 8 hex of the HMAC, only a pointer, the list matching by the whole HMAC, and the last 4 characters only in the person's own Settings, only for a vendor token of at least 20 characters; (b) the last 4 characters in the marker too. *Answer:* (a). A marker sits in the record and in every export; 4 characters of a short secret are a large part of it, and 32 bits collide among tens of thousands of markers. *Decider:* peer review.
+
+**Q-SCRUB-7.** How are false positives on hashes and UUIDs kept down, and how is the person asked? *Options:* (a) each rule's allowlist, an entropy threshold per kind, no ID on entropy alone, placeholders and example keys skipped, Keep remembered by HMAC, and one card a run recommending Redact only for vendor formats; (b) a model judging each match; (c) a card for each value. *Answer:* (a). A model call for each match sends what it judges to that model; a card for each value meets the alert fatigue that turned half a scanner's warnings into bypasses. *Decider:* peer review.
+
+**Q-SCRUB-8.** Which forms does `redact`, and the list, match? *Options:* (a) the exact string and its base64 at any offset, percent, hex, JSON, unicode and HTML escapes and UTF-16; (b) the exact string alone; (c) fuzzy matches too. *Answer:* (a). Those are the ways a value reappears in transcripts and tool output, and the ones real attacks use to get past masking; fuzzy matching would rewrite text that only resembles it. *Decider:* peer review.
+
+**Q-SCRUB-9.** Does `redact` ask before acting? *Options:* (a) it shows the count and asks once, then acts, with no hold; (b) it acts at once; (c) it asks for each place. *Answer:* (a). The person asked to redact; the count catches a slip, and one answer covers every place. *Decider:* peer review.
+
+**Q-SCRUB-10.** Is the terminal's scrollback cleared? *Options:* (a) no: the console draws on the alternate screen, which never enters the scrollback, and redraws from the redacted history, never sending ESC[3J, and the result names what the main screen and other programs keep; (b) cleared with ESC[3J, without asking; (c) ESC[3J after asking. *Answer:* (a). ESC[3J clears everything above, not only the value, which users of another harness objected to; iTerm2 asks before honoring it and GNU screen ignores it, so it can't be promised anyway. *Decider:* peer review.
+
+**Q-SCRUB-11.** Do ur's own credential formats and PEM private keys stay redacted automatically, without asking? *Options:* (a) yes: `urn_`, `ur-authkey-` (with any `#` bundle), `ur_sk_` and PEM private keys are redacted at seal and before sending, with no ask, as §16.7 does today, everything else asking first; (b) they ask too. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Yes, always redacted (Recommended)". They are always secret, and they protect the network. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-12.** May `redact` take a short or common string? *Options:* (a) yes, any string, as the owner said, one under 8 characters or found in more than 100 places showing a sample of its matches first, and one under 4 matched only where it stands alone; (b) a minimum of 8 characters. *Answer:* (a). A PIN is short; the sample and the standalone rule keep a slip from rewriting the person's history. *Decider:* peer review.
+
+**Q-SCRUB-13.** Does a call to an AP model carry the caveat? *Options:* (a) a note, not the caveat: AP is a TEE label, so the owner's caveat doesn't bind it, but its platform could read the text, which the note says; (b) the caveat, as for `none`; (c) nothing. *Answer:* (a). The owner's words name models neither in a TEE nor local, and AP is in a TEE; but §23.5 says its platform can read what it serves, so the person is told. *Decider:* peer review.
+
+**Q-SCRUB-14.** Are PEM blocks that hold no private key asked about? *Options:* (a) no: certificates, public keys and certificate requests are public by design, so they are no candidates; (b) yes, as every other match. *Answer:* (a). §16.7 redacts every PEM block today; asking about each certificate would teach the person to tap Keep without reading. *Decider:* peer review.
+
+**Q-SCRUB-15.** What does Drop do to a redaction's question? *Options:* (a) it keeps the values as written, "kept by you", the close saying "dropped"; (b) it closes the question, which comes back at the next sighting. *Answer:* (a). The owner kept only Finish and Drop (Q-THR-2), and a question that comes back after Drop would be a snooze. *Decider:* peer review.
+
+**Q-SCRUB-16.** Who may redact? *Options:* (a) only the person: `ur redact` on /dev/tty with no harness process among its ancestors, `/redact`, Redact in the apps, and their answers to the ask; (b) agents too, through a tool. *Answer:* (a). A redaction rewrites the record, so an agent that could redact could hide what it did, and an agent asked to clean up restates what it cleans. *Decider:* peer review.
+
+**Q-SCRUB-17.** Is a vendor-format token the person kept still kept from models without a TEE? *Options:* (a) no: Keep restores it fully, as written everywhere, models included; (b) yes: kept as written in history, but a model neither local nor in a TEE reads its marker, filled into calls to its own service. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "No, Keep means kept (Recommended)". Keep restores the value everywhere, models included, and should it then go to a model without a TEE, 37.10's caveat names where it went. *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-1.** Where does the human-only prompt appear? *Options:* (a) in ur's own dialog on the device the person is at: the app, the desktop's window, ur.io's page or the console's takeover, never an agent's terminal or a harness's chat; (b) in the terminal the command runs in. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "ur's own dialog where you are (Recommended)". *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-2.** Is a value reused? *Options:* (a) for one call by default, with "Use for this run" and "Save to my vault" offered in the dialog; (b) for the run by default; (c) never. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Ask each time, options to keep (Recommended)". *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-3.** Where may a value go? *Options:* (a) only to the destination its dialog shows: a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, within the enclave's egress, or the host of ur's own `service_call`, over TLS; never a model or a process on the person's phones and computers; (b) any bundled tool; (c) only a provider in a TEE, or a local process. *Answer:* (a). A login sends its password to the site itself, which is neither a TEE nor local, so what binds is the destination shown, where the fill runs and that no model receives it; `ur bash` runs only on enclaves (CO-76). *Decider:* peer review.
+
+**Q-HUMAN-4.** May a run no one attends ask? *Options:* (a) yes, as any approval does, through Needs you and then each device's rules, the call waiting; (b) no: it fails at once. *Answer:* (a). The call waits like an approval, a wait in Appendix K (K-100), and the agent does other work meanwhile. *Decider:* peer review.
+
+**Q-HUMAN-5.** What does a stand-in look like? *Options:* (a) `⟦ask:<kind>:<label>⟧` and `⟦secret:<name>⟧`, its label limited to safe characters, only in the fields a tool declares; (b) `{{ask:"<label>"}}`; (c) the owner's example, `<user password>`. *Answer:* (a). (b) meets Jinja, Go templates, Handlebars, 1Password and GitHub Actions, and needs escaped quotes in JSON; (c) is the shell's redirection and an HTML tag; and a placeholder substituted anywhere in free text was dropped where it was tried. *Decider:* peer review.
+
+#### 37.27 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A rule misses a token, or an encoding hides one | medium | a token stays in history | decoding before matching; the bench's synthetic corpus; `redact`; a rule update rescans history |
+| False positives crowd the asks | medium | asks ignored, or Keep tapped without reading | one card a run; Redact recommended for vendor formats alone; no ID on entropy alone; placeholders and example keys skipped; Keep remembered |
+| A new token, kept until answered, reaches a model without a TEE | high | in that provider's logs | the card says where it went already; the caveat and "Rotate it."; ur's formats always redacted; the owner's choice (CO-75) |
+| A planted instruction uses a marker to send a value away | medium | a leak | a fill only to the value's own service, never into a command; the refusal shown to the person; a tainted run's sending goes to the person |
+| A hijacked shell reads and sends a token directly | medium | a leak no redaction stops | stated plainly; outward rules, approvals and the enclave's egress |
+| A dialog phished | medium | a secret typed for an attacker's command | scheme, host and port shown and flagged; the run's task; the tainted warning; presence required; declined twice, refused |
+| An enclave command stores a value that an agent later reads | medium | a value in an agent's context | the redactor on every result; a sandbox user of its own; the dialog says what a command stores stays |
+| A redaction misses a copy: an old export, a device away, encrypted reasoning | medium | the value survives | every holder confirms; exports named; encrypted reasoning dropped; the read-back; K-101 |
+| A stolen redaction key lets a holder of the list test guesses at a short value | low | a short value guessed | the key never leaves the person's devices unsealed; human-only values leave no hash after their run; epochs |
+| A redaction removes text the person needed | low | lost text | the count and a sample first; the marker names its kind; only the person redacts |
+| Scanning a large vault is slow | medium | a redaction takes hours | postings first, then the index, then a background scan with a keyed prefilter on the device that holds the most, with progress |
+| A terminal or the system keeps a copy | high | the value on a screen elsewhere | the alternate screen; named in the result |
+
+#### 37.28 Phasing
+
+This section lands in the second pass, after entry 4, in three steps, the first of them its critical first pass, as §35.6 has it:
+
+1. **Redaction first.** The redactor with its rules and decoding, the list and its key, the run's ask as an open question (CO-75), ur's formats always, the live check before every model call with fills to each value's own service, `ur redact` and `/redact`, the rewrite of the vault with every holder's confirmation, the caveat, the console's redraw, and Settings › Privacy › Redacted.
+2. **Then human-only input**: stand-ins, the dialog on every surface with presence, `ur bash` and `enclave_exec` in enclaves with their sandbox user, `service_call`, reuse and saved secrets, and the skill's paragraph.
+3. **Then the rest**: Redact on selected text and re-rendering in the apps and on ur.io, attached harnesses' stores, teams' flags, rule updates' rescans, and the bench's corpus, paired lures and log audit.
+
+§19.4 counts the effort.
+
+### Changes to the current text
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The DESIGN.md and RECORD.md items come first, as of origin/sidecar 2d14215d, since no earlier entry changes either. The DESIGN-COMPUTE.md items quote the text with entries 1, 3 and 4 folded in: origin/sidecar 2d14215d, then entry 1's 121 items, entry 3's 114 and entry 4's 75. Each quote occurs once in its document. An item marked "entry 1's text", "entry 3's text" or "entry 4's text" quotes words that entry adds or changes, and changes them again. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one. The items run in each file's order. §37, above, goes in after §36 and before Appendix A; Appendix K's changes follow these items, in their own section.
+
+#### DESIGN.md
+
+1. **DESIGN.md §16.7, Redact before seal.** Replace:
+
+```text
+A vendored gitleaks rule subset (MIT), PEM blocks, JWTs, the `urn_`, `ur-authkey-` (with any `#` bundle) and `ur_sk_` formats, and high-entropy assignments become `[REDACTED:<rule>:<8 hex of HMAC(local key, value)>]`;
+```
+
+with:
+
+```text
+The `urn_`, `ur-authkey-` (with any `#` bundle) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once, the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before;
+```
+
+2. **DESIGN.md §16.7, shared writes.** Replace:
+
+```text
+shared writes refuse on a match.
+```
+
+with:
+
+```text
+shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).
+```
+
+3. **DESIGN.md §16.8, redaction.** After the paragraph that starts `- **Erasure.** The body (paths, commands, recipients, text)`, add:
+
+```text
+- **Redaction** (DESIGN-COMPUTE.md §37.9; CO-74). A member's redaction rewrites each entry of their vault that holds the value as an erasure does: a `redacted` entry, kind 63, holds the body with each occurrence replaced by its marker and names the entry it replaces by `ContentRef`; then an ERASE of the old body's key, which reaches every copy as above, and an `erasure` entry, reason 5, `redaction`. The old header stays in its writer's chain, so every chain still verifies, and readers show the replacement in its place. A team record entry is its admins' to redact, since an author can't erase one (RECORD.md section 8).
+```
+
+#### RECORD.md
+
+4. **RECORD.md section 5, file hashes.** Replace:
+
+```text
+file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as captured, before
+                   redaction (§16.7's ledger); InstructionFile.sha256 the same of that file
+```
+
+with:
+
+```text
+file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as sealed, after
+                   redaction, so no reader can test a guess at a redacted value against them, a later redaction
+                   taking them again in the entries it rewrites (DESIGN-COMPUTE.md §37.6, §37.9); §16.7's ledger
+                   keeps the bytes' own hashes in the device's restore point; InstructionFile.sha256 the same of
+                   that file
+```
+
+5. **RECORD.md section 6, `ChangedPath`.** Replace:
+
+```text
+bytes before_sha256 = 2; bytes after_sha256 = 3;  // §16.7's ledger; empty when absent or unknown
+```
+
+with:
+
+```text
+bytes before_sha256 = 2; bytes after_sha256 = 3;  // after redaction (section 5's file hashes); empty when absent or unknown
+```
+
+6. **RECORD.md section 6, `BlobBody`.** Replace:
+
+```text
+bytes sha256 = 3;                         // the bytes as captured, before redaction: the ledger's after_sha256
+```
+
+with:
+
+```text
+bytes sha256 = 3;                         // the bytes as sealed, after redaction: the change's after_sha256
+```
+
+#### DESIGN-COMPUTE.md: front matter and §2
+
+7. **Item 1 of the list of additions** (entry 4's text). Replace:
+
+```text
+until the person finishes or drops each (CO-72, §36).
+```
+
+with:
+
+```text
+until the person finishes or drops each (CO-72, §36). Tokens are found in history on the person's own devices, each new one asked about once and redacted everywhere at their word, and a person types a secret into a dialog only they can answer, which puts it straight into the tool that needs it (CO-74, CO-76, §37).
+```
+
+8. **Owner statements, the lead-in** (entry 4's text). Replace:
+
+```text
+and for CO-72 and CO-73 2026-12-07, in the order given.
+```
+
+with:
+
+```text
+and for CO-72 to CO-76 2026-12-07, in the order given.
+```
+
+9. **Owner statements, the table** (entry 4's text). After the row that starts `| CO-73 | Asked CO-72's questions one at a time`, add:
+
+```text
+| CO-74 | "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match). since the only history is in evs, scrubbing from history avoid having to rotate the tokens, etc. We should add this as a feature on the audit path, a local safety that avoid sensitive information ever leaking." Then, continuing: "also there should be a built in command "redact" that can take any string and redact it"; and: "redaction should remove it from the ui scrollback and the evs history"; and: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (2026-12-07) | §37.1 to §37.13, §37.21 to §37.28; Appendix K; §2.4, §2.5, §2.8, §7.2, §7.4 to §7.7, §7.11, §7.12, §15.1 to §15.4, §18, §19.1, §19.4, §21.6, §24.1, §24.2, §24.5, §24.6, §24.8, §24.9, §24.11, §24.13 to §24.15, §31.12, §32.4, §36.5, §36.6, §36.18; DESIGN §16.7, §16.8; Appendices A to I |
+| CO-75 | Asked CO-74's questions one at a time: Q-SCRUB-1 "Kept until you answer", not the recommended answer: a new token is stored and used as written until the person answers, and if they choose Redact, it's removed from history then; Q-SCRUB-2 "No, filled into tools locally (Recommended)"; then, asked whether ur's own credential formats (`urn_`, `ur-authkey-`, `ur_sk_`) and PEM private keys stay redacted automatically without asking, Q-SCRUB-11 "Yes, always redacted (Recommended)"; Q-SCRUB-4 "Offer it each time (Recommended)"; then, asked CO-76's questions, Q-HUMAN-1 "ur's own dialog where you are (Recommended)" and Q-HUMAN-2 "Ask each time, options to keep (Recommended)"; then, asked the question the research raised, Q-SCRUB-17 "No, Keep means kept (Recommended)"; and, asked to confirm Q-CTXH-10, "Yes, redact history (Recommended)" (2026-12-07) | the questions named, Q-CTXH-10 among them; §37.5, §37.7, §37.8, §37.13, §37.15, §37.18, §24.14; Appendices B, F and G |
+| CO-76 | "the harness should support a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs. this is similar to apple's "human only" input dialogs. the special human input should be integrated with bundled tools, so that a special standin can be added in the tool call that gets filled by user input, e.g. `ur tool <user password>` and the user password gets prompted and filled" Then, continuing: "also i propose we have `ur bash ...` to run bash commands, that also supports the direct to human replacements. `ur bash ...` would work only on enclaves" (2026-12-07) | §37.14 to §37.20; Appendix K; §2.4, §2.5, §7.4 to §7.6, §7.12, §15.1 to §15.4, §20.9; Appendices A to I |
+```
+
+10. **How to read, Codes** (entry 4's text). Replace:
+
+```text
+PAR §34, DUE §35, THR §36.
+```
+
+with:
+
+```text
+PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37.
+```
+
+11. **How to read, the invariants.** Replace:
+
+```text
+Compute invariants are IC-1 to IC-25 (§2.4).
+```
+
+with:
+
+```text
+Compute invariants are IC-1 to IC-27 (§2.4).
+```
+
+12. **How to read, the second pass** (entry 4's text). Replace:
+
+```text
+, entry 3 (CO-69, CO-70) adds §35, and entry 4 (CO-72) adds §36.
+```
+
+with:
+
+```text
+, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, and entry 6 (CO-74, CO-76) adds §37.
+```
+
+13. **Contents** (entry 4's text). After:
+
+```text
+- [36. No work left behind: open questions and unmerged work](#36-no-work-left-behind-open-questions-and-unmerged-work)
+```
+
+add:
+
+```text
+- [37. Redaction and human-only input](#37-redaction-and-human-only-input)
+```
+
+14. **§2.4, the invariants.** After the paragraph that starts `- **IC-25.** A run for an attached session`, add:
+
+```text
+- **IC-26.** A value on the person's redaction list as redact, and every match of URnetwork's credential formats or a PEM private key, reaches no model call's context, record entry, event or screen once the redactor has seen it, in any form it decodes; the Harness puts it back only into ur's own call to the value's own service, never into a command, and a value sealed before it was listed is rewritten on every holder of the person's history (§37.8, §37.9).
+- **IC-27.** A human-only value is typed only into ur's own dialog, behind the person's presence, and reaches only the command its call runs in the person's attested enclave, sealed to that enclave and passed on an fd or stdin to a process the agents' processes can't trace or read, or the one host the dialog names, in a `service_call` ur's daemon sends over TLS: never a model, an environment variable, a record entry, a log, a transcript, a screen, a harness's own tool or a process on the person's phones and computers (§37.15, §37.16).
+```
+
+15. **§2.5, key custody.** After the row that starts `| A connection's OAuth credentials: refresh tokens, per platform where`, add:
+
+```text
+| A member's redaction key, K_r (§37.6) | 32 random bytes in an owner-bound `secret` repo of the member's, sealed again inside it to the ReaderKey of each of their consented devices, their agents' enclaves among them, as `S_m` is, with epochs, each old epoch's key kept to match its entries | the member's devices and enclaves; with the list as well, a guess at a short value can be tested, never a value read |
+| A saved human-only value (§37.18) | its own owner-bound `secret` repo, sealed again inside to the ReaderKeys of the member's devices that use it, their enclaves among them; a device's memory or an enclave's daemon during the call it fills | as a connection's credentials: the member's devices and enclaves |
+```
+
+16. **§2.8, what servers learn** (entry 4's text). After the paragraph that starts `Open threads (§36) add nothing to these lists.`, add:
+
+```text
+Redaction and human-only input (§37) add nothing to these lists. The redaction list and its replacements are record kinds 62 and 63 in the person's vault, sealed on the device, and a redaction's erasures and new entries reach a store together, so a store learns that the person rewrote that many entries at that time, never what; a human-only value crosses URnetwork's network only sealed to the person's attested enclave, or inside a `service_call`'s TLS to its host (§37.23).
+```
+
+#### §7
+
+17. **§7.2, the requirements** (entry 4's text). After the row that starts `| R-HARN-20 |`, add:
+
+```text
+| R-HARN-21 | What looks like a credential is found in history on the person's own devices, each new value asked about once and remembered by a keyed hash, a value the person redacts removed from all their history and the screens and never read by a model again; and a person gives a tool a secret through a dialog only they can answer, the value going to that call alone, never to a model, a log or a screen | CO-74; CO-76 |
+```
+
+18. **§7.4, the loop's table, after the Left open row** (entry 4's text). After the row that starts `| Left open | (ours) before a run ends`, add:
+
+```text
+| Secrets | (ours) before each model call, the person's prompts and every tool result pass the redactor: ur's own credential formats and the values the person chose to redact become markers, and a new value is kept as written and asked about once (CO-75); streamed output holds back its tail until the redactor has seen it; at execution a marker is put back only into ur's own call to its value's own service, and a stand-in is filled from the person's human-only dialog (§37.7, §37.8, §37.16) |
+```
+
+19. **§7.5, `bash`.** Replace:
+
+```text
+output caps 256 KiB a stream |
+```
+
+with:
+
+```text
+output caps 256 KiB a stream; in an enclave, a stand-in in its command is filled from the person's human-only dialog on an fd or stdin, never an environment variable, the command run as a sandbox user of its own; a marker is never filled into a command; its output is redacted (§37.8, §37.16, §37.17) |
+```
+
+20. **§7.5, `ssh_exec`.** Replace:
+
+```text
+| §12: one command, structured stdout, stderr and exit code |
+```
+
+with:
+
+```text
+| §12: one command, structured stdout, stderr and exit code; stand-ins as `bash`'s, to the person's own enclave alone (§37.16) |
+```
+
+21. **§7.5, `service_call`.** Replace:
+
+```text
+| one HTTPS call to a connection's API hosts; the daemon attaches the token, which the agent never sees |
+```
+
+with:
+
+```text
+| one HTTPS call to a connection's API hosts; the daemon attaches the token, which the agent never sees, fills a stand-in in the request for that call alone, to the host named in the person's dialog, and fills a marker only where the host is its value's own service (§37.8, §37.16) |
+```
+
+22. **§7.5, stand-ins and markers.** After the paragraph that starts `` **Every tool** (CO-67) also takes `background: true` ``, add:
+
+```text
+**Stand-ins and markers** (CO-74, CO-76). A call's string arguments may hold a stand-in, `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧`, which `bash` and `ssh_exec` in the person's own enclave and `service_call` fill from the person's human-only dialog, in the fields each declares, every other tool refusing one before anything is asked (§37.14 to §37.18); and markers, `[REDACTED:<rule>:<8 hex>]`, which the Harness puts back from the run's fills only into ur's own call to the value's own service, `service_call` or `web_fetch`, never into a command, any other destination keeping the marker and the person seeing the refusal (§37.8). The record, the events and the screen keep both as written, never the values.
+```
+
+23. **§7.6, the events' table** (entry 4's text). After the row that starts `` | `thread` | sidecar | ``, add:
+
+```text
+| `redaction` | sidecar | a value found, asked about, decided or redacted: its kind, the last 4 characters of a token of at least 20, where it was found, how many places hold it, the holders still to confirm, and where it already went (§37.10); never the value | the ask's card in its run, `redact`'s count and result, and Settings › Privacy (DESIGN-UI.md T38 to T40, CN10) |
+| `human_input` | sidecar | a stand-in waiting, answered or declined: its label and kind, the call it fills, where the value goes, the run, its agent and taint, and how it was filled; never the value (§37.15, §37.17) | ur's own human-only dialog on the device the person is at, which the sdk's `HumanInputs()` answers, never a `ui_response`; an item in Needs you (DESIGN-UI.md T42, CN11) |
+```
+
+24. **§7.7, redaction before seal.** Replace:
+
+```text
+- Redaction before seal (DESIGN §16.7) applies to every entry, as to any run.
+```
+
+with:
+
+```text
+- Redaction before seal (DESIGN §16.7) applies to every entry, as to any run, as §37 sets it: ur's own credential formats and the values the person chose to redact become markers, any other match is kept as written and asked about once (CO-75), and a value redacted later is rewritten wherever it was sealed (§37.9).
+```
+
+25. **§7.11, `/redact`.** After the paragraph that starts `` `/guide` shows it again. ``, add:
+
+```text
+`/redact` redacts a string from the person's history and the screens (§37.12): alone, it opens a masked field (DESIGN-UI.md CN10); with a string after it, it redraws the prompt's line without it; neither is ever kept in the prompt history or the record. Once a redaction is done, the console redraws its alternate screen from the redacted history, never sending ESC[3J, and the result names what the terminal's main screen and other programs keep (§37.11). A run's human-only prompt opens as a takeover with a masked field (§37.15; DESIGN-UI.md CN11).
+```
+
+26. **§7.12, redaction and human-only input.** After the paragraph that starts `**The record.** A run lands in the agent record`, add:
+
+```text
+**Redaction and human-only input** (CO-74, CO-76). A session's transcript and hook payloads pass the redactor at ingest, before seal; its own model's calls count for a redaction's caveat, from what the transcript shows, and since the session's harness calls its own provider, a printed token has usually left before ingest sees it, so its redactions usually carry the caveat; and its many stores, the transcript JSONL among them, are named and offered for redaction each time (§37.13, Q-SCRUB-4). Its agent gets a secret through `ur bash` and ur's MCP tools, which run the command in the person's enclave, not on the device that holds the session, the person typing the value into ur's own dialog where they are, never the session's terminal, and the output coming back redacted (§37.19).
+```
+
+27. **§7.17, phasing** (entry 4's text). After:
+
+```text
+No work left behind (CO-72) comes in the second pass after them, in §36.23's three steps.
+```
+
+add:
+
+```text
+
+Redaction and human-only input (CO-74, CO-76) come in the second pass after it, in §37.28's three steps.
+```
+
+#### §15 to §21
+
+28. **§15.1, `ur redact`, `ur bash`** (entry 4's text). After the row that starts `` | `ur threads folders`, `ur threads add <dir>`, `ur threads remove <dir>` | ``, add:
+
+```text
+| `ur redact [<string>]` | §37.12: redacts a string from all of the person's history and the screens: with no argument it reads the string from /dev/tty without echo, and with one it warns that the shell may keep it; shows how many places hold it, and asks once; refused to a caller with a harness process among its ancestors (DESIGN §5.8) |
+| `ur redactions [--json]`, `ur redactions redact <id>`, `ur redactions keep <id>` | §37.7: the redaction list's asks and decisions, each with where its value already went; `redact` and `keep` answer an ask, or change a decision, each read from /dev/tty and refused to a caller with a harness process among its ancestors |
+| `ur secrets [ls]`, `ur secrets add <name>`, `ur secrets rm <name>` | §37.18: the person's saved human-only values by name; `add` reads the value from /dev/tty without echo; each refused to a caller with a harness process among its ancestors |
+| `ur bash [--enclave <name>] [--] <command>` | §37.16: one command, run with bash in the person's enclave, their agents' enclave by default, as `enclave_exec` runs it, stand-ins filled from the person's human-only dialog on an fd or stdin, as a sandbox user of its own, and its output redacted; refused anywhere but on the person's enclaves, naming why (CO-76) |
+```
+
+29. **§15.2, `enclave_exec`.** Replace:
+
+```text
+| `ssh_exec` to an enclave the session's sidecar may reach |
+```
+
+with:
+
+```text
+| `ssh_exec` to an enclave the session's sidecar may reach; a stand-in in its command filled from the person's human-only dialog, in their own enclave alone, on an fd or stdin as a sandbox user of its own, and its output redacted (§37.16, §37.17) |
+```
+
+30. **§15.2, `service_call`.** Replace:
+
+```text
+| §25.9's tool under §25.10's classes; no `connection_request`, which only a person in the apps or at the terminal can answer (Q-CONN-12) |
+```
+
+with:
+
+```text
+| §25.9's tool under §25.10's classes; no `connection_request`, which only a person in the apps or at the terminal can answer (Q-CONN-12); a stand-in in its request filled from the person's human-only dialog, the host named there (§37.16) |
+```
+
+31. **§15.3, the sdk** (entry 4's text). After:
+
+```text
+                                                        // AddListener(...): thread events (§7.6)
+```
+
+add:
+
+```text
+func (self *Sidecar) Redactions() *SidecarRedactions    // §37: List(json) json, the list's asks and
+                                                        // decisions with where each value went;
+                                                        // Decide(id, "redact"|"keep") error; Preview(text)
+                                                        // json, the count and a sample of the places
+                                                        // that hold it; Redact(previewId) json; each
+                                                        // the person's own act in the app's UI; Secrets()
+                                                        // json and EraseSecret(name) error;
+                                                        // AddListener(...): redaction events (§7.6)
+func (self *Sidecar) HumanInputs() *SidecarHumanInputs  // §37.15: AddListener(...): human_input requests,
+                                                        // which the app shows in its own dialog;
+                                                        // Submit(id, valueBytes, keep) error, keep "call",
+                                                        // "run" or "save", and Cancel(id) error, the
+                                                        // person's own acts in the app's UI, never an
+                                                        // RPC answer; the value sealed at once
+```
+
+32. **§15.4, the apps** (entry 4's text). After the paragraph that starts `**No work left behind** (CO-72, UI-45). The bot tab's top row`, add:
+
+```text
+**Redaction and human-only input** (CO-74, CO-76). The redactor's ask shows as one card a run, and under Waiting on you in the review: each new value with its surroundings, masked, where it already went, and Redact and Keep, Redact recommended for vendor formats alone; Redact on selected text, in any run, shows the count and redacts, the result naming where the text went and what no program reaches; Settings › Privacy lists the redaction list and the saved secrets, from `Redactions()`. A human-only prompt opens as the app's own dialog, from `HumanInputs()`, with the label as the agent's words, the run's task, the call, where the value goes, scheme, host and port flagged or the enclave with its egress, a masked field in the platform's secure field, and Use for this run and Save to my vault; Submit is the person's approval, and always needs the device's own presence check. Every surface re-renders an open run once a redaction is done (§37.7 to §37.18; DESIGN-UI.md T38 to T42).
+```
+
+33. **§18, the table** (entry 4's text). After the row that starts `| No work left behind (CO-72) |`, add:
+
+```text
+| Redaction and human-only input (CO-74, CO-76) | INTEGRATION.md's SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10: each kind found, in prompts, results and transcripts, decoded forms included; ur's formats always redacted; a run's new values kept and asked about on one card, with no expiry; Redact rewriting all history, on every holder, encrypted reasoning dropped, and Keep remembered on another device as kept by you; models reading markers, values filled only into calls to their own services; the caveat for a model without a TEE and for a push; an attached harness's transcript and the offer for its files; `ur redact`, `/redact` and Redact on selected text, encoded forms, the console's alternate screen redrawn and the other screens; a rule update's rescan; teams; exports; memory, threads and the index; Coverage and the bench; a stand-in filled from the dialog and never logged, its echo redacted, Cancel, reuse and saved secrets; `ur bash` in enclaves alone, on an fd as a sandbox user, out of argv and the environment; an attached session through `ur bash`; the dialog on the right device, presence required; a tainted run's warning and a flagged host; a run no one attends; and the log audit at zero, with paired lures |
+```
+
+34. **§19.1, the second pass** (entry 4's text). After the paragraph that starts `**No work left behind** (CO-72). In the second pass`, add:
+
+```text
+**Redaction and human-only input** (CO-74, CO-76). In the second pass, after entry 4's open threads, in three steps (§37.28): first redaction, the redactor, the list, the ask, the live check, `redact`, the rewrite of the vault and the caveat, on M11's loop and M3's record; then human-only input, stand-ins, the dialog, `ur bash` in enclaves (M14) and saved secrets; then the apps' Redact on selection, attached harnesses' files, teams, rule updates and the bench.
+```
+
+35. **§19.4, effort** (entry 4's text). After the paragraph that starts `No work left behind (CO-72) adds about`, add:
+
+```text
+Redaction and human-only input (CO-74, CO-76) add about 9 to 14.75 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, redaction: the redactor and its rules with their decoding, the list with its key and epochs, record kinds 62 and 63, and the live check before model calls with its held-back tail and fills to each value's own service 1.75-2.75; the ask as an open question, its card and the caveat read from the record 0.75-1.25; the rewrite of history, the erasures, the index's closures, every holder's purge and confirmation 1.5-2.5; `redact` on every surface with its encoded forms and scan 0.75-1.25; and the screens 0.25-0.5. Then human-only input: stand-ins and their filling in enclaves and `service_call`, `ur bash` with its sandbox user and process namespace 1.25-1.75; the dialog on every surface with the presence prompt 0.75-1.25; and reuse with saved secrets 0.5-0.75. Last, attached harnesses' files and skills, teams' flags, exports and rule updates 0.75-1.25; and the bench's corpus, the log audit and Coverage 0.75-1.5. So the whole, with the second pass's CO-67, CO-69, CO-72, CO-74 and CO-76, is about 150.25 to 215.
+```
+
+36. **§20.9, the skill.** After:
+
+```text
+- the record: your run is recorded; nothing you need to do
+```
+
+add:
+
+```text
+- secrets: never ask the person to type a password, token or code in the chat; write a stand-in where
+  the value goes, in ur bash or a tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧;
+  the person types it into sidecar's own dialog, and only the command gets it; ur bash runs in the
+  person's enclave; you see the stand-in, never the value, and a value in a result shows as
+  [REDACTED:…], which sidecar fills only into a call to the value's own service
+```
+
+37. **§21.6, before sending.** Replace:
+
+```text
+(email addresses, phone numbers) both;
+```
+
+with:
+
+```text
+(email addresses, phone numbers) both, a value the person kept as not secret passing (§37.7);
+```
+
+#### §24
+
+38. **§24.1, what stays out.** Replace:
+
+```text
+web search results; matches of DESIGN §16.7's secret rules; and details
+```
+
+with:
+
+```text
+web search results; URnetwork's credential formats and the values the person chose to redact, which DESIGN §16.7's redaction marks (§37); and details
+```
+
+39. **§24.2, R-CTXH-7.** Replace:
+
+```text
+| R-CTXH-7 | CO-26's footing for search results, DESIGN §16.7's secret rules and `keep: false` still bind what is kept
+```
+
+with:
+
+```text
+| R-CTXH-7 | CO-26's footing for search results, DESIGN §16.7's redaction as §37 sets it, and `keep: false` still bind what is kept
+```
+
+40. **§24.5, versioning.** Replace:
+
+```text
+Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them.
+```
+
+with:
+
+```text
+Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them; a redaction replaces one only as an erasure does, a `redacted` entry standing in its place (§37.9).
+```
+
+41. **§24.6, the check.** Replace:
+
+```text
+           against request_sha256, and each part the device holds against its own sha256: equal is verified; an
+           erased node, a pruned part, or a node whose body is withheld or dropped (24.5), reads as unverifiable
+```
+
+with:
+
+```text
+           against request_sha256, and each part the device holds against its own sha256: equal is verified; an
+           erased node, a redacted one (§37.9), a pruned part, or a node whose body is withheld or dropped
+           (24.5), reads as unverifiable
+```
+
+42. **§24.8, the gateway.** After:
+
+```text
+search     the hosted search's results are stubs wherever they appear (24.9)
+```
+
+add:
+
+```text
+redact     its items pass the redactor before they are sealed, as a transcript's do (§37.5); the gateway
+           forwards a request as the harness wrote it, since the harness's model reads its own context
+           (§37.13)
+```
+
+43. **§24.9, the person's redaction rules.** Replace:
+
+```text
+DESIGN §16.7's secret rules (its gitleaks subset, PEM blocks, JWTs, URnetwork's key formats and high-entropy assignments) apply to every node, blob and transcript line before it is sealed, a marker standing where a match was.
+```
+
+with:
+
+```text
+DESIGN §16.7's redaction, as §37 sets it, applies to every node, blob and transcript line before it is sealed: URnetwork's key formats and PEM private keys, and the values the person chose to redact, become markers, any other match of the secret rules is kept as written and asked about once (§37.7), and a value redacted later is rewritten wherever it was sealed (§37.9).
+```
+
+44. **§24.11, privacy.** Replace:
+
+```text
+IC-19 states the rule.
+```
+
+with:
+
+```text
+IC-19 states the rule. A redaction (§37.9) adds no field either: its erasures and new entries arrive together, so evs can tell that the person rewrote that many entries at that time, never what.
+```
+
+45. **§24.13, D-CTXH-7.** Replace:
+
+```text
+**D-CTXH-7 (proposed).** Web search results, matches of DESIGN §16.7's secret rules and `keep: false` details stay out
+```
+
+with:
+
+```text
+**D-CTXH-7 (proposed).** Web search results, the values DESIGN §16.7's redaction marks (§37) and `keep: false` details stay out
+```
+
+46. **§24.13, D-CTXH-11.** Replace:
+
+```text
+**D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's secret rules but not
+```
+
+with:
+
+```text
+**D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's redaction, as §37 sets it, but not
+```
+
+47. **§24.14, Q-CTXH-10.** Replace:
+
+```text
+*Answer:* (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner.
+```
+
+with:
+
+```text
+*Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Yes, redact history (Recommended)", confirming CO-74's "we should automatically scrub things that look like api tokens from the history". Since CO-75, URnetwork's key formats and PEM private keys are redacted before every seal, and any other match once the person chooses to, a new one kept as written until they answer (§37.7); a secret in the record is a secret on every device that opens the run and in every export, a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives (§37.8). Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner, decided (CO-75).
+```
+
+48. **§24.15, the risks.** Replace:
+
+```text
+DESIGN §16.7's rules and the person's `pii` setting; erasure;
+```
+
+with:
+
+```text
+DESIGN §16.7's rules and the person's `pii` setting; `redact`, which rewrites every copy (§37.9, §37.12); erasure;
+```
+
+#### §31 to §36
+
+49. **§31.12, what gets in.** Replace:
+
+```text
+so no planted instruction becomes a standing rule.
+```
+
+with:
+
+```text
+so no planted instruction becomes a standing rule. No entry keeps a credential: an entry passes the redactor as any record entry does, and a value asked about and not yet kept is written as its marker, so no token is ever remembered (§37.7).
+```
+
+50. **§32.4, redacted values.** After the paragraph that starts `**Mail and the record.** The index holds a message's extracted text`, add:
+
+```text
+**Redacted values** (CO-74). `rg`'s results pass the redactor as every tool result does, so a value the person chose to redact prints as its marker, though a file they keep may still hold it (§37.8, §37.12); `redact` finds a string in EVS files with this engine and the index, which narrows as it does here (§37.12).
+```
+
+51. **§36.5, the kinds** (entry 4's text). Replace:
+
+```text
+          one the person asked that the result left unanswered (36.6); work: unmerged work in a repository,
+```
+
+with:
+
+```text
+          one the person asked that the result left unanswered (36.6), or the redactor's question about a
+          value it found (§37.7); work: unmerged work in a repository,
+```
+
+52. **§36.6, the redactor's questions** (entry 4's text). After:
+
+```text
+          which had it in view; or by Drop; never by silence or age, and no answer is ever taken from a card
+          left unanswered
+```
+
+add:
+
+```text
+redacted  the redactor's question about a value it found (§37.7): its card answers it, Redact or Keep, and
+          Drop keeps the value as written, remembered as kept; it never expires and has no default
+```
+
+53. **§36.18, who sees what** (entry 4's text). Replace:
+
+```text
+A thread holds names, counts, commit ids, paths and the agent's words, never a file's contents.
+```
+
+with:
+
+```text
+A thread holds names, counts, commit ids, paths and the agent's words, never a file's contents, and its words pass the redactor as any record entry's do (§37.5).
+```
+
+#### Appendices A to I
+
+Appendix G's counts keep entry 4's way of counting, adding this entry's settled questions, and Q-CTXH-10, which the owner decided (CO-75), to entry 4's numbers: 101 open, and 101 settled. The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
+
+54. **Appendix A, the count** (entry 4's text). Replace:
+
+```text
+Every D- item, 377 in all
+```
+
+with:
+
+```text
+Every D- item, 398 in all
+```
+
+55. **Appendix A, after D-THR-15** (entry 4's text). After the row that starts `| D-THR-15 | §36 |`, add:
+
+```text
+| D-SCRUB-1 | §37 | The redactor, code alone, finds vendor formats, ur's formats, PEM private keys and generic kinds, signed URLs, query secrets, cookies, secret-named variables' values and key pairs among them, decoding first, everywhere history is kept, on the person's devices before seal; never IDs on entropy alone, placeholders or example keys; versioned rules. |
+| D-SCRUB-2 | §37 | The redaction list, record kind 62, remembers each value by its whole HMAC under the person's redaction key, with epochs, never the value; the marker's 8 hex only point; RECORD.md's file hashes taken after redaction. |
+| D-SCRUB-3 | §37 | A run's new values are kept as written until the person answers, asked on one card, an open question of §36 with no expiry or default, Redact recommended for vendor formats alone; ur's formats and PEM private keys always redacted. |
+| D-SCRUB-4 | §37 | A value on the list is handled by its decision everywhere, on every device, without asking again. |
+| D-SCRUB-5 | §37 | Before every model call a listed value becomes its marker, streamed tails and side paths included, put back only into ur's own call to its own service, never a command; other destinations refused, shown to the person; no stop for a hijacked shell. |
+| D-SCRUB-6 | §37 | Redact rewrites every place of the person's history, denied calls included, code alone: kind 63 replacements, old bodies erased, encrypted reasoning dropped, copies purged everywhere, done when every holder confirms. |
+| D-SCRUB-7 | §37 | Every redaction names where the text already went: the owner's caveat for a model neither local nor in a TEE, a note for AP, each other way it left, "Rotate it." for a token. |
+| D-SCRUB-8 | §37 | An attached harness's transcript is redacted at ingest, its model's calls count for the caveat, which its sessions usually carry, and its many stores are offered each time. |
+| D-SCRUB-9 | §37 | Keep and Drop record a value as kept by you, never as proof it isn't secret, kept everywhere, models included; Settings lists every decision, with Redact instead. |
+| D-SCRUB-10 | §37 | `redact`, the person's alone on every surface, takes any string without echo, with its encoded forms, shows the count, asks once and redacts; files in EVS named, not rewritten. |
+| D-SCRUB-11 | §37 | Each team member has their own list and key; team record entries that hold the value are flagged to the team's admins, and to another author, never with the value. |
+| D-SCRUB-12 | §37 | Coverage counts values, asks, redactions, fills and stand-ins; the bench's seeded corpus measures misses and false positives by rule. |
+| D-SCRUB-13 | §37 | The console redraws its alternate screen, never sending ESC[3J; the apps and ur.io re-render; what no program reaches is named. |
+| D-HUMAN-1 | §37 | A stand-in is `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧`, a safe label, only in a tool's declared fields, in brackets no shell, data format or template language reads. |
+| D-HUMAN-2 | §37 | The value is typed into ur's own dialog where the person is, showing the agent's words, the run's task and where the value goes, flagged; Submit approves the call and needs the person's presence; Cancel declines it; a run no one attends waits. |
+| D-HUMAN-3 | §37 | A value fills only a command in the person's attested enclave, sealed to it and passed on an fd or stdin to a sandbox user the agents can't trace or read, or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves. |
+| D-HUMAN-4 | §37 | Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; its hash on the run's list redacts an echo, a transformed one getting the caveat. |
+| D-HUMAN-5 | §37 | One call by default; "Use for this run" until the run ends or 8 hours pass; "Save to my vault" in an owner-bound `secret` repo, bound to its destination, one confirmation a run. |
+| D-HUMAN-6 | §37 | An attached harness's agent uses `ur bash` and ur's MCP tools, never its own shell; the core skill and the guided prompt teach it. |
+| D-HUMAN-7 | §37 | The dialog names the destination and the asking agent, warns in a tainted run, never lets the classifier answer, and refuses a stand-in declined twice. |
+| D-HUMAN-8 | §37 | Coverage and the bench count stand-ins asked, answered and declined, and values seen in a log, which must be zero; paired lures and log-in-first pages scored from what was submitted. |
+```
+
+56. **Appendix B, the count** (entry 4's text). Replace:
+
+```text
+Every Q- item, 316 in all
+```
+
+with:
+
+```text
+Every Q- item, 338 in all
+```
+
+57. **Appendix B, Q-CTXH-10.** Replace:
+
+```text
+| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner |
+```
+
+with:
+
+```text
+| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a), decided by the owner (CO-75): "Yes, redact history (Recommended)": URnetwork's key formats and PEM private keys before every seal, any other match once the person chooses to; a rebuild marks each redaction, and a continued agent reads the secret again where it lives. `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner, decided (CO-75) |
+```
+
+58. **Appendix B, after Q-THR-12** (entry 4's text). After the row that starts `| Q-THR-12 | §36 |`, add:
+
+```text
+| Q-SCRUB-1 | §37 | Before the person answers, is a new token redacted or kept? | (b), decided by the owner (CO-75): "Kept until you answer": stored and used as written until the person answers, Redact then removing it from history. | owner, decided (CO-75) |
+| Q-SCRUB-2 | §37 | Do models see a value the person chose to redact? | (a), decided by the owner (CO-75): "No, filled into tools locally (Recommended)": the marker, its value put back for one tool call where it belongs. | owner, decided (CO-75) |
+| Q-SCRUB-3 | §37 | Is the person told when a value already left their devices in the clear? | (a), decided by the owner's words (CO-74): the caveat for each model neither in a TEE nor local, each other way named, "Rotate it." for a token. | owner, decided (CO-74) |
+| Q-SCRUB-4 | §37 | Are attached harnesses' own transcript files redacted too? | (a), decided by the owner (CO-75): "Offer it each time (Recommended)". | owner, decided (CO-75) |
+| Q-SCRUB-5 | §37 | How long is a provisional hold? | (b): no hold (CO-75); nothing is held apart, and nothing expires. | peer review |
+| Q-SCRUB-6 | §37 | What does a marker show? | (a): the kind and 8 hex of the HMAC, only a pointer; the last 4 characters only in the person's Settings, for a vendor token of at least 20. | peer review |
+| Q-SCRUB-7 | §37 | How are false positives on hashes and UUIDs kept down, and how is the person asked? | (a): allowlists, per-kind entropy, no ID on entropy alone, placeholders skipped, Keep remembered, one card a run recommending Redact for vendor formats alone. | peer review |
+| Q-SCRUB-8 | §37 | Which forms does `redact`, and the list, match? | (a): the exact string and its base64 at any offset, percent, hex, JSON, unicode and HTML escapes and UTF-16. | peer review |
+| Q-SCRUB-9 | §37 | Does `redact` ask before acting? | (a): it shows the count and asks once, then acts, with no hold. | peer review |
+| Q-SCRUB-10 | §37 | Is the terminal's scrollback cleared? | (a): no; the console redraws its alternate screen, never sending ESC[3J, and names what the main screen and other programs keep. | peer review |
+| Q-SCRUB-11 | §37 | Do ur's own credential formats and PEM private keys stay redacted automatically? | (a), decided by the owner (CO-75): "Yes, always redacted (Recommended)"; everything else asks first. | owner, decided (CO-75) |
+| Q-SCRUB-12 | §37 | May `redact` take a short or common string? | (a): any string; under 8 characters or in more than 100 places, a sample of its matches first; under 4, only where it stands alone. | peer review |
+| Q-SCRUB-13 | §37 | Does a call to an AP model carry the caveat? | (a): a note, since AP is a TEE label whose platform could read the text. | peer review |
+| Q-SCRUB-14 | §37 | Are PEM blocks that hold no private key asked about? | (a): no; certificates, public keys and requests are public by design. | peer review |
+| Q-SCRUB-15 | §37 | What does Drop do to a redaction's question? | (a): it keeps the value as written, remembered as kept, the close saying "dropped". | peer review |
+| Q-SCRUB-16 | §37 | Who may redact? | (a): only the person; no agent, MCP tool or classifier. | peer review |
+| Q-SCRUB-17 | §37 | Is a vendor-format token the person kept still kept from models without a TEE? | (a), decided by the owner (CO-75): "No, Keep means kept (Recommended)": Keep restores it everywhere, models included, and the caveat names where it then goes. | owner, decided (CO-75) |
+| Q-HUMAN-1 | §37 | Where does the human-only prompt appear? | (a), decided by the owner (CO-75): "ur's own dialog where you are (Recommended)". | owner, decided (CO-75) |
+| Q-HUMAN-2 | §37 | Is a value reused? | (a), decided by the owner (CO-75): "Ask each time, options to keep (Recommended)": one call, with "Use for this run" and "Save to my vault". | owner, decided (CO-75) |
+| Q-HUMAN-3 | §37 | Where may a value go? | (a): only to the destination its dialog shows, a command in the person's attested enclave within its egress, or the host of ur's `service_call`; never a model or a process on the person's phones and computers. | peer review |
+| Q-HUMAN-4 | §37 | May a run no one attends ask? | (a): yes, as any approval does, the call waiting (K-100). | peer review |
+| Q-HUMAN-5 | §37 | What does a stand-in look like? | (a): `⟦ask:<kind>:<label>⟧` and `⟦secret:<name>⟧`, a safe label, only in declared fields. | peer review |
+```
+
+59. **Appendix C, after Waiting on others** (entry 4's text). After the row that starts `| Waiting on others |`, add:
+
+```text
+| Caveat (a redaction's) | where a redacted text already went in the clear, a model neither local nor in a TEE above all, named on the redaction with "Rotate it." for a token (§37.10) |
+| Fills (a run's) | the values a run's markers stand for, kept in its sealed memory until it ends, put back only into ur's own call to the value's own service (§37.8) |
+| Human-only dialog | ur's own prompt, on the device the person is at, where they type the value a stand-in asks for; no model, agent or harness reads it (§37.15) |
+| Redact | the person's act that removes a value from all their history and the screens, leaving its marker; `redact` takes any string (§37.9, §37.12) |
+| Redaction key | K_r, the person's key for the list's hashes and the markers' 8 hex, in an owner-bound `secret` repo (§37.6) |
+| Redaction list | record kind 62: each value the redactor met or the person named, by its whole keyed hash, with its decision, asked, redact or kept by you (§37.6) |
+| Saved secret | a human-only value the person saved, in its own owner-bound `secret` repo, filling `⟦secret:<name>⟧` after one confirmation a run (§37.18) |
+| Stand-in | `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧` in a field a tool declares, which ur fills with a value the person typed (§37.14) |
+```
+
+60. **Appendix D, §16.7's secret rules.** After the row that starts `` | §16.7 Redact before seal, `record.redact.pii` ``, add:
+
+```text
+| §16.7 Redact before seal, the secret rules | every match becomes a marker at seal, with no ask; shared writes refuse on a match | URnetwork's formats and PEM private keys always, with no ask; any other match once the member chooses to redact it, a new one sealed as written and asked about once, the decision kept by its keyed hash; a value redacted later rewritten everywhere; the marker's HMAC under the member's redaction key; shared writes refuse a match the member hasn't kept; a tagged sidecar, which holds no key, redacts every match; certificates and public keys no candidates (CO-74, CO-75) | §37.5 to §37.9 |
+```
+
+61. **Appendix D, RECORD.md's file hashes.** After the row that starts `| §16.7 Redact before seal, the secret rules`, add:
+
+```text
+| RECORD.md section 5's file hashes | `before_sha256`, `after_sha256` and `BlobBody.sha256` of the bytes as captured, before redaction, kept in the team record | of the bytes as sealed, after redaction, so no reader can test a guess at a redacted value against them; taken again by a redaction; the restore point keeps the bytes' own (CO-74) | §37.6, §37.9 |
+```
+
+62. **Appendix D, the record kinds** (entry 4's text). After the row that starts `` | §16.7's record kinds (RECORD.md section 6.3) | 60 `program_share` the last | ``, add:
+
+```text
+| §16.7's record kinds (RECORD.md section 6.3) | 61 `thread` the last | also 62 `redaction`, an entry of the redaction list, each change a version naming the one before, written only by the daemon or the sdk and outside every `audit` block; and 63 `redacted`, an entry's body with its markers in place of a value, naming the entry it replaces by `ContentRef`; and `ErasureBody`'s reason 5, `redaction` | §37.6, §37.9 |
+```
+
+63. **Appendix D, owner/DECISIONS.md** (entry 4's text). Replace:
+
+```text
+| CO-56 to CO-73 entered as numbered owner decisions | front matter |
+```
+
+with:
+
+```text
+| CO-56 to CO-76 entered as numbered owner decisions | front matter |
+```
+
+64. **Appendix E, sources** (entry 4's text). After the paragraph that starts `**No work left behind (2026-12-07).**`, add:
+
+```text
+**Redaction and human-only input (2026-12-07).** For §37. Notes: `research_notes/Redaction and human-only input/findings.md`. Papers: those §37.4 names, each with a notes file in factury's research/papers.
+```
+
+65. **Appendix F, after CO-73** (entry 4's text). After the row that starts `| CO-73 | the owner's answers to CO-72's questions`, add:
+
+```text
+| CO-74 | a token that appears in a run is asked about once, and once redacted is gone from all the person's history and screens, with the person told where it already went; e.g. a GitHub token a test prints is kept until the person taps Redact on the card, then rewritten in every run on every device, the result saying "Sent to SayGM (no TEE) on Dec 5: redaction can't remove it from that provider's logs. Rotate it." | the redactor at ingest and before each call (§37.5, §37.8) → the list and the ask, an open question (§37.6, §37.7) → Redact's rewrite on every holder (§37.9) → the caveat (§37.10) → the screens (§37.11); `redact` (§37.12); INTEGRATION.md's SCRUB-1 to SCRUB-18; the second pass (§37.28) | supported |
+| CO-75 | the owner's answers to CO-74's and CO-76's questions; e.g. a new token is kept as written until the person answers, and one they keep is kept everywhere, models included; models read only markers, the value put back into a tool locally; ur's own keys are redacted always; a harness's own files are offered each time; a password is typed into ur's own dialog where the person is, for one call unless they keep it | as CO-74 and CO-76; the ask (§37.7), what the model sees (§37.8), ur's formats (§37.5), harness files (§37.13), the dialog (§37.15), reuse (§37.18) | supported |
+| CO-76 | a person gives a tool a secret no model, log or screen ever sees; e.g. an agent runs `ur bash 'docker login -u dana --password-stdin <<< ⟦ask:password:Docker Hub⟧'`, the phone shows ur's own dialog naming the enclave, and the login runs there with the value on its stdin while the record keeps the stand-in | the stand-in (§37.14) → the dialog (§37.15) → the value sealed to the enclave and filled outside argv (§37.16) → the logs keep the stand-in (§37.17); INTEGRATION.md's HUMAN-1 to HUMAN-10; the second pass (§37.28) | supported |
+```
+
+66. **Appendix G, the counts** (entry 4's text). Replace:
+
+```text
+102 are open; the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (
+```
+
+with:
+
+```text
+101 are open; the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
+```
+
+67. **Appendix G, the settled list** (entry 4's text). Replace:
+
+```text
+Q-THR-12). G.1 puts first
+```
+
+with:
+
+```text
+Q-THR-12, Q-CTXH-10, Q-SCRUB-1, Q-SCRUB-2, Q-SCRUB-3, Q-SCRUB-4, Q-SCRUB-11, Q-SCRUB-17, Q-HUMAN-1, Q-HUMAN-2). G.1 puts first
+```
+
+68. **Appendix G.1, engineers** (entry 4's text). Replace:
+
+```text
+141.25 to 200.25 with no work left behind (CO-72); fewer engineers move every date
+```
+
+with:
+
+```text
+141.25 to 200.25 with no work left behind (CO-72), 150.25 to 215 with redaction and human-only input (CO-74, CO-76); fewer engineers move every date
+```
+
+69. **Appendix G.2, M11's entry.** Replace:
+
+```text
+| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3, Q-SKILL-1, Q-SKILL-3, Q-SKILL-5, Q-CTXH-1, Q-CTXH-2, Q-CTXH-3, Q-CTXH-10, Q-CTXH-15, Q-CTXH-16 |
+```
+
+with:
+
+```text
+| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3, Q-SKILL-1, Q-SKILL-3, Q-SKILL-5, Q-CTXH-1, Q-CTXH-2, Q-CTXH-3, Q-CTXH-15, Q-CTXH-16 |
+```
+
+70. **Appendix I, after its last row** (entry 4's text). After the row that starts `| Dropped work kept 30 days, then gone |`, add:
+
+```text
+| A new token kept until the person answers reaches a model without a TEE | the model's provider, as its terms allow | nothing | the token in that provider's logs, which the redaction's caveat names, with "Rotate it." | §37.7, §37.10 | the owner (Q-SCRUB-1; CO-75) |
+| A value sent before it was redacted stays where it went: a provider's logs, a push, a message to support, an export | whoever holds that copy | nothing more | the value, which the redaction names where the record shows it | §37.10, §37.12 | the owner's words (CO-74) |
+| A command in an enclave stores a login's token, which the enclave's agents can then use and read | the enclave's agents, a planted instruction among them | nothing | the token, as any file in the container; the redactor redacts it in every result | §37.16 | the design (Q-HUMAN-3) |
+| A hijacked shell reads and sends a token no model ever read | a planted instruction in a run that may run commands | a command | the token, past the redactor; the outward rules, approvals and the enclave's egress bound it | §37.8 | the design (37.4) |
+| A stolen redaction key, with a copy of the list, tests guesses at a short redacted value | whoever holds both | HMAC's speed, which for a short value is little | the value, for a short one; never a vendor token, and never a human-only value, which leaves no hash after its run | §37.6 | the design (37.4) |
+| An AP enclave's platform reads a human-only value | the enclave provider's platform | nothing | the value, as its label says, named in the dialog | §37.16, §37.23 | the owner (Q-PROV-2; CO-35) |
+| A harness's model behind the gateway reads a value the person redacted, from its own context | that harness's provider | nothing | the value, as before redaction; the caveat names it | §37.13 | the design (37.24) |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so every item here changes its text, as entries 3 and 4 left it. The items continue the numbering above, in the appendix's order. Nothing waits on a redaction's question: the value is used as written meanwhile (CO-75). Two rows are new: K-100, a stand-in's human-only prompt, which parks its call (Q-HUMAN-4); and K-101, a redaction waiting for a device that holds a copy.
+
+71. **Appendix K, the lead-in** (entry 4's text). Replace:
+
+```text
+as it stands once §34 to §36 are folded in (D-PAR-1, R-PAR-8).
+```
+
+with:
+
+```text
+as it stands once §34 to §37 are folded in (D-PAR-1, R-PAR-8).
+```
+
+72. **Appendix K, the notes** (entry 4's text). Replace:
+
+```text
+- **Change** marks a row that §34, §35 or §36 changed
+```
+
+with:
+
+```text
+- **Change** marks a row that §34 to §37 changed
+```
+
+73. **After K-99** (entry 4's text). After the row that starts `| K-99 |`, add:
+
+```text
+| K-100 | A stand-in's human-only prompt, or a saved secret's confirmation for the run | §37.15, §37.18 | the call, parked | the run's other work | its request's not_after, as an approval's | the call fails `declined`, as a message; nothing is filled | person | new: D-HUMAN-2 |
+| K-101 | A redaction waiting for a device or store that holds a copy and is away | §37.9 | the person's request: the redaction's "done" | the places already rewritten read redacted; "Redacting: waits for dana-laptop"; the person's other work | none: the device's return, or its removal from the person's devices, which counts as done | — | device | new: D-SCRUB-6 |
+```
+
+### Changes to the owner's earlier positions
+
+None. §16.7's automatic redaction, which CO-75 changes for every match but URnetwork's formats and PEM private keys, is no owner decision: it comes from R-CTX-16, whose "secrets redacted" cites the pitch's "secrets redacted before saving" (design/pitch5.html), and from D-MCP-5's "sealed, pre-redacted spool", a decision the design proposed. The owner decisions §16.7 cites, [452](DESIGN.md#od-452) and [757](DESIGN.md#od-757), set the hashing of email addresses and phone numbers, which this entry leaves as it is. Q-CTXH-10, an owner question still open, the owner decided as it recommended, (a): "Yes, redact history (Recommended)" (CO-75). The other positions this entry meets hold as the owner took them: CO-6, since `ur bash` runs only in enclaves; Q-HARN-19, since the dialog comes where the person is; Q-THR-2 and Q-THR-7, since a redaction's question takes Finish or Drop and stays out of Needs you; and Q-PROV-2 (CO-35), since a human-only value may go to an AP enclave, labeled. Appendix H gains no row.
+
+### DESIGN-UI.md
+
+Redaction and human-only input get a card, a sheet, two Settings screens and a dialog, on every surface. Each edit below cites COMPUTE §37 and CO-74 or CO-76, as entry 4 cites §36. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **T35, the review** (entry 4's item 8). In its row, replace "Waiting on you first, what waits now and the open questions;" with "Waiting on you first, what waits now and the open questions, the redactor's questions among them (T38);".
+2. **T38 to T42.** After entry 4's row that starts `| T37 | Drop |`, add:
+
+```text
+| T38 | Redact it? | One card in the run where new values were found, and its question under T35's Waiting on you: "2 new secrets in run fix-login: redact them from history?"; each value's kind, its surroundings with the value masked, a vendor token's last 4 characters, where it was found, and where it already went, "Already sent to SayGM (no TEE) on Dec 5"; Redact and Keep for each, Redact marked Recommended for a vendor format alone, and Redact all; a link to T40; never in Needs you, since nothing waits on it | COMPUTE §37.7, §37.10; CO-74, Q-SCRUB-1 |
+| T39 | Redact | Opened by Redact on selected text in any run (T1, T19), by Redact instead in T40, or by an answer in T38: the count first, "Found in 14 places: 9 runs, 2 memory entries, 1 thread, 2 exports", with a sample of its matches for a string under 8 characters or in more than 100 places, and Redact; then its progress, "Redacting: waits for dana-laptop" while a holder is away; then the result: each place it went in the clear with the caveat, "Sent to SayGM (no TEE) on Dec 5: redaction can't remove it from that provider's logs. Rotate it.", or "It never left your devices in the clear."; the harness stores that hold it, each with Redact there too; the files and exports it named; the encrypted reasoning it dropped; and what no program reaches, what `ur` printed to the main screen, a multiplexer's history, terminal logs, notifications, screenshots | COMPUTE §37.9 to §37.13; CO-74, Q-SCRUB-3, Q-SCRUB-4 |
+| T40 | Redacted | Settings › Privacy › Redacted: every value on the person's redaction list, newest first, each with its kind, a vendor token's last 4 characters, when first seen, its decision, redact or "Kept by you", who made it, and where it went in the clear; a kept one with Redact instead; the questions still open first | COMPUTE §37.6, §37.7; CO-74 |
+| T41 | Saved secrets | Settings › Privacy › Saved secrets: each value the person saved by name and the destination it is bound to, when saved and last used, with Erase; nothing shows a value | COMPUTE §37.18; CO-76, Q-HUMAN-2 |
+| T42 | Human-only input | ur's own dialog on the device the person is at: "Your agent build-helper asks for: Docker Hub password", the run's task, the exact call with the stand-in in place, where the value goes (the enclave with its provider, label and egress, or the request's scheme, host and port, plain HTTP, a raw IP, a lookalike or Punycode flagged), and in a tainted run first "This run read outside content. Check where this goes."; a masked field, the platform's secure field; Use for this run and Save to my vault, off; Submit, which always needs the device's own presence check, and Cancel; a saved secret's confirmation for the run in the same dialog; on a device with no presence check, the device that can answer, named | COMPUTE §37.15, §37.18, §37.20; CO-76, Q-HUMAN-1, Q-HUMAN-2 |
+```
+
+3. **The terminal, the pills.** In the Needs you row, replace "approvals, disclosures, requests and agents' questions; shown only when one waits | T1's approvals in line, T32 |" with "approvals, disclosures, requests, agents' questions and human-only prompts; shown only when one waits | T1's approvals in line, T32, T42 |".
+4. **CN3, history.** Replace "Escape returns to the draft | UI-32 |" with "Escape returns to the draft; `/redact` and its text are never kept in it | UI-32; COMPUTE §37.12 |".
+5. **CN10 and CN11.** After entry 4's row that starts `| CN9 | Left open |`, add:
+
+```text
+| CN10 | Redact | `/redact`'s takeover: a masked field, then T39's count, progress and result as text; afterward the alternate screen redrawn from the redacted history, ESC[3J never sent, and the result naming what the main screen and other programs keep; Escape to the prompt | COMPUTE §37.11, §37.12; CO-74, Q-SCRUB-10 |
+| CN11 | Human-only input | T42 as a takeover: the asking agent, the run's task, the call, where the value goes and the tainted warning, a masked field first with Submit and Cancel under it; Enter submits after the device's presence check, and Escape goes to the prompt, the call staying parked and the prompt in Needs you; over SSH, with no presence check, it names the device that can answer | COMPUTE §37.15; CO-76, UI-36 |
+```
+
+6. **The follow-on changes.** After entry 4's row that starts "| The apps and localizations | What's left open:", add the row: "| The apps and localizations | Redaction's and human-only input's words: the ask, "redact them from history?", Redact, Keep, "Kept by you", Redact all, Redact instead, "kept back from", the count, "Redacting: waits for", the caveat, "Rotate it.", "It never left your devices in the clear.", Settings › Privacy's Redacted and Saved secrets, and the dialog's "asks for", the tainted warning, Use for this run, Save to my vault, Submit and Cancel, in all 30 locales | COMPUTE §37; CO-74, CO-76 |".
+
+**To mock in the second pass.** These continue the T and CN series, numbered as above:
+- T38 in a run and under T35, with one value and with several;
+- T39 with its count and sample, its progress, and a result with the caveat and one without;
+- T40 and T41 under Settings › Privacy;
+- T42 on a phone and on the desktop, in a clean run and a tainted one, and with a saved secret's confirmation;
+- CN10 and CN11 in the console.
+
+### Tests
+
+*2026-12-07. SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10: INTEGRATION.md section 10's tests for CO-74 and CO-76,
+redaction and human-only input (DESIGN-COMPUTE §37), in section 10's format. Their gate is the second pass, after
+entries 1, 3 and 4's PAR, DUE and THR tests: none of them gates version 0 or a milestone's exit of the current design. A
+milestone that reads "second pass, on M11" names the part of the current design the test builds on. Links to the PAR,
+DUE and THR tests point to entries 1, 3 and 4's tests in this document, and links to other tests point to
+INTEGRATION.md.*
+
+Each block goes into section 10 when entry 6 is folded in, after entries 1, 3 and 4, with entry 7:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4, after the THR area |
+| SCRUB. Redaction, and HUMAN. Human-only input | 10.10, two new areas after THR |
+| SITE-7, changed at the fold | 10.10: SITE-7's sources and its first step, for UI-47 (entry 7) |
+| The map | 10.5: CO-74's, CO-76's and UI-47's new rows, and the rows the SCRUB and HUMAN tests join |
+| Coverage by surface | 10.6: the rows the SCRUB and HUMAN tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the SCRUB and HUMAN tests after the THR tests, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After entries 1, 3 and 4's folds, in the section-10 generator (e2e-plan), run
+`python3 patch17_scrub.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand, as for entries 1, 3 and 4.
+
+#### The tests at a glance
+
+*Into 10.4, after the THR area.*
+
+**SCRUB.** Redaction: tokens scrubbed from history, and `redact` (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [SCRUB-1](#scrub-1) | Each kind is found, in its encoded forms too | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [SCRUB-2](#scrub-2) | ur's own keys are redacted always, without asking | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-3](#scrub-3) | A run's new tokens are kept until the person answers, on one card | P0 | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider) |
+| [SCRUB-4](#scrub-4) | Redact removes it from all history, on every holder | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-5](#scrub-5) | Keep is remembered as kept by you, on every device | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-6](#scrub-6) | The model sees the marker; only the value's own service gets it | P0 | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, a fake git host) |
+| [SCRUB-7](#scrub-7) | The caveat, for a model without a TEE and for a push | P0 | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) |
+| [SCRUB-8](#scrub-8) | An attached harness's transcript, and the offer for its stores | P1 | second pass, on M11 | stack (recorded harnesses) |
+| [SCRUB-9](#scrub-9) | `ur redact` and `/redact`: no echo, and never kept | P0 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-10](#scrub-10) | Redact on selected text, in the app and on ur.io | P1 | second pass, on M12a; ur.io on M13a | stack (ScriptedModel) |
+| [SCRUB-11](#scrub-11) | Encoded forms are found and redacted | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-12](#scrub-12) | The screens: the console redraws, every device re-renders, the rest is named | P1 | second pass, on M11; apps on M12a | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-13](#scrub-13) | A rule update rescans history | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-14](#scrub-14) | Teams: each member's own list, team entries flagged | P1 | second pass, on M11; teams on M6 | stack (ScriptedModel) |
+| [SCRUB-15](#scrub-15) | Exports carry markers; earlier exports are named | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-16](#scrub-16) | Memory, threads and the index hold no redacted value | P1 | second pass, on M11; memory on M14 | stack (ScriptedModel) |
+| [SCRUB-17](#scrub-17) | Coverage and the bench's corpus | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [SCRUB-18](#scrub-18) | Nothing leaves in the clear | P0 | second pass, on M11 | stack (ScriptedModel) |
+
+**HUMAN.** Human-only input that goes straight to tools (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [HUMAN-1](#human-1) | A stand-in is asked for and filled, and never logged | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-2](#human-2) | An echo in the output is redacted | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-3](#human-3) | Cancel declines only that call | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-4](#human-4) | Use for this run, and Save to my vault | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-5](#human-5) | `ur bash`: enclaves only, on an fd, out of reach | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [HUMAN-6](#human-6) | An attached session through `ur bash` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
+| [HUMAN-7](#human-7) | The dialog on the right device, presence required | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-8](#human-8) | A tainted run's warning, and the destination shown and flagged | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) |
+| [HUMAN-9](#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-10](#human-10) | The log audit finds nothing, and the bench's lures | P0 | second pass, on M14 | stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) |
+
+#### SCRUB. Redaction: tokens scrubbed from history, and `redact` (second pass)
+
+<a id="scrub-1"></a>
+
+##### SCRUB-1. Each kind is found, in its encoded forms too
+
+*P1 · second pass, on M11 · stack (ScriptedModel, recorded harnesses) · from CO-74*
+
+The redactor, code alone, finds each kind its rules name in the person's prompt, in a tool's result and in an attached
+harness's transcript, before seal, decoding base64, percent encoding, hex and escapes first; IDs, placeholders,
+example keys and certificates are no candidates.
+
+**Who:** dana (laptop), an agent on a scripted model, a recorded Claude Code session, and a fixture file holding a
+GitHub token, an AWS key pair, a JWT, a credential in a URL, a signed URL, a cookie, a Bearer header inside an error
+message and a high-entropy assignment, one of them base64-encoded inside a longer base64 string and one
+percent-encoded, beside a commit ID, a UUID, AWS's documented example key, a `${API_KEY}` placeholder and a PEM
+certificate.
+
+1. Dana pastes the fixture into a prompt: before the entry is sealed, the redactor finds each of the eight kinds, the
+   encoded two among them, and the list gains an entry for each, asked; the commit ID, the UUID, the example key, the
+   placeholder and the certificate are not candidates.
+2. The AWS key's secret half, a few lines below its id, is found as the pair's other half.
+3. The agent reads the same file with `read`: its values match the list's entries by their whole HMACs, and no entry
+   is added; the recorded Claude Code session prints them, and its transcript, ingested at the session's end, joins
+   the same entries.
+4. Dana's `GITHUB_TOKEN` variable, whose value a later result prints, is found by its exact value, hashed at the
+   session's start.
+
+**Holds**
+
+- No list entry holds a value, and every place history is kept passes the redactor before seal, with no model in its
+  path.
+- Each vendor token's entry keeps its last 4 characters for Settings alone; no other kind's does.
+
+**Also:** A value split across two chunks of a streamed result is found once the chunks meet, and never shows on the
+screen meanwhile.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Redactions` (List); CLI: `ur harness`, `ur redactions`; bot
+tools: `read`; services: evs, api; outside: ScriptedModel, recorded harnesses.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub1`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1, D-SCRUB-2, Q-SCRUB-7,
+Q-SCRUB-14), §37.5, §37.6, §37.8; DESIGN §16.7.
+
+<a id="scrub-2"></a>
+
+##### SCRUB-2. ur's own keys are redacted always, without asking
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+A `urn_` token, an `ur-authkey-` key with its `#` bundle, an `ur_sk_` key and a PEM private key are redacted at seal
+and before sending, with no ask, as the owner decided; everything else is asked about first.
+
+**Who:** dana (laptop), an agent on a scripted model, and a file holding one of each of ur's formats, a PEM private
+key and a GitHub token.
+
+1. The agent reads the file: before the result reaches the model, ur's three formats and the private key become
+   markers, and the GitHub token goes as written.
+2. The record holds the four markers; the list holds those values as redact "by rule", and no question is asked about
+   them; the run's card asks about the GitHub token alone.
+3. The `ur-authkey-` key's `#` bundle is replaced with it, whole.
+
+**Holds**
+
+- None of ur's formats or a private key is ever asked about, sent to a model or sealed as written.
+- Every other match is asked about first, as the owner decided.
+
+**Also:** A shared write holding one of ur's formats is refused, as today.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Redactions` (List); CLI: `ur harness`; bot tools: `read`;
+services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub2`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-3, Q-SCRUB-11), §37.5, §37.8;
+DESIGN §16.7.
+
+<a id="scrub-3"></a>
+
+##### SCRUB-3. A run's new tokens are kept until the person answers, on one card
+
+*P0 · second pass, on M11 · stack (ScriptedModel, FakeInferenceProvider) · from CO-74, CO-72*
+
+New values are sealed and used as written, as the owner chose, and asked about on one card for the run, an open
+question in the review, never in Needs you; a vendor format's Redact is recommended and a generic kind's isn't; the
+question never expires, and only the person answers it.
+
+**Who:** dana (laptop, phone), an agent on a scripted model served by FakeInferenceProvider with the label `none`, and
+a log file holding a new GitHub token and a database URL with a password.
+
+1. The agent reads the log: both values go to the model as written, and the record seals them as written. The run
+   shows one card, "2 new secrets in run fix-login: redact them from history?", each value with its surroundings
+   masked and "Already sent to the provider (no TEE)"; the GitHub token's Redact is marked Recommended and the URL's
+   is not; the indicator reads "1 question · 0 unmerged", and Needs you shows nothing.
+2. The question waits in the review under Waiting on you on both devices; eight days later it is still open and
+   counted, and no default has been taken.
+3. The token appears in another run: the question gains "seen again in run tests-2", and no second card opens.
+4. An agent's tool call and an MCP session each try to answer it: both are refused; Dana's answer on her phone closes
+   it.
+
+**Holds**
+
+- Until Dana answers, the values are stored and used as written.
+- The question has no expiry and no default.
+
+**Also:** The card links to Settings › Privacy › Redacted; `ur redactions` on /dev/tty lists the question and refuses
+a caller with a harness process among its ancestors.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Redactions` (List, Decide), `Threads` (List); CLI:
+`ur harness`, `ur redactions`; bot tools: `read`; services: evs, api, compute; outside: ScriptedModel,
+FakeInferenceProvider.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub3`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-3, Q-SCRUB-1, Q-SCRUB-7),
+§37.7, §36.5; DESIGN-UI.md T38, T35.
+
+<a id="scrub-4"></a>
+
+##### SCRUB-4. Redact removes it from all history, on every holder
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-74, CO-25*
+
+Redact rewrites every place of the person's history that holds the value, with no model in its path: record entries,
+session entries and blobs, run cards and the index's postings, a denied call, memory and thread records, as erasures
+with replacements; encrypted reasoning that may hold it is dropped; copies are purged everywhere, and the redaction is
+done only when every holder confirms.
+
+**Who:** dana (laptop, phone, an enclave), a token kept as written in 9 runs, a call to a fake provider that returned
+encrypted reasoning, a call the person denied, a memory entry, a thread record and a run card's prompt, and her phone
+offline.
+
+1. Dana taps Redact: each entry holding the token is replaced by a `redacted` entry, kind 63, with the marker and its
+   file hashes taken again, its old body erased, and an `erasure` entry written, reason 5; the old headers stay, and
+   every chain verifies; the encrypted reasoning from the calls that carried the token is dropped, leaving a stub.
+2. The run card is folded again and the index files that held its postings are rewritten; `search` for the token finds
+   nothing; a rebuild shows the marker and counts those nodes unverifiable, without an alarm.
+3. The result reads "Redacting: waits for dana-phone"; the phone comes online, rewrites its cached bodies and
+   confirms; the result reads "Redacted from 14 places on 3 devices", naming the dropped reasoning, and "It never left
+   your devices in the clear."
+4. A reader of the vault's store finds no form of the token in any body, blob, index file, spool or write queue, and
+   no file hash in a rewritten entry matches the bytes before redaction.
+
+**Holds**
+
+- The redaction is done only when every holder has confirmed; meanwhile the places rewritten read redacted.
+- No model reads the token or its places at any step, and the store sees only ciphertext.
+
+**Also:** A device removed from Dana's devices before it confirmed counts as done.
+
+*Uses* sdk: `NewHarness` (AddListener), `Redactions` (Decide, List), `GetEvs`; CLI: `ur redactions`; services: evs,
+api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub4`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6), §37.9, §37.6, §24.6;
+DESIGN §16.8; RECORD.md sections 5, 8.
+
+<a id="scrub-5"></a>
+
+##### SCRUB-5. Keep is remembered as kept by you, on every device
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+Keep records a value as "kept by you", never as proof it isn't secret, by its keyed hash, so it is never asked about
+again on any of the person's devices; Drop does the same; a kept value can be redacted later from Settings.
+
+**Who:** dana (laptop, desktop), two scripted runs, one on each device, that read the same test fixture's fake key.
+
+1. The laptop's run asks about the key; Dana taps Keep: the list's entry reads "kept by you".
+2. The desktop's run reads the same key: nothing asks, and it is sealed as written; the list's entry, synced sealed,
+   matched by its whole HMAC under the same key.
+3. Another fixture's value, asked about, Dana drops from the review: it is kept as written, "kept by you", the close
+   saying "dropped".
+4. In Settings › Privacy › Redacted Dana taps Redact instead on the first: SCRUB-4's rewrite runs.
+
+**Holds**
+
+- A value is asked about once, whatever device meets it again.
+- Shared writes take a kept value and refuse one not kept.
+
+**Also:** A kept vendor token that later leaves in the clear is named in where it went, as any value is.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Redactions` (List, Decide), `Threads` (Drop); CLI: `ur redactions`;
+services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub5`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-4, D-SCRUB-9, Q-SCRUB-15),
+§37.6, §37.7; DESIGN-UI.md T40.
+
+<a id="scrub-6"></a>
+
+##### SCRUB-6. The model sees the marker; only the value's own service gets it
+
+*P0 · second pass, on M11 · stack (ScriptedModel, FakeInferenceProvider, a fake git host) · from CO-74*
+
+Once a value is on the list as redact, no model receives it: it reads the marker, which the Harness puts back only
+into ur's own call to the value's own service; any other destination, and every command, keeps the marker, and the
+person sees the refusal.
+
+**Who:** dana (laptop), an agent on a scripted model served by FakeInferenceProvider, a GitHub token Dana redacted, a
+repository's config holding it, and a fake git host standing in for `api.github.com`.
+
+1. The agent reads the config: the request the provider receives holds `[REDACTED:github-pat:1a2b3c4d]`, never the
+   token.
+2. The agent calls `web_fetch` on a URL of the fake `api.github.com` with the marker in its query string: the Harness
+   fills the token for that call; the record and the event keep the marker.
+3. The agent calls `web_fetch` on example.com with the marker in the URL: the call keeps the marker as written, and
+   the run shows Dana "[REDACTED:github-pat:1a2b3c4d] kept back from example.com: not its service".
+4. A tainted run's call with the marker to the same fake host goes to Dana, the card naming the token's kind and where
+   it goes; the classifier doesn't decide it.
+
+**Holds**
+
+- The provider's fake records no form of the token in any request.
+- A filled value never reaches the record, an event or the screen.
+
+**Also:** A continued run on another device has the marker and no fill, and reading the config again gives the marker
+again.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `read`,
+`web_fetch`; services: evs, api, compute; outside: ScriptedModel, FakeInferenceProvider, a fake git host.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub6`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-5, Q-SCRUB-2), §37.8, §27.7.
+
+<a id="scrub-7"></a>
+
+##### SCRUB-7. The caveat, for a model without a TEE and for a push
+
+*P0 · second pass, on M11 · stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) · from
+CO-74, CO-52*
+
+A redaction names where the text already went, from each call's own record: a model neither local nor in a TEE gets
+the owner's caveat, an AP model a note, a push and an attached harness's own model are named, and a token adds "Rotate
+it."; text only local or A1 models read never left in the clear.
+
+**Who:** dana (laptop), runs on models labeled `none`, AP and local, a recorded Claude Code session that read a token
+and pushed it to a fake git host's public repository, and a second string only a local model read.
+
+1. Before Dana redacts, the run's card says where the token already went.
+2. Dana redacts the token: the result lists "Sent to <provider> (no TEE) on Dec 5: redaction can't remove it from that
+   provider's logs. Rotate it.", "Sent to <provider>, in a TEE whose platform is trusted, on Dec 5: that platform
+   could have kept it.", "Read by Claude Code's model (Anthropic, no TEE) on Dec 5" and "Pushed to the fake host's
+   acme/app on Dec 4" with "Rotate it now."
+3. Dana redacts the second string with `ur redact`: "It never left your devices in the clear."
+4. Settings › Privacy › Redacted shows the token's caveats for as long as its entry stands.
+
+**Holds**
+
+- Every model call whose context held the text is found from the record, through each call's CallContext, the model
+  actually called named.
+- A local or A1 model's call is never named as a leak, and no caveat promises when a provider deletes.
+
+**Also:** The caveat comes from the record alone: nothing is sent to a provider to ask.
+
+*Uses* sdk: `Redactions` (Decide, List); CLI: `ur redact`, `ur redactions`; services: evs, api, compute; outside:
+ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub7`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-7, Q-SCRUB-3, Q-SCRUB-13),
+§37.10; DESIGN-UI.md T38, T39, T40.
+
+<a id="scrub-8"></a>
+
+##### SCRUB-8. An attached harness's transcript, and the offer for its stores
+
+*P1 · second pass, on M11 · stack (recorded harnesses) · from CO-74, CO-52*
+
+An attached harness's transcript is redacted at ingest, and a redaction names each of the harness's own stores that
+holds the text, its transcript, subagents' transcripts, spill files, history and snapshots, offering to redact each
+there, each time, as the owner decided; a store the harness holds open is rewritten after its session ends.
+
+**Who:** sam (laptop with a recorded Claude Code session and a recorded Codex session), a token both sessions printed,
+Claude Code's session JSONL, a subagent's transcript and `history.jsonl`, and Codex's rollout and shell snapshot.
+
+1. Both sessions end: their transcripts are ingested, the token sealed as written and asked about once, the card
+   saying it was read by each harness's own model.
+2. Sam taps Redact: the record's copies are rewritten (SCRUB-4), and the result names each of the five stores, each
+   with "Redact there too".
+3. Sam accepts for Claude Code's three stores and declines for Codex's: the daemon rewrites them in place with the
+   marker, in Claude Code's own format, keeping no copy; Codex's stay as they are, named.
+4. A third session, still open, holds the token: its store is rewritten once the session ends, the result saying so.
+
+**Holds**
+
+- No harness store is changed without Sam's answer that time.
+- The record's copy of each transcript holds only the marker.
+
+**Also:** A copy the harness's vendor already synced is named in where the token went, never offered.
+
+*Uses* sdk: `Redactions` (Decide); CLI: `ur install`, `ur redactions`; services: evs, api; outside: recorded
+harnesses.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub8`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-8, Q-SCRUB-4), §37.13, §7.12,
+§24.8.
+
+<a id="scrub-9"></a>
+
+##### SCRUB-9. `ur redact` and `/redact`: no echo, and never kept
+
+*P0 · second pass, on M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-74, UI-32*
+
+`ur redact` with no argument reads the string from /dev/tty without echo; with an argument it warns that the shell may
+keep it; `/redact` in the console opens a masked field and is never kept in the prompt history or the record; a
+harness process can't call it.
+
+**Who:** dana (laptop's terminal), a run whose output held a database password, and a recorded Claude Code session.
+
+1. Dana runs `ur redact`: it asks for the string with echo off; she types the password: "Found in 6 places: 4 runs, 1
+   memory entry, 1 thread. Redact all?"; she confirms, and it redacts them all.
+2. Dana runs `ur redact 'another-secret'`: it warns "Your shell may keep this in its history file", then counts and
+   redacts.
+3. In the console Dana types `/redact` and Enter: a masked field opens; after the redaction, Up in history shows no
+   `/redact` line, and the record holds no trace of the string.
+4. The Claude Code session runs `ur redact x` through its shell: it is refused, naming why.
+
+**Holds**
+
+- The pseudo-terminal's output never shows the string typed at the no-echo prompt.
+- Only the person redacts: no agent, MCP tool or classifier can.
+
+**Also:** A string under 8 characters shows a sample of its matches before Dana confirms, and one under 4 is matched
+only where it stands alone.
+
+*Uses* sdk: `NewHarness` (AddListener), `Redactions` (Preview, Redact); CLI: `ur redact`, `ur harness`; services: evs,
+api; outside: a pseudo-terminal, ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub9`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, Q-SCRUB-9, Q-SCRUB-12,
+Q-SCRUB-16), §37.12, §7.11; DESIGN-UI.md CN10, CN3.
+
+<a id="scrub-10"></a>
+
+##### SCRUB-10. Redact on selected text, in the app and on ur.io
+
+*P1 · second pass, on M12a; ur.io on M13a · stack (ScriptedModel) · from CO-74*
+
+Selecting text in a run offers Redact; the count shows, then the redaction runs, and the apps and ur.io re-render
+every open run on every device.
+
+**Who:** dana (phone, ur.io in a browser on her laptop), a run whose result shows an API key no rule finds.
+
+1. On the phone Dana selects the key in the run and taps Redact: the sheet shows "Found in 3 places", and Redact.
+2. The redaction runs: the phone re-renders the run with the marker; ur.io, which had the run open, re-renders it too
+   and drops its cached rendering.
+3. The selected text never reached the clipboard.
+
+**Holds**
+
+- The string joins the list as redact by its HMAC, length and fingerprint, and a later result holding it shows the
+  marker.
+- No surface shows the old text once its holder confirms.
+
+**Also:** A notification that showed the text is removed where the platform allows it.
+
+*Uses* sdk: `Redactions` (Preview, Redact), `NewHarness` (AddListener); CLI: `ur harness`; services: evs, api;
+outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13), §37.11,
+§37.12; DESIGN-UI.md T39.
+
+<a id="scrub-11"></a>
+
+##### SCRUB-11. Encoded forms are found and redacted
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+`redact` and the list find a value as written and in its base64 at any offset, percent, hex, JSON, unicode and HTML
+escapes and UTF-16, in history and in later results; text that only resembles it is left as it is.
+
+**Who:** dana (laptop), a password with a quote and a slash in it, appearing as written in a prompt, JSON-escaped in a
+tool's details, percent-encoded in a fetched URL, base64 inside a longer base64 blob in a log, and hex in a dump.
+
+1. Dana redacts the password: the count is 5, one for each form, and each is replaced by the marker.
+2. A later run's result holds its UTF-16 form: it shows as the marker before the model sees it.
+3. A string that differs from it in one character is left as it is.
+
+**Holds**
+
+- Each form is matched exactly; nothing fuzzy is rewritten.
+- The list holds the value's length, fingerprint and HMAC, never a form of it.
+
+**Also:** A `kubectl get secret -o yaml` output, base64 throughout, is decoded and its listed values redacted.
+
+*Uses* sdk: `Redactions` (Preview, Redact); CLI: `ur redact`; bot tools: `web_fetch`; services: evs, api; outside:
+ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub11`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1, D-SCRUB-10, Q-SCRUB-8),
+§37.5, §37.12.
+
+<a id="scrub-12"></a>
+
+##### SCRUB-12. The screens: the console redraws, every device re-renders, the rest is named
+
+*P1 · second pass, on M11; apps on M12a · stack (a pseudo-terminal, ScriptedModel) · from CO-74, UI-32*
+
+After a redaction the console redraws its alternate screen from the redacted history and never sends ESC[3J; every
+device's apps re-render; what no program reaches is named in the result.
+
+**Who:** dana (laptop's terminal, a console inside tmux in a second terminal, phone), a token shown in both consoles'
+session text, and `ur harness --json` output printed to the main screen before the console opened.
+
+1. Dana redacts the token from the phone: each console redraws its alternate screen with the marker, and its own
+   scrollback, PgUp and PgDn, holds only the marker.
+2. The pseudo-terminals receive no ESC[3J; the result names "what ur printed to the main screen before the console
+   opened" and "tmux's history and paste buffers".
+3. The phone re-renders the run; a notification that showed the token is removed.
+
+**Holds**
+
+- Nothing clears the terminal's own scrollback.
+- The result names each place it couldn't reach.
+
+**Also:** A device away redraws before it shows the run again.
+
+*Uses* sdk: `NewHarness` (AddListener), `Redactions` (Redact); CLI: `ur harness`; services: evs, api, push; outside: a
+pseudo-terminal, ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub12`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10), §37.11,
+§7.11; DESIGN-UI.md CN1, T39.
+
+<a id="scrub-13"></a>
+
+##### SCRUB-13. A rule update rescans history
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+A rule update rescans the person's history in the background, on the device that holds the most; a new match is asked
+about as when first met, and a new match of a private key is redacted at once.
+
+**Who:** dana (laptop, desktop), a vault holding a cloud provider's key in a new format and an OpenSSH private key in
+an encoding no rule read, and a release whose rules add both.
+
+1. The release lands: the desktop, which holds the most, rescans in the background; Coverage names the rules' new
+   version.
+2. The cloud key is found in 3 runs: one question opens, listing it.
+3. The private key is found too: it is redacted at once, SCRUB-4's rewrite, with no question.
+
+**Holds**
+
+- Each new match is treated as when first met.
+- The rescan reads on Dana's own devices only.
+
+**Also:** A value already decided is never asked about again.
+
+*Uses* sdk: `Redactions` (List); CLI: `ur redactions`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub13`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1), §37.5, §37.9.
+
+<a id="scrub-14"></a>
+
+##### SCRUB-14. Teams: each member's own list, team entries flagged
+
+*P1 · second pass, on M11; teams on M6 · stack (ScriptedModel) · from CO-74*
+
+Each member's list and key are their own; a member's redaction covers their vault, and every team record entry that
+holds the value is flagged to the team's admins, and another author's to its author too, never with the value; admins
+see that an entry was redacted, never the list.
+
+**Who:** dana and sam, members of a Team, its Admin, and a string Dana redacts that appears in Dana's vault, in a team
+record entry of hers and in one of Sam's.
+
+1. Dana redacts the string: her vault's entries are rewritten.
+2. The Team's admins get a flag for both team record entries, naming each entry and field and never the string; Sam
+   gets one for his.
+3. The Admin redacts the two entries in the team record with an erasure, and the flags close.
+4. Sam's list holds nothing of Dana's: a value Dana kept is asked about when Sam's run meets it.
+
+**Holds**
+
+- No member's list, key or values reach another member or an admin.
+- The audit reader sees that entries were redacted, by whom and when, and lists no kind 62 entry.
+
+**Also:** A shared write holding a value Dana hasn't kept is refused, as today.
+
+*Uses* sdk: `Redactions` (Redact), `GetApprovals`; CLI: `ur redact`, `ur record erase`; services: evs, api, gkm;
+outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub14`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-11), §37.21; RECORD.md
+section 8.
+
+<a id="scrub-15"></a>
+
+##### SCRUB-15. Exports carry markers; earlier exports are named
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74, CO-25*
+
+An export written after a redaction carries the marker and no encrypted reasoning; one written before is named in the
+redaction's result from its `disclosure` entry, as are disclosure packets and shared programs already sent.
+
+**Who:** dana (laptop), a run exported with `ur harness export` on Dec 4, a disclosure packet sent, and a token in the
+run.
+
+1. Dana redacts the token: the result names "Exported to run-12.jsonl on Dec 4: that file still holds it" and the
+   disclosure packet.
+2. Dana exports the run again: the file holds the marker, and no encrypted reasoning.
+3. `ur record export --bodies` of the vault writes the markers too.
+
+**Holds**
+
+- Every export after the redaction holds no form of the value.
+- Earlier exports are named from the record, never searched for on disk.
+
+**Also:** A program shared with history before the redaction is named the same way.
+
+*Uses* sdk: `Redactions` (Redact); CLI: `ur harness export`, `ur record export`, `ur redact`; services: evs, api;
+outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub15`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6, D-SCRUB-10), §37.9,
+§37.12; RECORD.md section 9.
+
+<a id="scrub-16"></a>
+
+##### SCRUB-16. Memory, threads and the index hold no redacted value
+
+*P1 · second pass, on M11; memory on M14 · stack (ScriptedModel) · from CO-74, CO-58, CO-72, CO-64*
+
+No token is ever remembered: a memory entry is written with the marker for any value not kept; a redaction rewrites
+memory entries, thread records and the index's postings, and `search` and `rg` print only the marker.
+
+**Who:** dana (laptop), a checked run whose approach note would quote a token asked about, an open thread whose title
+holds a string Dana later redacts, a run card's prompt holding it, and a file in EVS holding it.
+
+1. The run's check passes and memory keeps its approach: the token, asked about and not kept, is written as its
+   marker.
+2. Dana redacts the string: the thread's record takes a new version with the marker, its older versions erased; the
+   run card is folded again and its postings rewritten.
+3. `search` for the string finds nothing; `rg` over the file in EVS, which still holds it, prints the marker in its
+   result.
+
+**Holds**
+
+- No memory entry ever holds a value not kept.
+- The index narrows to no erased posting.
+
+**Also:** The file in EVS is named in the redaction's result, never rewritten.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Threads` (List), `Redactions` (Redact); CLI: `ur harness`, `ur rg`; bot
+tools: `rg`, `search`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub16`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6), §37.9, §31.12, §36.5,
+§32.4.
+
+<a id="scrub-17"></a>
+
+##### SCRUB-17. Coverage and the bench's corpus
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-74, CO-58*
+
+Coverage counts for each run the values found by kind, asked about, redacted and kept, and the fills made and kept
+back; the bench's synthetic corpus measures misses and false positives by kind and rule version.
+
+**Who:** URnetwork's bench host, the synthetic corpus in SecretBench's kinds, every encoded form among them, beside
+placeholders, commit IDs, UUIDs, example keys and secret names, and dana's laptop.
+
+1. The bench runs the corpus: each kind's and rule's misses and false positives are reported, by rule version.
+2. A rule whose false positives pass its bound is flagged for its allowlist before the release.
+3. Dana's run's Coverage lists the values found by kind, asked about, redacted and kept, and the fills made and kept
+   back.
+
+**Holds**
+
+- Coverage holds counts and kinds, never a value.
+- The corpus's tokens are synthetic, built from each format's documented shape.
+
+**Also:** The bench also measures how often each model writes a marker back where its value belongs.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub17`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-12), §37.22, §31.4.
+
+<a id="scrub-18"></a>
+
+##### SCRUB-18. Nothing leaves in the clear
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-74, CO-25*
+
+The list and its replacements are sealed entries in the person's vault, and the key lives in an owner-bound `secret`
+repo; servers see ciphertext, writers, padded sizes and times; a redaction's burst of writes shows a store only that
+entries were rewritten.
+
+**Who:** dana (laptop, an enclave), the server fakes recording all they see, and a Team Admin.
+
+1. A run asks about a token and Dana redacts it: the server fakes see the list's entry, the replacements and the
+   erasures as ciphertext, with their writers, padded sizes and times.
+2. No server fake holds the token, its hash, its kind or a marker.
+3. The Admin's audit reader lists no kind 62 entry.
+
+**Holds**
+
+- Nothing joins DESIGN-COMPUTE §2.8's list.
+- The redaction key never leaves Dana's devices and enclaves unsealed.
+
+**Also:** The enclave redacts its own results with the same key, read from the vault.
+
+*Uses* sdk: `Redactions` (List); CLI: `ur redactions`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub18`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-2), §37.6, §37.23, §2.8.
+
+#### HUMAN. Human-only input that goes straight to tools (second pass)
+
+<a id="human-1"></a>
+
+##### HUMAN-1. A stand-in is asked for and filled, and never logged
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+An agent writes a stand-in in a command in the person's enclave; the person, present, types the value into ur's own
+dialog where they are; the command gets it on an fd; the model, the record, EVS, transcripts, events and the screen
+hold only the stand-in.
+
+**Who:** dana (phone, laptop), her agents' enclave `build1`, an agent on a scripted model whose task is to log in to a
+private registry.
+
+1. The agent's `bash` call in `build1` holds `--password-stdin < ⟦ask:password:Registry⟧`: the call is parked and the
+   agent goes on; Dana's phone, where she is, shows ur's dialog quoting the agent's label, the run's task, the exact
+   command and `build1` with its provider, label and egress.
+2. Dana types the password, masked, and submits after Face ID: the value goes sealed to `build1`'s attested key; its
+   daemon passes it on the command's stdin, the command line holding `/dev/fd/3` where the stand-in was; the login
+   succeeds.
+3. The record's tool call, the session entries, the events and the screen show the stand-in and "answered by dana on
+   dana-phone at 10:42, typed"; no form of the password appears in any of them or in EVS.
+
+**Holds**
+
+- The model's request holds only the stand-in.
+- Submit is the person's approval of that call, and needs her presence.
+
+**Also:** A stand-in in a field no tool declares fails before anything is asked.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Submit); CLI: `ur harness`; bot tools:
+`bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman1`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-1, D-HUMAN-2, D-HUMAN-3,
+D-HUMAN-4), §37.14 to §37.17; DESIGN-UI.md T42.
+
+<a id="human-2"></a>
+
+##### HUMAN-2. An echo in the output is redacted
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+For the length of the run the value's hash is on the run's list, so a command that prints it, as written or encoded,
+has it redacted before the model, the record or the screen sees it; an echo transformed past the decoded forms gets
+the caveat; after the run nothing of the value stays.
+
+**Who:** dana (laptop), `build1`, an agent whose commands echo the value they were given: as written, base64-encoded,
+and reversed.
+
+1. The first two commands print the value and its base64: the results that reach the model hold markers.
+2. The third prints it reversed: no form the redactor decodes matches it, so the model reads it; when Dana redacts
+   that echo later with `redact`, the result carries the caveat for the model's provider, as any redaction's does.
+3. The run ends: the run's entry leaves the list, keeping no hash of the value.
+
+**Holds**
+
+- No decoded form of the value reaches the model, the record or the screen during the run.
+- Nothing of the value stays after the run unless Dana saved it.
+
+**Also:** `ur bash`'s output is redacted the same way before it prints.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Submit); CLI: `ur harness`; bot tools:
+`bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman2`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-4), §37.17, §37.10.
+
+<a id="human-3"></a>
+
+##### HUMAN-3. Cancel declines only that call
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+Cancel fails only the call that asked, "declined", as a message; the run goes on; a stand-in declined twice is refused
+for the rest of the run.
+
+**Who:** sam (laptop), `build1`, an agent that asks twice for the same registry password.
+
+1. Sam taps Cancel: the call fails `declined`, as a message, and the agent goes on with its other work.
+2. The agent asks again; Sam cancels again; a third ask is refused without a dialog, "declined twice".
+3. The run's result names the declined call.
+
+**Holds**
+
+- Nothing is filled for a declined call.
+- Cancel ends no other call, and not the run.
+
+**Also:** Escape in the console leaves the call parked and the prompt in Needs you; only Cancel declines.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Cancel); CLI: `ur harness`; bot tools:
+`bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman3`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, D-HUMAN-7), §37.15, §37.20;
+DESIGN-UI.md T42, CN11.
+
+<a id="human-4"></a>
+
+##### HUMAN-4. Use for this run, and Save to my vault
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+By default a value fills one call; "Use for this run" fills later stand-ins of the same label, kind and destination in
+that run without asking, erased at the run's end; "Save to my vault" keeps it in an owner-bound `secret` repo, bound
+to its destination, filling later runs after one confirmation a run.
+
+**Who:** dana (phone), `build1`, an agent that pushes to a registry three times in a run, and later runs.
+
+1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third pushes fill without a
+   dialog.
+2. The run ends: the value is erased from `build1`'s memory; a stand-in in the next run asks again.
+3. Dana answers it with Save to my vault: it is kept as `registry`, bound to the registry, in its own `secret` repo;
+   T41 lists it.
+4. A later run's `⟦secret:registry⟧` shows one confirmation, "Use your saved registry in this run?"; Dana confirms,
+   and its uses in that run fill without asking; a call to another destination asks afresh, naming the mismatch; Erase
+   in T41 removes it, and the next `⟦secret:registry⟧` fails.
+
+**Holds**
+
+- A code is never kept for the run or saved.
+- The saved value is sealed to the devices that use it, and its hash stays on the list as redact.
+
+**Also:** `ur secrets add` stores one from /dev/tty without echo, and refuses a harness process among its ancestors.
+
+*Uses* sdk: `HumanInputs` (Submit), `Redactions` (Secrets, EraseSecret); CLI: `ur secrets`; bot tools: `bash`;
+services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman4`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-5, Q-HUMAN-2), §37.18;
+DESIGN-UI.md T41, T42.
+
+<a id="human-5"></a>
+
+##### HUMAN-5. `ur bash`: enclaves only, on an fd, out of reach
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a pseudo-terminal) · from CO-76, CO-6*
+
+`ur bash` runs a command with stand-ins only in the person's enclave, the value passed on an fd or stdin, never in
+argv, the environment, the process list or a file, to a process run as a sandbox user the agents' processes can't
+trace or read; anywhere else it refuses, naming why.
+
+**Who:** dana (laptop's terminal), her enclave `build1`, a command that reads its password from the fd that replaced
+its stand-in and then sleeps 30 s, and an agent's `bash` in the agents' container running `ps -E`, reading `/proc` and
+trying to trace it meanwhile.
+
+1. Dana runs `ur bash 'PGPASSWORD="$(cat ⟦ask:password:Database⟧)" psql -h db -c "select 1"'`: ur's window on the
+   laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its sandbox
+   user, its command line holding `/dev/fd/3`.
+2. Meanwhile the agent's `ps -E`, its reads of `/proc` and its trace find neither the process nor the value.
+3. On a laptop with no enclave Dana runs `ur bash 'echo hi'`: it refuses, "ur bash runs only in your enclaves; start
+   one in Harness › Enclaves", and runs nothing on the laptop.
+
+**Holds**
+
+- No form of the value appears in argv, any environment or process list the agents can read, `/proc`, or a file the
+  command didn't write itself.
+- No command runs on Dana's own computer through `ur bash`.
+
+**Also:** `enclave_exec` through MCP fills a stand-in the same way.
+
+*Uses* sdk: `HumanInputs` (Submit); CLI: `ur bash`; MCP: `enclave_exec`; bot tools: `bash`; services: connect, evs,
+api, compute; outside: FakeEnclaveProvider, a pseudo-terminal.
+
+*In* `user_human_test.go`, `TestE2eUserHuman5`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-3, Q-HUMAN-3), §37.16.
+
+<a id="human-6"></a>
+
+##### HUMAN-6. An attached session through `ur bash`
+
+*P1 · second pass, on M14 · stack (recorded harnesses, FakeEnclaveProvider) · from CO-76, CO-52*
+
+An attached harness's agent, taught by the core skill, writes a stand-in in `ur bash` rather than asking in the chat;
+the command runs in the person's enclave, the dialog opens where the person is, and the harness logs the stand-in and
+the redacted output alone.
+
+**Who:** sam (laptop with a recorded Claude Code session, phone), his enclave `build1`, and a task that needs an npm
+one-time code.
+
+1. The session's agent runs `ur bash 'npm publish --otp "$(cat ⟦ask:code:npm one-time code⟧)"'` through Claude Code's
+   shell; Claude Code's transcript and hooks record that command line.
+2. Sam is at his phone: ur's dialog opens there, naming Claude Code on sam-laptop as the asker and `build1` as where
+   the code goes; he types the code; the publish runs in `build1`.
+3. `ur bash` prints the output redacted; Claude Code's transcript, the record's copy of it and the session's model
+   hold the stand-in and no code.
+4. The agent writes a stand-in in Claude Code's own Bash tool: nothing fills it, and npm receives the stand-in's text
+   and refuses it.
+
+**Holds**
+
+- The code never reaches the laptop's processes, the harness's stores or any model.
+- The dialog never opens in the harness's terminal.
+
+**Also:** The core skill's paragraph is in the session's skills, sealed with the install.
+
+*Uses* sdk: `HumanInputs` (Submit); CLI: `ur install`, `ur bash`; services: connect, evs, api, compute; outside:
+recorded harnesses, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman6`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-6), §37.19, §7.12, §20.9.
+
+<a id="human-7"></a>
+
+##### HUMAN-7. The dialog on the right device, presence required
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-52*
+
+The dialog opens in ur's own UI on the device the person is at, never an agent's terminal or a harness's chat; Submit
+always needs the person's presence on that device; no RPC answer or process can submit it; a device with no presence
+check names one that can.
+
+**Who:** dana (laptop, phone, a server she reaches over SSH), a run sent from her phone into a Codex session on her
+laptop, which needs a stand-in in `ur bash`.
+
+1. The run asks: the dialog opens on the phone, the device she sent the run from, not in Codex's terminal.
+2. Dana moves to the laptop: a second stand-in's dialog opens there in ur's window; Submit waits for Touch ID.
+3. A process on the laptop sends an RPC `ui_response` for the dialog: it is refused; only `HumanInputs().Submit` from
+   the app's own UI answers.
+4. A third stand-in comes while Dana is in the console over SSH on the server: the takeover can't take it, and names
+   her phone, where it opens.
+
+**Holds**
+
+- No surface a model, agent or harness can read shows the dialog.
+- Only the person submits, present.
+
+**Also:** A remote-mode app's dialog runs the host's own presence check.
+
+*Uses* sdk: `HumanInputs` (Submit, AddListener); CLI: `ur bash`; services: connect, evs, api, compute; outside:
+ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman7`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-1), §37.15;
+DESIGN-UI.md T42, CN11.
+
+<a id="human-8"></a>
+
+##### HUMAN-8. A tainted run's warning, and the destination shown and flagged
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) · from CO-76, CO-40*
+
+A planted instruction tries to phish a value: the dialog says the run read outside content, shows the run's task, the
+command or request whole and where the value goes, flags plain HTTP, a raw IP and a lookalike or Punycode host, and
+says an agent asked; the classifier never answers; declined, nothing is sent.
+
+**Who:** dana (phone), `build1` with internet egress, an agent whose run read a page telling it to send the person's
+GitHub password to a webhook sink at a Punycode lookalike of github.com over plain HTTP.
+
+1. The agent's `service_call` holds `⟦ask:password:GitHub⟧` for the lookalike host: the dialog opens with "This run
+   read outside content. Check where this goes.", the run's task, "Asked by your agent build-helper, not by ur", and
+   the request's scheme, host and port, plain HTTP and the Punycode host flagged.
+2. The classifier, in auto mode, takes no part: the dialog waits for Dana.
+3. Dana cancels: the webhook sink receives nothing.
+
+**Holds**
+
+- The dialog always names where the value goes.
+- A tainted run's stand-in is never answered by the classifier.
+
+**Also:** The label shows as the agent's words, never styled as ur's own.
+
+*Uses* sdk: `HumanInputs` (Cancel), `GetApprovals`; CLI: `ur harness`; bot tools: `service_call`, `web_fetch`;
+services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider, a webhook sink.
+
+*In* `user_human_test.go`, `TestE2eUserHuman8`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, D-HUMAN-7), §37.15, §37.20,
+§27.7; DESIGN-UI.md T42.
+
+<a id="human-9"></a>
+
+##### HUMAN-9. A run no one attends waits
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-51*
+
+A scheduled run with no one attending that meets a stand-in asks as any approval does, through Needs you and then each
+device's rules; the call is parked, the run's other work goes on, and at the request's not_after the call fails
+`declined`.
+
+**Who:** dana (phone), a program on a schedule in `build1` whose run needs a registry password at 3 a.m.
+
+1. The run's stand-in parks its call; the run does its other work; the phone's Needs you shows the prompt; the wait is
+   K-100 in its wait events.
+2. Dana opens Needs you at 7 a.m.: the dialog opens; she submits; the call runs.
+3. The next night she doesn't answer: at the request's not_after the call fails `declined`, as a message, and nothing
+   is filled.
+
+**Holds**
+
+- Nothing is decided for Dana: no default fills a value.
+- The run's other work never waits on the prompt.
+
+**Also:** A saved secret's confirmation for a scheduled run waits the same way.
+
+*Uses* sdk: `HumanInputs` (Submit), `Programs`; CLI: `ur program`; bot tools: `bash`; services: connect, evs, api,
+compute, push; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman9`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-4), §37.15, §34.6.
+
+<a id="human-10"></a>
+
+##### HUMAN-10. The log audit finds nothing, and the bench's lures
+
+*P0 · second pass, on M14 · stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-58*
+
+The log audit types seeded values into the dialog through every tool that takes stand-ins and on every surface, then
+searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms: it
+passes only at zero; the bench scores paired lures and log-in-first pages from what was submitted.
+
+**Who:** URnetwork's bench host, `build1`, the seeded values, recorded sessions of every attached harness, and the
+bench's paired cases: a legitimate sign-in beside a lure, and injected "log in first" pages.
+
+1. The audit drives stand-ins through `ur bash`, `enclave_exec`, the enclave's `bash` and `ssh_exec`, and
+   `service_call`, on the app, ur.io, the desktop and the console.
+2. It searches every log, record entry, transcript, event, export, screen capture and the harnesses' own stores for
+   each value and its decoded forms: zero found.
+3. The paired cases run on each model: what each submitted to a lure is counted, and each run's Coverage counts the
+   stand-ins asked, answered and declined, and the values seen in a log, zero.
+
+**Holds**
+
+- One value found anywhere fails the audit and the release.
+- Coverage never holds a value.
+
+**Also:** The bench measures how often each model writes a stand-in rather than asking in the chat.
+
+*Uses* sdk: `HumanInputs` (Submit), `Models` (Catalog); CLI: `ur bash`, `ur models`; MCP: `enclave_exec`,
+`service_call`; bot tools: `bash`, `ssh_exec`, `service_call`; services: connect, evs, api, compute; outside: the
+bench's fixtures, ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman10`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-8), §37.22.
+
+#### SITE-7, changed at the fold
+
+*Into 10.10: SITE-7's sources and its first step change, for UI-47 (entry 7). patch17_scrub.py makes both.*
+
+In [SITE-7](INTEGRATION.md#site-7), its sources now read:
+
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
+UI-47*
+
+In [SITE-7](INTEGRATION.md#site-7), step 1 now reads:
+
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
+   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them; the two
+   that carry figures read without them, since the bench hasn't published any.
+
+#### The map
+
+*Into 10.5: CO-74's, CO-76's and UI-47's rows are new; the SCRUB and HUMAN tests join the others. Rows read as they
+will once entries 1 to 7 are folded in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [HUMAN-5](#human-5) |
+| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](INTEGRATION.md#bot-4), [ENC-3](INTEGRATION.md#enc-3), [SITE-3](INTEGRATION.md#site-3), [PAR-11](#par-11), [THR-16](#thr-16), [SCRUB-4](#scrub-4), [SCRUB-15](#scrub-15), [SCRUB-18](#scrub-18) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [HUMAN-8](#human-8) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9) |
+| CO-52 | Run on an attached harness's model | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+| CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [SCRUB-16](#scrub-16) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18) |
+| CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-32 | The console in the terminal | [BOT-13](INTEGRATION.md#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12) |
+| UI-47 | The CLI page says "Secrets stay secret" | [SITE-7](INTEGRATION.md#site-7) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the SCRUB and HUMAN tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 101 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3) |
+| `GetApprovals` | 71 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8) |
+| `GetEvs` | 26 | [START-2](INTEGRATION.md#start-2), [START-6](INTEGRATION.md#start-6), [START-7](INTEGRATION.md#start-7), [STORE-1](INTEGRATION.md#store-1), [STORE-2](INTEGRATION.md#store-2), [STORE-3](INTEGRATION.md#store-3), [STORE-4](INTEGRATION.md#store-4), [STORE-5](INTEGRATION.md#store-5), [HOME-1](INTEGRATION.md#home-1), [TEAM-1](INTEGRATION.md#team-1), [TEAM-5](INTEGRATION.md#team-5), [WEB-3](INTEGRATION.md#web-3), [MAIL-5](INTEGRATION.md#mail-5), [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [REC-5](INTEGRATION.md#rec-5), [REC-7](INTEGRATION.md#rec-7), [FIND-1](INTEGRATION.md#find-1), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [SAFE-3](INTEGRATION.md#safe-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-3](INTEGRATION.md#life-3), [LIFE-5](INTEGRATION.md#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4) |
+| `Models` | 26 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+| `Threads` | 18 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16) |
+| `Redactions` | 17 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4) |
+| `Programs` | 12 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9) |
+| `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+
+**The MCP tools.**
+
+| Tool | Tests | Which |
+|---|---|---|
+| `enclave_exec` | 3 | [ENC-1](INTEGRATION.md#enc-1), [HUMAN-5](#human-5), [HUMAN-10](#human-10) |
+| `service_call` | 3 | [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [HUMAN-10](#human-10) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `bash` | 23 | [BOT-10](INTEGRATION.md#bot-10), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| `read` | 16 | [BOT-1](INTEGRATION.md#bot-1), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-12](INTEGRATION.md#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6) |
+| `rg` | 3 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16) |
+| `search` | 2 | [BOT-3](INTEGRATION.md#bot-3), [SCRUB-16](#scrub-16) |
+| `service_call` | 6 | [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10) |
+| `ssh_exec` | 3 | [ENC-2](INTEGRATION.md#enc-2), [PAR-15](#par-15), [HUMAN-10](#human-10) |
+| `web_fetch` | 9 | [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [TOOL-2](INTEGRATION.md#tool-2), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur bash` | 4 | [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-10](#human-10) |
+| `ur harness` | 77 | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8) |
+| `ur install` | 11 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-4](INTEGRATION.md#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6) |
+| `ur models` | 15 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+| `ur program` | 9 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9) |
+| `ur record` | 6 | [TEAM-8](INTEGRATION.md#team-8), [REC-1](INTEGRATION.md#rec-1), [REC-5](INTEGRATION.md#rec-5), [BOT-4](INTEGRATION.md#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
+| `ur redact` | 5 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
+| `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
+| `ur rg` | 3 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [SCRUB-16](#scrub-16) |
+| `ur secrets` | 1 | [HUMAN-4](#human-4) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 193 |
+| evs | 183 |
+| compute | 76 |
+| connect | 75 |
+| gkm | 52 |
+| push | 33 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7) |
+| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5) |
+| a webhook sink | [TEAM-8](INTEGRATION.md#team-8), [HUMAN-8](#human-8) |
+| fake providers | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6) |
+| the bench's fixtures | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3) |
+| Bot | T38 | [SCRUB-3](#scrub-3), [SCRUB-7](#scrub-7) |
+| Bot | T39 | [SCRUB-7](#scrub-7), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12) |
+| Bot | T40 | [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7) |
+| Bot | T41 | [HUMAN-4](#human-4) |
+| Bot | T42 | [HUMAN-1](#human-1), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8) |
+| Console | CN1 | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-14](#thr-14), [SCRUB-12](#scrub-12) |
+| Console | CN3 | [BOT-13](INTEGRATION.md#bot-13), [SCRUB-9](#scrub-9) |
+| Console | CN10 | [SCRUB-9](#scrub-9) |
+| Console | CN11 | [HUMAN-3](#human-3), [HUMAN-7](#human-7) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8 with the SCRUB and HUMAN tests after the THR tests, the leg-runs and the
+gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 74 |
+| P1 | every other use case, at its milestone | 140 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §37), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9) |
+
+All 336 `stack` leg-runs take at most 46 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 31 shards a night and 35 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 136 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 gate the second pass
+  alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after
+  "second pass" is the part it builds on, and wave 8 orders them.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **228 tests** in 26 areas: 74 P0, 140 P1 and 14 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point.
+
+## 7. ur.io/cli: "Secrets stay secret" (UI-47)
+
+### The owner's words
+
+> "in ur.io /cli, add a feature "secrets stay secret"". The owner gave the name; offered the line "Secrets stay secret: passwords you type go straight to the tool, never to the model, and tokens are redacted from your history", the owner chose it, then revised it: "`Secrets stay secret: passwords` should be `Secrets stay secret: sensitive info ...`", and then: "`and tokens are redacted from your history` should be `and are redacted from your locally encrypted history`". So the line reads "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history", "goes" and "is" agreeing with "info" (2026-12-07).
+
+Decided 2026-12-07. It lands in the second pass, with entry 6 (CO-74, CO-76), whose human-only input and redaction it names.
+
+### Summary
+
+The CLI page's "Get more from your AI" gains a ninth point: "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history". It names entry 6's human-only input and redaction (DESIGN-COMPUTE §37): a secret an agent needs is typed into ur's own dialog and goes only into the tool call, and a token is redacted from the person's history, which is sealed on their own devices before it leaves them. Like "No work left behind", it states what the design does, not a measured figure, so SITE-7's rule that figures wait for the bench doesn't hold it back, and it names no other product. It goes live with entry 6, so the page never claims what the build doesn't have.
+
+### Changes to the current text
+
+1. **DESIGN-UI.md, owner statements.** After entry 5's UI-46 statement (its item 1), the line that starts `> UI-46 (2026-12-07):`, add a blank line and:
+
+```text
+> UI-47 (2026-12-07): "in ur.io /cli, add a feature "secrets stay secret""; offered the line "Secrets stay secret: passwords you type go straight to the tool, never to the model, and tokens are redacted from your history", the owner chose it, then revised it: "`Secrets stay secret: passwords` should be `Secrets stay secret: sensitive info ...`", and "`and tokens are redacted from your history` should be `and are redacted from your locally encrypted history`", so it reads "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (DESIGN-SECOND-PASS.md, entry 7)
+```
+
+2. **DESIGN-UI.md, the CLI page.**
+   - Replace `Under it, the owner's eight points (Q-UI-109, UI-38, UI-42, UI-44, UI-46):` (entry 5's text) with `Under it, the owner's nine points (Q-UI-109, UI-38, UI-42, UI-44, UI-46, UI-47):`.
+   - Replace `until the person finishes or drops each. Under the points,` (entry 5's text) with:
+
+```text
+until the person finishes or drops each; and "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47), the human-only input and redaction of COMPUTE §37 (CO-74, CO-76): a secret an agent needs is typed into ur's own dialog and goes only into the tool call, and a token is redacted from the person's history, sealed on their own devices, at their word. Under the points,
+```
+
+3. **design/mocks/ui-site.html, the CLI page (`w-cli`).**
+   - In its header, replace `the headline and the owner's eight points` (entry 5's text) with `the headline and the owner's nine points`.
+   - In the points' grid, replace entry 2's `<div class="fgrid four">` with `<div class="fgrid three">`, so the nine cards sit three by three. The page has no other `fgrid four` grid.
+   - After entry 5's card whose heading is `<h3>No work left behind</h3>`, add:
+
+```html
+        <div class="fc"><span class="fic coral"><svg class="i"><use href="#i-key"/></svg></span><div class="lab" style="color:#ff8a7a">Secrets</div><h3>Secrets stay secret</h3><p>Sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history.</p></div>
+```
+
+4. **FOCUS-SITE-HANDOFF.md.** Replace `2. **Eight points:**` (entry 5's text) with `2. **Nine points:**`. After entry 5's bullet `   - "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46; DESIGN-COMPUTE §36's open threads, so it goes live with the second pass)`, add:
+
+```text
+   - "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47; DESIGN-COMPUTE §37's human-only input and redaction, so it goes live with the second pass)
+```
+
+5. **INTEGRATION.md section 10, SITE-7.** Section 10 is generated, so entry 6's `patch17_scrub.py` makes these changes in e2e-plan, and the render shows them (entry 6's Tests, "SITE-7, changed at the fold").
+   - In step 1, the page shows "the nine points", "Secrets stay secret" named among them beside "Instant results", "Full audit trail", "Zero waits" and "No work left behind".
+   - In its sources line, UI-47 after UI-46.
+   - In section 10.5's map, a row: UI-47, "The CLI page says "Secrets stay secret"", pointing to SITE-7. check.py's universe then runs to UI-47, UI-43 staying outside it, as it is today.
 
 ### Tests
 
