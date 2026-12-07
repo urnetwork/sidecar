@@ -6,7 +6,7 @@
 //
 //	DialStoreHolder   one stream to holder's evs/store: the Find names the holder, the checks before OPEN hold the
 //	                  verified sidecar to it and its claim to evs/store under the expected mark and store_genesis, no
-//	                  listen grant is asked (socket_dial.go), and the StoreOpen header goes first
+//	                  listen grant is asked, and the StoreOpen header rides the OPEN as its early data (socket_dial.go)
 //	NewStorageTransport  an http.RoundTripper over such streams: Proxy nil, MaxConnsPerHost Storage.StreamCount, idle
 //	                  streams closing after Storage.StreamIdleTimeout, HTTP/2 off, and the base url
 //	                  http://evs-store.invalid, which no resolver answers, since every connection is a dial of the
@@ -42,12 +42,13 @@ var ErrStorageHolderOffline = errors.New("storage holder offline")
 // The host StorageServiceUrl names, the one a storage transport takes.
 const storageServiceHost = "evs-store.invalid"
 
-// One stream to holder's evs/store, its StoreOpen header of kind written: see the file header. settings may be nil.
-// Errors are Dial's.
+// One stream of kind to holder's evs/store, its StoreOpen header sent in the OPEN: see the file header. Errors are
+// Dial's.
 func (self *Sidecar) DialStoreHolder(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind) (net.Conn, error) {
 	return self.dialStoreHolder(ctx, holder, kind, nil)
 }
 
+// DialStoreHolder with settings, nil for the defaults.
 func (self *Sidecar) dialStoreHolder(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind, settings *SocketDialSettings) (net.Conn, error) {
 	opError := func(err error) error {
 		return &net.OpError{Op: "dial", Net: "ur", Err: err}
@@ -59,18 +60,14 @@ func (self *Sidecar) dialStoreHolder(ctx context.Context, holder *StorageHolder,
 	if component == nil {
 		return nil, opError(&SocketCodeError{Err: ErrSocketUnavailable})
 	}
-	conn, err := component.dialStore(ctx, holder, settings)
+	conn, err := component.dialStore(ctx, holder, kind, settings)
 	if err != nil {
-		return nil, opError(err)
-	}
-	if err := WriteStoreOpenHeader(conn, kind); err != nil {
-		conn.Abort()
 		return nil, opError(err)
 	}
 	return conn, nil
 }
 
-// A dial of one stream of kind to the holder, its header written.
+// A dial of one stream of kind to the holder, its StoreOpen header sent.
 type StorageHolderDial func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error)
 
 // What NewStorageTransport carries.
@@ -281,7 +278,7 @@ func (self *StorageHolderLink) armRedialWithLock() {
 	})
 }
 
-// A background redial: a hints stream's open, closed at once, since any ACCEPT says the holder is back.
+// A background redial: an http stream's open, closed at once with no request, since any ACCEPT says the holder is back.
 func (self *StorageHolderLink) redial() {
 	if self.ctx.Err() != nil {
 		return
