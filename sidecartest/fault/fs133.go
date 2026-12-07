@@ -298,7 +298,8 @@ func (self *fs133World) mergedCount(repoId sidecar.Id) int {
 	return self.merged[repoId]
 }
 
-// Proposes the move up and starts it: detection's clashes in D-UI-5's order, each with its kind's choices, nothing moved.
+// Proposes the move up and starts it: detection's clashes in D-UI-5's order, each with its kind's choices, nothing
+// moved.
 func (self *fs133World) detect(ctx context.Context, net *Net) error {
 	if err := self.restart(); err != nil {
 		return err

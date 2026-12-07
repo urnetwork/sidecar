@@ -18,7 +18,8 @@
 //	clash      after the inventory and before any repo moves, each source repo that meets one of the destination's
 //	           (its kind and display name, a singleton, or its id) is a clash, asked one at a time in D-UI-5's order
 //	           with its kind's choices; each answer is recorded before its effect, and nothing moves until every
-//	           clash is answered (storage_migrate_clash.go); merge by kind is the registry's (storage_migrate_merge.go)
+//	           clash is answered (storage_migrate_clash.go); merge by kind is the registry's
+//	           (storage_migrate_merge.go)
 //	same id    a repo the destination holds by id moves only the versions past the destination's head where its
 //	           history extends it, nothing where it is a prefix, and is a clash where it diverged, whose merge writes
 //	           its later versions as a write queue would (storage_migrate_replay.go; D-TEST-20)
@@ -53,7 +54,8 @@ var (
 	ErrStorageMigrationRunning = errors.New("storage: the migration is running")
 	// A part this track does not build, failing closed.
 	ErrStorageMigrationIncomplete = errors.New("storage: this migration step is not built")
-	// A clash waits for the person's answer: §18's STORAGE_CLASH_OPEN, which Start answers until every clash is answered.
+	// A clash waits for the person's answer: §18's STORAGE_CLASH_OPEN, which Start answers until every clash is
+	// answered.
 	ErrStorageClashOpen = errors.New("storage: a clash waits for an answer")
 	// An answer the clash does not offer (keep both of a singleton, merge of a kind with none), another answer than
 	// the one recorded, or a clash no migration holds.

@@ -16,8 +16,9 @@
 //	choices   a singleton: merge and skip; another repo of its kind and name: keep both, merge and skip; a diverged
 //	          repo of the same id: merge and skip, since keep both needs a second id. Merge only where the kind has a
 //	          registered merge (storage_migrate_merge.go), the config's only where the engine has a config writer's
-//	          seam, so a kind with none offers keep both and skip, and a singleton skip alone: never a false merge. Keep both only where the engine has a rename and the source
-//	          a name: "notes (Pixel)", "notes (hosted)" or "notes (export 20 Nov)". None is chosen ahead
+//	          seam, so a kind with none offers keep both and skip, and a singleton skip alone: never a false merge.
+//	          Keep both only where the engine has a rename and the source a name: "notes (Pixel)", "notes (hosted)"
+//	          or "notes (export 20 Nov)". None is chosen ahead
 //	same id   each ref's chains on both stores folded in step from C_0, a log page at a time
 //	          (EvsSettings.MovedFoldPageCount, so no log is held whole), to the last version both agree at: past it
 //	          the source alone on some ref and the destination on none, the source extends the destination and only
@@ -498,7 +499,8 @@ func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrat
 			Reason: SidecarMigrationClashSameId, Choices: []SidecarMigrationResolution{SidecarMigrationSkip},
 		}
 		if errors.Is(cause, ErrStorageMergeConflict) {
-			// the destination moved since detection: a diverged repo now, its merge the kind's (storage_migrate_merge.go)
+			// the destination moved since detection: a diverged repo now, its merge the kind's
+			// (storage_migrate_merge.go)
 			repo.SameId = StorageMigrateSameIdDiverged
 			clash.Reason = SidecarMigrationClashDiverged
 			clash.Choices = storageMigrateChoices(false, self.mergeOffered(repo.Kind))
