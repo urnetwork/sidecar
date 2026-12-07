@@ -41,16 +41,16 @@ type fixtureBatchRequest struct {
 type fixtureBatchSource func(ctx context.Context, request fixtureBatchRequest) ([]Round, error)
 
 // Evaluates one synthetic fixture invocation. A refused or canceled invocation supplies a zero comparison.
-func runFixturePairs(ctx context.Context, expected Provenance, controls []fixtureControlResult, source fixtureBatchSource) (pairedComparison, error) {
+func runFixturePairs(ctx context.Context, expected Provenance, controls []fixtureControlResult, source fixtureBatchSource) (PairedComparison, error) {
 	if err := ctx.Err(); err != nil {
-		return pairedComparison{}, err
+		return PairedComparison{}, err
 	}
 	if source == nil {
-		return pairedComparison{}, fmt.Errorf("harness fixture runner: a fixture source is required")
+		return PairedComparison{}, fmt.Errorf("harness fixture runner: a fixture source is required")
 	}
 	taskIds := TaskIds(expected.Milestone)
 	if err := validateFixtureControls(expected, taskIds, controls); err != nil {
-		return pairedComparison{}, err
+		return PairedComparison{}, err
 	}
 
 	request := fixtureBatchRequest{provenance: expected, firstRound: 1, roundCount: pairedInitialRounds}
@@ -59,56 +59,56 @@ func runFixturePairs(ctx context.Context, expected Provenance, controls []fixtur
 
 // Rechecks all retained pairs and controls before requesting the next pair. A terminal look needs no source.
 // The caller authenticates the retained rows and keeps them stable until the first request or return.
-func resumeFixturePairs(ctx context.Context, expected Provenance, controls []fixtureControlResult, retained []Round, source fixtureBatchSource) (pairedComparison, error) {
+func resumeFixturePairs(ctx context.Context, expected Provenance, controls []fixtureControlResult, retained []Round, source fixtureBatchSource) (PairedComparison, error) {
 	if err := ctx.Err(); err != nil {
-		return pairedComparison{}, err
+		return PairedComparison{}, err
 	}
 	taskIds := TaskIds(expected.Milestone)
 	if err := validateFixtureControls(expected, taskIds, controls); err != nil {
-		return pairedComparison{}, err
+		return PairedComparison{}, err
 	}
-	comparison, scoreErr := comparePaired(expected, retained)
+	comparison, scoreErr := ComparePaired(expected, retained)
 	if err := ctx.Err(); err != nil {
-		return pairedComparison{}, err
+		return PairedComparison{}, err
 	}
 	if scoreErr != nil {
-		return pairedComparison{}, fmt.Errorf("harness fixture runner: retained prefix: %w", scoreErr)
+		return PairedComparison{}, fmt.Errorf("harness fixture runner: retained prefix: %w", scoreErr)
 	}
 	if comparison.nextRound == 0 {
 		return comparison, nil
 	}
 	if source == nil {
-		return pairedComparison{}, fmt.Errorf("harness fixture runner: a fixture source is required")
+		return PairedComparison{}, fmt.Errorf("harness fixture runner: a fixture source is required")
 	}
 	request := fixtureBatchRequest{provenance: expected, firstRound: comparison.nextRound, roundCount: 1}
 	return collectFixturePairs(ctx, request, len(taskIds), retained, source)
 }
 
 // Collects only requested pairs after an optional validated prefix, keeping the inputs of each completed look.
-func collectFixturePairs(ctx context.Context, request fixtureBatchRequest, taskCount int, retained []Round, source fixtureBatchSource) (pairedComparison, error) {
+func collectFixturePairs(ctx context.Context, request fixtureBatchRequest, taskCount int, retained []Round, source fixtureBatchSource) (PairedComparison, error) {
 	accepted := appendFixtureRounds(make([]Round, 0, 2*pairedMaximumRounds), retained)
 	for {
 		if err := ctx.Err(); err != nil {
-			return pairedComparison{}, err
+			return PairedComparison{}, err
 		}
 		batch, sourceErr := source(ctx, request)
 		if err := ctx.Err(); err != nil {
-			return pairedComparison{}, err
+			return PairedComparison{}, err
 		}
 		if sourceErr != nil {
-			return pairedComparison{}, fmt.Errorf("harness fixture runner: source for round %d: %w", request.firstRound, sourceErr)
+			return PairedComparison{}, fmt.Errorf("harness fixture runner: source for round %d: %w", request.firstRound, sourceErr)
 		}
 		if err := validateFixtureBatch(request, batch, taskCount); err != nil {
-			return pairedComparison{}, err
+			return PairedComparison{}, err
 		}
 		accepted = appendFixtureRounds(accepted, batch)
 
-		comparison, scoreErr := comparePaired(request.provenance, accepted)
+		comparison, scoreErr := ComparePaired(request.provenance, accepted)
 		if err := ctx.Err(); err != nil {
-			return pairedComparison{}, err
+			return PairedComparison{}, err
 		}
 		if scoreErr != nil {
-			return pairedComparison{}, scoreErr
+			return PairedComparison{}, scoreErr
 		}
 		if comparison.nextRound == 0 {
 			return comparison, nil

@@ -1,4 +1,4 @@
-// Passive reporting controls for synthetic M11 paired trials.
+// Reporting controls for synthetic paired trials.
 
 package harnessbench
 
@@ -21,17 +21,17 @@ func TestPairedReportCountsCleanPassesByTaskAndSize(t *testing.T) {
 	*smallTask, *mediumTask = *mediumTask, *smallTask
 	got := mustComparePaired(t, expected, rounds)
 
-	wantGuided := pairedArmReport{
-		pass3:  pairedPassCount{passed: 31, total: 32},
-		small:  pairedPassCount{passed: 22, total: 24},
-		medium: pairedPassCount{passed: 39, total: 39},
-		large:  pairedPassCount{passed: 33, total: 33},
+	wantGuided := PairedArmReport{
+		Pass3:  PairedPassCount{Passed: 31, Total: 32},
+		Small:  PairedPassCount{Passed: 22, Total: 24},
+		Medium: PairedPassCount{Passed: 39, Total: 39},
+		Large:  PairedPassCount{Passed: 33, Total: 33},
 	}
-	wantLean := pairedArmReport{
-		pass3:  pairedPassCount{passed: 32, total: 32},
-		small:  pairedPassCount{passed: 24, total: 24},
-		medium: pairedPassCount{passed: 39, total: 39},
-		large:  pairedPassCount{passed: 33, total: 33},
+	wantLean := PairedArmReport{
+		Pass3:  PairedPassCount{Passed: 32, Total: 32},
+		Small:  PairedPassCount{Passed: 24, Total: 24},
+		Medium: PairedPassCount{Passed: 39, Total: 39},
+		Large:  PairedPassCount{Passed: 33, Total: 33},
 	}
 	if got.roundCount != 3 || got.nextRound != 0 || got.guidedReport != wantGuided || got.leanReport != wantLean {
 		t.Fatalf("initial report %+v, want guided %+v and lean %+v", got, wantGuided, wantLean)
@@ -46,7 +46,7 @@ func TestPairedReportKeepsInitialThreeAfterExtension(t *testing.T) {
 	taskOf(t, &rounds[6], "HB-2").Checker = CheckerFail
 
 	initial := mustComparePaired(t, expected, rounds[:6])
-	if initial.nextRound != 4 || initial.interval != (pairedInterval{difference: -1, lower: -3, upper: 0, denominator: 96}) {
+	if initial.nextRound != 4 || initial.interval != (PairedInterval{Difference: -1, Lower: -3, Upper: 0, Denominator: 96}) {
 		t.Fatalf("initial comparison %+v, want a fourth pair", initial)
 	}
 
@@ -57,20 +57,20 @@ func TestPairedReportKeepsInitialThreeAfterExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantGuided := pairedArmReport{
-		pass3:  pairedPassCount{passed: 32, total: 32},
-		small:  pairedPassCount{passed: 32, total: 32},
-		medium: pairedPassCount{passed: 51, total: 52},
-		large:  pairedPassCount{passed: 44, total: 44},
+	wantGuided := PairedArmReport{
+		Pass3:  PairedPassCount{Passed: 32, Total: 32},
+		Small:  PairedPassCount{Passed: 32, Total: 32},
+		Medium: PairedPassCount{Passed: 51, Total: 52},
+		Large:  PairedPassCount{Passed: 44, Total: 44},
 	}
-	wantLean := pairedArmReport{
-		pass3:  pairedPassCount{passed: 31, total: 32},
-		small:  pairedPassCount{passed: 31, total: 32},
-		medium: pairedPassCount{passed: 52, total: 52},
-		large:  pairedPassCount{passed: 44, total: 44},
+	wantLean := PairedArmReport{
+		Pass3:  PairedPassCount{Passed: 31, Total: 32},
+		Small:  PairedPassCount{Passed: 31, Total: 32},
+		Medium: PairedPassCount{Passed: 52, Total: 52},
+		Large:  PairedPassCount{Passed: 44, Total: 44},
 	}
 	if got.roundCount != 4 || got.nextRound != 0 || !got.leanEligible ||
-		got.interval != (pairedInterval{lower: -2, upper: 2, denominator: 128}) ||
+		got.interval != (PairedInterval{Lower: -2, Upper: 2, Denominator: 128}) ||
 		got.guidedReport != wantGuided || got.leanReport != wantLean {
 		t.Fatalf("extended report %+v, want guided %+v and lean %+v", got, wantGuided, wantLean)
 	}
@@ -94,7 +94,120 @@ func TestPairedReportDiscardsEarlierLookOnMalformedExtension(t *testing.T) {
 		return testFixtureBatch(rounds, request)
 	})
 	if err == nil || !strings.Contains(err.Error(), "unknown record verdict") ||
-		got != (pairedComparison{}) || !slices.Equal(requests, []int{1, 4}) {
+		got != (PairedComparison{}) || !slices.Equal(requests, []int{1, 4}) {
 		t.Fatalf("malformed extension returned %+v, requests %v, error %v", got, requests, err)
+	}
+}
+
+// The legacy total charge rule and the current charge per solved trial rule can select different modes.
+func TestComparePairedReportUsesCostPerSolve(t *testing.T) {
+	expected := testProvenance(MilestoneM13b, BillingMetered)
+	rounds := testRounds(expected, 200, 200)
+	failed := taskOf(t, &rounds[1], "HB-1")
+	failed.Checker = CheckerFail
+	charge := uint64(199)
+	failed.ChargeNanoUsd = &charge
+
+	legacy, err := Compare(expected, rounds)
+	if err != nil || legacy.Mode() != ModeLean {
+		t.Fatalf("historical comparison selected %s, error %v", legacy.Mode(), err)
+	}
+
+	comparison, err := ComparePaired(expected, rounds)
+	report, ok := comparison.Report()
+	if err != nil || !ok || comparison.Mode() != ModeGuided || comparison.NextRound() != 0 {
+		t.Fatalf("paired comparison %+v, report %+v, error %v", comparison, report, err)
+	}
+	wantGuided := Score{RunCount: 150, PassedRunCount: 150, TotalChargeNanoUsd: 30_000, ChargeMeasured: true}
+	wantLean := Score{RunCount: 150, PassedRunCount: 149, TotalChargeNanoUsd: 29_999, ChargeMeasured: true}
+	if !report.ComparableCost || report.Guided != wantGuided || report.Lean != wantLean ||
+		report.Interval != (PairedInterval{Difference: -1, Lower: -3, Denominator: 150}) {
+		t.Fatalf("paired comparison used unexpected cost or score evidence: %+v", report)
+	}
+}
+
+// A fourth pair can finish a pending comparison. The final report is independent of its inputs and any returned copy.
+func TestComparePairedReportContinuesAndOwnsValues(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	rounds := testExtendedPairedRounds(expected, 300, 100, 4)
+	taskOf(t, &rounds[1], "HB-1").Checker = CheckerFail
+
+	initial, err := ComparePaired(expected, rounds[:6])
+	initialReport, ok := initial.Report()
+	if err != nil || !ok || initial.Mode() != ModeGuided || initial.NextRound() != 4 || initialReport.RoundCount != 3 ||
+		initialReport.Interval != (PairedInterval{Difference: -1, Lower: -3, Denominator: 96}) {
+		t.Fatalf("initial comparison %+v, report %+v, error %v", initial, initialReport, err)
+	}
+
+	comparison, err := ComparePaired(expected, rounds)
+	if err != nil || comparison.Mode() != ModeLean || comparison.NextRound() != 0 {
+		t.Fatalf("final comparison %+v, error %v", comparison, err)
+	}
+	want := PairedReport{
+		Provenance: expected,
+		RoundCount: 4,
+		Guided:     Score{RunCount: 128, PassedRunCount: 128, TotalChargeNanoUsd: 38_400, ChargeMeasured: true},
+		Lean:       Score{RunCount: 128, PassedRunCount: 127, TotalChargeNanoUsd: 12_800, ChargeMeasured: true},
+		GuidedTasks: PairedArmReport{
+			Pass3:  PairedPassCount{Passed: 32, Total: 32},
+			Small:  PairedPassCount{Passed: 32, Total: 32},
+			Medium: PairedPassCount{Passed: 52, Total: 52},
+			Large:  PairedPassCount{Passed: 44, Total: 44},
+		},
+		LeanTasks: PairedArmReport{
+			Pass3:  PairedPassCount{Passed: 31, Total: 32},
+			Small:  PairedPassCount{Passed: 31, Total: 32},
+			Medium: PairedPassCount{Passed: 52, Total: 52},
+			Large:  PairedPassCount{Passed: 44, Total: 44},
+		},
+		Interval:       PairedInterval{Difference: -1, Lower: -3, Denominator: 128},
+		ComparableCost: true,
+	}
+	report, ok := comparison.Report()
+	if !ok || report != want {
+		t.Fatalf("final report %+v, want %+v", report, want)
+	}
+
+	rounds[0].Provenance = Provenance{}
+	*rounds[0].Tasks[0].ChargeNanoUsd = 0
+	rounds[0].Tasks[0].Checker = CheckerFail
+	report.Guided.TotalChargeNanoUsd = 0
+	report.LeanTasks.Pass3 = PairedPassCount{}
+	report.Interval = PairedInterval{}
+	report.Provenance = Provenance{}
+	if reread, ok := comparison.Report(); !ok || reread != want {
+		t.Fatalf("mutating the submitted and returned values changed the report to %+v, want %+v", reread, want)
+	}
+}
+
+// A refused comparison supplies no report, including when an earlier look in the same prefix was valid.
+func TestComparePairedReportRefusesInvalidEvidence(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	missing := testRounds(expected, 300, 100)[:5]
+	stale := testRounds(expected, 300, 100)
+	stale[2].Provenance.FixtureVersion = "old-synthetic-fixture"
+	overextended := testExtendedPairedRounds(expected, 300, 100, 5)
+	taskOf(t, &overextended[1], "HB-1").Checker = CheckerFail
+	malformed := testExtendedPairedRounds(expected, 300, 100, 4)
+	taskOf(t, &malformed[1], "HB-1").Checker = CheckerFail
+	taskOf(t, &malformed[7], "HB-1").Record = ""
+
+	cases := []struct {
+		name   string
+		rounds []Round
+		detail string
+	}{
+		{name: "missing arm", rounds: missing, detail: "three to six complete pairs"},
+		{name: "stale fixture", rounds: stale, detail: "provenance differs"},
+		{name: "past terminal look", rounds: overextended, detail: "already stopped after round 4"},
+		{name: "missing record verdict", rounds: malformed, detail: "unknown record verdict"},
+	}
+	for _, c := range cases {
+		comparison, err := ComparePaired(expected, c.rounds)
+		report, ok := comparison.Report()
+		if err == nil || !strings.Contains(err.Error(), c.detail) || comparison != (PairedComparison{}) ||
+			ok || report != (PairedReport{}) || comparison.Mode() != ModeGuided || comparison.NextRound() != 0 {
+			t.Errorf("%s: comparison %+v, report %+v, error %v", c.name, comparison, report, err)
+		}
 	}
 }
