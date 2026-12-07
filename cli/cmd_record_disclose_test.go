@@ -201,8 +201,9 @@ func TestRecordVerifyExitCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	vector := struct {
-		LogKey string `json:"log_key"`
-		Packet string `json:"packet"`
+		LogKey      string `json:"log_key"`
+		LogMlDsaKey string `json:"log_mldsa_key"`
+		Packet      string `json:"packet"`
 	}{}
 	if err := json.Unmarshal(content, &vector); err != nil {
 		t.Fatal(err)
@@ -222,15 +223,23 @@ func TestRecordVerifyExitCodes(t *testing.T) {
 	}
 	// no daemon answers at this socket, and none may be spawned
 	cli, stdout, stderr := newTestUrCli(filepath.Join(directory, "no-daemon.sock"))
-	if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, "--log-key=" + vector.LogKey}); code != urExitOk {
+	logKeys := []string{"--log-key=" + vector.LogKey, "--log-key=" + vector.LogMlDsaKey}
+	if code := cli.main(context.Background(), append([]string{"ur", "record", "verify", good}, logKeys...)); code != urExitOk {
 		t.Fatalf("a good packet: exit %d: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "every check passed") || !strings.Contains(stdout.String(), "the team's statement") {
+	if !strings.Contains(stdout.String(), "every check passed") || !strings.Contains(stdout.String(), "the team's statement") ||
+		!strings.Contains(stdout.String(), "signed by both halves of a log key given") {
 		t.Errorf("the report: %s", stdout.String())
 	}
 	stdout.Reset()
-	if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, "--log-key=" + vector.LogKey, "--format=json"}); code != urExitOk || !strings.Contains(stdout.String(), `"Ok": true`) {
+	if code := cli.main(context.Background(), append([]string{"ur", "record", "verify", good, "--format=json"}, logKeys...)); code != urExitOk || !strings.Contains(stdout.String(), `"Ok": true`) {
 		t.Errorf("the json report: exit %d: %s", code, stdout.String())
+	}
+	// either half alone fails every note (owner decision 821)
+	for _, half := range logKeys {
+		if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, half}); code != urExitFailed {
+			t.Errorf("under one half of the log key, %s: exit %d", half, code)
+		}
 	}
 	other, err := sidecar.NewRecordLogVerifierKey("ur.io/app/log/another", sidecar.RecordLogKeyTypeEd25519, bytes.Repeat([]byte{3}, 32))
 	if err != nil {
@@ -239,13 +248,13 @@ func TestRecordVerifyExitCodes(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, "--log-key=" + other.String()}); code != urExitFailed {
 		t.Errorf("under another log key: exit %d", code)
 	}
-	if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, "--log-key=" + vector.LogKey, "--ssh-key=allowed_signers"}); code != urExitFailed {
+	if code := cli.main(context.Background(), append([]string{"ur", "record", "verify", good, "--ssh-key=allowed_signers"}, logKeys...)); code != urExitFailed {
 		t.Errorf("an ssh check that is not built: exit %d", code)
 	}
-	if code := cli.main(context.Background(), []string{"ur", "record", "verify", garbage, "--log-key=" + vector.LogKey}); code != urExitUnreadable {
+	if code := cli.main(context.Background(), append([]string{"ur", "record", "verify", garbage}, logKeys...)); code != urExitUnreadable {
 		t.Errorf("a file that is no packet: exit %d", code)
 	}
-	if code := cli.main(context.Background(), []string{"ur", "record", "verify", filepath.Join(directory, "absent.bin"), "--log-key=" + vector.LogKey}); code != urExitUnreadable {
+	if code := cli.main(context.Background(), append([]string{"ur", "record", "verify", filepath.Join(directory, "absent.bin")}, logKeys...)); code != urExitUnreadable {
 		t.Errorf("a file that is not there: exit %d", code)
 	}
 }

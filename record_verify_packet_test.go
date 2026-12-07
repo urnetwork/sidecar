@@ -1,14 +1,16 @@
 //go:build !js
 
 // The offline verifier on the committed packet vector, testdata/record/packets/approval.json, with nothing but the
-// file and the log key a recipient pins: RECORD.md section 20's packet case, "passes a good packet offline and fails
-// on each altered byte class". Each class is one byte changed in the note, an inclusion path, a header, a salt, a
-// body, a decision or its sshsig field, and each must fail the step that covers it. Not on the js leg, which reads no
+// file and both halves of the log key a recipient pins: RECORD.md section 20's packet case, "passes a good packet
+// offline and fails on each altered byte class". Each class is one byte changed in the note, its ML-DSA-44
+// cosignature, an inclusion path, a header, a salt, a body, a decision or its sshsig field, or either of the note's two
+// lines taken away (owner decision 821), and each must fail the step that covers it. Not on the js leg, which reads no
 // file.
 
 package sidecar_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -21,16 +23,17 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The vector's packet and the log key it verifies under.
-func readTestPacketVector(t *testing.T) ([]byte, string) {
+// The vector's packet and the log key it verifies under, its Ed25519 half and then its ML-DSA-44 half.
+func readTestPacketVector(t *testing.T) ([]byte, []string) {
 	t.Helper()
 	content, err := os.ReadFile("testdata/record/packets/approval.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	vector := struct {
-		LogKey string `json:"log_key"`
-		Packet string `json:"packet"`
+		LogKey      string `json:"log_key"`
+		LogMlDsaKey string `json:"log_mldsa_key"`
+		Packet      string `json:"packet"`
 	}{}
 	if err := json.Unmarshal(content, &vector); err != nil {
 		t.Fatal(err)
@@ -39,17 +42,20 @@ func readTestPacketVector(t *testing.T) ([]byte, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return packet, vector.LogKey
+	return packet, []string{vector.LogKey, vector.LogMlDsaKey}
 }
 
 func TestRecordVerifyPacketVectorPasses(t *testing.T) {
-	packet, logKey := readTestPacketVector(t)
-	report, err := sidecar.VerifyRecordDisclosurePacket(packet, &sidecar.RecordVerifyArgs{LogKeys: []string{logKey}})
+	packet, logKeys := readTestPacketVector(t)
+	report, err := sidecar.VerifyRecordDisclosurePacket(packet, &sidecar.RecordVerifyArgs{LogKeys: logKeys})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !report.Ok || len(report.Entries) != 4 || len(report.Checkpoints) != 1 {
 		t.Fatalf("the vector: %+v", report)
+	}
+	if report.Checkpoints[0].LogKey != logKeys[0] || report.Checkpoints[0].LogMlDsaKey != logKeys[1] {
+		t.Fatalf("the vector's note verified under %q and %q", report.Checkpoints[0].LogKey, report.Checkpoints[0].LogMlDsaKey)
 	}
 	for _, entry := range report.Entries {
 		if !entry.Inclusion || !entry.Header || !entry.Body || !entry.Content || !entry.Approval {
@@ -59,7 +65,26 @@ func TestRecordVerifyPacketVectorPasses(t *testing.T) {
 }
 
 func TestRecordVerifyPacketFailsOnEachAlteredByteClass(t *testing.T) {
-	good, logKey := readTestPacketVector(t)
+	good, logKeys := readTestPacketVector(t)
+	// rewrites the packet's note with its signature lines as change leaves them, each written as c2sp.org/signed-note
+	// writes one
+	rewriteNote := func(packet *protocol.DisclosurePacket, change func(signatures []*sidecar.RecordLogNoteSignature) []*sidecar.RecordLogNoteSignature) {
+		note, err := sidecar.ParseRecordLogNote(packet.Checkpoints[0])
+		if err != nil || len(note.Signatures) != 2 {
+			t.Fatalf("the vector's note: %v", err)
+		}
+		rewritten := append(bytes.Clone(note.Body), '\n')
+		for _, signature := range change(note.Signatures) {
+			line := base64.StdEncoding.EncodeToString(append(bytes.Clone(signature.KeyId[:]), signature.Signature...))
+			rewritten = append(rewritten, "— "+signature.Name+" "+line+"\n"...)
+		}
+		packet.Checkpoints[0] = rewritten
+	}
+	// the note failed, with neither half of the log key reported
+	noteFailed := func(report *sidecar.RecordVerifyReport) bool {
+		checkpoint := report.Checkpoints[0]
+		return 0 < len(checkpoint.Failures) && checkpoint.LogKey == "" && checkpoint.LogMlDsaKey == ""
+	}
 	// the entry of kind in packet
 	entryOf := func(packet *protocol.DisclosurePacket, kind sidecar.RecordKind) *protocol.DisclosedEntry {
 		for _, entry := range packet.GetEntries() {
@@ -109,6 +134,22 @@ func TestRecordVerifyPacketFailsOnEachAlteredByteClass(t *testing.T) {
 				}
 			}
 		}, failed: func(report *sidecar.RecordVerifyReport) bool { return 0 < len(report.Checkpoints[0].Failures) }},
+		{name: "the note's ML-DSA-44 cosignature", change: func(packet *protocol.DisclosurePacket) {
+			rewriteNote(packet, func(signatures []*sidecar.RecordLogNoteSignature) []*sidecar.RecordLogNoteSignature {
+				signatures[1].Signature[len(signatures[1].Signature)-1] ^= 1
+				return signatures
+			})
+		}, failed: noteFailed},
+		{name: "the note's ML-DSA-44 cosignature taken away", change: func(packet *protocol.DisclosurePacket) {
+			rewriteNote(packet, func(signatures []*sidecar.RecordLogNoteSignature) []*sidecar.RecordLogNoteSignature {
+				return signatures[:1]
+			})
+		}, failed: noteFailed},
+		{name: "the note's Ed25519 signature taken away", change: func(packet *protocol.DisclosurePacket) {
+			rewriteNote(packet, func(signatures []*sidecar.RecordLogNoteSignature) []*sidecar.RecordLogNoteSignature {
+				return signatures[1:]
+			})
+		}, failed: noteFailed},
 		{name: "path", change: func(packet *protocol.DisclosurePacket) {
 			entry := entryOf(packet, sidecar.RecordKindApproval)
 			if len(entry.InclusionPath) == 0 {
@@ -188,7 +229,7 @@ func TestRecordVerifyPacketFailsOnEachAlteredByteClass(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		report, err := sidecar.VerifyRecordDisclosurePacket(altered, &sidecar.RecordVerifyArgs{LogKeys: []string{logKey}})
+		report, err := sidecar.VerifyRecordDisclosurePacket(altered, &sidecar.RecordVerifyArgs{LogKeys: logKeys})
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue

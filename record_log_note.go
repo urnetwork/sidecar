@@ -5,22 +5,31 @@
 //	signed      the body, an empty line, then a line a signature: an em dash, a space, the key's name, a space, and
 //	            base64 of its 4-byte key id and the signature
 //	key id      SHA-256(name || 0x0A || type || public key)[:4]
-//	log key     type 0x01, Ed25519 over the body, the key's name the origin
+//	log key     two lines on each note, both of which a verifier needs (owner decision 821), each under the key's
+//	            name, the origin, and its half's own key id: type 0x01, the Ed25519 half over the body, then type 0x06,
+//	            the ML-DSA-44 half's own cosignature; one 32-byte seed holds both halves, each half's seed
+//	            HKDF-SHA256(seed, salt empty, its info, 32 B), as §6.9's double key draws its halves
 //	cosignature type 0x04, Ed25519 over "cosignature/v1" || 0x0A || "time " || seconds || 0x0A || the body, the line's
-//	            signature being the time as 8 big-endian bytes and then the 64-byte signature
+//	            signature being the time as 8 big-endian bytes and then the 64-byte signature; type 0x06, ML-DSA-44
+//	            (FIPS 204, the empty context) over the same bytes, the time and then the 2,420-byte signature
 //	vkey        name, '+', the key id in hex, '+', base64 of the type byte and the public key
 //
-// ML-DSA-44 cosignatures (type 0x06), which c2sp.org/tlog-checkpoint recommends, have no verifier here yet: a line
-// under such a key verifies under nothing and counts for nothing, so a quorum that needs one is not met (RECORD.md
-// section 10.2's cosign row leaves the code to M6's entry).
+// RECORD.md section 10.2 names type 0x06 and builds no message of its own, so the bytes 0x06 signs are this file's
+// reading of c2sp.org/tlog-cosignature, which the owner checks against that text (an owner step of decision 821's
+// build plan, .stack/plan/SIGNATURES-821.md section 7): recordLogMlDsa44CosignedBytes is the one place another message
+// would go.
 //
-// Everything here is pure, so the offline verifier needs nothing else, and safe for concurrent use.
+// Everything here is pure, so the offline verifier needs nothing else, and safe for concurrent use. A log key is no
+// key of decision 821's double form: its halves sign c2sp's formats, never §6.9's Signed, so it signs through
+// crypto/ed25519 and crypto/mldsa here and not through protocol/bridge.
 
 package sidecar
 
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -37,17 +46,29 @@ import (
 const (
 	recordLogOriginPrefix = "ur.io/app/log/"
 	// c2sp.org/signed-note's signature types
-	RecordLogKeyTypeEd25519        = 0x01
-	RecordLogKeyTypeCosignatureV1  = 0x04
-	RecordLogKeyTypeCosignMlDsa44  = 0x06
-	recordLogKeyIdByteCount        = 4
-	recordLogCosignatureHeader     = "cosignature/v1\n"
-	recordLogCosignatureTimePrefix = "time "
-	recordLogSignaturePrefix       = "— "
+	RecordLogKeyTypeEd25519           = 0x01
+	RecordLogKeyTypeCosignatureV1     = 0x04
+	RecordLogKeyTypeCosignMlDsa44     = 0x06
+	recordLogKeyIdByteCount           = 4
+	recordLogCosignatureHeader        = "cosignature/v1\n"
+	recordLogCosignatureTimePrefix    = "time "
+	recordLogCosignatureTimeByteCount = 8
+	recordLogSignaturePrefix          = "— "
 	// c2sp.org/signed-note bounds a note's signature lines
 	recordLogNoteSignatureCount = 100
-	// a note here holds three lines and its signatures: far under this
+	// a note here holds three lines and its signatures, the log key's two about 3.4 KB: far under this
 	recordLogNoteByteCount = 64 * 1024
+	// A log key's seed: all the record component's state keeps of it.
+	RecordLogKeySeedByteCount = 32
+	// FIPS 204's ML-DSA-44: a log key's second half, and a witness's ML-DSA-44 key
+	recordLogMlDsa44PublicKeyByteCount = mldsa.MLDSA44PublicKeySize
+	recordLogMlDsa44SignatureByteCount = mldsa.MLDSA44SignatureSize
+)
+
+// The HKDF infos of a log key's two halves.
+const (
+	recordLogKeyEd25519Info = "urnetwork-sidecar-v1/record-log-ed25519"
+	recordLogKeyMlDsa44Info = "urnetwork-sidecar-v1/record-log-mldsa44"
 )
 
 var (
@@ -62,12 +83,73 @@ func RecordLogOrigin(logId Id) string {
 	return recordLogOriginPrefix + hex.EncodeToString(logId[:])
 }
 
+// A log key (RECORD.md section 10.2): a key of its own, never the identity key, whose Ed25519 half signs each note and
+// whose ML-DSA-44 half cosigns it. Safe for concurrent use.
+type RecordLogKey struct {
+	seed       []byte
+	ed25519Key ed25519.PrivateKey
+	mlDsaKey   *mldsa.PrivateKey
+}
+
+// The log key a 32-byte seed holds.
+func NewRecordLogKey(seed []byte) (*RecordLogKey, error) {
+	if len(seed) != RecordLogKeySeedByteCount {
+		return nil, fmt.Errorf("%w: a log key seed of %d bytes", ErrRecordLogNote, len(seed))
+	}
+	ed25519Seed, err := hkdf.Key(sha256.New, seed, nil, recordLogKeyEd25519Info, ed25519.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(ed25519Seed)
+	mlDsaSeed, err := hkdf.Key(sha256.New, seed, nil, recordLogKeyMlDsa44Info, mldsa.PrivateKeySize)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(mlDsaSeed)
+	mlDsaKey, err := mldsa.NewPrivateKey(mldsa.MLDSA44(), mlDsaSeed)
+	if err != nil {
+		return nil, err
+	}
+	return &RecordLogKey{seed: bytes.Clone(seed), ed25519Key: ed25519.NewKeyFromSeed(ed25519Seed), mlDsaKey: mlDsaKey}, nil
+}
+
+// The seed, which the record component's state keeps. A copy.
+func (self *RecordLogKey) Seed() []byte {
+	return bytes.Clone(self.seed)
+}
+
+// The Ed25519 half's public key, 32 B: LogSettingsBody.note_public_key.
+func (self *RecordLogKey) Ed25519PublicKey() []byte {
+	return bytes.Clone(self.ed25519Key.Public().(ed25519.PublicKey))
+}
+
+// The ML-DSA-44 half's public key, 1,312 B: LogSettingsBody.note_mldsa_public_key.
+func (self *RecordLogKey) MlDsa44PublicKey() []byte {
+	return self.mlDsaKey.PublicKey().Bytes()
+}
+
+// The key's two verifier keys under name, the origin: the Ed25519 half's, type 0x01, then the ML-DSA-44 half's, type
+// 0x06. What a log_settings names and a recipient pins, both.
+func (self *RecordLogKey) VerifierKeys(name string) (*RecordLogVerifierKey, *RecordLogVerifierKey, error) {
+	ed25519Key, err := NewRecordLogVerifierKey(name, RecordLogKeyTypeEd25519, self.Ed25519PublicKey())
+	if err != nil {
+		return nil, nil, err
+	}
+	mlDsaKey, err := NewRecordLogVerifierKey(name, RecordLogKeyTypeCosignMlDsa44, self.MlDsa44PublicKey())
+	if err != nil {
+		return nil, nil, err
+	}
+	return ed25519Key, mlDsaKey, nil
+}
+
 // A key that verifies signature lines: a log's or a witness's.
 type RecordLogVerifierKey struct {
 	Name      string
 	KeyId     [recordLogKeyIdByteCount]byte
 	Type      byte
 	PublicKey []byte
+	// type 0x06's key as parsed, nil for every other type
+	mlDsaKey *mldsa.PublicKey
 }
 
 // SHA-256(name || 0x0A || type || public key)[:4].
@@ -92,15 +174,29 @@ func recordLogKeyNameValid(name string) bool {
 	return true
 }
 
-// A verifier key of a name, a type and a public key.
+// A verifier key of a name, a type and a public key. An Ed25519 type's key is 32 bytes, and an ML-DSA-44 key 1,312
+// bytes that FIPS 204 reads.
 func NewRecordLogVerifierKey(name string, keyType byte, publicKey []byte) (*RecordLogVerifierKey, error) {
 	if !recordLogKeyNameValid(name) {
 		return nil, fmt.Errorf("%w: a key name", ErrRecordLogNote)
 	}
-	if (keyType == RecordLogKeyTypeEd25519 || keyType == RecordLogKeyTypeCosignatureV1) && len(publicKey) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%w: an Ed25519 key of %d bytes", ErrRecordLogNote, len(publicKey))
+	key := &RecordLogVerifierKey{Name: name, KeyId: recordLogKeyId(name, keyType, publicKey), Type: keyType, PublicKey: bytes.Clone(publicKey)}
+	switch keyType {
+	case RecordLogKeyTypeEd25519, RecordLogKeyTypeCosignatureV1:
+		if len(publicKey) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("%w: an Ed25519 key of %d bytes", ErrRecordLogNote, len(publicKey))
+		}
+	case RecordLogKeyTypeCosignMlDsa44:
+		if len(publicKey) != recordLogMlDsa44PublicKeyByteCount {
+			return nil, fmt.Errorf("%w: an ML-DSA-44 key of %d bytes", ErrRecordLogNote, len(publicKey))
+		}
+		mlDsaKey, err := mldsa.NewPublicKey(mldsa.MLDSA44(), publicKey)
+		if err != nil {
+			return nil, fmt.Errorf("%w: an ML-DSA-44 key: %v", ErrRecordLogNote, err)
+		}
+		key.mlDsaKey = mlDsaKey
 	}
-	return &RecordLogVerifierKey{Name: name, KeyId: recordLogKeyId(name, keyType, publicKey), Type: keyType, PublicKey: bytes.Clone(publicKey)}, nil
+	return key, nil
 }
 
 // Parses a vkey, holding its key id to its name, type and key.
@@ -134,7 +230,8 @@ func (self *RecordLogVerifierKey) String() string {
 type RecordLogNoteSignature struct {
 	Name  string
 	KeyId [recordLogKeyIdByteCount]byte
-	// What follows the key id: a log key's 64 bytes, or a cosignature's 8-byte time and 64 bytes.
+	// What follows the key id: a log key's Ed25519 half's 64 bytes, or a cosignature's 8-byte time and its
+	// signature, 64 bytes under Ed25519 and 2,420 under ML-DSA-44.
 	Signature []byte
 }
 
@@ -220,24 +317,45 @@ func ParseRecordLogNote(note []byte) (*RecordLogNote, error) {
 	return &RecordLogNote{Origin: lines[0], Size: size, Root: [sha256.Size]byte(root), Body: bytes.Clone(body), Signatures: signatures}, nil
 }
 
-// Signs a checkpoint with a log key, whose name is the origin: the note a checkpoint entry holds.
-func SignRecordLogNote(origin string, size uint64, root [sha256.Size]byte, logKey ed25519.PrivateKey) ([]byte, error) {
-	publicKey, ok := logKey.Public().(ed25519.PublicKey)
-	if !ok || len(logKey) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("%w: a log key", ErrRecordLogNote)
+// Signs a checkpoint with a log key, whose name is the origin: the Ed25519 half's line, then the ML-DSA-44 half's
+// cosignature at timeSeconds. The note a checkpoint entry holds.
+func SignRecordLogNote(origin string, size uint64, root [sha256.Size]byte, logKey *RecordLogKey, timeSeconds uint64) ([]byte, error) {
+	if logKey == nil {
+		return nil, fmt.Errorf("%w: no log key", ErrRecordLogNote)
 	}
-	key, err := NewRecordLogVerifierKey(origin, RecordLogKeyTypeEd25519, publicKey)
+	ed25519Key, mlDsaKey, err := logKey.VerifierKeys(origin)
 	if err != nil {
 		return nil, err
 	}
 	body := RecordLogNoteBody(origin, size, root)
-	signature := &RecordLogNoteSignature{Name: origin, KeyId: key.KeyId, Signature: ed25519.Sign(logKey, body)}
-	return append(append(body, '\n'), signature.line()...), nil
+	signature := &RecordLogNoteSignature{Name: origin, KeyId: ed25519Key.KeyId, Signature: ed25519.Sign(logKey.ed25519Key, body)}
+	cosignature, err := recordLogCosignMlDsa44(body, mlDsaKey, logKey.mlDsaKey, timeSeconds)
+	if err != nil {
+		return nil, err
+	}
+	note := append(append(body, '\n'), signature.line()...)
+	return append(note, cosignature.line()...), nil
 }
 
-// The bytes a cosignature at timeSeconds signs over a checkpoint's body.
+// The bytes a cosignature at timeSeconds signs over a checkpoint's body: type 0x04's.
 func recordLogCosignedBytes(body []byte, timeSeconds uint64) []byte {
 	return append([]byte(recordLogCosignatureHeader+recordLogCosignatureTimePrefix+strconv.FormatUint(timeSeconds, 10)+"\n"), body...)
+}
+
+// The bytes an ML-DSA-44 cosignature at timeSeconds signs over a checkpoint's body: type 0x06's, which are type
+// 0x04's as this file reads c2sp.org/tlog-cosignature, pending the owner's check of its text.
+func recordLogMlDsa44CosignedBytes(body []byte, timeSeconds uint64) []byte {
+	return recordLogCosignedBytes(body, timeSeconds)
+}
+
+// key's ML-DSA-44 cosignature over a checkpoint's body at timeSeconds, under its verifier key's name and id.
+func recordLogCosignMlDsa44(body []byte, verifierKey *RecordLogVerifierKey, key *mldsa.PrivateKey, timeSeconds uint64) (*RecordLogNoteSignature, error) {
+	signed, err := key.Sign(nil, recordLogMlDsa44CosignedBytes(body, timeSeconds), nil)
+	if err != nil {
+		return nil, err
+	}
+	signature := binary.BigEndian.AppendUint64(make([]byte, 0, recordLogCosignatureTimeByteCount+len(signed)), timeSeconds)
+	return &RecordLogNoteSignature{Name: verifierKey.Name, KeyId: verifierKey.KeyId, Signature: append(signature, signed...)}, nil
 }
 
 // A witness's cosignature line over a checkpoint's body at timeSeconds: what a witness answers, and a test's witness
@@ -256,9 +374,25 @@ func RecordLogCosign(body []byte, name string, witnessKey ed25519.PrivateKey, ti
 	return (&RecordLogNoteSignature{Name: name, KeyId: key.KeyId, Signature: signature}).line(), nil
 }
 
-// Whether the line is key's signature over body: a log key's over the body itself, or a witness's cosignature, whose
-// time, in Unix seconds, is answered. A line under another name or key id is ErrRecordLogNoteUnsigned, and so is one
-// under a key type with no verifier here.
+// RecordLogCosign under an ML-DSA-44 witness key, type 0x06.
+func RecordLogCosignMlDsa44(body []byte, name string, witnessKey *mldsa.PrivateKey, timeSeconds uint64) ([]byte, error) {
+	if witnessKey == nil || witnessKey.PublicKey().Parameters() != mldsa.MLDSA44() {
+		return nil, fmt.Errorf("%w: a witness key", ErrRecordLogNote)
+	}
+	key, err := NewRecordLogVerifierKey(name, RecordLogKeyTypeCosignMlDsa44, witnessKey.PublicKey().Bytes())
+	if err != nil {
+		return nil, err
+	}
+	signature, err := recordLogCosignMlDsa44(body, key, witnessKey, timeSeconds)
+	if err != nil {
+		return nil, err
+	}
+	return signature.line(), nil
+}
+
+// Whether the line is key's signature over body: a log key's Ed25519 half's over the body itself, or a
+// cosignature, the log key's own ML-DSA-44 one or a witness's, whose time, in Unix seconds, is answered. A line under
+// another name or key id is ErrRecordLogNoteUnsigned, and so is one under a key type with no verifier here.
 func (self *RecordLogVerifierKey) Verify(body []byte, signature *RecordLogNoteSignature) (uint64, error) {
 	if signature.Name != self.Name || signature.KeyId != self.KeyId {
 		return 0, ErrRecordLogNoteUnsigned
@@ -269,9 +403,16 @@ func (self *RecordLogVerifierKey) Verify(body []byte, signature *RecordLogNoteSi
 			return 0, nil
 		}
 	case RecordLogKeyTypeCosignatureV1:
-		if len(signature.Signature) == 8+ed25519.SignatureSize {
-			timeSeconds := binary.BigEndian.Uint64(signature.Signature[:8])
-			if ed25519.Verify(self.PublicKey, recordLogCosignedBytes(body, timeSeconds), signature.Signature[8:]) {
+		if len(signature.Signature) == recordLogCosignatureTimeByteCount+ed25519.SignatureSize {
+			timeSeconds := binary.BigEndian.Uint64(signature.Signature[:recordLogCosignatureTimeByteCount])
+			if ed25519.Verify(self.PublicKey, recordLogCosignedBytes(body, timeSeconds), signature.Signature[recordLogCosignatureTimeByteCount:]) {
+				return timeSeconds, nil
+			}
+		}
+	case RecordLogKeyTypeCosignMlDsa44:
+		if self.mlDsaKey != nil && len(signature.Signature) == recordLogCosignatureTimeByteCount+recordLogMlDsa44SignatureByteCount {
+			timeSeconds := binary.BigEndian.Uint64(signature.Signature[:recordLogCosignatureTimeByteCount])
+			if mldsa.Verify(self.mlDsaKey, recordLogMlDsa44CosignedBytes(body, timeSeconds), signature.Signature[recordLogCosignatureTimeByteCount:], nil) == nil {
 				return timeSeconds, nil
 			}
 		}
@@ -292,4 +433,45 @@ func (self *RecordLogNote) SignedBy(key *RecordLogVerifierKey) (uint64, error) {
 		return timeSeconds, err
 	}
 	return 0, ErrRecordLogNoteUnsigned
+}
+
+// Whether the note carries both of a log key's lines (RECORD.md section 10.2; owner decision 821): the Ed25519 half's
+// under one of keys of type 0x01, and the ML-DSA-44 half's cosignature under one of type 0x06, each key named the
+// note's origin, so no witness's line stands in for either. Answers the two keys. A half with no line is
+// ErrRecordLogNoteUnsigned, naming it; a line that names a given key and does not verify is an error, never passed
+// over for another.
+func (self *RecordLogNote) SignedByLog(keys []*RecordLogVerifierKey) (*RecordLogVerifierKey, *RecordLogVerifierKey, error) {
+	var ed25519Key, mlDsaKey *RecordLogVerifierKey
+	for _, key := range keys {
+		if key == nil || key.Name != self.Origin {
+			continue
+		}
+		switch {
+		case key.Type == RecordLogKeyTypeEd25519 && ed25519Key == nil:
+		case key.Type == RecordLogKeyTypeCosignMlDsa44 && mlDsaKey == nil:
+		default:
+			continue
+		}
+		_, err := self.SignedBy(key)
+		if errors.Is(err, ErrRecordLogNoteUnsigned) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if key.Type == RecordLogKeyTypeEd25519 {
+			ed25519Key = key
+		} else {
+			mlDsaKey = key
+		}
+	}
+	switch {
+	case ed25519Key == nil && mlDsaKey == nil:
+		return nil, nil, ErrRecordLogNoteUnsigned
+	case ed25519Key == nil:
+		return nil, nil, fmt.Errorf("%w: no Ed25519 signature by the log key, only its ML-DSA-44 cosignature", ErrRecordLogNoteUnsigned)
+	case mlDsaKey == nil:
+		return nil, nil, fmt.Errorf("%w: no ML-DSA-44 cosignature by the log key, only its Ed25519 signature", ErrRecordLogNoteUnsigned)
+	}
+	return ed25519Key, mlDsaKey, nil
 }

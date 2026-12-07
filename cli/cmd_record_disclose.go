@@ -10,8 +10,9 @@
 // the same list and builds nothing. The daemon files the log's disclosure entry and holds its commit before it
 // answers, so the file is written only once the act is on record, and it refuses a caller with a harness process
 // among its ancestors, by the pid the daemon itself read off the socket. open is the author's half, on a consented
-// device of its vault. verify calls no daemon: it reads the packet and the keys on its command line, and exits 0
-// when every check passed, 1 when one failed, and 2 when the file cannot be read.
+// device of its vault. verify calls no daemon: it reads the packet and the keys on its command line, a log key's two
+// halves as two --log-key vkeys, Ed25519 and ML-DSA-44, both of which each note must verify under (owner decision
+// 821), and exits 0 when every check passed, 1 when one failed, and 2 when the file cannot be read.
 
 package main
 
@@ -493,7 +494,7 @@ func printUrRecordVerifyReport(cli *urCli, report *sidecar.RecordVerifyReport) {
 	for i, checkpoint := range report.Checkpoints {
 		cli.printf("checkpoint %d: size %d", i, checkpoint.Size)
 		if checkpoint.LogKey != "" {
-			cli.printf(", signed by the log key given")
+			cli.printf(", signed by both halves of a log key given")
 		}
 		if len(checkpoint.Cosigned) == 0 {
 			cli.printf("; no witness cosigned it, so it is the team's own statement")

@@ -73,7 +73,7 @@ func testVerifyChangedPacket(t *testing.T, world *testDiscloseWorld, packetBytes
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testVerifyPacket(t, changed, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	return testVerifyPacket(t, changed, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 }
 
 // An opening reads by the version it states, and by nothing else: a version-3 entry's as the AgentSignedBody
@@ -327,7 +327,7 @@ func TestRecordOpeningVersionInAPacket(t *testing.T) {
 		t.Fatalf("the request inside the AgentSignedBody: %v", err)
 	}
 
-	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 	if !report.Ok || len(report.Entries) != 4 {
 		t.Fatalf("a good packet of version-3 entries: %v", testVerifyFailures(report))
 	}
@@ -447,7 +447,7 @@ func TestRecordOpeningVersionOfAnAuthorsOpening(t *testing.T) {
 	if contentCount != 1 {
 		t.Fatalf("%d content openings", contentCount)
 	}
-	if report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}}); !report.Ok {
+	if report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys}); !report.Ok {
 		t.Fatalf("the run's packet: %v", testVerifyFailures(report))
 	}
 	report := testVerifyChangedPacket(t, world, disclosed.Packet, func(packet *protocol.DisclosurePacket) {

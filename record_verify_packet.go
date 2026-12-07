@@ -2,9 +2,10 @@
 // daemon, network or keychain, and nothing here reads anything but the packet's bytes and the keys the caller pins:
 // the log and witness keys come from the command line, never from the packet.
 //
-//	1 note       each checkpoint parses; a signature by a given log key verifies, and a note under no given key
-//	             fails; at least quorum cosignatures by given witness keys verify, every one given by default; each
-//	             cosignature's time is reported
+//	1 note       each checkpoint parses; both of a log key's lines verify under given keys named its origin, the
+//	             Ed25519 half's signature and the ML-DSA-44 half's cosignature (RECORD.md section 10.2; owner decision
+//	             821), and a note under no given key, or under one half alone, fails; at least quorum cosignatures by
+//	             given witness keys verify, every one given by default; each cosignature's time is reported
 //	2 inclusion  leaf(opening.header) reaches the note's root at its size by the path (RFC 9162 section 2.1.3.2)
 //	3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 //	4 body       where opened, body_commitment recomputes
@@ -65,7 +66,8 @@ var (
 
 // What the verifier pins: nothing of it comes from the packet.
 type RecordVerifyArgs struct {
-	// The log's verifier keys, a successor's among them: a note must verify under one.
+	// The log's verifier keys, both halves of each, a successor's among them: a note must verify under an Ed25519
+	// half (type 0x01) and an ML-DSA-44 half (type 0x06) of these.
 	LogKeys []string
 	// The witnesses' verifier keys.
 	WitnessKeys []string
@@ -87,10 +89,11 @@ type RecordVerifyCosignature struct {
 type RecordVerifyCheckpoint struct {
 	Size uint64
 	Root []byte
-	// The pinned log key it verified under, empty for none.
-	LogKey   string
-	Cosigned []*RecordVerifyCosignature
-	Failures []string
+	// The pinned log key it verified under, its Ed25519 half and its ML-DSA-44 half, both empty unless both verified.
+	LogKey      string
+	LogMlDsaKey string
+	Cosigned    []*RecordVerifyCosignature
+	Failures    []string
 }
 
 // One entry of the packet, with what passed.
@@ -268,7 +271,7 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 	logKeys := []*RecordLogVerifierKey{}
 	for _, vkey := range args.LogKeys {
 		key, err := ParseRecordLogVerifierKey(vkey)
-		if err != nil || key.Type != RecordLogKeyTypeEd25519 {
+		if err != nil || (key.Type != RecordLogKeyTypeEd25519 && key.Type != RecordLogKeyTypeCosignMlDsa44) {
 			return nil, fmt.Errorf("%w: --log-key %q", ErrRecordLogNote, vkey)
 		}
 		logKeys = append(logKeys, key)
@@ -323,18 +326,36 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 		if note.Origin != packet.GetOrigin() {
 			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d is of another origin", i))
 		}
+		// both halves, each under a key named the note's origin, so no witness's line stands in for the log's
+		var ed25519Key, mlDsaKey *RecordLogVerifierKey
 		for _, key := range logKeys {
+			if key.Name != note.Origin || (key.Type == RecordLogKeyTypeEd25519 && ed25519Key != nil) ||
+				(key.Type == RecordLogKeyTypeCosignMlDsa44 && mlDsaKey != nil) {
+				continue
+			}
 			_, err := note.SignedBy(key)
 			if err == nil {
-				checkpoint.LogKey = key.String()
-				break
+				if key.Type == RecordLogKeyTypeEd25519 {
+					ed25519Key = key
+				} else {
+					mlDsaKey = key
+				}
+				continue
 			}
 			if !errors.Is(err, ErrRecordLogNoteUnsigned) {
 				checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries a signature of %s that does not verify", i, key.Name))
 			}
 		}
-		if checkpoint.LogKey == "" {
+		switch {
+		case ed25519Key == nil && mlDsaKey == nil:
 			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d is under no log key given", i))
+		case ed25519Key == nil:
+			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries no Ed25519 signature by a log key given, only its ML-DSA-44 cosignature", i))
+		case mlDsaKey == nil:
+			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries no ML-DSA-44 cosignature by a log key given, only its Ed25519 signature", i))
+		default:
+			checkpoint.LogKey = ed25519Key.String()
+			checkpoint.LogMlDsaKey = mlDsaKey.String()
 		}
 		for _, key := range witnessKeys {
 			timeSeconds, err := note.SignedBy(key)

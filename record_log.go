@@ -19,9 +19,10 @@
 //
 // A log never signs two roots at one size. Step 3 signs once a batch: the signed entry's bytes are written to this
 // device's state before anything else happens to them, and every later step, in this process or the next, sends
-// those bytes unchanged. A batch always adds a leaf, so sizes only rise. The log key is drawn here, kept in the
-// record component's sealed state, shown to testHookSecret at its creation and read back nowhere else: no slot,
-// export or packet holds it.
+// those bytes unchanged. A batch always adds a leaf, so sizes only rise. The log key, an Ed25519 half that signs each
+// note and an ML-DSA-44 half that cosigns it, both of which every reader needs (owner decision 821), is one seed drawn
+// here, kept in the record component's sealed state, shown to testHookSecret at its creation and read back nowhere
+// else: no slot, export or packet holds it.
 //
 // V and D take no verifiable log, and an R log waits on its own question (record-md-record-repo-writers), so only
 // the team record has one here. The states expired and lost are not told apart yet: a checkpoint leaf this reader
@@ -61,7 +62,8 @@ const (
 	recordLogIntervalMaxSeconds = 86400
 	recordLogWitnessCount       = 8
 	recordLogStateDirectory     = "log"
-	recordLogStateVersion       = 1
+	// 2: key_seed holds both halves of the log key (owner decision 821); nothing older is read
+	recordLogStateVersion = 2
 	// a state file holds one pending checkpoint body and a few lines: bounded well past both
 	recordLogStateByteCount = 64 * 1024 * 1024
 )
@@ -128,8 +130,10 @@ type RecordLogStatus struct {
 	On                    bool
 	Origin                string
 	CheckpointerSidecarId *Id
-	// The governing log key, as a verifier key a recipient pins.
-	LogKey          string
+	// The governing log key's Ed25519 half, as a verifier key a recipient pins.
+	LogKey string
+	// Its ML-DSA-44 half, which a recipient pins beside it: a note verifies under both halves or not at all.
+	LogMlDsaKey     string
 	IntervalSeconds uint32
 	// This device is the checkpointer and holds the governing log key.
 	ThisDevice bool
@@ -177,8 +181,10 @@ type recordLogSettings struct {
 	pushTimeMillis int64
 	body           *protocol.LogSettingsBody
 	checkpointerId Id
-	logKey         *RecordLogVerifierKey
-	witnesses      []*recordLogWitnessSetting
+	// the log key's two halves, note_public_key's and note_mldsa_public_key's, under the origin
+	logKey      *RecordLogVerifierKey
+	logMlDsaKey *RecordLogVerifierKey
+	witnesses   []*recordLogWitnessSetting
 }
 
 // One witness a log_settings names, its verifier key parsed.
@@ -295,6 +301,7 @@ func recordLogSettingsValidate(body *protocol.LogSettingsBody) error {
 		recordBodyRule(strings.HasPrefix(body.GetOrigin(), recordLogOriginPrefix) && recordLogKeyNameValid(body.GetOrigin()), "log origin %q", body.GetOrigin()),
 		recordBodyRule(recordBodyLength(body.GetCheckpointerSidecarId(), recordIdByteCount, false), "checkpointer_sidecar_id of %d bytes", len(body.GetCheckpointerSidecarId())),
 		recordBodyRule(len(body.GetNotePublicKey()) == ed25519.PublicKeySize, "note_public_key of %d bytes", len(body.GetNotePublicKey())),
+		recordBodyRule(len(body.GetNoteMldsaPublicKey()) == recordLogMlDsa44PublicKeyByteCount, "note_mldsa_public_key of %d bytes", len(body.GetNoteMldsaPublicKey())),
 		recordBodyRule(body.GetIntervalSeconds() == 0 || (recordLogIntervalMinSeconds <= body.GetIntervalSeconds() && body.GetIntervalSeconds() <= recordLogIntervalMaxSeconds), "interval_seconds %d", body.GetIntervalSeconds()),
 		recordBodyRule(len(body.GetWitnesses()) <= recordLogWitnessCount, "%d witnesses", len(body.GetWitnesses())),
 		recordBodyRule(1 <= body.GetFromBatch(), "from_batch 0"),
@@ -516,11 +523,12 @@ func (self *recordLogView) judgeWithLock(candidate *recordLogCandidate, governin
 	if note.Origin != RecordLogOrigin(self.logId) || note.Size != size || note.Root != root {
 		return nil, nil, 0, false, fmt.Sprintf("batch %d's note does not match its leaves", number)
 	}
-	if len(note.Signatures) != 1 {
+	// the log key's two lines and no other: its Ed25519 half's signature and its ML-DSA-44 half's cosignature
+	if 2 < len(note.Signatures) {
 		return nil, nil, 0, false, fmt.Sprintf("batch %d's note is not signed by the log key alone", number)
 	}
-	if _, err := note.SignedBy(governing.logKey); err != nil {
-		return nil, nil, 0, false, fmt.Sprintf("batch %d's note is not signed by the governing log key", number)
+	if _, _, err := note.SignedByLog([]*RecordLogVerifierKey{governing.logKey, governing.logMlDsaKey}); err != nil {
+		return nil, nil, 0, false, fmt.Sprintf("batch %d's note is not signed by both halves of the governing log key", number)
 	}
 	derived, pending, mismatch := self.deriveWithLock(refStreams, body.GetFrontier())
 	if pending {
@@ -601,12 +609,13 @@ func (self *RecordLog) settingsOf(auth RecordAuthView, logId Id, entry *RecordRe
 		return nil, fmt.Sprintf("log_settings %s is from no admin of the log", entry.EntryId)
 	}
 	logKey, err := NewRecordLogVerifierKey(body.GetOrigin(), RecordLogKeyTypeEd25519, body.GetNotePublicKey())
-	if err != nil {
+	logMlDsaKey, mlDsaErr := NewRecordLogVerifierKey(body.GetOrigin(), RecordLogKeyTypeCosignMlDsa44, body.GetNoteMldsaPublicKey())
+	if err != nil || mlDsaErr != nil {
 		return nil, fmt.Sprintf("log_settings %s names no log key", entry.EntryId)
 	}
 	settings := &recordLogSettings{
 		entryId: entry.EntryId, writerId: writerId, seq: entry.Header.Header.GetSeq(), pushTimeMillis: entry.PushTimeMillis, body: body,
-		checkpointerId: recordIdOf(body.GetCheckpointerSidecarId()), logKey: logKey,
+		checkpointerId: recordIdOf(body.GetCheckpointerSidecarId()), logKey: logKey, logMlDsaKey: logMlDsaKey,
 	}
 	for _, witness := range body.GetWitnesses() {
 		key, err := ParseRecordLogVerifierKey(witness.GetVkey())
@@ -813,7 +822,7 @@ func (self *RecordLog) monitor(ctx context.Context, logId Id) {
 type recordLogStateDocument struct {
 	Version int `json:"version"`
 	LogId   Id  `json:"log_id"`
-	// the log key's seed, drawn once
+	// the log key's seed, drawn once, which holds both its halves (NewRecordLogKey)
 	KeySeed []byte `json:"key_seed,omitempty"`
 	// section 10.2's journal row: the batch signed and not yet filed whole
 	Pending *recordLogPendingDocument `json:"pending,omitempty"`
@@ -868,7 +877,7 @@ func (self *RecordLog) readState(logId Id) (*recordLogStateDocument, error) {
 		return nil, fmt.Errorf("%w: past its bound", ErrRecordLogState)
 	}
 	if err := recordChainDecode(content, state); err != nil || state.Version != recordLogStateVersion || state.LogId != logId ||
-		(len(state.KeySeed) != 0 && len(state.KeySeed) != ed25519.SeedSize) {
+		(len(state.KeySeed) != 0 && len(state.KeySeed) != RecordLogKeySeedByteCount) {
 		return nil, fmt.Errorf("%w: log %s", ErrRecordLogState, logId)
 	}
 	return state, nil
@@ -903,12 +912,22 @@ func (self *recordLogStateDocument) witness(name string) *recordLogWitnessDocume
 	return witness
 }
 
-// The log key the state holds, nil for none.
-func (self *recordLogStateDocument) logKey() ed25519.PrivateKey {
-	if len(self.KeySeed) != ed25519.SeedSize {
+// The log key the state holds, both halves, nil for none.
+func (self *recordLogStateDocument) logKey() *RecordLogKey {
+	if len(self.KeySeed) != RecordLogKeySeedByteCount {
 		return nil
 	}
-	return ed25519.NewKeyFromSeed(self.KeySeed)
+	logKey, err := NewRecordLogKey(self.KeySeed)
+	if err != nil {
+		return nil
+	}
+	return logKey
+}
+
+// Whether logKey is the log key settings names: both halves.
+func recordLogKeyGoverns(logKey *RecordLogKey, settings *recordLogSettings) bool {
+	return logKey != nil && settings != nil && bytes.Equal(logKey.Ed25519PublicKey(), settings.logKey.PublicKey) &&
+		bytes.Equal(logKey.MlDsa44PublicKey(), settings.logMlDsaKey.PublicKey)
 }
 
 // Notes whether this device holds a log key for the view's log.
@@ -1004,7 +1023,7 @@ func (self *RecordLog) On(ctx context.Context, args *RecordLogOnArgs) error {
 		return err
 	}
 	if state.logKey() == nil {
-		seed := make([]byte, ed25519.SeedSize)
+		seed := make([]byte, RecordLogKeySeedByteCount)
 		random := self.record.writer.random
 		if random == nil {
 			random = rand.Reader
@@ -1018,8 +1037,13 @@ func (self *RecordLog) On(ctx context.Context, args *RecordLogOnArgs) error {
 			return err
 		}
 	}
+	logKey := state.logKey()
+	if logKey == nil {
+		return fmt.Errorf("%w: log %s's key", ErrRecordLogState, args.LogId)
+	}
 	self.noteKey(view, true)
-	body.NotePublicKey = state.logKey().Public().(ed25519.PublicKey)
+	body.NotePublicKey = logKey.Ed25519PublicKey()
+	body.NoteMldsaPublicKey = logKey.MlDsa44PublicKey()
 	body.FromBatch, _, _ = self.nextBatch(view)
 	return self.fileSettings(ctx, args.LogId, body)
 }
@@ -1043,6 +1067,7 @@ func (self *RecordLog) Off(ctx context.Context, logId Id, confirmed bool) error 
 		Origin:                governing.body.GetOrigin(),
 		CheckpointerSidecarId: governing.body.GetCheckpointerSidecarId(),
 		NotePublicKey:         governing.body.GetNotePublicKey(),
+		NoteMldsaPublicKey:    governing.body.GetNoteMldsaPublicKey(),
 		IntervalSeconds:       0,
 		FromBatch:             number,
 	})
@@ -1091,8 +1116,7 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 	self.noteKey(view, logKey != nil)
 	number, governing, treeSize := self.nextBatch(view)
 	governs := func(governing *recordLogSettings) bool {
-		return governing != nil && governing.checkpointerId == sidecarId && logKey != nil &&
-			bytes.Equal(governing.logKey.PublicKey, logKey.Public().(ed25519.PublicKey))
+		return governing != nil && governing.checkpointerId == sidecarId && recordLogKeyGoverns(logKey, governing)
 	}
 
 	var body *protocol.LogCheckpointBody
@@ -1184,7 +1208,9 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 			grown := &recordLogTree{leaves: append(slices.Clone(view.tree.leaves), leaves...), nodes: view.tree.nodes}
 			return grown.root()
 		}()
-		note, err := SignRecordLogNote(governing.body.GetOrigin(), treeSize+uint64(len(leaves)), root, logKey)
+		// the ML-DSA-44 half cosigns at this device's time, a cosignature's (c2sp.org/tlog-cosignature)
+		signedSeconds := uint64(max(writer.clock.Now().Unix(), 0))
+		note, err := SignRecordLogNote(governing.body.GetOrigin(), treeSize+uint64(len(leaves)), root, logKey, signedSeconds)
 		if err != nil {
 			return nil, err
 		}
@@ -1378,8 +1404,9 @@ func (self *RecordLog) Status(logId Id) (*RecordLogStatus, error) {
 	status.On = 0 < governing.body.GetIntervalSeconds()
 	status.IntervalSeconds = governing.body.GetIntervalSeconds()
 	status.LogKey = governing.logKey.String()
-	if stateErr == nil && state.logKey() != nil {
-		status.ThisDevice = checkpointerId == self.record.writer.sidecarId && bytes.Equal(state.logKey().Public().(ed25519.PublicKey), governing.logKey.PublicKey)
+	status.LogMlDsaKey = governing.logMlDsaKey.String()
+	if stateErr == nil {
+		status.ThisDevice = checkpointerId == self.record.writer.sidecarId && recordLogKeyGoverns(state.logKey(), governing)
 	}
 	for _, witness := range governing.witnesses {
 		witnessStatus := &RecordLogWitnessStatus{Name: witness.name, Url: witness.url}

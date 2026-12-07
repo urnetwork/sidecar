@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -33,16 +34,16 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A witness as a customer would run one, in memory: it cosigns a note of an origin it knows, signed by a key it
-// trusts, that extends what it last cosigned, and answers c2sp.org/tlog-witness's codes otherwise. A test can make
-// it answer one status to everything, or be unreachable.
+// A witness as a customer would run one, in memory: it cosigns a note of an origin it knows, signed by both halves
+// of a key it trusts (owner decision 821), that extends what it last cosigned, and answers c2sp.org/tlog-witness's
+// codes otherwise. A test can make it answer one status to everything, or be unreachable.
 type testLogWitness struct {
 	t    *testing.T
 	name string
 	key  ed25519.PrivateKey
 
 	stateLock sync.Mutex
-	// the log keys it trusts, by origin
+	// the log keys it trusts, both halves of each, by origin
 	originKeys map[string][]*sidecar.RecordLogVerifierKey
 	sizes      map[string]uint64
 	roots      map[string][sha256.Size]byte
@@ -82,15 +83,17 @@ func (self *testLogWitness) args() *sidecar.RecordLogWitnessArgs {
 	return &sidecar.RecordLogWitnessArgs{Name: self.name, Url: "https://" + self.name + ".witness.example/log", Vkey: key.String()}
 }
 
-// Trusts a log key for its origin, as the witness's operator does.
-func (self *testLogWitness) trust(vkey string) {
-	key, err := sidecar.ParseRecordLogVerifierKey(vkey)
-	if err != nil {
-		self.t.Fatal(err)
-	}
+// Trusts a log key for its origin, its halves' vkeys, as the witness's operator does.
+func (self *testLogWitness) trust(vkeys ...string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.originKeys[key.Name] = append(self.originKeys[key.Name], key)
+	for _, vkey := range vkeys {
+		key, err := sidecar.ParseRecordLogVerifierKey(vkey)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		self.originKeys[key.Name] = append(self.originKeys[key.Name], key)
+	}
 }
 
 func (self *testLogWitness) force(status int, unreachable bool) {
@@ -137,7 +140,7 @@ func (self *testLogWitness) AddCheckpoint(ctx context.Context, url string, reque
 	if !known {
 		return &sidecar.RecordLogWitnessAnswer{Status: http.StatusNotFound}, nil
 	}
-	if !slices.ContainsFunc(keys, func(key *sidecar.RecordLogVerifierKey) bool { _, err := note.SignedBy(key); return err == nil }) {
+	if _, _, err := note.SignedByLog(keys); err != nil {
 		return &sidecar.RecordLogWitnessAnswer{Status: http.StatusForbidden}, nil
 	}
 	size := self.sizes[note.Origin]
@@ -273,7 +276,7 @@ func testLogOn(t *testing.T, world *testLogWorld, record *sidecar.SidecarRecord,
 	}
 	status := testLogStatus(t, world, record)
 	for _, witness := range witnesses {
-		witness.trust(status.LogKey)
+		witness.trust(status.LogKey, status.LogMlDsaKey)
 	}
 }
 
@@ -303,8 +306,8 @@ func testLogCheckpoint(t *testing.T, world *testLogWorld, record *sidecar.Sideca
 	return result
 }
 
-// The log key a device drew, read from its state file as only a test may.
-func testLogKey(t *testing.T, world *testLogWorld, device *testRecordDevice) ed25519.PrivateKey {
+// The log key a device drew, both halves, read from its state file as only a test may.
+func testLogKey(t *testing.T, world *testLogWorld, device *testRecordDevice) *sidecar.RecordLogKey {
 	t.Helper()
 	content, ok := device.files.Contents("record/log/" + hex.EncodeToString(world.teamRecordId[:]))
 	if !ok {
@@ -313,11 +316,18 @@ func testLogKey(t *testing.T, world *testLogWorld, device *testRecordDevice) ed2
 	state := struct {
 		KeySeed []byte `json:"key_seed"`
 	}{}
-	if err := json.Unmarshal(content, &state); err != nil || len(state.KeySeed) != ed25519.SeedSize {
+	if err := json.Unmarshal(content, &state); err != nil || len(state.KeySeed) != sidecar.RecordLogKeySeedByteCount {
 		t.Fatalf("no log key in the state: %v", err)
 	}
-	return ed25519.NewKeyFromSeed(state.KeySeed)
+	key, err := sidecar.NewRecordLogKey(state.KeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }
+
+// The time a test's forged note is cosigned at by its log key's ML-DSA-44 half.
+const testLogNoteSeconds = 1762387200
 
 // Every checkpoint entry the team record holds, as its reader opens them, in read order.
 func testLogCheckpoints(t *testing.T, world *testLogWorld, record *sidecar.SidecarRecord) []*protocol.LogCheckpointBody {
@@ -373,6 +383,10 @@ func TestRecordLogSecondReaderRebuildsTheSameBatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	logMlDsaKey, err := sidecar.ParseRecordLogVerifierKey(status.LogMlDsaKey)
+	if err != nil || logMlDsaKey.Type != sidecar.RecordLogKeyTypeCosignMlDsa44 || otherStatus.LogMlDsaKey != status.LogMlDsaKey {
+		t.Fatalf("the log key's ML-DSA-44 half: %q, %v", status.LogMlDsaKey, err)
+	}
 	for _, ref := range refs {
 		proof, err := other.Log().Proof(world.teamRecordId, ref.Leaf)
 		if err != nil {
@@ -382,8 +396,8 @@ func TestRecordLogSecondReaderRebuildsTheSameBatches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := note.SignedBy(logKey); err != nil {
-			t.Fatalf("a proof's note is not the log key's: %v", err)
+		if _, _, err := note.SignedByLog([]*sidecar.RecordLogVerifierKey{logKey, logMlDsaKey}); err != nil || len(note.Signatures) != 2 {
+			t.Fatalf("a proof's note is not the log key's, both halves: %v", err)
 		}
 		if !sidecar.RecordLogVerifyInclusion(ref.Leaf, proof.LeafIndex, note.Size, proof.InclusionPath, note.Root) {
 			t.Fatalf("entry %s does not verify under batch %d", ref.EntryId, proof.Batch)
@@ -659,7 +673,7 @@ func TestRecordLogSuccessorExtendsTheLog(t *testing.T) {
 	if !strings.Contains(status.Witnesses[0].Refusal, "403") {
 		t.Fatalf("the witness without the successor's key: %+v", status.Witnesses[0])
 	}
-	witness.trust(status.LogKey)
+	witness.trust(status.LogKey, status.LogMlDsaKey)
 	testLogEntry(t, newRecord)
 	third := testLogCheckpoint(t, world, newRecord)
 	if !slices.Equal(third.CosignedNames, []string{"auditor"}) {
@@ -676,8 +690,9 @@ func TestRecordLogSuccessorExtendsTheLog(t *testing.T) {
 	}
 }
 
-// Files a checkpoint entry the test built, from device, signed by logKey over leaves.
-func testLogForgeCheckpoint(t *testing.T, world *testLogWorld, record *sidecar.SidecarRecord, logKey ed25519.PrivateKey, change func(body *protocol.LogCheckpointBody, allLeaves [][sha256.Size]byte) [][sha256.Size]byte) {
+// Files a checkpoint entry the test built, from device, signed by logKey over leaves, its note then rewritten by
+// changeNote where one is given.
+func testLogForgeCheckpoint(t *testing.T, world *testLogWorld, record *sidecar.SidecarRecord, logKey *sidecar.RecordLogKey, change func(body *protocol.LogCheckpointBody, allLeaves [][sha256.Size]byte) [][sha256.Size]byte, changeNote func(note []byte) []byte) {
 	t.Helper()
 	status := testLogStatus(t, world, record)
 	streams, _ := record.Reader().Streams(world.teamRecordId)
@@ -723,11 +738,14 @@ func testLogForgeCheckpoint(t *testing.T, world *testLogWorld, record *sidecar.S
 	}
 	if body.Note == nil {
 		root := sidecar.RecordLogRoot(append(tree, fresh...))
-		note, err := sidecar.SignRecordLogNote(sidecar.RecordLogOrigin(world.teamRecordId), body.GetFirstIndex()+uint64(len(fresh)), root, logKey)
+		note, err := sidecar.SignRecordLogNote(sidecar.RecordLogOrigin(world.teamRecordId), body.GetFirstIndex()+uint64(len(fresh)), root, logKey, testLogNoteSeconds)
 		if err != nil {
 			t.Fatal(err)
 		}
 		body.Note = note
+	}
+	if changeNote != nil {
+		body.Note = changeNote(body.Note)
 	}
 	testRecordAppend(t, record, &sidecar.RecordDraft{Kind: sidecar.RecordKindCheckpoint, Source: sidecar.RecordSourceObserved, NoSession: true, Body: body})
 	if err := record.Flush(t.Context()); err != nil {
@@ -736,16 +754,45 @@ func testLogForgeCheckpoint(t *testing.T, world *testLogWorld, record *sidecar.S
 }
 
 // RECORD.md section 20: a tampered batch alarms at every reader and is not taken. Each case is a checkpoint entry
-// from the governing checkpointer's device, signed by its real log key unless the case says otherwise.
+// from the governing checkpointer's device, signed by both halves of its real log key unless the case says otherwise;
+// a note that lacks either half's line, or carries a half of another key's, is one (owner decision 821).
 func TestRecordLogTamperedBatchAlarmsAtEveryReader(t *testing.T) {
-	_, strangerKey, err := ed25519.GenerateKey(nil)
+	strangerSeed := sha256.Sum256([]byte("a stranger's log key"))
+	strangerKey, err := sidecar.NewRecordLogKey(strangerSeed[:])
 	if err != nil {
 		t.Fatal(err)
+	}
+	// a note's lines, the Ed25519 half's then the ML-DSA-44 half's, each with its newline, after its body and the
+	// empty line
+	lines := func(t *testing.T, note []byte) (string, []string) {
+		body, signatures, ok := strings.Cut(string(note), "\n\n")
+		// each line keeps its newline, and the last one leaves an empty string after it
+		split := strings.SplitAfter(signatures, "\n")
+		if !ok || len(split) != 3 || split[2] != "" {
+			t.Fatalf("not a log key's note: %q", note)
+		}
+		return body + "\n\n", split[:2]
+	}
+	// the stranger's lines over the same body, at the same time
+	strangerLines := func(t *testing.T, note []byte) []string {
+		parsed, err := sidecar.ParseRecordLogNote(note)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := sidecar.SignRecordLogNote(parsed.Origin, parsed.Size, parsed.Root, strangerKey, testLogNoteSeconds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, split := lines(t, signed)
+		return split
 	}
 	cases := []struct {
 		name   string
 		change func(t *testing.T, world *testLogWorld, body *protocol.LogCheckpointBody, leaves [][sha256.Size]byte) [][sha256.Size]byte
-		key    ed25519.PrivateKey
+		key    *sidecar.RecordLogKey
+		note   func(t *testing.T, note []byte) []byte
+		// what a finding names, where the case says
+		finding string
 	}{
 		{name: "an entry at or below the frontier left out", change: func(t *testing.T, world *testLogWorld, body *protocol.LogCheckpointBody, leaves [][sha256.Size]byte) [][sha256.Size]byte {
 			return leaves[1:]
@@ -759,7 +806,7 @@ func TestRecordLogTamperedBatchAlarmsAtEveryReader(t *testing.T) {
 			return leaves
 		}},
 		{name: "a note over other leaves", change: func(t *testing.T, world *testLogWorld, body *protocol.LogCheckpointBody, leaves [][sha256.Size]byte) [][sha256.Size]byte {
-			note, err := sidecar.SignRecordLogNote(sidecar.RecordLogOrigin(world.teamRecordId), body.GetFirstIndex()+uint64(len(leaves)), sha256.Sum256([]byte("another tree")), testLogKeyOf)
+			note, err := sidecar.SignRecordLogNote(sidecar.RecordLogOrigin(world.teamRecordId), body.GetFirstIndex()+uint64(len(leaves)), sha256.Sum256([]byte("another tree")), testLogKeyOf, testLogNoteSeconds)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -772,6 +819,25 @@ func TestRecordLogTamperedBatchAlarmsAtEveryReader(t *testing.T) {
 		}},
 		{name: "a note under another key", key: strangerKey, change: func(t *testing.T, world *testLogWorld, body *protocol.LogCheckpointBody, leaves [][sha256.Size]byte) [][sha256.Size]byte {
 			return leaves
+		}},
+		{name: "a note without the ML-DSA-44 half's cosignature", finding: "both halves", note: func(t *testing.T, note []byte) []byte {
+			body, split := lines(t, note)
+			return []byte(body + split[0])
+		}},
+		{name: "a note without the Ed25519 half's signature", finding: "both halves", note: func(t *testing.T, note []byte) []byte {
+			body, split := lines(t, note)
+			return []byte(body + split[1])
+		}},
+		{name: "a note whose ML-DSA-44 cosignature is another key's", finding: "both halves", note: func(t *testing.T, note []byte) []byte {
+			body, split := lines(t, note)
+			return []byte(body + split[0] + strangerLines(t, note)[1])
+		}},
+		{name: "a note whose Ed25519 signature is another key's", finding: "both halves", note: func(t *testing.T, note []byte) []byte {
+			body, split := lines(t, note)
+			return []byte(body + strangerLines(t, note)[0] + split[1])
+		}},
+		{name: "a note with a third line", finding: "the log key alone", note: func(t *testing.T, note []byte) []byte {
+			return append(bytes.Clone(note), strangerLines(t, note)[1]...)
 		}},
 	}
 	for _, c := range cases {
@@ -788,9 +854,17 @@ func TestRecordLogTamperedBatchAlarmsAtEveryReader(t *testing.T) {
 		if c.key != nil {
 			logKey = c.key
 		}
-		testLogForgeCheckpoint(t, world, record, logKey, func(body *protocol.LogCheckpointBody, leaves [][sha256.Size]byte) [][sha256.Size]byte {
+		change := func(body *protocol.LogCheckpointBody, leaves [][sha256.Size]byte) [][sha256.Size]byte {
+			if c.change == nil {
+				return leaves
+			}
 			return c.change(t, world, body, leaves)
-		})
+		}
+		var changeNote func(note []byte) []byte
+		if c.note != nil {
+			changeNote = func(note []byte) []byte { return c.note(t, note) }
+		}
+		testLogForgeCheckpoint(t, world, record, logKey, change, changeNote)
 		reader := world.reader()
 		other := reader.openWith(testLogNoWitness{t: t})
 		for _, at := range []struct {
@@ -800,6 +874,9 @@ func TestRecordLogTamperedBatchAlarmsAtEveryReader(t *testing.T) {
 			status := testLogStatus(t, world, at.record)
 			if status.Batch != 1 || at.device.logCheckCount() == 0 || len(status.Findings) == 0 {
 				t.Errorf("%s: batch %d, %d alarms, findings %v", c.name, status.Batch, at.device.logCheckCount(), status.Findings)
+			}
+			if c.finding != "" && !slices.ContainsFunc(status.Findings, func(finding string) bool { return strings.Contains(finding, c.finding) }) {
+				t.Errorf("%s: no finding names %q: %v", c.name, c.finding, status.Findings)
 			}
 			// the same finding alarms once however often the log is read
 			alarms := at.device.logCheckCount()
@@ -812,7 +889,7 @@ func TestRecordLogTamperedBatchAlarmsAtEveryReader(t *testing.T) {
 }
 
 // The log key the forging cases sign a wrong note with: the case table cannot reach the world's device.
-var testLogKeyOf ed25519.PrivateKey
+var testLogKeyOf *sidecar.RecordLogKey
 
 // RECORD.md section 20: a second entry for one batch with the same note is a copy, kept once and raising nothing; one
 // with another note is a fork, which alarms; one from a device that does not govern the batch is ignored with an
@@ -845,7 +922,7 @@ func TestRecordLogSecondEntryForABatch(t *testing.T) {
 	}
 	forked := proto.Clone(first).(*protocol.LogCheckpointBody)
 	leaves := [][sha256.Size]byte{sha256.Sum256([]byte("another leaf"))}
-	note, err := sidecar.SignRecordLogNote(sidecar.RecordLogOrigin(world.teamRecordId), 1, sidecar.RecordLogRoot(leaves), testLogKey(t, world, admin))
+	note, err := sidecar.SignRecordLogNote(sidecar.RecordLogOrigin(world.teamRecordId), 1, sidecar.RecordLogRoot(leaves), testLogKey(t, world, admin), testLogNoteSeconds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -970,12 +1047,32 @@ func TestRecordLogOnTakesAConfirmedAdminOnTheTeamRecord(t *testing.T) {
 	if status := testLogStatus(t, world, record); status.On || status.Batch != 1 || admin.logCheckCount() != 0 {
 		t.Fatalf("status after off: %+v", status)
 	}
+	// a log_settings naming one half of a log key alone, or a half of the wrong size, is refused at its writer (owner
+	// decision 821)
+	for name, mlDsaPublicKey := range map[string][]byte{
+		"no ML-DSA-44 half":                    nil,
+		"an ML-DSA-44 half of 1,311 bytes":     bytes.Repeat([]byte{7}, mldsa.MLDSA44PublicKeySize-1),
+		"an Ed25519 key as its ML-DSA-44 half": bytes.Repeat([]byte{7}, ed25519.PublicKeySize),
+	} {
+		_, err := writerRecord.Writer().Append(&sidecar.RecordDraft{
+			Kind: sidecar.RecordKindLogSettings, Source: sidecar.RecordSourceApprover, NoSession: true,
+			Body: &protocol.LogSettingsBody{
+				Origin: sidecar.RecordLogOrigin(world.teamRecordId), CheckpointerSidecarId: writer.sidecarId.Bytes(),
+				NotePublicKey: bytes.Repeat([]byte{7}, ed25519.PublicKeySize), NoteMldsaPublicKey: mlDsaPublicKey,
+				IntervalSeconds: 600, FromBatch: 2,
+			},
+		})
+		if !errors.Is(err, sidecar.ErrRecordDraftInvalid) || !strings.Contains(err.Error(), "note_mldsa_public_key") {
+			t.Fatalf("a log_settings with %s: %v", name, err)
+		}
+	}
 	// a log_settings from a writer that is no admin is ignored, with an alarm, at every reader
 	testRecordAppend(t, writerRecord, &sidecar.RecordDraft{
 		Kind: sidecar.RecordKindLogSettings, Source: sidecar.RecordSourceApprover, NoSession: true,
 		Body: &protocol.LogSettingsBody{
 			Origin: sidecar.RecordLogOrigin(world.teamRecordId), CheckpointerSidecarId: writer.sidecarId.Bytes(),
-			NotePublicKey: bytes.Repeat([]byte{7}, ed25519.PublicKeySize), IntervalSeconds: 600, FromBatch: 2,
+			NotePublicKey: bytes.Repeat([]byte{7}, ed25519.PublicKeySize), NoteMldsaPublicKey: bytes.Repeat([]byte{7}, mldsa.MLDSA44PublicKeySize),
+			IntervalSeconds: 600, FromBatch: 2,
 		},
 	})
 	if err := writerRecord.Flush(t.Context()); err != nil {
