@@ -414,7 +414,7 @@ type BridgeState struct {
 	Identities                  []*BridgeIdentity      `protobuf:"bytes,7,rep,name=identities,proto3" json:"identities,omitempty"`                                                                             // the subjects its rules let reach this host (17.9), ~64 B each
 	ShareKeys                   []*BridgeShareKey      `protobuf:"bytes,8,rep,name=share_keys,json=shareKeys,proto3" json:"share_keys,omitempty"`                                                              // the shares this host serves (17.9)
 	DaemonListeners             []string               `protobuf:"bytes,9,rep,name=daemon_listeners,json=daemonListeners,proto3" json:"daemon_listeners,omitempty"`                                            // rule 0 (17.6): the daemon's listener binds, host:port
-	BaseSignerIdentityKeySha256 []byte                 `protobuf:"bytes,10,opt,name=base_signer_identity_key_sha256,json=baseSignerIdentityKeySha256,proto3" json:"base_signer_identity_key_sha256,omitempty"` // bridge.SigningKeyHash of the key the newest base verified under (QD-1200):
+	BaseSignerIdentityKeySha256 []byte                 `protobuf:"bytes,10,opt,name=base_signer_identity_key_sha256,json=baseSignerIdentityKeySha256,proto3" json:"base_signer_identity_key_sha256,omitempty"` // bridge.SigningKeyHash, 32 B, of the key the newest base verified
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -520,15 +520,16 @@ func (x *BridgeState) GetBaseSignerIdentityKeySha256() []byte {
 }
 
 type BridgeIdentity struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	SidecarId           []byte                 `protobuf:"bytes,1,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`
-	IdentityKeySha256   []byte                 `protobuf:"bytes,2,opt,name=identity_key_sha256,json=identityKeySha256,proto3" json:"identity_key_sha256,omitempty"`
-	AdmittedAt          uint64                 `protobuf:"varint,3,opt,name=admitted_at,json=admittedAt,proto3" json:"admitted_at,omitempty"`
-	Revoked             bool                   `protobuf:"varint,4,opt,name=revoked,proto3" json:"revoked,omitempty"`
-	Suspended           bool                   `protobuf:"varint,5,opt,name=suspended,proto3" json:"suspended,omitempty"`
-	ForwardDelegationId []byte                 `protobuf:"bytes,6,opt,name=forward_delegation_id,json=forwardDelegationId,proto3" json:"forward_delegation_id,omitempty"` // the subject's forwarding Delegation live at the state, 32 B; empty none
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	SidecarId         []byte                 `protobuf:"bytes,1,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`
+	IdentityKeySha256 []byte                 `protobuf:"bytes,2,opt,name=identity_key_sha256,json=identityKeySha256,proto3" json:"identity_key_sha256,omitempty"` // bridge.SigningKeyHash of its identity key, 32 B (D-TEAM-44): a delegation
+	//   carries the key itself in Signed.public_key, held to this hash
+	AdmittedAt          uint64 `protobuf:"varint,3,opt,name=admitted_at,json=admittedAt,proto3" json:"admitted_at,omitempty"`
+	Revoked             bool   `protobuf:"varint,4,opt,name=revoked,proto3" json:"revoked,omitempty"`
+	Suspended           bool   `protobuf:"varint,5,opt,name=suspended,proto3" json:"suspended,omitempty"`
+	ForwardDelegationId []byte `protobuf:"bytes,6,opt,name=forward_delegation_id,json=forwardDelegationId,proto3" json:"forward_delegation_id,omitempty"` // the subject's forwarding Delegation live at the state, 32 B; empty none
 	//   (owner decision 197; DESIGN-DETAILS 4.2.2)
-	ForwardKeySha256 []byte `protobuf:"bytes,7,opt,name=forward_key_sha256,json=forwardKeySha256,proto3" json:"forward_key_sha256,omitempty"` // bridge.SigningKeyHash of its key, 32 B
+	ForwardKeySha256 []byte `protobuf:"bytes,7,opt,name=forward_key_sha256,json=forwardKeySha256,proto3" json:"forward_key_sha256,omitempty"` // bridge.SigningKeyHash of its key, 32 B, under which a delegation whose
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -615,7 +616,7 @@ func (x *BridgeIdentity) GetForwardKeySha256() []byte {
 type BridgeShareKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ShareId       []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
-	KeySha256     []byte                 `protobuf:"bytes,2,opt,name=key_sha256,json=keySha256,proto3" json:"key_sha256,omitempty"`
+	KeySha256     []byte                 `protobuf:"bytes,2,opt,name=key_sha256,json=keySha256,proto3" json:"key_sha256,omitempty"` // bridge.SigningKeyHash of the ShareKey, 32 B
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -664,15 +665,16 @@ func (x *BridgeShareKey) GetKeySha256() []byte {
 	return nil
 }
 
-// legacy -> pending. The sidecar's id and identity key, stored with the anchor, are how the device role knows its own
-// sign-out: only a Signed SidecarRevoke of that id, signed by that id under that key, wipes the posture back to legacy
-// (plan-SDK-pending-sidecar-id). They travel in process or over the device RPC, never to a server.
+// legacy -> pending. The sidecar's id and its identity key's hash, stored with the anchor, are how the device role
+// knows its own sign-out: only a Signed SidecarRevoke of that id, signed by that id under the key it carries in
+// Signed.public_key, whose hash is this one, wipes the posture back to legacy (plan-SDK-pending-sidecar-id; D-TEAM-44).
+// They travel in process or over the device RPC, never to a server.
 type Pending struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	NetworkId           []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
 	GenesisSha256       []byte                 `protobuf:"bytes,2,opt,name=genesis_sha256,json=genesisSha256,proto3" json:"genesis_sha256,omitempty"`
 	SidecarId           []byte                 `protobuf:"bytes,3,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`
-	IdentityKeySha256   []byte                 `protobuf:"bytes,4,opt,name=identity_key_sha256,json=identityKeySha256,proto3" json:"identity_key_sha256,omitempty"`       // bridge.SigningKeyHash of its identity key
+	IdentityKeySha256   []byte                 `protobuf:"bytes,4,opt,name=identity_key_sha256,json=identityKeySha256,proto3" json:"identity_key_sha256,omitempty"`       // bridge.SigningKeyHash of its identity key, under which that SidecarRevoke verifies
 	ForwardDelegationId []byte                 `protobuf:"bytes,5,opt,name=forward_delegation_id,json=forwardDelegationId,proto3" json:"forward_delegation_id,omitempty"` // the forwarding Delegation this component's keys are named in
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
@@ -1720,15 +1722,16 @@ func (x *BridgeRuleReach) GetExpires() int64 {
 // A share this host serves (§17.9's X side): who may arrive under it and the targets this host hosts itself. The
 // principal's verified share and network select the rows, never an address (owner decision 11).
 type BridgeRuleShare struct {
-	state              protoimpl.MessageState   `protogen:"open.v1"`
-	ShareId            []byte                   `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
-	AcceptingNetworkId []byte                   `protobuf:"bytes,2,opt,name=accepting_network_id,json=acceptingNetworkId,proto3" json:"accepting_network_id,omitempty"` // Y: the principal's network must be it
-	SharePublicKey     []byte                   `protobuf:"bytes,3,opt,name=share_public_key,json=sharePublicKey,proto3" json:"share_public_key,omitempty"`             // as BridgeState.share_keys carries it
-	GrantId            []byte                   `protobuf:"bytes,4,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`                                    // a GrantRevoke of it ends the share between states
-	Expires            int64                    `protobuf:"varint,5,opt,name=expires,proto3" json:"expires,omitempty"`
-	Targets            []*BridgeRuleShareTarget `protobuf:"bytes,6,rep,name=targets,proto3" json:"targets,omitempty"` // the targets this host hosts, by index
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	ShareId            []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
+	AcceptingNetworkId []byte                 `protobuf:"bytes,2,opt,name=accepting_network_id,json=acceptingNetworkId,proto3" json:"accepting_network_id,omitempty"` // Y: the principal's network must be it
+	SharePublicKey     []byte                 `protobuf:"bytes,3,opt,name=share_public_key,json=sharePublicKey,proto3" json:"share_public_key,omitempty"`             // the ShareKey itself, opened from the share's sealed key body and held
+	//   to the hash X's pin and BridgeState.share_keys carry
+	GrantId       []byte                   `protobuf:"bytes,4,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"` // a GrantRevoke of it ends the share between states
+	Expires       int64                    `protobuf:"varint,5,opt,name=expires,proto3" json:"expires,omitempty"`
+	Targets       []*BridgeRuleShareTarget `protobuf:"bytes,6,rep,name=targets,proto3" json:"targets,omitempty"` // the targets this host hosts, by index
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BridgeRuleShare) Reset() {

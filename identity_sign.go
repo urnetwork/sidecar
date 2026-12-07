@@ -185,13 +185,20 @@ func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []b
 }
 
 // Whether a statement of signedType carries its signer's identity key in Signed.public_key: those the device role
-// checks by itself while it holds only the key's hash (question sig-plan-device-key-source, QD-1732): base headers, a
-// SidecarRevoke, Suspend, Unsuspend and GrantRevoke, and a WindowDelegation, which a host checks under the subject's
-// BridgeIdentity.identity_key_sha256 (§17.9's verify; D-TEAM-44).
+// checks by itself while its rows and state hold only the key's hash (question sig-plan-device-key-source, QD-1732;
+// D-TEAM-44). A base header; every statement the forwarding role's posture applies as a denial between compiles on
+// its signer's identity key (§17.8's forwarding roles): a SidecarRevoke, MemberRevoke, Suspend, GrantRevoke,
+// BridgeWithdraw and DelegationRevoke, and a Delegation, whose forwarding kind supersedes the older key; an
+// Unsuspend, as QD-1732 lists it; and a WindowDelegation, which a host checks under the subject's
+// BridgeIdentity.identity_key_sha256 (§17.9's verify). A statement outside these carries none: its verifiers find
+// the key by its row's hash (SigningKeyStore).
 func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 	switch signedType {
-	case bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_SUSPEND,
-		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_WINDOW_DELEGATION:
+	case bridge.SignedType_SIGNED_PROJECTION_HEADER,
+		bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_MEMBER_REVOKE, bridge.SignedType_SIGNED_SUSPEND,
+		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW,
+		bridge.SignedType_SIGNED_DELEGATION_REVOKE, bridge.SignedType_SIGNED_DELEGATION,
+		bridge.SignedType_SIGNED_WINDOW_DELEGATION:
 		return true
 	}
 	return false

@@ -1,10 +1,10 @@
-// QD-1200 on the fixture network: a compiled state carries the key its newest base verified under at S(b-1)
-// (BridgeState.base_signer_identity_public_key), and under the state the posture tries it for that base's signer past
-// the rows' writers and the state's identities. So a state takes a later writer's save whose signer no rule lets reach
-// this host, a save whose signer was revoked before the compile, which a new device re-anchors on, and a base by a
-// writer the tail promoted; a state whose key does not verify its base is refused. As posture-later-writer-base built
-// it, each such state was refused with base_refused, a new device staying pending, unless its identities named the
-// signer.
+// QD-1200 on the fixture network: a compiled state carries the hash of the key its newest base verified under at
+// S(b-1) (BridgeState.base_signer_identity_key_sha256), and under the state the posture tries it for that base's signer
+// past the rows' writers and the state's identities. So a state takes a later writer's save whose signer no rule lets
+// reach this host, a save whose signer was revoked before the compile, which a new device re-anchors on, and a base by
+// a writer the tail promoted; a state whose key does not verify its base is refused. As posture-later-writer-base
+// built it, each such state was refused with base_refused, a new device staying pending, unless its identities named
+// the signer.
 
 package device
 

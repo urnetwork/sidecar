@@ -46,21 +46,25 @@ message BridgeState {
   repeated BridgeIdentity identities = 7;  // the subjects its rules let reach this host (17.9), ~64 B each
   repeated BridgeShareKey share_keys = 8;  // the shares this host serves (17.9)
   repeated string daemon_listeners = 9;    // rule 0 (17.6): the daemon's listener binds, host:port
-  bytes base_signer_identity_key_sha256 = 10;  // bridge.SigningKeyHash of the key the newest base verified under (QD-1200):
-                                           //   its signer's identity key at S(b-1), b the newest base at or below
-                                           //   auth, which the posture tries for that signer under this state past
-                                           //   the rows' writers and identities (QD-1193); empty before base 1
+  bytes base_signer_identity_key_sha256 = 10;  // bridge.SigningKeyHash, 32 B, of the key the newest base verified
+                                           //   under (QD-1200): its signer's identity key at S(b-1), b the newest
+                                           //   base at or below auth, which the posture tries for that signer under
+                                           //   this state past the rows' writers and identities (QD-1193), the key
+                                           //   itself being the one the base carries in Signed.public_key (QD-1732);
+                                           //   empty before base 1
 }
 
 message BridgeIdentity {
   bytes sidecar_id = 1;
-  bytes identity_key_sha256 = 2;        // bridge.SigningKeyHash of its identity key, 32 B; the whole key is the posture's, by hash
+  bytes identity_key_sha256 = 2;         // bridge.SigningKeyHash of its identity key, 32 B (D-TEAM-44): a delegation
+                                         //   carries the key itself in Signed.public_key, held to this hash
   uint64 admitted_at = 3;
   bool revoked = 4;
   bool suspended = 5;
   bytes forward_delegation_id = 6;       // the subject's forwarding Delegation live at the state, 32 B; empty none
                                          //   (owner decision 197; DESIGN-DETAILS 4.2.2)
-  bytes forward_key_sha256 = 7;          // bridge.SigningKeyHash of its key, 32 B
+  bytes forward_key_sha256 = 7;          // bridge.SigningKeyHash of its key, 32 B, under which a delegation whose
+                                         //   32-byte signer_id is that Delegation's id verifies (17.9's verify)
 }
 
 message BridgeShareKey {                 // the pinned ShareKey's hash
@@ -68,9 +72,10 @@ message BridgeShareKey {                 // the pinned ShareKey's hash
   bytes key_sha256 = 2;                  // bridge.SigningKeyHash of the ShareKey, 32 B
 }
 
-// legacy -> pending. The sidecar's id and identity key, stored with the anchor, are how the device role knows its own
-// sign-out: only a Signed SidecarRevoke of that id, signed by that id under that key, wipes the posture back to legacy
-// (plan-SDK-pending-sidecar-id). They travel in process or over the device RPC, never to a server.
+// legacy -> pending. The sidecar's id and its identity key's hash, stored with the anchor, are how the device role
+// knows its own sign-out: only a Signed SidecarRevoke of that id, signed by that id under the key it carries in
+// Signed.public_key, whose hash is this one, wipes the posture back to legacy (plan-SDK-pending-sidecar-id; D-TEAM-44).
+// They travel in process or over the device RPC, never to a server.
 message Pending {
   bytes network_id = 1;
   bytes genesis_sha256 = 2;
@@ -229,7 +234,8 @@ message BridgeRuleReach {
 message BridgeRuleShare {
   bytes share_id = 1;
   bytes accepting_network_id = 2;          // Y: the principal's network must be it
-  bytes share_public_key = 3;              // as BridgeState.share_keys carries it
+  bytes share_public_key = 3;              // the ShareKey itself, opened from the share's sealed key body and held
+                                           //   to the hash X's pin and BridgeState.share_keys carry
   bytes grant_id = 4;                      // a GrantRevoke of it ends the share between states
   int64 expires = 5;
   repeated BridgeRuleShareTarget targets = 6;   // the targets this host hosts, by index

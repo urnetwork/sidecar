@@ -3020,6 +3020,8 @@ func (self *BridgeNet) StartSender(senderDevice *BridgeNetDevice, settings *Brid
 				SignerId:  senderDevice.SidecarId().Bytes(),
 				Signature: SigningKeyOf(senderDevice.Device.Key).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
+				// as Sidecar.Sign writes it: the host holds the subject's key hash alone (D-TEAM-44)
+				PublicKey: SigningKeyOf(senderDevice.Device.Key).PublicKey(),
 			}, nil
 		}, bridgeSettings.WindowDelegation)
 	}

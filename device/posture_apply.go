@@ -5,18 +5,25 @@
 // generation no committed manifest names, then the manifest, and only then publishes and raises the floor. So a call
 // that fails, or a kill at any step, leaves the posture and its store as they were, and nothing is in force that a
 // restart would not restore. A restart verifies what it restores: the base by §7.9's keyless rule under a config
-// writer in its own rows, or under the key its manifest kept where those rows do not name the signer that verified it
-// (QD-1193), the rows by their hash, the entries since by their chain to the pin, the state's pin on that chain and its
-// has_document against the rows, the pin against the floor, before any packet.
+// writer in its own rows, or under the key whose hash its manifest kept where those rows do not name the signer that
+// verified it (QD-1193), the rows by their hash, the entries since by their chain to the pin, the state's pin on that
+// chain and its has_document against the rows, the pin against the floor, before any packet.
+//
+// Keys by hash (owner decision 821; D-TEAM-44; question sig-plan-device-key-source, QD-1732). The rows, a state, the
+// Pending and the manifest hold a signing key's bridge.SigningKeyHash and never the key. The key a signature is
+// checked under is the one its statement carries in Signed.public_key, and only once its hash is the one held for
+// that signer: a statement that carries no key, another's, or a key no hash here names verifies under nothing. So the
+// store keeps every key it needs inside the entries it keeps, each held to a hash, and a restart re-checks from the
+// store alone, asking nobody.
 //
 // Whose signature a base needs (QD-1193). Between states, a config writer's in the rows the posture holds, S(n-1) as it
 // knows it; a base whose signer those rows do not name at all, as a writer admitted after them, is followed by its
 // chain alone and waits for a compile, as a base of another config head does, while the denials after it apply under
 // the rows held. Under a state, whose compile judged its run, the signer's identity key may also come from the base's
 // own rows, from the identities the state names, or from the key the state says its newest base verified under at
-// S(b-1) (base_signer_identity_public_key, QD-1200), which covers a signer no rule lets reach this host, one revoked
-// since, and one the tail promoted; and the signature, prev_chain, rows_sha256 and versions are checked as ever. A state
-// at or past a base the posture followed takes that base.
+// S(b-1) (base_signer_identity_key_sha256, QD-1200), which covers a signer no rule lets reach this host, one revoked
+// since, and one the tail promoted, each a hash the base's carried key is held to; and the signature, prev_chain,
+// rows_sha256 and versions are checked as ever. A state at or past a base the posture followed takes that base.
 //
 // Called only with the posture's operationLock held, which is what every *WithLock and postureOperation method
 // assumes.

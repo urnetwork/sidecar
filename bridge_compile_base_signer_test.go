@@ -1,5 +1,5 @@
-// QD-1200 at the compile: a BridgeState carries the key its newest base verified under at S(b-1)
-// (base_signer_identity_public_key), its signer's identity key, which the device role's posture tries for that base's
+// QD-1200 at the compile: a BridgeState carries the hash of the key its newest base verified under at S(b-1)
+// (base_signer_identity_key_sha256), its signer's identity key, which the device role's posture tries for that base's
 // signer under the state (device/posture_apply.go's readBase). The compile names it whatever reaches the host and
 // whatever happened to the signer since: for an admin's device admitted after the last fold whose ACL save no rule lets
 // reach the host, for a personal network's second device revoked after its save, and for a member's device the tail
