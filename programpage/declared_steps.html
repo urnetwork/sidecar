@@ -1,0 +1,40 @@
+{{define "program-share-work-row" -}}
+<li value="{{.Ordinal}}" class="program-share-work__step">
+  <div class="program-share-work__line">
+    <bdi class="program-share-work__title">{{.Title}}</bdi>
+    <span class="program-share-work__state">{{stateLabel .State}}</span>
+  </div>
+  {{with .Count}}<p class="program-share-work__count">{{.Done}} of {{.Total}}{{with .Unit}} <bdi>{{.}}</bdi>{{end}}</p>{{end}}
+  {{with .Note}}<p class="program-share-work__note"><bdi>{{.}}</bdi></p>{{end}}
+</li>
+{{- end}}
+
+<section class="program-share-work" aria-labelledby="program-share-work-heading">
+  <h2 id="program-share-work-heading">Declared steps</h2>
+  <p class="program-share-work__goal"><bdi>{{.Goal}}</bdi></p>
+  {{if .OpenEnded}}<p class="program-share-work__kind">Open-ended</p>{{end}}
+  {{if .Steps}}
+  <ol class="program-share-work__list{{if .Compact}} program-share-work__list--wide{{end}}">
+    {{range .Steps}}{{template "program-share-work-row" .}}{{end}}
+  </ol>
+  {{with .Compact}}
+  <div class="program-share-work__compact" hidden>
+    {{if .VisibleSteps}}
+    <ol class="program-share-work__list">
+      {{range .VisibleSteps}}{{template "program-share-work-row" .}}{{end}}
+    </ol>
+    {{end}}
+    {{range .Groups}}
+    <details class="program-share-work__group">
+      <summary>{{stateLabel .State}} ({{len .Steps}})</summary>
+      <ol class="program-share-work__list">
+        {{range .Steps}}{{template "program-share-work-row" .}}{{end}}
+      </ol>
+    </details>
+    {{end}}
+  </div>
+  {{end}}
+  {{else}}
+  <p>No steps declared</p>
+  {{end}}
+</section>

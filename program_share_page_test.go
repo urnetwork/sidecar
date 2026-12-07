@@ -1,0 +1,257 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !sidecar_page && !ios_extension
+
+// Direct fixtures for the declared-work partial, using the real frozen archive reader.
+
+package sidecar
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// Builds a synthetic archive with history that a declared-steps partial must never display.
+func testProgramShareArchive(t *testing.T, work string) []byte {
+	t.Helper()
+	members := testAgentxPreviewMembers()
+	members = append(members, testAgentxFile("sessions/entry.jsonl", `{"work":{"goal":"private synthetic session marker"}}`+"\n"))
+	raw, _ := testAgentxTar(t, members, func(manifest []byte) []byte {
+		if work == "" {
+			return manifest
+		}
+		return testAgentxAppendManifestFields(manifest, `"work":`+work)
+	})
+	return testAgentxGzip(t, raw)
+}
+
+// Uses a complete archive before rendering any declaration bytes.
+func testRenderProgramShareWork(archive []byte) (string, error) {
+	preview, err := readAgentxWorkPreview(bytes.NewReader(archive), nil)
+	if err != nil {
+		return "", err
+	}
+	var markup strings.Builder
+	err = renderProgramShareDeclaredSteps(&markup, preview)
+	return markup.String(), err
+}
+
+// Supplies a mixed ordered plan with three priority rows and all four folded states at 13 steps.
+func testProgramShareWorkSteps(stepCount int) string {
+	states := [...]string{"done", "pending", "blocked", "todo", "in_progress", "failed", "skipped", "todo", "todo", "completed", "blocked", "todo", "done"}
+	var work strings.Builder
+	work.WriteString(`{"goal":"Review synthetic records","steps":[`)
+	for index := range stepCount {
+		if index != 0 {
+			work.WriteByte(',')
+		}
+		state := "todo"
+		if index < len(states) {
+			state = states[index]
+		}
+		fmt.Fprintf(&work, `{"id":"step-%d","title":"Synthetic step %d","state":"%s"`, index+1, index+1, state)
+		if state == "blocked" {
+			work.WriteString(`,"note":"Waiting for the synthetic sample"`)
+		}
+		work.WriteByte('}')
+	}
+	work.WriteString(`]}`)
+	return work.String()
+}
+
+// Finds the fragment's only section without a serving route or page shell.
+func testProgramShareWorkSection(t *testing.T, markup string) *html.Node {
+	t.Helper()
+	context := &html.Node{Type: html.ElementNode, Data: "main", DataAtom: atom.Main}
+	nodes, err := html.ParseFragment(strings.NewReader(markup), context)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range nodes {
+		if node.Type == html.ElementNode && node.DataAtom == atom.Section {
+			return node
+		}
+	}
+	t.Fatal("missing declared steps section")
+	return nil
+}
+
+// Selects direct children so a nested disclosure cannot hide a list's missing rows.
+func testProgramShareWorkChildren(parent *html.Node, element atom.Atom) []*html.Node {
+	var nodes []*html.Node
+	for node := parent.FirstChild; node != nil; node = node.NextSibling {
+		if node.Type == html.ElementNode && node.DataAtom == element {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes
+}
+
+// Reads the original ordinal from each visible or folded row in list order.
+func testProgramShareStepOrdinals(t *testing.T, list *html.Node) []int {
+	t.Helper()
+	var ordinals []int
+	for _, row := range testProgramShareWorkChildren(list, atom.Li) {
+		ordinal := 0
+		for _, attr := range row.Attr {
+			if attr.Key == "value" {
+				ordinal, _ = strconv.Atoi(attr.Val)
+			}
+		}
+		if ordinal <= 0 {
+			t.Fatal("missing or invalid declared step ordinal")
+		}
+		ordinals = append(ordinals, ordinal)
+	}
+	return ordinals
+}
+
+// An archive with legacy work absence contributes zero bytes, even if it contains sessions.
+func TestProgramShareDeclaredStepsOmitLegacy(t *testing.T) {
+	markup, err := testRenderProgramShareWork(testProgramShareArchive(t, ""))
+	if err != nil || markup != "" {
+		t.Fatalf("legacy declaration rendered %q, %v", markup, err)
+	}
+}
+
+// A present goal with zero steps renders its heading and any actual open-ended flag.
+func TestProgramShareDeclaredStepsEmptyGoal(t *testing.T) {
+	for _, openEnded := range []bool{false, true} {
+		work := fmt.Sprintf(`{"goal":"Keep checking","open_ended":%t,"steps":[]}`, openEnded)
+		markup, err := testRenderProgramShareWork(testProgramShareArchive(t, work))
+		if err != nil || !strings.Contains(markup, "Declared steps") ||
+			!strings.Contains(markup, "Keep checking") || !strings.Contains(markup, "No steps declared") ||
+			strings.Contains(markup, "Open-ended") != openEnded || strings.Contains(markup, "<ol") {
+			t.Fatalf("empty declaration: %q, %v", markup, err)
+		}
+	}
+}
+
+// Archive prose remains inert and declared counts retain every digit.
+func TestProgramShareDeclaredStepsEscapeFrozenText(t *testing.T) {
+	const work = `{"goal":"<em>Review</em> & verify","steps":[` +
+		`{"id":"private-step-identifier","title":"See https://example.test/report?a=1&b=2","state":"blocked","note":"Read <strong>this</strong> \"first\"",` +
+		`"count":{"done":"9007199254740993","total":"9223372036854775807","unit":"<b>files</b>"}},` +
+		`{"id":"other","title":"Check batch","state":"todo","count":{"done":"0","total":"12000"}}]}`
+	archive := testProgramShareArchive(t, work)
+	markup, err := testRenderProgramShareWork(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"&lt;em&gt;Review&lt;/em&gt; &amp; verify", "https://example.test/report?a=1&amp;b=2",
+		"Read &lt;strong&gt;this&lt;/strong&gt; &#34;first&#34;", "9007199254740993 of 9223372036854775807 <bdi>&lt;b&gt;files&lt;/b&gt;</bdi>",
+		"0 of 12000</p>", ">Blocked</span>", ">To do</span>",
+	} {
+		if !strings.Contains(markup, want) {
+			t.Errorf("declaration missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"<em>", "<strong>", "<b>", "href=", "src=", "<progress", "private-step-identifier", "private synthetic session marker"} {
+		if strings.Contains(markup, forbidden) {
+			t.Errorf("declaration exposed %q", forbidden)
+		}
+	}
+	if _, err := testRenderProgramShareWork(testProgramShareArchive(t, `{"goal":"Someone else's newer declaration"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if renderedAgain, err := testRenderProgramShareWork(archive); err != nil || renderedAgain != markup {
+		t.Fatal("another archive changed the rendered frozen declaration", err)
+	}
+}
+
+// The wide list always matches declaration order, with no compact branch for a small plan.
+func TestProgramShareDeclaredStepsOrderedTiers(t *testing.T) {
+	for _, stepCount := range []int{1, 12, 13, 100} {
+		markup, err := testRenderProgramShareWork(testProgramShareArchive(t, testProgramShareWorkSteps(stepCount)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		section := testProgramShareWorkSection(t, markup)
+		orderedLists := testProgramShareWorkChildren(section, atom.Ol)
+		if len(orderedLists) != 1 {
+			t.Fatalf("%d steps: want one whole ordered list", stepCount)
+		}
+		ordinals := testProgramShareStepOrdinals(t, orderedLists[0])
+		if len(ordinals) != stepCount {
+			t.Fatalf("%d steps: got %d ordered rows", stepCount, len(ordinals))
+		}
+		for index, ordinal := range ordinals {
+			if ordinal != index+1 {
+				t.Fatalf("%d steps: row %d is ordinal %d", stepCount, index+1, ordinal)
+			}
+		}
+		compactViews := testProgramShareWorkChildren(section, atom.Div)
+		if stepCount <= 12 && len(compactViews) != 0 || stepCount > 12 && len(compactViews) != 1 {
+			t.Fatalf("%d steps: incorrect compact view", stepCount)
+		}
+	}
+}
+
+// Compact rows keep their declaration ordinals and native, independently closed disclosures.
+func TestProgramShareDeclaredStepsCompactTiers(t *testing.T) {
+	for _, stepCount := range []int{13, 100} {
+		markup, err := testRenderProgramShareWork(testProgramShareArchive(t, testProgramShareWorkSteps(stepCount)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		section := testProgramShareWorkSection(t, markup)
+		compactViews := testProgramShareWorkChildren(section, atom.Div)
+		if len(compactViews) != 1 || !slices.ContainsFunc(compactViews[0].Attr, func(attr html.Attribute) bool { return attr.Key == "hidden" }) {
+			t.Fatalf("%d steps: compact view should be hidden without its stylesheet", stepCount)
+		}
+		compact := compactViews[0]
+		visibleLists := testProgramShareWorkChildren(compact, atom.Ol)
+		if len(visibleLists) != 1 || !slices.Equal(testProgramShareStepOrdinals(t, visibleLists[0]), []int{3, 5, 11, 2, 4, 8}) {
+			t.Fatalf("%d steps: priority rows are out of order", stepCount)
+		}
+		pending := []int{9, 12}
+		for ordinal := 14; ordinal <= stepCount; ordinal++ {
+			pending = append(pending, ordinal)
+		}
+		groups := testProgramShareWorkChildren(compact, atom.Details)
+		expectedGroups := []struct {
+			label    string
+			ordinals []int
+		}{
+			{fmt.Sprintf("To do (%d)", len(pending)), pending},
+			{"Done (3)", []int{1, 10, 13}},
+			{"Failed (1)", []int{6}},
+			{"Skipped (1)", []int{7}},
+		}
+		if len(groups) != len(expectedGroups) {
+			t.Fatalf("%d steps: got %d disclosure groups", stepCount, len(groups))
+		}
+		for index, group := range groups {
+			if slices.ContainsFunc(group.Attr, func(attr html.Attribute) bool { return attr.Key == "open" || attr.Key == "name" }) {
+				t.Fatalf("%d steps: disclosure %d is open or grouped with another disclosure", stepCount, index+1)
+			}
+			want := expectedGroups[index]
+			summaries := testProgramShareWorkChildren(group, atom.Summary)
+			lists := testProgramShareWorkChildren(group, atom.Ol)
+			if len(summaries) != 1 || summaries[0].FirstChild == nil || summaries[0].FirstChild.Data != want.label ||
+				len(lists) != 1 || !slices.Equal(testProgramShareStepOrdinals(t, lists[0]), want.ordinals) {
+				t.Fatalf("%d steps: incorrect disclosure for %s", stepCount, want.label)
+			}
+		}
+	}
+}
+
+// The frozen reader refuses malformed or oversized declarations before any rendering.
+func TestProgramShareDeclaredStepsRefuseInvalidArchiveWork(t *testing.T) {
+	for _, work := range []string{
+		`null`, `{"goal":"Invalid","steps":[{"id":"too-many","title":"Invalid count","state":"done","count":{"done":"2","total":"1"}}]}`,
+		testProgramShareWorkSteps(101),
+	} {
+		markup, err := testRenderProgramShareWork(testProgramShareArchive(t, work))
+		if markup != "" || !errors.Is(err, agentxRefusal("archive declared work")) {
+			t.Fatalf("invalid declaration produced %q, %v", markup, err)
+		}
+	}
+}
