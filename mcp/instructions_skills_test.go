@@ -212,8 +212,11 @@ func TestInstalledSkillInstructionsRejectMalformedGateway(t *testing.T) {
 	assert := func(label, head string) {
 		t.Helper()
 		want := head + "\n\n" + claims
+		if got := testInitializeInstructions(t, startTestMcpConn(t, server, hello), "2025-06-18"); got != want {
+			t.Fatalf("%s initialize: got %q, want %q", label, got, want)
+		}
 		if got := testDiscoverInstructions(t, startTestMcpConn(t, server, hello)); got != want {
-			t.Fatalf("%s: got %q, want %q", label, got, want)
+			t.Fatalf("%s discover: got %q, want %q", label, got, want)
 		}
 	}
 	assert("valid gateway scope", mcpCodexSkillPresentInstructions)
@@ -225,7 +228,7 @@ func TestInstalledSkillInstructionsRejectMalformedGateway(t *testing.T) {
 	if err := writeHarnessSeal(args.StateDirectory, &malformed); err != nil {
 		t.Fatal(err)
 	}
-	assert("incomplete gateway metadata", mcpCodexInstallSkillInstructions)
+	assert("incomplete gateway metadata", "The published integration skills are in urnetwork/skill.")
 
 	if err := writeHarnessSeal(args.StateDirectory, plan.Seal); err != nil {
 		t.Fatal(err)
