@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// `ur install-harness <claude-code|codex|cursor> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
+// `ur install-harness <claude|codex|cursor> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
 // D-MCP-9, I-9; MCP-M3-16): ur's MCP entry, the ask rule naming each outward tool, and the hooks, in the harness's own
 // files, with the sidecar skill beside them (DESIGN-COMPUTE §20.9; harness_install_skill.go), shown as a diff and then
 // written, and a seal of what ur installed for the config check (harness_hash.go).

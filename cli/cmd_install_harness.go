@@ -3,7 +3,7 @@
 // /dev/tty, and the seal of what ur installed, which the daemon's config check holds each run to (mcp's
 // harness_hash.go). It needs no daemon: the files are the person's, and the seal is the instance's local state.
 //
-//	ur install-harness <claude-code|codex|cursor> [--agent=<name>] [--project]
+//	ur install-harness <claude|codex|cursor> [--agent=<name>] [--project]
 //
 // Every command it writes names ur by this binary's absolute path (§4.10), and --instance, which ur takes anywhere,
 // the daemon it reaches. --project writes the files a cloud session loads into the working directory, to be committed,
@@ -296,9 +296,9 @@ func urInstallHarnessReload(ctx context.Context, cli *urCli, telemetry *mcp.Harn
 
 // Each harness's name as a person reads it, and the models it calls by itself.
 var urInstallHarnessOwnModels = map[string]struct{ name, provider string }{
-	"claude-code": {name: "Claude Code", provider: "Anthropic's models"},
-	"codex":       {name: "Codex", provider: "OpenAI's models, or the provider its own settings name,"},
-	"cursor":      {name: "Cursor", provider: "the models of Cursor's cloud"},
+	"claude": {name: "Claude Code", provider: "Anthropic's models"},
+	"codex":  {name: "Codex", provider: "OpenAI's models, or the provider its own settings name,"},
+	"cursor": {name: "Cursor", provider: "the models of Cursor's cloud"},
 }
 
 // The line ur install-harness shows of mail and calendars (the file header's mcp_mail paragraph), "" for a harness it

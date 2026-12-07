@@ -12,7 +12,7 @@
 //	           evidence (D-MCP-9)
 //	hooks      hooks in the same file: SessionStart to SessionEnd, the tool events matching every tool, and
 //	           PermissionRequest with Ingest.PermissionHookTimeout, which may wait on a presence prompt
-//	           (plan-MCP-presence-hook-timing); each runs `<ur> hook claude-code`. SessionEnd's 1.5 s is the harness's
+//	           (plan-MCP-presence-hook-timing); each runs `<ur> hook claude`. SessionEnd's 1.5 s is the harness's
 //	           own bound, which ur hook's 300 ms meets, so nothing is written for it. Under the cloud profile
 //	           SessionStart's one command takes the key file first (harness_cloud.go)
 //	exporter   with a telemetry pair (a user install's alone; QD-822), the env block of the same file, whose variables

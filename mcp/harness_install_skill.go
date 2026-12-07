@@ -4,7 +4,7 @@
 // SKILL-M11-06): the sidecar skill's rendering for an external harness, and the support skill's beside it once
 // G-SUP-service passes, each a SKILL.md in the skills directory the harness reads, a person's or a project's (§16.7):
 //
-//	claude-code  ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
+//	claude       ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
 //	             reads nothing under .agents/
 //	codex        ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md, the Agent
 //	             Skills directory Codex reads. Nothing goes under ~/.codex/skills, which Codex no longer reads: no

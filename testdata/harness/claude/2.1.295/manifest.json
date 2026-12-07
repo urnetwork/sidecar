@@ -1,5 +1,5 @@
 {
-  "harness": "claude-code",
+  "harness": "claude",
   "version": "2.1.295",
   "pinned": "the first Claude Code release §16.7 names, with onFailure: block",
   "schema": "https://code.claude.com/docs/en/hooks",

@@ -5,9 +5,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,16 +47,46 @@ func TestStatusNamesFailClosedHarnesses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	install("claude-code", true)
+	install("claude", true)
+	writeTestFormerClaudeReceipt(t, state, true)
 	install("codex", true)
 	install("cursor", false)
 	printUrStatusHarnesses(context.Background(), cli)
 	out := stdout.String()
-	if !strings.Contains(out, "claude-code in your own files: fail-closed") || !strings.Contains(out, "codex in your own files: fail-closed only while each hook runs") {
+	if !strings.Contains(out, "claude in your own files: fail-closed") || !strings.Contains(out, "codex in your own files: fail-closed only while each hook runs") {
 		t.Errorf("the fail-closed harnesses are not named: %q", out)
 	}
-	if strings.Contains(out, "harness:    cursor") {
-		t.Errorf("a fail-open harness is named in the fail-closed lines: %q", out)
+	if strings.Contains(out, "harness:    cursor") || strings.Contains(out, "harness:    claude-code") {
+		t.Errorf("the status reported protection from a fail-open or obsolete receipt: %q", out)
+	}
+}
+
+// Writes a readable development receipt beside the current one for status tests.
+func writeTestFormerClaudeReceipt(t *testing.T, state string, required bool) {
+	t.Helper()
+	directory := filepath.Join(state, "harness")
+	current, err := os.ReadFile(filepath.Join(directory, "claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obsolete mcp.HarnessSeal
+	if err := json.Unmarshal(current, &obsolete); err != nil {
+		t.Fatal(err)
+	}
+	obsolete.Harness = "claude-code"
+	obsolete.RecordRequired = required
+	raw, err := json.Marshal(obsolete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "claude-code.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seals, unread, err := mcp.ReadHarnessSeals(state, sidecar.DefaultSidecarSettings().Ingest.HarnessConfigByteCount)
+	if err != nil || unread != 0 || !slices.ContainsFunc(seals, func(seal *mcp.HarnessSeal) bool {
+		return seal.Harness == obsolete.Harness && seal.RecordRequired == required
+	}) {
+		t.Fatalf("the raw receipt was never admitted to status input: unread %d, error %v", unread, err)
 	}
 }
 

@@ -6,9 +6,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,6 +83,164 @@ func TestDiffShownBeforeWrite(t *testing.T) {
 	}
 }
 
+// The ordinary install writes the current Claude identity, and its generated hook speaks that identity to the daemon.
+func TestInstallHarnessClaudeIdentity(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const original = "{\n  \"env\": {\"KEEP_ME\": \"original\"}\n}\n"
+	if err := os.WriteFile(settingsPath, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newCli := func(answers ...string) (*urCli, *testTty) {
+		cli, tty := newTestInstallHarnessCli(t, home, state, answers...)
+		cli.ingest.ModelCalls = false
+		cli.cwd = func() (string, error) { return home, nil }
+		cli.spawnDaemon = func(args []string) error {
+			t.Errorf("the install asked to spawn a daemon: %v", args)
+			return nil
+		}
+		return cli, tty
+	}
+	args := []string{"ur", "install-harness", "claude", "--instance", "test"}
+	sealPath := filepath.Join(state, "harness", "claude.json")
+	mcpPath := filepath.Join(home, ".claude.json")
+	skillPath := filepath.Join(home, ".claude", "skills", sidecar.SkillName, "SKILL.md")
+	cli, tty := newCli("n")
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("declined install exited %d", code)
+	}
+	log := tty.written.String()
+	disclosure := strings.Index(log, "reach that provider in plaintext")
+	preview := strings.Index(log, "/opt/ur/bin/ur hook claude --instance test")
+	question := strings.Index(log, "write these changes to claude's files")
+	if disclosure < 0 || !strings.Contains(log, "Anthropic's models") || preview < disclosure || question < preview || !strings.Contains(log, "nothing written") {
+		t.Fatalf("the disclosure, preview, or consent did not appear in order:\n%s", log)
+	}
+	if raw, err := os.ReadFile(settingsPath); err != nil || string(raw) != original {
+		t.Fatalf("declining changed the user's settings: %q, %v", raw, err)
+	}
+	for _, path := range []string{sealPath, mcpPath, skillPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("declining left %s: %v", path, err)
+		}
+	}
+
+	cli, _ = newCli("y")
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("accepted install exited %d", code)
+	}
+	var settings struct {
+		Env         map[string]string `json:"env"`
+		Permissions struct {
+			Ask []string `json:"ask"`
+		} `json:"permissions"`
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	readJson := func(path string, value any) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, value); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return raw
+	}
+	readJson(settingsPath, &settings)
+	if settings.Env["KEEP_ME"] != "original" || !slices.Contains(settings.Permissions.Ask, "mcp__ur__dns_set") {
+		t.Fatalf("the install lost settings or its outward ask rule: %+v", settings)
+	}
+	starts := settings.Hooks["SessionStart"]
+	if len(starts) != 1 || len(starts[0].Hooks) != 1 {
+		t.Fatalf("unexpected SessionStart hooks: %+v", starts)
+	}
+	command := strings.Fields(starts[0].Hooks[0].Command)
+	if !slices.Equal(command, []string{"/opt/ur/bin/ur", "hook", "claude", "--instance", "test"}) {
+		t.Fatalf("SessionStart command = %q", command)
+	}
+	var entry struct {
+		McpServers map[string]struct {
+			Type    string   `json:"type"`
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	readJson(mcpPath, &entry)
+	if ur := entry.McpServers["ur"]; ur.Type != "stdio" || ur.Command != command[0] || !slices.Equal(ur.Args, []string{"mcp", "--instance", "test"}) {
+		t.Fatalf("the installed MCP entry: %+v", ur)
+	}
+	var seal mcp.HarnessSeal
+	sealBytes := readJson(sealPath, &seal)
+	if seal.Harness != "claude" || seal.Instance != "test" || seal.ConfigSha256 == "" || len(seal.Files) != 2 ||
+		seal.Files[0].Path != mcpPath || seal.Files[1].Path != settingsPath {
+		t.Fatalf("unexpected Claude config seal: %+v", seal)
+	}
+	if skill, err := os.ReadFile(skillPath); err != nil || len(skill) == 0 {
+		t.Fatalf("the ordinary install did not write its skill: %v", err)
+	}
+
+	cli, tty = newCli()
+	if code := cli.main(t.Context(), args); code != urExitOk || !strings.Contains(tty.written.String(), "nothing to change") {
+		t.Fatalf("repeat install exited %d: %s", code, tty.written.String())
+	}
+	diagnostic := &bytes.Buffer{}
+	cli, tty = newCli()
+	cli.stderr = diagnostic
+	cli.socketPath = func(instance string) (string, error) {
+		t.Fatal("the former installer id resolved a daemon socket")
+		return "", nil
+	}
+	cli.openTty = func() (urTty, error) {
+		t.Fatal("the former installer id reached consent")
+		return nil, nil
+	}
+	if code := cli.main(t.Context(), []string{"ur", "install-harness", "claude-code"}); code != urExitFailed || !strings.Contains(diagnostic.String(), `no such harness: "claude-code"`) {
+		t.Fatalf("former install id exited %d: %s", code, diagnostic.String())
+	}
+	if tty.written.Len() != 0 {
+		t.Fatalf("former install produced output: %s", tty.written.String())
+	}
+	if after, err := os.ReadFile(sealPath); err != nil || !bytes.Equal(after, sealBytes) {
+		t.Fatalf("former install changed the current seal: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "harness", "claude-code.json")); !os.IsNotExist(err) {
+		t.Fatalf("former install left a seal: %v", err)
+	}
+
+	daemon := startTestHookDaemon(t, shortTestDirectory(t))
+	hook, stdout, stderr := newTestHookCli(t, daemon.socketPath)
+	hook.cwd = func() (string, error) { return home, nil }
+	hook.socketPath = func(instance string) (string, error) {
+		if instance != "test" {
+			t.Errorf("the generated hook selected instance %q", instance)
+		}
+		return daemon.socketPath, nil
+	}
+	hook.spawnDaemon = func(args []string) error {
+		t.Errorf("the generated hook asked to spawn a daemon: %v", args)
+		return nil
+	}
+	const payload = `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`
+	finished := runTestHook(t.Context(), hook, payload, command[2:]...)
+	call := daemon.next(t, finished)
+	close(call.release)
+	if code := awaitTestHook(t, finished); code != urExitOk || stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("generated hook exited %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude" || call.hello.Cwd != home ||
+		call.params.ByteCount != int64(len(payload)) || call.params.Oversize || string(call.params.Payload) != payload {
+		t.Fatalf("the generated hook sent hello %+v, event %+v", call.hello, call.params)
+	}
+}
+
 // A harness ur does not install into is refused, and nothing is asked or written.
 func TestInstallHarnessRefusesUnknown(t *testing.T) {
 	home := t.TempDir()
@@ -102,11 +262,11 @@ func TestInstallHarnessCloudKeyFile(t *testing.T) {
 	project := t.TempDir()
 	cli, tty := newTestInstallHarnessCli(t, home, state, "y")
 	cli.cwd = func() (string, error) { return project, nil }
-	args := []string{"ur", "install-harness", "claude-code", "--project", "--cloud-key-file=/run/ur/authkey"}
+	args := []string{"ur", "install-harness", "claude", "--project", "--cloud-key-file=/run/ur/authkey"}
 	if code := cli.main(context.Background(), args); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
-	step := "/opt/ur/bin/ur connect --token-file /run/ur/authkey --ephemeral </dev/null >/dev/null 2>&1; /opt/ur/bin/ur hook claude-code"
+	step := "/opt/ur/bin/ur connect --token-file /run/ur/authkey --ephemeral </dev/null >/dev/null 2>&1; /opt/ur/bin/ur hook claude"
 	log := tty.written.String()
 	if diffAt, questionAt := strings.Index(log, "connect --token-file /run/ur/authkey"), strings.Index(log, "write these changes"); diffAt < 0 || questionAt < diffAt {
 		t.Errorf("the connect step is not in the diff before the question:\n%s", log)
@@ -116,7 +276,7 @@ func TestInstallHarnessCloudKeyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	// JSON writes < and > escaped or plain; the command's words either way
-	if !strings.Contains(string(settings), "connect --token-file /run/ur/authkey --ephemeral") || !strings.Contains(string(settings), "; /opt/ur/bin/ur hook claude-code") {
+	if !strings.Contains(string(settings), "connect --token-file /run/ur/authkey --ephemeral") || !strings.Contains(string(settings), "; /opt/ur/bin/ur hook claude") {
 		t.Errorf("the committed settings hold no session-start step %q:\n%s", step, settings)
 	}
 	if strings.Contains(string(settings), "ur-authkey-") {
@@ -124,7 +284,7 @@ func TestInstallHarnessCloudKeyFile(t *testing.T) {
 	}
 
 	cli, tty = newTestInstallHarnessCli(t, home, state, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code", "--cloud-key-file=/run/ur/authkey"}); code != urExitFailed {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude", "--cloud-key-file=/run/ur/authkey"}); code != urExitFailed {
 		t.Fatalf("a key file with no project: exit %d", code)
 	}
 	if strings.Contains(tty.written.String(), "write these changes") {
@@ -155,7 +315,7 @@ func TestInstallHarnessWritesTelemetry(t *testing.T) {
 	state := t.TempDir()
 	none := filepath.Join(shortTestDirectory(t), "none")
 	cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
 	pair, err := mcp.ReadHarnessTelemetry(state, cli.ingest.HarnessConfigByteCount)
@@ -209,7 +369,7 @@ func TestInstallHarnessWritesTelemetry(t *testing.T) {
 
 	// a re-install changes nothing and asks nothing
 	cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41299)
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude"}); code != urExitOk {
 		t.Fatalf("the re-install: exit %d", code)
 	}
 	if !strings.Contains(tty.written.String(), "nothing to change") || strings.Contains(tty.written.String(), "write these changes") {
@@ -242,7 +402,7 @@ func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 	project := t.TempDir()
 	cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
 	cli.cwd = func() (string, error) { return project, nil }
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code", "--project"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude", "--project"}); code != urExitOk {
 		t.Fatalf("the project install: exit %d:\n%s", code, tty.written.String())
 	}
 	committed, err := os.ReadFile(filepath.Join(project, ".claude", "settings.json"))
@@ -258,7 +418,7 @@ func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 
 	home, state = t.TempDir(), t.TempDir()
 	cli, _ = newTestInstallHarnessCli(t, home, state, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude"}); code != urExitOk {
 		t.Fatalf("with model calls off: exit %d", code)
 	}
 	settings, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
@@ -285,7 +445,7 @@ func TestInstallHarnessRefusesUnreadablePair(t *testing.T) {
 	cli, tty := newTestTelemetryInstallCli(t, home, state, filepath.Join(shortTestDirectory(t), "none"), 41235, "y")
 	stderr := &bytes.Buffer{}
 	cli.stderr = stderr
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitFailed {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude"}); code != urExitFailed {
 		t.Fatalf("exit %d", code)
 	}
 	if strings.Contains(tty.written.String(), "write these changes") || !strings.Contains(stderr.String(), "telemetry.json") {
@@ -321,7 +481,7 @@ func TestInstallHarnessReloadsRunningDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	cli, tty := newTestTelemetryInstallCli(t, home, state, daemon.socketPath, port, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
 	status := listener.Status()

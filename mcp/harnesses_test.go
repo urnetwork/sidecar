@@ -11,9 +11,16 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// Every stock installer uses the binary name assigned to its adapter in this release.
+func TestHarnessNamesAreBinaries(t *testing.T) {
+	if got := HarnessNames(); !slices.Equal(got, []string{"claude", "codex", "cursor"}) {
+		t.Fatalf("install harnesses = %v", got)
+	}
+}
+
 // The stock hook ids select their actual adapters and only Cursor supplies the local permission answer.
 func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
-	if got := HookHarnesses(); !slices.Equal(got, []string{"claude-code", "codex", "cursor"}) {
+	if got := HookHarnesses(); !slices.Equal(got, []string{"claude", "codex", "cursor"}) {
 		t.Fatalf("hook harnesses = %v", got)
 	}
 	ingest := sidecar.DefaultSidecarSettings().Ingest
@@ -24,7 +31,7 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 		answer  string
 	}{
 		{
-			id:      "claude-code",
+			id:      "claude",
 			payload: `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`,
 			kind:    HookEventSessionStart,
 		},
@@ -59,8 +66,11 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 			t.Errorf("%s: hook answer = %q, want %q", test.id, got, test.answer)
 		}
 	}
-	if adapter, ok := HookAdapterFor("unregistered"); ok || adapter != nil {
-		t.Fatal("unregistered harness has a hook adapter")
+	// The former internal identifier must take the same path as any unknown harness.
+	for _, unknown := range []string{"unregistered", "claude-code"} {
+		if adapter, ok := HookAdapterFor(unknown); ok || adapter != nil {
+			t.Fatalf("unknown harness %q has a hook adapter", unknown)
+		}
 	}
 	if answer := HookAnswerFor(&HookEvent{Harness: "unregistered"}); answer != nil {
 		t.Errorf("unregistered harness has a hook answer %q", answer)

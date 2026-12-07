@@ -463,9 +463,9 @@ func ReadHarnessSeals(stateDirectory string, byteCount int64) ([]*HarnessSeal, i
 	return seals, unreadable, nil
 }
 
-// What the fail-closed form does in a seal's harness, for `ur status`: "" for a fail-open install.
+// What the fail-closed form does for a seal naming a supported harness.
 func HarnessFailClosedNote(seal *HarnessSeal) string {
-	if !seal.RecordRequired {
+	if _, known := harnessInstallAdapters[seal.Harness]; !known || !seal.RecordRequired {
 		return ""
 	}
 	if seal.Harness == codexHookHarness {

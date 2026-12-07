@@ -211,18 +211,41 @@ func TestHookPassesPayloadWhole(t *testing.T) {
 	hookDaemon := startTestHookDaemon(t, directory)
 	cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"SessionStart","source":"startup"}`
-	finished := runTestHook(t.Context(), cli, payload, "claude-code")
+	finished := runTestHook(t.Context(), cli, payload, "claude")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	if code := awaitTestHook(t, finished); code != urExitOk {
 		t.Fatalf("exit %d; stderr %q", code, stderr.String())
 	}
-	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude-code" || string(call.params.Payload) != payload ||
+	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude" || string(call.params.Payload) != payload ||
 		call.params.ByteCount != int64(len(payload)) || call.params.Oversize {
 		t.Errorf("the daemon took %+v %+v", call.hello, call.params)
 	}
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+// The former internal name is rejected before reading the event or resolving a daemon socket.
+func TestHookRejectsFormerClaudeIdentity(t *testing.T) {
+	for _, args := range [][]string{
+		{"ur", "hook", "claude-code"},
+		{"ur", "hook", "claude-code", "--required"},
+	} {
+		cli, stdout, stderr := newTestUrCli("")
+		cli.socketPath = func(instance string) (string, error) {
+			t.Fatal("unknown hook resolved a daemon socket")
+			return "", nil
+		}
+		const payload = `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`
+		stdin := strings.NewReader(payload)
+		cli.stdin = stdin
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("%v exited %d", args, code)
+		}
+		if stdin.Len() != len(payload) || stdout.Len() != 0 || !strings.Contains(stderr.String(), `no harness "claude-code"`) {
+			t.Fatalf("%v read %d bytes, stdout %q, stderr %q", args, len(payload)-stdin.Len(), stdout.String(), stderr.String())
+		}
 	}
 }
 
@@ -247,7 +270,7 @@ func TestHookExitsWithinBound(t *testing.T) {
 	}
 	deadline := newTestHookDeadline(t)
 	startTime := time.Now()
-	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"Stop"}`, "claude-code")
+	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"Stop"}`, "claude")
 	call := hookDaemon.next(t, finished)
 	defer close(call.release)
 	var hookDial *testHookDial
@@ -282,7 +305,7 @@ func TestPreToolUseWaitsForPaths(t *testing.T) {
 	cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.ingest.HookExitTimeout = 0
 	payload := `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/tmp/sidecartest/project/a.go"}}`
-	finished := runTestHook(t.Context(), cli, payload, "claude-code")
+	finished := runTestHook(t.Context(), cli, payload, "claude")
 	call := hookDaemon.next(t, finished)
 	select {
 	case code := <-finished:
@@ -330,7 +353,7 @@ func TestHookOversizeSendsSizeAlone(t *testing.T) {
 	cli, _, _ := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.ingest.PayloadByteCount = 64
 	payload := `{"session_id":"s1","hook_event_name":"PostToolUse","tool_response":"` + strings.Repeat("x", 200) + `"}`
-	finished := runTestHook(t.Context(), cli, payload, "claude-code")
+	finished := runTestHook(t.Context(), cli, payload, "claude")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	awaitTestHook(t, finished)
@@ -360,15 +383,15 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	payload := `{"session_id":"s1","hook_event_name":"Stop"}`
 	cli, _, _ := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.spawnDaemon = func(args []string) error { return nil }
-	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude-code", "--required")); code != urExitHookRequired {
+	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude", "--required")); code != urExitHookRequired {
 		t.Errorf("no daemon, required: exit %d", code)
 	}
-	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude-code")); code != urExitOk {
+	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude")); code != urExitOk {
 		t.Errorf("no daemon, fail-open: exit %d", code)
 	}
 	hookDaemon := startTestHookDaemon(t, directory)
 	answered, _, _ := newTestHookCli(t, filepath.Join(directory, "s"))
-	finished := runTestHook(t.Context(), answered, payload, "claude-code", "--required")
+	finished := runTestHook(t.Context(), answered, payload, "claude", "--required")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	if code := awaitTestHook(t, finished); code != urExitOk {
@@ -377,7 +400,7 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	// the bound passes once the daemon holds the event, so the hook meets a daemon that took it and did not answer
 	stalled, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	deadline := newTestHookDeadline(t)
-	finished = runTestHook(deadline, stalled, payload, "claude-code", "--required")
+	finished = runTestHook(deadline, stalled, payload, "claude", "--required")
 	held := hookDaemon.next(t, finished)
 	defer close(held.release)
 	deadline.pass()

@@ -119,6 +119,70 @@ func testHarnessEdit(t *testing.T, path string, old string, replacement string) 
 	}
 }
 
+// Old Claude receipts remain readable as data while the current configuration check requires its own identity.
+func TestClaudeInstallRequiresCurrentSeal(t *testing.T) {
+	for _, scope := range []string{"user", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			home, state := t.TempDir(), t.TempDir()
+			args := testHarnessArgs("claude", home, state)
+			cwd := home
+			if scope == "project" {
+				args.ProjectDirectory = t.TempDir()
+				cwd = args.ProjectDirectory
+			}
+			plan := testInstallHarness(t, args)
+			defer plan.Close()
+			check := testHarnessCheck(state)
+			if changed, err := check.Check(t.Context(), "claude", cwd); changed || err != nil {
+				t.Fatalf("a current install reads changed: %t, %v", changed, err)
+			}
+			if _, err := check.ConfigSha256("claude", cwd); err != nil {
+				t.Fatalf("the current seal did not attest config: %v", err)
+			}
+			former := *plan.Seal
+			former.Harness = "claude-code"
+			if err := writeHarnessSeal(state, &former); err != nil {
+				t.Fatal(err)
+			}
+			currentPath := plan.Seal.path(state)
+			if err := os.Remove(currentPath); err != nil {
+				t.Fatal(err)
+			}
+			seals, unread, err := ReadHarnessSeals(state, args.Ingest.HarnessConfigByteCount)
+			if err != nil || unread != 0 || len(seals) != 1 || seals[0].Harness != former.Harness {
+				t.Fatalf("the raw old receipt: %v, unread %d, error %v", seals, unread, err)
+			}
+			if changed, err := check.Check(t.Context(), "claude", cwd); !changed || err != nil {
+				t.Fatalf("an old-only install must read as missing: %t, %v", changed, err)
+			}
+			if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
+				t.Fatalf("an old-only receipt answered current hash lookup: %v", err)
+			}
+			if changed, err := check.Check(t.Context(), former.Harness, cwd); !changed || !errors.Is(err, ErrHarnessUnknown) {
+				t.Fatalf("the former identifier has an active config check: %t, %v", changed, err)
+			}
+
+			// A current filename cannot give an obsolete body configuration authority.
+			raw, err := os.ReadFile(former.path(state))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(currentPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := check.Check(t.Context(), "claude", cwd); !changed || !errors.Is(err, ErrHarnessConfig) {
+				t.Fatalf("the current filename accepted an obsolete body: %t, %v", changed, err)
+			}
+			if _, err := check.ConfigSha256("claude", cwd); !errors.Is(err, ErrHarnessConfig) {
+				t.Fatalf("a copied obsolete receipt answered hash lookup: %v", err)
+			}
+			if after, err := os.ReadFile(former.path(state)); err != nil || !bytes.Equal(raw, after) {
+				t.Fatalf("the raw old receipt changed: %v", err)
+			}
+		})
+	}
+}
+
 // Each harness's diff against its fixtures is the golden one, every change an insertion: the person's lines all
 // stay, comments and spacing included.
 func TestInstallDiffsAreGolden(t *testing.T) {
@@ -180,7 +244,7 @@ func TestReinstallIsIdempotent(t *testing.T) {
 // An edit elsewhere in a file, by the person or the harness, changes nothing (QD-103).
 func TestUnrelatedEditKeepsHash(t *testing.T) {
 	edits := map[string][]struct{ file, old, replacement string }{
-		"claude-code": {
+		"claude": {
 			{file: ".claude.json", old: `"numStartups": 42`, replacement: `"numStartups": 43`},
 			{file: ".claude/settings.json", old: `"model": "sonnet"`, replacement: `"model": "opus"`},
 			{file: ".claude/settings.json", old: `"Bash(rm:*)"`, replacement: `"Bash(rm:*)", "Bash(git push:*)"`},
@@ -208,9 +272,9 @@ func TestUnrelatedEditKeepsHash(t *testing.T) {
 // Removing one of ur's hooks reads changed, and the install puts it back.
 func TestRemovedHookChangesHash(t *testing.T) {
 	removals := map[string]struct{ file, old, replacement string }{
-		"claude-code": {file: ".claude/settings.json", old: `"SessionEnd": [`, replacement: `"SessionEndRemoved": [`},
-		"codex":       {file: ".codex/hooks.json", old: `"PostToolUse": [`, replacement: `"PostToolUseRemoved": [`},
-		"cursor":      {file: ".cursor/hooks.json", old: `"afterShellExecution": [`, replacement: `"afterShellExecutionRemoved": [`},
+		"claude": {file: ".claude/settings.json", old: `"SessionEnd": [`, replacement: `"SessionEndRemoved": [`},
+		"codex":  {file: ".codex/hooks.json", old: `"PostToolUse": [`, replacement: `"PostToolUseRemoved": [`},
+		"cursor": {file: ".cursor/hooks.json", old: `"afterShellExecution": [`, replacement: `"afterShellExecutionRemoved": [`},
 	}
 	for _, harness := range HarnessNames() {
 		home := testHarnessHome(t, harness)
@@ -232,9 +296,9 @@ func TestRemovedHookChangesHash(t *testing.T) {
 // A changed ask rule or approval mode reads changed, and the install restores ur's, never blessing the change.
 func TestWidenedAskRuleChangesHash(t *testing.T) {
 	widenings := map[string]struct{ file, old, replacement string }{
-		"claude-code": {file: ".claude/settings.json", old: `"mcp__ur__dns_set",`, replacement: `"mcp__ur__dns_set(example)",`},
-		"codex":       {file: ".codex/config.toml", old: "[mcp_servers.ur.tools.dns_set]\napproval_mode = \"prompt\"", replacement: "[mcp_servers.ur.tools.dns_set]\napproval_mode = \"approve\""},
-		"cursor":      {file: ".cursor/hooks.json", old: `"timeout": 75`, replacement: `"timeout": 1`},
+		"claude": {file: ".claude/settings.json", old: `"mcp__ur__dns_set",`, replacement: `"mcp__ur__dns_set(example)",`},
+		"codex":  {file: ".codex/config.toml", old: "[mcp_servers.ur.tools.dns_set]\napproval_mode = \"prompt\"", replacement: "[mcp_servers.ur.tools.dns_set]\napproval_mode = \"approve\""},
+		"cursor": {file: ".cursor/hooks.json", old: `"timeout": 75`, replacement: `"timeout": 1`},
 	}
 	for _, harness := range HarnessNames() {
 		home := testHarnessHome(t, harness)
@@ -263,9 +327,9 @@ func TestWidenedAskRuleChangesHash(t *testing.T) {
 // Another's hook that can answer for a ur tool, or an allow rule naming ur, reads changed, in the installed files and
 // in the session's working directory's settings; one that cannot answer does not.
 func TestCompetingHookChangesHash(t *testing.T) {
-	home := testHarnessHome(t, "claude-code")
+	home := testHarnessHome(t, "claude")
 	state := t.TempDir()
-	testInstallHarness(t, testHarnessArgs("claude-code", home, state))
+	testInstallHarness(t, testHarnessArgs("claude", home, state))
 	check := testHarnessCheck(state)
 	settings := filepath.Join(home, ".claude", "settings.json")
 	original, err := os.ReadFile(settings)
@@ -296,7 +360,7 @@ func TestCompetingHookChangesHash(t *testing.T) {
 			t.Fatal(err)
 		}
 		testHarnessEdit(t, settings, c.old, c.replacement)
-		if changed := testHarnessChanged(t, check, "claude-code", home); changed != c.changed {
+		if changed := testHarnessChanged(t, check, "claude", home); changed != c.changed {
 			t.Errorf("%s: changed %t, want %t", c.name, changed, c.changed)
 		}
 	}
@@ -313,10 +377,10 @@ func TestCompetingHookChangesHash(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, ".claude", "settings.local.json"), []byte(local), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !testHarnessChanged(t, check, "claude-code", project) {
+	if !testHarnessChanged(t, check, "claude", project) {
 		t.Error("a competing hook in the project's settings reads unchanged")
 	}
-	if testHarnessChanged(t, check, "claude-code", home) {
+	if testHarnessChanged(t, check, "claude", home) {
 		t.Error("another directory's settings read changed")
 	}
 
@@ -334,14 +398,14 @@ func TestCompetingHookChangesHash(t *testing.T) {
 // --project writes the committed files a cloud session loads and §5.8's `.ur`, touches none of the person's own, and
 // its seal holds for a session in the project alone.
 func TestProjectWritesCommittedFiles(t *testing.T) {
-	home := testHarnessHome(t, "claude-code")
+	home := testHarnessHome(t, "claude")
 	userBefore, err := os.ReadFile(filepath.Join(home, ".claude.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	project := t.TempDir()
 	state := t.TempDir()
-	args := testHarnessArgs("claude-code", home, state)
+	args := testHarnessArgs("claude", home, state)
 	args.ProjectDirectory = project
 	args.Agent = "builder"
 	testInstallHarness(t, args)
@@ -378,10 +442,10 @@ func TestProjectWritesCommittedFiles(t *testing.T) {
 	}
 	check := testHarnessCheck(state)
 	inside := filepath.Join(project, "src")
-	if testHarnessChanged(t, check, "claude-code", inside) {
+	if testHarnessChanged(t, check, "claude", inside) {
 		t.Error("a session inside the project reads changed")
 	}
-	if !testHarnessChanged(t, check, "claude-code", t.TempDir()) {
+	if !testHarnessChanged(t, check, "claude", t.TempDir()) {
 		t.Error("a session outside the project, with no user install, reads unchanged")
 	}
 
@@ -443,8 +507,8 @@ func TestEveryOToolAsked(t *testing.T) {
 	if !slices.Equal(outward, designOutward) || len(outward) == 0 {
 		t.Fatalf("outward tools %q, the catalog's %q", outward, designOutward)
 	}
-	home := testHarnessHome(t, "claude-code")
-	testInstallHarness(t, testHarnessArgs("claude-code", home, t.TempDir()))
+	home := testHarnessHome(t, "claude")
+	testInstallHarness(t, testHarnessArgs("claude", home, t.TempDir()))
 	settings, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -479,9 +543,9 @@ func TestEveryOToolAsked(t *testing.T) {
 // A seal whose hashes were edited to bless a changed file, or that names another ur, reads changed: the check holds a
 // seal to the template its inputs render. No seal at all reads changed.
 func TestForgedSealChangesHash(t *testing.T) {
-	home := testHarnessHome(t, "claude-code")
+	home := testHarnessHome(t, "claude")
 	state := t.TempDir()
-	plan := testInstallHarness(t, testHarnessArgs("claude-code", home, state))
+	plan := testInstallHarness(t, testHarnessArgs("claude", home, state))
 	check := testHarnessCheck(state)
 	if testHarnessChanged(t, check, "codex", home) == false {
 		t.Error("a harness with no seal reads unchanged")
@@ -494,7 +558,7 @@ func TestForgedSealChangesHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := newHarnessTemplate("claude-code", testHarnessUrPath, "", "default", McpOutwardToolNames(), sidecar.DefaultSidecarSettings().Ingest)
+	template := newHarnessTemplate("claude", testHarnessUrPath, "", "default", McpOutwardToolNames(), sidecar.DefaultSidecarSettings().Ingest)
 	found, err := (&harnessHooksFile{askRules: true, events: claudeHookEvents}).extract(content, template, 64)
 	if err != nil {
 		t.Fatal(err)
@@ -509,18 +573,18 @@ func TestForgedSealChangesHash(t *testing.T) {
 	if err := writeHarnessSeal(state, seal); err != nil {
 		t.Fatal(err)
 	}
-	if !testHarnessChanged(t, check, "claude-code", home) {
+	if !testHarnessChanged(t, check, "claude", home) {
 		t.Error("a forged seal blessed a widened file")
 	}
 
 	// a seal naming another ur's path
 	other := testHarnessCheck(state)
 	other.args.Executable = func() (string, error) { return "/opt/other/bin/ur", nil }
-	testInstallHarness(t, testHarnessArgs("claude-code", home, state))
-	if !testHarnessChanged(t, other, "claude-code", home) {
+	testInstallHarness(t, testHarnessArgs("claude", home, state))
+	if !testHarnessChanged(t, other, "claude", home) {
 		t.Error("a seal of another ur reads unchanged")
 	}
-	if testHarnessChanged(t, check, "claude-code", home) {
+	if testHarnessChanged(t, check, "claude", home) {
 		t.Error("the restored install reads changed")
 	}
 }
@@ -703,7 +767,7 @@ func TestFailClosedFormsAreGolden(t *testing.T) {
 		switch harness {
 		case claudeHookHarness:
 			if strings.Count(diff, `"onFailure": "block"`) != hookCommands {
-				t.Errorf("claude-code: an entry without onFailure block")
+				t.Errorf("claude: an entry without onFailure block")
 			}
 		case cursorHookHarness:
 			if strings.Count(diff, `"failClosed": true`) != hookCommands {

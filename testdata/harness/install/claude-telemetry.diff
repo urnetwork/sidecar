@@ -51,7 +51,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
        }
@@ -61,7 +61,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -71,7 +71,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -81,7 +81,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -92,7 +92,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -103,7 +103,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code",
++            "command": "/opt/ur/bin/ur hook claude",
 +            "timeout": 75
 +          }
 +        ]
@@ -114,7 +114,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -124,7 +124,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -134,7 +134,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -144,7 +144,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -154,7 +154,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }

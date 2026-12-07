@@ -70,13 +70,9 @@ func TestUrStatusNamesRecordCostForEveryTeamNetwork(t *testing.T) {
 // While a hosted network requires fail-closed hooks, the harnesses installed fail-open are named, with the command
 // that fixes them; with none requiring, nothing prints.
 func TestUrStatusNamesFailOpenHarnessesWhileATeamRequires(t *testing.T) {
-	directory := shortTestDirectory(t)
-	cli, stdout, _ := newTestUrCli(filepath.Join(directory, "s"))
-	cli.instance = sidecar.DefaultSidecarSettings().Instance
-	state, err := cli.stateDirectory(cli.instance)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cli, stdout, _ := newTestUrCli("")
+	state := t.TempDir()
+	cli.stateDirectory = func(instance string) (string, error) { return state, nil }
 	install := func(harness string, required bool) {
 		home := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
@@ -97,7 +93,8 @@ func TestUrStatusNamesFailOpenHarnessesWhileATeamRequires(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	install("claude-code", true)
+	install("claude", true)
+	writeTestFormerClaudeReceipt(t, state, false)
 	install("cursor", false)
 	team := sidecar.NewId()
 	printUrRequiredHarnesses(cli, &urStatusSettingsReply{Networks: []*urNetworkSettings{{NetworkId: team, Team: true, RecordRequired: false}}})
@@ -107,7 +104,7 @@ func TestUrStatusNamesFailOpenHarnessesWhileATeamRequires(t *testing.T) {
 	printUrRequiredHarnesses(cli, &urStatusSettingsReply{Networks: []*urNetworkSettings{{NetworkId: team, Team: true, RecordRequired: true}}})
 	text := stdout.String()
 	if !strings.Contains(text, "cursor in your own files: fail-open while network "+team.String()+" requires fail-closed hooks") ||
-		!strings.Contains(text, "until ur install-harness cursor runs again") || strings.Contains(text, "claude-code") {
+		!strings.Contains(text, "until ur install-harness cursor runs again") || strings.Contains(text, "claude") {
 		t.Errorf("the lines:\n%s", text)
 	}
 }
