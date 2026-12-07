@@ -435,6 +435,7 @@ func gateM5StoreItems() []*GateItem {
 		Item: "the write queue delivers once its holder returns (§11.11's queue row; §23.4's M5 exit; FS-130's queue half, FI-32; owner decision 816; STORAGE-814 T46, EVS1-M5-01): " +
 			"a Community device's push queued while its store's holder is away commits once in the order made when the holder returns, with ApplyThenDrop on each delivery, " +
 			"the device killed between queuing and delivery and the holder killed after a commit before its answer, a conflict and a refusal kept against the queue_id with their codes, " +
+			"a revocation pending ahead of every change and signed again past its not_after while any other act away from the holder is refused, " +
 			"a week offline with 10,000 changes, and the queue's working set under 4 MiB; FS-130's queue schedules on T2 under FI-32, whose oracle fails a schedule that witnesses nothing",
 		Tests: []*GateTest{
 			gateSidecarTests(
@@ -442,7 +443,8 @@ func gateM5StoreItems() []*GateItem {
 				"TestEvsQueueConflictIsKeptAgainstItsQueueId", "TestEvsQueueQueuesNothingOnTheHostedStore", "TestEvsQueueDropsAChangeAKillLeftFilling",
 				"TestEvsQueueContentStaysPastTheCacheCap", "TestEvsQueueStatusText", "TestEvsQueueWaitingChecksItsContent",
 				"TestEvsQueueDeliversOnceWithApplyThenDropOnEachDelivery", "TestEvsQueueResolvesAnOnlineTrysAttempt", "TestEvsQueueResolvesAKilledAttemptOnce",
-				"TestEvsQueueSealsToTheGenerationAtDelivery", "TestEvsQueueRevocationsGoFirst", "TestEvsQueueRefusedChangeKeepsItsCode",
+				"TestEvsQueueSealsToTheGenerationAtDelivery", "TestEvsQueueRevocationsGoFirst", "TestEvsQueueRevocationAwayIsSignedAgainPastItsNotAfter",
+				"TestEvsQueueOtherActAwayAnswersHolderOffline", "TestEvsQueueRefusedChangeKeepsItsCode",
 				"TestEvsQueueWeekOffline", "TestEvsQueueWeekOfflineTenThousandChanges", "TestEvsQueueWorkingSetStaysUnder4MiB",
 			),
 			{Repo: "sidecar", Package: "./sidecartest/fault", Tags: "sidecar_testhooks", Names: []string{
