@@ -167,6 +167,7 @@ type testTunnelDialer struct {
 	names     map[string][]netip.Addr
 	routes    map[netip.AddrPort]string
 	dials     []netip.AddrPort
+	onResolve func(host string)
 }
 
 func newTestTunnelDialer() *testTunnelDialer {
@@ -182,8 +183,12 @@ func (self *testTunnelDialer) route(address netip.AddrPort, far *testTunnelFarEn
 
 func (self *testTunnelDialer) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	addrs, ok := self.names[host]
+	onResolve := self.onResolve
+	self.stateLock.Unlock()
+	if onResolve != nil {
+		onResolve(host)
+	}
 	if !ok {
 		return nil, errors.New("no such host")
 	}
@@ -303,8 +308,10 @@ type testTunnelWorldOptions struct {
 	// the engine's log and service log; nil: the fixture's
 	log        sidecar.Logger
 	serviceLog ComputeServiceLog
-	// no orchestrator: the engine's deps hold no allowlist
+	// No orchestrator: the engine's deps hold no allowlist.
 	noAllowlist bool
+	// The policy as the engine reads it. Nil supplies the signed evidence fixture.
+	policy func() *sidecar.ComputePolicy
 }
 
 func newTestTunnelWorld(t *testing.T, options *testTunnelWorldOptions) *testTunnelWorld {
@@ -313,7 +320,12 @@ func newTestTunnelWorld(t *testing.T, options *testTunnelWorldOptions) *testTunn
 		options = &testTunnelWorldOptions{}
 	}
 	settings := DefaultComputeEngineSettings()
-	settings.Tunnel.EvidenceHosts = []string{testTunnelEvidence}
+	policy := options.policy
+	if policy == nil {
+		policies := newTestTunnelPolicies(t)
+		_, verified := policies.evidence(t, 1, testTunnelEvidenceHost, sidecartest.DefaultClockStart().Add(time.Hour))
+		policy = func() *sidecar.ComputePolicy { return verified }
+	}
 	if options.settings != nil {
 		options.settings(settings)
 	}
@@ -342,6 +354,7 @@ func newTestTunnelWorld(t *testing.T, options *testTunnelWorldOptions) *testTunn
 			if !options.noAllowlist {
 				deps.TunnelAllowlist = world.allowlist
 			}
+			deps.Policy = policy
 			deps.TunnelDialer = world.dialer
 		},
 	})
