@@ -257,43 +257,54 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 			}
 		}
 	}
+	verify := func(candidate inferTeePreparedInstance, document *AttestChutesEvidence, expected *AttestExpected) (*AttestPass, time.Time) {
+		pass, err := state.verifier.Verify(ctx, &AttestEvidence{
+			Provider: scope.provider, InstanceId: candidate.InstanceId, Chutes: document,
+		}, scope.binding, expected)
+		if err != nil {
+			addFailedChecks(AttestChecksOf(err)...)
+			return nil, time.Time{}
+		}
+		if !scope.matchesPass(pass, candidate) {
+			return nil, time.Time{}
+		}
+		profile := provider.Profile(pass.Result.GetProfileId())
+		if profile == nil {
+			return nil, time.Time{}
+		}
+		return pass, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs))
+	}
 	for _, candidate := range candidates {
 		if ctx.Err() != nil {
 			return nil, inferErrorOf(ctx.Err())
 		}
-		evidence := &AttestEvidence{
-			Provider: scope.provider, InstanceId: candidate.InstanceId, Chutes: state.evidence,
-		}
-		expected := &AttestExpected{Model: scope.model, E2ePublicKey: candidate.E2ePublicKey}
 		var relay *inferTeeBeaconCandidateEvidence
-		if beacons == nil {
-			expected.Nonce = state.nonce
-		} else {
+		if beacons != nil {
 			var failedCheck string
-			relay, failedCheck = beacons.candidate(state, provider, candidate.InstanceId)
+			relay, failedCheck = beacons.candidate(state, candidate.InstanceId)
 			if relay == nil {
 				addFailedChecks(failedCheck)
 				continue
 			}
-			evidence.Chutes = relay.document
-			expected.Beacon = &relay.round
-			expected.ListedInstanceIds = listed
 		}
-		pass, err := state.verifier.Verify(ctx, evidence, scope.binding, expected)
-		if err != nil {
-			addFailedChecks(AttestChecksOf(err)...)
+		// The independent challenge must bind the current envelope key even if
+		// the VM's signing key survived a rotation of its envelope key.
+		pass, expires := verify(candidate, state.evidence, &AttestExpected{
+			Nonce: state.nonce, Model: scope.model, E2ePublicKey: candidate.E2ePublicKey,
+		})
+		if pass == nil {
 			continue
 		}
-		if !scope.matchesPass(pass, candidate) {
-			continue
-		}
-		profile := provider.Profile(pass.Result.GetProfileId())
-		if profile == nil {
-			continue
-		}
-		expires := attestEarlier(scopeExpires, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs)))
+		expires = attestEarlier(scopeExpires, expires)
 		if relay != nil {
-			expires = attestEarlier(expires, relay.expires)
+			beaconPass, beaconExpires := verify(candidate, relay.document, &AttestExpected{
+				Beacon: &relay.round, ListedInstanceIds: listed, Model: scope.model, E2ePublicKey: candidate.E2ePublicKey,
+			})
+			if beaconPass == nil {
+				continue
+			}
+			expires = attestEarlier(expires, attestEarlier(beaconExpires, relay.expires))
+			pass = beaconPass
 			if !beacons.acceptDistinctKeys(relay.vmKey, pass.KeySha256) {
 				addFailedChecks(AttestCheckInstance)
 				continue

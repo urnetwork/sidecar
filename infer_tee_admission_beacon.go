@@ -74,8 +74,8 @@ type inferTeeBeaconCandidateEvidence struct {
 // Matches relayed evidence to a successful entry in the device's own TLS
 // response. The broker can rename the outer instance_id, so the relayed proof
 // must carry the VM signing key the authenticated response assigned to that id.
-// The shared verifier then checks the round, wrapper, TEE quote and envelope key.
-func (self *inferTeeBeaconEvidenceSet) candidate(state *inferTeeAdmissionState, provider *ComputePolicyProvider, id string) (*inferTeeBeaconCandidateEvidence, string) {
+// The shared verifier then checks both proofs with the same envelope key.
+func (self *inferTeeBeaconEvidenceSet) candidate(state *inferTeeAdmissionState, id string) (*inferTeeBeaconCandidateEvidence, string) {
 	local := state.evidence.Instance(id)
 	record, ok := self.byInstance[id]
 	if local == nil || !ok {
@@ -94,16 +94,10 @@ func (self *inferTeeBeaconEvidenceSet) candidate(state *inferTeeAdmissionState, 
 	if relayed == nil || !bytes.Equal(relayed.Certificates[0].RawSubjectPublicKeyInfo, local.Certificates[0].RawSubjectPublicKeyInfo) {
 		return nil, AttestCheckInstance
 	}
-	vmKey, failures := attestVerifyChutesInstance(&attestChutesArgs{
-		Instance: local, Provider: provider, Nonce: state.nonce, Now: state.verifier.clock.Now(), Settings: settings,
-	})
-	if len(failures) != 0 {
-		return nil, failures[0].Check
-	}
 	return &inferTeeBeaconCandidateEvidence{
 		document: document,
 		round:    AttestBeaconRound{Round: record.Round.Round, Signature: slices.Clone(record.Round.Signature)},
-		vmKey:    vmKey,
+		vmKey:    sha256.Sum256(local.Certificates[0].RawSubjectPublicKeyInfo),
 		expires:  at.Add(settings.BeaconMaxAge),
 	}, ""
 }

@@ -248,6 +248,40 @@ func TestInferTeeBeaconAdmissionRefusesMissingEvidenceAndChangedKey(t *testing.T
 	}
 }
 
+func TestInferTeeBeaconAdmissionRefusesRotatedEnvelopeKey(t *testing.T) {
+	world, call, verifier, _ := testInferTeeAdmissionWorld(t, nil)
+	round := testInferTeeBeaconRounds(t, verifier.settings)[1201]
+	oldRecord := testInferTeeBeaconRecord(t, world, world.instanceId, round, nil)
+	oldPrepared := testInferTeePrepared(world)
+
+	// Keep the only listed instance and its VM signing certificate. The
+	// device now reads fresh challenge evidence for its new envelope key.
+	world.e2eKey = bytes.Clone(world.e2eKey)
+	world.e2eKey[0] ^= 1
+	world.reportE2eKey = world.e2eKey
+
+	ctx := context.Background()
+	transport := world.tdx.provider.Transport
+	admission, err := beginInferTeeAdmission(ctx, call, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoke, err := admission.takeBeaconInvocation(ctx, oldPrepared, []inferTeeBeaconEvidence{oldRecord}, http.MethodPost, transport.Invoke, transport.Envelope)
+	if invoke != nil || err == nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), AttestTeeCheckBinding) {
+		t.Fatalf("a still-current round supplied the retired key of the only listed VM: %v", err)
+	}
+
+	admission, err = beginInferTeeAdmission(ctx, call, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentRecord := testInferTeeBeaconRecord(t, world, world.instanceId, round, nil)
+	invoke, err = admission.takeBeaconInvocation(ctx, testInferTeePrepared(world), []inferTeeBeaconEvidence{currentRecord}, http.MethodPost, transport.Invoke, transport.Envelope)
+	if err != nil || invoke == nil || !bytes.Equal(invoke.publicKey, world.e2eKey) {
+		t.Fatalf("the device did not admit the new key that both proofs bind: %v", err)
+	}
+}
+
 func TestInferTeeBeaconAdmissionCountsDistinctBoundKeys(t *testing.T) {
 	world, call, verifier, _ := testInferTeeAdmissionWorld(t, nil)
 	round := testInferTeeBeaconRounds(t, verifier.settings)[1201]
@@ -307,6 +341,12 @@ func TestInferTeeBeaconAdmissionCountsDistinctBoundKeys(t *testing.T) {
 func TestInferTeeBeaconAdmissionRefusesRoundExpiredAtHandoff(t *testing.T) {
 	world, call, verifier, _ := testInferTeeAdmissionWorld(t, nil)
 	round := testInferTeeBeaconRounds(t, verifier.settings)[1201]
+	record := testInferTeeBeaconRecord(t, world, world.instanceId, round, nil)
+	relay, err := ParseAttestChutesInstanceEvidence(record.Document, verifier.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayDigest := sha256.Sum256(relay.Instance(world.instanceId).AttestedBody)
 	ctx := context.Background()
 	admission, err := beginInferTeeAdmission(ctx, call, verifier)
 	if err != nil {
@@ -319,13 +359,15 @@ func TestInferTeeBeaconAdmissionRefusesRoundExpiredAtHandoff(t *testing.T) {
 	verified := false
 	scoped.policy = func() (*ComputePolicy, error) {
 		policy, err := readPolicy()
-		if policy != nil && scoped.Passes().Get(call.Entry.Provider, world.instanceId, key, policy.Version) != nil {
-			verified = true
-			world.tdx.clock.Set(expires)
+		if policy != nil {
+			pass := scoped.Passes().Get(call.Entry.Provider, world.instanceId, key, policy.Version)
+			if pass != nil && bytes.Equal(pass.Result.GetEvidenceSha256(), relayDigest[:]) {
+				verified = true
+				world.tdx.clock.Set(expires)
+			}
 		}
 		return policy, err
 	}
-	record := testInferTeeBeaconRecord(t, world, world.instanceId, round, nil)
 	transport := world.tdx.provider.Transport
 	invoke, err := admission.takeBeaconInvocation(ctx, testInferTeePrepared(world), []inferTeeBeaconEvidence{record}, http.MethodPost, transport.Invoke, transport.Envelope)
 	if !verified || invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
