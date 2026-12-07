@@ -25,8 +25,8 @@ type rgWalkIgnoreFiles struct {
 	GitRoot   bool
 }
 
-// A rule-file diagnostic. The glob and message stay separate for the caller's output budget.
-// A line number of zero identifies an error building the file's match set.
+// An ignore-file or command-line glob diagnostic, split for the caller's output budget.
+// Only an individual ignore-file line carries a line number.
 type rgWalkIgnoreIssue struct {
 	File    string
 	Line    int
@@ -162,12 +162,70 @@ type rgWalkIgnorePatternKey struct {
 	directoryOnly bool
 }
 
+// An ignore or override line after removing comments and normalizing its anchoring.
+type rgWalkGlobLine struct {
+	original string
+	key      rgWalkIgnorePatternKey
+	negated  bool
+}
+
+// Interprets one gitignore-style operand. An empty original means the line supplied no rule.
+func rgWalkNormalizeGlobLine(line string) rgWalkGlobLine {
+	if strings.HasPrefix(line, "#") {
+		return rgWalkGlobLine{}
+	}
+	if !strings.HasSuffix(line, `\ `) {
+		line = strings.TrimRightFunc(line, unicode.IsSpace)
+	}
+	if line == "" {
+		return rgWalkGlobLine{}
+	}
+	glob, negated := strings.CutPrefix(line, "!")
+	glob, rooted := strings.CutPrefix(glob, "/")
+	glob, directoryOnly := strings.CutSuffix(glob, "/")
+	if directoryOnly {
+		glob = strings.TrimSuffix(glob, `\`)
+	}
+	if !rooted && !strings.Contains(glob, "/") && glob != "**" {
+		glob = "**/" + glob
+	}
+	if strings.HasSuffix(glob, "/**") {
+		glob += "/*"
+	}
+	return rgWalkGlobLine{original: line, key: rgWalkIgnorePatternKey{glob: glob, directoryOnly: directoryOnly}, negated: negated}
+}
+
+// Tracks build failures in the order globset checks its regular-expression strategies.
+type rgWalkGlobBuild struct {
+	issue                   rgWalkIgnoreIssue
+	regexCount              int
+	requiredExtensionFailed bool
+}
+
+// Accounts for each translated glob before deduplication and records its first applicable failure.
+func (self *rgWalkGlobBuild) add(fileName string, translated rgWalkIgnoreGlob) {
+	strategy := translated.strategy()
+	regexIndex := self.regexCount
+	if strategy == rgWalkIgnoreRegexSet {
+		self.regexCount += 1
+	}
+	if !translated.exceedsReferenceNesting() {
+		return
+	}
+	if strategy == rgWalkIgnoreRequiredExtension && !self.requiredExtensionFailed {
+		self.issue = rgWalkIgnoreIssue{
+			File: fileName, Glob: "(?-u)^" + string(translated.expression) + "$", Message: "error parsing pattern 0",
+		}
+		self.requiredExtensionFailed = true
+	} else if self.issue.Message == "" {
+		self.issue = rgWalkIgnoreIssue{File: fileName, Message: fmt.Sprintf("error parsing pattern %d", regexIndex)}
+	}
+}
+
 // Reads valid UTF-8 lines and visits diagnostics in order. Active files retain each valid glob's last occurrence.
 func rgWalkIgnoreParse(content []byte, fileName string, keepPatterns bool, visitIssue rgWalkIgnoreIssueVisitor) ([]rgWalkIgnorePattern, bool) {
 	var patternsByKey map[rgWalkIgnorePatternKey]rgWalkIgnorePattern
-	var buildIssue rgWalkIgnoreIssue
-	requiredExtensionFailed := false
-	regexCount := 0
+	var build rgWalkGlobBuild
 	hadMalformedRule := false
 	for lineNumber := 1; len(content) != 0; lineNumber += 1 {
 		lineBytes, rest, newline := bytes.Cut(content, []byte{'\n'})
@@ -188,80 +246,50 @@ func rgWalkIgnoreParse(content []byte, fileName string, keepPatterns bool, visit
 		if lineNumber == 1 {
 			line = strings.TrimLeft(line, "\ufeff")
 		}
-		if strings.HasPrefix(line, "#") {
+		globLine := rgWalkNormalizeGlobLine(line)
+		if globLine.original == "" {
 			continue
 		}
-		if !strings.HasSuffix(line, `\ `) {
-			line = strings.TrimRightFunc(line, unicode.IsSpace)
-		}
-		if line == "" {
-			continue
-		}
-		glob, include := strings.CutPrefix(line, "!")
-		glob, rooted := strings.CutPrefix(glob, "/")
-		glob, directoryOnly := strings.CutSuffix(glob, "/")
-		if directoryOnly {
-			glob = strings.TrimSuffix(glob, `\`)
-		}
-		if !rooted && !strings.Contains(glob, "/") && glob != "**" {
-			glob = "**/" + glob
-		}
-		if strings.HasSuffix(glob, "/**") {
-			glob += "/*"
-		}
-		translated, err := rgWalkIgnoreTranslateGlob(glob)
+		translated, err := rgWalkIgnoreTranslateGlob(globLine.key.glob)
 		if err != nil {
 			hadMalformedRule = true
 			if visitIssue != nil && !visitIssue(rgWalkIgnoreIssue{
-				File: fileName, Line: lineNumber, Glob: line, Message: err.Error(),
+				File: fileName, Line: lineNumber, Glob: globLine.original, Message: err.Error(),
 			}) {
 				return nil, false
 			}
 			continue
 		}
-		strategy := translated.strategy()
-		regexIndex := regexCount
-		if strategy == rgWalkIgnoreRegexSet {
-			regexCount += 1
-		}
-		if translated.exceedsReferenceNesting() {
-			// The reference builds the required-extension matchers before its combined regexp set.
-			if strategy == rgWalkIgnoreRequiredExtension && !requiredExtensionFailed {
-				buildIssue = rgWalkIgnoreIssue{
-					File: fileName, Glob: "(?-u)^" + string(translated.expression) + "$", Message: "error parsing pattern 0",
-				}
-				requiredExtensionFailed = true
-			} else if buildIssue.Message == "" {
-				buildIssue = rgWalkIgnoreIssue{File: fileName, Message: fmt.Sprintf("error parsing pattern %d", regexIndex)}
-			}
+		build.add(fileName, translated)
+		if build.issue.Message != "" {
 			patternsByKey = nil
 			continue
 		}
-		if !keepPatterns || buildIssue.Message != "" {
+		if !keepPatterns {
 			continue
 		}
-		key := rgWalkIgnorePatternKey{glob: glob, directoryOnly: directoryOnly}
+		key := globLine.key
 		pattern, exists := patternsByKey[key]
 		if !exists {
 			expression, err := regexp.Compile(`(?s)\A` + string(translated.expression) + `\z`)
 			if err != nil {
-				buildIssue = rgWalkIgnoreIssue{File: fileName, Message: "Sidecar could not compile the ignore match set"}
+				build.issue = rgWalkIgnoreIssue{File: fileName, Message: "Sidecar could not compile the ignore match set"}
 				patternsByKey = nil
 				continue
 			}
-			pattern = rgWalkIgnorePattern{expression: expression, directoryOnly: directoryOnly}
+			pattern = rgWalkIgnorePattern{expression: expression, directoryOnly: key.directoryOnly}
 			if patternsByKey == nil {
 				patternsByKey = make(map[rgWalkIgnorePatternKey]rgWalkIgnorePattern)
 			}
 		}
 		pattern.match = rgWalkIgnoreExclude
-		if include {
+		if globLine.negated {
 			pattern.match = rgWalkIgnoreInclude
 		}
 		pattern.line = lineNumber
 		patternsByKey[key] = pattern
 	}
-	if buildIssue.Message != "" && visitIssue != nil && !visitIssue(buildIssue) {
+	if build.issue.Message != "" && visitIssue != nil && !visitIssue(build.issue) {
 		return nil, false
 	}
 	var patterns []rgWalkIgnorePattern
@@ -309,6 +337,11 @@ const rgWalkIgnoreRecursivePrefix = `(?:/?|.*/)`
 
 // Translates the reference's byte glob syntax into the body shared by the Go and reference regexps.
 func rgWalkIgnoreTranslateGlob(glob string) (rgWalkIgnoreGlob, error) {
+	return rgWalkTranslateGlob(glob, true)
+}
+
+// Translates a byte glob with the caller's policy on unclosed character classes.
+func rgWalkTranslateGlob(glob string, allowUnclosedClass bool) (rgWalkIgnoreGlob, error) {
 	var translated rgWalkIgnoreGlob
 	var expression []byte
 	branch := rgWalkIgnoreGlobBranch{lastOffset: -1}
@@ -376,6 +409,9 @@ func rgWalkIgnoreTranslateGlob(glob string) (rgWalkIgnoreGlob, error) {
 					expression = class
 					offset += consumed
 					break
+				}
+				if !allowUnclosedClass {
+					return rgWalkIgnoreGlob{}, errors.New("unclosed character class; missing ']'")
 				}
 				unclosedClass = true
 			}

@@ -15,34 +15,62 @@ import (
 	"syscall"
 )
 
+// Directory open probes use the same no-follow native descriptor support as link resolution.
+const rgWalkWorkspaceDirectoryProbeSupported = rgWalkWorkspaceLinksSupported
+
 // Offers files from the active Harness workspace. User operands are authorized before opening their components.
 func rgWalkWorkspace(ctx context.Context, workspace *harnessWorkspace, paths []string, options rgWalkOptions, settings rgWalkSettings, visitFile func(rgWalkFile) bool, visitIssue func(rgWalkIssue) bool) (rgWalkResult, error) {
-	if workspace == nil {
-		return rgWalkResult{}, errors.New("rg: no workspace is available")
-	}
-	if err := workspace.usable(); err != nil {
+	root, err := rgWalkWorkspaceRoot(ctx, workspace, options, settings, 0 < len(paths))
+	if err != nil {
 		return rgWalkResult{}, err
 	}
+	defer root.close()
 	operands := make([]rgWalkOperand, 0, len(paths))
 	for _, name := range paths {
-		held, err := harnessWorkspacePath(name)
-		display := strings.ReplaceAll(name, "\\", "/")
-		if name == "" {
-			err = fs.ErrNotExist
-		}
-		operands = append(operands, rgWalkOperand{
-			path: held, display: display, err: err,
-			directoryOnly: strings.HasSuffix(display, "/") || strings.HasSuffix(display, "/."),
-		})
+		operands = append(operands, rgWalkWorkspaceOperand(name))
 	}
-	root := &rgWalkWorkspaceDirectory{workspace: workspace, root: workspace.root}
 	return rgWalk(ctx, root, operands, options, settings, visitFile, visitIssue)
+}
+
+// Keeps the logical display and the rooted workspace spelling together.
+func rgWalkWorkspaceOperand(name string) rgWalkOperand {
+	held, err := harnessWorkspacePath(name)
+	display := strings.ReplaceAll(name, "\\", "/")
+	if name == "" {
+		err = fs.ErrNotExist
+	}
+	return rgWalkOperand{
+		path: held, display: display, err: err,
+		directoryOnly: strings.HasSuffix(display, "/") || strings.HasSuffix(display, "/."),
+	}
+}
+
+// Borrows the workspace root, or opens the descriptor-based provider when requested.
+func rgWalkWorkspaceRoot(ctx context.Context, workspace *harnessWorkspace, options rgWalkOptions, settings rgWalkSettings, explicit bool) (rgWalkDirectory, error) {
+	if workspace == nil {
+		return nil, errors.New("rg: no workspace is available")
+	}
+	if err := workspace.usable(); err != nil {
+		return nil, err
+	}
+	if options.LinkMode > rgWalkLinksAll {
+		return nil, errRgWalkLinksUnsupported
+	}
+	probeDirectories := options.probesDirectoryOperands(explicit)
+	if probeDirectories && !rgWalkWorkspaceDirectoryProbeSupported {
+		return nil, errRgWalkDirectoryProbeUnsupported
+	}
+	if options.LinkMode != rgWalkLinksNone || probeDirectories {
+		return newRgWalkWorkspaceLinkRoot(ctx, workspace, settings.MaxDirectoryDepth)
+	}
+	return &rgWalkWorkspaceDirectory{workspace: workspace, root: workspace.root}, nil
 }
 
 // Holds a directory beneath the workspace. The caller closes each owned child after its visit.
 type rgWalkWorkspaceDirectory struct {
 	workspace *harnessWorkspace
 	root      *os.Root
+	ownsRoot  bool
 }
 
 // Checks the search and workspace lifetimes before filesystem work.
@@ -51,6 +79,23 @@ func (self *rgWalkWorkspaceDirectory) usable(ctx context.Context) error {
 		return err
 	}
 	return self.workspace.usable()
+}
+
+// Checks whether two live rooted handles name the same admitted workspace directory.
+func (self *rgWalkWorkspaceDirectory) sameIgnoreParent(ctx context.Context, other rgWalkDirectory) bool {
+	previous, ok := other.(*rgWalkWorkspaceDirectory)
+	if !ok || self.workspace != previous.workspace || self.usable(ctx) != nil {
+		return false
+	}
+	if self.root == previous.root {
+		return true
+	}
+	currentInfo, err := self.root.Stat(".")
+	if err != nil {
+		return false
+	}
+	previousInfo, err := previous.root.Stat(".")
+	return err == nil && os.SameFile(currentInfo, previousInfo) && self.usable(ctx) == nil
 }
 
 // Determines an explicit entry's type using its own metadata.
@@ -126,7 +171,7 @@ func (self *rgWalkWorkspaceDirectory) openDirectory(ctx context.Context, entry r
 		held.Close()
 		return nil, harnessWorkspaceError(err)
 	}
-	return &rgWalkWorkspaceDirectory{workspace: self.workspace, root: held}, nil
+	return &rgWalkWorkspaceDirectory{workspace: self.workspace, root: held, ownsRoot: true}, nil
 }
 
 // Verifies the open descriptor and the current entry against the checked identity and type.
@@ -157,6 +202,40 @@ func (self *rgWalkWorkspaceDirectory) readFile(ctx context.Context, name string,
 	if limit < 0 {
 		return nil, errRgWalkReadLimit
 	}
+	before, err := self.regularFileInfo(name)
+	if err != nil {
+		return nil, err
+	}
+	if before.Size() > limit {
+		return nil, errRgWalkReadLimit
+	}
+	file, opened, err := self.openRegularFile(name, before)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return rgWalkWorkspaceReadHeldFile(ctx, file, opened, limit)
+}
+
+// Checks whether a leased file opens without applying a body limit or reading bytes.
+func (self *rgWalkWorkspaceDirectory) probeEntry(ctx context.Context, entry rgWalkEntry) error {
+	if err := self.usable(ctx); err != nil {
+		return err
+	}
+	before, err := self.regularFileInfo(entry.name)
+	if err != nil {
+		return err
+	}
+	file, _, err := self.openRegularFile(entry.name, before)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return self.usable(ctx)
+}
+
+// Obtains the metadata of an authorized regular file without following the final name.
+func (self *rgWalkWorkspaceDirectory) regularFileInfo(name string) (fs.FileInfo, error) {
 	before, err := self.root.Lstat(name)
 	if err != nil {
 		return nil, harnessWorkspaceError(err)
@@ -164,26 +243,33 @@ func (self *rgWalkWorkspaceDirectory) readFile(ctx context.Context, name string,
 	if !before.Mode().IsRegular() {
 		return nil, errRgWalkIrregular
 	}
-	if before.Size() > limit {
-		return nil, errRgWalkReadLimit
-	}
+	return before, nil
+}
+
+// Opens the file under its held directory and checks its original identity.
+func (self *rgWalkWorkspaceDirectory) openRegularFile(name string, before fs.FileInfo) (*os.File, fs.FileInfo, error) {
 	// A racing replacement by a pipe cannot block the open.
 	file, err := self.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, harnessWorkspaceError(err)
+		return nil, nil, harnessWorkspaceError(err)
 	}
-	defer file.Close()
 	opened, err := file.Stat()
 	if err == nil {
 		err = self.verifyOpen(name, before, opened)
 	}
 	if err != nil {
-		return nil, harnessWorkspaceError(err)
+		file.Close()
+		return nil, nil, harnessWorkspaceError(err)
 	}
+	return file, opened, nil
+}
+
+// Reads the admitted body and verifies the held file stayed at its accepted size and version.
+func rgWalkWorkspaceReadHeldFile(ctx context.Context, file *os.File, opened fs.FileInfo, limit int64) ([]byte, error) {
 	if opened.Size() > limit {
 		return nil, errRgWalkReadLimit
 	}
-	content, err = io.ReadAll(io.LimitReader(rgWalkWorkspaceReader{ctx: ctx, file: file}, limit))
+	content, err := io.ReadAll(io.LimitReader(rgWalkWorkspaceReader{ctx: ctx, file: file}, limit))
 	if err != nil {
 		return content, harnessWorkspaceError(err)
 	}
@@ -209,9 +295,11 @@ func (self *rgWalkWorkspaceDirectory) gitRoot() bool {
 	return err == nil && (info.Mode().Type() == fs.ModeDir || info.Mode().IsRegular())
 }
 
-// Releases an owned subdirectory handle.
+// Releases an owned subdirectory handle. The workspace releases its own root.
 func (self *rgWalkWorkspaceDirectory) close() {
-	self.root.Close()
+	if self.ownsRoot {
+		self.root.Close()
+	}
 }
 
 // Checks cancellation between reads of a held regular file.

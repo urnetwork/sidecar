@@ -76,6 +76,10 @@ rg_help_short.txt and rg_help_long.txt contain excerpts from the ripgrep 15.2.0 
 Copyright (c) 2015 Andrew Gallant. The excerpts are distributed under the MIT license below.
 third_party/ripgrep-help/URNETWORK.md records their source and filtering.
 
+rg_type_defaults.json contains the default file-type definitions from ripgrep 15.2.0.
+The definitions are distributed under the same MIT license.
+third_party/ripgrep-types/URNETWORK.md records their source and conversion.
+
 The MIT License (MIT)
 
 Copyright (c) 2015 Andrew Gallant

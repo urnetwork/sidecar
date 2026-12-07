@@ -134,14 +134,14 @@ func TestRgWalkIgnoreReferenceSyntax(t *testing.T) {
 		paths   []string
 		visible string
 	}{
-		{"brace", "{a,b}\n", []string{"a", "b", "{a,b}"}, "control.keep\n{a,b}\n"},
-		{"unclosed-class", "[x\n", []string{"[x", "x"}, "control.keep\nx\n"},
-		{"class-slash", "a[/]b\n", []string{"a/b", "ab"}, "ab\ncontrol.keep\n"},
-		{"escape-dir-mark", "folder\\/\n", []string{"folder/x", "other"}, "control.keep\nother\n"},
-		{"unicode-trailing-space", "word\u2003\n", []string{"word", "word\u2003"}, "control.keep\nword\u2003\n"},
-		{"invalid-utf8-line", "a\n\xff\nb\n", []string{"a", "b", "c"}, "b\nc\ncontrol.keep\n"},
-		{"byte-qmark", "?\n", []string{"a", "é", "xx"}, "control.keep\nxx\né\n"},
-		{"double-star", "a/**/b\n", []string{"a/b", "a/c/b", "x/a/b"}, "control.keep\nx/a/b\n"},
+		{name: "brace", lines: "{a,b}\n", paths: []string{"a", "b", "{a,b}"}, visible: "control.keep\n{a,b}\n"},
+		{name: "unclosed-class", lines: "[x\n", paths: []string{"[x", "x"}, visible: "control.keep\nx\n"},
+		{name: "class-slash", lines: "a[/]b\n", paths: []string{"a/b", "ab"}, visible: "ab\ncontrol.keep\n"},
+		{name: "escape-dir-mark", lines: "folder\\/\n", paths: []string{"folder/x", "other"}, visible: "control.keep\nother\n"},
+		{name: "unicode-trailing-space", lines: "word\u2003\n", paths: []string{"word", "word\u2003"}, visible: "control.keep\nword\u2003\n"},
+		{name: "invalid-utf8-line", lines: "a\n\xff\nb\n", paths: []string{"a", "b", "c"}, visible: "b\nc\ncontrol.keep\n"},
+		{name: "byte-qmark", lines: "?\n", paths: []string{"a", "é", "xx"}, visible: "control.keep\nxx\né\n"},
+		{name: "double-star", lines: "a/**/b\n", paths: []string{"a/b", "a/c/b", "x/a/b"}, visible: "control.keep\nx/a/b\n"},
 	}
 	for _, c := range cases {
 		paths := append(slices.Clone(c.paths), "control.keep")
@@ -178,25 +178,25 @@ func TestRgWalkIgnoreScopeDecisions(t *testing.T) {
 		isDirectory bool
 		want        rgWalkIgnoreMatch
 	}{
-		{root, "rooted", false, rgWalkIgnoreExclude},
-		{inner, "rooted", false, rgWalkIgnoreUnmatched},
-		{inner, "local", false, rgWalkIgnoreExclude},
-		{deep, "local", false, rgWalkIgnoreUnmatched},
-		{root, "rescued", false, rgWalkIgnoreInclude},
-		{inner, "rescued", false, rgWalkIgnoreInclude},
-		{inner, ".hidden", false, rgWalkIgnoreInclude},
-		{root, "outer", false, rgWalkIgnoreExclude},
-		{inner, "outer", false, rgWalkIgnoreInclude},
-		{inner, "outergit", false, rgWalkIgnoreUnmatched},
-		{inner, "innergit", false, rgWalkIgnoreExclude},
-		{deep, "innergit", false, rgWalkIgnoreExclude},
-		{sibling, "outergit", false, rgWalkIgnoreExclude},
-		{sibling, "innergit", false, rgWalkIgnoreUnmatched},
-		{root, "first", false, rgWalkIgnoreInclude},
-		{root, "build", true, rgWalkIgnoreUnmatched},
-		{build, "x", false, rgWalkIgnoreExclude},
-		{root, "blocked", true, rgWalkIgnoreExclude},
-		{root, "blocked", false, rgWalkIgnoreUnmatched},
+		{scope: root, name: "rooted", isDirectory: false, want: rgWalkIgnoreExclude},
+		{scope: inner, name: "rooted", isDirectory: false, want: rgWalkIgnoreUnmatched},
+		{scope: inner, name: "local", isDirectory: false, want: rgWalkIgnoreExclude},
+		{scope: deep, name: "local", isDirectory: false, want: rgWalkIgnoreUnmatched},
+		{scope: root, name: "rescued", isDirectory: false, want: rgWalkIgnoreInclude},
+		{scope: inner, name: "rescued", isDirectory: false, want: rgWalkIgnoreInclude},
+		{scope: inner, name: ".hidden", isDirectory: false, want: rgWalkIgnoreInclude},
+		{scope: root, name: "outer", isDirectory: false, want: rgWalkIgnoreExclude},
+		{scope: inner, name: "outer", isDirectory: false, want: rgWalkIgnoreInclude},
+		{scope: inner, name: "outergit", isDirectory: false, want: rgWalkIgnoreUnmatched},
+		{scope: inner, name: "innergit", isDirectory: false, want: rgWalkIgnoreExclude},
+		{scope: deep, name: "innergit", isDirectory: false, want: rgWalkIgnoreExclude},
+		{scope: sibling, name: "outergit", isDirectory: false, want: rgWalkIgnoreExclude},
+		{scope: sibling, name: "innergit", isDirectory: false, want: rgWalkIgnoreUnmatched},
+		{scope: root, name: "first", isDirectory: false, want: rgWalkIgnoreInclude},
+		{scope: root, name: "build", isDirectory: true, want: rgWalkIgnoreUnmatched},
+		{scope: build, name: "x", isDirectory: false, want: rgWalkIgnoreExclude},
+		{scope: root, name: "blocked", isDirectory: true, want: rgWalkIgnoreExclude},
+		{scope: root, name: "blocked", isDirectory: false, want: rgWalkIgnoreUnmatched},
 	} {
 		if got := c.scope.match(c.name, c.isDirectory); got != c.want {
 			t.Errorf("scope %q entry %q directory=%v: match %d, want %d", c.scope.base, c.name, c.isDirectory, got, c.want)
@@ -345,10 +345,10 @@ func TestRgWalkIgnoreDeduplicatesRules(t *testing.T) {
 		isDirectory bool
 		want        rgWalkIgnoreMatch
 	}{
-		{"item", false, rgWalkIgnoreExclude},
-		{"iteration", false, rgWalkIgnoreInclude},
-		{"folder", false, rgWalkIgnoreInclude},
-		{"folder", true, rgWalkIgnoreExclude},
+		{name: "item", isDirectory: false, want: rgWalkIgnoreExclude},
+		{name: "iteration", isDirectory: false, want: rgWalkIgnoreInclude},
+		{name: "folder", isDirectory: false, want: rgWalkIgnoreInclude},
+		{name: "folder", isDirectory: true, want: rgWalkIgnoreExclude},
 	} {
 		if got := root.match(c.name, c.isDirectory); got != c.want {
 			t.Errorf("entry %q directory=%v: match %d, want %d", c.name, c.isDirectory, got, c.want)
@@ -364,8 +364,8 @@ func TestRgWalkIgnoreReferenceNestingBoundary(t *testing.T) {
 		nesting int
 		fails   bool
 	}{
-		{",z}", 122, false}, {",z}", 123, false}, {",z}", 124, false}, {",z}", 125, true}, {",z}", 126, true},
-		{"}", 247, false}, {"}", 248, false}, {"}", 249, false}, {"}", 250, true}, {"}", 251, true},
+		{closing: ",z}", nesting: 122, fails: false}, {closing: ",z}", nesting: 123, fails: false}, {closing: ",z}", nesting: 124, fails: false}, {closing: ",z}", nesting: 125, fails: true}, {closing: ",z}", nesting: 126, fails: true},
+		{closing: "}", nesting: 247, fails: false}, {closing: "}", nesting: 248, fails: false}, {closing: "}", nesting: 249, fails: false}, {closing: "}", nesting: 250, fails: true}, {closing: "}", nesting: 251, fails: true},
 	} {
 		glob := strings.Repeat("{", c.nesting) + "x" + strings.Repeat(c.closing, c.nesting)
 		var issues rgWalkIgnoreTestIssues
@@ -408,10 +408,10 @@ func TestRgWalkIgnoreReferenceRegexpBuildDiagnostics(t *testing.T) {
 		prefix, suffix string
 		want           rgWalkIgnoreIssue
 	}{
-		{"general-first", "a?b\n", "", rgWalkIgnoreIssue{File: ".rgignore", Message: "error parsing pattern 1"}},
-		{"extension", "", ".ext", rgWalkIgnoreIssue{File: ".rgignore", Glob: wantWrapped, Message: "error parsing pattern 0"}},
-		{"extension-and-general", "a?b\n", ".ext", rgWalkIgnoreIssue{File: ".rgignore", Glob: wantWrapped, Message: "error parsing pattern 0"}},
-		{"extension-after-failed-regex", glob + "\n", ".ext", rgWalkIgnoreIssue{File: ".rgignore", Glob: wantWrapped, Message: "error parsing pattern 0"}},
+		{name: "general-first", prefix: "a?b\n", suffix: "", want: rgWalkIgnoreIssue{File: ".rgignore", Message: "error parsing pattern 1"}},
+		{name: "extension", prefix: "", suffix: ".ext", want: rgWalkIgnoreIssue{File: ".rgignore", Glob: wantWrapped, Message: "error parsing pattern 0"}},
+		{name: "extension-and-general", prefix: "a?b\n", suffix: ".ext", want: rgWalkIgnoreIssue{File: ".rgignore", Glob: wantWrapped, Message: "error parsing pattern 0"}},
+		{name: "extension-after-failed-regex", prefix: glob + "\n", suffix: ".ext", want: rgWalkIgnoreIssue{File: ".rgignore", Glob: wantWrapped, Message: "error parsing pattern 0"}},
 	} {
 		var issues rgWalkIgnoreTestIssues
 		root, complete := newRgWalkIgnore(false, rgWalkIgnoreFiles{
