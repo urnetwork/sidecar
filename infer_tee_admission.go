@@ -3,8 +3,9 @@
 // Prepares the device's evidence and one-use handoff for an admitted TEE call
 // (DESIGN-COMPUTE §5.5, §5.7 and §6.6). The device reads aggregate evidence
 // through its tunnel. The broker's authenticated prepare supplies only the
-// instance keys and invocation nonces. Broker serialization and response
-// authentication are prerequisites for registering the remote path.
+// instance keys and invocation nonces. Broker serialization, response
+// authentication and an active remote-work ticket at invoke are prerequisites
+// for registering the remote path.
 
 package sidecar
 
@@ -110,9 +111,10 @@ type inferTeeAdmission struct {
 
 // The source and scheme inputs owned by this evidence read.
 type inferTeeAdmissionState struct {
-	verifier *AttestVerifier
-	evidence *AttestChutesEvidence
-	nonce    []byte
+	verifier        *AttestVerifier
+	evidence        *AttestChutesEvidence
+	nonce           []byte
+	evidenceExpires time.Time
 }
 
 // Reads the selected model's evidence over the device's own tunneled TLS.
@@ -131,6 +133,10 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *Atte
 	if err := scope.checkPolicy(verifier); err != nil {
 		return nil, err
 	}
+	if verifier.settings.PassLifetime <= 0 {
+		return nil, newInferError(InferErrorTeeUnverified, "the device has no TEE evidence lifetime")
+	}
+	evidenceExpires := verifier.clock.Now().Add(verifier.settings.PassLifetime)
 	nonce, err := verifier.Nonce()
 	if err != nil {
 		return nil, newInferError(InferErrorTeeUnverified, "the device could not create an evidence nonce")
@@ -151,8 +157,11 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *Atte
 	if err := scope.checkPolicy(verifier); err != nil {
 		return nil, err
 	}
+	if !verifier.clock.Now().Before(evidenceExpires) {
+		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired")
+	}
 	state := new(atomic.Pointer[inferTeeAdmissionState])
-	state.Store(&inferTeeAdmissionState{verifier: verifier, evidence: evidence, nonce: nonce})
+	state.Store(&inferTeeAdmissionState{verifier: verifier, evidence: evidence, nonce: nonce, evidenceExpires: evidenceExpires})
 	return &inferTeeAdmission{scope: scope, state: state}, nil
 }
 
@@ -160,10 +169,12 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *Atte
 type inferTeeVerifiedCandidate struct {
 	instance inferTeePreparedInstance
 	pass     *AttestPass
+	expires  time.Time
 }
 
 // The local handoff to sealing and the eventual broker invoke. The broker
 // still needs to enforce the provider nonce's replay and lifetime rules.
+// The wire sender must recheck the policy and the deadline before sending.
 type inferTeeVerifiedInvocation struct {
 	scope       *inferTeeScope
 	instanceId  string
@@ -193,6 +204,9 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 	if err := scope.checkPolicy(state.verifier); err != nil {
 		return nil, err
 	}
+	if !state.verifier.clock.Now().Before(state.evidenceExpires) {
+		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired")
+	}
 	listed := state.evidence.InstanceIds()
 	// A failed evidence fetch leaves the instance in the provider's list and
 	// cannot shrink the independent coverage denominator.
@@ -204,6 +218,8 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 	}
 
 	passing := make([]inferTeeVerifiedCandidate, 0, len(candidates))
+	provider := scope.policy.Provider(scope.provider)
+	scopeExpires := attestEarlier(state.evidenceExpires, time.UnixMilli(scope.policy.NotAfterMs))
 	var failedChecks []string
 	for _, candidate := range candidates {
 		if ctx.Err() != nil {
@@ -222,22 +238,35 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 			}
 			continue
 		}
-		if scope.matchesPass(pass, candidate) {
-			passing = append(passing, inferTeeVerifiedCandidate{instance: candidate, pass: pass})
+		if !scope.matchesPass(pass, candidate) {
+			continue
+		}
+		profile := provider.Profile(pass.Result.GetProfileId())
+		if profile != nil {
+			expires := attestEarlier(scopeExpires, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs)))
+			passing = append(passing, inferTeeVerifiedCandidate{instance: candidate, pass: pass, expires: expires})
 		}
 	}
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
-	if len(passing) == 0 {
+	required := len(listed)/2 + len(listed)%2
+	passing = inferTeeCurrentCandidates(passing, state.verifier.clock.Now())
+	if len(passing) < required {
 		if len(failedChecks) > 0 {
-			return nil, newInferError(InferErrorTeeUnverified, "no instance passed TEE verification (%s)", strings.Join(failedChecks, ", "))
+			return nil, newInferError(InferErrorTeeUnverified, "verified %d of %d independently listed TEE instances, need %d (%s)",
+				len(passing), len(listed), required, strings.Join(failedChecks, ", "))
 		}
-		return nil, newInferError(InferErrorTeeUnverified, "no attestation matches the prepared instance and signed model")
+		return nil, newInferError(InferErrorTeeUnverified, "verified %d of %d independently listed TEE instances, need %d",
+			len(passing), len(listed), required)
 	}
 	selected, err := inferTeeChooseCandidate(passing)
 	if err != nil {
 		return nil, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance")
+	}
+	invocation := &inferTeeVerifiedInvocation{
+		scope: scope, instanceId: selected.instance.InstanceId, nonce: selected.instance.Nonces[0],
+		publicKey: selected.instance.E2ePublicKey, attestation: selected.pass.ResultCopy(), expires: selected.expires,
 	}
 	if err := scope.checkPolicy(state.verifier); err != nil {
 		return nil, err
@@ -245,13 +274,11 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
-	if !state.verifier.clock.Now().Before(selected.pass.Expires) {
-		return nil, newInferError(InferErrorTeeUnverified, "the selected instance's attestation expired before sealing")
+	now := state.verifier.clock.Now()
+	if !now.Before(selected.expires) || len(inferTeeCurrentCandidates(passing, now)) < required {
+		return nil, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing")
 	}
-	return &inferTeeVerifiedInvocation{
-		scope: scope, instanceId: selected.instance.InstanceId, nonce: selected.instance.Nonces[0],
-		publicKey: selected.instance.E2ePublicKey, attestation: selected.pass.ResultCopy(), expires: selected.pass.Expires,
-	}, nil
+	return invocation, nil
 }
 
 // Holds verification to the scope and key that the device admitted.
@@ -268,26 +295,22 @@ func (self *inferTeeScope) matchesPass(pass *AttestPass, candidate inferTeePrepa
 		pass.KeySha256 == key && bytes.Equal(result.GetKeySha256(), key[:])
 }
 
-// Selects among passing instances. Higher load hints lower the selection weight.
+// Drops candidates whose evidence, profile, pass or signed policy has expired.
+func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.Time) []inferTeeVerifiedCandidate {
+	return slices.DeleteFunc(candidates, func(candidate inferTeeVerifiedCandidate) bool {
+		return !now.Before(candidate.expires)
+	})
+}
+
+// Selects uniformly among current verified instances. The broker's load hints
+// have no signed bounds that preserve a chance of picking each instance.
 func inferTeeChooseCandidate(candidates []inferTeeVerifiedCandidate) (inferTeeVerifiedCandidate, error) {
 	if len(candidates) == 1 {
 		return candidates[0], nil
 	}
-	var total float64
-	for _, candidate := range candidates {
-		total += 1 / (1 + candidate.instance.LoadHint)
-	}
-	const randomScale = 1 << 53
-	draw, err := rand.Int(rand.Reader, big.NewInt(randomScale))
+	draw, err := rand.Int(rand.Reader, big.NewInt(int64(len(candidates))))
 	if err != nil {
 		return inferTeeVerifiedCandidate{}, err
 	}
-	point := total * (float64(draw.Uint64()) / randomScale)
-	for _, candidate := range candidates {
-		point -= 1 / (1 + candidate.instance.LoadHint)
-		if point < 0 {
-			return candidate, nil
-		}
-	}
-	return candidates[len(candidates)-1], nil
+	return candidates[draw.Int64()], nil
 }
