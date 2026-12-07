@@ -633,3 +633,88 @@ func TestSearchIndexersForAPersonalNetworksIndexerAnswersItsOwner(t *testing.T) 
 	testConfigExpectSearchIndexers(t, net, "the mailbox by a member designation", phone, mailbox, testConfigSearchServices, nas)
 	net.everyReaderAgrees()
 }
+
+// IndexerSet.store's verdicts on every tier (FS-129's and FS-142's reader clauses): a store-only designation by an
+// Owner's device at network scope holds with no services, its row keeping store through a fold at every reader, and
+// StoreIndexer answers the earliest that stands; member scope, an Admin's device, an ephemeral, read_only or paired
+// subject are refused.
+func TestIndexerStoreDesignation(t *testing.T) {
+	net := newTestConfigNet(t)
+	if _, ok := net.log.State().StoreIndexer(); ok {
+		t.Fatal("a store indexer before any designation")
+	}
+	adminDevice := net.admitAdmin("store")
+	first := net.device("first holder", net.ownerMemberId)
+	net.admitDevice(net.owner, first, 0)
+	second := net.device("second holder", net.ownerMemberId)
+	net.admitDevice(net.owner, second, 0)
+	ephemeral := net.device("ephemeral", net.ownerMemberId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(ephemeral, nil, true, net.timeMs+60*60*1000, 0))
+	readOnly := net.device("read only", net.ownerMemberId)
+	net.admitDevice(net.owner, readOnly, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+
+	memberScope := net.storeIndexerSet(first)
+	memberScope.Scope = protocol.IndexerScope_INDEXER_SCOPE_MEMBER
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, memberScope, ErrConfigRule)
+	net.mustRefuse(adminDevice, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(first), ErrConfigAuthority)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(ephemeral), ErrConfigRule)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(readOnly), ErrConfigRule)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(first))
+	at := net.n
+	withServices := net.indexerSet(second, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false)
+	withServices.Store = true
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, withServices)
+	state := net.log.State()
+	store, ok := state.StoreIndexer()
+	if !ok || store.SidecarId != first.sidecarId || store.At != at || !store.Store || len(store.SealedServices) != 0 {
+		t.Fatalf("the store indexer: %+v, %v", store, ok)
+	}
+	if len(state.Indexers()) != 2 {
+		t.Errorf("the designations: %+v", state.Indexers())
+	}
+	net.foldPast(at)
+	restored, gate := net.startedReaders()
+	for _, reader := range []*ConfigLog{net.log, restored, gate} {
+		if store, ok := reader.State().StoreIndexer(); !ok || store.SidecarId != first.sidecarId || store.At != at {
+			t.Errorf("past a fold: %+v, %v", store, ok)
+		}
+	}
+	// the first's revocation leaves the second standing; its retirement, none
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if store, ok := net.log.State().StoreIndexer(); !ok || store.SidecarId != second.sidecarId {
+		t.Errorf("past the revocation: %+v, %v", store, ok)
+	}
+	net.mustPost(second, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(second, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
+	if store, ok := net.log.State().StoreIndexer(); ok {
+		t.Errorf("past the retirement: %+v", store)
+	}
+}
+
+// IndexerSet.store naming an enclave (FS-142's reader clause): the indexer enclave's admission holds the store only with
+// bit 4, an agents' enclave's never, and a store designation by enclave_id is refused.
+func TestIndexerStoreNamesAnEnclaveOnlyWithPersistentDisk(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	indexerId := testConfigId("the indexer enclave")
+	plain := net.incarnation("indexer without a disk")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(plain, indexerId))
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(plain), ErrConfigRule)
+	agents := net.incarnation("agents with a disk")
+	agentsAdmit := net.enclaveAdmission(agents, net.member, testConfigId("the agents' enclave"))
+	agentsAdmit.Capabilities |= configCapabilityPersistentDisk
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, agentsAdmit)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(agents), ErrConfigRule)
+	byEnclave := &protocol.IndexerSet{Header: net.header(), EnclaveId: indexerId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK,
+		Store: true, SealedServices: []byte("sealed services")}
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, byEnclave, ErrConfigRule)
+
+	disk := net.incarnation("indexer with a disk")
+	admit := net.indexerEnclaveAdmission(disk, indexerId)
+	admit.Capabilities = configCapabilityPersistentDisk
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(disk))
+	if store, ok := net.log.State().StoreIndexer(); !ok || store.SidecarId != disk.sidecarId {
+		t.Errorf("the enclave's store: %+v, %v", store, ok)
+	}
+	net.everyVerifierAgrees()
+}
