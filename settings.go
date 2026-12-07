@@ -89,6 +89,8 @@ type SidecarSettings struct {
 	// §5.5's agent subkeys: how long each certificate runs, the bound every reader holds it to, and when a new one
 	// replaces it.
 	AgentSubkeys *SidecarAgentSubkeySettings
+	// §6.9's keys row: the signing keys a reader holds by their hash (signing_keys.go; owner decision 821).
+	SigningKeys *SidecarSigningKeySettings
 	// §5.6's alarms and §7.10's cleanup on the device: the windows they measure and the cap's reads.
 	Alarms *SidecarAlarmSettings
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
@@ -682,6 +684,24 @@ type SidecarAgentSubkeySettings struct {
 	// M6's rollout sets it. False seals every entry version 1, whose agent is the writer's word; a reader opens 1, 2
 	// and 3 whatever this says.
 	SignRecordEntries bool
+}
+
+// §6.9's keys row (signing_keys.go; owner decision 821; D-TEAM-44): a reader's copy of the signing keys it has used,
+// by their 32-byte hash.
+type SidecarSigningKeySettings struct {
+	// How many keys a SigningKeyStore keeps in memory, the oldest kept going first; every one stays sealed on disk:
+	// 1,024, a reading, about 2 MiB of double keys, well inside an iOS extension's budget (D-TEAM-44).
+	MemoryKeyCount int
+	// How long one GET /sidecar/signing-key/<hex hash> may take: 10 s, a reading, an identity lookup's span.
+	FetchTimeout time.Duration
+}
+
+// A fresh value each call.
+func DefaultSidecarSigningKeySettings() *SidecarSigningKeySettings {
+	return &SidecarSigningKeySettings{
+		MemoryKeyCount: 1024,
+		FetchTimeout:   10 * time.Second,
+	}
 }
 
 // A fresh value each call.
@@ -1364,6 +1384,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Sockets: DefaultSidecarSocketSettings(),
 
 		AgentSubkeys: DefaultSidecarAgentSubkeySettings(),
+		SigningKeys:  DefaultSidecarSigningKeySettings(),
 		Alarms: &SidecarAlarmSettings{
 			Recovery:                DefaultConfigRecoverySettings(),
 			RecoveryUnseenTolerance: 10 * time.Minute,

@@ -76,7 +76,7 @@ type BridgeTargetKeyFunction func(ctx context.Context, targetSidecarId connect.I
 type BridgeLinkTarget struct {
 	ClientId          connect.Id
 	SidecarId         connect.Id
-	IdentityPublicKey [ed25519.PublicKeySize]byte
+	IdentityPublicKey [bridge.SigningPublicKeyByteCount]byte
 	ShareId           connect.Id
 	// A share link's sharing network, which the target's binding must name; zero on a link of this network.
 	TargetNetworkId connect.Id
@@ -1013,7 +1013,7 @@ func verifyBridgeTargetBinding(signedBinding []byte, target BridgeLinkTarget, ne
 		return nil, fault("the ClientKey's signature")
 	}
 	identitySignedBytes := bridge.SignedBytes(bridgeBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.GetBody())
-	if !ed25519.Verify(target.IdentityPublicKey[:], identitySignedBytes, signed.GetIdentitySignature()) {
+	if !bridge.VerifySigningMessage(target.IdentityPublicKey[:], identitySignedBytes, signed.GetIdentitySignature()) {
 		return nil, fault("the identity key's signature")
 	}
 	return ed25519.PublicKey(bytes.Clone(body.GetClientPublicKey())), nil

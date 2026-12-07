@@ -26,7 +26,6 @@ package device
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -390,7 +389,7 @@ func postureHeldUnverified(manifest *postureManifest) *postureHeld {
 		if len(manifest.networkId) == postureIdByteCount && len(manifest.anchor) == postureDigestByteCount {
 			held.networkId = manifest.networkId
 			held.anchor = manifest.anchor
-			if len(manifest.sidecarId) == postureIdByteCount && len(manifest.identityPublicKey) == ed25519.PublicKeySize {
+			if len(manifest.sidecarId) == postureIdByteCount && len(manifest.identityPublicKey) == bridge.SigningPublicKeyByteCount {
 				held.sidecarId = manifest.sidecarId
 				held.identityPublicKey = manifest.identityPublicKey
 			}
@@ -535,7 +534,7 @@ func (self *Posture) verifyStored(manifest *postureManifest) (*postureHeld, erro
 	if parsed.entry.GetKind() != bridge.AuthEntryKindBase {
 		return nil, failed("a base of kind %d", parsed.entry.GetKind())
 	}
-	if len(manifest.baseSignerPublicKey) != 0 && len(manifest.baseSignerPublicKey) != ed25519.PublicKeySize {
+	if len(manifest.baseSignerPublicKey) != 0 && len(manifest.baseSignerPublicKey) != bridge.SigningPublicKeyByteCount {
 		return nil, failed("a base signer key that is no Ed25519 key")
 	}
 	base, err := self.readBase(parsed, manifest.rowsRecord, nil, manifest.anchor, &postureBaseVouch{storedPublicKey: manifest.baseSignerPublicKey})
@@ -746,14 +745,14 @@ func (self *Posture) readBase(parsed *postureEntry, rowsRecord string, previous 
 	timeMs := parsed.entry.GetTimeMs()
 	standingKey := func(writers map[[postureIdByteCount]byte]*postureSidecarRow) []byte {
 		if writer := writers[signerId]; writer != nil && writer.standingAt(timeMs) {
-			return writer.identityPublicKey
+			return writer.signerKey(signed)
 		}
 		return nil
 	}
 	// the keys that may be its signer's, in order: the judge's config writer, then what vouches for it
 	candidates := [][]byte{}
 	addCandidate := func(key []byte) {
-		if len(key) == ed25519.PublicKeySize && !slices.ContainsFunc(candidates, func(candidate []byte) bool { return bytes.Equal(candidate, key) }) {
+		if len(key) == bridge.SigningPublicKeyByteCount && !slices.ContainsFunc(candidates, func(candidate []byte) bool { return bytes.Equal(candidate, key) }) {
 			candidates = append(candidates, key)
 		}
 	}
@@ -790,7 +789,7 @@ func (self *Posture) readBase(parsed *postureEntry, rowsRecord string, previous 
 		// the first its signature verifies under; with none, the first, whose refusal says why
 		for _, candidate := range candidates {
 			if bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER,
-				bridge.SignedKeyAlgEd25519, candidate) == nil {
+				bridge.SignedKeyAlgSigning, candidate) == nil {
 				signerPublicKey = candidate
 				break
 			}
@@ -950,7 +949,7 @@ func (self *postureOperation) takeBase(parsed *postureEntry, openRows func(rowsS
 			return nil, fmt.Errorf("%w: a base by no config writer", ErrPostureRefused)
 		}
 		if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER,
-			bridge.SignedKeyAlgEd25519, writer.identityPublicKey); err != nil {
+			bridge.SignedKeyAlgSigning, writer.signerKey(signed)); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPostureRefused, err)
 		}
 	}
@@ -1534,7 +1533,7 @@ func (self *Posture) setPendingWithLock(pending *bridge.Pending) (PostureDecisio
 		return refuse(PostureAlarmMalformed, fmt.Errorf("%w: a Pending with no network or anchor", ErrPostureRefused))
 	}
 	hasIds := len(pending.GetSidecarId()) != 0 || len(pending.GetIdentityPublicKey()) != 0
-	if hasIds && (len(pending.GetSidecarId()) != postureIdByteCount || len(pending.GetIdentityPublicKey()) != ed25519.PublicKeySize) {
+	if hasIds && (len(pending.GetSidecarId()) != postureIdByteCount || len(pending.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount) {
 		return refuse(PostureAlarmMalformed, fmt.Errorf("%w: a Pending with a malformed id or key", ErrPostureRefused))
 	}
 	next := operation.next

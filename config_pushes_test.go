@@ -179,7 +179,7 @@ func TestConfigLogChecksConfigPushesAtItsTip(t *testing.T) {
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         net.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{net.owner.sidecarId.Bytes()},
-			IdentityPublicKey: net.owner.publicKey(),
+			IdentityKeySha256: testSigningKeyHash(net.owner.publicKey()),
 			IdentityAlg:       configIdentityAlgEd25519,
 			MemberId:          net.ownerMemberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],

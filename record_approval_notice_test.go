@@ -12,8 +12,8 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"maps"
 	"slices"
 	"strings"
@@ -212,7 +212,7 @@ func (self *testRecordDevice) cancel(request *sidecar.StoredApprovalRequest) []b
 	signed := &bridge.Signed{
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body)),
+		Signature: sidecartest.SigningKeyOf(self.key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
 	}
 	stored, err := proto.Marshal(signed)

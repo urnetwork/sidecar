@@ -14,6 +14,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/socketsservice"
 )
 
@@ -126,7 +127,7 @@ func TestGateCommunityClaimSignatureIsTheDialers(t *testing.T) {
 	}
 	nameToken := testSocketTokenPath(t, 1)
 	registration := community.blindedRegistration(t, nameToken)
-	registration.Claim = testSocketSignClaim(t, unrelated, &protocol.SocketRegistrationClaim{
+	registration.Claim = testSocketSignClaim(t, sidecartest.SigningKeyOf(unrelated), &protocol.SocketRegistrationClaim{
 		NetworkId: community.networkId.Bytes(),
 		NameToken: nameToken,
 		ListenId:  registration.ListenId.Bytes(),
@@ -139,7 +140,7 @@ func TestGateCommunityClaimSignatureIsTheDialers(t *testing.T) {
 
 	pro := testSocketEnrolledListener(world, process)
 	proRegistration := pro.blindedRegistration(t, nameToken)
-	proRegistration.Claim = testSocketSignClaim(t, unrelated, &protocol.SocketRegistrationClaim{
+	proRegistration.Claim = testSocketSignClaim(t, sidecartest.SigningKeyOf(unrelated), &protocol.SocketRegistrationClaim{
 		NetworkId: pro.networkId.Bytes(),
 		NameToken: nameToken,
 		ListenId:  proRegistration.ListenId.Bytes(),

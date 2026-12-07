@@ -42,7 +42,7 @@ func testForwardingKeys(label string) *bridge.ForwardingKeys {
 	digest := sha256.Sum256([]byte("forwarding reader key " + label))
 	return &bridge.ForwardingKeys{
 		KeySetId:             testConfigId("forwarding key set " + label).Bytes(),
-		ForwardPublicKey:     testConfigDeviceKey("forwarding key " + label).Public().(ed25519.PublicKey),
+		ForwardPublicKey:     bridgeTestSeamKeyOf(testConfigDeviceKey("forwarding key " + label)).PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat(digest[:], configXwingPublicKeyByteCount/sha256.Size),
 		ClientPublicKey:      testConfigDeviceKey("forwarding client " + label).Public().(ed25519.PublicKey),
 	}
@@ -218,7 +218,7 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 	live := state.ForwardingDelegation(world.hostId)
 	readerKeySha256 := sha256.Sum256(keys.GetReaderXwingPublicKey())
 	if live == nil || !bytes.Equal(live.GetDelegationId(), handOff.GetPending().GetForwardDelegationId()) || live.GetAt() != handOff.GetDelegationAt().GetVersion() ||
-		!bytes.Equal(live.GetPubkey(), keys.GetForwardPublicKey()) || !bytes.Equal(live.GetReaderKeySha256(), readerKeySha256[:]) {
+		!bytes.Equal(state.DelegationKey(live.GetDelegationId()), keys.GetForwardPublicKey()) || !bytes.Equal(live.GetReaderKeySha256(), readerKeySha256[:]) {
 		t.Fatalf("the live Delegation: %v, the hand-off %v", live, handOff)
 	}
 	if chain, _ := state.chainAt(live.GetAt()); !bytes.Equal(handOff.GetDelegationAt().GetChain(), chain[:]) {
@@ -228,7 +228,7 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 	if err := proto.Unmarshal(handOff.GetSignedDelegation(), signed); err != nil {
 		t.Fatal(err)
 	}
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_DELEGATION, bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_DELEGATION, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey); err != nil {
 		t.Errorf("the hand-off's Delegation does not verify under the identity key: %v", err)
 	}
 	delegation := &protocol.Delegation{}

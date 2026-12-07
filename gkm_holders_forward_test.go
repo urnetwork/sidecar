@@ -11,7 +11,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/hex"
@@ -100,7 +99,7 @@ func gkmForwardSigner(device testConfigDevice) GkmSignFunction {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  device.sidecarId.Bytes(),
-			Signature: ed25519.Sign(device.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: evsTestSeamKeyOf(device.key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

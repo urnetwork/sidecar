@@ -542,8 +542,11 @@ type Forwarder struct {
 	clockCheck chan struct{}
 	hint       *MonitorValue[forwarderHint]
 	records    *forwarderRecords
-	bindings   *BridgeBindingCache
-	lateAsks   *GkmLateAsks
+	// the head the newest compile read, whose keys/<hex hash> files its rows-only log takes the keys its rows name by
+	// hash from (§6.9's keys row; D-TEAM-44); run's alone
+	signingHead *ConfigHead
+	bindings    *BridgeBindingCache
+	lateAsks    *GkmLateAsks
 
 	stateLock sync.Mutex
 	// what run owns, read by Status, LinkTargets and RepoKeyAt under stateLock

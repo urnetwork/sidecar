@@ -20,7 +20,6 @@ package bridge
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -83,7 +82,7 @@ type ShareCertCheck struct {
 // file's comment).
 func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, error) {
 	if check == nil || len(check.ShareId) != windowDelegationIdByteCount || !windowDelegationNonZero(check.ShareId) ||
-		len(check.SharePublicKey) != ed25519.PublicKeySize {
+		len(check.SharePublicKey) != SigningPublicKeyByteCount {
 		return nil, fmt.Errorf("%w: no share to hold the certificate to", ErrShareCertSigner)
 	}
 	settings := check.Settings
@@ -106,7 +105,7 @@ func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, err
 	if keyDigest := sha256.Sum256(check.SharePublicKey); !bytes.Equal(signed.GetKeyId(), keyDigest[:]) {
 		return nil, fmt.Errorf("%w: a key_id that is not the pinned ShareKey's", ErrShareCertSigner)
 	}
-	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, SignedKeyAlgEd25519, check.SharePublicKey); err != nil {
+	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, SignedKeyAlgSigning, check.SharePublicKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrShareCertSigner, err)
 	}
 	cert := &ShareCert{}
@@ -119,7 +118,7 @@ func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, err
 	if !bytes.Equal(cert.GetShareId(), check.ShareId) {
 		return nil, fmt.Errorf("%w: a body for another share", ErrShareCertSigner)
 	}
-	if len(cert.GetSignerPublicKey()) != ed25519.PublicKeySize {
+	if len(cert.GetSignerPublicKey()) != SigningPublicKeyByteCount {
 		return nil, fmt.Errorf("%w: a signer key of %d bytes", ErrShareCertMalformed, len(cert.GetSignerPublicKey()))
 	}
 	if cert.GetNotAfterMs() <= check.NowMs {
@@ -145,24 +144,27 @@ func ShareCertSigned(cert *ShareCert, shareSeed []byte, settings *ShareCertSetti
 	switch {
 	case cert == nil || len(cert.GetShareId()) != windowDelegationIdByteCount || !windowDelegationNonZero(cert.GetShareId()):
 		return nil, fmt.Errorf("%w: no share", ErrShareCertMalformed)
-	case len(cert.GetSignerPublicKey()) != ed25519.PublicKeySize:
+	case len(cert.GetSignerPublicKey()) != SigningPublicKeyByteCount:
 		return nil, fmt.Errorf("%w: a signer key of %d bytes", ErrShareCertMalformed, len(cert.GetSignerPublicKey()))
 	case cert.GetNotAfterMs() <= 0:
 		return nil, fmt.Errorf("%w: no not_after_ms", ErrShareCertMalformed)
-	case len(shareSeed) != ed25519.SeedSize:
+	case len(shareSeed) != SigningSeedByteCount:
 		return nil, fmt.Errorf("%w: a ShareKey seed of %d bytes", ErrShareCertMalformed, len(shareSeed))
 	}
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(cert)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the body does not encode", ErrShareCertMalformed)
 	}
-	shareKey := ed25519.NewKeyFromSeed(shareSeed)
-	keyDigest := sha256.Sum256(shareKey.Public().(ed25519.PublicKey))
+	shareKey, err := SigningKeyFromSeed(shareSeed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrShareCertMalformed, err)
+	}
+	keyDigest := sha256.Sum256(shareKey.PublicKey())
 	signed := &Signed{
 		Body:      body,
 		SignerId:  bytes.Clone(cert.GetShareId()),
 		KeyId:     keyDigest[:],
-		Signature: ed25519.Sign(shareKey, SignedBytes(SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, body)),
+		Signature: shareKey.Sign(SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, body),
 		Type:      uint32(SignedType_SIGNED_SHARE_CERT),
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -179,16 +181,19 @@ func ShareCertSigned(cert *ShareCert, shareSeed []byte, settings *ShareCertSetti
 // is signerSeed makes over body under purpose window-delegation and type 0x1908, with signer_id the share_id and
 // key_id the SHA-256 of the ShareSigner's public key. WindowDelegationSigned takes it as its sign function's answer.
 func ShareSignerSign(shareId []byte, signerSeed []byte, body []byte) (*Signed, error) {
-	if len(shareId) != windowDelegationIdByteCount || len(signerSeed) != ed25519.SeedSize {
+	if len(shareId) != windowDelegationIdByteCount || len(signerSeed) != SigningSeedByteCount {
 		return nil, fmt.Errorf("%w: no share signer", ErrWindowDelegationMalformed)
 	}
-	signer := ed25519.NewKeyFromSeed(signerSeed)
-	keyDigest := sha256.Sum256(signer.Public().(ed25519.PublicKey))
+	signer, err := SigningKeyFromSeed(signerSeed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrWindowDelegationMalformed, err)
+	}
+	keyDigest := sha256.Sum256(signer.PublicKey())
 	return &Signed{
 		Body:      body,
 		SignerId:  bytes.Clone(shareId),
 		KeyId:     keyDigest[:],
-		Signature: ed25519.Sign(signer, SignedBytes(SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, body)),
+		Signature: signer.Sign(SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, body),
 		Type:      uint32(SignedType_SIGNED_WINDOW_DELEGATION),
 	}, nil
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -53,6 +54,7 @@ func (self *FakeApi) configCore() *sidecar.ConfigSequencer {
 		settings.AppendAttemptCount = self.settings.AppendAttemptCount
 		settings.Verifier.Log = sidecar.NewNoopLogger()
 		settings.Verifier.AclSpendCheck = fakeApiConfigSpendCheck{api: self}
+		settings.Verifier.SigningKeys = self.configSigningKeysWithLock()
 		self.configSequencer = sidecar.NewConfigSequencer(self.cluster, settings, &sidecar.ConfigSequencerHooks{
 			Barrier: func(_ context.Context, step string, id sidecar.Id, _ uint64) error {
 				if self.barriers != nil {
@@ -73,6 +75,29 @@ func (self *FakeApi) configCore() *sidecar.ConfigSequencer {
 		})
 	}
 	return self.configSequencer
+}
+
+// The keys every verifier of this api keeps, in memory and unbounded, as api's own look-up finds every key of the
+// network (§6.9's keys row). The caller holds stateLock.
+func (self *FakeApi) configSigningKeysWithLock() *sidecar.SigningKeyStore {
+	if self.configSigningKeys == nil {
+		keySettings := sidecar.DefaultSidecarSigningKeySettings()
+		keySettings.MemoryKeyCount = math.MaxInt
+		store, err := sidecar.NewSigningKeyStore(&sidecar.SigningKeyStoreArgs{Settings: keySettings})
+		if err != nil {
+			panic(err)
+		}
+		self.configSigningKeys = store
+	}
+	return self.configSigningKeys
+}
+
+// GET /sidecar/signing-key/<hex hash>: a key some verifier of this api applied, sidecar.ErrSigningKeyUnknown for none.
+func (self *FakeApi) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	self.stateLock.Lock()
+	store := self.configSigningKeysWithLock()
+	self.stateLock.Unlock()
+	return store.Lookup(ctx, keyHash)
 }
 
 // The shared store suite and existing fake callers receive the original error

@@ -111,7 +111,7 @@ func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller
 	if len(caller.IdentityPublicKey) == 0 && caller.InProcess {
 		return true, nil
 	}
-	if !bytes.Equal(caller.IdentityPublicKey, row.GetIdentityPublicKey()) {
+	if !bytes.Equal(caller.IdentityPublicKey, state.IdentityKey(caller.SidecarId)) {
 		return false, configLogUnadmitted()
 	}
 	return true, nil

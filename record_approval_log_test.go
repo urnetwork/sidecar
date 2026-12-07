@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"errors"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"testing"
 	"time"
 
@@ -91,7 +92,7 @@ func (self *testRecordDevice) decide(request *sidecar.StoredApprovalRequest) []b
 	signed := &bridge.Signed{
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: sidecartest.SigningKeyOf(self.key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}
 	stored, err := proto.Marshal(signed)
@@ -151,7 +152,7 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !decision.Binds(request) || decision.Verify(bridge.SignedKeyAlgEd25519, approver.key.Public().(ed25519.PublicKey)) != nil {
+	if !decision.Binds(request) || decision.Verify(bridge.SignedKeyAlgSigning, approver.key.Public().(ed25519.PublicKey)) != nil {
 		t.Error("the decision does not bind or verify")
 	}
 	if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
@@ -307,7 +308,7 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	cancel, err := proto.Marshal(&bridge.Signed{
 		Body:      cancelBody,
 		SignerId:  approver.sidecarId.Bytes(),
-		Signature: ed25519.Sign(approver.key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBody)),
+		Signature: sidecartest.SigningKeyOf(approver.key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBody),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
 	})
 	if err != nil {

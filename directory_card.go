@@ -821,7 +821,7 @@ func (self *directoryFiles) judgeCard(auth DirectoryAuthView, recordAuth RecordA
 		return directoryFileJudgement{verdict: directoryFilePending}
 	}
 	key := recordAuth.IdentityKey(sidecarId)
-	if len(key) == 0 || bridge.VerifySigned(stored.Signed, DirectorySignedPurpose, bridge.SignedType_SIGNED_DIRECTORY_CARD, bridge.SignedKeyAlgEd25519, key) != nil {
+	if len(key) == 0 || bridge.VerifySigned(stored.Signed, DirectorySignedPurpose, bridge.SignedType_SIGNED_DIRECTORY_CARD, bridge.SignedKeyAlgSigning, key) != nil {
 		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
 	}
 	if card.GetSeq() <= self.seqAt(file.Path) {

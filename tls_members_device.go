@@ -163,7 +163,7 @@ func tlsEdgeLoginVerify(value string, origin string, nonce []byte, memberId Id, 
 	if identityKey == nil {
 		return Id{}, ErrTlsEdgeLoginStatement
 	}
-	if err := bridge.VerifySigned(signed, TlsEdgeLoginPurpose, bridge.SignedType_SIGNED_TLS_EDGE_LOGIN, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(signed, TlsEdgeLoginPurpose, bridge.SignedType_SIGNED_TLS_EDGE_LOGIN, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return Id{}, ErrTlsEdgeLoginStatement
 	}
 	login := &protocol.TlsEdgeLogin{}

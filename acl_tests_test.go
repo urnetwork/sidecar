@@ -654,7 +654,7 @@ func TestPlanAclSavePreviewNamesReadersResolutionsAndAnUnseatableRepo(t *testing
 		device := testConfigId(fmt.Sprintf("preview device %d", i))
 		rows.Sidecars = append(rows.Sidecars, &bridge.SidecarRow{
 			SidecarId: device.Bytes(), AdmissionSigners: [][]byte{net.owner.sidecarId.Bytes()}, AdmittedAt: 1, LiveSince: 1,
-			IdentityPublicKey: testConfigDeviceKey("preview").Public().(ed25519.PublicKey), IdentityAlg: configIdentityAlgEd25519,
+			IdentityKeySha256: testSigningKeyHash(testConfigDeviceKey("preview").Public().(ed25519.PublicKey)), IdentityAlg: configIdentityAlgEd25519,
 			MemberId: member.Bytes(),
 		})
 	}
