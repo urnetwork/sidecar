@@ -8,15 +8,18 @@
 // models.list answers it for a remote-mode app as the local core does in process.
 //
 // Every name is the catalog's, which the release manifest and the signed policy vouch for (the router's checks refuse
-// any remote model the policy does not cover); a disclosure line is the signed policy's text. Search endpoints are no
-// model and are left out. A function of its arguments, so safe for concurrent use.
+// any remote model the policy does not cover); a disclosure line is the signed policy's text. Search endpoints have
+// their own section while the verified policy's search line and the provider's disclosure are present. A function of
+// its arguments, so safe for concurrent use.
 
 package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -77,7 +80,18 @@ type InferModelsEntry struct {
 	Signed bool `json:"signed"`
 }
 
-// The person's list of models.
+// One catalog search endpoint with its price and the verified policy's disclosure summary.
+type InferModelsSearchEntry struct {
+	Name     string       `json:"name"`
+	Provider string       `json:"provider"`
+	Label    ComputeLabel `json:"label"`
+	// The catalog price, in USD as an exact decimal number.
+	UsdPerSearch json.Number `json:"usd_per_search"`
+	// The English summary of search:<provider> from the verified policy.
+	Disclosure string `json:"disclosure"`
+}
+
+// The person's list of models and, where offered, search endpoints.
 type InferModelsListing struct {
 	Entries []*InferModelsEntry `json:"entries"`
 	// The local model §6.5's defaults recommend for this device, empty for none, which the Bot tab offers to pull.
@@ -85,6 +99,8 @@ type InferModelsListing struct {
 	// Why the list holds no local model, or no remote one, where it says.
 	LocalUnavailable  string `json:"local_unavailable,omitempty"`
 	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
+	// Endpoints with a price and a matching disclosure under the current search policy.
+	Search []InferModelsSearchEntry `json:"search,omitempty"`
 }
 
 // The summary line of the disclosure id in policy, its first locale's, English: empty where there is none.
@@ -100,8 +116,13 @@ func inferDisclosureLine(policy *ComputePolicy, id string) string {
 }
 
 // The listing of catalog filtered by filter, its disclosure lines from policy, nil for none, and its local models'
-// files from pull, nil to leave their state absent.
+// files from pull, nil to leave their state absent. The search line is read with the default web search settings.
 func InferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, policy *ComputePolicy, pull *InferPull) *InferModelsListing {
+	return inferModelsListingOf(catalog, filter, policy, pull, nil)
+}
+
+// The listing using this Sidecar's web search settings when supplied.
+func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, policy *ComputePolicy, pull *InferPull, searchSettings *WebSearchSettings) *InferModelsListing {
 	if filter == nil {
 		filter = &InferModelsFilter{}
 	}
@@ -176,7 +197,49 @@ func InferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		}
 		listing.Entries = append(listing.Entries, listed)
 	}
+	listing.Search = inferModelsSearchEntries(filtered, policy, searchSettings)
 	return listing
+}
+
+// The search section joined with the verified policy's search line and provider disclosures.
+func inferModelsSearchEntries(catalog *InferCatalog, policy *ComputePolicy, settings *WebSearchSettings) []InferModelsSearchEntry {
+	if policy == nil || len(policy.signature) == 0 || len(policy.Search) == 0 {
+		return nil
+	}
+	if settings == nil {
+		settings = DefaultWebSearchSettings()
+	}
+	if _, err := ParseWebSearchPolicyLine(policy.Search, settings); err != nil {
+		return nil
+	}
+	var search []InferModelsSearchEntry
+	for _, entry := range catalog.entries {
+		if entry.Kind != InferCatalogKindSearch || entry.Unavailable != "" || entry.Search == nil || entry.Search.NanoUsdPerSearch <= 0 {
+			continue
+		}
+		disclosure := inferDisclosureLine(policy, entry.DisclosureId())
+		if disclosure == "" {
+			continue
+		}
+		search = append(search, InferModelsSearchEntry{
+			Name:         entry.SearchId(),
+			Provider:     entry.Provider,
+			Label:        entry.Label,
+			UsdPerSearch: inferModelsSearchPrice(entry.Search.NanoUsdPerSearch),
+			Disclosure:   disclosure,
+		})
+	}
+	return search
+}
+
+// A positive catalog price as an exact decimal JSON number in USD.
+func inferModelsSearchPrice(nanoUsd int64) json.Number {
+	const nanoUsdPerUsd = 1_000_000_000
+	price := fmt.Sprintf("%d", nanoUsd/nanoUsdPerUsd)
+	if fraction := nanoUsd % nanoUsdPerUsd; fraction != 0 {
+		price += "." + strings.TrimRight(fmt.Sprintf("%09d", fraction), "0")
+	}
+	return json.Number(price)
 }
 
 // The newest verified compute policy, nil while none is current.
@@ -204,7 +267,7 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	if err != nil {
 		return nil, err
 	}
-	listing := InferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull)
+	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
 	self.publishInferModelsTEE(catalog, filter, listing)
 	return listing, nil
 }
