@@ -605,5 +605,5 @@ func (self *listenersDiscoveryLabels) verifiedDeviceHide() bool {
 	discovery := self.discovery
 	discovery.stateLock.Lock()
 	defer discovery.stateLock.Unlock()
-	return discovery.stateErr == nil && discovery.state != nil && discovery.state.HiddenDevice
+	return discovery.store != nil && discovery.stateErr == nil && discovery.state != nil && discovery.state.HiddenDevice
 }
