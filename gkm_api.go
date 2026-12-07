@@ -77,6 +77,12 @@
 // past base 1 takes the same lock; a joining device's join at its unconfirmed state meets invalid_scope while api's
 // gate lags its admission, and the follower's reads of the config heads, which it needs to stand, take that lock.
 //
+// A store a device holds is reached through the endpoint SetStoreEndpoint swaps in, with no token (owner decision
+// 816). Where its holder is another device that cannot be reached, the transport's dial answers
+// *EvsHolderOfflineError (EVS_HOLDER_OFFLINE; storage_current_remote.go), which a call hands on as it hands any
+// transport error on: unchanged under its route, never retried here and never read as an answer of gkm's, so its
+// callers take gkm as unreachable (KF7) and may read the holder and since when from it (errors.As).
+//
 // Safe for concurrent use.
 
 package sidecar

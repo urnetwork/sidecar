@@ -11,13 +11,20 @@
 //	          process (StorageService.Transport with an InProcess peer, storage_current.go) at StorageServiceUrl. No
 //	          token is minted or sent and a 401 re-mints nothing (PeerAuthenticated): the service judges the caller by
 //	          the peer its stream carries. The api jwt and DPoP proof never reach a store held on a device (I-7).
-//	network   Community, where another device holds the store: closed until the dialer lands (storage-socket); the
-//	          handle answers ErrStorageStoreUnreachable, never the hosted values, so no content of a Community network
-//	          goes to the hosted store.
+//	network   Community, where another device holds the store: every endpoint rides evs/store streams to the holder
+//	          (storage_current_remote.go), with no token, the holder judging the stream's Hello. A leg with no dialer,
+//	          and a store whose Genesis this device cannot name, answer ErrStorageStoreUnreachable, never the hosted
+//	          values, so no content of a Community network goes to the hosted store.
 //
 // Current and InUse (D-EVS-80): Current is where the network's content belongs, from StorageMode; InUse is the store
-// this device's clients use, which follows Current except while a move this device runs is open (BeginStoreMove), and
-// moves at CompleteStoreMove. CurrentStore answers InUse's handle; listeners hear each change of InUse.
+// this device's clients use. InUse moves to another store only at a join (CompleteStoreJoin), at the completion of a
+// move this device runs (BeginStoreMove, CompleteStoreMove), or where a 409 MOVED or local_store_moved is followed to
+// the store Current names (FollowStoreMoved): a re-read of Current alone never moves it between stores, and what a
+// refresh may still change is storage_current_switch.go's. CurrentStore answers InUse's handle; listeners hear each
+// change of InUse.
+//
+// A transport to a store a device holds carries that store's hints beside its routes (StorageHintSource), which the
+// evs component feeds into its generation's push feed.
 package sidecar
 
 import (
@@ -33,8 +40,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A store the handle reaches that this device cannot reach yet: a Community network store another device holds, until
-// the dialer lands, or an island whose service is not open.
+// A store the handle names that this device cannot reach: a network store another device holds on a leg with no
+// dialer or under no Genesis this device can name, another device's island, or an island whose service is not open.
+// A holder that is away is not this: its handle stands, and its calls answer *EvsHolderOfflineError.
 var ErrStorageStoreUnreachable = errors.New("storage store unreachable")
 
 // Names one store: where a network's content lives.
@@ -61,6 +69,7 @@ func (self StorageStoreRef) Equal(other StorageStoreRef) bool {
 	return self.HolderId == nil || *self.HolderId == *other.HolderId
 }
 
+// A copy that shares nothing with self.
 func (self StorageStoreRef) clone() StorageStoreRef {
 	cloned := self
 	if self.HolderId != nil {
@@ -69,6 +78,19 @@ func (self StorageStoreRef) clone() StorageStoreRef {
 	}
 	cloned.GenesisSha256 = bytes.Clone(self.GenesisSha256)
 	return cloned
+}
+
+// A store's hints stream as its transport carries it (§9.9's kind 2; §6.8's Local stores): the transport of a store a
+// device holds, this device's own service in process or another holder over evs/store, answers it, and the evs
+// component feeds its generation's push feed from it (evs_component.go), where gkm's hints and every other subscriber
+// hear the holder's hints as they hear the resident's. The hosted transport is none: hosted hints are api's.
+type StorageHintSource interface {
+	// The holder whose stream the hints come from.
+	HintHolderId() Id
+	// Keeps one hints stream to the holder open into lane, reopening it as it is lost, until ctx ends or stop, which
+	// waits for the stream to close. opened, nil for none, runs as each stream's reset completes, where the device
+	// re-creates its leases (StorageHintDialerArgs.Opened); it must not block.
+	FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (stop func(), err error)
 }
 
 // One service a client reaches: its base url and transport, and on hosted, today's token functions. A
@@ -111,18 +133,22 @@ type StorageStoreHandle struct {
 	err error
 }
 
+// The store the handle reaches.
 func (self *StorageStoreHandle) Ref() StorageStoreRef {
 	return self.ref.clone()
 }
 
+// Where the store's evs routes are reached.
 func (self *StorageStoreHandle) Evs() StorageEndpoint {
 	return self.evs
 }
 
+// Where the store's gkm routes are reached.
 func (self *StorageStoreHandle) Gkm() StorageEndpoint {
 	return self.gkm
 }
 
+// Where the store's authorization log is reached.
 func (self *StorageStoreHandle) Log() StorageEndpoint {
 	return self.log
 }
@@ -176,8 +202,14 @@ func unreachableStoreHandle(ref StorageStoreRef, err error) *StorageStoreHandle 
 // The island's handle, where this leg runs a storage service (storage_current.go); nil on a leg with none.
 var storageIslandStoreHandle func(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreHandle
 
-// The handle for ref: hosted's for hosted, the device's own service for an island this device holds, and an
-// unreachable handle for any store this device cannot reach yet.
+// The handle to a network store another device holds, where this leg dials evs/store (storage_current_remote.go);
+// nil on a leg with no dialer, whose handle stays unreachable.
+var storageRemoteStoreHandle func(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreHandle
+
+// The handle for ref: hosted's for hosted, the device's own service for a store this device holds, the holder's
+// evs/store for a network store another device holds, and an unreachable handle for any store this device cannot
+// reach: another device's island, which admits no other member device's storage calls (§11.13.1's caller row), and
+// any store on a leg that neither serves nor dials one.
 func (self *Sidecar) StoreHandle(ref StorageStoreRef) *StorageStoreHandle {
 	switch ref.Mode {
 	case StorageModeHosted, "":
@@ -194,8 +226,10 @@ func (self *Sidecar) StoreHandle(ref StorageStoreRef) *StorageStoreHandle {
 			// the network store's holder reaches its own service in process, as an island's does
 			return storageIslandStoreHandle(self, ref)
 		}
-		// the dialer to another holder is storage-socket's
-		return unreachableStoreHandle(ref, nil)
+		if identity == nil || ref.HolderId == nil || storageRemoteStoreHandle == nil {
+			return unreachableStoreHandle(ref, nil)
+		}
+		return storageRemoteStoreHandle(self, ref)
 	default:
 		return unreachableStoreHandle(ref, nil)
 	}
@@ -229,11 +263,26 @@ func (self *Sidecar) StorageStoreRefs() (current StorageStoreRef, inUse StorageS
 	return tracker.current.clone(), inUse
 }
 
-// Re-reads Current from StorageMode, moves InUse to it unless a move is open, tells the listeners of a change of
-// InUse, and answers InUse. Called at each CurrentStore, and by whatever changes the mode.
+// Whether the mode is known: api answered the limits, or storage.state kept the last answer's mode. Until then
+// StorageMode reads hosted for want of an answer, which says nothing of where the network's content is.
+func (self *Sidecar) storageModeKnown() bool {
+	if _, ok := self.StorageLimits(); ok {
+		return true
+	}
+	record, err := self.storageStateRecord()
+	return err == nil && record.LastMode != ""
+}
+
+// Re-reads Current from StorageMode, tells the listeners of a change of InUse, and answers InUse. InUse stays on its
+// store whatever Current became, but for what a refresh alone may change (storageRefreshMoves): the first read, the
+// first known mode, and a new name, mode or Genesis of the same holder. Called at each CurrentStore, and by whatever
+// changes the mode.
 func (self *Sidecar) RefreshCurrentStore() StorageStoreRef {
+	// known is read first: an answer that lands between the two reads leaves InUse provisional one refresh longer
+	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	return self.storeTracker().update(&current, nil, false)
+	inUse, _ := self.storeTracker().move(&current, nil, storageSwitchRefresh, known)
+	return inUse
 }
 
 // Opens a move: InUse stays where it is until CompleteStoreMove, whatever Current becomes (D-EVS-80). A person's
@@ -247,15 +296,21 @@ func (self *Sidecar) BeginStoreMove() {
 
 // Ends the open move: InUse becomes Current.
 func (self *Sidecar) CompleteStoreMove() StorageStoreRef {
+	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	return self.storeTracker().update(&current, nil, true)
+	inUse, _ := self.storeTracker().move(&current, nil, storageSwitchComplete, known)
+	return inUse
 }
 
-// Records the genesis chain the device read for the current store; a change is a new store, which the listeners hear.
+// Records the genesis chain the device read from the log of the store its clients use, which the follower reads
+// through CurrentStore; a change is a new store, which the listeners hear. Where Current names that store the
+// Genesis is Current's too. Where Current names another store, as while a move or a join waits, the Genesis is the
+// store in use's alone: Current keeps the one its own join or read gave it (storageSwitchGenesis).
 func (self *Sidecar) SetCurrentStoreGenesis(genesisSha256 []byte) StorageStoreRef {
+	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	current.GenesisSha256 = bytes.Clone(genesisSha256)
-	return self.storeTracker().update(&current, genesisSha256, false)
+	inUse, _ := self.storeTracker().move(&current, genesisSha256, storageSwitchGenesis, known)
+	return inUse
 }
 
 // Adds a listener of InUse's changes, called outside any lock with the new handle, in order of change. The answer
@@ -277,49 +332,112 @@ func (self *Sidecar) AddStoreListener(listener func(*StorageStoreHandle)) func()
 	}
 }
 
+// One listener of InUse's changes, by the id its removal names.
 type storeListenerEntry struct {
 	id       uint64
 	listener func(*StorageStoreHandle)
 }
 
+// A store this Sidecar dials, as its tracker keeps it (storage_current_remote.go's): its link, its streams and its
+// hints stream live until InUse names another store or the Sidecar closes.
+type storageRemote interface {
+	// Whether ref names the store this dials: its holder and its Genesis.
+	serves(ref StorageStoreRef) bool
+	// Ends the link, its idle streams and its hints. Safe to call again.
+	close()
+}
+
+// One Sidecar's Current and InUse, its listeners and the remote stores it dials.
 type storageStoreTracker struct {
 	sidecar weak.Pointer[Sidecar]
 	// serializes the listeners' calls, outside stateLock
 	notifyLock sync.Mutex
 
-	stateLock     sync.Mutex
-	initialized   bool
-	current       StorageStoreRef
-	inUse         StorageStoreRef
+	stateLock   sync.Mutex
+	initialized bool
+	current     StorageStoreRef
+	inUse       StorageStoreRef
+	// InUse was taken while the mode was not known, so the first known Current replaces it (storageRefreshMoves)
+	provisional   bool
 	moving        bool
 	genesisSha256 []byte
 	nextId        uint64
 	listeners     []storeListenerEntry
+	// the remote stores dialed, at most one per store
+	remotes []storageRemote
+	// the remote stores' status source is registered on the Sidecar, once for its life
+	remoteStatus bool
+	// a test's dial of a holder in place of the socket's, nil for the socket's: storage_current_remote.go's
+	// storageRemoteDial, untyped here since this file also builds on the legs that dial no store
+	remoteDial any
 }
 
 // Sets Current, and genesis where given; completes an open move where complete; tells listeners where InUse changed.
+// Current is taken as known.
 func (self *storageStoreTracker) update(current *StorageStoreRef, genesisSha256 []byte, complete bool) StorageStoreRef {
+	reason := storageSwitchRefresh
+	if complete {
+		reason = storageSwitchComplete
+	}
+	inUse, _ := self.move(current, genesisSha256, reason, true)
+	return inUse
+}
+
+// Sets Current, and its Genesis where one is given, and moves InUse to it where reason allows
+// (storage_current_switch.go's rules): tells the listeners where InUse changed, closes the remote stores InUse no
+// longer names, and answers InUse with whether it is Current now. current is Current as currentStoreRef read it, under
+// the Genesis kept so far. known is whether the mode Current was read from is known (storageModeKnown).
+func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool) {
 	self.notifyLock.Lock()
 	defer self.notifyLock.Unlock()
 	self.stateLock.Lock()
-	if genesisSha256 != nil {
-		self.genesisSha256 = bytes.Clone(genesisSha256)
-	}
 	self.current = current.clone()
-	if complete {
+	// the Genesis the follower read is the store in use's: Current's only where Current names that store
+	inUseAlone := false
+	if reason == storageSwitchGenesis {
+		reason = storageSwitchRefresh
+		inUseAlone = self.initialized && !storageSameStore(self.inUse, self.current)
+	}
+	if genesisSha256 != nil && !inUseAlone {
+		self.genesisSha256 = bytes.Clone(genesisSha256)
+		self.current.GenesisSha256 = bytes.Clone(genesisSha256)
+	}
+	if reason == storageSwitchComplete {
 		self.moving = false
 	}
 	changed := false
-	if !self.initialized {
+	switch {
+	case !self.initialized:
 		self.initialized = true
 		self.inUse = self.current.clone()
-	} else if !self.moving && !self.inUse.Equal(self.current) {
+		self.provisional = !known
+	case self.inUse.Equal(self.current):
+		self.provisional = self.provisional && !known
+	case storageSwitchAllowed(self.inUse, self.current, reason, self.moving, self.provisional):
 		self.inUse = self.current.clone()
+		self.provisional = !known
+		changed = true
+	case inUseAlone && genesisSha256 != nil && !bytes.Equal(self.inUse.GenesisSha256, genesisSha256):
+		// the store in use under the Genesis its log gave: a new store to its listeners, and no move to Current
+		self.inUse.GenesisSha256 = bytes.Clone(genesisSha256)
 		changed = true
 	}
 	inUse := self.inUse.clone()
+	atCurrent := self.inUse.Equal(self.current)
 	listeners := make([]storeListenerEntry, len(self.listeners))
 	copy(listeners, self.listeners)
+	closing := []storageRemote{}
+	if changed {
+		kept := self.remotes[:0:0]
+		for _, remote := range self.remotes {
+			if remote.serves(inUse) {
+				kept = append(kept, remote)
+			} else {
+				closing = append(closing, remote)
+			}
+		}
+		self.remotes = kept
+	}
 	self.stateLock.Unlock()
 	if changed {
 		if sidecar := self.sidecar.Value(); sidecar != nil {
@@ -328,8 +446,12 @@ func (self *storageStoreTracker) update(current *StorageStoreRef, genesisSha256 
 				entry.listener(handle)
 			}
 		}
+		// after the listeners swapped their clients to the new store
+		for _, remote := range closing {
+			remote.close()
+		}
 	}
-	return inUse
+	return inUse, atCurrent
 }
 
 var (
