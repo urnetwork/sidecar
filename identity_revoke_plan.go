@@ -141,7 +141,9 @@ type deviceRevokeDerivation struct {
 	// the entry that revoked the target, 0 while it stands
 	revokedAt uint64
 	// the pin the plan was derived at
-	at *bridge.AuthPin
+	at             *bridge.AuthPin
+	targetMemberId Id
+	cloudScope     deviceCloudRevokeScope
 }
 
 // The plan's key item ids.
@@ -176,11 +178,12 @@ type sidecarRevokePlans struct {
 	// oldest first
 	previews []*sidecarRevokePreview
 	// what a landed revocation hands on (identity_revoke_device.go)
-	effects        SidecarRevokeEffects
-	effectsVersion uint64
-	// Once a cloud effect is registered, removing it leaves cloud access unconfirmed.
-	cloudEffectSeen bool
-	cloudAttempts   map[CloudRevokeAttempt]struct{}
+	effects               SidecarRevokeEffects
+	effectsVersion        uint64
+	cloudEffectEnrollment *SidecarIdentity
+	// Removing an effect leaves cloud access unconfirmed in the same enrollment.
+	cloudKnownEnrollment *SidecarIdentity
+	cloudAttempts        map[CloudRevokeAttempt]struct{}
 }
 
 // Keeps a derived plan for RevokeDevice, replacing one of the same PlanId.
@@ -282,11 +285,12 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 
 	plan := &DeviceRevokePlan{SidecarId: sidecarId, Reason: reason, Items: []DeviceRevokeItem{}}
 	derivation := &deviceRevokeDerivation{
-		plan:        plan,
-		reason:      revokeReason,
-		signsRevoke: true,
-		revokedAt:   target.Row.GetRevokedAt(),
-		at:          pin,
+		plan:           plan,
+		reason:         revokeReason,
+		signsRevoke:    true,
+		revokedAt:      target.Row.GetRevokedAt(),
+		at:             pin,
+		targetMemberId: target.MemberId,
 	}
 	standingSinceN := uint64(0)
 	if derivation.revokedAt != 0 {
@@ -458,18 +462,15 @@ func deviceRevokeConfirmationItems(authority SidecarAuthority, memberId Id, held
 // with §5.6's code for every refusal, ErrSidecarDevicesPrecondition while Locked or Unenrolled, and
 // ErrSidecarActNoAuthority while no verified state is installed. Signs nothing; the plan is kept for RevokeDevice.
 func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reason string, lostAt time.Time, sinceN uint64) (*DeviceRevokePlan, error) {
-	identity, err := self.devicesReady()
+	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
 		return nil, err
-	}
-	authority := self.authority()
-	if authority == nil {
-		return nil, ErrSidecarActNoAuthority
 	}
 	derivation, err := self.deriveDeviceRevoke(authority, identity, sidecarId, reason, lostAt, sinceN, false)
 	if err != nil {
 		return nil, err
 	}
+	derivation.cloudScope = cloudScope
 	self.keepRevokePreview(derivation)
-	return self.previewCloudRevoke(ctx, identity.NetworkId, derivation), nil
+	return self.previewCloudRevoke(ctx, derivation), nil
 }

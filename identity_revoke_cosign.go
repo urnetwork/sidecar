@@ -73,6 +73,9 @@ type DeviceRevokeProposal struct {
 	Suspended bool
 	// Set from the log, never by the caller: this device's cosign needs its presence check.
 	Presence bool
+	// The exact revocation and its standing position, for cloud cleanup when this device's cosign completes it.
+	revokeBody []byte
+	revokedAt  uint64
 }
 
 // The plan of the open revocation proposal proposalId names. ErrSidecarRevokeProposalUnknown for any other id;
@@ -116,6 +119,7 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 		Items:      []DeviceRevokeItem{},
 		ProposedAt: row.GetProposedAt(),
 		NotAfter:   time.UnixMilli(row.GetNotAfterMs()),
+		revokeBody: bytes.Clone(row.GetStatement()),
 	}
 	switch revoke.GetReason() {
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST:
@@ -127,6 +131,7 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 	}
 	if target := authority.Admission(targetId); target != nil {
 		plan.MemberId = target.MemberId
+		plan.revokedAt = target.Row.GetRevokedAt()
 	}
 	for _, signer := range row.GetSigners() {
 		plan.Signers = append(plan.Signers, bytes.Clone(signer.GetSigner()))
@@ -158,13 +163,9 @@ func (self *Sidecar) CosignRevokeProposal(ctx context.Context, proposalId []byte
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	identity, err := self.devicesReady()
+	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
 		return nil, err
-	}
-	authority := self.authority()
-	if authority == nil {
-		return nil, ErrSidecarActNoAuthority
 	}
 	plan, err := self.deriveRevokeProposal(authority, identity, proposalId)
 	if err != nil {
@@ -196,6 +197,12 @@ func (self *Sidecar) CosignRevokeProposal(ctx context.Context, proposalId []byte
 	// watched before the post, so the completing entry runs the effects whichever of the post's answer and the
 	// follower's apply comes first
 	watch := &sidecarRevokeWatch{proposalId: bytes.Clone(plan.ProposalId), sidecarId: plan.SidecarId}
+	if self.cloudRevokeOwnsAct(cloudScope, act, authority) {
+		watch.cloud = &deviceCloudRevokeWatch{
+			cloud:     deviceCloudRevoke{scope: cloudScope, targetId: plan.SidecarId, memberId: plan.MemberId, revokedAt: plan.revokedAt},
+			authority: authority, revoke: plan.revokeBody, cosign: act.statements[0].body,
+		}
+	}
 	func() {
 		self.revokePlans.stateLock.Lock()
 		defer self.revokePlans.stateLock.Unlock()
