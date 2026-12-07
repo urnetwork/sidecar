@@ -111,6 +111,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - **For the owner.** Appendix G lists the decisions still yours, first those that cost money, bind URnetwork to another company or are hard to undo, then every open owner question by what it blocks; Appendix H lists where this document changes a position you took before; Appendix I lists the residual risks the design accepts; Appendix J lists what this document changes in FEEDBACK-SYSTEM.md; §19.6 shows what a person can use with nothing new from another company, and what waits on whom. Every other answer and decision stands unless you say otherwise.
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
+- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, and entry 3 (CO-69, CO-70) adds §35.
 
 ## Contents
 

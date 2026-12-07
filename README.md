@@ -13,7 +13,7 @@
 
 End-to-end encrypted infrastructure for agents, storage and mail. It runs on your devices and holds your keys; URnetwork's services see only ciphertext.
 
-The design is in [DESIGN.md](DESIGN.md) for the system, [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) for agents and compute, and [DESIGN-UI.md](DESIGN-UI.md) for the apps.
+The design is in [DESIGN.md](DESIGN.md) for the system, [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) for agents and compute, and [DESIGN-UI.md](DESIGN-UI.md) for the apps. Every change to it since 2026-12-06, fixes included, is in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) and lands in the second pass.
 
 ## Services
 
