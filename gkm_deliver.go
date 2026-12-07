@@ -449,6 +449,150 @@ func (self *GkmGroupClient) DeliverLate(ctx context.Context, repoId Id, recipien
 	return manager.deliverLateInFlow(ctx, recipient)
 }
 
+// How a migration's LATE delivery to one recipient ended (DeliverMigration).
+type GkmMigrationDelivery int
+
+const (
+	// gkm holds a delivery of the newest generation to the recipient: this device's, or another holder's that stood
+	// and was judged
+	GkmMigrationDelivered GkmMigrationDelivery = iota + 1
+	// the recipient is no holder at this device's state as the delivery was judged: it gets none
+	GkmMigrationNoHolder
+	// nothing is written yet and a later call tries again: this device may not hand the generation on at its state,
+	// its state is still below the pin the generation answers to, the recipient has published no key that passes its
+	// check, gkm answered 409 again after the refetch, or gkm refused the delivery (403), as it does one pinned below
+	// gen/<g>'s own pin
+	GkmMigrationWaits
+)
+
+// §10.5's merge row's delivery (D-KEYS-29): one LATE delivery of the newest generation this device holds and judged
+// to recipient, s:<sidecar_id> or d:<delegation_id>, by the deliver row's checks, each judged at this device's newest
+// state as it is made, so a recipient that state no longer holds gets none. It waits no jitter: a migration's driver
+// answers no hint, it carries out the person's confirmed act. A delivery gkm already holds, which a kill left
+// unrecorded, answers delivered again with nothing written twice. What the deliver row answers as a wait, a state
+// below the generation's floor (ErrGkmAuthAhead) and gkm's own refusal of the wrap (ErrGkmWait), waits here too and is
+// no error: one recipient's wait never ends the carry of the others.
+func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, recipient string) (GkmMigrationDelivery, error) {
+	wrapType, recipientId, err := gkmParseHintRecipient(recipient)
+	if err != nil {
+		return 0, err
+	}
+	manager := self.manager(repoId)
+	manager.flowLock.Lock()
+	defer manager.flowLock.Unlock()
+	late, err := manager.lateDeliveryInFlow()
+	if errors.Is(err, ErrGkmAuthAhead) {
+		return GkmMigrationWaits, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if late == nil {
+		return GkmMigrationWaits, nil
+	}
+	held := false
+	switch wrapType {
+	case GkmWrapTypeReader:
+		held = late.holders.Contains(GkmHolderLeaf, recipientId) || late.holders.Contains(GkmHolderAgent, recipientId)
+	case GkmWrapTypeDelegation:
+		_, held = late.holders.DelegationRecipient(recipientId)
+	}
+	if !held {
+		return GkmMigrationNoHolder, nil
+	}
+	outcome, err := manager.deliverLateToInFlow(ctx, late, recipient)
+	if errors.Is(err, ErrGkmWait) {
+		return GkmMigrationWaits, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if outcome == gkmLateDelivered || outcome == gkmLateStood {
+		return GkmMigrationDelivered, nil
+	}
+	return GkmMigrationWaits, nil
+}
+
+// §10.5's merge row's RecoveryWrap (D-KEYS-29): the newest generation this device holds, a moved repo's RK_g, wrapped
+// to memberId's current binding at its own b8 path, as a rebind's re-wrap does (gkm_recovery.go's
+// rewrapRecoveryInFlow), judged at this device's newest state as it is made:
+//
+//	no holder   the member reads the repo by no recovery binding at that state: it gets none
+//	rotated     the group holds a generation past its form's, claimed at this store's pin: that rotation staged every
+//	            reading member's RecoveryWrap, as any rotation does or is refused (D-KEYS-18), and its ladder opens
+//	            RK_g, so the merge owes nothing more
+//	own member  gkm takes a wrap of a generation gen/ already holds from the member's own device alone, so this
+//	            device writes its own member's; a wrap that stands there is an earlier try's
+//	waits       another member's before that rotation, a binding whose key has not reached this device, or a
+//	            generation this device holds no key of: nothing is written, and a later call answers again; the
+//	            first write's rotation (MarkMigrationRotation) covers every member it leaves waiting
+func (self *GkmGroupClient) RecoveryWrapMigration(ctx context.Context, repoId Id, memberId Id) (GkmMigrationDelivery, error) {
+	manager := self.manager(repoId)
+	manager.flowLock.Lock()
+	defer manager.flowLock.Unlock()
+	state, err := self.currentState()
+	if err != nil {
+		return 0, err
+	}
+	pins, err := self.repoPins(repoId)
+	if err != nil {
+		return 0, err
+	}
+	top, err := self.newestHeldGeneration(repoId)
+	if err != nil {
+		return 0, err
+	}
+	rotate := top.generation.Rotate
+	at := self.clock.Now()
+	if generationTime := time.UnixMilli(rotate.GetTimeMs()); at.Before(generationTime) {
+		at = generationTime
+	}
+	holders, err := KeyHolders(state, repoId, at)
+	if err != nil {
+		return 0, err
+	}
+	if !holders.Contains(GkmHolderRecovery, memberId.Bytes()) {
+		return GkmMigrationNoHolder, nil
+	}
+	form, err := self.adoptedForm(repoId)
+	if err != nil {
+		return 0, err
+	}
+	if form != nil && form.groupId == pins.groupId && form.generation < rotate.GetGeneration() && !top.poisoned {
+		return GkmMigrationDelivered, nil
+	}
+	selfRow := state.SidecarRow(self.args.SidecarId)
+	if top.key == nil || top.poisoned || !gkmRowStanding(selfRow) || !bytes.Equal(selfRow.GetMemberId(), memberId.Bytes()) {
+		return GkmMigrationWaits, nil
+	}
+	var recoveryKey *GkmRecoveryKey
+	switch {
+	case self.args.RecoveryKeyAt != nil:
+		recoveryKey, err = self.args.RecoveryKeyAt(state, memberId)
+	case self.args.RecoveryKey != nil:
+		recoveryKey, err = self.args.RecoveryKey(memberId)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if recoveryKey == nil || len(recoveryKey.XwingPublicKey) != gkmXWingPublicKeyByteCount ||
+		len(recoveryKey.BindingKeySha256) != gkmDigestByteCount || !bytes.Equal(recoveryKey.BindingKeySha256, state.Member(memberId).GetRecoveryKeySha256()) {
+		return GkmMigrationWaits, nil
+	}
+	api, err := self.recoveryApi()
+	if err != nil {
+		return 0, err
+	}
+	err = manager.rewrapRecoveryInFlow(ctx, state, api, &GkmRecoveryRebindArgs{MemberId: memberId, New: recoveryKey})
+	switch {
+	case err == nil:
+		return GkmMigrationDelivered, nil
+	case errors.Is(err, ErrGkmWait), errors.Is(err, ErrGkmKeyMissing):
+		return GkmMigrationWaits, nil
+	}
+	return 0, err
+}
+
 // Whether this device is the granting device of a delivery of repoId to recipient at its newest verified state
 // (gkmGrantingSigner). False for a malformed recipient, for this device itself, or with no state.
 func (self *GkmGroupClient) grantingFor(repoId Id, recipient string) bool {
@@ -568,8 +712,15 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 		return nil, nil
 	}
 	rotate := top.generation.Rotate
-	// R2: signed at or past the claim's pin
-	if state.Pin().GetVersion() < rotate.GetAuth().GetVersion() {
+	// R2: signed at or past the claim's pin, or, for a moved repo's ladder generation, whose pin lies in the source
+	// store's log, at or past the form's pin (gkm_rotate.go's movedFloor)
+	floor := rotate.GetAuth()
+	if formFloor, _, moved, err := self.movedFloor(pins, rotate.GetGeneration()); err != nil {
+		return nil, err
+	} else if moved {
+		floor = formFloor
+	}
+	if state.Pin().GetVersion() < floor.GetVersion() {
 		return nil, fmt.Errorf("%w: this state is below gen/%d's pin", ErrGkmAuthAhead, rotate.GetGeneration())
 	}
 	at := client.clock.Now()

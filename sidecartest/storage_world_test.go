@@ -1,0 +1,484 @@
+// The migration engine end to end (storage-migrate-engine; §11.13.1's moves, copy, verify and resume rows; FS-132's
+// M2 direction on T2): the epoch world's repo, on a source evs, moved by a repo admin's sidecar.StorageMigrationEngine
+// to a second, empty evs (the destination store) through its place, /migrate, list and /move routes. The history
+// arrives under its own chain and a fresh reader reads it from the destination; the source ends moved; a write the
+// source took mid-run moves before the free; a kill at every barrier resumes from the record to the same end; a pause
+// stops at the next barrier and Resume finishes; only a confirmed act runs it.
+
+package sidecartest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/gkmservice"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A store of the migration world: its host, cluster and engine.
+type migrateStore struct {
+	host    *FakeHost
+	cluster sidecar.BlobCluster
+	engine  *evsservice.EvsEngine
+}
+
+// The world's current site as a store.
+func (self *epochWorld) currentStore() *migrateStore {
+	return &migrateStore{host: self.host, cluster: self.cluster, engine: self.engine}
+}
+
+// Makes the world's evs the store's.
+func (self *epochWorld) useStore(store *migrateStore) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.host, self.cluster, self.engine = store.host, store.cluster, store.engine
+}
+
+// A second, empty store beside the world's, its groups returned as §19.10's groups row leaves them; the world's evs
+// stays the source's.
+func (self *epochWorld) destinationStore() *migrateStore {
+	source := self.currentStore()
+	self.loseSiteUnplaced(&depositAuthState{networkId: self.networkId, kind: self.kind})
+	destination := self.currentStore()
+	self.useStore(source)
+	return destination
+}
+
+// A transport to one store's engine, whatever the world's current one.
+type migrateTransport struct {
+	store *migrateStore
+}
+
+func (self *migrateTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	self.store.engine.Handler().ServeHTTP(recorder, request)
+	for {
+		started, finished, changed := self.store.engine.StepEights()
+		if started == finished {
+			break
+		}
+		<-changed
+	}
+	return recorder.Result(), nil
+}
+
+// The mover's client of store: label's signer, its own sealed store.
+func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed sidecar.SidecarStore) *sidecar.EvsClient {
+	t := self.t
+	t.Helper()
+	signer := self.signers[label]
+	gkm := self.gkm.Client(signer.SidecarId, signer.Sign)
+	gkm.AuthAdvanced(self.currentView())
+	identity := &sidecar.SidecarIdentity{NetworkId: self.networkId, SidecarId: signer.SidecarId, ClientId: self.clientId, Generation: 1, IdentityPublicKey: signer.PublicKey()}
+	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
+		NetworkId: self.networkId,
+		EvsUrl:    "https://evs.example",
+		Transport: &migrateTransport{store: store},
+		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
+			connectSidecarId := connect.Id(signer.SidecarId)
+			return store.host.Authenticator.Issue(&sidecar.Principal{
+				NetworkId: connect.Id(self.networkId), ClientId: connect.Id(self.clientId), SidecarId: &connectSidecarId,
+				Audience: evsservice.EvsAudience, Scopes: scopes, IssuedAt: self.clock.Now(), ExpiresAt: self.clock.Now().Add(15 * time.Minute),
+			}), nil
+		},
+		Sign:     sidecar.EvsSignFunction(signer.Sign),
+		Identity: func() *sidecar.SidecarIdentity { return identity },
+		Gkm:      gkm,
+		Store:    sealed,
+		Config:   func() sidecar.GkmAuthView { return self.currentView() },
+		Clock:    &epochDeviceClock{clock: self.clock},
+		Log:      sidecar.NewNoopLogger(),
+		Settings: sidecar.DefaultEvsSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return client
+}
+
+// The migration world: the epoch world's record repo with a small and a large entry, its admin w, a destination.
+type migrateWorld struct {
+	*epochWorld
+	writer      *epochDevice
+	source      *migrateStore
+	destination *migrateStore
+	// the mover's records, which outlive an engine
+	records     sidecar.SidecarStore
+	migrationId sidecar.Id
+	holderId    sidecar.Id
+}
+
+func newMigrateWorld(t *testing.T) *migrateWorld {
+	t.Helper()
+	world, writer, _ := newMirrorWorld(t)
+	mirrorWorldAdmin(world, "w")
+	migrate := &migrateWorld{
+		epochWorld: world, writer: writer, source: world.currentStore(), destination: world.destinationStore(),
+		records: NewFakeStore().Root(), migrationId: sidecar.NewId(), holderId: sidecar.NewId(),
+	}
+	migrate.formGroup()
+	return migrate
+}
+
+// The groups step as gkm's migrate route leaves it: the source's gkm objects of the repo, its GroupForm and its group's,
+// on the destination byte for byte, create-once.
+func (self *migrateWorld) copyGroups(ctx context.Context, migrationId sidecar.Id, source sidecar.StorageStoreRef, destination sidecar.StorageStoreRef, repoId sidecar.Id) error {
+	for startAfter := ""; ; {
+		objects, more, err := self.source.cluster.List(ctx, "gkm/", startAfter, 1000)
+		if err != nil {
+			return err
+		}
+		for _, info := range objects {
+			object, err := self.source.cluster.Get(ctx, info.Key)
+			if err != nil {
+				return err
+			}
+			body, err := readAllAndClose(object)
+			if err != nil {
+				return err
+			}
+			if _, err := self.destination.cluster.PutIfNoneMatch(ctx, info.Key, body, nil); err != nil && !errors.Is(err, sidecar.ErrBlobPrecondition) {
+				return err
+			}
+			startAfter = info.Key
+		}
+		if !more {
+			return nil
+		}
+	}
+}
+
+// The source's GroupForm of the repo, as a real gkm keeps it beside the group (the fake gkm keeps none).
+func (self *migrateWorld) formGroup() {
+	t := self.t
+	groupId, generation, ok := self.gkm.Newest(self.repoId)
+	if !ok {
+		t.Fatal("the fake gkm holds no group of the repo")
+	}
+	formBody, err := proto.Marshal(&protocol.GroupForm{RepoId: self.repoId.Bytes(), GroupId: groupId.Bytes(), Generation: generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := self.signers["w"].Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, formBody, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formBytes, err := proto.Marshal(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := self.source.cluster.PutIfNoneMatch(self.ctx, gkmservice.GkmFormKey(self.repoId, 1), formBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A mover's engine over the world's records, as a restarted device's: fresh clients, the same records.
+func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sidecar.Id, sidecar.Id) error) *sidecar.StorageMigrationEngine {
+	self.t.Helper()
+	sourceClient := self.migrateClient("w", self.source, NewFakeStore().Root())
+	destinationClient := self.migrateClient("w", self.destination, NewFakeStore().Root())
+	engine, err := sidecar.NewStorageMigrationEngine(&sidecar.StorageMigrationEngineArgs{
+		Store: self.records,
+		Client: func(ctx context.Context, ref sidecar.StorageStoreRef) (*sidecar.EvsClient, error) {
+			if ref.Mode == sidecar.StorageModeHosted {
+				return sourceClient, nil
+			}
+			return destinationClient, nil
+		},
+		Room:    func(ctx context.Context, ref sidecar.StorageStoreRef) (int64, error) { return 1 << 40, nil },
+		Groups:  self.copyGroups,
+		Barrier: barrier,
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return engine
+}
+
+// Proposes the hosted store's repo moved to the holder's island (a downgrade's).
+func (self *migrateWorld) propose(engine *sidecar.StorageMigrationEngine) {
+	self.t.Helper()
+	holderId := self.holderId
+	_, err := engine.Propose(self.ctx, &sidecar.StorageMigrationProposal{
+		MigrationId:  self.migrationId,
+		Reason:       sidecar.SidecarMigrationDowngrade,
+		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted},
+		Destinations: []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeIsland, HolderId: &holderId}},
+		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: self.repoId, Admin: true}},
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// repo/ on store.
+func (self *migrateWorld) repoState(store *migrateStore) protocol.EvsRepoState {
+	self.t.Helper()
+	object, err := store.cluster.Get(self.ctx, evsservice.RepoKey(self.repoId))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	stored, err := readAllAndClose(object)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	repo := &protocol.EvsRepoObject{}
+	if err := proto.Unmarshal(stored, repo); err != nil {
+		self.t.Fatal(err)
+	}
+	return repo.GetState()
+}
+
+// The end every run reaches: done, the destination active and read by a fresh reader, the source moved.
+func (self *migrateWorld) checkMoved(migration *sidecar.SidecarMigration, paths map[string][]byte) {
+	t := self.t
+	t.Helper()
+	if migration.State != sidecar.SidecarMigrationDone {
+		t.Fatalf("the migration ended %s (%s)", migration.State, migration.Error)
+	}
+	if state := self.repoState(self.destination); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("the destination's repo/ is %s", state)
+	}
+	if state := self.repoState(self.source); state != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("the source's repo/ is %s", state)
+	}
+	self.useStore(self.destination)
+	defer self.useStore(self.source)
+	reader := self.device("r", nil)
+	for path, want := range paths {
+		got, _, err := reader.read(path)
+		if err != nil {
+			t.Fatalf("%s from the destination: %v", path, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s from the destination: %d bytes, wanted %d", path, len(got), len(want))
+		}
+	}
+}
+
+func migrateWorldPaths() map[string][]byte {
+	return map[string][]byte{
+		"ledger/a": bytes.Repeat([]byte("an entry of the ledger; "), 300),
+		"ledger/b": bytes.Repeat([]byte("a larger entry; "), 20000),
+	}
+}
+
+func TestStorageMigrateMovesAHostedRepoToAnIsland(t *testing.T) {
+	world := newMigrateWorld(t)
+	paths := migrateWorldPaths()
+	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierCopy {
+			// a write the source takes mid-run, before the cut-over, moves in the final round
+			mid := []byte("written while the copy ran")
+			if _, err := world.writer.write("ledger/mid", mid); err != nil {
+				return err
+			}
+			paths["ledger/mid"] = mid
+		}
+		return nil
+	})
+	world.propose(engine)
+	if 1 != len(engine.Pending()) {
+		t.Fatalf("the bar shows %d repos before the start", len(engine.Pending()))
+	}
+	migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, paths)
+	if repo := migration.Repos[0]; repo.ObjectCount == 0 || repo.ByteCount < int64(len(paths["ledger/b"])/4) {
+		t.Fatalf("the inventory counted %d objects, %d bytes", repo.ObjectCount, repo.ByteCount)
+	}
+	if pending := engine.Pending(); len(pending) != 0 {
+		t.Fatalf("the bar shows %d repos once done", len(pending))
+	}
+	// after the cut-over, the source takes no push: 409 MOVED
+	if _, err := world.writer.write("ledger/late", []byte("too late")); err == nil {
+		t.Fatal("the moved source took a push")
+	}
+}
+
+func TestStorageMigrateRefusesAnUnconfirmedAct(t *testing.T) {
+	world := newMigrateWorld(t)
+	engine := world.engine(nil)
+	world.propose(engine)
+	for _, origin := range []sidecar.SidecarActOrigin{sidecar.SidecarActMcp, sidecar.SidecarActHook, sidecar.SidecarActUnconfirmed} {
+		if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, origin); !errors.Is(err, sidecar.ErrStorageRefused) {
+			t.Fatalf("origin %d started: %v", origin, err)
+		}
+		if _, err := engine.Pause(world.migrationId, origin); !errors.Is(err, sidecar.ErrStorageRefused) {
+			t.Fatalf("origin %d paused: %v", origin, err)
+		}
+		if _, err := engine.Resume(world.ctx, world.migrationId, origin); !errors.Is(err, sidecar.ErrStorageRefused) {
+			t.Fatalf("origin %d resumed: %v", origin, err)
+		}
+		if _, err := engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationSkip, origin); !errors.Is(err, sidecar.ErrStorageRefused) {
+			t.Fatalf("origin %d resolved: %v", origin, err)
+		}
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("a refused act moved the source to %s", state)
+	}
+}
+
+// Killed after the inventory, each copy, each verification, between the last verification and the free, and
+// mid-free: a restarted engine resumes from the record to the same end.
+func TestStorageMigrateResumesAfterAKillAtEveryBarrier(t *testing.T) {
+	for _, at := range []sidecar.StorageMigrateBarrier{
+		sidecar.StorageMigrateBarrierInventory, sidecar.StorageMigrateBarrierCopy, sidecar.StorageMigrateBarrierFinal,
+		sidecar.StorageMigrateBarrierVerify, sidecar.StorageMigrateBarrierActivate, sidecar.StorageMigrateBarrierFree,
+	} {
+		t.Run(string(at), func(t *testing.T) {
+			world := newMigrateWorld(t)
+			killed := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+				if barrier == at {
+					return sidecar.StorageMigrateKill(barrier)
+				}
+				return nil
+			})
+			world.propose(killed)
+			if _, err := killed.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(at)) {
+				t.Fatalf("the kill at %s: %v", at, err)
+			}
+			restarted := world.engine(nil)
+			held, err := restarted.Get(world.migrationId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if held.State != sidecar.SidecarMigrationRunning {
+				t.Fatalf("the record after the kill reads %s", held.State)
+			}
+			if pending := restarted.Pending(); len(pending) != 1 {
+				t.Fatalf("the bar shows %d repos after the kill", len(pending))
+			}
+			migration, err := restarted.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.checkMoved(migration, migrateWorldPaths())
+		})
+	}
+}
+
+func TestStorageMigratePausesAtTheNextBarrierAndResumes(t *testing.T) {
+	world := newMigrateWorld(t)
+	var engine *sidecar.StorageMigrationEngine
+	engine = world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierCopy {
+			if _, err := engine.Pause(migrationId, sidecar.SidecarActConfirmed); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	world.propose(engine)
+	paused, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused.State != sidecar.SidecarMigrationPaused || paused.Repos[0].Step != sidecar.SidecarMigrationStepCopied {
+		t.Fatalf("paused at %s, step %s", paused.State, paused.Repos[0].Step)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("the paused source is %s", state)
+	}
+	if pending := engine.Pending(); len(pending) != 1 || pending[0].State != sidecar.SidecarMigrationPaused {
+		t.Fatalf("the bar shows %v while paused", pending)
+	}
+	migration, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
+}
+
+// A destination object that differs stops the repo naming it, the source back to active and untouched, nothing freed;
+// the person's retry moves it once the destination's copy is mended.
+func TestStorageMigrateMismatchStopsTheRepoAndLeavesTheSource(t *testing.T) {
+	world := newMigrateWorld(t)
+	corrupted := ""
+	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier != sidecar.StorageMigrateBarrierFinal || corrupted != "" {
+			return nil
+		}
+		// a slot of the destination's copy turned to other bytes
+		objects, _, err := world.destination.cluster.List(world.ctx, "slot/", "", 1)
+		if err != nil || len(objects) != 1 {
+			return errors.New("no destination slot to corrupt")
+		}
+		corrupted = objects[0].Key
+		if err := world.destination.cluster.Delete(world.ctx, corrupted); err != nil {
+			return err
+		}
+		_, err = world.destination.cluster.PutIfNoneMatch(world.ctx, corrupted, []byte("other bytes"), nil)
+		return err
+	})
+	world.propose(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migration.State != sidecar.SidecarMigrationClashed || len(migration.Clashes) != 1 || migration.Clashes[0].Reason != sidecar.SidecarMigrationClashMismatch {
+		t.Fatalf("the mismatch left %s with clashes %v", migration.State, migration.Clashes)
+	}
+	if !strings.HasPrefix(migration.Repos[0].MismatchKey, "slot/") {
+		t.Fatalf("the clash names %q", migration.Repos[0].MismatchKey)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("the source after the mismatch is %s", state)
+	}
+	if _, err := world.writer.write("ledger/after", []byte("the source takes writes again")); err != nil {
+		t.Fatalf("the source after the mismatch: %v", err)
+	}
+	if _, err := engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationSkip, sidecar.SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := engine.Get(world.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped.State != sidecar.SidecarMigrationDone || skipped.Repos[0].Step != sidecar.SidecarMigrationStepSkipped {
+		t.Fatalf("the skip left %s, step %s", skipped.State, skipped.Repos[0].Step)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("the skipped repo's source is %s", state)
+	}
+}
+
+// FS-132's 20 MiB file: its segments stream through the mirror's bounded reads and arrive whole.
+func TestStorageMigrateMovesATwentyMiBFile(t *testing.T) {
+	world := newMigrateWorld(t)
+	paths := migrateWorldPaths()
+	large := make([]byte, 20*1024*1024)
+	for i := range large {
+		large[i] = byte(i*7 + i/4096)
+	}
+	if _, err := world.writer.write("ledger/large", large); err != nil {
+		t.Fatal(err)
+	}
+	paths["ledger/large"] = large
+	engine := world.engine(nil)
+	world.propose(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, paths)
+	if migration.Repos[0].ByteCount < int64(len(large)) {
+		t.Fatalf("the inventory counted %d bytes", migration.Repos[0].ByteCount)
+	}
+}
