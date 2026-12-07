@@ -15,7 +15,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -328,6 +330,38 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 		if err == nil || answer != nil {
 			t.Errorf("%s: %+v %v", name, answer, err)
 		}
+	}
+}
+
+// The Sidecar's post reads its stream's denial at the peer store's step 6, SR_DENIED as ErrSocketDenied, as the peer
+// reached and refusing this device (errIslandPairingDenied), which ends a hand-off at its count, whether the dial's
+// error or the transport's carries it; every other failure, no listener, busy, unavailable or a stream that did not
+// open, is the peer away.
+func TestStoragePairRoutePostReadsADeniedStreamAsARefusal(t *testing.T) {
+	denied := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketDenied}}
+	for name, errs := range map[string][2]error{
+		"the dial's":      {fmt.Errorf("the transport: %w", errors.New("dial failed")), denied},
+		"the transport's": {fmt.Errorf("the transport: %w", denied), nil},
+		"both":            {denied, denied},
+	} {
+		err := islandPairingPostErr(errs[0], errs[1])
+		if !errors.Is(err, errIslandPairingDenied) || !errors.Is(err, errs[0]) {
+			t.Errorf("a denial in %s error reads %v", name, err)
+		}
+		// beneath the engine's sentinel, as its post wraps it
+		if wrapped := islandPairingErr(ErrIslandPairingOffline, "", err); !errors.Is(wrapped, errIslandPairingDenied) || wrapped.Error() != ErrIslandPairingOffline.Error() {
+			t.Errorf("a denial in %s error, wrapped, reads %v", name, wrapped)
+		}
+	}
+	for _, other := range []error{ErrSocketNoListener, ErrSocketBusy, ErrSocketUnavailable, ErrSocketQuota} {
+		dialErr := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: other}}
+		if err := islandPairingPostErr(dialErr, dialErr); errors.Is(err, errIslandPairingDenied) || !errors.Is(err, other) {
+			t.Errorf("%v reads %v", other, err)
+		}
+	}
+	away := errors.New("the stream did not open")
+	if err := islandPairingPostErr(away, nil); err != away {
+		t.Errorf("a stream that did not open reads %v", err)
 	}
 }
 

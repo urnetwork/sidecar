@@ -158,10 +158,22 @@ func (self *PairingNet) Advance(timeout time.Duration) {
 // Waits until a timer due exactly timeout from now stands on the net's clock, or ctx ends: the barrier a retry loop
 // parks at, so a test moves the clock past it only once the loop waits there.
 func (self *PairingNet) AwaitTimer(ctx context.Context, timeout time.Duration) error {
+	return self.AwaitTimers(ctx, timeout, 1)
+}
+
+// Waits until count timers due exactly timeout from now stand on the net's clock, or ctx ends: the barrier count
+// retry loops park at, as two islands' hand-offs do.
+func (self *PairingNet) AwaitTimers(ctx context.Context, timeout time.Duration, count int) error {
 	for {
 		pending, added := self.args.Clock.WatchTimers()
 		due := self.args.Clock.Now().Add(timeout)
-		if slices.ContainsFunc(pending, func(at time.Time) bool { return at.Equal(due) }) {
+		found := 0
+		for _, at := range pending {
+			if at.Equal(due) {
+				found += 1
+			}
+		}
+		if count <= found {
 			return nil
 		}
 		select {

@@ -6,7 +6,8 @@
 // showing one number; U stays unpaired and reaches nothing; a bit-5 device takes the reach answer and no evs, gkm or
 // log route; a substituted key gives two numbers and a mismatch cancels both; a kill before filing leaves no
 // admission and the pairing runs again; a tagged client, Pro and a network store are refused; an unpairing is handed
-// off, retried while the peer is away, and ends both directions.
+// off, retried while the peer is away, and ends both directions; and two unpairings at once, each store refusing the
+// device it revoked, end both hand-offs.
 
 package sidecartest
 
@@ -47,6 +48,7 @@ func newPairingNetTest(t *testing.T) *pairingNetTest {
 	clock := NewFakeClock(DefaultClockStart())
 	net, err := NewPairingNet(ctx, &PairingNetArgs{Clock: clock, Settings: &sidecar.SidecarStoragePairingSettings{
 		PairingOpenTimeout: 5 * time.Minute, EndedRetention: time.Hour, UnpairRetryInterval: pairingNetTestRetryInterval,
+		UnpairRefusedTryCount: 3,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -598,5 +600,68 @@ func TestPairingNetUnpairHandsOffAndEndsBothDirections(t *testing.T) {
 	}
 	if d.LogPosition() != 3 || e.LogPosition() != 3 {
 		t.Fatalf("the logs moved to %d and %d", d.LogPosition(), e.LogPosition())
+	}
+}
+
+// D and E unpair each other at once, each away from the other: each store's classifier then refuses the device its log
+// revoked every route, the pairing route included, so neither hand-off lands. From each peer's first refusal on, the
+// third try ends each hand-off, the first to end leaving evs/store; both logs keep their revocation, each island
+// refuses the other, and neither stays listed.
+func TestPairingNetConcurrentUnpairsEndBothHandOffs(t *testing.T) {
+	test := newPairingNetTest(t)
+	d, e := test.island("d"), test.island("e")
+	test.pair(d, e)
+	// both pairing windows close: only the pairing and its hand-offs keep the islands listed
+	test.net.Advance(6 * time.Minute)
+	e.SetOffline(true)
+	if err := d.Pairing().Unpair(test.ctx, e.SidecarId()); err != nil {
+		t.Fatal(err)
+	}
+	if err := test.net.AwaitTimer(test.ctx, pairingNetTestRetryInterval); err != nil {
+		t.Fatalf("D's hand-off never parked at its retry: %v", err)
+	}
+	e.SetOffline(false)
+	d.SetOffline(true)
+	if err := e.Pairing().Unpair(test.ctx, d.SidecarId()); err != nil {
+		t.Fatal(err)
+	}
+	if err := test.net.AwaitTimers(test.ctx, pairingNetTestRetryInterval, 2); err != nil {
+		t.Fatalf("the two hand-offs never parked at their retry: %v", err)
+	}
+	d.SetOffline(false)
+	for _, pair := range [][2]*PairingIsland{{d, e}, {e, d}} {
+		if _, standing, revoked := pair[0].Admission(pair[1].SidecarId()); standing || !revoked || pair[0].LogPosition() != 3 {
+			t.Fatalf("%s's log after its unpairing: standing %t, revoked %t, at %d", pair[0].Name(), standing, revoked, pair[0].LogPosition())
+		}
+		// the refusal each try meets: the store's own 403, the route never reached
+		if status, body := test.request(pair[0], pair[1], http.MethodPost, sidecar.StorageStorePairRoute, `{"form":"unpair"}`); status != http.StatusForbidden || strings.Contains(string(body), "STORAGE_") {
+			t.Fatalf("%s's form at %s's store: %d %s", pair[0].Name(), pair[1].Name(), status, body)
+		}
+	}
+	for try := 1; try <= 3; try++ {
+		test.net.Advance(pairingNetTestRetryInterval)
+		if try < 3 {
+			if err := test.net.AwaitTimers(test.ctx, pairingNetTestRetryInterval, 2); err != nil {
+				t.Fatalf("the hand-offs never parked again after try %d: %v", try, err)
+			}
+		}
+	}
+	for _, pair := range [][2]*PairingIsland{{d, e}, {e, d}} {
+		island, peer := pair[0], pair[1]
+		if err := island.Pairing().Await(test.ctx, func() bool {
+			listed := test.pairing(island, peer)
+			return listed != nil && !listed.HandOffPending && !island.Listed()
+		}); err != nil {
+			t.Fatalf("%s's refused hand-off never ended: %v", island.Name(), err)
+		}
+		if listed := test.pairing(island, peer); listed.State != sidecar.IslandPairingEnded || listed.UnpairedByPeer {
+			t.Fatalf("%s's listing after the refused hand-off: %+v", island.Name(), listed)
+		}
+		if !island.Pairing().PeerRefused(peer.SidecarId()) {
+			t.Fatalf("%s no longer refuses the device it unpaired", island.Name())
+		}
+		if _, standing, revoked := island.Admission(peer.SidecarId()); standing || !revoked || island.LogPosition() != 3 {
+			t.Fatalf("%s's log after the hand-offs: standing %t, revoked %t, at %d", island.Name(), standing, revoked, island.LogPosition())
+		}
 	}
 }

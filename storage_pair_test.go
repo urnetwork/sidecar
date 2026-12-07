@@ -102,22 +102,41 @@ func (self *islandPairTestClock) advance(timeout time.Duration) {
 // Waits until a timer due within timeout stands: the barrier a retry loop parks at.
 func (self *islandPairTestClock) awaitTimerWithin(t *testing.T, timeout time.Duration) {
 	t.Helper()
+	self.awaitTimers(t, 1, timeout)
+}
+
+// Waits until count timers due within timeout stand: the barrier count retry loops park at.
+func (self *islandPairTestClock) awaitTimers(t *testing.T, count int, timeout time.Duration) {
+	t.Helper()
 	guard := time.After(testClockCheckGuardTimeout)
 	for {
+		found := self.timersWithin(timeout)
 		self.stateLock.Lock()
-		limit := self.current.Add(timeout)
-		found := slices.ContainsFunc(self.timers, func(timer *islandPairTestTimer) bool { return !timer.at.After(limit) })
 		added := self.added
 		self.stateLock.Unlock()
-		if found {
+		if count <= found {
 			return
 		}
 		select {
 		case <-added:
 		case <-guard:
-			t.Fatal("no timer was set")
+			t.Fatalf("%d of %d timers were set", found, count)
 		}
 	}
+}
+
+// How many timers are due within timeout.
+func (self *islandPairTestClock) timersWithin(timeout time.Duration) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	limit := self.current.Add(timeout)
+	found := 0
+	for _, timer := range self.timers {
+		if !timer.at.After(limit) {
+			found += 1
+		}
+	}
+	return found
 }
 
 // Puts a real Sidecar on a Community island whose own store's log is the test's scripted post, as the device's storage
@@ -169,6 +188,10 @@ type islandPairTestIsland struct {
 	retired    bool
 	// the device is off the network: every post to it fails
 	offline bool
+	// how this island's store meets a device its config revoked, as §6.4's local stores rule has it: "" lets the
+	// route answer it; islandPairTestDenied denies its stream at step 6; islandPairTestRefused answers 403 with no
+	// route's body
+	storeRefusesRevoked string
 	// the key this island's streams "verify" for a peer in place of the peer's own, as it dials the peer and as the
 	// peer dials it: a key substituted on the way
 	substituted map[Id][]byte
@@ -176,11 +199,19 @@ type islandPairTestIsland struct {
 	holdCount   int
 	fileCount   int
 	fileErr     error
-	revokes     map[Id][]byte
-	records     map[string][]byte
-	posted      []string
-	changes     chan struct{}
+	// keeping an unpairing fails with it
+	keepErr error
+	revokes map[Id][]byte
+	records map[string][]byte
+	posted  []string
+	changes chan struct{}
 }
+
+// How an island's store meets a device its config revoked (islandPairTestIsland.storeRefusesRevoked).
+const (
+	islandPairTestDenied  = "denied"
+	islandPairTestRefused = "refused"
+)
 
 // A held admission of a islandPairTestIsland: filing it admits the peer in the island's config.
 type islandPairTestHeld struct {
@@ -243,7 +274,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 	return islandPairingDeps{
 		clock: world.clock,
 		settings: func() *SidecarStoragePairingSettings {
-			return &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: time.Hour, UnpairRetryInterval: 30 * time.Second}
+			return &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: time.Hour, UnpairRetryInterval: 30 * time.Second, UnpairRefusedTryCount: 3}
 		},
 		self: func() (Id, Id, []byte, error) {
 			return world.networkId, self.sidecarId, self.key.PublicKey(), nil
@@ -302,6 +333,10 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			offline := peer.offline
 			seen := peer.substituted[self.sidecarId]
 			engine := peer.engine
+			refusal := ""
+			if peer.admissions[self.sidecarId].revoked {
+				refusal = peer.storeRefusesRevoked
+			}
 			peer.stateLock.Unlock()
 			self.stateLock.Lock()
 			self.posted = append(self.posted, request.Form)
@@ -313,10 +348,18 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			if seen == nil {
 				seen = self.key.PublicKey()
 			}
-			answer := engine.serve(ctx, &islandPairingPeer{clientId: self.clientId, sidecarId: self.sidecarId, identityPublicKey: seen}, request)
 			if verified == nil {
 				verified = peer.key.PublicKey()
 			}
+			switch refusal {
+			case islandPairTestDenied:
+				// as the Sidecar's post reads a socket dial's SR_DENIED (islandPairingPostErr)
+				return nil, islandPairingErr(errIslandPairingDenied, "", errors.New("socket dial denied"))
+			case islandPairTestRefused:
+				// as postIslandPairingForm reads the store's own 403
+				return &islandPairingPosted{answer: &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}, clientId: peer.clientId, identityPublicKey: verified}, nil
+			}
+			answer := engine.serve(ctx, &islandPairingPeer{clientId: self.clientId, sidecarId: self.sidecarId, identityPublicKey: seen}, request)
 			return &islandPairingPosted{answer: answer, clientId: peer.clientId, identityPublicKey: verified}, nil
 		},
 		candidates: func(ctx context.Context) ([]*IslandPairingCandidate, error) {
@@ -349,6 +392,9 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 		keepUnpair: func(prefix string, peerId Id, signed []byte) error {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.keepErr != nil {
+				return self.keepErr
+			}
 			self.records[prefix+peerId.String()] = bytes.Clone(signed)
 			return nil
 		},
@@ -421,6 +467,27 @@ func (self *islandPairTestIsland) await(what string, done func() bool) {
 			self.world.t.Fatalf("%s never happened", what)
 		}
 	}
+}
+
+// Takes the device off the network, or brings it back.
+func (self *islandPairTestIsland) setOffline(offline bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.offline = offline
+}
+
+// What the island's config holds of peer.
+func (self *islandPairTestIsland) admission(peer *islandPairTestIsland) islandPairingAdmission {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.admissions[peer.sidecarId]
+}
+
+// How many forms the island has posted.
+func (self *islandPairTestIsland) postedCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.posted)
 }
 
 func (self *islandPairTestIsland) open() {
@@ -1038,6 +1105,146 @@ func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
 	}
 }
 
+// Both persons unpair at once, each device away from the other: each island's store then refuses the device it
+// revoked every stream (here at step 6, SR_DENIED), so neither hand-off can land. From each peer's first refusal on,
+// UnpairRefusedTryCount tries end each hand-off, the first to end leaving evs/store and the other's last tries finding
+// it gone; both records are dropped, both revocations stand and each island refuses the other.
+func TestStoragePairConcurrentUnpairsEndAtTheStoresDenials(t *testing.T) {
+	islandPairTestConcurrentUnpairs(t, islandPairTestDenied)
+}
+
+// As above, the stores refusing the revoked device with their own 403 in place of a denied stream.
+func TestStoragePairConcurrentUnpairsEndAtTheStoresRefusals(t *testing.T) {
+	islandPairTestConcurrentUnpairs(t, islandPairTestRefused)
+}
+
+// a and b, paired, unpair each other at once, their stores meeting a revoked device as refusal says.
+func islandPairTestConcurrentUnpairs(t *testing.T, refusal string) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestPair(t, a, b)
+	// both pairing windows close: only the pairing and its hand-offs keep the islands listed
+	world.clock.advance(6 * time.Minute)
+	a.stateLock.Lock()
+	a.storeRefusesRevoked = refusal
+	a.stateLock.Unlock()
+	b.stateLock.Lock()
+	b.storeRefusesRevoked = refusal
+	b.stateLock.Unlock()
+	// each unpairs the other while the other is away: both revocations file, and both hand-offs wait
+	b.setOffline(true)
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	b.setOffline(false)
+	a.setOffline(true)
+	if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimers(t, 2, 30*time.Second)
+	a.setOffline(false)
+	if a.admission(b).standing || b.admission(a).standing || !a.admission(b).revoked || !b.admission(a).revoked {
+		t.Fatal("an unpairing filed no revocation")
+	}
+	// both back: each try reaches the peer, whose store refuses this device, and the third try from there ends each
+	for try := 1; try <= 3; try++ {
+		world.clock.advance(30 * time.Second)
+		if try < 3 {
+			world.clock.awaitTimers(t, 2, 30*time.Second)
+		}
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		island.await("the refused hand-off's end", func() bool {
+			island.stateLock.Lock()
+			defer island.stateLock.Unlock()
+			return len(island.records) == 0 && !island.listening
+		})
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		peer := b
+		if island == b {
+			peer = a
+		}
+		if listed := island.pairingOf(peer); listed.State != IslandPairingEnded || listed.HandOffPending || listed.UnpairedByPeer {
+			t.Fatalf("the listing after the refused hand-off: %+v", listed)
+		}
+		if !island.engine.peerRefused(peer.sidecarId) || island.admission(peer).standing {
+			t.Fatal("an island readmits the peer it unpaired")
+		}
+	}
+	// nothing goes on: no retry stands, and a later minute posts nothing
+	if pending := world.clock.timersWithin(time.Hour); pending != 0 {
+		t.Fatalf("%d timers stand after both hand-offs ended", pending)
+	}
+	posted := a.postedCount() + b.postedCount()
+	world.clock.advance(time.Minute)
+	if after := a.postedCount() + b.postedCount(); after != posted {
+		t.Fatalf("a hand-off went on after its end: %d posts, then %d", posted, after)
+	}
+}
+
+// A hand-off goes on while the peer is never reached, however long it is away, and past its STORAGE_PAIR_FAILED
+// answers, the peer unable to keep it; a refusal under the count passes, and the next try lands.
+func TestStoragePairHandOffOutlastsAnAwayPeer(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestPair(t, a, b)
+	world.clock.advance(6 * time.Minute)
+	b.setOffline(true)
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	// away for more tries than end a refused hand-off
+	for try := 0; try < 6; try++ {
+		world.clock.awaitTimerWithin(t, 30*time.Second)
+		world.clock.advance(30 * time.Second)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	if listed := a.pairingOf(b); !listed.HandOffPending {
+		t.Fatalf("the hand-off ended while the peer was away: %+v", listed)
+	}
+	// back, but unable to keep the unpairing: STORAGE_PAIR_FAILED goes again
+	b.stateLock.Lock()
+	b.offline = false
+	b.keepErr = errors.New("the core namespace is full")
+	b.stateLock.Unlock()
+	for try := 0; try < 4; try++ {
+		world.clock.advance(30 * time.Second)
+		world.clock.awaitTimerWithin(t, 30*time.Second)
+	}
+	if listed := a.pairingOf(b); !listed.HandOffPending {
+		t.Fatalf("the hand-off ended at the peer's failures: %+v", listed)
+	}
+	// one refusal, as from a peer whose limits are not read yet, then the next try lands
+	b.stateLock.Lock()
+	b.keepErr = nil
+	b.allowedErr = islandPairingErr(ErrIslandPairingRefused, "no limits read yet", nil)
+	b.stateLock.Unlock()
+	world.clock.advance(30 * time.Second)
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	if listed := a.pairingOf(b); !listed.HandOffPending {
+		t.Fatalf("the hand-off ended at one refusal: %+v", listed)
+	}
+	b.stateLock.Lock()
+	b.allowedErr = nil
+	b.stateLock.Unlock()
+	world.clock.advance(30 * time.Second)
+	a.await("the hand-off", func() bool {
+		a.stateLock.Lock()
+		defer a.stateLock.Unlock()
+		return a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()] == nil
+	})
+	b.stateLock.Lock()
+	taken := b.records[sidecarUnpairedByPrefix+a.sidecarId.String()] != nil
+	b.stateLock.Unlock()
+	if !taken || !b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("the receiver did not take the unpairing")
+	}
+}
+
 // The route's unpair form takes only a Signed SidecarRevoke{unpaired} of this device under the key the peer's Hello
 // verified, from a device this island is paired with.
 func TestStoragePairUnpairFormIsVerified(t *testing.T) {
@@ -1292,5 +1499,25 @@ func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 	state := sidecar.StorageStatus()
 	if state.Paired != 1 {
 		t.Fatalf("the status counts %d paired", state.Paired)
+	}
+	// the peer hands its unpairing: refused here at once, it leaves the paired peers, which reach reads, though this
+	// island's own revocation waits for its person and the config still admits it
+	revoke := islandPairTestSignRevoke(t, bridge.TestSigningKey("pair-test-config"), identity.NetworkId, identity.SidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+	answer := sidecar.islandPairings().serve(context.Background(), &islandPairingPeer{clientId: NewId(), sidecarId: paired, identityPublicKey: key},
+		&IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: revoke})
+	if answer.State != IslandPairingAnswerUnpaired {
+		t.Fatalf("the peer's unpairing answered %+v", answer)
+	}
+	if admission := sidecar.islandPairingAdmission(paired); !admission.standing {
+		t.Fatalf("the config moved before the person answered: %+v", admission)
+	}
+	if peers := sidecar.PairedPeers(); len(peers) != 0 {
+		t.Fatalf("the paired peers after the peer unpaired: %+v", peers)
+	}
+	if state := sidecar.StorageStatus(); state.Paired != 0 {
+		t.Fatalf("the status counts %d paired after the peer unpaired", state.Paired)
+	}
+	if !sidecar.IslandPairingPeerRefused(paired) {
+		t.Fatal("the peer that unpaired this device is not refused")
 	}
 }

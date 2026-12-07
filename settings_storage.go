@@ -63,14 +63,19 @@ type SidecarStorageHintsSettings struct {
 
 // Island pairing's settings (§7.9's pair and unpair rows; STORAGE-814.md's limits as settings).
 type SidecarStoragePairingSettings struct {
-	// How long pairing stays open on this device once the person opens it: the pairing route answers offer, confirm
-	// and cancel only meanwhile, and an unfiled pairing ends with it. 0: 5 minutes.
+	// 5 min: how long pairing stays open on this device once the person opens it: the pairing route answers offer,
+	// confirm and cancel only meanwhile, and an unfiled pairing ends with it.
 	PairingOpenTimeout time.Duration
-	// How long an ended or retired pairing stays listed by storage.pairings. 0: 7 days.
+	// 7 days: how long an ended or retired pairing stays listed by storage.pairings.
 	EndedRetention time.Duration
-	// The wait between tries of an unpairing's hand-off to the peer, which retries until it lands. 0: 30 seconds,
-	// HolderRetryInterval's default.
+	// 30 s, HolderRetryInterval's default: the wait between tries of an unpairing's hand-off to the peer, which
+	// retries until it lands.
 	UnpairRetryInterval time.Duration
+	// 10, about 5 minutes of UnpairRetryInterval: the tries of an unpairing's hand-off, from the peer's first refusal
+	// of it on (its store denying this device's stream or its route refusing the form, as a peer that revoked this
+	// device already does), that end it unlanded; a peer never reached keeps it going. The count lets a peer whose
+	// state is not loaded yet answer.
+	UnpairRefusedTryCount int
 }
 
 // Store migrations' settings.
@@ -111,7 +116,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		ReserveByteCount:       1024 * 1024 * 1024,
 		OsBackup:               true,
 		Hints:                  &SidecarStorageHintsSettings{},
-		Pairing:                &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: 7 * 24 * time.Hour, UnpairRetryInterval: 30 * time.Second},
+		Pairing:                &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: 7 * 24 * time.Hour, UnpairRetryInterval: 30 * time.Second, UnpairRefusedTryCount: 10},
 		Migrate:                &SidecarStorageMigrateSettings{},
 		Cache:                  &SidecarStorageCacheSettings{},
 		Queue:                  &SidecarStorageQueueSettings{},

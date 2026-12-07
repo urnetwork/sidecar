@@ -122,10 +122,14 @@ func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPai
 	holder := &StorageHolder{SidecarId: candidate.SidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: candidate.StoreGenesis}
 	posted := &islandPairingPosted{}
 	var dialLock sync.Mutex
+	var dialErr error
 	transport, err := NewStorageTransport(&StorageTransportArgs{
 		Dial: func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 			conn, err := self.DialStoreHolder(ctx, holder, kind)
 			if err != nil {
+				dialLock.Lock()
+				dialErr = err
+				dialLock.Unlock()
 				return nil, err
 			}
 			clientId, key, err := self.islandPairingDialedPeer(conn, candidate.SidecarId)
@@ -148,12 +152,24 @@ func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPai
 	}
 	answer, err := postIslandPairingForm(ctx, transport, request)
 	if err != nil {
-		return nil, err
+		dialLock.Lock()
+		defer dialLock.Unlock()
+		return nil, islandPairingPostErr(err, dialErr)
 	}
 	dialLock.Lock()
 	defer dialLock.Unlock()
 	posted.answer = answer
 	return posted, nil
+}
+
+// A post's error err, its stream's dial having failed with dialErr (nil for none), as the engine reads it: the peer's
+// store denying this device's stream at its step 6 (ErrSocketDenied, §9.6's SR_DENIED) is the peer reached and
+// refusing this device, errIslandPairingDenied; anything else is the peer away.
+func islandPairingPostErr(err error, dialErr error) error {
+	if errors.Is(dialErr, ErrSocketDenied) || errors.Is(err, ErrSocketDenied) {
+		return islandPairingErr(errIslandPairingDenied, "", err)
+	}
+	return err
 }
 
 // The client and identity key the dialed stream's Hello verified, which must be sidecarId's.
@@ -388,7 +404,8 @@ type IslandPairingHost interface {
 	Tagged(ctx context.Context, clientId Id) (bool, error)
 	// The online island listeners on evs/store.
 	Candidates(ctx context.Context) ([]*IslandPairingCandidate, error)
-	// A stream to the candidate's evs/store as HTTP, with the client and identity key its Hello verified.
+	// A stream to the candidate's evs/store as HTTP, with the client and identity key its Hello verified. An error that
+	// is ErrSocketDenied is the peer's store refusing this device, as a socket dial's SR_DENIED.
 	Dial(ctx context.Context, candidate *IslandPairingCandidate) (transport http.RoundTripper, clientId Id, identityPublicKey []byte, err error)
 	// What this device answers a paired peer's reach.
 	Reach(peerId Id) (*PairReach, error)
@@ -449,7 +466,7 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 		post: func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
 			transport, clientId, key, err := host.Dial(ctx, candidate)
 			if err != nil {
-				return nil, err
+				return nil, islandPairingPostErr(err, err)
 			}
 			// one stream a form, as the Sidecar's post opens and ends one
 			if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
