@@ -355,6 +355,12 @@ type EvsSettings struct {
 	SealTimeBound time.Duration
 	// §11.6's slot: at most 8 KiB, which step 6's PUT and every read of one hold it to. Positive.
 	SlotMaxByteCount int64
+	// §11.12's receipts row: a receipt-only depositor's entry pads to at most this, past which its push answers 403
+	// QUOTA_LIMIT naming evs_read_receipt_bytes (closure.go). 8 KiB: RECORD.md's receipt of 64 object ids of 32 B took
+	// under 3 KiB beside a 64-byte signature, and its header's double signature is 3,373 B (owner decision 821), so the
+	// 4 KiB §11.12 and §20.4 name (owner decision 519) holds no receipt of 64 ids, and 8 KiB holds one with room.
+	// Positive.
+	ReadReceiptMaxByteCount int64
 	// §11.8 step 6: a slot that exists with equal bytes under this statement's own origin is this push's only while
 	// under this old, 23 h (§11.22's M2 row), as a re-uploaded segment is. Positive.
 	SlotExistingMaxAge time.Duration
@@ -378,8 +384,8 @@ type EvsSettings struct {
 	// min, the seal's 30 min bound with margin, so a pending record whose ref's fence_ms is later is dead. Past both
 	// PushTimeBound and SealTimeBound.
 	ResolveStatementLife time.Duration
-	// gen/<g>'s bound: a Signed GenRotate with its GenLink and leaf wrap, 16 KiB, well under a metadata object's
-	// 4 KiB block count. Positive.
+	// gen/<g>'s bound: a Signed GenRotate with its GenLink and leaf wrap, 16 KiB, past §10.6's ~3.8 KB and ~5.0 KB with
+	// a drop key under the identity key's double signature (owner decision 821). Positive.
 	GenerationRecordMaxByteCount int64
 	// §11.12's push row: how many times an ERASE's slot rewrite reads and writes one slot again after a 412 or a lost
 	// answer before it leaves the slot to the reconciler, 8. Non-negative.
@@ -516,6 +522,7 @@ func DefaultEvsSettings() *EvsSettings {
 		PushTimeBound:                10 * time.Minute,
 		SealTimeBound:                30 * time.Minute,
 		SlotMaxByteCount:             8 * 1024,
+		ReadReceiptMaxByteCount:      8 * 1024,
 		SlotExistingMaxAge:           23 * time.Hour,
 		SlotWriteRoundCount:          4,
 		SlotMinSettleAge:             sidecar.BlobUnmodifiedSlack + time.Second,
@@ -546,6 +553,9 @@ func (self *EvsSettings) Validate() error {
 	}
 	if self.PushTimeBound <= 0 || self.SealTimeBound <= 0 || self.SlotMaxByteCount <= 0 || self.SlotExistingMaxAge <= 0 || self.GenerationRecordMaxByteCount <= 0 {
 		return fmt.Errorf("%w: a push's time bound, a slot's bound or age, or gen/<g>'s bound not positive", ErrEvsSettings)
+	}
+	if self.ReadReceiptMaxByteCount <= 0 {
+		return fmt.Errorf("%w: a read receipt's bound not positive", ErrEvsSettings)
 	}
 	if self.GroupFormMaxCount <= 0 || self.GroupFormMaxByteCount <= 0 {
 		return fmt.Errorf("%w: the GroupForms a resolution reads, or a form's bound, not positive", ErrEvsSettings)

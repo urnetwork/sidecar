@@ -690,7 +690,7 @@ func TestDirectoryCardDecoders(t *testing.T) {
 		"another repo's item": world.repoFileContent(writer, sidecar.NewId(), 1, pin, repoItem),
 		"a run item":          world.repoFileContent(writer, repoId, 1, pin, testRunItem(writer.sidecarId, &memberId, sidecar.NewId(), 1, now)),
 		"a card, not a file":  world.cardContent(writer, writer.sidecarId, 1, pin),
-		"past 4 KiB":          make([]byte, settings.RepoFileByteCount+1),
+		"past 8 KiB":          make([]byte, settings.RepoFileByteCount+1),
 	} {
 		if _, err := sidecar.DirectoryDecodeRepoFile(content, settings); !errors.Is(err, sidecar.ErrDirectoryFormatInvalid) {
 			t.Errorf("%s: %v", name, err)

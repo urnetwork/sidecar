@@ -28,8 +28,10 @@ type EvsSettings struct {
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
 	ReadRetryWait time.Duration
-	// The most one answer that is not a read stream may hold: 4 MiB, past every reply §11.20 gives (a log page is at
-	// most 1,000 statements of 1 KiB).
+	// The most one answer that is not a read stream may hold: 5 MiB, past every reply §11.20 gives. The largest is
+	// GET .../log's page of at most 1,000 statements (§11.9), each at most StatementMaxByteCount's 4,334 B under the
+	// identity key's double signature (owner decision 821): 4,351,011 B with every number at its widest, past the
+	// 4 MiB that held 1,000 statements of 1 KiB (evsservice's TestLogReplyAtItsBoundsFitsTheClient).
 	ReplyMaxByteCount int64
 	// The most statements and proofs a head reader fetches to catch up from its pin (§11.9's budget): 4 MiB, a
 	// phone's, which a desktop that replays keeps. Further behind, it re-pins at the head and marks the gap.
@@ -272,8 +274,9 @@ type EvsSettings struct {
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.
 	SubscribeMaxPrefixCount int
 	// The statements a pin raise of a followed ref carried that the subscriber holds for the ref's next delivery of
-	// its changes (evs_subscribe.go's marks row): 1,024 a ref, about 1 MiB at format 1's 1 KiB a statement, none once
-	// delivered, which is a round or so later. Past it a delivery reads the rest from GET .../log. Positive.
+	// its changes (evs_subscribe.go's marks row): 1,024 a ref, at most about 4.2 MiB of statements at their 4,334-B
+	// bound (owner decision 821), none once delivered, which is a round or so later. Past it a delivery reads the rest
+	// from GET .../log. Positive.
 	SubscribeHeldStatementCount int
 
 	// §16.2's evs_write on a git-mode ref (owner decision 141; EVS1-M3-01): how many tips WriteAtTip commits on
@@ -373,7 +376,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadRetryCount:           3,
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
-		ReplyMaxByteCount:        4 * 1024 * 1024,
+		ReplyMaxByteCount:        5 * 1024 * 1024,
 		CatchUpByteCount:         4 * 1024 * 1024,
 		HeadReadRecordCount:      16384,
 		DeltaBaseMemoryByteCount: 1024 * 1024,

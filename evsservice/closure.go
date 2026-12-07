@@ -21,10 +21,11 @@
 //	          again. The head keeps the highest consumed_through any CONSUME carried, never falling
 //	          (plan-RECORD-depositor-spool)
 //	receipts  a reader of an owner-bound repo (vault, mailbox, secret, agents, agent) that does not write it deposits
-//	          only read receipts: each entry at most 8 KiB padded, else 403 QUOTA_LIMIT naming evs_read_receipt_bytes,
-//	          and 256 a UTC day per repo, counted once a push id through Quota.CountRate's evs_read_receipts, else 429
-//	          with retry_after_ms to the next 00:00 UTC (plan-EVS1-subscription-caps#3); evs sees only sealed bytes, so
-//	          the owner's ingest enforces the receipt's kind
+//	          only read receipts: each entry at most ReadReceiptMaxByteCount padded, 8 KiB, else 403 QUOTA_LIMIT
+//	          naming evs_read_receipt_bytes, and 256 a UTC day per repo, counted once a push id through
+//	          Quota.CountRate's evs_read_receipts, else 429 with retry_after_ms to the next 00:00 UTC
+//	          (plan-EVS1-subscription-caps#3); evs sees only sealed bytes, so the owner's ingest enforces the receipt's
+//	          kind
 //	base      BASE is 5c's whole rule at M2 (plan-EVS1-v1-unspecified#6): removals only, each naming the path's newest
 //	          version, which 5g holds, no new object, admin on an owned record-class stream; it commits with window
 //	          bit 3
@@ -44,11 +45,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// §11.12's receipt bound: a read receipt's entry pads to at most 8 KiB. RECORD.md's receipt of 64 object ids of 32 B
-// took under 3 KiB with a 64-byte signature; its header's double signature is 3,373 B (owner decision 821), so the 4 KiB
-// the design names holds none of 64 such ids, and 8 KiB holds it with room.
-const evsReadReceiptMaxByteCount = 8 * 1024
 
 // §20.4's key a too-large receipt names (plan-EVS1-subscription-caps#3).
 const evsReadReceiptBytesLimitKey = "evs_read_receipt_bytes"
@@ -209,7 +205,7 @@ func (self *pushAttempt) receiptOnly() bool {
 	return reads && !writes
 }
 
-// A receipt-only depositor's receipts: each at most 4 KiB, 256 a UTC day per repo.
+// A receipt-only depositor's receipts: each at most EvsSettings.ReadReceiptMaxByteCount, 256 a UTC day per repo.
 func (self *pushAttempt) countReadReceipts() *pushOutcome {
 	if !self.receiptOnly() {
 		return nil
@@ -219,8 +215,8 @@ func (self *pushAttempt) countReadReceipts() *pushOutcome {
 		if err != nil {
 			return refusedOutcome(newEvsCheckRefusal(EvsCheckReasonInvalid, "an entry version that does not parse").Reply(self.pushId))
 		}
-		if evsReadReceiptMaxByteCount < entry.GetPaddedSize() {
-			reply := evsQuotaRefusalReply(&sidecar.QuotaRefusal{LimitKey: evsReadReceiptBytesLimitKey, Limit: evsReadReceiptMaxByteCount, Used: int64(entry.GetPaddedSize())})
+		if maxByteCount := self.settings.ReadReceiptMaxByteCount; uint64(maxByteCount) < entry.GetPaddedSize() {
+			reply := evsQuotaRefusalReply(&sidecar.QuotaRefusal{LimitKey: evsReadReceiptBytesLimitKey, Limit: maxByteCount, Used: int64(entry.GetPaddedSize())})
 			reply.PushId = self.pushId.Bytes()
 			reply.Paths = []*protocol.EvsTokenPath{change.TokenPath.Proto()}
 			return refusedOutcome(reply)

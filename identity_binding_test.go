@@ -260,7 +260,7 @@ func TestBindingRefusesFieldsOutOfFormat(t *testing.T) {
 	if _, err := VerifySidecarIdentityBinding(nil); !errors.Is(err, ErrSidecarBindingInvalid) {
 		t.Errorf("nothing: %v", err)
 	}
-	if _, err := VerifySidecarIdentityBinding(make([]byte, sidecarBindingMaxByteCount+1)); !errors.Is(err, ErrSidecarBindingInvalid) {
+	if _, err := VerifySidecarIdentityBinding(make([]byte, DefaultSidecarProtocolSettings().IdentityBindingMaxByteCount+1)); !errors.Is(err, ErrSidecarBindingInvalid) {
 		t.Errorf("past the bound: %v", err)
 	}
 }

@@ -41,10 +41,6 @@ const (
 	sidecarBindingIdentityPurpose = "binding-identity"
 )
 
-// The most bytes a binding may take on the wire. The canonical encoding of a binding is about 5.5 KB, the identity
-// key's 1,984 bytes and its 3,373-byte double signature among it, so this only stops a decoder reading garbage whole.
-const sidecarBindingMaxByteCount = 8 * 1024
-
 // A binding that does not decode, is not canonical, has a field out of its format, or whose signatures do not
 // verify. The error says which and never repeats the bytes.
 var ErrSidecarBindingInvalid = errors.New("sidecar identity binding invalid")
@@ -131,7 +127,7 @@ func newSidecarIdentityBinding(binding *SidecarIdentityBinding, identitySeed []b
 // nothing about whether those keys belong to this sidecar_id: the caller checks the identity key against its pin or
 // the config, and the client id and key against the session or token it holds (§6.4, §5.15).
 func VerifySidecarIdentityBinding(signedBinding []byte) (*SidecarIdentityBinding, error) {
-	if len(signedBinding) == 0 || sidecarBindingMaxByteCount < len(signedBinding) {
+	if len(signedBinding) == 0 || DefaultSidecarProtocolSettings().IdentityBindingMaxByteCount < len(signedBinding) {
 		return nil, fmt.Errorf("%w: its size", ErrSidecarBindingInvalid)
 	}
 	signed := &bridge.SignedSidecarIdentityBinding{}

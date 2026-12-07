@@ -35,6 +35,11 @@ type SidecarProtocolSettings struct {
 	// binding at about 5.5 KB and the session proof at about 3.6 KB under double signatures (owner decision 821). A
 	// longer one is refused TOO_LARGE at its first chunk, and this side sends none.
 	HelloMaxBodyByteCount int64
+	// The most bytes a signed identity binding may take on the wire, past which VerifySidecarIdentityBinding refuses
+	// it before it decodes: 8 KiB. A binding's canonical encoding is about 5.5 KB, the identity key's 1,984 bytes and
+	// its 3,373-byte double signature among it (§5.5; owner decision 821), so this only stops a decoder reading
+	// garbage whole. A format value every reader shares: the verifier reads the default (QD-706).
+	IdentityBindingMaxByteCount int
 	// How long a peer with no verified Hello may hold a partial Hello or HelloResult, one of each at a time: 10 s from
 	// its first chunk, whatever its later chunks do, then it is dropped (§6.5). A fresh first chunk replaces it.
 	HelloPartialTimeout time.Duration
@@ -144,6 +149,7 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		HelloUnknownPeerCount:            1024,
 		HelloResultPeerWaitCount:         1,
 		HelloMaxBodyByteCount:            10240,
+		IdentityBindingMaxByteCount:      8 * 1024,
 		HelloPartialTimeout:              10 * time.Second,
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
@@ -218,6 +224,9 @@ func (self *SidecarProtocolSettings) validate() error {
 	}
 	if self.HelloPartialTimeout <= 0 {
 		return fmt.Errorf("%w: ProtocolSettings.HelloPartialTimeout is unset", errInvalidSettings)
+	}
+	if self.IdentityBindingMaxByteCount <= 0 {
+		return fmt.Errorf("%w: ProtocolSettings.IdentityBindingMaxByteCount is unset", errInvalidSettings)
 	}
 	if self.Search.RequestByteCount <= 0 || self.Search.StepByteCount <= 0 || self.Search.MaxStepCount <= 0 {
 		return fmt.Errorf("%w: ProtocolSettings.Search is unset", errInvalidSettings)

@@ -767,7 +767,8 @@ type GkmSettings struct {
 	// no enrolled client, ends the call at once. Non-positive asks once.
 	ExchangeRetryCount int
 	// The most one answer may hold: 16 MiB, past an epochs page carrying a 1,000-leaf group's sealed GroupInfo of
-	// about 2.8 MB (§10.6's sizes).
+	// about 2.8 MB (§10.6's sizes), and past the dark MLS code's, about 8 MB with QD-1733's credential carrying the
+	// whole double key, and past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner decision 821).
 	ReplyMaxByteCount int64
 	// How often every hint handler refetches whatever its hints would have told it, so a lost hint costs at most
 	// this: 1 h (§6.8's hourly resync).

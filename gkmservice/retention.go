@@ -661,7 +661,7 @@ func (self *GkmReconciler) sidecarHeldNow(ctx context.Context, sidecarId sidecar
 // One sidecar's ReaderKey, which goes once past its not_after (gkm-4).
 func (self *GkmReconciler) sweepReaderKey(ctx context.Context, cluster sidecar.BlobCluster, sidecarId sidecar.Id, now time.Time) error {
 	key := GkmReaderKeyKey(sidecarId)
-	objectBytes, _, err := readGkmObject(ctx, cluster, key, gkmReaderKeyMaxByteCount)
+	objectBytes, _, err := readGkmObject(ctx, cluster, key, self.settings.Service.ReaderKeyMaxByteCount)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
 		return nil
 	}

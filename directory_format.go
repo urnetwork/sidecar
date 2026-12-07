@@ -69,7 +69,10 @@ const (
 	DirectoryNoticeByteCount = 256
 	// The decisions a notice names: at most a requests rule's two approvals, or its one denial.
 	DirectoryNoticeDecisionCount = 2
-	// A card's items, at most one worker item and then runs, in at most DirectoryCardItemsByteCount.
+	// A card's items: at most this many, one worker item and then runs (DirectoryCardSettings.ItemCount). Their bytes
+	// are DirectoryCardSettings.ItemsByteCount, 12,800 B under owner decision 821, so a Signed card fits 16 KiB; the
+	// format's 16,208 B still bounds an announce entry's body (DirectoryEntryBodyMaxByteCount), which carries one item
+	// and no Signed of its own.
 	DirectoryCardItemCount      = 16
 	DirectoryCardItemsByteCount = 16208
 	// A repo file: an announcement or a private marker, signed by the identity key's double signature (owner decision
