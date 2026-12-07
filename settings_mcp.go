@@ -10,6 +10,9 @@ import (
 
 // §16.4's bounds on one MCP session.
 type SidecarMcpSettings struct {
+	// The standalone installed-skill paragraph and the full instructions with claims (§16.4).
+	InstructionsHeadCharCount int
+	InstructionsCharCount     int
 	// Calls in flight a session: 8.
 	SessionCallCount int
 	// W calls a session may start: 20 a second, and burst 20, a reading, since §16.4 states none.
@@ -315,6 +318,8 @@ type SidecarRecordSettings struct {
 // A fresh value each call, as DefaultSidecarSettings's is.
 func defaultSidecarMcpSettings() *SidecarMcpSettings {
 	return &SidecarMcpSettings{
+		InstructionsHeadCharCount:  512,
+		InstructionsCharCount:      2048,
 		SessionCallCount:           8,
 		SessionWriteRate:           SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
 		ResultByteCount:            256 * 1024,
