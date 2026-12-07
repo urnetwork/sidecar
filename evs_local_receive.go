@@ -26,6 +26,13 @@
 //	               queue until the local ref moves or `ur evs retry`; so does no enrolled client, offline, which a
 //	               reconnect, the next client generation's start, also releases (`no enrolled client`). A ref under
 //	               ur/<this sidecar>/import/ takes only its deletion, refused before the journal as `import helper`
+//	away           on Community, a shared ref's update whose publish, or the git-lfs check before it, meets the store's
+//	               holder away (EVS_HOLDER_OFFLINE) with nothing sent is accepted as an owned ref's is (§11.11's queue
+//	               row; STORAGE-814 T46): git update-ref new old, LOCAL, ok; a later update of the ref queues behind
+//	               it so, in the order made; the queue publishes them once the holder answers, asking again every
+//	               EvsSettings.QueueRetryInterval meanwhile, an owned ref's queue alike, and a tip another device moved
+//	               meanwhile answers 412 TIP, settle moving the commits to a conflict branch. Their count is the write
+//	               queue's status's git updates (evs_queue.go)
 //	restart        stale git lock files removed; journals read; RECEIVED settled (shared deleted; owned moved when its
 //	               local ref is still old, then LOCAL); settle where applied_tip is not the tip; resolve for each SENT
 //	               (evs_local_journal.go); a conflict branch with no journal queued; then listeners open
@@ -462,6 +469,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	}
 	var update *EvsJournalUpdate
 	reason := ""
+	behindQueued := false
 	err = self.withApply(ctx, refId, func() error {
 		ref, err := self.engine.state.gitRef(refId)
 		if err != nil {
@@ -478,9 +486,18 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		if err != nil {
 			return err
 		}
+		// updates accepted while the store's holder was away and not yet published, LOCAL alone (the file header's
+		// away row): this one queues behind them, in the order made
+		queuedAway := 0 < len(journal.Updates)
+		for _, queued := range journal.Updates {
+			queuedAway = queuedAway && queued.State == EvsJournalLocal
+		}
 		switch {
 		case !evsOidEqual(local, command.old):
 			reason = "non-fast-forward"
+		case queuedAway:
+			behindQueued = true
+			return nil
 		case ref.StuckAt == 0 && !evsOidEqual(ref.Tip, command.old):
 			reason = "non-fast-forward"
 		case 0 < len(journal.Updates):
@@ -500,6 +517,9 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	if reason != "" {
 		return ng(reason)
 	}
+	if behindQueued {
+		return self.receiveOwned(ctx, refId, refName, command)
+	}
 	old := record.Tip
 	if record.StuckAt != 0 {
 		// a stopped ref's deletion is built on the head's version with no old tip (8.5)
@@ -516,6 +536,10 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		return ng(evsLfsTipCheckRefusal)
 	}
 	checked, err := self.lfsTipCheck(ctx, checkOld, command.new)
+	if _, offline := EvsHolderOfflineOf(err); offline && self.client.queueApplies() {
+		// the check runs again before the queue's push
+		return self.receiveAway(ctx, refId, update, command)
+	}
 	if err != nil {
 		self.dropReceived(ctx, refId, update)
 		return ng("lfs objects unchecked: " + evsOneLine(err.Error()))
@@ -559,6 +583,10 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	testHookBarrier(evsLocalBarrierPublishAnswer, self.engine.barrierKey(refId))
 	if killErr := evsLocalKilled(evsLocalReceiveKillHook, "publish.answer"); killErr != nil {
 		return ng("killed")
+	}
+	if _, offline := EvsHolderOfflineOf(err); offline && !sent && self.client.queueApplies() {
+		// nothing of it reached the holder: accepted as an owned ref's update is (the file header's away row)
+		return self.receiveAway(ctx, refId, update, command)
 	}
 	if err != nil {
 		return self.answerRefusal(ctx, refId, update, command, err, sent, publishCtx)
@@ -755,6 +783,62 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 		self.queue(refId, self.settings.QueueFirstDelay)
 	}
 	return answer
+}
+
+// A shared ref's update the store's holder was away for, nothing of it sent (the file header's away row; §11.11's queue
+// row): accepted as an owned ref's is, its RECEIVED update LOCAL once git update-ref new old moved the local ref, `ok`,
+// and the queue publishes it once the holder answers, trying again every QueueRetryInterval meanwhile; a tip another
+// device moved meanwhile answers 412 TIP and settle moves the commits to a conflict branch (the write queue's settle).
+func (self *EvsGitReceiver) receiveAway(ctx context.Context, refId Id, update *EvsJournalUpdate, command *evsGitReceiveCommand) string {
+	ng := func(reason string) string {
+		return "ng " + command.gitRef + " " + reason
+	}
+	answer := ""
+	err := self.withApply(ctx, refId, func() error {
+		journal, err := self.engine.state.journal(refId)
+		if err != nil {
+			return err
+		}
+		held := journal.update(update.Seq)
+		if held == nil || held.State != EvsJournalReceived {
+			answer = ng("remote outcome pending")
+			return nil
+		}
+		if err := self.mount.updateRefs(ctx, []string{evsUpdateRefLine(command.gitRef, command.new, command.old)}); err != nil {
+			journal.deleteUpdate(update.Seq)
+			answer = ng("non-fast-forward")
+			return self.engine.state.writeJournal(refId, journal)
+		}
+		held.State = EvsJournalLocal
+		answer = "ok " + command.gitRef
+		return self.engine.state.writeJournal(refId, journal)
+	})
+	if err != nil {
+		return ng("the ref's state cannot be written")
+	}
+	if strings.HasPrefix(answer, "ok ") {
+		self.queue(refId, self.client.settings.QueueRetryInterval)
+	}
+	return answer
+}
+
+// The git updates the mounts keep for the store's holder, every ref's LOCAL ones: what the write queue's status counts
+// beside its own changes (evs_queue.go's QueueStatus). A journal that cannot be read counts nothing.
+func (self *EvsMounts) queuedUpdates() int {
+	count := 0
+	for _, mount := range self.List() {
+		if mount.receiver == nil {
+			continue
+		}
+		statuses, err := mount.receiver.JournalStatus()
+		if err != nil {
+			continue
+		}
+		for _, status := range statuses {
+			count += status.Queued
+		}
+	}
+	return count
 }
 
 // Asks the queue to push refId after delay, at most once per QueueInterval.
@@ -1012,6 +1096,10 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 		if errors.Is(err, ErrSidecarServiceTokenNoClient) {
 			return self.hold(ctx, refId, evsLocalOfflineHoldCode, local)
 		}
+		if _, offline := EvsHolderOfflineOf(err); offline {
+			self.queue(refId, self.client.settings.QueueRetryInterval)
+			return nil
+		}
 		return err
 	} else if checked != nil && 0 < len(checked.Missing) {
 		return self.holdLfs(ctx, refId, local, checked.Missing)
@@ -1051,6 +1139,11 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 		// no client generation, so no token for any request of the push's: held until the connection returns, a
 		// reconnect releasing it, rather than built and sealed again every QueueInterval to fail at its first token
 		return self.hold(ctx, refId, evsLocalOfflineHoldCode, local)
+	}
+	if _, offline := EvsHolderOfflineOf(err); offline {
+		// the store's holder away (the file header's away row): the queue waits for it, its updates LOCAL
+		self.queue(refId, self.client.settings.QueueRetryInterval)
+		return nil
 	}
 	if errors.Is(err, ErrEvsDirectoryFull) || errors.Is(err, ErrEvsGitUpdateInvalid) || errors.Is(err, ErrEvsGitTaintedPath) {
 		// refused for good on these inputs: held until the local ref moves or `ur evs retry`

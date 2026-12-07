@@ -388,6 +388,20 @@ type EvsSettings struct {
 	// redial interval (SidecarStorageSettings.HolderRetryInterval); the link's change of state wakes it at once
 	// (§11.11's offline row; evs_read_offline.go).
 	OfflineReadRetryInterval time.Duration
+
+	// The write queue of a store another device holds (evs_queue.go, evs_queue_deliver.go; §11.11's queue row,
+	// D-EVS-76). A queue that cannot deliver asks again every QueueRetryInterval, 30 s, the link's own redial interval,
+	// beside the holder link's change of state and an endpoint swap, which wake it at once. An ended change's outcome
+	// stays QueueOutcomeKeep, 7 days, for QueueLookup and a change based on it. A SENT attempt's resolve reads
+	// QueueResolveWalkCount versions of the history a page, 64. A queued content goes to the cache in chunks of
+	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change that fails with no final answer, neither the
+	// holder away nor an answer evs gave for good, is sent again at most QueueFailureCount times, 8, then ends refused
+	// with that failure.
+	QueueRetryInterval    time.Duration
+	QueueOutcomeKeep      time.Duration
+	QueueResolveWalkCount int
+	QueueChunkByteCount   int64
+	QueueFailureCount     int
 }
 
 // The leg's evs settings: the desktop daemon's, a phone's on the phone legs (ApplyMobileEvsSettings) and a browser
@@ -524,6 +538,11 @@ func DefaultEvsSettings() *EvsSettings {
 		CachePageCount:                 256,
 		CacheAccessGranularity:         time.Hour,
 		OfflineReadRetryInterval:       30 * time.Second,
+		QueueRetryInterval:             30 * time.Second,
+		QueueOutcomeKeep:               7 * 24 * time.Hour,
+		QueueResolveWalkCount:          64,
+		QueueChunkByteCount:            4 * 1024 * 1024,
+		QueueFailureCount:              8,
 
 		SubscribeHeldStatementCount: 1024,
 	}

@@ -49,6 +49,8 @@ import (
 // The evs component.
 type EvsComponent struct {
 	client *EvsClient
+	// removes the storage status's sources the client fills, nil where the composition registers none
+	removeStatus func()
 
 	stateLock sync.Mutex
 	// the running generation's env, nil between generations
@@ -63,7 +65,18 @@ func NewEvsComponent(client *EvsClient) *EvsComponent {
 	if client.installedPrefixJudge() == nil {
 		client.EnablePrefixRules(nil)
 	}
-	return &EvsComponent{client: client}
+	component := &EvsComponent{client: client}
+	if register := client.args.RegisterStatus; register != nil {
+		// the storage status's fields this client fills, once for the client's life (§5.4): the write queue's count,
+		// the quiet sync status (evs_queue.go), and the cache's bytes (evs_mirror_cache.go)
+		removeQueue := register("queue", client.fillQueueStatus)
+		removeCache := register("cache", client.FillCacheStatus)
+		component.removeStatus = func() {
+			removeQueue()
+			removeCache()
+		}
+	}
+	return component
 }
 
 // "evs".
@@ -194,6 +207,8 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.runHolderHints(env)
 	// the prefix rules' repairs and owed pin pushes, on a device whose composition repairs (DESIGN-DETAILS 16.2.8)
 	go self.runPrefixRepair(env.Ctx)
+	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
+	go self.client.runQueue(env.Ctx)
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS
 	// 8.2.8's offline row; evs_local_receive.go)
 	localTier := func() interface{ reconnected() } {
@@ -225,6 +240,9 @@ func (self *EvsComponent) Close() {
 		defer self.stateLock.Unlock()
 		self.env = nil
 	}()
+	if self.removeStatus != nil {
+		self.removeStatus()
+	}
 	self.client.Close()
 }
 
@@ -362,9 +380,14 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 	}
 }
 
-// A native host can file the protected private marker when a repo is created.
+// A native host can file the protected private marker when a repo is created, and keeps a write queue where its store
+// is another device's (evs_queue.go): its changes raise the quiet sync status, a revocation this device signed goes
+// ahead of it, and its count joins the storage status.
 func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.PrivateCreate = self.readyPrivateRepo
+	args.QueueChanged = self.StorageChanged
+	args.QueueFirst = self.postQueuedRevocations
+	args.RegisterStatus = self.RegisterStorageStatusSource
 }
 
 // What a prefix rule subject's text is read against: the verified state's members and rows, and the names the

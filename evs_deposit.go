@@ -23,9 +23,17 @@
 //	          this device keeps of the ref, from each 200 and each BASE_STALE, or version 0 and C_0 for a first deposit,
 //	          which a restart with no state reaches through BASE_STALE. A depositor learns nothing else of the head
 //
+//	queue     on Community, a deposit made away from the store's holder (EVS_HOLDER_OFFLINE), or while a change waits
+//	          in the write queue, is queued (evs_queue.go; §11.11's queue row, a deposit among them): its body kept in
+//	          the cache, its answer naming its queue_id (EvsDepositResult.Queued), sealed at delivery under the drop
+//	          key then current. A request the try prepared and may have posted goes with it and is replayed, never
+//	          sealed again, until evs answers it, as a caller's saved request is; a caller's own replay
+//	          (EvsDepositArgs.pending) never queues
+//
 // Deposit refs stay at epoch 1 and take no floors, lookups or retoken (evsEpochExempt); the only waits are a
 // deposit's own, ErrGkmWait and BASE_STALE's rebuild. Every read route refuses a deposit-only principal (FS-23), so a
-// depositor never reads.
+// depositor never reads, and a queued deposit whose saved request evs no longer answers is uncertain, never sealed
+// again (EVS_QUEUE_UNCERTAIN).
 //
 // On desktop and mobile legs. Safe for concurrent use, one deposit at a time per ref.
 
@@ -146,6 +154,38 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 	if body.Size() != args.Size {
 		return nil, fmt.Errorf("%w: a body of %d bytes, not %d", ErrEvsWriteInvalid, body.Size(), args.Size)
 	}
+	// on Community, away from the store's holder or behind a change already waiting: the write queue (the file
+	// header's queue row); never a saved request's replay, which its caller resolves, nor the queue's own delivery
+	var queue *evsQueue
+	if !args.queued && args.pending == nil {
+		queue = self.client.queueWhereHeld()
+	}
+	if queue == nil {
+		return self.depositBody(ctx, args, body)
+	}
+	queued, err := queue.enqueueDeposit(self, &evsQueueDepositInput{args: args, body: body, onlyBehind: true})
+	if err != nil || queued != nil {
+		return queued, err
+	}
+	// the request the try prepares, which a deposit that meets the holder away keeps, replayed until evs answers it
+	var prepared *evsDepositRequest
+	online := *args
+	online.prepare = func(request *evsDepositRequest) error {
+		prepared = request
+		if args.prepare != nil {
+			return args.prepare(request)
+		}
+		return nil
+	}
+	result, err := self.depositBody(ctx, &online, body)
+	if offline, ok := EvsHolderOfflineOf(err); ok && ctx.Err() == nil {
+		return queue.enqueueDeposit(self, &evsQueueDepositInput{args: args, body: body, offline: offline, request: prepared})
+	}
+	return result, err
+}
+
+// Deposit's seal and send of body, args.Size bytes in a blob: see the file header.
+func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body *Blob) (*EvsDepositResult, error) {
 	oid, err := EvsGitBlobOid(body.Reader(), body.Size())
 	if err != nil {
 		return nil, err

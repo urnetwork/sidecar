@@ -122,6 +122,9 @@ type EvsFileInfo struct {
 	// Where the store's holder was away and the version came from this device's cache (§11.11's offline row): the
 	// holder, and when the version was fetched and verified. Nil for a version the store served.
 	Offline *EvsOfflineRead
+	// The path's newest change in this device's write queue, which ReadQueued shows as its newest version,
+	// `queued:<id>` (§11.11's queue row; evs_queue_read.go): nil where none waits, and for every other read.
+	Queued *EvsQueued
 }
 
 // A version read from this device's cache while its store's holder was away (§11.11's offline row; D-EVS-76): as
@@ -271,14 +274,35 @@ type EvsWriteArgs struct {
 	Versioning string
 	// A whole checkpoint under a fresh key even where a diff would do: KEYS-M2-26's ur evs rekey.
 	ForceCheckpoint bool
+	// §16.2's base_version, the path version the write was made on (EvsPathWrite.IfBaseVersion), nil for no check. On
+	// Community, while a change of the path waits in the write queue, a write naming a version is a conflict at once,
+	// D-MCP-36's any other base_version: it names the queued change instead (IfQueued; evs_queue.go).
+	IfBaseVersion *uint64
+	// The queued change the write is made on, `queued:<id>` (ParseEvsQueuedBase; §11.11's queue row, D-MCP-36): the
+	// write queues behind it and is delivered held to the version that change lands at. One that is not the path's
+	// newest queued change is a conflict at once. Nil for none.
+	IfQueued *Id
+	// The effect key of the use the write is (§16.6), by which QueueLookup finds it while it is queued and after it
+	// ended; "" for none.
+	EffectKey string
 }
 
-// What a committed Write did.
+// What a committed Write did, or where it waits.
 type EvsWriteResult struct {
 	PushId Id
 	// The ref version it committed at, and the path's new version.
 	Version     uint64
 	PathVersion uint64
+	// On Community, a write the write queue holds while the store's holder is away (§11.11's queue row; D-SDK-37):
+	// its queue_id and the queue's count, PushId, Version and PathVersion zero. Nil for a write that committed.
+	Queued *EvsQueued
+}
+
+// A change the write queue holds (evs_queue.go; §11.11's queue row, D-MCP-36): its queue_id, which a later write of
+// the same path names as `queued:<id>` (EvsWriteArgs.IfQueued), and how many changes wait in the queue with it.
+type EvsQueued struct {
+	QueueId Id
+	Count   int
 }
 
 // What Deposit appends to this sidecar's deposit ref (§11.12's deposits row; EVS1-M2-29).
@@ -288,6 +312,10 @@ type EvsDepositArgs struct {
 	// A composing device can durably checkpoint the exact request before posting it and restore it on retry.
 	pending *evsDepositRequest
 	prepare func(*evsDepositRequest) error
+	// The effect key of the use the deposit is (§16.6), by which QueueLookup finds it once queued; "" for none.
+	EffectKey string
+	// the write queue's own delivery (evs_queue_deliver.go), which never queues again
+	queued bool
 }
 
 // A prepared deposit. Its segments have uploaded, and only the signed request can publish the entry.
@@ -303,6 +331,9 @@ type EvsDepositResult struct {
 	EntryId EvsToken
 	// The deposit ref's version it committed at, from the push's EvsDepositHead.
 	Version uint64
+	// On Community, a deposit the write queue holds while the store's holder is away (§11.11's queue row, a deposit
+	// among them): its queue_id and the queue's count, EntryId and Version zero. Nil for a deposit that committed.
+	Queued *EvsQueued
 }
 
 // What Consume deletes from a deposit ref after ingest (EVS1-M2-29).

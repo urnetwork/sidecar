@@ -39,7 +39,7 @@
 // §13.7's browser rows as the front's Go tests show them, the Playwright run open; the inline paths and the CROSSSLOT
 // lints on M5's engines; the tls meter; the load harnesses' scaled runs; FS-50's M5 pages; and what the world owes:
 // counsel on holds, the dns edge hosts, LE staging, CT on real logs, platform names and company MX off ur.network,
-// and the rota.
+// and the rota. Owner decision 816's network store adds S14 and the write queue beside S5 (gateM5StoreItems).
 // FS-55 is the every gate's, which the tool runs at each exit review with this gate's migration group.
 
 package fault
@@ -269,6 +269,9 @@ func gateM5OutItems(catalog *Catalog) []*GateItem {
 			},
 			External: "production: S5's T6 cell in main, dark, on test roots and LE staging (§19.11)",
 		},
+	)
+	items = append(items, gateM5StoreItems()...)
+	items = append(items,
 		&GateItem{
 			Item: "the kill switch within 5 s (§23.4's M5 exit; §13.9; TLS-M5-25, TLS-M5-26): new and open connections of a killed host end within five seconds on the fake clock and Find refuses too, a kill read in the middle of a Find keeps the listener's lease, and a publish ends its sweep before a kill can meet it, on T2; new and open connections on T3",
 			Tests: []*GateTest{
@@ -416,6 +419,38 @@ func gateM5OutItems(catalog *Catalog) []*GateItem {
 		})
 	}
 	return items
+}
+
+// Owner decision 816's network store at M5's exit, through the registries: S14 on each tier §22.7 runs it, its T3 part
+// reading missing until server's sidecart3 registers one, and the write queue's tests (STORAGE-814 T46; EVS1-M5-01),
+// FS-130's own case keeping the convention until the review phase writes its RunRow test.
+func gateM5StoreItems() []*GateItem {
+	items := []*GateItem{}
+	for _, item := range gateScenarioItems(sidecartest.DefaultScenarioRegistry(), gateM5OutGate) {
+		if strings.HasPrefix(item.Item, "§22.7's S14 ") {
+			items = append(items, item)
+		}
+	}
+	return append(items, &GateItem{
+		Item: "the write queue delivers once its holder returns (§11.11's queue row; §23.4's M5 exit; FS-130's queue half, FI-32; owner decision 816; STORAGE-814 T46, EVS1-M5-01): " +
+			"a Community device's push queued while its store's holder is away commits once in the order made when the holder returns, with ApplyThenDrop on each delivery, " +
+			"the device killed between queuing and delivery and the holder killed after a commit before its answer, a conflict and a refusal kept against the queue_id with their codes, " +
+			"a week offline with 10,000 changes, and the queue's working set under 4 MiB; FS-130's queue schedules on T2 under FI-32, whose oracle fails a schedule that witnesses nothing",
+		Tests: []*GateTest{
+			gateSidecarTests(
+				"TestEvsQueueHoldsAWriteWhileTheHolderIsAway", "TestEvsQueueWritesBehindAWaitingChange", "TestEvsQueueBasesAWriteOnAQueuedChange",
+				"TestEvsQueueConflictIsKeptAgainstItsQueueId", "TestEvsQueueQueuesNothingOnTheHostedStore", "TestEvsQueueDropsAChangeAKillLeftFilling",
+				"TestEvsQueueContentStaysPastTheCacheCap", "TestEvsQueueStatusText", "TestEvsQueueWaitingChecksItsContent",
+				"TestEvsQueueDeliversOnceWithApplyThenDropOnEachDelivery", "TestEvsQueueResolvesAnOnlineTrysAttempt", "TestEvsQueueResolvesAKilledAttemptOnce",
+				"TestEvsQueueSealsToTheGenerationAtDelivery", "TestEvsQueueRevocationsGoFirst", "TestEvsQueueRefusedChangeKeepsItsCode",
+				"TestEvsQueueWeekOffline", "TestEvsQueueWeekOfflineTenThousandChanges", "TestEvsQueueWorkingSetStaysUnder4MiB",
+			),
+			{Repo: "sidecar", Package: "./sidecartest/fault", Tags: "sidecar_testhooks", Names: []string{
+				"TestFs130QueueRefused", "TestFs130QueueDelivered", "TestFi32FailsClosedWithNoWitness", "TestFi32CatchesAnEndOtherThanOnline",
+				"TestFi32CatchesAChangeLeftWaiting",
+			}},
+		},
+	})
 }
 
 var gateM5Sweep = RegisterGateSweep(&GateSweep{
