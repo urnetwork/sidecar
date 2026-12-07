@@ -484,6 +484,10 @@ type BridgeNetAppHostSettings struct {
 	// Whether every compile is held at its admission from the start until ReleaseCompiles, so the posture the role
 	// restored is what it enforces until the schedule lets a compile run.
 	HoldCompiles bool
+	// Whether the Forwarder reads through a Community feed over its store, as an app's VPN component does
+	// (bridge_net_community.go): api's answers until SetLocalStore marks the network's log local_store, and then only
+	// what its sidecar role hands (RunCommunityRole).
+	Community bool
 }
 
 // What an app host holds beside BridgeNetHost's fields.
@@ -504,6 +508,8 @@ type bridgeNetAppHost struct {
 
 	stateLock sync.Mutex
 	forwarder *sidecar.Forwarder
+	// the feed the Forwarder reads through, nil without Community
+	community *sidecar.ForwarderCommunity
 	alarms    []BridgeNetForwarderAlarm
 	// moves at each alarm recorded
 	alarmCount *connect.MonitorValue[int]
@@ -685,6 +691,15 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 	if wrap != nil {
 		projection = wrap(projection)
 	}
+	var heads sidecar.ConfigHeadReader = world.admission.heads
+	var gkm sidecar.ForwarderGkm = world.gkm
+	var community *sidecar.ForwarderCommunity
+	if app.settings.Community {
+		var err error
+		if community, projection, heads, gkm, err = self.communityReaders(projection, heads, gkm); err != nil {
+			return err
+		}
+	}
 	forwarder, err := sidecar.NewForwarder(self.ctx, &sidecar.ForwarderArgs{
 		NetworkId:     world.NetworkId(),
 		SidecarId:     self.Device.SidecarId(),
@@ -692,8 +707,9 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 		ConfigRepoId:  world.admission.ConfigRepoId(),
 		ConfigGroupId: world.gkm.groupId,
 		Projection:    projection,
-		Heads:         world.admission.heads,
-		Gkm:           world.gkm,
+		Heads:         heads,
+		Gkm:           gkm,
+		Community:     community,
 		Binding:       world.signedBinding,
 		Store:         app.forwarderStore,
 		Keys:          app.keys,
@@ -713,6 +729,7 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 	}
 	app.stateLock.Lock()
 	app.forwarder = forwarder
+	app.community = community
 	app.stateLock.Unlock()
 	return nil
 }

@@ -352,6 +352,8 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if self.args.PublishedNames != nil {
 		local.PublishedNames = self.args.PublishedNames()
 	}
+	// on Community, its tier and the paired devices' answers the role handed (bridge_forward_community.go)
+	self.args.Community.compileLocal(local)
 	var previous *forwarderCompiled
 	func() {
 		self.stateLock.Lock()
