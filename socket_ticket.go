@@ -127,8 +127,17 @@ func checkSocketTicket(ticket *protocol.SocketTicket) error {
 			return fmt.Errorf("%w: a dialer sidecar outside ur/", ErrSocketTicketMalformed)
 		}
 		return nil
+	case SocketNamespaceStore:
+		// evs/store, the store socket's one name, in the clear (D-SOCK-17)
+		if name != SocketStoreName {
+			return fmt.Errorf("%w: an evs/ name other than evs/store", ErrSocketTicketMalformed)
+		}
+		if len(dialerSidecarId) != 0 {
+			return fmt.Errorf("%w: a dialer sidecar outside ur/", ErrSocketTicketMalformed)
+		}
+		return nil
 	}
-	return fmt.Errorf("%w: a plaintext name outside the edge namespaces", ErrSocketTicketMalformed)
+	return fmt.Errorf("%w: a plaintext name outside the edge namespaces and evs/store", ErrSocketTicketMalformed)
 }
 
 // What StreamOpen.ticket carries once marshaled, for a key the service holds under keyId. Signs exactly

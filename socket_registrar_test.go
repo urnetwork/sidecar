@@ -962,10 +962,14 @@ func TestDefaultSocketSettingsMatchDesign(t *testing.T) {
 		ReceiverMaxStreams:      16,
 	}
 	got := *DefaultSidecarSettings().Sockets
-	forward, share := got.Forward, got.Share
-	got.Forward, got.Share = nil, nil
+	forward, share, listeners := got.Forward, got.Share, got.Listeners
+	got.Forward, got.Share, got.Listeners = nil, nil, nil
 	if got != want {
 		t.Errorf("%+v, want %+v", got, want)
+	}
+	// the listeners list's readings (socket_listeners.go)
+	if listeners == nil || *listeners != *DefaultSidecarSocketListenersSettings() {
+		t.Errorf("listeners %+v", listeners)
 	}
 	// the daemon's forwards and ur share: §9.9's 24 h and owner decision 74's 30 days, and readings beside them
 	wantForward := SidecarSocketForwardSettings{
@@ -1557,5 +1561,79 @@ func TestSocketRegistrarTlsListsGoAtOnceUnderTheSameListenId(t *testing.T) {
 	other := addTestSocketEntry(t, state, signer, nil, testSocketArgs("smtp/25/mx"), now)
 	if state.setTls(other.listenId, alpns, certifiedNames, acmeNames) {
 		t.Error("an smtp/ entry took tls/ lists")
+	}
+}
+
+// evs/store's registration (§9.9; D-SOCK-17): a mark, a 32-byte store_genesis and evs-store's protocol and version are
+// required, and the claim the registrar signs covers the mark and store_genesis, which the registration carries too.
+func TestSocketRegistrarSignsStoreGenesisIntoTheClaim(t *testing.T) {
+	storeGenesis := bytes.Repeat([]byte{0x5a}, 32)
+	storeArgs := func() *socketRegistrationArgs {
+		return &socketRegistrationArgs{
+			Name:         SocketStoreName,
+			ListenId:     testSocketId("listen store"),
+			Protocol:     SocketStoreProtocol,
+			Version:      SocketStoreProtocolVersion,
+			AppMode:      SocketStoreAppModeIsland,
+			StoreGenesis: storeGenesis,
+			Weight:       100,
+			MaxStreams:   1024,
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		adjust func(args *socketRegistrationArgs)
+	}{
+		{name: "no mark", adjust: func(args *socketRegistrationArgs) { args.AppMode = "" }},
+		{name: "another mark", adjust: func(args *socketRegistrationArgs) { args.AppMode = "http" }},
+		{name: "no store_genesis", adjust: func(args *socketRegistrationArgs) { args.StoreGenesis = nil }},
+		{name: "a short store_genesis", adjust: func(args *socketRegistrationArgs) { args.StoreGenesis = storeGenesis[:31] }},
+		{name: "another protocol", adjust: func(args *socketRegistrationArgs) { args.Protocol = "tcp" }},
+		{name: "another version", adjust: func(args *socketRegistrationArgs) { args.Version = 2 }},
+		{name: "a store_genesis outside evs/store", adjust: func(args *socketRegistrationArgs) { args.Name = "smtp/25/mx"; args.AppMode = "" }},
+	} {
+		args := storeArgs()
+		c.adjust(args)
+		if _, err := newSocketRegistrarEntry(args); !errors.Is(err, errSocketRegistrationInvalid) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+
+	state := newTestSocketState(nil, 0.5)
+	signer := newTestSocketSigner("holder")
+	// no ring: evs/store goes in the clear
+	entry := addTestSocketEntry(t, state, signer, nil, storeArgs(), testSocketNow)
+	if len(entry.rows) != 1 || entry.rows[0].tokenPath != nil {
+		t.Fatalf("rows %+v", entry.rows)
+	}
+	registration := entry.registration(entry.rows[0])
+	if registration.Name != SocketStoreName || registration.AppMode != SocketStoreAppModeIsland || !bytes.Equal(registration.StoreGenesis, storeGenesis) {
+		t.Fatalf("registration %+v", registration)
+	}
+	checkTestSocketClaim(t, signer, registration, SocketStoreName, nil)
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(registration.Claim, signed); err != nil {
+		t.Fatal(err)
+	}
+	claim := &protocol.SocketRegistrationClaim{}
+	if err := proto.Unmarshal(signed.GetBody(), claim); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(claim.GetStoreGenesis(), storeGenesis) {
+		t.Errorf("the claim's store_genesis %x", claim.GetStoreGenesis())
+	}
+	holder := &StorageHolder{SidecarId: signer.sidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: storeGenesis}
+	if err := checkSocketStoreClaim(registration.Claim, holder); err != nil {
+		t.Errorf("the dialer's store check: %v", err)
+	}
+	other := holder.clone()
+	other.StoreGenesis = bytes.Repeat([]byte{0x01}, 32)
+	if err := checkSocketStoreClaim(registration.Claim, other); !errors.Is(err, ErrStorageHolderInvalid) {
+		t.Errorf("another store's genesis: %v", err)
+	}
+	other = holder.clone()
+	other.Mark = SocketStoreAppModeNetwork
+	if err := checkSocketStoreClaim(registration.Claim, other); !errors.Is(err, ErrStorageHolderInvalid) {
+		t.Errorf("another mark: %v", err)
 	}
 }

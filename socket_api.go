@@ -80,6 +80,14 @@ type SocketRegistration struct {
 	// its claim covers beside its mark and the listeners list shows (§9.5, §9.9; owner decision 816's answer 23).
 	// Other names: empty, and absent from the wire.
 	StoreGenesis []byte `json:"store_genesis,omitempty"`
+	// tls/: the expiry the registration states, in Unix milliseconds, which Community's time box reads in place of a
+	// publish grant's (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): on a Community network
+	// ValidateListen refuses one past, one more than 7 days ahead, 24 h on probation, and a registration that states
+	// none. A listener states the end of its own publish grant as its device's config reads it (socket_listen.go), and
+	// each call states it again, so the heartbeat that reaches it revokes the lease. Pro and Team read their grant's
+	// expiry and ignore it. 0 states none, and is absent from the wire. Outside the signed claim, since the service
+	// only caps it.
+	GrantExpireMillis int64 `json:"grant_expire_millis,omitempty"`
 }
 
 // One name a tls/ listener answers TLS-ALPN-01 for, and the account lock's claim sequence it answers under

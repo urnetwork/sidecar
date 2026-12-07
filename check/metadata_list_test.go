@@ -134,6 +134,15 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12); a repo a migration moves out is freed by the same phases once its destination verifies it, its repo/<repo> kept as a moved tombstone for the store's life (owner decision 816)",
 	},
 	{
+		// storage-plan-metadata-rows (QD-1556), with storage-plan-tls-grant-expiry (QD-1576): sock-1's sees gains the
+		// expiry a tls/ registration states, SocketRegistration.grant_expire_millis, which Community's time box reads
+		// in place of a publish grant's (D-TLS-16; owner decision 816; storage-community-tls). The service judges it at
+		// each registration call and keeps it in no record; Pro and Team, whose time box is the grant's, read it nowhere
+		question: "storage-plan-metadata-rows",
+		block:    "and the names it holds an ACME claim for with the claim sequence; per lease the listener's sidecar_id",
+		list:     "and the names it holds an ACME claim for with the claim sequence, and the expiry its registration states, which a Community network's time box reads at each call (D-TLS-16; owner decision 816); per lease the listener's sidecar_id",
+	},
+	{
 		// GAMMA-M12-01 (track gamma-m12-01): compute-7 as the owner's simplification of 2026-12-02 leaves the treasury, ahead
 		// of design-records' fold of §2.8 (CONTRACTS C-49; COMPUTE-AMENDMENTS.md CA-152). simplify-s-money-1 (QD-1637), with
 		// simplify-s-money-2 (QD-1636): compute-7's jobs are the hourly balance check, the price reads and reconciliation;

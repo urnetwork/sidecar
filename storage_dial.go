@@ -1,0 +1,350 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// The dialer's half of evs/store (§9.9, §11.13.1's socket and caller rows; D-SOCK-17, D-EVS-74, D-ARCH-5): how a
+// Community device reaches the store another device holds. Its evs, gkm and log routes ride HTTP/1.1 over StoreOpen
+// kind 1 streams end to end, and no token crosses: the holder judges the stream's verified Hello alone.
+//
+//	DialStoreHolder   one stream to holder's evs/store: the Find names the holder, the checks before OPEN hold the
+//	                  verified sidecar to it and its claim to evs/store under the expected mark and store_genesis, no
+//	                  listen grant is asked, and the StoreOpen header rides the OPEN as its early data (socket_dial.go)
+//	NewStorageTransport  an http.RoundTripper over such streams: Proxy nil, MaxConnsPerHost Storage.StreamCount, idle
+//	                  streams closing after Storage.StreamIdleTimeout, HTTP/2 off, and the base url
+//	                  http://evs-store.invalid, which no resolver answers, since every connection is a dial of the
+//	                  holder. It strips Authorization and Cookie from each request, so no token reaches a peer
+//	StorageHolderLink    the device's link to its holder: a dial that finds no listener, or no ACCEPT within the
+//	                  dial's accept timeout, makes the link offline, and every dial then answers
+//	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
+//	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
+//	                  retry, redials at once. Any answer from the holder makes it online again
+//
+// Relayed bytes debit transfer through connect's same-network contract as any §6 stream's do (D-QUOTA-15), and a
+// direct path nothing; nothing here counts bytes of its own. Nothing here logs a name or a digest (I-13). Safe for
+// concurrent use.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The holder could not be reached: no listener, or no ACCEPT in time. The link redials on its own.
+var ErrStorageHolderOffline = errors.New("storage holder offline")
+
+// The host StorageServiceUrl names, the one a storage transport takes.
+const storageServiceHost = "evs-store.invalid"
+
+// One stream of kind to holder's evs/store, its StoreOpen header sent in the OPEN: see the file header. Errors are
+// Dial's.
+func (self *Sidecar) DialStoreHolder(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind) (net.Conn, error) {
+	return self.dialStoreHolder(ctx, holder, kind, nil)
+}
+
+// DialStoreHolder with settings, nil for the defaults.
+func (self *Sidecar) dialStoreHolder(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind, settings *SocketDialSettings) (net.Conn, error) {
+	opError := func(err error) error {
+		return &net.OpError{Op: "dial", Net: "ur", Err: err}
+	}
+	if kind != protocol.StoreOpenKind_STORE_OPEN_HTTP && kind != protocol.StoreOpenKind_STORE_OPEN_HINTS {
+		return nil, opError(ErrStoreOpenInvalid)
+	}
+	component := self.socketComponent()
+	if component == nil {
+		return nil, opError(&SocketCodeError{Err: ErrSocketUnavailable})
+	}
+	conn, err := component.dialStore(ctx, holder, kind, settings)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return conn, nil
+}
+
+// A dial of one stream of kind to the holder, its StoreOpen header sent.
+type StorageHolderDial func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error)
+
+// What NewStorageTransport carries.
+type StorageTransportArgs struct {
+	// Each new connection's dial: a StoreOpen kind 1 stream. Required.
+	Dial StorageHolderDial
+	// §5.4's Storage settings: StreamCount and StreamIdleTimeout. nil for the defaults.
+	Settings *SidecarStorageSettings
+}
+
+// A RoundTripper over StoreOpen kind 1 streams: see the file header.
+func NewStorageTransport(args *StorageTransportArgs) (http.RoundTripper, error) {
+	if args == nil || args.Dial == nil {
+		return nil, errors.New("storage transport: a dial is required")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultSidecarStorageSettings()
+	}
+	if settings.StreamCount <= 0 || settings.StreamIdleTimeout <= 0 {
+		return nil, errors.New("storage transport: settings out of range")
+	}
+	dial := args.Dial
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
+			if address != storageServiceHost+":80" {
+				return nil, fmt.Errorf("storage transport: only %s", StorageServiceUrl)
+			}
+			return dial(ctx, protocol.StoreOpenKind_STORE_OPEN_HTTP)
+		},
+		MaxConnsPerHost:     settings.StreamCount,
+		MaxIdleConnsPerHost: settings.StreamCount,
+		IdleConnTimeout:     settings.StreamIdleTimeout,
+		ForceAttemptHTTP2:   false,
+		// a non-nil empty map turns HTTP/2 off: kind 1 is HTTP/1.1
+		TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}
+	return &storageTransport{transport: transport}, nil
+}
+
+// NewStorageTransport's RoundTripper: the requests it takes, stripped of every token.
+type storageTransport struct {
+	transport *http.Transport
+}
+
+// See http.RoundTripper. A request to any other origin than StorageServiceUrl is refused unsent.
+func (self *storageTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL == nil || request.URL.Scheme != "http" || request.URL.Host != storageServiceHost {
+		if request.Body != nil {
+			request.Body.Close()
+		}
+		return nil, fmt.Errorf("storage transport: only %s", StorageServiceUrl)
+	}
+	// a held store reads no token, and a token shown to a peer is one it could replay (D-PROTO-25)
+	stripped := request.Clone(request.Context())
+	stripped.Header.Del("Authorization")
+	stripped.Header.Del("Cookie")
+	stripped.Header.Del("Proxy-Authorization")
+	return self.transport.RoundTrip(stripped)
+}
+
+// Closes the idle streams.
+func (self *storageTransport) CloseIdleConnections() {
+	self.transport.CloseIdleConnections()
+}
+
+// What NewStorageHolderLink takes.
+type StorageHolderLinkArgs struct {
+	// The holder's sidecar: its stream dials go through DialStoreHolder. Exactly one of Sidecar and Dial.
+	Sidecar *Sidecar
+	Holder  *StorageHolder
+	// A test's or a host's own dial of the holder, in place of Sidecar's.
+	Dial StorageHolderDial
+	// How long a dial waits for its listener's ACCEPT; 0 is SidecarSocketSettings.DialAcceptTimeout.
+	AcceptTimeout time.Duration
+	// HolderRetryInterval, HolderRetryMaxInterval, StreamCount and StreamIdleTimeout. nil for the defaults.
+	Settings *SidecarStorageSettings
+	// nil is real time.
+	Clock Clock
+}
+
+// A device's link to its holder: see the file header.
+type StorageHolderLink struct {
+	dial     StorageHolderDial
+	settings *SidecarStorageSettings
+	clock    Clock
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	transport http.RoundTripper
+
+	stateLock sync.Mutex
+	offline   bool
+	// the wait before the next background redial while offline
+	interval time.Duration
+	// stops the armed redial; nil for none
+	stopRedial func() bool
+	// closed and replaced at each change of offline
+	changed chan struct{}
+}
+
+// A link to args' holder, online until a dial says otherwise.
+func NewStorageHolderLink(args *StorageHolderLinkArgs) (*StorageHolderLink, error) {
+	if args == nil || (args.Sidecar == nil) == (args.Dial == nil) {
+		return nil, errors.New("storage holder link: exactly one of a sidecar and a dial")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultSidecarStorageSettings()
+	}
+	if settings.HolderRetryInterval <= 0 || settings.HolderRetryMaxInterval < settings.HolderRetryInterval {
+		return nil, errors.New("storage holder link: retry intervals out of range")
+	}
+	dial := args.Dial
+	if dial == nil {
+		if err := args.Holder.check(); err != nil {
+			return nil, err
+		}
+		sidecar, holder := args.Sidecar, args.Holder.clone()
+		var dialSettings *SocketDialSettings
+		if 0 < args.AcceptTimeout {
+			dialSettings = &SocketDialSettings{AcceptTimeout: args.AcceptTimeout}
+		}
+		dial = func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+			return sidecar.dialStoreHolder(ctx, holder, kind, dialSettings)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	self := &StorageHolderLink{
+		dial:     dial,
+		settings: settings,
+		clock:    clockOrReal(args.Clock),
+		ctx:      ctx,
+		cancel:   cancel,
+		interval: settings.HolderRetryInterval,
+		changed:  make(chan struct{}),
+	}
+	transport, err := NewStorageTransport(&StorageTransportArgs{Dial: self.Dial, Settings: settings})
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	self.transport = transport
+	return self, nil
+}
+
+// Whether a dial's error says the holder is away: no listener, or no ACCEPT within the accept timeout, which the
+// dialer reports as no listener too (§9.6).
+func storageHolderAway(err error) bool {
+	return errors.Is(err, ErrSocketNoListener)
+}
+
+// One stream of kind to the holder, or ErrStorageHolderOffline at once while the link is offline.
+func (self *StorageHolderLink) Dial(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+	if self.Offline() {
+		return nil, ErrStorageHolderOffline
+	}
+	return self.dialOnce(ctx, kind)
+}
+
+// A dial whatever the link's state, which moves it as the answer says.
+func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+	conn, err := self.dial(ctx, kind)
+	switch {
+	case err == nil:
+		self.setOffline(false)
+		return conn, nil
+	case storageHolderAway(err):
+		self.setOffline(true)
+		return nil, fmt.Errorf("%w: %w", ErrStorageHolderOffline, err)
+	}
+	return nil, err
+}
+
+// Moves the link's state, arming the first redial as it goes offline and resetting the interval as it comes back.
+func (self *StorageHolderLink) setOffline(offline bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.ctx.Err() != nil || self.offline == offline {
+		return
+	}
+	self.offline = offline
+	close(self.changed)
+	self.changed = make(chan struct{})
+	if offline {
+		self.interval = self.settings.HolderRetryInterval
+		self.armRedialWithLock()
+		return
+	}
+	if self.stopRedial != nil {
+		self.stopRedial()
+		self.stopRedial = nil
+	}
+	self.interval = self.settings.HolderRetryInterval
+}
+
+// Arms the next background redial at the interval, then doubles it to the cap. Called with stateLock held.
+func (self *StorageHolderLink) armRedialWithLock() {
+	if self.stopRedial != nil {
+		self.stopRedial()
+	}
+	wait := self.interval
+	self.interval = min(2*self.interval, self.settings.HolderRetryMaxInterval)
+	self.stopRedial = self.clock.AfterFunc(wait, func() {
+		go self.redial()
+	})
+}
+
+// A background redial: an http stream's open, closed at once with no request, since any ACCEPT says the holder is back.
+func (self *StorageHolderLink) redial() {
+	if self.ctx.Err() != nil {
+		return
+	}
+	conn, err := self.dialOnce(self.ctx, protocol.StoreOpenKind_STORE_OPEN_HTTP)
+	if err == nil {
+		conn.Close()
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.offline && self.ctx.Err() == nil {
+		self.armRedialWithLock()
+	}
+}
+
+// Redials at once, at a foreground or the person's retry: nil once the holder answered, ErrStorageHolderOffline while
+// it is still away. A link that is online dials nothing.
+func (self *StorageHolderLink) Retry(ctx context.Context) error {
+	if !self.Offline() {
+		return nil
+	}
+	conn, err := self.dialOnce(ctx, protocol.StoreOpenKind_STORE_OPEN_HTTP)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+// Whether the link is offline now.
+func (self *StorageHolderLink) Offline() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.offline
+}
+
+// A channel closed at the next change of Offline.
+func (self *StorageHolderLink) Changed() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.changed
+}
+
+// The wait before the next background redial would be armed, for a test.
+func (self *StorageHolderLink) retryInterval() time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.interval
+}
+
+// The link's RoundTripper over StorageServiceUrl (NewStorageTransport): an offline link answers each request
+// ErrStorageHolderOffline unsent.
+func (self *StorageHolderLink) Transport() http.RoundTripper {
+	return self.transport
+}
+
+// Ends the background redials and closes the idle streams.
+func (self *StorageHolderLink) Close() {
+	self.stateLock.Lock()
+	self.cancel()
+	if self.stopRedial != nil {
+		self.stopRedial()
+		self.stopRedial = nil
+	}
+	self.stateLock.Unlock()
+	if closer, ok := self.transport.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}

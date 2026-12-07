@@ -98,6 +98,8 @@ const (
 	SocketSuiteCaseRemovalLeavesATombstone = "a removal for cause leaves a tombstone that fences a put admitted below it"
 	SocketSuiteCasePairWriteBelowFloor     = "a pair write below the floor a removal left is refused"
 	SocketSuiteCaseOlderPageIsStale        = "a page of an older set writes no lease a newer page wrote or unlistened"
+	// The listeners list's store read (D-SOCK-21, D-SOCK-22): FS-149's store half.
+	SocketSuiteCaseListenersPages = "a listeners page lists a group's live leases alone, each once by its cursor"
 )
 
 // What a store under the suite offers beside SocketStore, so a case can stand for a race its scripts
@@ -138,6 +140,7 @@ func socketSuiteCases() []socketSuiteCase {
 		{name: "removing a client ends its leases, its set and its pairs", run: caseSocketRemoveClient},
 		{name: "removing entries ends those leases and the set forgets them", run: caseSocketRemoveEntries},
 		{name: "a listing pages through every name", run: caseSocketListNamesPages},
+		{name: SocketSuiteCaseListenersPages, run: caseSocketListenersPages},
 		{name: "first and last listeners are reported on explicit transitions", run: caseSocketFirstAndLastListener},
 		{name: "one name in two networks is two groups", run: caseSocketNetworksIsolated},
 		{name: "a group past the sample size still picks", run: caseSocketSampledGroupPicks},
@@ -161,6 +164,8 @@ func socketSuiteCases() []socketSuiteCase {
 		{name: "a pick by server name and an ACME pick match PickSocketListeners over the whole group", run: caseSocketServerNamePickMatchesScheduler},
 		{name: "an ACME pick takes the highest claim, the lowest id on a tie, and no backup", run: caseSocketAcmePickTakesTheNewestClaim},
 		{name: "a removal says whether each listener's set still holds an edge name", run: caseSocketRemovalSaysWhetherEdgeEntriesRemain},
+		{name: SocketSuiteCaseHolderPick, run: caseSocketHolderPick},
+		{name: SocketSuiteCaseCountLiveNames, run: caseSocketCountLiveNames},
 	}
 }
 
@@ -2319,6 +2324,227 @@ func caseSocketAcmePickTakesTheNewestClaim(env *socketSuiteEnv) error {
 	}
 	if visitor.Outcome != socketsservice.SocketPickBusy {
 		return fmt.Errorf("a visitor's pick answered %v", visitor.Outcome)
+	}
+	return nil
+}
+
+// Every lease of a group by ListListenerPage, count at a time, each listener client id at most once.
+func (self *socketSuiteEnv) listenersAll(store socketsservice.SocketListenersStore, networkId connect.Id, nameKey []byte, count int) ([]*socketsservice.SocketStoreListener, error) {
+	listeners := []*socketsservice.SocketStoreListener{}
+	seen := map[connect.Id]bool{}
+	cursor := ""
+	for pageCount := 0; ; pageCount += 1 {
+		if 10000 < pageCount {
+			return nil, errors.New("the listeners list never ended")
+		}
+		page, nextCursor, err := store.ListListenerPage(self.ctx, networkId, nameKey, cursor, count)
+		if err != nil {
+			return nil, err
+		}
+		if count < len(page) {
+			return nil, fmt.Errorf("a page of %d for a count of %d", len(page), count)
+		}
+		for _, listener := range page {
+			if seen[listener.Candidate.ListenerClientId] {
+				return nil, errors.New("a lease came back twice")
+			}
+			seen[listener.Candidate.ListenerClientId] = true
+			listeners = append(listeners, listener)
+		}
+		if nextCursor == "" {
+			return listeners, nil
+		}
+		cursor = nextCursor
+	}
+}
+
+// A store without the optional SocketListenersStore answers nothing here: the engine's route answers unavailable for
+// it, failing closed, and server's model store gains it with storage-sockets-server.
+func caseSocketListenersPages(env *socketSuiteEnv) error {
+	store, ok := env.store.(socketsservice.SocketListenersStore)
+	if !ok {
+		return nil
+	}
+	networkId := socketSuiteId()
+	otherNetworkId := socketSuiteId()
+	name := socketSuiteEdgeName()
+	storeGenesis := socketSuiteBytes(32)
+	clientIds := []connect.Id{socketSuiteId(), socketSuiteId(), socketSuiteId()}
+	for index, clientId := range clientIds {
+		registration := socketSuiteRegistration(name)
+		if index == 0 {
+			registration.StoreGenesis = storeGenesis
+		}
+		if err := env.mustApplyWhole(networkId, clientId, 1, registration); err != nil {
+			return err
+		}
+	}
+	// the same plaintext name in another network is another group
+	if err := env.mustApplyWhole(otherNetworkId, socketSuiteId(), 1, socketSuiteRegistration(name)); err != nil {
+		return err
+	}
+	listeners, err := env.listenersAll(store, networkId, []byte(name), 2)
+	if err != nil {
+		return err
+	}
+	if len(listeners) != len(clientIds) {
+		return fmt.Errorf("%d listeners for %d leases", len(listeners), len(clientIds))
+	}
+	for _, listener := range listeners {
+		if !slices.Contains(clientIds, listener.Candidate.ListenerClientId) {
+			return errors.New("another network's lease listed")
+		}
+		if listener.Registration == nil || listener.Registration.ListenId == nil || len(listener.Registration.Claim) == 0 {
+			return errors.New("a lease listed without its registration")
+		}
+		wantGenesis := listener.Candidate.ListenerClientId == clientIds[0]
+		if wantGenesis != bytes.Equal(listener.Registration.StoreGenesis, storeGenesis) {
+			return errors.New("a lease's store_genesis did not round-trip")
+		}
+	}
+	if _, _, err := store.ListListenerPage(env.ctx, networkId, []byte(name), "not a cursor", 2); !errors.Is(err, socketsservice.ErrSocketStoreRequest) {
+		return fmt.Errorf("a cursor no page gave: %v", err)
+	}
+	// an unlisten is gone at once, and the rest once their leases lapse
+	if err := env.mustApplyWhole(networkId, clientIds[1], 2); err != nil {
+		return err
+	}
+	listeners, err = env.listenersAll(store, networkId, []byte(name), 10)
+	if err != nil {
+		return err
+	}
+	if len(listeners) != 2 {
+		return fmt.Errorf("%d listeners after an unlisten", len(listeners))
+	}
+	env.clock.Advance(env.settings.Lease)
+	listeners, err = env.listenersAll(store, networkId, []byte(name), 10)
+	if err != nil {
+		return err
+	}
+	if len(listeners) != 0 {
+		return fmt.Errorf("%d listeners past their leases", len(listeners))
+	}
+	return nil
+}
+
+// The suite case for evs/store's named holder (D-SOCK-17), which storage-sockets-server's Redis store must pass too.
+const SocketSuiteCaseHolderPick = "a pick naming a holder takes that sidecar's lease alone, unsampled, with no backup"
+
+// A group of evs/store leases past the sample size: a pick naming one holder's sidecar takes that lease alone, whatever
+// the draws and seed, with no backup and its sidecar read back; a holder with no lease finds no listener.
+func caseSocketHolderPick(env *socketSuiteEnv) error {
+	networkId := socketSuiteId()
+	holderIds := []connect.Id{}
+	for range env.settings.SampleCount + 6 {
+		registration := socketSuiteRegistration(sidecar.SocketStoreName)
+		registration.Protocol = sidecar.SocketStoreProtocol
+		registration.AppMode = sidecar.SocketStoreAppModeIsland
+		registration.StoreGenesis = socketSuiteBytes(32)
+		holderId := socketSuiteId()
+		if result, err := env.applyAt(networkId, holderId, 1, 1, nil, registration); err != nil || result.Stale || result.Outcomes[0].Taken {
+			return fmt.Errorf("a holder's page: %v", err)
+		}
+		holderIds = append(holderIds, holderId)
+	}
+	for index, holderId := range holderIds {
+		for draw := range uint32(4) {
+			named := holderId
+			pick, err := env.store.Pick(env.ctx, &socketsservice.SocketStorePickRequest{
+				NetworkId:       networkId,
+				NameKey:         []byte(sidecar.SocketStoreName),
+				DialerClientId:  socketSuiteId(),
+				DialerNetworkId: networkId,
+				HolderSidecarId: &named,
+				FirstDraw:       draw * 7919,
+				SecondDraw:      draw * 104729,
+				SampleSeed:      draw + uint32(index),
+			})
+			if err != nil {
+				return err
+			}
+			if pick.Outcome != socketsservice.SocketPickFound || pick.Primary == nil || pick.Backup != nil ||
+				pick.Primary.Candidate.ListenerClientId != holderId || pick.Primary.SidecarId == nil || *pick.Primary.SidecarId != holderId {
+				return fmt.Errorf("a named holder's pick: %+v", pick)
+			}
+		}
+	}
+	stranger := socketSuiteId()
+	pick, err := env.store.Pick(env.ctx, &socketsservice.SocketStorePickRequest{
+		NetworkId:       networkId,
+		NameKey:         []byte(sidecar.SocketStoreName),
+		DialerClientId:  socketSuiteId(),
+		DialerNetworkId: networkId,
+		HolderSidecarId: &stranger,
+	})
+	if err != nil {
+		return err
+	}
+	if pick.Outcome != socketsservice.SocketPickNoListener {
+		return fmt.Errorf("an absent holder's pick: %+v", pick)
+	}
+	return nil
+}
+
+// Community's tls_endpoints reading (D-TLS-16, D-SOCK-19; storage-community-tls).
+const SocketSuiteCaseCountLiveNames = "a live-name count takes the network's live edge names under a prefix, each once, exclusions left out"
+
+// CountLiveNames counts each live edge name of the network under the prefix once, however many listeners hold it,
+// leaves out what it is told to, and counts no token path, no other prefix, no other network and no ended lease.
+func caseSocketCountLiveNames(env *socketSuiteEnv) error {
+	networkId := socketSuiteId()
+	otherNetworkId := socketSuiteId()
+	firstClientId := socketSuiteId()
+	secondClientId := socketSuiteId()
+	shared := "tls/443/shared"
+	first := []*sidecar.SocketRegistration{
+		socketSuiteRegistration(shared),
+		socketSuiteRegistration("tls/8443/shared"),
+		socketSuiteRegistration(sidecar.SocketSystemPublishName),
+		socketSuiteRegistration("smtp/25/mx"),
+		socketSuiteRegistration(""),
+		socketSuiteRegistration(""),
+	}
+	if err := env.mustApplyWhole(networkId, firstClientId, 1, first...); err != nil {
+		return err
+	}
+	if err := env.mustApplyWhole(otherNetworkId, socketSuiteId(), 1, socketSuiteRegistration("tls/443/elsewhere")); err != nil {
+		return err
+	}
+	env.clock.Advance(env.settings.Lease / 2)
+	if err := env.mustApplyWhole(networkId, secondClientId, 1, socketSuiteRegistration(shared), socketSuiteRegistration("tls/443/later")); err != nil {
+		return err
+	}
+	count := func(exclude ...string) (int, error) {
+		return env.store.CountLiveNames(env.ctx, networkId, "tls/", exclude)
+	}
+	for _, want := range []struct {
+		exclude []string
+		count   int
+	}{
+		{exclude: nil, count: 4},
+		{exclude: []string{sidecar.SocketSystemPublishName}, count: 3},
+		{exclude: []string{sidecar.SocketSystemPublishName, shared}, count: 2},
+		{exclude: []string{sidecar.SocketSystemPublishName, "tls/443/absent"}, count: 3},
+	} {
+		got, err := count(want.exclude...)
+		if err != nil {
+			return err
+		}
+		if got != want.count {
+			return fmt.Errorf("excluding %q: %d live names, want %d", want.exclude, got, want.count)
+		}
+	}
+	if got, err := env.store.CountLiveNames(env.ctx, socketSuiteId(), "tls/", nil); err != nil || got != 0 {
+		return fmt.Errorf("a network with no names: %d, %v", got, err)
+	}
+	// the first client's leases end; the second's shared and later stand
+	env.clock.Advance(env.settings.Lease - env.settings.Lease/2)
+	got, err := count(sidecar.SocketSystemPublishName)
+	if err != nil {
+		return err
+	}
+	if got != 2 {
+		return fmt.Errorf("once the first client's leases end: %d live names, want 2", got)
 	}
 	return nil
 }
