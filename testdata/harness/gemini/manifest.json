@@ -1,0 +1,15 @@
+{
+  "harness": "gemini",
+  "recorded": "design",
+  "documented_events": [
+    "SessionStart",
+    "BeforeAgent",
+    "BeforeModel",
+    "BeforeTool",
+    "AfterTool",
+    "AfterModel",
+    "AfterAgent",
+    "SessionEnd"
+  ],
+  "transcript_only_payload": "transcript-only.json"
+}

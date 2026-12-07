@@ -1,0 +1,9 @@
+{
+  // User settings remain in place during the preview.
+  "mcpServers": {
+    "user-server": {"command": "/fixture/user-server", "args": ["--fixture"]},
+  },
+  "hooksConfig": {"enabled": false},
+  "hooks": {},
+  "fixturePersonalSettings": {"keep": true},
+}
