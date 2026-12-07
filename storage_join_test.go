@@ -1,0 +1,1021 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// The network store's join (storage_join.go; STORAGE-814 T44; D-TEAM-35, D-TEAM-37; FS-129's join clauses): a
+// Community device holding its island lists evs/store, reads each live entry marked network under its own
+// store_genesis, holds the Signed Genesis to it and verifies the log as a keyless reader does, and joins nothing until
+// the person compares the safety number and the store admits it; an entry marked island, none live, a Genesis that
+// does not match, a log that designates another holder or a forged one the person's comparison refuses joins nothing,
+// and a holder that answers local_store_moved names the holder the join takes once a later list names it. The holder
+// source names this device where its own island designates it, the island becoming the network store in place.
+// Synthetic values only; every pass runs on the test's goroutine.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A test network whose genesis owner's device is ownerLabel's, under networkLabel's id: two of the same network id
+// and other owners are an honest store and a forged one.
+func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string) *testConfigNet {
+	t.Helper()
+	self := &testConfigNet{
+		t:             t,
+		networkId:     testConfigId(networkLabel),
+		ownerMemberId: testConfigId("owner member"),
+		source:        newTestConfigRowsSource(),
+		timeMs:        testConfigStartMs,
+		statesAt:      map[uint64]*ConfigState{},
+		verdicts:      map[uint64]ConfigVerdict{},
+	}
+	self.owner = testConfigDevice{sidecarId: testConfigId(ownerLabel), memberId: self.ownerMemberId, key: testConfigDeviceKey(ownerLabel)}
+	genesis := &bridge.Genesis{
+		NetworkId:              self.networkId.Bytes(),
+		ConfigRepoId:           testConfigId("config repo of " + ownerLabel).Bytes(),
+		OwnerMemberId:          self.ownerMemberId.Bytes(),
+		OwnerSidecarId:         self.owner.sidecarId.Bytes(),
+		OwnerIdentityPublicKey: self.owner.publicKey(),
+		TimeMs:                 testConfigStartMs,
+	}
+	self.signedGenesis = self.sign(self.owner, bridge.SignedType_SIGNED_GENESIS, genesis)
+	self.chain = bridge.GenesisChain(self.signedGenesis)
+	log, err := NewConfigLog(testConfigLogSettings(), self.signedGenesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.log = log
+	self.statesAt[0] = log.State()
+	rows := &bridge.ProjectionRows{
+		Members: []*bridge.MemberRow{{MemberId: self.ownerMemberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
+		Sidecars: []*bridge.SidecarRow{{
+			SidecarId:         self.owner.sidecarId.Bytes(),
+			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
+			IdentityPublicKey: self.owner.publicKey(),
+			IdentityAlg:       configIdentityAlgEd25519,
+			MemberId:          self.ownerMemberId.Bytes(),
+			AdmissionSha256:   self.chain[:],
+		}},
+	}
+	if verdict := self.pushBase(self.owner, rows, 0, 1, 0); !verdict.Accepted() {
+		t.Fatalf("base 1: %v", verdict.Refusal)
+	}
+	return self
+}
+
+// The SHA-256 of net's Signed Genesis, the store_genesis its holder lists.
+func storageJoinTestGenesis(net *testConfigNet) []byte {
+	return slices.Clone(net.chain0())
+}
+
+// A_0.
+func (self *testConfigNet) chain0() []byte {
+	chain := bridge.GenesisChain(self.signedGenesis)
+	return chain[:]
+}
+
+// One holder's evs/store as a join reads it: GET /network/config/projection over the log it last published, from the
+// position asked, pageSize entries a page; or the refusal set.
+type storageJoinTestStore struct {
+	pageSize int
+
+	stateLock     sync.Mutex
+	signedGenesis []byte
+	entries       [][]byte
+	rows          [][]byte
+	tip           *sidecarConfigPinReply
+	refusal       *ConfigSequencerError
+	reads         int
+}
+
+func newStorageJoinTestStore(net *testConfigNet) *storageJoinTestStore {
+	store := &storageJoinTestStore{pageSize: 1000}
+	store.publish(net)
+	return store
+}
+
+// Serves what net's log holds now.
+func (self *storageJoinTestStore) publish(net *testConfigNet) {
+	self.publishThrough(net, uint64(len(net.entries)))
+}
+
+// Serves net's log through position n alone: a copy short of the tip.
+func (self *storageJoinTestStore) publishThrough(net *testConfigNet, n uint64) {
+	rows := [][]byte{}
+	digests := [][sha256.Size]byte{}
+	for digest := range net.source.rows {
+		digests = append(digests, digest)
+	}
+	slices.SortFunc(digests, func(a [sha256.Size]byte, b [sha256.Size]byte) int { return bytes.Compare(a[:], b[:]) })
+	for _, digest := range digests {
+		rows = append(rows, bytes.Clone(net.source.rows[digest]))
+	}
+	entries := [][]byte{}
+	for _, entryBytes := range net.entries[:n] {
+		entries = append(entries, bytes.Clone(entryBytes))
+	}
+	tip := &sidecarConfigPinReply{N: n}
+	if state := net.statesAt[n]; state != nil {
+		tip.Chain = bytes.Clone(state.Pin().GetChain())
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.signedGenesis = bytes.Clone(net.signedGenesis)
+	self.entries = entries
+	self.rows = rows
+	self.tip = tip
+}
+
+// Answers each read refusal from now on, nil to serve the log again.
+func (self *storageJoinTestStore) refuse(refusal *ConfigSequencerError) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refusal = refusal
+}
+
+func (self *storageJoinTestStore) readCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.reads
+}
+
+func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet || request.URL.Path != "/network/config/projection" {
+		http.NotFound(writer, request)
+		return
+	}
+	after, err := strconv.ParseUint(request.URL.Query().Get("after"), 10, 64)
+	if err != nil {
+		http.Error(writer, "after", http.StatusBadRequest)
+		return
+	}
+	self.stateLock.Lock()
+	self.reads += 1
+	refusal := self.refusal
+	reply := &sidecarConfigProjectionReply{Entries: [][]byte{}, Rows: self.rows, Tip: self.tip}
+	if after == 0 {
+		reply.Genesis = self.signedGenesis
+	}
+	if after < uint64(len(self.entries)) {
+		end := min(after+uint64(self.pageSize), uint64(len(self.entries)))
+		reply.Entries = self.entries[after:end]
+		reply.More = end < uint64(len(self.entries))
+	}
+	body, _ := json.Marshal(reply)
+	self.stateLock.Unlock()
+	writer.Header().Set("Content-Type", "application/json")
+	if refusal != nil {
+		writer.WriteHeader(refusal.Status)
+		_ = json.NewEncoder(writer).Encode(refusal.HttpErrorResultBody())
+		return
+	}
+	_, _ = writer.Write(body)
+}
+
+// The holders a join dials, by sidecar_id, through the remote store's dial seam; a holder with no store finds no
+// listener. Records each holder a dial named.
+type storageJoinTestHolders struct {
+	stateLock sync.Mutex
+	stores    map[Id]*storageJoinTestStore
+	listeners map[Id]*storageStreamListener
+	dialed    []*StorageHolder
+}
+
+func newStorageJoinTestHolders(t testing.TB) *storageJoinTestHolders {
+	holders := &storageJoinTestHolders{stores: map[Id]*storageJoinTestStore{}, listeners: map[Id]*storageStreamListener{}}
+	t.Cleanup(func() {
+		holders.stateLock.Lock()
+		defer holders.stateLock.Unlock()
+		for _, listener := range holders.listeners {
+			listener.Close()
+		}
+	})
+	return holders
+}
+
+// holderId's evs/store serves store from now on.
+func (self *storageJoinTestHolders) serve(holderId Id, store *storageJoinTestStore) {
+	listener := newStorageStreamListener()
+	server := &http.Server{Handler: store}
+	go server.Serve(listener)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if previous := self.listeners[holderId]; previous != nil {
+		previous.Close()
+	}
+	self.stores[holderId] = store
+	self.listeners[holderId] = listener
+}
+
+func (self *storageJoinTestHolders) remoteDial(holder *StorageHolder) StorageHolderDial {
+	self.stateLock.Lock()
+	self.dialed = append(self.dialed, holder.clone())
+	listener := self.listeners[holder.SidecarId]
+	self.stateLock.Unlock()
+	return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+		if listener == nil {
+			return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
+		}
+		dialerEnd, holderEnd := net.Pipe()
+		go func() {
+			read, err := ReadStoreOpen(holderEnd)
+			if err != nil || read != protocol.StoreOpenKind_STORE_OPEN_HTTP {
+				holderEnd.Close()
+				return
+			}
+			if err := listener.handoff(holderEnd); err != nil {
+				holderEnd.Close()
+			}
+		}()
+		if err := WriteStoreOpenHeader(dialerEnd, kind); err != nil {
+			dialerEnd.Close()
+			return nil, err
+		}
+		return dialerEnd, nil
+	}
+}
+
+func (self *storageJoinTestHolders) dials() []*StorageHolder {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.dialed)
+}
+
+// What the listeners list names, as a test sets it.
+type storageJoinTestListing struct {
+	stateLock sync.Mutex
+	entries   []*SocketListenerInfo
+	err       error
+	lists     int
+}
+
+func (self *storageJoinTestListing) set(entries ...*SocketListenerInfo) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.entries = entries
+	self.err = nil
+}
+
+func (self *storageJoinTestListing) fail(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.err = err
+}
+
+func (self *storageJoinTestListing) list(ctx context.Context) (*SocketListeners, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lists += 1
+	if self.err != nil {
+		return nil, self.err
+	}
+	listeners := &SocketListeners{Complete: true}
+	for _, entry := range self.entries {
+		copied := *entry
+		copied.StoreGenesis = slices.Clone(entry.StoreGenesis)
+		listeners.Listeners = append(listeners.Listeners, &copied)
+	}
+	return listeners, nil
+}
+
+// device's evs/store entry under mark and storeGenesis, live.
+func storageJoinTestEntry(device testConfigDevice, mark string, storeGenesis []byte) *SocketListenerInfo {
+	return &SocketListenerInfo{
+		ListenerClientId:  testConfigId("client of " + device.sidecarId.String()),
+		SidecarId:         device.sidecarId,
+		ListenId:          NewId(),
+		Protocol:          "evs-store",
+		AppMode:           mark,
+		StoreGenesis:      slices.Clone(storeGenesis),
+		Serving:           true,
+		IdentityPublicKey: device.publicKey(),
+	}
+}
+
+// A device's own island as its installed authority shows it: an act authority with that log's verified state.
+type storageJoinTestAuthority struct {
+	*testActAuthority
+	stateLock sync.Mutex
+	state     *ConfigState
+}
+
+func (self *storageJoinTestAuthority) configVerifiedState() *ConfigState {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.state
+}
+
+func (self *storageJoinTestAuthority) setState(state *ConfigState) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.state = state
+}
+
+// A joining device of networkId on Community, its identity device's, holding its island, its list and dials the test's.
+type storageJoinTestDevice struct {
+	t         *testing.T
+	sidecar   *Sidecar
+	device    testConfigDevice
+	networkId Id
+	holders   *storageJoinTestHolders
+	listing   *storageJoinTestListing
+	instance  *SidecarInstance
+	// the limits each Sidecar starts with, nil for none read yet
+	limits *QuotaLimits
+}
+
+// A device of a Community network whose limits each Sidecar has read.
+func newStorageJoinTestDevice(t *testing.T, networkId Id, device testConfigDevice) *storageJoinTestDevice {
+	t.Helper()
+	return newStorageJoinTestDeviceWith(t, networkId, device, &QuotaLimits{Tier: storageTierCommunity})
+}
+
+// A device whose Sidecars start with limits, nil for none read yet.
+func newStorageJoinTestDeviceWith(t *testing.T, networkId Id, device testConfigDevice, limits *QuotaLimits) *storageJoinTestDevice {
+	t.Helper()
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, networkId)
+	joining := &storageJoinTestDevice{
+		t:         t,
+		device:    device,
+		networkId: networkId,
+		holders:   newStorageJoinTestHolders(t),
+		listing:   &storageJoinTestListing{},
+		instance:  instance,
+		limits:    limits,
+	}
+	joining.sidecar = joining.restart()
+	return joining
+}
+
+// A new Sidecar of the same device on the same instance, as a restart makes it.
+func (self *storageJoinTestDevice) restart() *Sidecar {
+	self.t.Helper()
+	sidecar := newTestSidecar(self.t)
+	sidecar.instance = self.instance
+	networkId := self.networkId
+	sidecar.networkId = &networkId
+	sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey()})
+	sidecar.setStorageRemoteDial(self.holders.remoteDial)
+	storageCurrentTestCloseRemotes(self.t, sidecar)
+	sidecar.setStorageJoinList(self.listing.list)
+	sidecar.setStorageLimits(self.limits)
+	self.sidecar = sidecar
+	return sidecar
+}
+
+// Installs own, the log of this device's own island, as its verified state.
+func (self *storageJoinTestDevice) ownIsland(own *testConfigNet) *storageJoinTestAuthority {
+	self.t.Helper()
+	authority := &storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: own.log.State()}
+	self.sidecar.InstallAuthority(authority)
+	return authority
+}
+
+// One pass, a list forced as at a start.
+func (self *storageJoinTestDevice) pass() *StorageJoinStatus {
+	self.t.Helper()
+	self.sidecar.storageJoin().signal(true)
+	self.sidecar.storageJoinPass(context.Background())
+	return self.sidecar.StoreJoinStatus()
+}
+
+// The store in use.
+func (self *storageJoinTestDevice) inUse() StorageStoreRef {
+	_, inUse := self.sidecar.StorageStoreRefs()
+	return inUse
+}
+
+// An honest Community network: its owner's device S, whose island holds the network's log, and H, a daemon S's log
+// admits and designates the store indexer.
+type storageJoinTestWorld struct {
+	net    *testConfigNet
+	holder testConfigDevice
+	store  *storageJoinTestStore
+}
+
+func newStorageJoinTestWorld(t *testing.T) *storageJoinTestWorld {
+	t.Helper()
+	net := newStorageJoinTestNet(t, "joined network", "designating device")
+	holder := net.device("store indexer", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	return &storageJoinTestWorld{net: net, holder: holder, store: newStorageJoinTestStore(net)}
+}
+
+// The joining device E's number for the world's store: the one a device of that store shows for E.
+func (self *storageJoinTestWorld) number(t *testing.T, device testConfigDevice) string {
+	t.Helper()
+	number, err := SafetyNumber(storageJoinTestGenesis(self.net), device.publicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return number
+}
+
+// FS-129: the store verifies and waits for the person's comparison; nothing is joined before it, nor before the store
+// admits the device; then InUse moves to the network store under the Genesis compared, which storage.state keeps.
+func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining laptop", world.net.ownerMemberId)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	thisId := joiner.sidecarId
+
+	status := device.pass()
+	candidate := status.Candidate(world.holder.sidecarId)
+	if status.Stage != StorageJoinCompare || status.Offline || candidate == nil || !candidate.Verified || candidate.Confirmed ||
+		candidate.Admitted || candidate.Refused != "" {
+		t.Fatalf("after the first list: %+v, %+v", status, candidate)
+	}
+	if candidate.SafetyNumber != world.number(t, joiner) || !bytes.Equal(candidate.GenesisSha256, storageJoinTestGenesis(world.net)) {
+		t.Fatal("the candidate's number is not the one over the store's Genesis and this device's key")
+	}
+	for _, dialed := range device.holders.dials() {
+		if dialed.SidecarId != world.holder.sidecarId || dialed.Mark != SocketStoreAppModeNetwork ||
+			!bytes.Equal(dialed.StoreGenesis, storageJoinTestGenesis(world.net)) {
+			t.Fatalf("a dial under %+v", dialed)
+		}
+	}
+	if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) {
+		t.Fatalf("before the comparison InUse is %+v", inUse)
+	}
+
+	// MCP, a hook and an unconfirmed call compare nothing
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, candidate.SafetyNumber, origin); !errors.Is(err, ErrSidecarActMode) {
+			t.Fatalf("origin %v: %v", origin, err)
+		}
+	}
+	if err := device.sidecar.ConfirmStoreJoin(NewId(), candidate.SafetyNumber, SidecarActConfirmed); !errors.Is(err, ErrStorageJoinUnknown) {
+		t.Fatalf("an unlisted holder: %v", err)
+	}
+	// the digits as the store's device shows them, in groups and lines
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, FormatSafetyNumber(world.number(t, joiner)), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	status = device.pass()
+	if status.Stage != StorageJoinAdmission || status.Joined != nil {
+		t.Fatalf("confirmed and not admitted: %+v", status)
+	}
+	if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) || device.sidecar.StorageMode() != StorageModeIsland {
+		t.Fatalf("before the admission InUse is %+v", inUse)
+	}
+
+	// the store's device admits it by an ordinary SidecarAdmit
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	status = device.pass()
+	if status.Stage != StorageJoinJoined || status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
+		t.Fatalf("once admitted: %+v", status)
+	}
+	holderId := world.holder.sidecarId
+	inUse := device.inUse()
+	if !storageCurrentTestIs(inUse, StorageModeNetwork, &holderId) || !bytes.Equal(inUse.GenesisSha256, storageJoinTestGenesis(world.net)) {
+		t.Fatalf("once joined InUse is %+v", inUse)
+	}
+	if device.sidecar.StorageMode() != StorageModeNetwork {
+		t.Fatalf("mode %s", device.sidecar.StorageMode())
+	}
+	record, err := device.sidecar.storageStateRecord()
+	if err != nil || record.LastMode != string(StorageModeNetwork) || record.LastHolderId == nil || *record.LastHolderId != holderId {
+		t.Fatalf("storage.state %+v, %v", record, err)
+	}
+
+	// a joined device holds no island: it lists no more
+	lists := device.listing.lists
+	device.pass()
+	if device.listing.lists != lists {
+		t.Fatal("a joined device listed again")
+	}
+
+	// a restart that read the mode before the join's source was set uses its island, until the first pass takes the
+	// kept join's store again, under the Genesis compared, with no second comparison and no list
+	restarted := device.restart()
+	restarted.RefreshCurrentStore()
+	device.listing.lists = 0
+	status = device.pass()
+	if status.Joined == nil || status.Joined.HolderId != holderId || device.listing.lists != 0 {
+		t.Fatalf("after a restart: %+v", status)
+	}
+	inUse = device.inUse()
+	if !storageCurrentTestIs(inUse, StorageModeNetwork, &holderId) || !bytes.Equal(inUse.GenesisSha256, storageJoinTestGenesis(world.net)) {
+		t.Fatalf("after a restart InUse is %+v", inUse)
+	}
+}
+
+// A number that is not the one this device shows for the store declines it, whichever holder lists it: nothing is
+// joined, even once the store admits the device; the person may decline a store outright too.
+func TestStorageJoinMismatchDeclines(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining phone", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+
+	status := device.pass()
+	if candidate := status.Candidate(world.holder.sidecarId); status.Stage != StorageJoinCompare || candidate == nil || !candidate.Admitted || candidate.Confirmed {
+		t.Fatalf("admitted, not compared: %+v %+v", status, candidate)
+	}
+	wrong := []byte(world.number(t, joiner))
+	wrong[0] = '0' + (wrong[0]-'0'+1)%10
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, string(wrong), SidecarActConfirmed); !errors.Is(err, ErrStorageJoinMismatch) {
+		t.Fatalf("a wrong number: %v", err)
+	}
+	status = device.pass()
+	if candidate := status.Candidate(world.holder.sidecarId); status.Joined != nil || candidate == nil || !candidate.Declined || candidate.Confirmed {
+		t.Fatalf("after a mismatch: %+v %+v", status, candidate)
+	}
+	// the right number no longer confirms a declined store
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, world.number(t, joiner), SidecarActConfirmed); !errors.Is(err, ErrStorageJoinUnknown) {
+		t.Fatalf("a declined store confirmed: %v", err)
+	}
+	thisId := joiner.sidecarId
+	if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) {
+		t.Fatalf("a declined store's InUse %+v", inUse)
+	}
+
+	// another device declines without a number
+	other := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	other.holders.serve(world.holder.sidecarId, world.store)
+	other.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	other.pass()
+	if err := other.sidecar.DeclineStoreJoin(world.holder.sidecarId, SidecarActMcp); !errors.Is(err, ErrSidecarActMode) {
+		t.Fatalf("MCP declined: %v", err)
+	}
+	if err := other.sidecar.DeclineStoreJoin(world.holder.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if status := other.pass(); status.Joined != nil || !status.Candidate(world.holder.sidecarId).Declined {
+		t.Fatalf("after a decline: %+v", status)
+	}
+}
+
+// FS-129: no store indexer offline joins nothing: no entry, an entry marked island, none live, a store_genesis the
+// served Signed Genesis does not match, a log that designates another holder, a holder whose listed key the log does
+// not admit, and a list that fails each show the indexer offline.
+func TestStorageJoinOfflineJoinsNothing(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining desktop", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	forged := newStorageJoinTestNet(t, "joined network", "forger")
+	other := world.net.device("another daemon", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, other, 0)
+	world.store.publish(world.net)
+
+	notServing := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))
+	notServing.Serving = false
+	draining := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))
+	draining.Draining = true
+	otherKey := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))
+	otherKey.IdentityPublicKey = other.publicKey()
+	cases := []struct {
+		name    string
+		entries []*SocketListenerInfo
+		fail    error
+		refused string
+		network int
+		island  int
+	}{
+		{name: "no listener"},
+		{name: "an island's mark", entries: []*SocketListenerInfo{storageJoinTestEntry(world.holder, SocketStoreAppModeIsland, storageJoinTestGenesis(world.net))}, island: 1},
+		{name: "not serving", entries: []*SocketListenerInfo{notServing}, network: 1},
+		{name: "draining", entries: []*SocketListenerInfo{draining}, network: 1},
+		{name: "another Genesis listed", entries: []*SocketListenerInfo{storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(forged))},
+			refused: "the store's Signed Genesis does not match its listing", network: 1},
+		{name: "another holder designated", entries: []*SocketListenerInfo{storageJoinTestEntry(other, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))},
+			refused: "the store's log designates another store indexer, or none", network: 1},
+		{name: "another key listed", entries: []*SocketListenerInfo{otherKey},
+			refused: "the store's log admits its holder under another identity key", network: 1},
+		{name: "the list fails", fail: errors.New("synthetic list failure")},
+	}
+	for _, c := range cases {
+		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+		device.holders.serve(world.holder.sidecarId, world.store)
+		device.holders.serve(other.sidecarId, world.store)
+		device.listing.set(c.entries...)
+		if c.fail != nil {
+			device.listing.fail(c.fail)
+		}
+		status := device.pass()
+		if status.Stage != StorageJoinOffline || !status.Offline || status.Joined != nil ||
+			status.NetworkEntries != c.network || status.IslandEntries != c.island {
+			t.Errorf("%s: %+v", c.name, status)
+			continue
+		}
+		if c.fail != nil && status.ListError == "" {
+			t.Errorf("%s: no list error shown", c.name)
+		}
+		if c.refused != "" {
+			if len(status.Candidates) != 1 || status.Candidates[0].Refused != c.refused || status.Candidates[0].Verified {
+				t.Errorf("%s: %+v", c.name, status.Candidates)
+			}
+		}
+		// nothing verified, so nothing confirms
+		for _, entry := range c.entries {
+			if err := device.sidecar.ConfirmStoreJoin(entry.SidecarId, world.number(t, joiner), SidecarActConfirmed); !errors.Is(err, ErrStorageJoinUnknown) {
+				t.Errorf("%s: confirmed %v", c.name, err)
+			}
+		}
+		thisId := joiner.sidecarId
+		if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) {
+			t.Errorf("%s: InUse %+v", c.name, inUse)
+		}
+	}
+}
+
+// A store in use read before api answered the tier is hosted for want of an answer, provisionally: once the tier reads
+// Community the join places it on this device's island and lists, never reading the guess as a hosted store to keep.
+func TestStorageJoinListsOnceAProvisionalStoreIsPlaced(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining desktop", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	device := newStorageJoinTestDeviceWith(t, world.net.networkId, joiner, nil)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+
+	// a component reads the store before the tier: hosted, provisionally
+	if inUse := device.inUse(); !storageRefHosted(inUse) {
+		t.Fatalf("InUse before the tier %+v", inUse)
+	}
+	if status := device.pass(); status.Lists != 0 || status.Tier != "" {
+		t.Fatalf("a pass with no tier listed: %+v", status)
+	}
+	device.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	status := device.pass()
+	if status.Lists != 1 || status.Stage != StorageJoinCompare || status.Tier != storageTierCommunity {
+		t.Fatalf("the first pass with the tier: %+v", status)
+	}
+	if candidate := status.Candidate(world.holder.sidecarId); candidate == nil || !candidate.Verified {
+		t.Fatalf("the listed store %+v", candidate)
+	}
+	thisId := joiner.sidecarId
+	if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) {
+		t.Fatalf("InUse once the tier read Community %+v", inUse)
+	}
+}
+
+// FS-129: a forged store of the same network id, which designates and admits its own holder and this device, lists
+// beside the honest one; both verify, and the number the person reads on the network's own device matches only the
+// honest store's, so the forged one is declined and the honest one joined.
+func TestStorageJoinForgedStoreStoppedAtTheSafetyNumber(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining tablet", world.net.ownerMemberId)
+	forged := newStorageJoinTestNet(t, "joined network", "forger")
+	forgedJoiner := joiner
+	forgedJoiner.memberId = forged.ownerMemberId
+	forged.admitDevice(forged.owner, forgedJoiner, 0)
+	forged.mustPost(forged.owner, bridge.SignedType_SIGNED_INDEXER_SET, forged.storeIndexerSet(forged.owner))
+	forgedStore := newStorageJoinTestStore(forged)
+
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.holders.serve(forged.owner.sidecarId, forgedStore)
+	device.listing.set(
+		storageJoinTestEntry(forged.owner, SocketStoreAppModeNetwork, storageJoinTestGenesis(forged)),
+		storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)),
+	)
+	status := device.pass()
+	forgery, honest := status.Candidate(forged.owner.sidecarId), status.Candidate(world.holder.sidecarId)
+	if status.Stage != StorageJoinCompare || forgery == nil || honest == nil || !forgery.Verified || !honest.Verified || !forgery.Admitted {
+		t.Fatalf("two stores listed: %+v", status)
+	}
+	if forgery.SafetyNumber == honest.SafetyNumber {
+		t.Fatal("the forged store shows the honest store's number")
+	}
+	// the person reads, on their own device of the network, the number it shows for this device
+	shown := world.number(t, joiner)
+	if err := device.sidecar.ConfirmStoreJoin(forged.owner.sidecarId, shown, SidecarActConfirmed); !errors.Is(err, ErrStorageJoinMismatch) {
+		t.Fatalf("the forged store: %v", err)
+	}
+	if status := device.pass(); status.Joined != nil || !status.Candidate(forged.owner.sidecarId).Declined {
+		t.Fatalf("a forged store joined: %+v", status)
+	}
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, shown, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	status = device.pass()
+	if status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
+		t.Fatalf("the honest store: %+v", status)
+	}
+	if inUse := device.inUse(); inUse.HolderId == nil || *inUse.HolderId != world.holder.sidecarId ||
+		!bytes.Equal(inUse.GenesisSha256, storageJoinTestGenesis(world.net)) {
+		t.Fatalf("InUse %+v", inUse)
+	}
+}
+
+// FS-129: a holder that handed the store on answers local_store_moved naming the new holder, which the join shows and
+// never follows on that word; once the list names the new holder under the store's Genesis and its log designates it,
+// the store the person confirmed is joined there with no second comparison.
+func TestStorageJoinMovedNamesTheNewHolder(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining workstation", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	status := device.pass()
+	if status.Stage != StorageJoinCompare {
+		t.Fatalf("%+v", status)
+	}
+	// the person confirms, and meanwhile the store moved to newHolder
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, world.number(t, joiner), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	newHolder := world.net.device("new store indexer", world.net.ownerMemberId)
+	world.store.refuse(&ConfigSequencerError{Status: http.StatusConflict, Code: storageLogMovedCode, Holder: newHolder.sidecarId})
+	settings, _ := device.sidecar.storageJoinSettings()
+	device.sidecar.storageJoin().signal(true)
+	wait := device.sidecar.storageJoinPass(context.Background())
+	status = device.sidecar.StoreJoinStatus()
+	moved := status.Candidate(world.holder.sidecarId)
+	if moved == nil || moved.MovedTo == nil || *moved.MovedTo != newHolder.sidecarId || moved.Verified || status.Joined != nil {
+		t.Fatalf("the moved answer: %+v", moved)
+	}
+	if settings.HolderRetryInterval < wait {
+		t.Fatalf("a moved store is listed again in %s", wait)
+	}
+	thisId := joiner.sidecarId
+	if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) {
+		t.Fatalf("followed a moved answer: %+v", inUse)
+	}
+
+	// the log designates the new holder (the move's designations), which lists the store's Genesis
+	world.net.admitDevice(world.net.owner, newHolder, 0)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: world.net.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, world.net.storeIndexerSet(newHolder))
+	newStore := newStorageJoinTestStore(world.net)
+	device.holders.serve(newHolder.sidecarId, newStore)
+	device.listing.set(storageJoinTestEntry(newHolder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	status = device.pass()
+	if status.Joined == nil || status.Joined.HolderId != newHolder.sidecarId {
+		t.Fatalf("the new holder: %+v", status)
+	}
+	newId := newHolder.sidecarId
+	if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeNetwork, &newId) {
+		t.Fatalf("InUse %+v", inUse)
+	}
+}
+
+// A store whose Genesis is this device's own island's needs no comparison, once its log reaches what this device
+// verified of its own; a copy short of it is refused. One whose Genesis owner this device's island admits paired, under
+// that key, needs none either.
+func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
+	t.Run("own", func(t *testing.T) {
+		world := newStorageJoinTestWorld(t)
+		// an entry after the designation, which this device verified in its own island
+		world.net.admitDevice(world.net.owner, world.net.device("a later device", world.net.ownerMemberId), 0)
+		designating := world.net.owner
+		device := newStorageJoinTestDevice(t, world.net.networkId, designating)
+		device.ownIsland(world.net)
+		device.holders.serve(world.holder.sidecarId, world.store)
+		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+
+		// a copy of the log short of what this device verified, the designation in it
+		world.store.publishThrough(world.net, uint64(len(world.net.entries)-1))
+		status := device.pass()
+		if candidate := status.Candidate(world.holder.sidecarId); status.Joined != nil || candidate == nil || candidate.Verified ||
+			!strings.Contains(candidate.Refused, "behind") {
+			t.Fatalf("a short copy: %+v %+v", status, candidate)
+		}
+		world.store.publish(world.net)
+		status = device.pass()
+		if status.Joined == nil || status.Joined.ConfirmedBy != StorageJoinConfirmedOwn || status.Joined.HolderId != world.holder.sidecarId {
+			t.Fatalf("its own island's store: %+v", status)
+		}
+	})
+	t.Run("paired", func(t *testing.T) {
+		world := newStorageJoinTestWorld(t)
+		// E's own island, whose owner device E is, admits the designating device paired under its key
+		island := newStorageJoinTestNet(t, "joined network", "paired joiner")
+		designating := world.net.owner
+		designating.memberId = island.ownerMemberId
+		island.admitDevice(island.owner, designating, configCapabilityPaired)
+		joiner := island.owner
+		// the store's device admits E fully: its bit-5 admission's replacement is held (QD-1570), so E is new there
+		joinerThere := joiner
+		joinerThere.memberId = world.net.ownerMemberId
+		world.net.admitDevice(world.net.owner, joinerThere, 0)
+		world.store.publish(world.net)
+
+		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+		device.ownIsland(island)
+		device.holders.serve(world.holder.sidecarId, world.store)
+		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+		status := device.pass()
+		if status.Joined == nil || status.Joined.ConfirmedBy != StorageJoinConfirmedPaired {
+			t.Fatalf("a paired device's join: %+v", status)
+		}
+	})
+	t.Run("paired under another key", func(t *testing.T) {
+		world := newStorageJoinTestWorld(t)
+		island := newStorageJoinTestNet(t, "joined network", "unpaired joiner")
+		impostor := island.device("designating device", island.ownerMemberId)
+		impostor.key = testConfigDeviceKey("another key")
+		island.admitDevice(island.owner, impostor, configCapabilityPaired)
+		joiner := island.owner
+		joinerThere := joiner
+		joinerThere.memberId = world.net.ownerMemberId
+		world.net.admitDevice(world.net.owner, joinerThere, 0)
+		world.store.publish(world.net)
+
+		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+		device.ownIsland(island)
+		device.holders.serve(world.holder.sidecarId, world.store)
+		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+		if status := device.pass(); status.Joined != nil || status.Stage != StorageJoinCompare {
+			t.Fatalf("a pairing under another key confirmed: %+v", status)
+		}
+	})
+}
+
+// The holder source: an island whose own log designates another device stays an island; one whose own log designates
+// this device is the network store in place; Pro and Team never read it.
+func TestStorageJoinHolderSourceAndTier(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+
+	// the designating device, whose island designates H: still its island
+	designating := newStorageJoinTestDevice(t, world.net.networkId, world.net.owner)
+	designating.ownIsland(world.net)
+	designating.sidecar.installStorageJoinHolder()
+	ownerId := world.net.owner.sidecarId
+	if mode, holder, _ := designating.sidecar.storageModeAndHolder(); mode != StorageModeIsland || holder == nil || *holder != ownerId {
+		t.Fatalf("the designating device: %s %v", mode, holder)
+	}
+
+	// the store indexer, whose own island's log designates it: the island is the network store in place
+	holder := newStorageJoinTestDevice(t, world.net.networkId, world.holder)
+	authority := holder.ownIsland(world.net)
+	holderId := world.holder.sidecarId
+	holder.sidecar.RefreshCurrentStore()
+	heard := &storageCurrentTestHeard{}
+	heard.listen(holder.sidecar)
+	holder.pass()
+	inUse := holder.inUse()
+	if !storageCurrentTestIs(inUse, StorageModeNetwork, &holderId) {
+		t.Fatalf("the designated device's InUse %+v", inUse)
+	}
+	if refs := heard.heard(); len(refs) != 1 || !storageCurrentTestIs(refs[0], StorageModeNetwork, &holderId) {
+		t.Fatalf("heard %+v", refs)
+	}
+	if holder.listing.lists != 0 {
+		t.Fatal("the store's holder listed")
+	}
+	// a retire of its designation ends the designation, never the holding
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: world.net.header(), SidecarId: holderId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	authority.setState(world.net.log.State())
+	holder.pass()
+	if inUse := holder.inUse(); !storageCurrentTestIs(inUse, StorageModeNetwork, &holderId) {
+		t.Fatalf("after a retire the holder's InUse %+v", inUse)
+	}
+
+	// Pro and Team: hosted, nothing listed
+	team := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("team device", world.net.ownerMemberId))
+	team.sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
+	team.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	if status := team.pass(); status.Lists != 0 || team.listing.lists != 0 || team.sidecar.StorageMode() != StorageModeHosted {
+		t.Fatalf("a team device: %+v", status)
+	}
+	// with the tier not known, nothing is listed either
+	unknown := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("new device", world.net.ownerMemberId))
+	unknown.sidecar.storage.stateLock.Lock()
+	unknown.sidecar.storage.limits.limits = nil
+	unknown.sidecar.storage.stateLock.Unlock()
+	if status := unknown.pass(); status.Lists != 0 || unknown.listing.lists != 0 {
+		t.Fatalf("an unknown tier listed: %+v", status)
+	}
+}
+
+// A read stops at Storage.Device.JoinReadPageCount pages and at pages that do not run forward; a log that starts past
+// its first entry verifies from its newest base.
+func TestStorageJoinReadsBoundedPages(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining server", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.pageSize = 1
+	world.store.publish(world.net)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.sidecar.settings.Storage = DefaultSidecarStorageSettings()
+	device.sidecar.settings.Storage.Device.JoinReadPageCount = 2
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	status := device.pass()
+	if candidate := status.Candidate(world.holder.sidecarId); candidate == nil || candidate.Verified || candidate.Refused != "the log is longer than a join reads" {
+		t.Fatalf("a long log: %+v", candidate)
+	}
+	device.sidecar.settings.Storage.Device.JoinReadPageCount = len(world.net.entries) + 1
+	status = device.pass()
+	if candidate := status.Candidate(world.holder.sidecarId); candidate == nil || !candidate.Verified {
+		t.Fatalf("a log in pages: %+v", candidate)
+	}
+
+	// pages that do not run forward
+	stuck := &storageJoinTestStuckReader{page: &ConfigProjection{SignedGenesis: world.net.signedGenesis, Entries: world.net.entries[:1], More: true}}
+	if _, err := storageJoinPages(context.Background(), stuck, 8); err == nil || !strings.Contains(err.Error(), "do not run forward") {
+		t.Fatalf("a stuck log: %v", err)
+	}
+	empty := &storageJoinTestStuckReader{page: &ConfigProjection{SignedGenesis: world.net.signedGenesis, More: true}}
+	if _, err := storageJoinPages(context.Background(), empty, 8); err == nil || !strings.Contains(err.Error(), "empty page") {
+		t.Fatalf("an empty page with more: %v", err)
+	}
+
+	// another network's Genesis under the listed digest
+	other := newStorageJoinTestNet(t, "another network", "designating device")
+	entry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(other))
+	if _, err := storageJoinVerify(testConfigLogSettings(), world.net.networkId, entry, []*ConfigProjection{{SignedGenesis: other.signedGenesis, Entries: other.entries}}); err == nil ||
+		!strings.Contains(err.Error(), "another network") {
+		t.Fatalf("another network's store: %v", err)
+	}
+	if _, err := storageJoinVerify(testConfigLogSettings(), world.net.networkId, entry, []*ConfigProjection{{}}); err == nil {
+		t.Fatal("no Genesis verified")
+	}
+}
+
+// A reader that answers one page whatever is asked.
+type storageJoinTestStuckReader struct {
+	page *ConfigProjection
+}
+
+func (self *storageJoinTestStuckReader) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return self.page, nil
+}
+
+// The status stage and WaitStoreJoin: a wait ends once its condition holds, or with its context.
+func TestStorageJoinWaitEndsOnChange(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("waiting device", world.net.ownerMemberId)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	if status := device.sidecar.StoreJoinStatus(); status.Stage != StorageJoinIdle || status.Lists != 0 {
+		t.Fatalf("before a list: %+v", status)
+	}
+	done := make(chan *StorageJoinStatus, 1)
+	go func() {
+		status, _ := device.sidecar.WaitStoreJoin(context.Background(), func(status *StorageJoinStatus) bool {
+			return status.Stage == StorageJoinCompare
+		})
+		done <- status
+	}()
+	device.pass()
+	if status := <-done; status.Stage != StorageJoinCompare {
+		t.Fatalf("waited for %+v", status)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := device.sidecar.WaitStoreJoin(ctx, func(*StorageJoinStatus) bool { return false }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ended wait: %v", err)
+	}
+}
+
+// The store indexer's own network designation goes only with the store's move: `ur indexer rm` refuses it on Community
+// and with the tier not known, and leaves it to the act on Pro and Team, whose readers ignore store.
+func TestStorageJoinStoreIndexerRetireRefused(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	holder := newStorageJoinTestDevice(t, world.net.networkId, world.holder)
+	holder.ownIsland(world.net)
+	err := holder.sidecar.RetireIndexerScope(context.Background(), protocol.IndexerScope_INDEXER_SCOPE_NETWORK, SidecarActConfirmed, nil)
+	if !errors.Is(err, ErrIndexerStoreRefused) || !strings.Contains(err.Error(), indexerStoreRefusedRetire) {
+		t.Fatalf("the store indexer's retire: %v", err)
+	}
+	holder.sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	err = holder.sidecar.RetireIndexerScope(context.Background(), protocol.IndexerScope_INDEXER_SCOPE_NETWORK, SidecarActConfirmed, nil)
+	if errors.Is(err, ErrIndexerStoreRefused) {
+		t.Fatalf("a pro network's retire: %v", err)
+	}
+	if id, ok := holder.sidecar.StoreIndexer(); ok {
+		t.Fatalf("a pro network names a store indexer %v", id)
+	}
+	holder.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	if id, ok := holder.sidecar.StoreIndexer(); !ok || id != world.holder.sidecarId {
+		t.Fatalf("the store indexer %v, %v", id, ok)
+	}
+}
