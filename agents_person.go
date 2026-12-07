@@ -62,6 +62,9 @@ type AgentNotification struct {
 type AgentPersonWatchArgs struct {
 	// Each new message of the member's threads, in order, with its notification where it gives one. Nil for none.
 	Message func(message *AgentThreadMessage, notification *AgentNotification)
+	// An acknowledged delivery in place of Message. Return nil once the listener has accepted the message, or an
+	// error before delivery to leave it unread.
+	Deliver func(message *AgentThreadMessage, notification *AgentNotification) error
 	// A card, a status or a summary changed, or the active count needs another read. Nil for none.
 	Changed func()
 	// Called after each pass with its error: a test's. Nil for none.
@@ -180,6 +183,7 @@ func (self *AgentPersonWatch) signal() {
 func (self *AgentPersonWatch) run() {
 	defer close(self.done)
 	defer self.closeSubscriptions()
+	defer self.dropMessageWaits()
 	if self.ctx.Err() != nil {
 		return
 	}
@@ -442,6 +446,7 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 	person := agentsPersonName(ctx, client)
 	seen := &agentsStoreTaken{client: client}
 	var firstErr error
+	waitingForDelivery := false
 	for _, repoId := range repoIds {
 		repo := client.args.Repo(repoId)
 		if repo == nil {
@@ -462,26 +467,18 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 				continue
 			}
 			for _, message := range thread.Messages {
-				isSeen, err := seen.Taken(agentsPersonSeenName, message.Message.Thread, message.Message.Id)
+				waiting, err := self.takeMessage(seen, message, person, baselined)
 				if err != nil {
 					return err
 				}
-				if isSeen {
-					continue
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if baselined && self.args.Message != nil {
-					self.args.Message(agentThreadMessageOf(message), agentsNotificationOf(message, person))
-				}
-				if err := seen.Take(agentsPersonSeenName, message.Message.Thread, message.Message.Id); err != nil {
-					return err
+				if waiting {
+					waitingForDelivery = true
+					break
 				}
 			}
 		}
 	}
-	if !baselined && firstErr == nil {
+	if !baselined && firstErr == nil && !waitingForDelivery {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -504,6 +501,111 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		writer.Close()
 	}
 	return firstErr
+}
+
+// The same thread and message identity the durable seen record uses.
+type agentsPersonMessageKey struct {
+	thread  AgentThreadId
+	message AgentMessageId
+}
+
+// A watch owns the in-flight callback or the retry of its accepted receipt. Other watches can read other threads.
+type agentsPersonMessageClaim struct {
+	busy      bool
+	delivered bool
+	waiters   map[*AgentPersonWatch]struct{}
+}
+
+// Reads the durable marker and takes the delivery claim together, so watches cannot both take an unread message.
+func (self *AgentPersonWatch) claimMessage(seen *agentsStoreTaken, key agentsPersonMessageKey) (*agentsPersonMessageClaim, bool, error) {
+	client := self.client
+	client.takenLock.Lock()
+	defer client.takenLock.Unlock()
+	claim := client.personMessageClaims[key]
+	if claim != nil {
+		if claim.busy {
+			if claim.waiters == nil {
+				claim.waiters = map[*AgentPersonWatch]struct{}{}
+			}
+			claim.waiters[self] = struct{}{}
+			return nil, true, nil
+		}
+	} else {
+		taken, err := seen.readWithLock(agentsPersonSeenName, key.thread)
+		if err != nil || taken[key.message.String()] {
+			return nil, false, err
+		}
+		claim = &agentsPersonMessageClaim{}
+		if client.personMessageClaims == nil {
+			client.personMessageClaims = map[agentsPersonMessageKey]*agentsPersonMessageClaim{}
+		}
+		client.personMessageClaims[key] = claim
+	}
+	claim.busy = true
+	return claim, false, nil
+}
+
+// Finishes the claim. An admitted callback whose marker failed is retried from the receipt without another callback.
+func (self *AgentPersonWatch) releaseMessage(key agentsPersonMessageKey, claim *agentsPersonMessageClaim, retryMarker bool) {
+	client := self.client
+	client.takenLock.Lock()
+	waiters := claim.waiters
+	claim.waiters = nil
+	if retryMarker {
+		claim.busy = false
+		claim.delivered = true
+	} else {
+		delete(client.personMessageClaims, key)
+	}
+	client.takenLock.Unlock()
+	for waiter := range waiters {
+		waiter.signal()
+	}
+}
+
+// A closed watch no longer needs another pass after a competing callback finishes.
+func (self *AgentPersonWatch) dropMessageWaits() {
+	self.client.takenLock.Lock()
+	defer self.client.takenLock.Unlock()
+	for _, claim := range self.client.personMessageClaims {
+		delete(claim.waiters, self)
+	}
+}
+
+// Delivers one claimed message and commits its seen marker. A concurrent claim holds the rest of this thread.
+func (self *AgentPersonWatch) takeMessage(seen *agentsStoreTaken, read *AgentMessageRead, person AgentName, baselined bool) (bool, error) {
+	if err := self.ctx.Err(); err != nil {
+		return false, err
+	}
+	key := agentsPersonMessageKey{thread: read.Message.Thread, message: read.Message.Id}
+	claim, waiting, err := self.claimMessage(seen, key)
+	if claim == nil {
+		return waiting, err
+	}
+	delivered, marked := claim.delivered, false
+	defer func() { self.releaseMessage(key, claim, delivered && !marked) }()
+	if err := self.ctx.Err(); err != nil {
+		return false, err
+	}
+	if !delivered && baselined {
+		if self.args.Deliver != nil {
+			if err := self.args.Deliver(agentThreadMessageOf(read), agentsNotificationOf(read, person)); err != nil {
+				return false, err
+			}
+			delivered = true
+		} else if self.args.Message != nil {
+			self.args.Message(agentThreadMessageOf(read), agentsNotificationOf(read, person))
+			delivered = true
+		}
+	}
+	if !delivered && self.ctx.Err() != nil {
+		return false, self.ctx.Err()
+	}
+	if err := seen.Take(agentsPersonSeenName, key.thread, key.message); err != nil {
+		return false, err
+	}
+	marked = true
+	return false, nil
 }
 
 // The notification a message gives: another sender's message to the person's me, to one of the member's agents or to

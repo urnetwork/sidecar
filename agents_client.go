@@ -103,6 +103,8 @@ type AgentsClient struct {
 	alarmedPushIds map[Id]bool
 	// held across a taken record's read and rewrite in the sealed store (agents_deliver.go), never with stateLock
 	takenLock sync.Mutex
+	// The person's callbacks in flight and the accepted messages whose seen records need a retry. Protected by takenLock.
+	personMessageClaims map[agentsPersonMessageKey]*agentsPersonMessageClaim
 	// Serializes Team inbox provision and resume on this device, and protects teamInboxReady.
 	teamInboxToken chan struct{}
 	teamInboxReady Id

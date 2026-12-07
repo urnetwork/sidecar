@@ -537,3 +537,202 @@ func TestAgentsPersonWatchCloseJoinsAdmittedStartup(t *testing.T) {
 	}
 	env.requireQuiet()
 }
+
+func (self *testAgentsPersonStateEnv) beginDelivery(lifetime context.Context, deliver func(*AgentThreadMessage, *AgentNotification) error) (*AgentPersonWatch, <-chan error) {
+	self.t.Helper()
+	passed := make(chan error, 8)
+	watch, err := self.reader.WatchPerson(self.ctx, &AgentPersonWatchArgs{
+		Lifetime: lifetime,
+		Deliver:  deliver,
+		Passed:   func(err error) { passed <- err },
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(watch.Close)
+	return watch, passed
+}
+
+func (self *testAgentsPersonStateEnv) awaitDeliveryPass(passed <-chan error, want error) {
+	self.t.Helper()
+	select {
+	case err := <-passed:
+		if !errors.Is(err, want) {
+			self.t.Fatalf("watch pass returned %v, want %v", err, want)
+		}
+	case <-self.ctx.Done():
+		self.t.Fatal("the watch did not finish its inbox pass")
+	}
+}
+
+func (self *testAgentsPersonStateEnv) openUnreadThread() *AgentSendToolResult {
+	self.t.Helper()
+	self.world.settings.WatchPassMinInterval = 0
+	baseline := self.start()
+	self.awaitPass(1)
+	baseline.Close()
+	message, err := self.reader.SendAsPerson(self.ctx, &AgentPersonSendArgs{To: "builder", Body: "first"})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return message
+}
+
+func testAgentsPersonExpectMessages(t *testing.T, messages <-chan string, want ...string) {
+	t.Helper()
+	for _, expected := range want {
+		select {
+		case got := <-messages:
+			if got != expected {
+				t.Fatalf("got message %s, want %s", got, expected)
+			}
+		default:
+			t.Fatalf("missing message %s", expected)
+		}
+	}
+	select {
+	case got := <-messages:
+		t.Fatalf("unexpected extra message %s", got)
+	default:
+	}
+}
+
+// A replacement may read while the earlier callback holds the claim. It pauses this thread, and the first message
+// is delivered by the replacement only if the earlier handoff declined.
+func TestAgentsPersonWatchSerializesDeliveryAcrossWatches(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{name: "admitted"},
+		{name: "declined", err: context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := newTestAgentsPersonStateEnv(t)
+			firstMessage := env.openUnreadThread()
+			secondMessage, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{
+				Thread: firstMessage.Thread, To: "builder", Body: "second",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lifetime, cancel := context.WithCancel(env.ctx)
+			defer cancel()
+			entered := make(chan string, 4)
+			release := make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			defer resume()
+			first, _ := env.beginDelivery(lifetime, func(message *AgentThreadMessage, _ *AgentNotification) error {
+				entered <- message.IdHex
+				<-release
+				return test.err
+			})
+			select {
+			case got := <-entered:
+				if got != firstMessage.Id {
+					t.Fatalf("the first watch entered with %s, want %s", got, firstMessage.Id)
+				}
+			case <-env.ctx.Done():
+				t.Fatal("the first watch did not enter delivery")
+			}
+			received := make(chan string, 4)
+			_, passed := env.beginDelivery(nil, func(message *AgentThreadMessage, _ *AgentNotification) error {
+				received <- message.IdHex
+				return nil
+			})
+			env.awaitDeliveryPass(passed, nil)
+			testAgentsPersonExpectMessages(t, received)
+			cancel()
+			resume()
+			first.Close()
+			env.awaitDeliveryPass(passed, nil)
+			if test.err == nil {
+				testAgentsPersonExpectMessages(t, received, secondMessage.Id)
+			} else {
+				testAgentsPersonExpectMessages(t, received, firstMessage.Id, secondMessage.Id)
+			}
+			testAgentsPersonExpectMessages(t, entered)
+		})
+	}
+}
+
+type testAgentsPersonSeenStore struct {
+	SidecarStore
+	name   string
+	refuse func() error
+}
+
+func (self testAgentsPersonSeenStore) Directory(name, class string) (SidecarStore, error) {
+	directory, err := self.SidecarStore.Directory(name, class)
+	if err != nil {
+		return nil, err
+	}
+	self.SidecarStore = directory
+	return self, nil
+}
+
+func (self testAgentsPersonSeenStore) Create(name string) (SidecarStoreWriter, error) {
+	writer, err := self.SidecarStore.Create(name)
+	if err != nil || name != self.name {
+		return writer, err
+	}
+	return testAgentsPersonSeenWriter{SidecarStoreWriter: writer, refuse: self.refuse}, nil
+}
+
+type testAgentsPersonSeenWriter struct {
+	SidecarStoreWriter
+	refuse func() error
+}
+
+func (self testAgentsPersonSeenWriter) Commit() error {
+	if err := self.refuse(); err != nil {
+		return err
+	}
+	return self.SidecarStoreWriter.Commit()
+}
+
+func TestAgentsPersonWatchRetriesSeenCommitAfterDelivery(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	message := env.openUnreadThread()
+	threadId, err := ParseAgentThreadId(message.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageId, err := ParseAgentMessageId(message.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFailed := errors.New("seen marker commit failed")
+	var firstAttempt sync.Once
+	store := env.reader.args.Store
+	env.reader.args.Store = func() (SidecarStore, error) {
+		current, err := store()
+		if err != nil {
+			return nil, err
+		}
+		return testAgentsPersonSeenStore{SidecarStore: current, name: message.Thread + ".json", refuse: func() error {
+			var refused error
+			firstAttempt.Do(func() { refused = commitFailed })
+			return refused
+		}}, nil
+	}
+	received := make(chan string, 4)
+	deliver := func(message *AgentThreadMessage, _ *AgentNotification) error {
+		received <- message.IdHex
+		return nil
+	}
+	first, passed := env.beginDelivery(nil, deliver)
+	env.awaitDeliveryPass(passed, commitFailed)
+	testAgentsPersonExpectMessages(t, received, message.Id)
+	seen := &agentsStoreTaken{client: env.reader}
+	if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || taken {
+		t.Fatalf("the failed marker appeared committed: %t, %v", taken, err)
+	}
+	first.Close()
+	_, passed = env.beginDelivery(nil, deliver)
+	env.awaitDeliveryPass(passed, nil)
+	testAgentsPersonExpectMessages(t, received)
+	if taken, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || !taken {
+		t.Fatalf("the accepted marker was not retried: %t, %v", taken, err)
+	}
+}
