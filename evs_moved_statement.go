@@ -8,7 +8,8 @@
 //	         mirror is the moved head, signed and sent alone through POST .../migrate (EvsMigrateRequest.moved) while
 //	         the destination's repo/ still reads arriving, since activation needs every ref's EvsMoved
 //	accept   a reader takes a served EvsMoved only from a repo admin of the repo at its newest state, for this repo and
-//	         ref, its signature checked; once taken the ref's boundary stands on the client's verifier, in memory
+//	         ref, its signature checked, at every read of a head, before anything walks it (evs_read.go's
+//	         acceptMovedServed); once taken the ref's boundary stands on the client's verifier, in memory
 //	         (EvsClient.MovedBoundary), and the walk takes the history at or below it as storage_migrate_boundary.go
 //	         says
 //	whole    a whole move needs none: its pins lie in the log it carries (D-EVS-82)

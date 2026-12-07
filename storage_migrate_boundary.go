@@ -38,9 +38,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The versions one page of a boundary's fold reads, and the least distance between two chains it keeps
-// (EvsSettings.MovedFoldPageCount): what bounds the fold's memory, a page of statements at a time, whatever the
-// history's length. A setting that is not positive reads a version a page.
+// The versions one read of a boundary's fold asks for, and the least distance between two chains it keeps
+// (EvsSettings.MovedFoldPageCount): what bounds the fold's memory, one log reply's statements at a time, whatever the
+// history's length. Its default is the log route's own page, so each reply is folded whole and no version is read
+// twice; a setting that is not positive reads a version a page.
 func (self *EvsVerifier) movedFoldPageCount() uint64 {
 	return uint64(max(1, self.client.settings.MovedFoldPageCount))
 }
@@ -165,9 +166,9 @@ func evsMovedLink(statementBytes []byte) (Id, [sha256.Size]byte, error) {
 	return pushId, statement.Sha256, nil
 }
 
-// Folds the ref's statements from version since + 1 through through into chain, as GET .../log serves them, a page
-// of EvsSettings.MovedFoldPageCount at a time, visit seeing each version's statement hash and the chain there. A log
-// that skips a version or stops short is ErrEvsChainBroken.
+// Folds the ref's statements from version since + 1 through through into chain, as GET .../log serves them,
+// EvsSettings.MovedFoldPageCount versions a read, visit seeing each version's statement hash and the chain there. A
+// log that skips a version or stops short is ErrEvsChainBroken.
 func (self *EvsVerifier) foldMoved(ctx context.Context, repoId Id, refId Id, since uint64, chain [sha256.Size]byte, through uint64, visit func(version uint64, statementSha256 [sha256.Size]byte, chain [sha256.Size]byte)) ([sha256.Size]byte, error) {
 	for since < through {
 		pageThrough := min(through, since+self.movedFoldPageCount())

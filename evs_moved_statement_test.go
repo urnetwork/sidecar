@@ -4,8 +4,9 @@
 // log; a boundary whose chain is not the history's breaks the walk; the auth pins on the two sides of the boundary
 // are never compared; a statement checked alone, below the walk or in a gap's window, by a signer this store does not
 // admit is taken only once the log proves it lies on the EvsMoved's chain; its payload is held to the rules no
-// right excuses (FS-133's boundary clauses); and the driver files one per ref at the cut-over, each over the head its
-// mirror holds, which a reader then takes.
+// right excuses (FS-133's boundary clauses); the driver files one per ref at the cut-over, each over the head its
+// mirror holds, which a reader then takes; a reader keeps the EvsMoved evs serves with a head before it walks, by
+// whichever read meets the ref first; and a boundary's proof reads each page of the moved history's log once.
 
 package sidecar
 
@@ -14,9 +15,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -601,5 +605,316 @@ func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
 	cancel()
 	if filed, err := repo.FileMoved(cancelled, args); !errors.Is(err, context.Canceled) || len(filed) != 0 {
 		t.Errorf("a cancelled filing: %d refs, %v", len(filed), err)
+	}
+}
+
+// The destination's evs as a merged ref's reader meets it: the world's own replies, with the Signed EvsMoved it keeps
+// at reseed/<repo>/<ref> in the reseed frame after every head of that ref (§11.13.1's boundary row).
+type evsMovedTestServing struct {
+	world *evsTestWorld
+
+	stateLock sync.Mutex
+	moved     []byte
+}
+
+// Serves moved with every head of the world's ref from now on.
+func (self *evsMovedTestServing) serve(moved []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.moved = moved
+}
+
+func (self *evsMovedTestServing) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	self.stateLock.Lock()
+	moved := self.moved
+	self.stateLock.Unlock()
+	if moved == nil || request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/read") {
+		self.world.ServeHTTP(writer, request)
+		return
+	}
+	body, _ := io.ReadAll(request.Body)
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	read := &protocol.EvsReadRequest{}
+	if err := proto.Unmarshal(body, read); err != nil || !bytes.Equal(read.GetRefId(), self.world.refId.Bytes()) {
+		self.world.ServeHTTP(writer, request)
+		return
+	}
+	recorder := httptest.NewRecorder()
+	self.world.ServeHTTP(recorder, request)
+	writer.WriteHeader(recorder.Code)
+	if recorder.Code != http.StatusOK {
+		writer.Write(recorder.Body.Bytes())
+		return
+	}
+	frames := NewEvsReadFrames(recorder.Body)
+	for {
+		frame, err := frames.Next()
+		if err == io.EOF {
+			return
+		}
+		if err != nil {
+			self.world.t.Error(err)
+			return
+		}
+		sent := []*protocol.EvsReadFrame{frame}
+		if frame.GetEnd() {
+			sent = []*protocol.EvsReadFrame{evsTestReseedFrame(self.world.refId, moved), frame}
+		}
+		for _, frame := range sent {
+			encoded, err := EncodeEvsReadFrame(frame)
+			if err != nil {
+				self.world.t.Error(err)
+				return
+			}
+			writer.Write(encoded)
+		}
+	}
+}
+
+// evs serves a merged ref's EvsMoved with every head, and a reader that never met the ref keeps it from its first
+// read of a head, before anything walks: the merged history then reads by a path, by a listing and by a history, each
+// on a reader that begins there. With none served, and with one a non-admin signed, which is dropped, the history
+// refuses.
+func TestEvsMovedServedWithTheHeadIsKeptBeforeTheWalk(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "", children: []string{"a.txt", "d"}}, &evsTestChange{path: "a.txt", content: []byte("1")},
+		&evsTestChange{path: "d", children: []string{"b.txt"}}, &evsTestChange{path: "d/b.txt", content: []byte("2")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("3")})
+	head, chain := world.head()
+	admin := evsMovedTestAdmin(world)
+	stranger := newEvsTestSigner("not an admin")
+	evsMovedTestUnadmit(world)
+	site := &evsMovedTestServing{world: world}
+	ctx := context.Background()
+	reader := func(label string) *evsTestClient {
+		return evsTestReaderThrough(t, world, site, newEvsTestStore(t), world.gkm, evsTestId(label))
+	}
+
+	if _, _, err := evsTestRead(t, reader("reader with none served"), world, "a.txt"); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a merged history with no EvsMoved served: %v", err)
+	}
+	byStranger, err := SignEvsMoved(stranger.sign, evsMovedTestArgs(world, head, chain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.serve(byStranger)
+	refused := reader("reader of a stranger's")
+	if _, _, err := evsTestRead(t, refused, world, "a.txt"); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a merged history under an EvsMoved no admin signed: %v", err)
+	}
+	if refused.client.MovedBoundary(world.repoId, world.refId) != nil {
+		t.Fatal("an EvsMoved no admin signed was kept")
+	}
+
+	signed, err := SignEvsMoved(admin.sign, evsMovedTestArgs(world, head, chain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.serve(signed)
+	kept := func(label string, reader *evsTestClient) {
+		t.Helper()
+		boundary := reader.client.MovedBoundary(world.repoId, world.refId)
+		if boundary == nil || boundary.Version != head || boundary.Chain != chain || boundary.SignerId != admin.sidecarId {
+			t.Errorf("%s: the boundary kept is %+v", label, boundary)
+		}
+		evsTestRequireNoAlarm(t, label, reader)
+	}
+	byPath := reader("reader by a path")
+	for range 2 {
+		// the second read meets the same bytes again and keeps the one boundary
+		if content, _, err := evsTestRead(t, byPath, world, "a.txt"); err != nil || string(content) != "3" {
+			t.Fatalf("a path of the merged history under the served EvsMoved: %q %v", content, err)
+		}
+	}
+	kept("by a path", byPath)
+	byListing := reader("reader by a listing")
+	if listing, err := byListing.client.Repo(world.repoId).List(ctx, &EvsReadArgs{Path: "d"}); err != nil || len(listing.Entries) != 1 {
+		t.Fatalf("a listing of the merged history under the served EvsMoved: %+v %v", listing, err)
+	}
+	kept("by a listing", byListing)
+	byHistory := reader("reader by a history")
+	repo := byHistory.client.Repo(world.repoId)
+	history, err := repo.History(ctx, &EvsReadArgs{Path: "a.txt"})
+	if err != nil || len(history.Versions) != 2 {
+		t.Fatalf("a history of the merged ref under the served EvsMoved: %+v %v", history, err)
+	}
+	if boundary, below := repo.EvsHistoryMovedBelow(history); boundary == nil || below != 2 {
+		t.Errorf("%d versions at or below the boundary %+v", below, boundary)
+	}
+	kept("by a history", byHistory)
+}
+
+// evs's page of a ref's log: 1,000 statements from the version asked (§11.9's log row; evsservice's serveLog).
+const evsMovedTestLogPageCount = 1000
+
+// A moved ref's log too long to hold, served as evs serves it, each statement made from its version alone: nothing of
+// the history is kept anywhere, so what a fold of it holds is the fold's own.
+type evsMovedTestLongLog struct {
+	repoId       Id
+	refId        Id
+	versionCount uint64
+	// one of a world's pushes, which every version's statement is but for its push id; the signature is the world's
+	// writer's over that one push, which a fold never checks
+	signed *bridge.Signed
+	push   *protocol.EvsPush
+
+	stateLock sync.Mutex
+	// the log calls answered, and the statements they carried
+	callCount      int
+	statementCount int
+}
+
+func newEvsMovedTestLongLog(t *testing.T, versionCount uint64) *evsMovedTestLongLog {
+	t.Helper()
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	first := world.commits[0].parsed
+	log := &evsMovedTestLongLog{repoId: world.repoId, refId: world.refId, versionCount: versionCount, signed: first.Signed, push: first.Push}
+	if _, err := ParseEvsStatement(log.statement(versionCount)); err != nil {
+		t.Fatalf("the long log's statements do not parse: %v", err)
+	}
+	return log
+}
+
+// The push id of the statement at version.
+func (self *evsMovedTestLongLog) pushId(version uint64) Id {
+	pushId := Id{0: 0x70}
+	binary.BigEndian.PutUint64(pushId[8:], version)
+	return pushId
+}
+
+// The statement at version, the same bytes at every call.
+func (self *evsMovedTestLongLog) statement(version uint64) []byte {
+	push := proto.Clone(self.push).(*protocol.EvsPush)
+	push.PushId = self.pushId(version).Bytes()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(push)
+	if err != nil {
+		panic(err)
+	}
+	signed := proto.Clone(self.signed).(*bridge.Signed)
+	signed.Body = body
+	statementBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+	if err != nil {
+		panic(err)
+	}
+	return statementBytes
+}
+
+// C at version, folded from C_0 with nothing kept.
+func (self *evsMovedTestLongLog) chainAt(version uint64) [sha256.Size]byte {
+	chain := EvsChainStart(self.repoId, self.refId)
+	for at := uint64(1); at <= version; at += 1 {
+		chain = EvsChainNext(chain, self.pushId(at), sha256.Sum256(self.statement(at)))
+	}
+	return chain
+}
+
+func (self *evsMovedTestLongLog) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	since, err := strconv.ParseUint(request.URL.Query().Get("since"), 10, 64)
+	if err != nil || since == 0 || request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/log") {
+		writer.WriteHeader(http.StatusNotFound)
+		return
+	}
+	reply := &protocol.EvsLogReply{}
+	for version := since; version <= self.versionCount && version < since+evsMovedTestLogPageCount; version += 1 {
+		reply.Statements = append(reply.Statements, &protocol.EvsReadStatement{Version: version, Statement: self.statement(version)})
+	}
+	if since+evsMovedTestLogPageCount <= self.versionCount {
+		reply.NextVersion = since + evsMovedTestLogPageCount
+	}
+	self.stateLock.Lock()
+	self.callCount += 1
+	self.statementCount += len(reply.Statements)
+	self.stateLock.Unlock()
+	body, _ := proto.Marshal(reply)
+	writer.Write(body)
+}
+
+// The log calls answered so far, and the statements they carried.
+func (self *evsMovedTestLongLog) served() (callCount int, statementCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.callCount, self.statementCount
+}
+
+// A reader of the log's store that keeps the ref's boundary at the log's head, as a verified EvsMoved leaves it.
+func (self *evsMovedTestLongLog) reader(t *testing.T) (*evsTestClient, *EvsMovedBoundary) {
+	t.Helper()
+	reader := newEvsTestClient(t, self, newEvsTestStore(t))
+	boundary, err := reader.client.verifier.moved.keep(&EvsMovedBoundary{
+		RepoId: self.repoId, RefId: self.refId, Version: self.versionCount, Chain: self.chainAt(self.versionCount),
+		MigrationId: evsTestId("migration"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reader, boundary
+}
+
+// A boundary's proof reads the moved history's log once, a page of evs's at a time, and keeps a chain a page: a
+// history of two pages and a half costs three log calls to fold, none to ask for again, and one for each statement or
+// walk's end it then vouches for; a reader set to ask for less than evs's page proves the same and reads each page
+// over, which is why the setting's default is the page.
+func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
+	const versionCount = 2*evsMovedTestLogPageCount + evsMovedTestLogPageCount/2
+	log := newEvsMovedTestLongLog(t, versionCount)
+	reader, boundary := log.reader(t)
+	ctx := context.Background()
+	verifier := reader.client.verifier
+	t.Logf("a statement of the long log is %d bytes", len(log.statement(1)))
+
+	for range 2 {
+		stride, chains, err := verifier.movedChains(ctx, boundary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stride != evsMovedTestLogPageCount || len(chains) != 4 || chains[versionCount] != boundary.Chain ||
+			chains[evsMovedTestLogPageCount] != log.chainAt(evsMovedTestLogPageCount) {
+			t.Fatalf("the proof keeps %d chains %d apart", len(chains), stride)
+		}
+		if calls, statements := log.served(); calls != 3 || statements != versionCount {
+			t.Fatalf("the fold of %d versions read %d statements in %d log calls", versionCount, statements, calls)
+		}
+	}
+	for i, version := range []uint64{1, evsMovedTestLogPageCount, evsMovedTestLogPageCount + 1, versionCount} {
+		if err := verifier.vouchMovedStatement(ctx, boundary, version, sha256.Sum256(log.statement(version))); err != nil {
+			t.Errorf("the history's statement at %d: %v", version, err)
+		}
+		if calls, _ := log.served(); calls != 3+i+1 {
+			t.Errorf("vouching for the statement at %d: %d log calls so far", version, calls)
+		}
+	}
+	if err := verifier.vouchMovedStatement(ctx, boundary, 7, sha256.Sum256(log.statement(8))); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("another version's statement vouched at 7: %v", err)
+	}
+	// a walk's end at a kept chain reads nothing, and one between two reads on to the next
+	calls, _ := log.served()
+	if err := verifier.vouchMovedChain(ctx, boundary, 2*evsMovedTestLogPageCount, log.chainAt(2*evsMovedTestLogPageCount)); err != nil {
+		t.Errorf("a walk's end at a kept chain: %v", err)
+	}
+	if after, _ := log.served(); after != calls {
+		t.Errorf("a walk's end at a kept chain read %d log pages", after-calls)
+	}
+	const between = evsMovedTestLogPageCount + evsMovedTestLogPageCount/2
+	if err := verifier.vouchMovedChain(ctx, boundary, between, log.chainAt(between)); err != nil {
+		t.Errorf("a walk's end between two kept chains: %v", err)
+	}
+	if after, _ := log.served(); after != calls+1 {
+		t.Errorf("a walk's end between two kept chains read %d log pages", after-calls)
+	}
+	if err := verifier.vouchMovedChain(ctx, boundary, between, log.chainAt(between-1)); !errors.Is(err, ErrEvsChainBroken) {
+		t.Errorf("a walk's end the history does not hold: %v", err)
+	}
+
+	// asking for a quarter of evs's page proves the same history and reads every page four times over
+	quarter, kept := log.reader(t)
+	quarter.client.settings.MovedFoldPageCount = evsMovedTestLogPageCount / 4
+	calls, statements := log.served()
+	stride, chains, err := quarter.client.verifier.movedChains(ctx, kept)
+	if err != nil || stride != evsMovedTestLogPageCount/4 || len(chains) != 11 || chains[versionCount] != boundary.Chain {
+		t.Fatalf("a reader of quarter pages keeps %d chains %d apart: %v", len(chains), stride, err)
+	}
+	if afterCalls, afterStatements := log.served(); afterCalls-calls != 10 || afterStatements-statements <= versionCount {
+		t.Errorf("a reader of quarter pages read %d statements in %d log calls", afterStatements-statements, afterCalls-calls)
 	}
 }

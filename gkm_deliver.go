@@ -459,7 +459,9 @@ const (
 	// the recipient is no holder at this device's state as the delivery was judged: it gets none
 	GkmMigrationNoHolder
 	// nothing is written yet and a later call tries again: this device may not hand the generation on at its state,
-	// the recipient has published no key that passes its check, or gkm answered 409 again after the refetch
+	// its state is still below the pin the generation answers to, the recipient has published no key that passes its
+	// check, gkm answered 409 again after the refetch, or gkm refused the delivery (403), as it does one pinned below
+	// gen/<g>'s own pin
 	GkmMigrationWaits
 )
 
@@ -467,7 +469,9 @@ const (
 // to recipient, s:<sidecar_id> or d:<delegation_id>, by the deliver row's checks, each judged at this device's newest
 // state as it is made, so a recipient that state no longer holds gets none. It waits no jitter: a migration's driver
 // answers no hint, it carries out the person's confirmed act. A delivery gkm already holds, which a kill left
-// unrecorded, answers delivered again with nothing written twice.
+// unrecorded, answers delivered again with nothing written twice. What the deliver row answers as a wait, a state
+// below the generation's floor (ErrGkmAuthAhead) and gkm's own refusal of the wrap (ErrGkmWait), waits here too and is
+// no error: one recipient's wait never ends the carry of the others.
 func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, recipient string) (GkmMigrationDelivery, error) {
 	wrapType, recipientId, err := gkmParseHintRecipient(recipient)
 	if err != nil {
@@ -477,6 +481,9 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
 	late, err := manager.lateDeliveryInFlow()
+	if errors.Is(err, ErrGkmAuthAhead) {
+		return GkmMigrationWaits, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -494,6 +501,9 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 		return GkmMigrationNoHolder, nil
 	}
 	outcome, err := manager.deliverLateToInFlow(ctx, late, recipient)
+	if errors.Is(err, ErrGkmWait) {
+		return GkmMigrationWaits, nil
+	}
 	if err != nil {
 		return 0, err
 	}

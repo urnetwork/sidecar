@@ -13,8 +13,9 @@
 //	         to each reading member's current binding, judged the same way, the driver's own member's written as a
 //	         rebind's re-wrap is and another member's carried by the first write's rotation; wraps to recipients the
 //	         destination does not admit stay behind
-//	waits    a holder with no key to seal to yet, or a state the driver may not deliver at, is neither delivered nor
-//	         refused: the carry goes on to the others, and a later run tries it again (StorageMigrateKeysResult.Waiting)
+//	waits    a holder with no key to seal to yet, a state the driver may not deliver at, or a delivery gkm itself
+//	         refuses is neither delivered nor refused: the carry goes on to the others, and a later run tries it again
+//	         (StorageMigrateKeysResult.Waiting)
 //	rotate   the first write there waits for a rotation at the destination's pin, cause REMOVE where a source holder
 //	         is no destination holder, else REQUEST (MarkRotation, which GkmGroupClient.EnsureWritable runs:
 //	         gkm_access.go); the mark is kept before any delivery, so the driver's deliveries and its rotation answer
@@ -39,7 +40,10 @@
 //   - a destination member judges a ladder generation, and a LATE delivery of one, at the generation's own pin
 //     (gkm_verify_rotation.go, gkm_verify_delivery.go, gkmservice's wraps), which a merge leaves in the source
 //     store's log: until those take the form's pin for a moved repo, only the driver, which the merge marked, acts
-//     across the boundary, and the others wait.
+//     across the boundary, and the others wait. gkm answers a LATE delivery pinned below gen/<g>'s own pin 403, so
+//     where the source's log ran longer than the destination's the driver's deliveries wait
+//     (GkmMigrationWaits) until the first write's rotation, at the destination's pin, whose own wraps reach every
+//     holder and whose ladder opens RK_g.
 
 package sidecar
 

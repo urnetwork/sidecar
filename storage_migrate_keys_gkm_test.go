@@ -2,10 +2,10 @@
 
 // The keys carry over a real GkmGroupClient and the fake gkm (storage_migrate_keys.go's adapter, gkm_deliver.go's
 // DeliverMigration, gkm_rotate.go's movedFloor): the form and the ladder alone at the destination, a LATE delivery to
-// each of its holders judged at the state it is made at, none to a sidecar revoked before its own, a RecoveryWrap
-// written by the member's own device and another member's left to the first write's rotation, and the first write
-// there rotating first with the cause the merge planned. Beside storage_migrate_keys_test.go because the gkm world is
-// built off the sidecar_http leg alone.
+// each of its holders judged at the state it is made at, none to a sidecar revoked before its own, one gkm refuses
+// waiting while the others are made, a RecoveryWrap written by the member's own device and another member's left to
+// the first write's rotation, and the first write there rotating first with the cause the merge planned. Beside
+// storage_migrate_keys_test.go because the gkm world is built off the sidecar_http leg alone.
 //
 // Both stores' states are one log's here, as the gkm world has one: what a merge's two logs change, the ladder's pins
 // lying in a log the destination never judges, is the members' checks' (gkm_verify_rotation.go), not this track's.
@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -92,6 +93,64 @@ func TestStorageMigrateKeysDeliverMigrationJudgesEachAtItsState(t *testing.T) {
 		if len(flow.alarms) != 0 {
 			t.Errorf("%s alarmed: %+v", flow.label, flow.alarms[0])
 		}
+	}
+}
+
+// gkm refuses one LATE delivery of the carry, as it refuses one pinned below gen/<g>'s own pin, which a ladder
+// generation claimed deeper in the source store's log than the destination's has reached leaves it: that delivery
+// waits, nothing written and nothing recorded for it, the carry goes on to the repo's other holders, and a later run
+// makes the one that waited and nothing else again.
+func TestStorageMigrateKeysDeliveryGkmRefusesWaits(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a := world.flows[world.a]
+	world.loseSite()
+	keys, err := sidecar.NewStorageMigrateKeys(sidecartest.NewFakeStore().Root(), sidecar.NewStorageMigrateGkmKeys(a.client, a.client), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationId := sidecar.NewId()
+	if err := keys.Form(world.ctx, migrationId, world.repoId); err != nil {
+		t.Fatalf("the form: %v", err)
+	}
+	d := world.flow(world.admit("d", sidecar.NewId()))
+	world.grant(false, d.gkmWorldDevice)
+	world.stateFor()
+	recipient := "s:" + hex.EncodeToString(d.id.Bytes())
+
+	// the row itself: gkm's 403 is a wait and no error, and nothing stands for the recipient
+	world.store.refuseItemsOnce(a.label, "UploadWraps", http.StatusForbidden)
+	if outcome, err := a.client.DeliverMigration(world.ctx, world.repoId, recipient); err != nil || outcome != sidecar.GkmMigrationWaits {
+		t.Fatalf("a delivery gkm refuses: %d %v", outcome, err)
+	}
+
+	// the carry: the first delivery it sends is refused and waits, the others are made
+	world.store.refuseItemsOnce(a.label, "UploadWraps", http.StatusForbidden)
+	first, err := keys.Deliver(world.ctx, migrationId, world.repoId)
+	if err != nil {
+		t.Fatalf("the carry past a delivery gkm refuses: %v", err)
+	}
+	if first.Delivered == 0 || first.Refused != 0 {
+		t.Fatalf("the carry past a delivery gkm refuses: %+v", first)
+	}
+	uploads := world.store.callCount("UploadWraps")
+	second, err := keys.Deliver(world.ctx, migrationId, world.repoId)
+	if err != nil {
+		t.Fatalf("the carry run again: %v", err)
+	}
+	if second.Delivered != first.Delivered+1 || second.Waiting != first.Waiting-1 || second.Refused != 0 {
+		t.Fatalf("the carry run again: %+v after %+v", second, first)
+	}
+	if sent := world.store.callCount("UploadWraps") - uploads; sent != 1 {
+		t.Errorf("the carry run again sent %d deliveries, not the one that waited", sent)
+	}
+	if err := d.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("d takes its delivery: %v", err)
+	}
+	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || key == nil {
+		t.Fatalf("a destination holder holds no key of the moved repo: %v", err)
+	}
+	if len(a.alarms) != 0 {
+		t.Errorf("the driver alarmed: %+v", a.alarms[0])
 	}
 }
 
