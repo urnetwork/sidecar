@@ -23,7 +23,9 @@
 // listeners list's join, relayed and direct paths' debits, S2's pushes over a real evs engine on the held store) are
 // other tracks', and its wakes and search cases later gates'. The exhaustive schedules (RunRow's explorer, every
 // write's lost response and the child processes) are the review phase's, so fs129_test.go runs each schedule fixed
-// beside its twin. No FI oracle binds a held store's reads yet, so the schedules check their own clauses at each step.
+// beside its twin. No FI oracle binds a held store's reads yet, so the schedules check their own clauses at each step,
+// and after every step the row's own invariants: FS-129/no-token, that no token crossed to the holder and api minted
+// none, and, in the forged case, FS-129/impostor-untouched.
 
 package fault
 
@@ -293,10 +295,16 @@ func (self *fs129World) standing(name string) func(ctx context.Context, net *Net
 // No token crossed to the holder, though each request carried one into its transport, and api minted no evs or gkm
 // token for the network.
 func (self *fs129World) noToken(ctx context.Context, net *Net) error {
-	tapped := self.socket.Tapped()
-	if !bytes.Contains(tapped, []byte("GET /evs/v1/whoami HTTP/1.1\r\n")) {
+	if !bytes.Contains(self.socket.Tapped(), []byte("GET /evs/v1/whoami HTTP/1.1\r\n")) {
 		return errors.New("the holder's streams carried no request")
 	}
+	return self.tokenless()
+}
+
+// What the holder's streams carried holds no Authorization or Cookie header and no bearer, and api has minted no evs
+// or gkm token for the network (§11.13.1's none).
+func (self *fs129World) tokenless() error {
+	tapped := self.socket.Tapped()
 	for _, token := range []string{"\r\nAuthorization:", "\r\nCookie:", sidecartest.StorageSocketBearer} {
 		if bytes.Contains(tapped, []byte(token)) {
 			return fmt.Errorf("%q crossed to the holder", token)
@@ -306,6 +314,26 @@ func (self *fs129World) noToken(ctx context.Context, net *Net) error {
 		return fmt.Errorf("api minted %d evs or gkm tokens for the network", count)
 	}
 	return nil
+}
+
+// FS-129/no-token, after every step once the world stands: tokenless.
+func (self *fs129World) noTokenCrossed() Invariant {
+	return NewInvariant("FS-129/no-token", func(ctx context.Context, oracle *Oracle) error {
+		if self.socket == nil {
+			return nil
+		}
+		return self.tokenless()
+	})
+}
+
+// FS-129/impostor-untouched, after every step once the world stands: impostorUntouched.
+func (self *fs129World) impostorAlone() Invariant {
+	return NewInvariant("FS-129/impostor-untouched", func(ctx context.Context, oracle *Oracle) error {
+		if self.socket == nil {
+			return nil
+		}
+		return self.impostorUntouched(ctx, nil)
+	})
 }
 
 // From now on the sockets service answers each Find naming the holder with the impostor's listener.
@@ -370,6 +398,7 @@ func Fs129Refused(_ *Net) *Schedule {
 			{Actor: "check", Action: world.noToken},
 			world.close(),
 		},
+		Check: []Invariant{world.noTokenCrossed()},
 		// its Sidecars' connect clients run on the fake contract issuer, so it names T3, as its row does
 		Tiers:   []Tier{TierT2, TierT3},
 		Refuses: "a device the store does not admit at evs's and gkm's guards, and a device revoked, one suspended and one parked in the store's log, each one's open stream reset RST_REVOKED and its next denied at admission",
@@ -400,6 +429,7 @@ func Fs129Reached(_ *Net) *Schedule {
 			{Actor: "check", Action: world.noToken},
 			world.close(),
 		},
+		Check: []Invariant{world.noTokenCrossed()},
 		Tiers: []Tier{TierT2, TierT3},
 	}
 }
@@ -416,6 +446,7 @@ func Fs129ForgedHolder(_ *Net) *Schedule {
 			{Actor: "check", Action: world.impostorUntouched},
 			world.close(),
 		},
+		Check:   []Invariant{world.noTokenCrossed(), world.impostorAlone()},
 		Tiers:   []Tier{TierT2},
 		Forged:  true,
 		Refuses: "every ticket a lying sockets service gives for the holder naming the impostor's listener, before OPEN",
@@ -433,6 +464,7 @@ func Fs129HonestHolder(_ *Net) *Schedule {
 			{Actor: "check", Action: world.impostorUntouched},
 			world.close(),
 		},
+		Check: []Invariant{world.noTokenCrossed(), world.impostorAlone()},
 		Tiers: []Tier{TierT2, TierT3},
 	}
 }
