@@ -1,8 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // Recording a Harness run (DESIGN-COMPUTE §7.7, §24.4-§24.6, §6.8, §21.6, D-HARN-3, R-HARN-8, R-CTXH-1, IC-19;
-// HARN-M11-08): a Harness run is a recURd run, recorded natively, never through hooks (DESIGN §16.7's table gains its
-// row, Appendix D). Two parts:
+// HARN-M11-08): a Harness run is recorded natively in sidecar (DESIGN §16.7 and Appendix D).
 //
 //	journal   harnessSessionJournal is the Harness's HarnessContextJournal over CTXH's SessionJournal and the harness-2
 //	          renderer: each node the loop journals becomes a session_entry of its run (SessionNodeOfHarness), its tool
@@ -12,7 +11,7 @@
 //	          what the record rebuilds wherever no redaction or stub marks a node, and the call's CallContext names
 //	          its input and system nodes, harness-2, the params and the request_sha256 of the path as recorded
 //	recorder  harnessRecorder writes the run's own entries beside them, observing the Harness's events in their
-//	          order: a stage-1 context at the run's first prompt (harness ur-harness, its version, the agent's label,
+//	          order: a stage-1 context at the run's first prompt (harness ur, its version, the agent's label,
 //	          the model, the title) and a stage-2 at each model change, carrying the run's prompts (RECORD.md section
 //	          4.3); each tool call a tool_call with empty input and output, its header's content a ContentRef to the
 //	          session entry that holds its result and details, the action id joining them (RecordToolActionId); each
@@ -47,7 +46,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The record's name for the Harness, as its runs' context and coverage entries carry it.
+// The name recorded in native context and coverage entries.
 const harnessRecordHarness = HarnessRunHarnessName
 
 var (
@@ -541,7 +540,7 @@ type harnessRecorderArgs struct {
 	Redactor func() (*Redactor, error)
 	// The run files whose gaps a coverage entry names.
 	Runs HarnessRunStore
-	// The ur-harness version a context and a coverage entry name.
+	// The Harness version a context and a coverage entry name.
 	Version string
 	Clock   Clock
 	Log     Logger

@@ -501,7 +501,7 @@ func (self *observedPrefix) observe(entry *sidecar.RecordReadEntry, ref EntryRef
 	switch entry.Kind() {
 	case sidecar.RecordKindCoverage:
 		coverage := &protocol.Coverage{}
-		if proto.Unmarshal(entry.Body, coverage) != nil || coverage.GetHarness() != sidecar.HarnessRunHarnessName ||
+		if proto.Unmarshal(entry.Body, coverage) != nil || !sidecar.IsNativeHarnessRunName(coverage.GetHarness()) ||
 			coverage.GetVersion() == "" || !slices.Equal(coverage.GetSources(), []string{sidecar.RecordCoverageSourceHarness}) ||
 			!bytes.Equal(coverage.GetRunId(), self.result.Checkpoint.RunId[:]) || coverage.GetLastSeq() >= ref.Seq {
 			return fmt.Errorf("%w: the coverage does not describe the native checkpoint", ErrCheckpointInvalid)

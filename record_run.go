@@ -98,6 +98,8 @@ const (
 type RunFile struct {
 	RunId   Id     `json:"run_id"`
 	Harness string `json:"harness"`
+	// Set at creation by the embedded Harness, independently of the name.
+	NativeHarness bool `json:"native_harness,omitempty"`
 	// Every session id the run bound, each once.
 	SessionIds []string `json:"session_ids"`
 	Worktree   string   `json:"worktree"`

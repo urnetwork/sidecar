@@ -327,7 +327,7 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
 		return ask(SafetyReasonInputsUnknown, "%s", strings.Join(runInputs.Unknown, "; "))
 	}
-	if args.Kind == SidecarActionSupportSend && runInputs.Harness != HarnessRunHarnessName {
+	if args.Kind == SidecarActionSupportSend && !runInputs.nativeHarness {
 		// an MCP session's, a harness process's or a container socket's message to support (§27.4's kind 27 row)
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
 		return ask(SafetyReasonInputsUnknown, "a message to support from outside the Harness")

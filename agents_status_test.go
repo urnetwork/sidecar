@@ -44,7 +44,7 @@ func newTestAgentStatusEnv(t *testing.T, clocks ...func(*harnessTestClock) Clock
 	if len(clocks) != 0 {
 		env.laptop.clock = clocks[0](world.timers)
 	}
-	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
+	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
 		t.Fatal(err)
 	}
 	writer, err := NewAgentStatusWriter(&AgentStatusWriterArgs{Client: env.laptop, Written: func(name AgentName, err error) {

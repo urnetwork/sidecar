@@ -2,9 +2,9 @@
 
 // An agent of the Harness (DESIGN-COMPUTE §7.4): §7.4's HarnessAgent, the interface value NewAgent returns (the design
 // writes *HarnessAgent, a pointer to an interface, whose intended reading is the interface itself). An agent is one
-// run: NewAgent registers it (§20.5), opens its run (a RunStore run of ur-harness, harness_run.go), makes its workspace
-// in the local profile, picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
-// system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the recURd skill, before any
+// run: NewAgent registers it (§20.5), opens its run (harness_run.go), makes its workspace in the local profile,
+// picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
+// system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the sidecar skill, before any
 // other instruction (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's schema. A run that continues
 // or forks another keeps that run's salt; any other draws its own.
 //
@@ -46,7 +46,7 @@ type HarnessAgentSpec struct {
 	Parent *Id
 	// USD per day, per month and per run (§16.4); nil spends from no agent budget.
 	Budget *HarnessBudget
-	// After the recURd skill and before the person's prompt.
+	// After the sidecar skill and before the person's prompt.
 	Instructions string
 	// The turns one prompt runs; 0 takes HarnessSettings.MaxTurnCount.
 	MaxTurnCount int
@@ -350,7 +350,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	}
 	// the skill's section renders first, so the salt is the system text's first line
 	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, skillText)}}
-	// the skills the agent's tools come with, after recURd's (§28.4's support)
+	// the skills the agent's tools come with, after the sidecar skill (§28.4's support)
 	for _, skill := range self.toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
 	}

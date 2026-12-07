@@ -200,7 +200,7 @@ func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 func TestStarThreadWakesOnlyNamedAgent(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)
 	world := env.world
-	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "docs", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
+	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "docs", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
 		t.Fatal(err)
 	}
 	delivery := newTestAgentsDelivery("fix", "docs")

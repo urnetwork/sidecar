@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The person's live view of the member's agents (DESIGN-COMPUTE §20.7's person in a thread and where agents wait rows,
-// §20.8's graph, §15.3's Agents().AddListener; SKILL-M11-08): what the apps' recURd view, threads view and agents' feed
+// §20.8's graph, §15.3's Agents().AddListener; SKILL-M11-08): what the apps' sidecar view, threads view and agents' feed
 // hear as it happens, on every device of the member.
 //
 //	leases    inbox/ of the member's agents repo and of each card's agent repo, me's among them, since a reply to the

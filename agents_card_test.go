@@ -56,7 +56,7 @@ func TestAgentCardRoundTrip(t *testing.T) {
 	started := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	card := &AgentCard{
 		Name: "limiter-fix", AgentId: testConfigId("agent"), SidecarId: testConfigId("sidecar"), Host: "laptop",
-		Harness: "claude-code 2.1.300", Model: "chutes-model-tee-high", AgentRepo: testConfigId("repo"), Started: started,
+		Harness: agentsHarnessName("1.0"), Model: "chutes-model-tee-high", AgentRepo: testConfigId("repo"), Started: started,
 		Parent: "orchestrator",
 	}
 	data, err := EncodeAgentCard(card, settings)
@@ -69,7 +69,7 @@ func TestAgentCardRoundTrip(t *testing.T) {
 	}
 	// §20.5's field order, as the design writes the card
 	want := `{"v":1,"name":"limiter-fix","agent_id":"` + agentCardIdText(card.AgentId) + `","sidecar_id":"` + agentCardIdText(card.SidecarId) +
-		`","host":"laptop","harness":"claude-code 2.1.300","model":"chutes-model-tee-high","agent_repo":"` + agentCardIdText(card.AgentRepo) +
+		`","host":"laptop","harness":"ur 1.0","model":"chutes-model-tee-high","agent_repo":"` + agentCardIdText(card.AgentRepo) +
 		`","started":"2026-12-01T10:00:00Z","parent":"orchestrator"}` + "\n"
 	if string(data) != want {
 		t.Fatalf("encoded as %s", data)

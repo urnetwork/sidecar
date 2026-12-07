@@ -181,7 +181,7 @@ func TestAgentSendInTaintedHarnessRunFilesKind24(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return env.a, nil }, Tools: tools, Harness: "ur-harness test"})
+	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return env.a, nil }, Tools: tools, Harness: "ur test"})
 	gate := &testAgentsRunGate{gate: &testAgentsGate{approved: true}}
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	run := newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate, TaintReasons: []RunTaintReason{"mail_read"}})

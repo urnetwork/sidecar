@@ -909,6 +909,31 @@ func requireCheckpointError(t *testing.T, reader *sidecar.SidecarRecord, checkpo
 	}
 }
 
+// A coverage signed with the previous native Harness name still binds its original checkpoint.
+func TestReadCheckpointAcceptsEarlierNativeHarnessName(t *testing.T) {
+	world := newCheckpointWorld(t)
+	coverage := world.append(&sidecar.RecordDraft{
+		Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved,
+		Body: &protocol.Coverage{
+			RunId: world.runId.Bytes(), Harness: "ur-harness", Version: testHarnessVersion,
+			Sources: []string{sidecar.RecordCoverageSourceHarness},
+		},
+	})
+	checkpoint := world.checkpoint(coverage)
+	observation, err := Read(t.Context(), world.reader, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observation.Checkpoint != checkpoint || observation.HarnessVersion != testHarnessVersion {
+		t.Fatalf("the earlier coverage read as %+v", observation)
+	}
+	cut := world.writerCut(world.cost(sidecar.RecordSourceObserved))
+	atCut, err := ReadAtCut(t.Context(), world.reader, cut)
+	if err != nil || atCut.Checkpoint.Coverage != checkpoint.Coverage || atCut.HarnessVersion != observation.HarnessVersion {
+		t.Fatalf("the earlier coverage at the writer cut read as %+v, %v", atCut, err)
+	}
+}
+
 // The latest eligible coverage reproduces the explicit checkpoint with later pushes and leaves present.
 func TestReadAtCutSelectsLatestCoverage(t *testing.T) {
 	world := newCheckpointWorld(t)

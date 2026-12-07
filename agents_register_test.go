@@ -19,19 +19,19 @@ func TestRegisterSuffixOnCollision(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop, phone := world.client(world.laptop), world.client(world.phone)
 	// the member's agents repo stands first, so the two race on the card alone
-	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur-harness 1.0"}); err != nil {
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
 	var first *AgentRegistration
 	world.beforeWrite = func() {
 		// the phone read cards/fix.json as absent; the laptop's agent claims it before the phone's write lands
-		registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0"})
+		registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
 		if err != nil {
 			t.Errorf("the laptop's registration: %v", err)
 		}
 		first = registration
 	}
-	second, err := phone.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0"})
+	second, err := phone.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestRegisterSuffixOnCollision(t *testing.T) {
 func TestRegisterAgainKeepsItsCardAndRepo(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop := world.client(world.laptop)
-	first, err := laptop.Register(world.ctx, &AgentRegisterArgs{Task: "Fix the rate limiter in api", Harness: "ur-harness 1.0", Model: "local-gemma"})
+	first, err := laptop.Register(world.ctx, &AgentRegisterArgs{Task: "Fix the rate limiter in api", Harness: "ur 1.0", Model: "local-gemma"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRegisterAgainKeepsItsCardAndRepo(t *testing.T) {
 		t.Fatalf("the derived name %q", first.Name)
 	}
 	createdBefore, writesBefore := len(world.created), world.writeCount
-	again, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix-the-rate-limiter", Harness: "ur-harness 1.0", Model: "local-gemma"})
+	again, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix-the-rate-limiter", Harness: "ur 1.0", Model: "local-gemma"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRegisterAgainKeepsItsCardAndRepo(t *testing.T) {
 		t.Fatalf("a registration again: %+v, %d repos and %d writes since", again, len(world.created)-createdBefore, world.writeCount-writesBefore)
 	}
 	// a session with another model rewrites its own card, keeping its repo and start
-	moved, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix-the-rate-limiter", Harness: "ur-harness 1.0", Model: "chutes-model-tee-high"})
+	moved, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix-the-rate-limiter", Harness: "ur 1.0", Model: "chutes-model-tee-high"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,18 +83,36 @@ func TestRegisterAgainKeepsItsCardAndRepo(t *testing.T) {
 	}
 }
 
+// A card keeps its durable identity when its owner's next registration uses the current Harness name.
+func TestRegisterWithRenamedHarnessKeepsAgent(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	client := world.client(world.laptop)
+	first, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "limiter", Harness: "ur-harness 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "limiter", Harness: agentsHarnessName("1.0")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Card.Harness != "ur 1.0" || current.Created || current.Name != first.Name || current.AgentId != first.AgentId ||
+		current.InboxRepoId != first.InboxRepoId || !current.Card.Started.Equal(first.Card.Started) {
+		t.Fatalf("renamed registration: %+v, original card: %+v", current.Card, first.Card)
+	}
+}
+
 func TestRegisterChildUsesAncestorRepo(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop := world.client(world.laptop)
-	parent, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "orchestrator", Harness: "ur-harness 1.0"})
+	parent, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "orchestrator", Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "tests", Parent: "orchestrator", ChildOfHarness: true, Harness: "ur-harness 1.0"})
+	child, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "tests", Parent: "orchestrator", ChildOfHarness: true, Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	grandchild, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "flaky", Parent: "tests", ChildOfHarness: true, Harness: "ur-harness 1.0"})
+	grandchild, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "flaky", Parent: "tests", ChildOfHarness: true, Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +149,7 @@ func TestRegisterTaggedSidecarWaitsForTheAgentsRepo(t *testing.T) {
 	if len(world.created) != 0 {
 		t.Fatalf("a tagged sidecar created %v", world.created)
 	}
-	if _, err := world.client(world.laptop).Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur-harness 1.0"}); err != nil {
+	if _, err := world.client(world.laptop).Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
 	registration, err := cloud.Register(world.ctx, &AgentRegisterArgs{Name: "ci", Harness: "codex 0.80"})
@@ -149,7 +167,7 @@ func TestRegisterRefusedWhileAgentReposOff(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	world.featureOn = false
 	laptop := world.client(world.laptop)
-	_, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0"})
+	_, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
 	required := &AuthFeatureRequiredError{}
 	if !errors.Is(err, ErrAgentReposOff) || !errors.As(err, &required) || !slices.Equal(required.AdminMemberIds, []Id{world.member}) {
 		t.Fatalf("a registration while agent_repos is off: %v", err)
@@ -177,11 +195,11 @@ func TestRegisterRefusedWhileAgentReposOff(t *testing.T) {
 func TestRegisterFilesAgentRepoLabel(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop := world.client(world.laptop)
-	scout, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "scout", Harness: "ur-harness 1.0"})
+	scout, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "scout", Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	me, err := laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur-harness 1.0"})
+	me, err := laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +236,7 @@ func TestRegisterFilesAgentRepoLabel(t *testing.T) {
 	world.labelKey = nil
 	createdBefore := len(world.created)
 	world.stateLock.Unlock()
-	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur-harness 1.0"}); !errors.Is(err, ErrAgentsUnavailable) {
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); !errors.Is(err, ErrAgentsUnavailable) {
 		t.Fatalf("a registration with no label key: %v", err)
 	}
 	if len(world.created) != createdBefore {

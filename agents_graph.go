@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The agent graph (DESIGN-COMPUTE §20.8's agent graph, CO-19, R-SKILL-6, R-SKILL-9; SKILL-M11-08): AgentsClient.Graph,
-// what the apps' recURd view, ur.io's and the sdk's Agents().Graph draw, built on the device from the member's agents
+// what the apps' sidecar view, ur.io's and the sdk's Agents().Graph draw, built on the device from the member's agents
 // repo and the inboxes it can read, with no request beyond EVS's own sync, so no server learns the graph.
 //
 //	nodes     each card: its name, the host the config gives its sidecar (never the card's own host text), harness,
