@@ -11,8 +11,8 @@
 //     though each request carried both into the transport, and api minted no evs or gkm token for the network;
 //   - a device the store does not admit reaches the pairing route, which names it unadmitted, while evs's and gkm's
 //     guards refuse it; Dial refuses evs/store;
-//   - a device revoked in the store's log loses its open streams to RST_REVOKED and is denied its next, while the
-//     others keep theirs;
+//   - a device revoked, one suspended and one parked in the store's log each loses its open streams to RST_REVOKED
+//     and is denied its next, while the others keep theirs;
 //   - the holder away: the link goes offline with ErrStorageHolderOffline, answers at once while offline, and Retry
 //     brings it back once the holder listens again.
 //
@@ -196,15 +196,12 @@ func TestStorageSocketNetReachesTheHolder(t *testing.T) {
 }
 
 func TestStorageSocketNetRevokes(t *testing.T) {
-	world := newStorageSocketNetWorld(t, &sidecartest.StorageSocketWorldSettings{Members: []string{"desktop", "laptop"}})
+	world := newStorageSocketNetWorld(t, &sidecartest.StorageSocketWorldSettings{Members: []string{"desktop", "laptop", "tablet"}, Parkable: []string{"phone"}})
 	ctx := storageSocketNetContext(t)
 	desktop := world.Device("desktop")
-	laptop := world.Device("laptop")
-	laptopHints, laptopReader := storageSocketNetHints(t, ctx, world, laptop)
-	defer laptopHints.Close()
 	desktopHints, _ := storageSocketNetHints(t, ctx, world, desktop)
 	defer desktopHints.Close()
-	laptopLink, err := world.Link(laptop)
+	laptopLink, err := world.Link(world.Device("laptop"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,23 +210,35 @@ func TestStorageSocketNetRevokes(t *testing.T) {
 		t.Fatalf("the laptop before its revocation: %d %+v", status, whoami)
 	}
 
-	// the laptop revoked in the store's log: its open stream resets with RST_REVOKED
-	world.Revoke(laptop)
-	_, err = storageSocketNetBounded(t, ctx, laptopHints, laptopReader.Next)
-	var codeErr *sidecar.SocketCodeError
-	if !errors.As(err, &codeErr) || !errors.Is(err, sidecar.ErrSocketReset) || codeErr.ResetCode != protocol.StreamResetCode_RST_REVOKED {
-		t.Fatalf("the revoked laptop's hints stream: %v", err)
-	}
-	// and its next stream is denied at admission
-	if _, err := laptop.Sidecar().DialStoreHolder(ctx, world.HolderRef(), protocol.StoreOpenKind_STORE_OPEN_HTTP); !errors.Is(err, sidecar.ErrSocketDenied) {
-		t.Fatalf("the revoked laptop's next stream: %v", err)
+	// the owner revokes the laptop, suspends the tablet and parks the phone in the store's log: each one's open stream
+	// resets with RST_REVOKED, and its next stream is denied at admission
+	for _, c := range []struct {
+		name   string
+		refuse func(device *sidecartest.StorageSocketDevice)
+	}{
+		{name: "laptop", refuse: world.Revoke},
+		{name: "tablet", refuse: world.Suspend},
+		{name: "phone", refuse: world.Park},
+	} {
+		device := world.Device(c.name)
+		hints, reader := storageSocketNetHints(t, ctx, world, device)
+		defer hints.Close()
+		c.refuse(device)
+		_, err := storageSocketNetBounded(t, ctx, hints, reader.Next)
+		var codeErr *sidecar.SocketCodeError
+		if !errors.As(err, &codeErr) || !errors.Is(err, sidecar.ErrSocketReset) || codeErr.ResetCode != protocol.StreamResetCode_RST_REVOKED {
+			t.Fatalf("the %s's open hints stream: %v", c.name, err)
+		}
+		if _, err := device.Sidecar().DialStoreHolder(ctx, world.HolderRef(), protocol.StoreOpenKind_STORE_OPEN_HTTP); !errors.Is(err, sidecar.ErrSocketDenied) {
+			t.Fatalf("the %s's next stream: %v", c.name, err)
+		}
 	}
 	if _, _, err := sidecartest.StorageSocketRequest(ctx, laptopLink.Transport(), http.MethodGet, "/evs/v1/whoami", nil); err == nil {
 		t.Fatal("the revoked laptop's link still answers")
 	}
 	// the desktop keeps its stream and reaches the store
 	if world.Listener().StreamCount() < 1 {
-		t.Fatal("the desktop's hints stream went with the laptop's")
+		t.Fatal("the desktop's hints stream went with the others'")
 	}
 	desktopLink, err := world.Link(desktop)
 	if err != nil {
@@ -237,7 +246,7 @@ func TestStorageSocketNetRevokes(t *testing.T) {
 	}
 	defer desktopLink.Close()
 	if status, whoami := storageSocketNetWhoami(t, ctx, desktopLink.Transport(), http.MethodGet, "/evs/v1/whoami"); status != http.StatusOK || whoami.Class != sidecar.StoragePeerAdmitted.String() {
-		t.Fatalf("the desktop after the laptop's revocation: %d %+v", status, whoami)
+		t.Fatalf("the desktop after the others' refusals: %d %+v", status, whoami)
 	}
 }
 

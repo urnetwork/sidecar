@@ -18,7 +18,10 @@
 //	         stream's caller, and echo the digest of what it was sent. The pairing route answers the caller's class
 //	devices  Sidecars of the network, each with a socket component of its own, dialing evs/store through
 //	         DialStoreHolder and StorageHolderLink: a member's sessions with the holder are ordinary, a stranger's
-//	         restricted (D-PROTO-25), since the sessions' authority admits the holder and the members alone
+//	         restricted (D-PROTO-25), since the sessions' authority admits the holder and the members alone. The
+//	         owner refuses a member in the log three ways, as hosted evs refuses one (§8.6's hard denies): Revoke,
+//	         Suspend, and Park, which parks a member its own steward admitted by the steward's compromise revocation
+//	         (§7.9's cascade)
 //	impostor a member also listening on evs/store under the same mark and Genesis digest, its claim its own, whose
 //	         service counts whoever reaches it; LieAboutHolder makes the sockets service answer every Find naming the
 //	         holder with the impostor's listener, ticketed by the real engine, as a lying service would
@@ -71,6 +74,9 @@ type StorageSocketWorldSettings struct {
 	Members []string
 	// Devices of the network the store does not admit.
 	Strangers []string
+	// Devices the store admits through a steward of their own, a device of the owner's that admits nothing else, so
+	// Park parks each one alone, by its steward's compromise revocation (§7.9's cascade).
+	Parkable []string
 	// Devices the store admits that also listen on evs/store under the world's mark and the store's Genesis digest,
 	// each with a claim of its own, as an impostor of the holder would: their service serves nothing (an impostor's
 	// view of the store is no business of the dialer's) and counts every caller that reaches it.
@@ -135,6 +141,9 @@ type StorageSocketDevice struct {
 	Admitted bool
 	// closed once the device's components have attached to its generation
 	attached chan struct{}
+	// a parkable device's steward, and the position from which its compromise revocation counts what it signed
+	steward      *AdmissionDevice
+	stewardSince uint64
 }
 
 // Builds the world on net, its holder listening: see the file header. A failure fails t.
@@ -178,15 +187,18 @@ func NewStorageSocketWorld(t AdmissionT, net *Net, settings *StorageSocketWorldS
 	self.startEngine()
 
 	self.authority = NewFakeAuthority()
-	self.Holder = self.addDevice("holder", true)
+	self.Holder = self.addDevice("holder", true, false)
 	for _, name := range settings.Members {
-		self.devices = append(self.devices, self.addDevice(name, true))
+		self.devices = append(self.devices, self.addDevice(name, true, false))
 	}
 	for _, name := range settings.Strangers {
-		self.devices = append(self.devices, self.addDevice(name, false))
+		self.devices = append(self.devices, self.addDevice(name, false, false))
+	}
+	for _, name := range settings.Parkable {
+		self.devices = append(self.devices, self.addDevice(name, true, true))
 	}
 	for _, name := range settings.Impostors {
-		device := self.addDevice(name, true)
+		device := self.addDevice(name, true, false)
 		self.devices = append(self.devices, device)
 		self.impostors = append(self.impostors, &StorageSocketImpostor{Device: device, service: &storageSocketHoneypot{}})
 	}
@@ -385,8 +397,9 @@ func (self *StorageSocketWorld) startEngine() {
 }
 
 // A device enrolled in the network, its socket component attached, restricted sessions on (Community), and, where
-// admitted, admitted in the store's log and in the sessions' authority under its Sidecar's own identity.
-func (self *StorageSocketWorld) addDevice(name string, admitted bool) *StorageSocketDevice {
+// admitted, admitted in the store's log, by a steward of its own where stewarded and by the owner otherwise, and in
+// the sessions' authority under its Sidecar's own identity.
+func (self *StorageSocketWorld) addDevice(name string, admitted bool, stewarded bool) *StorageSocketDevice {
 	testSidecar, err := self.net.AddSidecarIn(name, self.NetworkId, nil)
 	if err != nil {
 		self.t.Fatalf("%s: %v", name, err)
@@ -418,7 +431,14 @@ func (self *StorageSocketWorld) addDevice(name string, admitted bool) *StorageSo
 		self.t.Fatalf("%s: %v", name, err)
 	}
 	if admitted {
-		self.Store.AdmitSidecar(self.Store.Owner(), identity, self.Store.Owner().MemberId, 0)
+		signer := self.Store.Owner()
+		if stewarded {
+			device.steward = self.Store.Device(name+" steward", self.Store.Owner().MemberId)
+			self.Store.AdmitDevice(self.Store.Owner(), device.steward, 0)
+			device.stewardSince = self.Store.Tip().GetVersion() + 1
+			signer = device.steward
+		}
+		self.Store.AdmitSidecar(signer, identity, self.Store.Owner().MemberId, 0)
 		at := self.authority.AdmitSidecar(&FakeAuthorityAdmission{
 			SidecarId:         identity.SidecarId,
 			MemberId:          self.Store.Owner().MemberId,
@@ -552,6 +572,32 @@ func (self *StorageSocketWorld) Revoke(device *StorageSocketDevice) {
 		SidecarId: device.Identity.SidecarId.Bytes(),
 		Reason:    bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 	}))
+	self.Sync()
+}
+
+// Suspends device's admission in the store's log, and syncs the holder.
+func (self *StorageSocketWorld) Suspend(device *StorageSocketDevice) {
+	self.Store.MustLand(self.Store.Sign(self.Store.Owner(), bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header:    self.Store.Header(),
+		Subject:   device.Identity.SidecarId.Bytes(),
+		SuspendId: self.Store.Id(device.Name + " suspend").Bytes(),
+	}))
+	if !self.Store.State().Suspended(device.Identity.SidecarId) {
+		self.t.Fatalf("%s is not suspended", device.Name)
+	}
+	self.Sync()
+}
+
+// Parks device in the store's log, a member of StorageSocketWorldSettings.Parkable, by its steward's compromise
+// revocation from the steward's first signature on (§7.9's cascade), and syncs the holder.
+func (self *StorageSocketWorld) Park(device *StorageSocketDevice) {
+	if device.steward == nil {
+		self.t.Fatalf("%s has no steward to park it by", device.Name)
+	}
+	self.Store.MustLand(self.Store.Sign(self.Store.Owner(), bridge.SignedType_SIGNED_SIDECAR_REVOKE, self.Store.Revocation(device.steward, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, device.stewardSince)))
+	if !self.Store.State().Parked(device.Identity.SidecarId) {
+		self.t.Fatalf("%s is not parked", device.Name)
+	}
 	self.Sync()
 }
 

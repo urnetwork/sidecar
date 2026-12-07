@@ -6,9 +6,10 @@
 // the real sockets engine (sidecartest.StorageSocketWorld, whose header says what stands in for what):
 //
 //	Fs129Refused        a device the store does not admit reaches the pairing route alone, evs's and gkm's guards
-//	                    refusing it as hosted evs refuses a caller it does not admit; a device revoked in the store's
-//	                    log loses its open stream to RST_REVOKED and is denied its next at admission
-//	Fs129Reached        the twin: the same devices, all admitted and none revoked, each reaching I's service over
+//	                    refusing it as hosted evs refuses a caller it does not admit; a device revoked, one suspended
+//	                    and one parked in the store's log each loses its open stream to RST_REVOKED and is denied its
+//	                    next at admission
+//	Fs129Reached        the twin: the same devices, all admitted and none refused, each reaching I's service over
 //	                    evs/store alone, the guard naming the device the stream's Hello verified, a body crossing whole,
 //	                    no Authorization, Cookie or bearer crossing, Dial refusing evs/store, and api minting no evs or
 //	                    gkm token for the network
@@ -55,9 +56,14 @@ const fs129StepTimeout = 3 * time.Minute
 type fs129World struct {
 	settings *sidecartest.StorageSocketWorldSettings
 	socket   *sidecartest.StorageSocketWorld
-	// laptop's open hints stream and its reader, between the steps that open and judge it
-	hints       net.Conn
-	hintsReader *sidecar.StorageHintReader
+	// each device's open hints stream, between the steps that open and judge it
+	hints map[string]*fs129Hints
+}
+
+// One open hints stream and its reader.
+type fs129Hints struct {
+	conn   net.Conn
+	reader *sidecar.StorageHintReader
 }
 
 // The first step: the world on the Net.
@@ -73,8 +79,8 @@ func (self *fs129World) setup() *Step {
 // The last step: the world closed; the Net closes its Sidecars.
 func (self *fs129World) close() *Step {
 	return &Step{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
-		if self.hints != nil {
-			self.hints.Close()
+		for _, hints := range self.hints {
+			hints.conn.Close()
 		}
 		if self.socket != nil {
 			self.socket.Close()
@@ -207,7 +213,10 @@ func (self *fs129World) openHints(name string) func(ctx context.Context, net *Ne
 			conn.Close()
 			return fmt.Errorf("%s's first hints frame: %+v %v", name, frame, err)
 		}
-		self.hints, self.hintsReader = conn, reader
+		if self.hints == nil {
+			self.hints = map[string]*fs129Hints{}
+		}
+		self.hints[name] = &fs129Hints{conn: conn, reader: reader}
 		return nil
 	})
 }
@@ -220,7 +229,23 @@ func (self *fs129World) revoke(name string) func(ctx context.Context, net *Net) 
 	})
 }
 
-// The holder's state moves with nothing revoked: the twin of revoke.
+// The owner suspends name in the store's log, and the holder's state moves.
+func (self *fs129World) suspend(name string) func(ctx context.Context, net *Net) error {
+	return self.step(func(ctx context.Context) error {
+		self.socket.Suspend(self.socket.Device(name))
+		return nil
+	})
+}
+
+// The owner revokes name's steward as compromised, parking name in the store's log, and the holder's state moves.
+func (self *fs129World) park(name string) func(ctx context.Context, net *Net) error {
+	return self.step(func(ctx context.Context) error {
+		self.socket.Park(self.socket.Device(name))
+		return nil
+	})
+}
+
+// The holder's state moves with nothing refused: the twin of revoke, suspend and park.
 func (self *fs129World) moveState() func(ctx context.Context, net *Net) error {
 	return self.step(func(ctx context.Context) error {
 		self.socket.Sync()
@@ -231,7 +256,11 @@ func (self *fs129World) moveState() func(ctx context.Context, net *Net) error {
 // name's open hints stream resets with RST_REVOKED, and its next stream is denied at admission.
 func (self *fs129World) revoked(name string) func(ctx context.Context, net *Net) error {
 	return self.step(func(ctx context.Context) error {
-		_, err := fs129Bounded(ctx, self.hints, self.hintsReader.Next)
+		hints := self.hints[name]
+		if hints == nil {
+			return fmt.Errorf("%s holds no hints stream", name)
+		}
+		_, err := fs129Bounded(ctx, hints.conn, hints.reader.Next)
 		var codeErr *sidecar.SocketCodeError
 		if !errors.As(err, &codeErr) || !errors.Is(err, sidecar.ErrSocketReset) || codeErr.ResetCode != protocol.StreamResetCode_RST_REVOKED {
 			return fmt.Errorf("%s's open hints stream: %v", name, err)
@@ -247,11 +276,11 @@ func (self *fs129World) revoked(name string) func(ctx context.Context, net *Net)
 	})
 }
 
-// name's open hints stream stands, and its next stream is admitted: the twin of revoked.
+// Every open hints stream stands, and name's next stream is admitted: the twin of revoked.
 func (self *fs129World) standing(name string) func(ctx context.Context, net *Net) error {
 	return self.step(func(ctx context.Context) error {
-		if self.socket.Listener().StreamCount() < 1 {
-			return fmt.Errorf("%s's open hints stream ended", name)
+		if count := self.socket.Listener().StreamCount(); count < len(self.hints) {
+			return fmt.Errorf("%d of the %d open hints streams stand", count, len(self.hints))
 		}
 		conn, err := self.socket.Device(name).Sidecar().DialStoreHolder(ctx, self.socket.HolderRef(), protocol.StoreOpenKind_STORE_OPEN_HTTP)
 		if err != nil {
@@ -318,36 +347,55 @@ func (self *fs129World) impostorUntouched(ctx context.Context, net *Net) error {
 
 // See the file header.
 func Fs129Refused(_ *Net) *Schedule {
-	world := &fs129World{settings: &sidecartest.StorageSocketWorldSettings{Members: []string{"desktop", "laptop"}, Strangers: []string{"visitor"}}}
+	world := &fs129World{settings: &sidecartest.StorageSocketWorldSettings{
+		Members:   []string{"desktop", "laptop", "tablet"},
+		Strangers: []string{"visitor"},
+		Parkable:  []string{"phone"},
+	}}
 	return &Schedule{
 		Id: "FS-129",
 		Steps: []*Step{
 			world.setup(),
 			{Actor: "visitor", Action: world.unadmitted("visitor")},
 			{Actor: "laptop", Action: world.openHints("laptop")},
+			{Actor: "tablet", Action: world.openHints("tablet")},
+			{Actor: "phone", Action: world.openHints("phone")},
 			{Actor: "owner", Action: world.revoke("laptop")},
 			{Actor: "laptop", Action: world.revoked("laptop")},
+			{Actor: "owner", Action: world.suspend("tablet")},
+			{Actor: "tablet", Action: world.revoked("tablet")},
+			{Actor: "owner", Action: world.park("phone")},
+			{Actor: "phone", Action: world.revoked("phone")},
 			{Actor: "desktop", Action: world.reaches("desktop")},
 			{Actor: "check", Action: world.noToken},
 			world.close(),
 		},
 		// its Sidecars' connect clients run on the fake contract issuer, so it names T3, as its row does
 		Tiers:   []Tier{TierT2, TierT3},
-		Refuses: "a device the store does not admit at evs's and gkm's guards, and a device revoked in the store's log, its open stream reset RST_REVOKED and its next denied at admission",
+		Refuses: "a device the store does not admit at evs's and gkm's guards, and a device revoked, one suspended and one parked in the store's log, each one's open stream reset RST_REVOKED and its next denied at admission",
 	}
 }
 
 // See the file header.
 func Fs129Reached(_ *Net) *Schedule {
-	world := &fs129World{settings: &sidecartest.StorageSocketWorldSettings{Members: []string{"desktop", "laptop", "visitor"}}}
+	world := &fs129World{settings: &sidecartest.StorageSocketWorldSettings{
+		Members:  []string{"desktop", "laptop", "tablet", "visitor"},
+		Parkable: []string{"phone"},
+	}}
 	return &Schedule{
 		Id: "FS-129",
 		Steps: []*Step{
 			world.setup(),
 			{Actor: "visitor", Action: world.reaches("visitor")},
 			{Actor: "laptop", Action: world.openHints("laptop")},
+			{Actor: "tablet", Action: world.openHints("tablet")},
+			{Actor: "phone", Action: world.openHints("phone")},
 			{Actor: "owner", Action: world.moveState()},
 			{Actor: "laptop", Action: world.standing("laptop")},
+			{Actor: "owner", Action: world.moveState()},
+			{Actor: "tablet", Action: world.standing("tablet")},
+			{Actor: "owner", Action: world.moveState()},
+			{Actor: "phone", Action: world.standing("phone")},
 			{Actor: "desktop", Action: world.reaches("desktop")},
 			{Actor: "check", Action: world.noToken},
 			world.close(),
