@@ -218,14 +218,14 @@ func TestInferChutesJSONWireLimits(t *testing.T) {
 		return `{"metadata":` + strings.Repeat("[", containers-1) + "0" + strings.Repeat("]", containers-1) + "}"
 	}
 	for _, body := range []string{
-		`{"value":"\uD83D\ude00"}`, `{"\ud83d\ude00":"\ufffd"}`, `{"value":"\\ud800"}`, nested(1023),
+		`{"value":"\uD83D\ude00"}`, `{"\ud83d\ude00":"\ufffd"}`, `{"value":"\\ud800"}`, nested(1024),
 	} {
 		if err := inferChutesCheckJSONObject([]byte(body), true); err != nil {
 			t.Fatalf("valid Chutes JSON rejected: %v", err)
 		}
 	}
 	for _, body := range []string{
-		`{"value":"\ud800"}`, `{"value":"\udc00"}`, `{"value":"\ud800\ud800"}`, `{"\ud800":"value"}`, nested(1024),
+		`{"value":"\ud800"}`, `{"value":"\udc00"}`, `{"value":"\ud800\ud800"}`, `{"\ud800":"value"}`, nested(1025),
 	} {
 		if err := inferChutesCheckJSONObject([]byte(body), true); err == nil {
 			t.Fatal("accepted JSON outside the Chutes reader's input limits")

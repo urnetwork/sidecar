@@ -36,7 +36,7 @@ const (
 	inferChutesResponseKeyField = "e2e_response_pk"
 	inferChutesFramePrefixSize  = mlkem.CiphertextSize768 + chacha20poly1305.NonceSize
 	inferChutesFrameOverhead    = inferChutesFramePrefixSize + chacha20poly1305.Overhead
-	// The orjson yyjson reader rejects the opening of the 1024th JSON container.
+	// The orjson yyjson reader permits 1024 JSON containers, including the root.
 	inferChutesJSONDepthLimit = 1024
 )
 
@@ -294,7 +294,7 @@ func inferChutesJSONEscapeUnit(position []byte) rune {
 // json.Valid has already checked the complete document and its nesting limit.
 // Check field names before passing the original bytes to either JSON consumer.
 func inferChutesCheckJSONFields(decoder *json.Decoder, opening json.Delim, depth int, bufferedRequest bool) error {
-	if inferChutesJSONDepthLimit <= depth {
+	if inferChutesJSONDepthLimit < depth {
 		return errors.New("JSON exceeds chutes E2E nesting limit")
 	}
 	var names map[string]struct{}
