@@ -3,15 +3,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
@@ -113,19 +117,60 @@ func TestUninstallGatewayRestoresWithoutStartingDaemon(t *testing.T) {
 		}
 		output := fixture.stdout.String()
 		if dials != 1 || !strings.Contains(output, "none was revoked") ||
-			!strings.Contains(output, "ur gateway grants revoke <grant>") {
+			!strings.Contains(output, "ur --instance=test gateway grants --network="+fixture.networkId.String()) ||
+			!strings.Contains(output, "ur --instance=test gateway grants revoke <grant>") {
 			t.Errorf("%s dialed %d times and printed %q", args[0], dials, fixture.stdout)
 		}
-		if got := readTestGatewayUninstallFile(t, fixture.configPath); !bytes.Equal(got, fixture.plainConfig) {
-			t.Errorf("%s did not restore config byte for byte: %s", args[0], got)
+		fixture.checkRestored(t)
+	}
+}
+
+// Refuses a readable seal copied from a different installation before preview, consent or daemon access.
+func TestUninstallGatewayRejectsForeignSeal(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(seal *mcp.HarnessSeal)
+	}{
+		{name: "harness", change: func(seal *mcp.HarnessSeal) { seal.Harness = "claude-code" }},
+		{name: "home", change: func(seal *mcp.HarnessSeal) { seal.Home = filepath.Join(seal.Home, "other-home") }},
+		{name: "instance", change: func(seal *mcp.HarnessSeal) { seal.Instance = "other-instance" }},
+		{name: "project", change: func(seal *mcp.HarnessSeal) { seal.ProjectDirectory = seal.Home }},
+	} {
+		fixture := newTestGatewayUninstall(t)
+		config := readTestGatewayUninstallFile(t, fixture.configPath)
+		profile := readTestGatewayUninstallFile(t, fixture.profilePath)
+		seal := &mcp.HarnessSeal{}
+		if err := json.Unmarshal(readTestGatewayUninstallFile(t, fixture.sealPath), seal); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := os.Stat(fixture.profilePath); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s did not remove the gateway profile: %v", args[0], err)
+		test.change(seal)
+		foreignSeal, err := json.Marshal(seal)
+		if err != nil {
+			t.Fatal(err)
 		}
-		var seal mcp.HarnessSeal
-		if err := json.Unmarshal(readTestGatewayUninstallFile(t, fixture.sealPath), &seal); err != nil ||
-			seal.Gateway != nil || seal.Harness != "codex" {
-			t.Errorf("%s: remaining seal gateway=%v, harness=%q, err=%v", args[0], seal.Gateway, seal.Harness, err)
+		if err := os.WriteFile(fixture.sealPath, foreignSeal, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fixture.cli.openTty = func() (urTty, error) {
+			t.Errorf("%s mismatch reached confirmation", test.name)
+			return nil, errors.New("unexpected confirmation")
+		}
+		fixture.cli.socketPath = func(string) (string, error) {
+			t.Errorf("%s mismatch looked for a daemon", test.name)
+			return "", errors.New("unexpected daemon lookup")
+		}
+		args := []string{"ur", "--instance=test", "uninstall", "codex", "--gateway"}
+		if code := fixture.cli.main(t.Context(), args); code != urExitFailed ||
+			!strings.Contains(fixture.stderr.String(), "the gateway seal is for another install") {
+			t.Errorf("%s mismatch returned exit %d and %q", test.name, code, fixture.stderr)
+		}
+		if fixture.stdout.Len() != 0 {
+			t.Errorf("%s mismatch disclosed a removal preview: %s", test.name, fixture.stdout)
+		}
+		if !bytes.Equal(readTestGatewayUninstallFile(t, fixture.configPath), config) ||
+			!bytes.Equal(readTestGatewayUninstallFile(t, fixture.profilePath), profile) ||
+			!bytes.Equal(readTestGatewayUninstallFile(t, fixture.sealPath), foreignSeal) {
+			t.Errorf("%s mismatch changed installation files", test.name)
 		}
 	}
 }
@@ -148,17 +193,7 @@ func TestUninstallGatewayRevokesOnlyTheSealedGrant(t *testing.T) {
 		nil,
 		match,
 	}}}
-	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		if err := daemon.RegisterMethod(grants.method()); err != nil {
-			t.Fatal(err)
-		}
-	})
-	fixture.cli.socketPath = func(instance string) (string, error) {
-		if instance != "test" {
-			t.Errorf("looking for daemon instance %q, want test", instance)
-		}
-		return daemon.socketPath, nil
-	}
+	fixture.serveGrants(t, grants)
 	args := []string{"ur", "uninstall", "codex", "--gateway", "--instance", "test"}
 	if code := fixture.cli.main(t.Context(), args); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, fixture.stderr)
@@ -181,6 +216,146 @@ func TestUninstallGatewayRevokesOnlyTheSealedGrant(t *testing.T) {
 	}
 }
 
+// Reports an unread grant list even when the RPC succeeds and returns a plausible matching row.
+func TestUninstallGatewayReportsUnreadGrants(t *testing.T) {
+	fixture := newTestGatewayUninstall(t)
+	fixture.cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	unread := "network " + fixture.networkId.String() + ": test grant store unavailable"
+	grants := &testUrGrantsMethod{reply: &sidecar.GatewayGrantsReply{
+		Grants: []*sidecar.GatewayGrantView{{
+			NetworkId: fixture.networkId,
+			Grant: &sidecar.GatewayGrant{
+				GrantId: sidecar.NewId(), Harness: "codex", AgentLabel: "release-bot",
+			},
+		}},
+		Unread: []string{unread},
+	}}
+	fixture.serveGrants(t, grants)
+	args := []string{"ur", "--instance=test", "uninstall", "codex", "--gateway"}
+	if code := fixture.cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, fixture.stderr)
+	}
+	fixture.checkRestored(t)
+	output := fixture.stdout.String()
+	for _, expected := range []string{
+		"gateway grant cleanup is unresolved for codex, agent release-bot, network " + fixture.networkId.String(),
+		"none was revoked",
+		unread,
+		"ur --instance=test gateway grants --network=" + fixture.networkId.String(),
+		"ur --instance=test gateway grants revoke <grant>",
+	} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("missing %q in grant cleanup output: %s", expected, output)
+		}
+	}
+	grants.stateLock.Lock()
+	defer grants.stateLock.Unlock()
+	if len(grants.asked) != 1 || grants.asked[0].Action != sidecar.GatewayGrantsActionList ||
+		grants.asked[0].Network != fixture.networkId.String() {
+		t.Errorf("expected only the selected network's list: %+v", grants.asked)
+	}
+}
+
+// Cancels the real gateway cleanup handshake after its hello reaches the selected instance's socket.
+func TestUninstallGatewayCanceledHello(t *testing.T) {
+	fixture := newTestGatewayUninstall(t)
+	fixture.cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	args := []string{"ur", "--instance=test", "uninstall", "codex", "--gateway"}
+	if code := runTestUrCanceledHello(t, fixture.cli, args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, fixture.stderr)
+	}
+	fixture.checkRestored(t)
+	output := fixture.stdout.String()
+	if !strings.Contains(output, context.Canceled.Error()) ||
+		!strings.Contains(output, "ur --instance=test gateway grants --network="+fixture.networkId.String()) {
+		t.Errorf("missing actionable cleanup report: %s", output)
+	}
+}
+
+// Leaves the spawn fallback idle when the normal daemon command's first dial ends in cancellation.
+func TestDaemonConnectCanceledHelloDoesNotSpawn(t *testing.T) {
+	cli, _, stderr := newTestUrCli("")
+	cli.spawnDaemon = func([]string) error {
+		t.Error("a canceled command tried to start a daemon")
+		return errors.New("unexpected daemon spawn")
+	}
+	args := []string{"ur", "--instance=test", "gateway", "grants"}
+	if code := runTestUrCanceledHello(t, cli, args); code != urExitFailed ||
+		!strings.Contains(stderr.String(), context.Canceled.Error()) {
+		t.Errorf("canceled daemon command returned exit %d and %q", code, stderr)
+	}
+}
+
+// Cancels only after the inert Unix peer receives a real control hello, then checks the peer gets EOF.
+func runTestUrCanceledHello(t *testing.T, cli *urCli, args []string) int {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("this fixture uses a Unix socket")
+	}
+	socketPath := filepath.Join(shortTestDirectory(t), "s")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.SetDeadline(time.Now().Add(urTestTimeout)); err != nil {
+		listener.Close()
+		t.Fatal(err)
+	}
+	cli.socketPath = func(instance string) (string, error) {
+		if instance != "test" {
+			t.Errorf("looking for daemon instance %q, want test", instance)
+		}
+		return socketPath, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	var code int
+	go func() {
+		defer close(done)
+		code = cli.main(ctx, args)
+	}()
+	var conn *net.UnixConn
+	t.Cleanup(func() {
+		cancel()
+		listener.Close()
+		if conn != nil {
+			conn.Close()
+		}
+		select {
+		case <-done:
+		case <-time.After(urTestTimeout):
+			t.Error("the CLI did not exit after its test socket closed")
+		}
+	})
+	conn, err = listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(urTestTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	line, err := reader.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello := &sidecar.DaemonHello{}
+	if err := json.Unmarshal(line, hello); err != nil || hello.Mode != sidecar.DaemonModeControl {
+		t.Fatalf("expected the control hello, got %q (%v)", line, err)
+	}
+	cancel()
+	if value, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF without an RPC after cancellation, got %d (%v)", value, err)
+	}
+	select {
+	case <-done:
+		return code
+	case <-time.After(urTestTimeout):
+		t.Fatal("the CLI did not exit after canceling hello")
+		return urExitFailed
+	}
+}
+
 // A temporary Codex installation and the CLI that opens it.
 type testGatewayUninstallFixture struct {
 	cli         *urCli
@@ -191,6 +366,38 @@ type testGatewayUninstallFixture struct {
 	sealPath    string
 	plainConfig []byte
 	networkId   sidecar.Id
+}
+
+// Points the CLI at a private daemon speaking the normal control protocol.
+func (self *testGatewayUninstallFixture) serveGrants(t *testing.T, grants *testUrGrantsMethod) {
+	t.Helper()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(grants.method()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	self.cli.socketPath = func(instance string) (string, error) {
+		if instance != "test" {
+			t.Errorf("looking for daemon instance %q, want test", instance)
+		}
+		return daemon.socketPath, nil
+	}
+}
+
+// Checks the effects of a confirmed local removal regardless of the daemon outcome.
+func (self *testGatewayUninstallFixture) checkRestored(t *testing.T) {
+	t.Helper()
+	if got := readTestGatewayUninstallFile(t, self.configPath); !bytes.Equal(got, self.plainConfig) {
+		t.Errorf("did not restore config byte for byte: %s", got)
+	}
+	if _, err := os.Stat(self.profilePath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("did not remove the gateway profile: %v", err)
+	}
+	var seal mcp.HarnessSeal
+	if err := json.Unmarshal(readTestGatewayUninstallFile(t, self.sealPath), &seal); err != nil ||
+		seal.Gateway != nil || seal.Harness != "codex" {
+		t.Errorf("remaining seal gateway=%v, harness=%q, err=%v", seal.Gateway, seal.Harness, err)
+	}
 }
 
 // Installs the plain and gateway settings in test-owned paths.

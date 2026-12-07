@@ -135,6 +135,46 @@ func TestOwnConfigUntouched(t *testing.T) {
 	}
 }
 
+func TestGatewayUninstallMatchesRenderedInstance(t *testing.T) {
+	defaultInstance := sidecar.DefaultSidecarSettings().Instance
+	const namedInstance = "coding"
+	for _, fixture := range []struct {
+		instance, sealed string
+	}{
+		{instance: defaultInstance, sealed: ""},
+		{instance: namedInstance, sealed: namedInstance},
+	} {
+		t.Run(fixture.instance, func(t *testing.T) {
+			home, state := t.TempDir(), t.TempDir()
+			install := testGatewayInstallArgs(home, state, testHarnessGateway())
+			install.Instance = fixture.instance
+			installed := testInstallHarness(t, install)
+			seal, err := readHarnessSeal(installed.Seal.path(state), install.Ingest.HarnessConfigByteCount)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if seal.Instance != fixture.sealed {
+				t.Fatalf("the install sealed instance %q, want %q", seal.Instance, fixture.sealed)
+			}
+			for _, instance := range []string{defaultInstance, namedInstance, "", "other"} {
+				uninstall := &HarnessGatewayUninstallArgs{
+					Harness: codexHookHarness, Instance: instance, Home: home, StateDirectory: state,
+					UrPath: install.UrPath, Ingest: install.Ingest,
+				}
+				plan, err := PlanHarnessGatewayUninstall(uninstall)
+				matches := instance == fixture.instance || (instance == "" && fixture.sealed == "")
+				if matches {
+					if err != nil || plan == nil || plan.Seal == nil || plan.Seal.Instance != fixture.sealed {
+						t.Errorf("the matching instance %q could not plan removal: %v", instance, err)
+					}
+				} else if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "the gateway seal is for another install") {
+					t.Errorf("request for instance %q did not refuse the foreign seal: %v", instance, err)
+				}
+			}
+		})
+	}
+}
+
 // --default makes the gateway Codex's own provider in config.toml, its model line replaced where it stood and the other
 // keys put at the file's start, the provider tables after the rest; ur uninstall-harness codex then restores the
 // config byte for byte as an install without the gateway leaves it, removes the gateway's own files and the values it
@@ -168,7 +208,7 @@ func TestDefaultThenUninstallRestoresExactly(t *testing.T) {
 		if testHarnessChanged(t, testHarnessCheck(state), codexHookHarness, "") {
 			t.Errorf("fixture %v: the default reads changed as written", fixture)
 		}
-		plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Home: home, StateDirectory: state,
+		plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Instance: "default", Home: home, StateDirectory: state,
 			UrPath: testHarnessUrPath, Ingest: sidecar.DefaultSidecarSettings().Ingest})
 		if err != nil {
 			t.Fatal(err)
@@ -394,7 +434,7 @@ func TestModelsKeyChangeRendersAgain(t *testing.T) {
 	}
 	testHarnessEdit(t, profilePath, `web_search = "live"`, `web_search = "disabled"`)
 
-	plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Home: home, StateDirectory: state,
+	plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Instance: "default", Home: home, StateDirectory: state,
 		UrPath: testHarnessUrPath, Ingest: sidecar.DefaultSidecarSettings().Ingest})
 	if err != nil {
 		t.Fatal(err)

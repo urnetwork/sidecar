@@ -132,18 +132,23 @@ type DaemonClient struct {
 }
 
 // Dials socketPath (DaemonSocketPath's for an instance), sends hello and reads the daemon's answer, on
-// DefaultDaemonClientSettings. A refusal is a *DaemonHelloRefusal; a daemon that is not there is the dial's error.
+// DefaultDaemonClientSettings and within ctx. A refusal is a *DaemonHelloRefusal; an absent daemon is the dial's error.
 func DialDaemon(ctx context.Context, socketPath string, hello *DaemonHello) (*DaemonClient, error) {
 	return DialDaemonWithSettings(ctx, socketPath, hello, DefaultDaemonClientSettings())
 }
 
-// DialDaemon on settings.
+// Dials and exchanges hello within ctx, then leaves the client's lifetime to its caller.
 func DialDaemonWithSettings(ctx context.Context, socketPath string, hello *DaemonHello, settings *DaemonClientSettings) (*DaemonClient, error) {
 	conn, err := dialDaemon(ctx, socketPath)
 	if err != nil {
 		return nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	client, err := startDaemonClient(conn, hello, settings)
+	stop()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		err = ctxErr
+	}
 	if err != nil {
 		conn.Close()
 		return nil, err

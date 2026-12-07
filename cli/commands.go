@@ -434,6 +434,9 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 	if refusal := refused(err); refusal != nil {
 		return nil, refusal
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// none answers: spawn one, once, and wait for it
 	if err := self.spawnDaemon(append([]string{"--instance", self.instance, "--auto-spawned"}, spawnArgs...)); err != nil {
 		return nil, fmt.Errorf("no daemon answers and none could start: %w", err)

@@ -507,6 +507,8 @@ func writeHarnessGatewayReplaced(stateDirectory string, replaced *harnessGateway
 // What ur uninstall-harness takes.
 type HarnessGatewayUninstallArgs struct {
 	Harness string
+	// The instance selected by the caller, as named in the install seal.
+	Instance string
 	// The person's home, absolute.
 	Home string
 	// The instance's <state>, where the seal and the replaced values are.
@@ -564,6 +566,14 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 	}
 	if err != nil {
 		return nil, err
+	}
+	// The install template omits the default instance from its seal.
+	instance := args.Instance
+	if instance == sidecar.DefaultSidecarSettings().Instance {
+		instance = ""
+	}
+	if seal.Harness != args.Harness || seal.Home != args.Home || seal.Instance != instance || seal.ProjectDirectory != "" {
+		return nil, harnessConfigError("the gateway seal is for another install")
 	}
 	if seal.Gateway == nil {
 		return nil, fmt.Errorf("%w: the gateway is not installed in %s", ErrHarnessConfig, args.Harness)

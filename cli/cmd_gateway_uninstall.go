@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 
@@ -46,6 +47,7 @@ func runUrUninstallHarness(ctx context.Context, cli *urCli, options docopt.Opts)
 	plan, err := mcp.PlanHarnessGatewayUninstall(&mcp.HarnessGatewayUninstallArgs{
 		Harness:        harness,
 		Home:           home,
+		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
 		UrPath:         urPath,
 		Ingest:         cli.ingest,
@@ -82,8 +84,18 @@ func urUninstallHarnessRevoke(ctx context.Context, cli *urCli, networkId sidecar
 	}
 	listed := &sidecar.GatewayGrantsReply{}
 	params := &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionList, Network: networkId.String()}
-	if err := callUrUninstallGatewayGrants(ctx, cli, params, listed); err != nil {
-		return []string{fmt.Sprintf("the gateway's grants did not read, so none was revoked: ur gateway grants lists them and ur gateway grants revoke <grant> revokes one (%s)", err)}
+	listErr := callUrUninstallGatewayGrants(ctx, cli, params, listed)
+	if listErr != nil || len(listed.Unread) != 0 {
+		detail := strings.Join(listed.Unread, ", ")
+		if listErr != nil {
+			detail = listErr.Error()
+		}
+		return []string{
+			fmt.Sprintf("gateway grant cleanup is unresolved for %s, agent %s, network %s. The grants did not read, so none was revoked (%s).",
+				harness, label, networkId, detail),
+			fmt.Sprintf("Once the grants can be read, use ur --instance=%s gateway grants --network=%s to find the matching grant, then ur --instance=%s gateway grants revoke <grant>.",
+				cli.instance, networkId, cli.instance),
+		}
 	}
 	lines := []string{}
 	for _, view := range listed.Grants {
@@ -98,7 +110,8 @@ func urUninstallHarnessRevoke(ctx context.Context, cli *urCli, networkId sidecar
 		reply := &sidecar.GatewayGrantsReply{}
 		params := &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionRevoke, GrantId: &grantId}
 		if err := callUrUninstallGatewayGrants(ctx, cli, params, reply); err != nil || !reply.Revoked {
-			lines = append(lines, fmt.Sprintf("grant %s was not revoked: ur gateway grants revoke %s", grantId, grantId))
+			lines = append(lines, fmt.Sprintf("grant %s was not revoked. Run ur --instance=%s gateway grants revoke %s.",
+				grantId, cli.instance, grantId))
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("revoked    grant %s and its tokens", grantId))
