@@ -188,15 +188,16 @@ func (self *agentsStoreTaken) Taken(agent AgentName, thread AgentThreadId, id Ag
 func (self *agentsStoreTaken) Take(agent AgentName, thread AgentThreadId, id AgentMessageId) error {
 	self.client.takenLock.Lock()
 	defer self.client.takenLock.Unlock()
-	return self.takeWithLock(agent, thread, id)
+	return self.takeWithLock(agent, thread, id, false)
 }
 
-func (self *agentsStoreTaken) takeWithLock(agent AgentName, thread AgentThreadId, id AgentMessageId) error {
+// An owed inbox receipt requires a successful rewrite even when a failed commit left its id readable.
+func (self *agentsStoreTaken) takeWithLock(agent AgentName, thread AgentThreadId, id AgentMessageId, rewriteExisting bool) error {
 	taken, err := self.readWithLock(agent, thread)
 	if err != nil {
 		return err
 	}
-	if taken[id.String()] {
+	if taken[id.String()] && !rewriteExisting {
 		return nil
 	}
 	taken[id.String()] = true

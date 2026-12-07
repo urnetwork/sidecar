@@ -675,6 +675,7 @@ type testAgentsPersonSeenStore struct {
 	SidecarStore
 	name                 string
 	refuse               func() error
+	afterPublish         bool
 	afterMissingBaseline func()
 }
 
@@ -700,19 +701,87 @@ func (self testAgentsPersonSeenStore) Create(name string) (SidecarStoreWriter, e
 	if err != nil || name != self.name {
 		return writer, err
 	}
-	return testAgentsPersonSeenWriter{SidecarStoreWriter: writer, refuse: self.refuse}, nil
+	return testAgentsPersonSeenWriter{SidecarStoreWriter: writer, refuse: self.refuse, afterPublish: self.afterPublish}, nil
 }
 
 type testAgentsPersonSeenWriter struct {
 	SidecarStoreWriter
-	refuse func() error
+	refuse       func() error
+	afterPublish bool
 }
 
 func (self testAgentsPersonSeenWriter) Commit() error {
+	if self.afterPublish {
+		if err := self.SidecarStoreWriter.Commit(); err != nil {
+			return err
+		}
+		return self.refuse()
+	}
 	if err := self.refuse(); err != nil {
 		return err
 	}
 	return self.SidecarStoreWriter.Commit()
+}
+
+func TestAgentsPersonWatchRecommitsVisibleCustomBaselineAfterFailure(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.WatchPassMinInterval = 0
+	var allowCommit, newDirectory atomic.Bool
+	var attempts atomic.Int32
+	refused := errors.New("visible baseline commit failed")
+	store := env.reader.args.Store
+	env.reader.args.Store = func() (SidecarStore, error) {
+		current, err := store()
+		if err != nil || newDirectory.Load() {
+			return current, err
+		}
+		return testAgentsPersonSeenStore{
+			SidecarStore: current, name: agentsPersonBaselineFile, afterPublish: true,
+			refuse: func() error {
+				attempts.Add(1)
+				if !allowCommit.Load() {
+					return refused
+				}
+				return nil
+			},
+		}, nil
+	}
+	received := make(chan string, 4)
+	deliver := func(message *AgentThreadMessage, _ *AgentNotification) error {
+		received <- message.IdHex
+		return nil
+	}
+	first, firstPassed := env.beginDelivery(nil, deliver)
+	env.awaitDeliveryPass(firstPassed, refused)
+	if visible, err := testAgentsPersonBaselined(first); err != nil || !visible {
+		t.Fatalf("the failed baseline should have been readable: %t, %v", visible, err)
+	}
+	first.Close()
+	newDirectory.Store(true)
+	fresh, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{To: "builder", Body: "after publication"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, passed := env.beginDelivery(nil, deliver)
+	env.awaitDeliveryPass(passed, refused)
+	testAgentsPersonExpectMessages(t, received)
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("the replacement did not retry on the original directory: %d attempts", got)
+	}
+	clock := env.world.timers
+	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	allowCommit.Store(true)
+	clock.Advance(env.world.settings.WatchRetryWait)
+	env.awaitDeliveryPass(passed, nil)
+	testAgentsPersonExpectMessages(t, received, fresh.Id)
+	replacement.Poke()
+	env.awaitDeliveryPass(passed, nil)
+	testAgentsPersonExpectMessages(t, received)
+	if got := attempts.Load(); got != 3 {
+		t.Fatalf("the successful baseline should not be recommitted again: %d attempts", got)
+	}
 }
 
 func TestAgentsPersonWatchRetriesSeenCommitAfterDelivery(t *testing.T) {
@@ -928,6 +997,7 @@ func TestAgentsPersonWatchRetiresSeenClaimOnVerifiedReplacement(t *testing.T) {
 type testAgentsPersonNativeScope struct {
 	t        *testing.T
 	instance *SidecarInstance
+	medium   *syncFaultBackend
 	row      SidecarNetworkRecord
 	keys     *sidecarIdentityKeys
 	resident *SidecarIdentity
@@ -936,14 +1006,19 @@ type testAgentsPersonNativeScope struct {
 
 func newTestAgentsPersonNativeScope(t *testing.T) *testAgentsPersonNativeScope {
 	t.Helper()
-	instance, _, _ := enrolledInstance(t)
+	medium := &syncFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance := newInstanceOn(t, medium, newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
 	store := storeOf(t, instance, testNetworkId, agentsStoreName)
 	keys, err := newSidecarIdentityKeys(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.erase)
-	env := &testAgentsPersonNativeScope{t: t, instance: instance, row: instance.Networks()[0], keys: keys}
+	env := &testAgentsPersonNativeScope{t: t, instance: instance, medium: medium, row: instance.Networks()[0], keys: keys}
 	// The legacy instance row has no generation field. Its actual signed identity is generation one.
 	env.resident = env.persist(env.row, keys, 1)
 	repoId, memberId := NewId(), NewId()
@@ -979,7 +1054,8 @@ func newTestAgentsPersonNativeScope(t *testing.T) *testAgentsPersonNativeScope {
 func (self *testAgentsPersonNativeScope) persist(row SidecarNetworkRecord, keys *sidecarIdentityKeys, generation int64) *SidecarIdentity {
 	self.t.Helper()
 	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
-		NetworkId: row.NetworkId, SidecarId: row.SidecarId, ClientId: row.ClientId, Generation: generation, IssuedAt: time.Now(),
+		NetworkId: row.NetworkId, SidecarId: row.SidecarId, ClientId: row.ClientId, Generation: generation,
+		IssuedAt: time.Unix(1760000000, 0),
 	}, keys.identitySeed, keys.clientKeySeed)
 	if err != nil {
 		self.t.Fatal(err)
@@ -1002,6 +1078,10 @@ func (self *testAgentsPersonNativeScope) seen(want error) *agentsPersonSeen {
 		self.t.Fatalf("capturing the native seen store returned %v, want %v", err, want)
 	}
 	return seen
+}
+
+func (self *testAgentsPersonNativeScope) storedPath(name string) string {
+	return networkFilePath(self.row.NetworkId, agentsStoreName+"/"+agentsTakenDirectory+"/"+string(agentsPersonSeenName)+"/"+name)
 }
 
 func testAgentsPersonNativeMessage() *AgentMessageRead {
@@ -1139,6 +1219,9 @@ func TestAgentsPersonSeenMarkerRefusesReplacementKeychain(t *testing.T) {
 	if fresh.owner.witness == old.owner.witness {
 		t.Fatal("the cleared store retained the old witness")
 	}
+	if fresh.store.directory.(agentsPersonSeenDirectory).identityHash != old.store.directory.(agentsPersonSeenDirectory).identityHash {
+		t.Fatal("the cleared store did not reinstall the exact signed identity")
+	}
 	if err := env.watch.retireOtherSeenOwners(fresh); !errors.Is(err, errAgentsPersonSeenOwnerChanged) {
 		t.Fatalf("the verified new store returned %v", err)
 	}
@@ -1148,6 +1231,125 @@ func TestAgentsPersonSeenMarkerRefusesReplacementKeychain(t *testing.T) {
 	if taken, err := fresh.store.Taken(agentsPersonSeenName, read.Message.Thread, read.Message.Id); err != nil || taken {
 		t.Fatalf("the old marker reached the replacement keychain: %t, %v", taken, err)
 	}
+}
+
+func TestAgentsPersonSeenMarkerRetriesVisibleDirectorySyncFailure(t *testing.T) {
+	env := newTestAgentsPersonNativeScope(t)
+	seen := env.seen(nil)
+	read := testAgentsPersonNativeMessage()
+	path := env.storedPath(read.Message.Thread.String() + ".json")
+	deliveries := 0
+	env.watch.args.Deliver = func(*AgentThreadMessage, *AgentNotification) error {
+		deliveries++
+		return nil
+	}
+	env.medium.failNextSync(path)
+	if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, true); waiting || !errors.Is(err, errMediumFault) {
+		t.Fatalf("settling the accepted message returned %t, %v", waiting, err)
+	}
+	if taken, err := seen.store.Taken(agentsPersonSeenName, read.Message.Thread, read.Message.Id); err != nil || !taken {
+		t.Fatalf("the failed publication should be visible after rename: %t, %v", taken, err)
+	}
+	key := agentsPersonMessageKey{owner: seen.owner, thread: read.Message.Thread, message: read.Message.Id}
+	claim := env.watch.client.personMessageClaims[key]
+	if claim == nil || !claim.delivered {
+		t.Fatal("the first failed sync lost the accepted receipt")
+	}
+	env.medium.failNextSync(path)
+	if err := env.watch.retrySeenMarkers(seen); !errors.Is(err, errMediumFault) {
+		t.Fatalf("a readable receipt did not retry the failed directory sync: %v", err)
+	}
+	if env.watch.client.personMessageClaims[key] != claim || claim.busy {
+		t.Fatal("the receipt lost its retry owner after a second sync failure")
+	}
+	fresh := testAgentsPersonNativeMessage()
+	fresh.Message.Id = AgentMessageId{3}
+	if waiting, err := env.watch.takeMessage(seen, fresh, AgentNameMe, true); err != nil || !waiting || deliveries != 1 {
+		t.Fatalf("new work passed the unconfirmed receipt: %t, %v, %d deliveries", waiting, err, deliveries)
+	}
+	if err := env.watch.retrySeenMarkers(seen); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.watch.client.personMessageClaims) != 0 {
+		t.Fatal("the successful sync did not retire the receipt")
+	}
+	if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, true); err != nil || waiting || deliveries != 1 {
+		t.Fatalf("the settled message was delivered again: %t, %v, %d deliveries", waiting, err, deliveries)
+	}
+}
+
+func TestAgentsPersonWatchConfirmsVisibleNativeControlsAfterSyncFailure(t *testing.T) {
+	t.Run("witness", func(t *testing.T) {
+		env := newTestAgentsPersonNativeScope(t)
+		path := env.storedPath(agentsPersonSeenWitnessFile)
+		env.medium.failNextSync(path)
+		env.seen(errMediumFault)
+		reader, err := env.medium.Open(path)
+		if err != nil {
+			t.Fatalf("the failed witness should have a visible rename: %v", err)
+		}
+		reader.Close()
+		env.medium.failNextSync(path)
+		env.seen(errMediumFault)
+		confirmed := env.seen(nil)
+		env.medium.failNextSync(path)
+		if again := env.seen(nil); again.owner != confirmed.owner {
+			t.Fatal("reading the confirmed witness changed the owner")
+		}
+		if err := env.medium.SyncDirectory(path); !errors.Is(err, errMediumFault) {
+			t.Fatalf("a stable witness should keep its prior confirmation: %v", err)
+		}
+	})
+	t.Run("baseline", func(t *testing.T) {
+		env := newTestAgentsPersonNativeScope(t)
+		seen := env.seen(nil)
+		path := env.storedPath(agentsPersonBaselineFile)
+		env.medium.failNextSync(path)
+		if err := env.watch.finishBaseline(seen); !errors.Is(err, errMediumFault) {
+			t.Fatalf("the first baseline returned %v", err)
+		}
+		if visible, err := agentsPersonBaselineExists(seen.store.directory); err != nil || !visible {
+			t.Fatalf("the failed baseline should have a visible rename: %t, %v", visible, err)
+		}
+		deliveries := 0
+		env.watch.args.Deliver = func(*AgentThreadMessage, *AgentNotification) error {
+			deliveries++
+			return nil
+		}
+		read := testAgentsPersonNativeMessage()
+		env.medium.failNextSync(path)
+		if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, false); waiting || !errors.Is(err, errMediumFault) || deliveries != 0 {
+			t.Fatalf("an unconfirmed baseline admitted work: %t, %v, %d deliveries", waiting, err, deliveries)
+		}
+		if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, false); waiting || err != nil || deliveries != 1 {
+			t.Fatalf("confirming the baseline did not deliver the new message: %t, %v, %d deliveries", waiting, err, deliveries)
+		}
+		env.medium.failNextSync(path)
+		if err := env.watch.finishBaseline(seen); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.medium.SyncDirectory(path); !errors.Is(err, errMediumFault) {
+			t.Fatalf("a stable baseline should keep its prior confirmation: %v", err)
+		}
+	})
+	t.Run("wrong_baseline_payload", func(t *testing.T) {
+		env := newTestAgentsPersonNativeScope(t)
+		seen := env.seen(nil)
+		writer, err := seen.store.directory.Create(agentsPersonBaselineFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		if _, err := io.WriteString(writer, "invalid"); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.watch.finishBaseline(seen); !errors.Is(err, ErrSidecarStoreFailed) {
+			t.Fatalf("an unexpected baseline payload was accepted: %v", err)
+		}
+	})
 }
 
 // The first watch observes no baseline, then the second finishes an empty baseline and closes before the push.

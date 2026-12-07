@@ -99,6 +99,9 @@ type AgentPersonWatch struct {
 	stateLeaseRetryAt time.Time
 	stateObservation  *agentsStateObservation
 
+	// Successful native control confirmations for the current directory, owned by the watch's goroutine.
+	seenControls agentsPersonSeenControls
+
 	stateLock     sync.Mutex
 	subscriptions map[Id]*EvsSubscription
 	changed       bool
@@ -432,12 +435,24 @@ type agentsPersonSeen struct {
 	store agentsStoreTaken
 }
 
+type agentsPersonSeenControls struct {
+	keychain  *keychain
+	directory string
+	witness   [sha256.Size]byte
+	baselined bool
+}
+
+func (self agentsPersonSeenControls) matches(directory agentsPersonSeenDirectory) bool {
+	return self.keychain == directory.keychain && self.directory == directory.store.directory && self.witness == directory.witness
+}
+
 // Pins a directory to one open keychain and the signed generation installed in it.
 type agentsPersonSeenDirectory struct {
 	store        *sealedStore
 	keychain     *keychain
 	identity     *SidecarIdentity
 	identityHash [sha256.Size]byte
+	witness      [sha256.Size]byte
 }
 
 func (self agentsPersonSeenDirectory) Open(name string) (io.ReadCloser, error) {
@@ -519,85 +534,112 @@ func (self agentsPersonSeenDirectory) checkEnrollmentWithLock() error {
 	return nil
 }
 
+func (self agentsPersonSeenDirectory) syncFile(name string) error {
+	self.keychain.persistLock.Lock()
+	defer self.keychain.persistLock.Unlock()
+	if err := self.checkEnrollmentWithLock(); err != nil {
+		return err
+	}
+	path, err := self.store.networkPath(name)
+	if err != nil {
+		return err
+	}
+	return self.syncPathWithLock(path)
+}
+
+// A sealed writer syncs its bytes before the rename. A successful directory sync confirms the name even
+// if the previous writer failed after making the file readable. The pinned handle keeps this sync before a wipe.
+func (self agentsPersonSeenDirectory) syncPathWithLock(path string) error {
+	self.keychain.commitLock.RLock()
+	defer self.keychain.commitLock.RUnlock()
+	if err := self.keychain.requireOpen(); err != nil {
+		return err
+	}
+	return self.store.instance.backend.SyncDirectory(networkFilePath(self.keychain.networkId, path))
+}
+
 // This random value is encrypted with the seen files, so a lock or root reseal preserves it while wiping
 // the network removes it. A reopened keychain must read it before it can resume a receipt from the old handle.
-func (self agentsPersonSeenDirectory) witnessWithLock() ([sha256.Size]byte, error) {
-	var witness [sha256.Size]byte
+func (self *agentsPersonSeenDirectory) confirmWitnessWithLock(confirmed agentsPersonSeenControls) error {
 	path, err := self.store.networkPath(agentsPersonSeenWitnessFile)
 	if err != nil {
-		return witness, err
+		return err
 	}
 	reader, err := self.keychain.openSealed(self.store.class, path)
 	if err == nil {
 		defer reader.Close()
 		encoded, err := io.ReadAll(io.LimitReader(reader, sha256.Size+1))
 		if err != nil {
-			return witness, err
+			return err
 		}
-		if len(encoded) != len(witness) {
-			return witness, ErrSidecarStoreFailed
+		if len(encoded) != len(self.witness) {
+			return ErrSidecarStoreFailed
 		}
-		copy(witness[:], encoded)
-		if witness == ([sha256.Size]byte{}) {
-			return witness, ErrSidecarStoreFailed
+		copy(self.witness[:], encoded)
+		if self.witness == ([sha256.Size]byte{}) {
+			return ErrSidecarStoreFailed
 		}
-		return witness, nil
+		if confirmed.matches(*self) {
+			return nil
+		}
+		return self.syncPathWithLock(path)
 	}
 	if !errors.Is(err, ErrSidecarStoreAbsent) {
-		return witness, err
+		return err
 	}
-	if _, err := io.ReadFull(rand.Reader, witness[:]); err != nil {
-		return witness, err
+	if _, err := io.ReadFull(rand.Reader, self.witness[:]); err != nil {
+		return err
 	}
 	writer, err := self.keychain.createSealed(self.store.class, path)
 	if err != nil {
-		return witness, err
+		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write(witness[:]); err != nil {
-		return witness, err
+	if _, err := writer.Write(self.witness[:]); err != nil {
+		return err
 	}
-	return witness, writer.commitFile()
+	return writer.commitFile()
 }
 
-func pinAgentsPersonSeenDirectory(store *sealedStore, identity *SidecarIdentity) (agentsPersonSeenDirectory, [sha256.Size]byte, error) {
-	var witness [sha256.Size]byte
+func pinAgentsPersonSeenDirectory(store *sealedStore, identity *SidecarIdentity, confirmed agentsPersonSeenControls) (agentsPersonSeenDirectory, error) {
 	if identity.NetworkId == (Id{}) || store.networkId == nil || *store.networkId != identity.NetworkId || store.instance == nil ||
 		store.class != agentsStoreName || store.scratch {
-		return agentsPersonSeenDirectory{}, witness, ErrAgentsUnavailable
+		return agentsPersonSeenDirectory{}, ErrAgentsUnavailable
 	}
 	keychain, err := store.openKeychain()
 	if err != nil {
-		return agentsPersonSeenDirectory{}, witness, err
+		return agentsPersonSeenDirectory{}, err
 	}
 	encoded, err := agentsPersonSeenIdentityRecord(keychain)
 	if err != nil {
-		return agentsPersonSeenDirectory{}, witness, err
+		return agentsPersonSeenDirectory{}, err
 	}
 	defer clear(encoded)
 	record, err := decodeSidecarIdentityRecord(encoded)
 	if err != nil {
-		return agentsPersonSeenDirectory{}, witness, err
+		return agentsPersonSeenDirectory{}, err
 	}
 	defer record.keys.erase()
 	binding, err := VerifySidecarIdentityBinding(record.binding)
 	if err != nil {
-		return agentsPersonSeenDirectory{}, witness, err
+		return agentsPersonSeenDirectory{}, err
 	}
 	if !sameAgentsPersonSeenIdentity(record.identity, identity) || binding.NetworkId != identity.NetworkId ||
 		binding.SidecarId != identity.SidecarId || binding.ClientId != identity.ClientId ||
 		binding.Generation != identity.Generation || !bytes.Equal(binding.ClientPublicKey, identity.ClientPublicKey) ||
 		!bytes.Equal(binding.IdentityPublicKey, identity.IdentityPublicKey) {
-		return agentsPersonSeenDirectory{}, witness, ErrAgentsUnavailable
+		return agentsPersonSeenDirectory{}, ErrAgentsUnavailable
 	}
 	pinned := agentsPersonSeenDirectory{store: store, keychain: keychain, identity: identity, identityHash: sha256.Sum256(encoded)}
 	keychain.persistLock.Lock()
 	defer keychain.persistLock.Unlock()
 	if err := pinned.checkEnrollmentWithLock(); err != nil {
-		return agentsPersonSeenDirectory{}, witness, err
+		return agentsPersonSeenDirectory{}, err
 	}
-	witness, err = pinned.witnessWithLock()
-	return pinned, witness, err
+	if err := pinned.confirmWitnessWithLock(confirmed); err != nil {
+		return agentsPersonSeenDirectory{}, err
+	}
+	return pinned, nil
 }
 
 func sameAgentsPersonSeenIdentity(a, b *SidecarIdentity) bool {
@@ -651,7 +693,7 @@ func (self *AgentPersonWatch) personSeen(place *agentsPlace) (*agentsPersonSeen,
 		if before == nil {
 			return nil, ErrAgentsUnavailable
 		}
-		pinned, witness, err := pinAgentsPersonSeenDirectory(sealed, before)
+		pinned, err := pinAgentsPersonSeenDirectory(sealed, before, self.seenControls)
 		if err != nil {
 			return nil, err
 		}
@@ -663,7 +705,12 @@ func (self *AgentPersonWatch) personSeen(place *agentsPlace) (*agentsPersonSeen,
 		owner.client = before.ClientId
 		owner.generation = before.Generation
 		owner.instance = sealed.instance
-		owner.witness = witness
+		owner.witness = pinned.witness
+		if !self.seenControls.matches(pinned) {
+			self.seenControls = agentsPersonSeenControls{
+				keychain: pinned.keychain, directory: sealed.directory, witness: pinned.witness,
+			}
+		}
 		directory = pinned
 	}
 	store.directory = directory
@@ -697,8 +744,84 @@ func agentsPersonBaselineExists(directory agentsTakenDirectoryAccess) (bool, err
 	if err != nil {
 		return false, err
 	}
-	reader.Close()
+	defer reader.Close()
+	payload, err := io.ReadAll(io.LimitReader(reader, 2))
+	if err != nil {
+		return false, err
+	}
+	if string(payload) != "1" {
+		return false, ErrSidecarStoreFailed
+	}
 	return true, nil
+}
+
+// Confirms a visible baseline's publication before using it to decide what to deliver. A custom store
+// exposes only Commit, so a failed publication there leaves one receipt in the client's claims.
+func (self *AgentPersonWatch) confirmBaselineWithLock(owner agentsPersonSeenOwner, directory agentsTakenDirectoryAccess, baselined bool) (bool, error) {
+	if native, ok := directory.(agentsPersonSeenDirectory); ok {
+		confirmed := self.seenControls.matches(native)
+		if baselined && (!confirmed || !self.seenControls.baselined) {
+			if err := native.syncFile(agentsPersonBaselineFile); err != nil {
+				return false, err
+			}
+		}
+		if confirmed {
+			self.seenControls.baselined = baselined
+		}
+		return baselined, nil
+	}
+	key := agentsPersonMessageKey{owner: owner, baseline: true}
+	pending := self.client.personMessageClaims[key]
+	if pending == nil {
+		return baselined, nil
+	}
+	visible, err := agentsPersonBaselineExists(pending.directory)
+	if err != nil {
+		return false, err
+	}
+	if !visible {
+		// A failure before a visible rename leaves the next pass to finish baselining.
+		delete(self.client.personMessageClaims, key)
+		return agentsPersonBaselineExists(directory)
+	}
+	if err := self.checkSeenOwner(owner); err != nil {
+		return false, err
+	}
+	if err := self.commitBaselineWithLock(owner, pending.directory); err != nil {
+		return false, err
+	}
+	return agentsPersonBaselineExists(directory)
+}
+
+func (self *AgentPersonWatch) commitBaselineWithLock(owner agentsPersonSeenOwner, directory agentsTakenDirectoryAccess) error {
+	writer, err := directory.Create(agentsPersonBaselineFile)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte("1")); err != nil {
+		return err
+	}
+	if err := self.ctx.Err(); err != nil {
+		return err
+	}
+	err = writer.Commit()
+	if native, ok := directory.(agentsPersonSeenDirectory); ok {
+		if self.seenControls.matches(native) {
+			self.seenControls.baselined = err == nil
+		}
+		return err
+	}
+	key := agentsPersonMessageKey{owner: owner, baseline: true}
+	if err == nil {
+		delete(self.client.personMessageClaims, key)
+	} else {
+		if self.client.personMessageClaims == nil {
+			self.client.personMessageClaims = map[agentsPersonMessageKey]*agentsPersonMessageClaim{}
+		}
+		self.client.personMessageClaims[key] = &agentsPersonMessageClaim{directory: directory}
+	}
+	return err
 }
 
 // Publishes the first baseline once the admitted silent seen write has committed.
@@ -717,6 +840,10 @@ func (self *AgentPersonWatch) finishBaseline(seen *agentsPersonSeen) error {
 	}
 	directory := seen.store.directory
 	baselined, err := agentsPersonBaselineExists(directory)
+	if err != nil {
+		return err
+	}
+	baselined, err = self.confirmBaselineWithLock(seen.owner, directory, baselined)
 	if err != nil || baselined {
 		return err
 	}
@@ -724,18 +851,7 @@ func (self *AgentPersonWatch) finishBaseline(seen *agentsPersonSeen) error {
 		self.waitForSeenWrite(pending)
 		return nil
 	}
-	writer, err := directory.Create(agentsPersonBaselineFile)
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write([]byte("1")); err != nil {
-		return err
-	}
-	if err := self.ctx.Err(); err != nil {
-		return err
-	}
-	return writer.Commit()
+	return self.commitBaselineWithLock(seen.owner, directory)
 }
 
 // An inbox pass reads every thread of the member's repos. Their new messages are told or, at baseline, marked seen.
@@ -750,6 +866,12 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		return err
 	}
 	baselined, err := agentsPersonBaselineExists(seen.store.directory)
+	if err != nil {
+		return err
+	}
+	client.takenLock.Lock()
+	baselined, err = self.confirmBaselineWithLock(seen.owner, seen.store.directory, baselined)
+	client.takenLock.Unlock()
 	if err != nil {
 		return err
 	}
@@ -803,11 +925,12 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 	return firstErr
 }
 
-// The same thread and message identity the durable seen record uses.
+// The same thread and message identity the durable seen record uses. A baseline publication uses only the owner.
 type agentsPersonMessageKey struct {
-	owner   agentsPersonSeenOwner
-	thread  AgentThreadId
-	message AgentMessageId
+	owner    agentsPersonSeenOwner
+	thread   AgentThreadId
+	message  AgentMessageId
+	baseline bool
 }
 
 // A watch owns the callback or seen write while busy. A failed seen write remembers how the message was taken.
@@ -941,6 +1064,10 @@ func (self *AgentPersonWatch) baselineForMessage(key agentsPersonMessageKey, cla
 		return false, false, errAgentsPersonSeenOwnerChanged
 	}
 	baselined, err = agentsPersonBaselineExists(claim.directory)
+	if err != nil {
+		return false, false, err
+	}
+	baselined, err = self.confirmBaselineWithLock(key.owner, claim.directory, baselined)
 	if err != nil || baselined {
 		return baselined, false, err
 	}
@@ -994,7 +1121,7 @@ func (self *AgentPersonWatch) releaseMessage(key agentsPersonMessageKey, claim *
 		err = self.checkSeenOwner(key.owner)
 		if err == nil {
 			seen := &agentsStoreTaken{client: client, directory: claim.directory}
-			err = seen.takeWithLock(agentsPersonSeenName, key.thread, key.message)
+			err = seen.takeWithLock(agentsPersonSeenName, key.thread, key.message, delivered || claim.baselineWrite)
 		}
 	}
 	waiters := claim.waiters
