@@ -59,8 +59,9 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	if err != nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	defer clear(encoded)
+	identityHash := sha256.Sum256(encoded)
 	bound, err := decodeSidecarIdentityRecord(encoded)
+	clear(encoded)
 	if err != nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
@@ -111,9 +112,14 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	}
 	scope := &MemberTeamScope{
 		host: self, owner: owner, generation: self.runningGeneration(), instanceChanged: instanceChanged,
-		network: network, keychain: opened, identityHash: sha256.Sum256(encoded),
+		network: network, keychain: opened, identityHash: identityHash,
 		follower: follower, followerChanged: followerChanged, client: client, log: log, state: state,
 		authority: authority, authorityEpoch: epoch,
+	}
+	if _, bounded := ctx.Deadline(); bounded {
+		if err := scope.waitForKeychainIdle(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if !scope.Current() {
 		return nil, ErrMemberTeamScopeRefused
@@ -122,6 +128,32 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, err
 	}
 	return scope, nil
+}
+
+// Waits on the captured keychain's persistence gate before taking any proof locks. Current checks the
+// original scope after the permit has been released and takes every proof lock in its usual order.
+func (self *MemberTeamScope) waitForKeychainIdle(ctx context.Context) error {
+	if self.host.ctx == nil {
+		return ErrMemberTeamScopeRefused
+	}
+	lock := self.keychain.persistLock
+	select {
+	case <-ctx.Done():
+	case <-self.host.ctx.Done():
+	case <-self.host.instance.ctx.Done():
+	case <-self.instanceChanged:
+	case <-self.owner.replica.ctx.Done():
+	case <-self.follower.ctx.Done():
+	case <-self.followerChanged:
+	case <-self.client.ctx.Done():
+	case lock <- struct{}{}:
+		lock.Unlock()
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return ErrMemberTeamScopeRefused
 }
 
 // Answers the member's role in the captured signed config. Check Current before publishing it.

@@ -5,7 +5,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -124,6 +126,175 @@ func TestMemberTeamScopePinsTheCommittedKeychainRecord(t *testing.T) {
 	}
 	if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("the identity-less owner acquired a scope: %v, %v", result, err)
+	}
+}
+
+const testMemberTeamCaptureTimeout = 10 * time.Second
+
+// Stops a real record write at the backend's file sync, with the opened keychain's persistence gate held.
+func holdTestMemberTeamKeychainWrite(t *testing.T, ctx context.Context, core *Sidecar, write func() error) func() {
+	t.Helper()
+	backend := newGateBackend()
+	backend.SidecarStoreBackend = core.instance.backend
+	core.instance.backend = backend
+	backend.armSync()
+	release := sync.OnceFunc(func() { close(backend.release) })
+	written := make(chan error, 1)
+	go func() { written <- write() }()
+	t.Cleanup(func() {
+		release()
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), testMemberTeamCaptureTimeout)
+		defer cancel()
+		select {
+		case err := <-written:
+			if err != nil {
+				t.Errorf("the fixture keychain write failed: %v", err)
+			}
+		case <-cleanupCtx.Done():
+			t.Error("the fixture keychain writer did not finish after release")
+		}
+	})
+	select {
+	case <-backend.entered:
+	case <-ctx.Done():
+		t.Fatal("the keychain writer never reached file sync")
+	}
+	return release
+}
+
+// Signals when Core reaches the admission select, while retaining the caller's actual deadline and cancellation.
+type testMemberTeamWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (self *testMemberTeamWaitContext) Done() <-chan struct{} {
+	self.once.Do(func() { close(self.waiting) })
+	return self.Context.Done()
+}
+
+type testMemberTeamCaptureResult struct {
+	scope *MemberTeamScope
+	err   error
+}
+
+func startTestMemberTeamCapture(core *Sidecar, ctx context.Context, memberId Id) <-chan testMemberTeamCaptureResult {
+	finished := make(chan testMemberTeamCaptureResult, 1)
+	go func() {
+		scope, err := core.CaptureMemberTeamScope(ctx, memberId)
+		finished <- testMemberTeamCaptureResult{scope: scope, err: err}
+	}()
+	return finished
+}
+
+func awaitTestMemberTeamCaptureWait(t *testing.T, budget context.Context, ctx *testMemberTeamWaitContext, finished <-chan testMemberTeamCaptureResult) {
+	t.Helper()
+	select {
+	case <-ctx.waiting:
+	case <-finished:
+		t.Fatal("the bounded capture returned before waiting on the held writer")
+	case <-budget.Done():
+		t.Fatal("the bounded capture never reached the keychain gate")
+	}
+}
+
+func awaitTestMemberTeamCapture(t *testing.T, budget context.Context, finished <-chan testMemberTeamCaptureResult) testMemberTeamCaptureResult {
+	t.Helper()
+	select {
+	case result := <-finished:
+		return result
+	case <-budget.Done():
+		t.Fatal("the keychain capture never finished")
+		return testMemberTeamCaptureResult{}
+	}
+}
+
+// Initial capture waits for a committed write. A held scope still refuses while that same write is in flight.
+func TestMemberTeamScopeCapturesAfterKeychainWrite(t *testing.T) {
+	core, _, net, previous := newTestMemberTeamScope(t)
+	budget, cancel := context.WithTimeout(t.Context(), testMemberTeamCaptureTimeout)
+	defer cancel()
+	secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	release := holdTestMemberTeamKeychainWrite(t, budget, core, func() error {
+		return secrets.Put("team-test-unrelated", []byte("synthetic"))
+	})
+	request := &testMemberTeamWaitContext{Context: budget, waiting: make(chan struct{})}
+	finished := startTestMemberTeamCapture(core, request, net.ownerMemberId)
+	awaitTestMemberTeamCaptureWait(t, budget, request, finished)
+	if previous.Current() {
+		t.Fatal("the held writer allowed an existing scope to publish")
+	}
+	release()
+	result := awaitTestMemberTeamCapture(t, budget, finished)
+	if result.err != nil || result.scope == nil || !result.scope.Current() || result.scope.identityHash != previous.identityHash {
+		t.Fatalf("the original signed owner was unavailable after the unrelated commit: %v", result.err)
+	}
+}
+
+// Cancellation completes while the underlying writer still holds the persistence gate.
+func TestMemberTeamScopeCancelsWhileKeychainWriterIsHeld(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	budget, stop := context.WithTimeout(t.Context(), testMemberTeamCaptureTimeout)
+	defer stop()
+	secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	holdTestMemberTeamKeychainWrite(t, budget, core, func() error {
+		return secrets.Put("team-test-unrelated", []byte("synthetic"))
+	})
+	ctx, cancel := context.WithCancel(budget)
+	defer cancel()
+	request := &testMemberTeamWaitContext{Context: ctx, waiting: make(chan struct{})}
+	finished := startTestMemberTeamCapture(core, request, net.ownerMemberId)
+	awaitTestMemberTeamCaptureWait(t, budget, request, finished)
+	cancel()
+	result := awaitTestMemberTeamCapture(t, budget, finished)
+	if result.scope != nil || !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("canceling the capture while the writer remained held returned %v", result.err)
+	}
+}
+
+// Initial capture rechecks the pinned authority after the write when the enrollment or generation ends.
+func TestMemberTeamScopeRefusesChangedOwnerAfterKeychainWrite(t *testing.T) {
+	for _, retireBinding := range []bool{true, false} {
+		func() {
+			core, _, net, previous := newTestMemberTeamScope(t)
+			budget, cancel := context.WithTimeout(t.Context(), testMemberTeamCaptureTimeout)
+			defer cancel()
+			secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+			release := holdTestMemberTeamKeychainWrite(t, budget, core, func() error {
+				if retireBinding {
+					return secrets.Delete(sidecarIdentityRecordName)
+				}
+				return secrets.Put("team-test-unrelated", []byte("synthetic"))
+			})
+			request := &testMemberTeamWaitContext{Context: budget, waiting: make(chan struct{})}
+			finished := startTestMemberTeamCapture(core, request, net.ownerMemberId)
+			awaitTestMemberTeamCaptureWait(t, budget, request, finished)
+			if !retireBinding {
+				core.generationRefused(previous.owner.identity.Generation)
+			}
+			release()
+			result := awaitTestMemberTeamCapture(t, budget, finished)
+			if result.scope != nil || !errors.Is(result.err, ErrMemberTeamScopeRefused) {
+				t.Fatalf("the retired owner authorized a scope after the write (removed binding: %t): %v", retireBinding, result.err)
+			}
+		}()
+	}
+}
+
+// A caller without a deadline retains the immediate contention refusal.
+func TestMemberTeamScopeRefusesBusyKeychainWithoutDeadline(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	budget, cancel := context.WithTimeout(t.Context(), testMemberTeamCaptureTimeout)
+	defer cancel()
+	secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	holdTestMemberTeamKeychainWrite(t, budget, core, func() error {
+		return secrets.Put("team-test-unrelated", []byte("synthetic"))
+	})
+	finished := startTestMemberTeamCapture(core, context.Background(), net.ownerMemberId)
+	result := awaitTestMemberTeamCapture(t, budget, finished)
+	if result.scope != nil || !errors.Is(result.err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("a capture without a deadline did not refuse the held writer: %v", result.err)
 	}
 }
 
