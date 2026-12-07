@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Reads a retained Support bundle from the selected network's open store and checks the enrollment before release.
 package sidecar
 
 import (
@@ -19,6 +20,19 @@ type supportSentBundleScope struct {
 	identityHash     [sha256.Size]byte
 }
 
+// Compares the immutable fields of a binding, allowing an equivalent identity copy from ordinary reconciliation.
+func sameSupportSentBundleIdentity(a, b *SidecarIdentity) bool {
+	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId && a.ClientId == b.ClientId &&
+		a.Generation == b.Generation && bytes.Equal(a.IdentityPublicKey, b.IdentityPublicKey) && bytes.Equal(a.ClientPublicKey, b.ClientPublicKey)
+}
+
+// Checks that both observations describe the same open store, enrollment and authority.
+func (self supportSentBundleScope) matches(other supportSentBundleScope) bool {
+	return self.binding == other.binding && self.keychain == other.keychain && self.instanceChanged == other.instanceChanged &&
+		self.authorityChanges == other.authorityChanges && self.identityHash == other.identityHash &&
+		sameSupportSentBundleIdentity(self.identity, other.identity)
+}
+
 // Reads a retained bundle of the selected enrolled network through its already open keychain.
 func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId Id, clientRef string) (*SupportLogBundleDocument, error) {
 	if err := ctx.Err(); err != nil {
@@ -27,7 +41,7 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 	if supportClientRefBytes(clientRef) == nil {
 		return nil, supportRefused(SupportRefusalNotFound)
 	}
-	scope, encoded, err := self.supportSentBundleScope(networkId)
+	scope, encoded, err := self.supportSentBundleScope(networkId, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -38,11 +52,7 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 		return nil, ErrSupportUnavailable
 	}
 	record.keys.erase()
-	identity := record.identity
-	if identity.NetworkId != networkId || identity.SidecarId != scope.identity.SidecarId ||
-		identity.ClientId != scope.identity.ClientId || identity.Generation != scope.identity.Generation ||
-		!bytes.Equal(identity.IdentityPublicKey, scope.identity.IdentityPublicKey) ||
-		!bytes.Equal(identity.ClientPublicKey, scope.identity.ClientPublicKey) {
+	if !sameSupportSentBundleIdentity(record.identity, scope.identity) {
 		return nil, ErrSupportUnavailable
 	}
 	client, err := self.Support()
@@ -55,9 +65,7 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 		document, err = SupportLogBundleOpen(compressed, DefaultSupportSettings().BundleMaxByteCount*16)
 	}
 	clear(compressed)
-	current, encoded, scopeErr := self.supportSentBundleScope(networkId)
-	clear(encoded)
-	if scopeErr != nil || scope != current {
+	if _, _, scopeErr := self.supportSentBundleScope(networkId, &scope); scopeErr != nil {
 		return nil, ErrSupportUnavailable
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -66,36 +74,41 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 	return document, err
 }
 
-// Captures the current committed enrollment and an open keychain without opening a cold one. The caller clears the
-// returned identity bytes. File reads and identity decoding happen after these locks have been released.
-func (self *Sidecar) supportSentBundleScope(networkId Id) (supportSentBundleScope, []byte, error) {
+// Captures or rechecks the enrolled binding and already open keychain under the same locks. Only the initial
+// capture returns identity bytes for the caller to decode and clear outside the locks.
+func (self *Sidecar) supportSentBundleScope(networkId Id, prior *supportSentBundleScope) (supportSentBundleScope, []byte, error) {
 	instance := self.instance
-	if instance == nil || self.ctx == nil || self.ctx.Err() != nil || networkId == (Id{}) || !self.enrollLock.TryLock() {
+	if instance == nil || instance.ctx == nil || self.ctx == nil || networkId == (Id{}) || !self.enrollLock.TryLock() {
 		return supportSentBundleScope{}, nil, ErrSupportUnavailable
 	}
 	defer self.enrollLock.Unlock()
+	// A write can reach the backend before its new network row or keychain records are published in memory.
+	if !instance.operationLock.TryLock() {
+		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	}
+	defer instance.operationLock.Unlock()
 	state, changed := instance.State()
-	if state != SidecarInstanceOpen {
+	if state != SidecarInstanceOpen || !instance.stateLock.TryLock() {
 		return supportSentBundleScope{}, nil, ErrSupportUnavailable
 	}
-	identity := func() *SidecarIdentity {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.closed || self.networkId == nil || *self.networkId != networkId || self.identity == nil ||
-			self.identity.NetworkId != networkId || self.identity.Generation <= self.endedGeneration {
-			return nil
-		}
-		return self.identity
-	}()
-	if identity == nil {
+	opened, document := instance.networkIdKeychains[networkId], instance.document
+	instance.stateLock.Unlock()
+	if opened == nil || document == nil || !opened.persistLock.TryLock() {
 		return supportSentBundleScope{}, nil, ErrSupportUnavailable
 	}
-	opened, document := func() (*keychain, *sidecarStateDocument) {
-		instance.stateLock.Lock()
-		defer instance.stateLock.Unlock()
-		return instance.networkIdKeychains[networkId], instance.document
-	}()
-	if opened == nil || document == nil {
+	defer opened.persistLock.Unlock()
+	if !opened.stateLock.TryLock() {
+		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	}
+	defer opened.stateLock.Unlock()
+	encoded, ok := opened.records[sidecarCoreSecretsNamespace+"/"+sidecarIdentityRecordName]
+	if opened.closed || !ok || !self.stateLock.TryLock() {
+		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	}
+	defer self.stateLock.Unlock()
+	identity := self.identity
+	if self.closed || self.lifecycle.state == SidecarStateRevoked || self.networkId == nil || *self.networkId != networkId ||
+		identity == nil || identity.NetworkId != networkId || identity.Generation <= self.endedGeneration {
 		return supportSentBundleScope{}, nil, ErrSupportUnavailable
 	}
 	var binding SidecarNetworkRecord
@@ -109,25 +122,29 @@ func (self *Sidecar) supportSentBundleScope(networkId Id) (supportSentBundleScop
 		binding.ClientId != identity.ClientId || (binding.Generation != 0 && binding.Generation != identity.Generation) {
 		return supportSentBundleScope{}, nil, ErrSupportUnavailable
 	}
-	encoded, err := opened.getRecord(sidecarCoreSecretsNamespace + "/" + sidecarIdentityRecordName)
-	if err != nil {
+	if !self.authorities.stateLock.TryLock() {
 		return supportSentBundleScope{}, nil, ErrSupportUnavailable
 	}
-	authorityChanges := func() uint64 {
-		self.authorities.stateLock.Lock()
-		defer self.authorities.stateLock.Unlock()
-		return self.authorities.changes
-	}()
+	defer self.authorities.stateLock.Unlock()
+	if self.ctx.Err() != nil || instance.ctx.Err() != nil {
+		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	}
 	select {
 	case <-changed:
-		clear(encoded)
 		return supportSentBundleScope{}, nil, ErrSupportUnavailable
 	default:
 	}
-	return supportSentBundleScope{
+	scope := supportSentBundleScope{
 		identity: identity, binding: binding, keychain: opened, instanceChanged: changed,
-		authorityChanges: authorityChanges, identityHash: sha256.Sum256(encoded),
-	}, encoded, nil
+		authorityChanges: self.authorities.changes, identityHash: sha256.Sum256(encoded),
+	}
+	if prior != nil {
+		if !scope.matches(*prior) {
+			return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		}
+		return scope, nil, nil
+	}
+	return scope, bytes.Clone(encoded), nil
 }
 
 // Opens a bounded Support read on the captured keychain and its Support directory.
