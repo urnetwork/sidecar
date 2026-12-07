@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
@@ -192,7 +193,8 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 }
 
 // This Sidecar's list of models (§6.3, §15.1, §15.3): its router's catalog, as the checks list it, filtered, with the
-// newest verified policy's disclosure lines and, where pull is not nil, each local model's file state.
+// newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
+// must still have their signed selection and a current profile after projection.
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	router, err := self.InferRouter()
 	if err != nil {
@@ -202,7 +204,99 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	if err != nil {
 		return nil, err
 	}
-	return InferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull), nil
+	listing := InferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull)
+	self.publishInferModelsTEE(catalog, filter, listing)
+	return listing, nil
+}
+
+// Limits the projected TEE rows to the current signed selection and profiles, including after local file reads.
+// The aggregate reason can describe a TEE row outside the requested filter, so check the unfiltered catalog.
+func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferModelsFilter, listing *InferModelsListing) {
+	if !slices.ContainsFunc(catalog.entries, func(entry *InferCatalogEntry) bool {
+		return entry.Kind == InferCatalogKindTee
+	}) {
+		return
+	}
+	policy, now := self.inferModelsPublicationPolicy()
+	profilesByName := map[string][]string{}
+	withheld := false
+	for _, entry := range catalog.entries {
+		if entry.Kind != InferCatalogKindTee {
+			continue
+		}
+		profiles := inferModelsPublicationProfiles(entry, policy, now)
+		if len(profiles) == 0 {
+			withheld = true
+			continue
+		}
+		profilesByName[entry.Name(entry.DefaultEffort)] = profiles
+	}
+	listing.Entries = slices.DeleteFunc(listing.Entries, func(row *InferModelsEntry) bool {
+		if row.Kind != InferCatalogKindTee {
+			return false
+		}
+		profiles := profilesByName[row.Name]
+		if !row.Signed || len(profiles) == 0 {
+			withheld = true
+			return true
+		}
+		if len(profiles) != len(row.Remote.Profiles) {
+			row.Remote = row.Remote.clone()
+			row.Remote.Profiles = profiles
+		}
+		return false
+	})
+	if !withheld || (filter != nil && filter.Local) {
+		return
+	}
+	listing.RemoteUnavailable = "no remote model is currently available"
+	for _, row := range listing.Entries {
+		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect) && row.Unavailable == "" {
+			listing.RemoteUnavailable = ""
+			return
+		}
+	}
+}
+
+// Observes the effective signed policy for publication after the store's lazy read and clock have returned. A
+// verified newer version holds an older one even while the newer document is unavailable.
+func (self *Sidecar) inferModelsPublicationPolicy() (*ComputePolicy, time.Time) {
+	gate, err := self.ComputePolicyGate()
+	if err != nil || gate == nil {
+		return nil, time.Time{}
+	}
+	now, _ := gate.store.judged()
+	state := gate.store.snapshot()
+	if current, err := self.ComputePolicyGate(); err != nil || current != gate {
+		return nil, now
+	}
+	if now.Before(state.clockFloor) {
+		now = state.clockFloor
+	}
+	policy := state.newest
+	if now.IsZero() || policy == nil || len(policy.signature) == 0 || policy.Version < state.highestSeen ||
+		!now.Before(gate.policyNotAfter(policy, state.acceptedMs)) {
+		return nil, now
+	}
+	return policy, now
+}
+
+// The joined profile IDs that the same signed provider and model selection still authorize at publication.
+func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePolicy, now time.Time) []string {
+	if policy == nil || !entry.matchesPolicyModel() || entry.policyChanged(policy) {
+		return nil
+	}
+	provider := policy.Provider(entry.Provider)
+	if provider == nil || provider.Label != entry.Label ||
+		(provider.Label != ComputeLabelA1 && provider.Label != ComputeLabelAp) ||
+		provider.ProviderModelId(entry.Model) != entry.Remote.ProviderModelId ||
+		entry.Remote.ServingCodeUnmeasured != (provider.Label == ComputeLabelAp) {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(entry.Remote.Profiles), func(id string) bool {
+		profile := provider.Profile(id)
+		return profile == nil || policy.ProfileRevoked(id) || !now.Before(time.UnixMilli(profile.ExpiresMs))
+	})
 }
 
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
