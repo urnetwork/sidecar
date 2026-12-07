@@ -110,6 +110,7 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 	first, second := sidecar.Id{0x42}, sidecar.Id{0x43}
 	// Host the actual enrolled Sidecars without serving a daemon socket.
 	daemon := &sidecar.Daemon{}
+	var secondSidecar *sidecar.Sidecar
 	for _, held := range []struct {
 		network sidecar.Id
 		version string
@@ -126,6 +127,9 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 		}
 		if err := daemon.AddSidecar(held.network, device.Sidecar()); err != nil {
 			t.Fatal(err)
+		}
+		if held.network == second {
+			secondSidecar = device.Sidecar()
 		}
 		bundle, err := log.Bundle(&sidecar.SupportLogBundleArgs{Host: &sidecar.SupportLogBundleHost{Version: held.version}})
 		if err != nil {
@@ -181,6 +185,14 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 	preview, err := read(urSupportLogsParams{Network: second.String()})
 	if err != nil || preview.Manifest == nil || preview.Document.Format != sidecar.SupportLogBundleFormat {
 		t.Fatalf("the daemon preview answered %+v, %v", preview, err)
+	}
+	// A stale registration can point at a Sidecar whose current enrollment serves a different network.
+	daemon.RemoveSidecar(first)
+	if err := daemon.AddSidecar(first, secondSidecar); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := read(urSupportLogsParams{Network: first.String(), Sent: commonRef}); reply != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
+		t.Fatalf("a stale network registration returned %+v, %v", reply, err)
 	}
 }
 

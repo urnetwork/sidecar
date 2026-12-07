@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -442,7 +443,12 @@ func (self *SupportClient) outboxItemWithStoreLock(clientRef string) (*supportOu
 	if err != nil {
 		return nil, err
 	}
-	reader, err := store.Open(supportOutboxName(clientRef, ".json"))
+	return self.readOutboxItem(clientRef, store.Open)
+}
+
+// Reads an outbox descriptor through the caller's chosen store.
+func (self *SupportClient) readOutboxItem(clientRef string, open func(string) (io.ReadCloser, error)) (*supportOutboxItem, error) {
+	reader, err := open(supportOutboxName(clientRef, ".json"))
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, errSupportOutboxItemAbsent
 	}
@@ -514,7 +520,12 @@ func (self *SupportClient) outboxAttachment(clientRef string, index int) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	reader, err := store.Open(supportOutboxName(clientRef, "."+strconv.Itoa(index)))
+	return self.readOutboxAttachment(clientRef, index, store.Open)
+}
+
+// Reads an attachment through the caller's chosen store.
+func (self *SupportClient) readOutboxAttachment(clientRef string, index int, open func(string) (io.ReadCloser, error)) ([]byte, error) {
+	reader, err := open(supportOutboxName(clientRef, "."+strconv.Itoa(index)))
 	if err != nil {
 		return nil, err
 	}

@@ -192,7 +192,7 @@ func urSupportMethods(daemon *sidecar.Daemon, supportLog *sidecar.SupportLog, se
 				}
 				if params.Sent != "" {
 					// the support client keeps each sent message's bundle 7 days (§28.7)
-					return urSupportSentBundle(daemon, call.Hello, params)
+					return urSupportSentBundle(ctx, daemon, call.Hello, params)
 				}
 				bundle, err := supportLog.Bundle(&sidecar.SupportLogBundleArgs{Host: urSupportLogHost()})
 				if err != nil {
@@ -205,11 +205,8 @@ func urSupportMethods(daemon *sidecar.Daemon, supportLog *sidecar.SupportLog, se
 }
 
 // A sent message's bundle from the selected network, or from the device for an unqualified lookup.
-func urSupportSentBundle(daemon *sidecar.Daemon, hello *sidecar.DaemonHello, params *urSupportLogsParams) (*urSupportLogsReply, error) {
-	var networks []sidecar.DaemonNetwork
-	if params.Network == "" {
-		networks = daemon.Sidecars()
-	} else {
+func urSupportSentBundle(ctx context.Context, daemon *sidecar.Daemon, hello *sidecar.DaemonHello, params *urSupportLogsParams) (*urSupportLogsReply, error) {
+	if params.Network != "" {
 		networkId, err := daemon.ResolveNetwork(hello, params.Network)
 		if err != nil {
 			return nil, err
@@ -218,9 +215,19 @@ func urSupportSentBundle(daemon *sidecar.Daemon, hello *sidecar.DaemonHello, par
 		if !ok {
 			return nil, &sidecar.DaemonNetworkError{Reason: "unknown"}
 		}
-		networks = []sidecar.DaemonNetwork{{NetworkId: networkId, Sidecar: running}}
+		document, err := running.SupportSentBundleForNetwork(ctx, networkId, params.Sent)
+		if sidecar.SupportRefusalOf(err) == sidecar.SupportRefusalNotFound {
+			return nil, fmt.Errorf("no bundle sent with message %s is kept on this device", params.Sent)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if current, ok := daemon.SidecarForNetwork(networkId); !ok || current != running {
+			return nil, sidecar.ErrSupportUnavailable
+		}
+		return &urSupportLogsReply{Document: document}, nil
 	}
-	for _, hosted := range networks {
+	for _, hosted := range daemon.Sidecars() {
 		client, err := hosted.Sidecar.Support()
 		if err != nil {
 			continue
