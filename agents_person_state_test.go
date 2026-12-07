@@ -4,12 +4,16 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The member's registered agent and the other device watching its state.
@@ -921,77 +925,228 @@ func TestAgentsPersonWatchRetiresSeenClaimOnVerifiedReplacement(t *testing.T) {
 	}
 }
 
-// Even the same network path must not follow re-enrollment to a new keychain. That also applies to a writer
-// which the old enrollment opened before its keychain closed.
-func TestAgentsPersonSeenMarkerRefusesReplacementKeychain(t *testing.T) {
+type testAgentsPersonNativeScope struct {
+	t        *testing.T
+	instance *SidecarInstance
+	row      SidecarNetworkRecord
+	keys     *sidecarIdentityKeys
+	resident *SidecarIdentity
+	watch    *AgentPersonWatch
+}
+
+func newTestAgentsPersonNativeScope(t *testing.T) *testAgentsPersonNativeScope {
+	t.Helper()
 	instance, _, _ := enrolledInstance(t)
 	store := storeOf(t, instance, testNetworkId, agentsStoreName)
-	client := &AgentsClient{args: &AgentsClientArgs{Store: func() (SidecarStore, error) { return store, nil }}}
-	prepared := &AgentPersonWatch{client: client, ctx: t.Context()}
-	repoId := NewId()
-	enrollment := instance.Networks()[0]
+	keys, err := newSidecarIdentityKeys(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(keys.erase)
+	env := &testAgentsPersonNativeScope{t: t, instance: instance, row: instance.Networks()[0], keys: keys}
+	// The legacy instance row has no generation field. Its actual signed identity is generation one.
+	env.resident = env.persist(env.row, keys, 1)
+	repoId, memberId := NewId(), NewId()
+	state := &ConfigState{
+		networkId: testNetworkId,
+		base:      &configBase{},
+		settings:  &bridge.ProjectionSettings{AuthFeatures: uint32(AuthFeatureAgentRepos)},
+		sidecars: map[Id]*bridge.SidecarRow{env.row.SidecarId: {
+			MemberId: memberId.Bytes(), IdentityPublicKey: env.resident.IdentityPublicKey,
+		}},
+	}
+	authority := &agentsStateAuthority{state: state, acl: &AclState{rows: &protocol.AclRows{
+		Repos: []*protocol.AclRepo{{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_AGENTS, OwnerMemberId: memberId.Bytes()}},
+	}}}
 	evs := &EvsClient{args: &EvsClientArgs{
 		NetworkId: testNetworkId,
 		Store:     store,
-		Identity: func() *SidecarIdentity {
-			return &SidecarIdentity{
-				NetworkId: testNetworkId, SidecarId: enrollment.SidecarId, ClientId: enrollment.ClientId, Generation: 1,
-			}
-		},
+		Identity:  func() *SidecarIdentity { return env.resident },
 	}}
-	place := &agentsPlace{
-		sidecarId: enrollment.SidecarId, memberId: NewId(), agentsRepoId: repoId,
-		agentsRepo: &EvsRepo{client: evs, repoId: repoId},
-		authority:  &agentsStateAuthority{state: &ConfigState{networkId: testNetworkId}},
-	}
-	old, err := prepared.personSeen(place)
+	client, err := NewAgentsClient(&AgentsClientArgs{
+		Self:      func() (Id, error) { return env.resident.SidecarId, nil },
+		Authority: func() (AgentsAuthority, error) { return authority, nil },
+		Repo:      func(id Id) AgentsRepoAccess { return evs.Repo(id) },
+		Store:     func() (SidecarStore, error) { return store, nil },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	thread, message := AgentThreadId{1}, AgentMessageId{2}
-	writer, err := old.store.directory.Create(thread.String() + ".json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	if _, err := io.WriteString(writer, `["`+message.String()+`"]`); err != nil {
-		t.Fatal(err)
-	}
+	env.watch = &AgentPersonWatch{client: client, ctx: t.Context(), args: &AgentPersonWatchArgs{}, wake: make(chan struct{}, 1)}
+	return env
+}
 
-	if err := instance.forgetNetwork(testNetworkId); err != nil {
-		t.Fatal(err)
+func (self *testAgentsPersonNativeScope) persist(row SidecarNetworkRecord, keys *sidecarIdentityKeys, generation int64) *SidecarIdentity {
+	self.t.Helper()
+	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: row.NetworkId, SidecarId: row.SidecarId, ClientId: row.ClientId, Generation: generation, IssuedAt: time.Now(),
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		self.t.Fatal(err)
 	}
-	if _, err := instance.createKeychain(testNetworkId); err != nil {
-		t.Fatal(err)
+	identity, err := persistSidecarIdentity(self.instance.secrets(row.NetworkId, sidecarCoreSecretsNamespace), keys, binding)
+	if err != nil {
+		self.t.Fatal(err)
 	}
-	if seen, err := prepared.personSeen(place); !errors.Is(err, errAgentsPersonSeenOwnerChanged) || seen != nil {
-		t.Fatalf("the empty keychain looked like a verified enrollment: %v", err)
+	return identity
+}
+
+func (self *testAgentsPersonNativeScope) seen(want error) *agentsPersonSeen {
+	self.t.Helper()
+	place, err := self.watch.client.placeWithRepo()
+	if err != nil {
+		self.t.Fatal(err)
 	}
-	enrollTestNetwork(t, instance, testNetworkId)
-	enrollment = instance.Networks()[0]
-	place.sidecarId = enrollment.SidecarId
-	fresh, err := prepared.personSeen(place)
+	seen, err := self.watch.personSeen(place)
+	if !errors.Is(err, want) || (seen == nil) != (want != nil) {
+		self.t.Fatalf("capturing the native seen store returned %v, want %v", err, want)
+	}
+	return seen
+}
+
+func testAgentsPersonNativeMessage() *AgentMessageRead {
+	return &AgentMessageRead{
+		Message: &AgentMessage{Thread: AgentThreadId{1}, Id: AgentMessageId{2}},
+		Trust:   &AgentMessageTrust{Class: AgentMessageTrustPerson},
+	}
+}
+
+func testAgentsPersonOpenMarker(t *testing.T, seen *agentsPersonSeen, read *AgentMessageRead) SidecarStoreWriter {
+	t.Helper()
+	writer, err := seen.store.directory.Create(read.Message.Thread.String() + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh.owner.keychain == old.owner.keychain {
-		t.Fatal("the replacement retained the old keychain")
+	t.Cleanup(func() { writer.Close() })
+	if _, err := io.WriteString(writer, `["`+read.Message.Id.String()+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	return writer
+}
+
+// A committed new signed generation fences a stale running generation even while both use the same open keychain.
+func TestAgentsPersonSeenMarkerRefusesCommittedGenerationOnOpenKeychain(t *testing.T) {
+	env := newTestAgentsPersonNativeScope(t)
+	old := env.seen(nil)
+	read := testAgentsPersonNativeMessage()
+	writer := testAgentsPersonOpenMarker(t, old, read)
+	next := env.row
+	next.ClientId, next.Generation = NewId(), 2
+	keys, err := env.keys.withNewClientKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keys.erase()
+	var replacement *SidecarIdentity
+	env.watch.args.Deliver = func(*AgentThreadMessage, *AgentNotification) error {
+		replacement = env.persist(next, keys, next.Generation)
+		env.seen(ErrAgentsUnavailable)
+		if err := env.instance.RecordNetwork(next); err != nil {
+			t.Fatal(err)
+		}
+		env.seen(ErrAgentsUnavailable)
+		if err := writer.Commit(); !errors.Is(err, ErrAgentsUnavailable) {
+			t.Fatalf("a writer opened in the old generation returned %v after the new generation committed", err)
+		}
+		return nil
+	}
+	if waiting, err := env.watch.takeMessage(old, read, AgentNameMe, true); waiting || !errors.Is(err, ErrAgentsUnavailable) {
+		t.Fatalf("settling the accepted message against the old generation returned %t, %v", waiting, err)
+	}
+	key := agentsPersonMessageKey{owner: old.owner, thread: read.Message.Thread, message: read.Message.Id}
+	claim := env.watch.client.personMessageClaims[key]
+	if claim == nil || !claim.delivered || claim.busy || claim.retired {
+		t.Fatal("the temporary mismatch did not keep the accepted receipt")
+	}
+	env.resident = replacement
+	fresh := env.seen(nil)
+	if fresh.owner.witness != old.owner.witness || fresh.owner == old.owner ||
+		fresh.store.directory.(agentsPersonSeenDirectory).keychain != old.store.directory.(agentsPersonSeenDirectory).keychain {
+		t.Fatal("the replacement did not prove a new generation on the same open keychain")
+	}
+	if err := env.watch.retireOtherSeenOwners(fresh); !errors.Is(err, errAgentsPersonSeenOwnerChanged) {
+		t.Fatalf("the verified replacement returned %v", err)
+	}
+	if _, retained := env.watch.client.personMessageClaims[key]; retained {
+		t.Fatal("the verified replacement retained the old owner's receipt")
+	}
+	if taken, err := fresh.store.Taken(agentsPersonSeenName, read.Message.Thread, read.Message.Id); err != nil || taken {
+		t.Fatalf("the old generation marked a message in the replacement generation: %t, %v", taken, err)
+	}
+}
+
+func TestAgentsPersonSeenMarkerRetriesAfterSameEnrollmentUnlock(t *testing.T) {
+	env := newTestAgentsPersonNativeScope(t)
+	old := env.seen(nil)
+	read := testAgentsPersonNativeMessage()
+	delivered := 0
+	env.watch.args.Deliver = func(*AgentThreadMessage, *AgentNotification) error {
+		delivered++
+		env.instance.Lock()
+		return nil
+	}
+	if waiting, err := env.watch.takeMessage(old, read, AgentNameMe, true); waiting || !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("settling the accepted message while locked returned %t, %v", waiting, err)
+	}
+	env.seen(ErrSidecarStoreLocked)
+	if err := env.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	fresh := env.seen(nil)
+	if fresh.owner != old.owner ||
+		fresh.store.directory.(agentsPersonSeenDirectory).keychain == old.store.directory.(agentsPersonSeenDirectory).keychain {
+		t.Fatal("the reopened keychain should prove the same durable store with another handle")
+	}
+	if err := env.watch.retireOtherSeenOwners(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.watch.retrySeenMarkers(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.watch.client.personMessageClaims) != 0 {
+		t.Fatal("the retried receipt is still pending")
+	}
+	if taken, err := fresh.store.Taken(agentsPersonSeenName, read.Message.Thread, read.Message.Id); err != nil || !taken {
+		t.Fatalf("the reopened store did not record the accepted message: %t, %v", taken, err)
+	}
+	if waiting, err := env.watch.takeMessage(fresh, read, AgentNameMe, true); err != nil || waiting || delivered != 1 {
+		t.Fatalf("the reopened store took the message twice: %d deliveries, %t, %v", delivered, waiting, err)
+	}
+}
+
+// A cleared network store cannot inherit a receipt even if the test installs the same signed enrollment again.
+func TestAgentsPersonSeenMarkerRefusesReplacementKeychain(t *testing.T) {
+	env := newTestAgentsPersonNativeScope(t)
+	old := env.seen(nil)
+	read := testAgentsPersonNativeMessage()
+	writer := testAgentsPersonOpenMarker(t, old, read)
+	env.watch.args.Deliver = func(*AgentThreadMessage, *AgentNotification) error {
+		return env.instance.forgetNetwork(testNetworkId)
+	}
+	if waiting, err := env.watch.takeMessage(old, read, AgentNameMe, true); waiting || !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("settling the accepted message after a wipe returned %t, %v", waiting, err)
+	}
+	if _, err := env.instance.createKeychain(testNetworkId); err != nil {
+		t.Fatal(err)
+	}
+	env.seen(ErrAgentsUnavailable)
+	env.persist(env.row, env.keys, env.resident.Generation)
+	env.seen(ErrAgentsUnavailable)
+	if err := env.instance.RecordNetwork(env.row); err != nil {
+		t.Fatal(err)
+	}
+	fresh := env.seen(nil)
+	if fresh.owner.witness == old.owner.witness {
+		t.Fatal("the cleared store retained the old witness")
+	}
+	if err := env.watch.retireOtherSeenOwners(fresh); !errors.Is(err, errAgentsPersonSeenOwnerChanged) {
+		t.Fatalf("the verified new store returned %v", err)
 	}
 	if err := writer.Commit(); !errors.Is(err, ErrSidecarStoreLocked) {
-		t.Fatalf("the writer from the previous keychain committed with %v", err)
+		t.Fatalf("the writer from the previous keychain returned %v", err)
 	}
-	if writer, err := old.store.directory.Create(agentsPersonBaselineFile); !errors.Is(err, ErrSidecarStoreLocked) || writer != nil {
-		t.Fatalf("the previous keychain admitted a new writer: %v", err)
-	}
-	record := &fresh.store
-	if taken, err := record.Taken(agentsPersonSeenName, thread, message); err != nil || taken {
+	if taken, err := fresh.store.Taken(agentsPersonSeenName, read.Message.Thread, read.Message.Id); err != nil || taken {
 		t.Fatalf("the old marker reached the replacement keychain: %t, %v", taken, err)
-	}
-	if err := record.Take(agentsPersonSeenName, thread, message); err != nil {
-		t.Fatal(err)
-	}
-	if taken, err := record.Taken(agentsPersonSeenName, thread, message); err != nil || !taken {
-		t.Fatalf("the current keychain did not record its marker: %t, %v", taken, err)
 	}
 }
 
