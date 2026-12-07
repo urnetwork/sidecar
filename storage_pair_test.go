@@ -719,147 +719,159 @@ func TestStoragePairSubstitutedKeyGivesDifferentNumbers(t *testing.T) {
 	}
 }
 
-// Pro and Team, a network store, a tagged client, an api that cannot be asked, and a call that is not the person's
-// confirmed one are refused, on the side that asks and on the side asked.
-func TestStoragePairRefusals(t *testing.T) {
+// Pro and Team are refused every pairing call and every form of the route, and nothing is posted.
+func TestStoragePairRefusesOnProAndTeam(t *testing.T) {
 	ctx := context.Background()
-	t.Run("pro", func(t *testing.T) {
-		world := newIslandPairTestWorld(t)
-		a, b := world.island("a"), world.island("b")
-		b.open()
-		a.allowedErr = islandPairingErr(ErrIslandPairingRefused, "pairing is between two Community islands", nil)
-		if _, err := a.engine.open(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("open on Pro: %v", err)
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	b.open()
+	a.allowedErr = islandPairingErr(ErrIslandPairingRefused, "pairing is between two Community islands", nil)
+	if _, err := a.engine.open(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("open on Pro: %v", err)
+	}
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer on Pro: %v", err)
+	}
+	if _, err := a.engine.list(ctx); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("the list on Pro: %v", err)
+	}
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("unpair on Pro: %v", err)
+	}
+	for _, form := range []string{IslandPairingFormOffer, IslandPairingFormConfirm, IslandPairingFormCancel, IslandPairingFormUnpair, IslandPairingFormReach} {
+		answer := a.engine.serve(ctx, &islandPairingPeer{clientId: b.clientId, sidecarId: b.sidecarId, identityPublicKey: b.key.PublicKey()}, &IslandPairingRequest{Form: form})
+		if answer.Refusal != IslandPairingRefusalRefused {
+			t.Fatalf("the route's %s on Pro answered %+v", form, answer)
 		}
-		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer on Pro: %v", err)
+	}
+	if len(b.posted) != 0 || len(a.posted) != 0 {
+		t.Fatalf("a refused call posted: %v %v", a.posted, b.posted)
+	}
+}
+
+// Once a store indexer is designated the pairings list retired, every call and the reach form are refused, and the
+// island leaves evs/store.
+func TestStoragePairRetiresUnderANetworkStore(t *testing.T) {
+	ctx := context.Background()
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	islandPairTestPair(t, a, b)
+	// a store indexer is designated: the pairings retire
+	a.retired = true
+	a.allowedErr = islandPairingErr(ErrIslandPairingRefused, "a network store retires the pairings", nil)
+	pairings, err := a.engine.list(ctx)
+	if err != nil || len(pairings.Pairings) != 1 || pairings.Pairings[0].State != IslandPairingRetired || pairings.Open || len(pairings.Candidates) != 0 {
+		t.Fatalf("the list under a network store: %+v %v", pairings, err)
+	}
+	if _, err := a.engine.open(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("open under a network store: %v", err)
+	}
+	if answer := a.engine.serve(ctx, &islandPairingPeer{clientId: b.clientId, sidecarId: b.sidecarId, identityPublicKey: b.key.PublicKey()},
+		&IslandPairingRequest{Form: IslandPairingFormReach}); answer.Refusal != IslandPairingRefusalRefused {
+		t.Fatalf("reach under a network store answered %+v", answer)
+	}
+	if a.engine.syncListen(); a.listening {
+		t.Fatal("a retired island stayed on evs/store")
+	}
+}
+
+// A client api lists as tagged is refused on the side that offers and on the side offered to, and so is every
+// client while api cannot be asked: api's word can only refuse, and nothing is signed.
+func TestStoragePairRefusesATaggedClient(t *testing.T) {
+	ctx := context.Background()
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	a.open()
+	b.open()
+	// the side that offers asks api first and sends nothing to a tagged client
+	a.tagged[b.clientId] = true
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer to a tagged client: %v", err)
+	}
+	if len(a.posted) != 0 {
+		t.Fatalf("an offer to a tagged client was posted: %v", a.posted)
+	}
+	// the side offered to asks api too
+	a.tagged[b.clientId] = false
+	b.tagged[a.clientId] = true
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer from a tagged client: %v", err)
+	}
+	pairings, err := b.engine.list(ctx)
+	if err != nil || len(pairings.Pairings) != 0 {
+		t.Fatalf("a tagged client's offer was kept: %+v %v", pairings, err)
+	}
+	// api's word can only refuse: unreachable is a refusal on both sides
+	b.tagged[a.clientId] = false
+	b.taggedErr = errors.New("api is away")
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer while the peer cannot ask api: %v", err)
+	}
+	b.taggedErr = nil
+	a.taggedErr = errors.New("api is away")
+	posted := len(a.posted)
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer while api cannot be asked: %v", err)
+	}
+	if len(a.posted) != posted {
+		t.Fatal("an offer was posted while api could not be asked")
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if holdCount, _, standing := island.counts(); holdCount != 0 || standing != 0 {
+			t.Fatalf("a tagged pairing signed: %d held, %d admitted", holdCount, standing)
 		}
-		if _, err := a.engine.list(ctx); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("the list on Pro: %v", err)
+	}
+}
+
+// A call that is not the person's confirmed one, an unconfirmed call or MCP's, opens nothing, offers nothing and
+// signs nothing.
+func TestStoragePairRefusesACallThatIsNotThePersons(t *testing.T) {
+	ctx := context.Background()
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	b.open()
+	for _, origin := range []SidecarActOrigin{SidecarActUnconfirmed, SidecarActMcp} {
+		if _, err := a.engine.open(origin); !errors.Is(err, ErrSidecarActMode) {
+			t.Fatalf("open from origin %d: %v", origin, err)
 		}
-		if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("unpair on Pro: %v", err)
+		if _, err := a.engine.start(ctx, b.sidecarId, origin); !errors.Is(err, ErrSidecarActMode) {
+			t.Fatalf("an offer from origin %d: %v", origin, err)
 		}
-		for _, form := range []string{IslandPairingFormOffer, IslandPairingFormConfirm, IslandPairingFormCancel, IslandPairingFormUnpair, IslandPairingFormReach} {
-			answer := a.engine.serve(ctx, &islandPairingPeer{clientId: b.clientId, sidecarId: b.sidecarId, identityPublicKey: b.key.PublicKey()}, &IslandPairingRequest{Form: form})
-			if answer.Refusal != IslandPairingRefusalRefused {
-				t.Fatalf("the route's %s on Pro answered %+v", form, answer)
-			}
+		if _, err := a.engine.confirm(ctx, b.sidecarId, true, origin, nil); !errors.Is(err, ErrSidecarActMode) {
+			t.Fatalf("a confirm from origin %d: %v", origin, err)
 		}
-		if len(b.posted) != 0 || len(a.posted) != 0 {
-			t.Fatalf("a refused call posted: %v %v", a.posted, b.posted)
+		if err := a.engine.unpair(ctx, b.sidecarId, origin, nil); !errors.Is(err, ErrSidecarActMode) {
+			t.Fatalf("unpair from origin %d: %v", origin, err)
 		}
-	})
-	t.Run("network store", func(t *testing.T) {
-		world := newIslandPairTestWorld(t)
-		a, b := world.island("a"), world.island("b")
-		islandPairTestPair(t, a, b)
-		// a store indexer is designated: the pairings retire
-		a.retired = true
-		a.allowedErr = islandPairingErr(ErrIslandPairingRefused, "a network store retires the pairings", nil)
-		pairings, err := a.engine.list(ctx)
-		if err != nil || len(pairings.Pairings) != 1 || pairings.Pairings[0].State != IslandPairingRetired || pairings.Open || len(pairings.Candidates) != 0 {
-			t.Fatalf("the list under a network store: %+v %v", pairings, err)
-		}
-		if _, err := a.engine.open(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("open under a network store: %v", err)
-		}
-		if answer := a.engine.serve(ctx, &islandPairingPeer{clientId: b.clientId, sidecarId: b.sidecarId, identityPublicKey: b.key.PublicKey()},
-			&IslandPairingRequest{Form: IslandPairingFormReach}); answer.Refusal != IslandPairingRefusalRefused {
-			t.Fatalf("reach under a network store answered %+v", answer)
-		}
-		if a.engine.syncListen(); a.listening {
-			t.Fatal("a retired island stayed on evs/store")
-		}
-	})
-	t.Run("tagged", func(t *testing.T) {
-		world := newIslandPairTestWorld(t)
-		a, b := world.island("a"), world.island("b")
-		a.open()
-		b.open()
-		// the side that offers asks api first and sends nothing to a tagged client
-		a.tagged[b.clientId] = true
-		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer to a tagged client: %v", err)
-		}
-		if len(a.posted) != 0 {
-			t.Fatalf("an offer to a tagged client was posted: %v", a.posted)
-		}
-		// the side offered to asks api too
-		a.tagged[b.clientId] = false
-		b.tagged[a.clientId] = true
-		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer from a tagged client: %v", err)
-		}
-		pairings, err := b.engine.list(ctx)
-		if err != nil || len(pairings.Pairings) != 0 {
-			t.Fatalf("a tagged client's offer was kept: %+v %v", pairings, err)
-		}
-		// api's word can only refuse: unreachable is a refusal on both sides
-		b.tagged[a.clientId] = false
-		b.taggedErr = errors.New("api is away")
-		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer while the peer cannot ask api: %v", err)
-		}
-		b.taggedErr = nil
-		a.taggedErr = errors.New("api is away")
-		posted := len(a.posted)
-		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer while api cannot be asked: %v", err)
-		}
-		if len(a.posted) != posted {
-			t.Fatal("an offer was posted while api could not be asked")
-		}
-		for _, island := range []*islandPairTestIsland{a, b} {
-			if holdCount, _, standing := island.counts(); holdCount != 0 || standing != 0 {
-				t.Fatalf("a tagged pairing signed: %d held, %d admitted", holdCount, standing)
-			}
-		}
-	})
-	t.Run("not the person's", func(t *testing.T) {
-		world := newIslandPairTestWorld(t)
-		a, b := world.island("a"), world.island("b")
-		b.open()
-		for _, origin := range []SidecarActOrigin{SidecarActUnconfirmed, SidecarActMcp} {
-			if _, err := a.engine.open(origin); !errors.Is(err, ErrSidecarActMode) {
-				t.Fatalf("open from origin %d: %v", origin, err)
-			}
-			if _, err := a.engine.start(ctx, b.sidecarId, origin); !errors.Is(err, ErrSidecarActMode) {
-				t.Fatalf("an offer from origin %d: %v", origin, err)
-			}
-			if _, err := a.engine.confirm(ctx, b.sidecarId, true, origin, nil); !errors.Is(err, ErrSidecarActMode) {
-				t.Fatalf("a confirm from origin %d: %v", origin, err)
-			}
-			if err := a.engine.unpair(ctx, b.sidecarId, origin, nil); !errors.Is(err, ErrSidecarActMode) {
-				t.Fatalf("unpair from origin %d: %v", origin, err)
-			}
-		}
-		if a.listening || len(a.posted) != 0 {
-			t.Fatal("an unconfirmed call opened pairing or posted")
-		}
-	})
-	t.Run("this island's own or revoked", func(t *testing.T) {
-		world := newIslandPairTestWorld(t)
-		a, b := world.island("a"), world.island("b")
-		a.open()
-		b.open()
-		// one of this island's own sidecars is not paired with
-		a.admissions[b.sidecarId] = islandPairingAdmission{other: true, identityPublicKey: b.key.PublicKey()}
-		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer to this island's own device: %v", err)
-		}
-		// a device this island revoked is refused: the verifier holds a paired row's lift
-		a.admissions[b.sidecarId] = islandPairingAdmission{revoked: true, identityPublicKey: b.key.PublicKey()}
-		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer to a revoked device: %v", err)
-		}
-		if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
-			t.Fatalf("an offer from a revoked device: %v", err)
-		}
-		if _, err := a.engine.start(ctx, a.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingUnknown) {
-			t.Fatalf("an offer to this device itself: %v", err)
-		}
-	})
+	}
+	if a.listening || len(a.posted) != 0 {
+		t.Fatal("an unconfirmed call opened pairing or posted")
+	}
+}
+
+// One of this island's own sidecars, a device this island revoked and this device itself are not paired with.
+func TestStoragePairRefusesItsOwnAndARevokedDevice(t *testing.T) {
+	ctx := context.Background()
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	a.open()
+	b.open()
+	// one of this island's own sidecars is not paired with
+	a.admissions[b.sidecarId] = islandPairingAdmission{other: true, identityPublicKey: b.key.PublicKey()}
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer to this island's own device: %v", err)
+	}
+	// a device this island revoked is refused: the verifier holds a paired row's lift
+	a.admissions[b.sidecarId] = islandPairingAdmission{revoked: true, identityPublicKey: b.key.PublicKey()}
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer to a revoked device: %v", err)
+	}
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("an offer from a revoked device: %v", err)
+	}
+	if _, err := a.engine.start(ctx, a.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingUnknown) {
+		t.Fatalf("an offer to this device itself: %v", err)
+	}
 }
 
 // Where one island filed and the other did not, the pairing runs again: the side that admits the peer already signs
