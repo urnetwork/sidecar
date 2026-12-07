@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -364,5 +365,15 @@ func TestUrPairMethodsAreRegistered(t *testing.T) {
 	}
 	if len(methods) != 7 {
 		t.Errorf("%d island pairing methods", len(methods))
+	}
+	// the native host's allow-list carries the plain list (§5.8) and none of the acts
+	for name, confirm := range map[string]bool{
+		sidecar.DaemonMethodStoragePairings: false, sidecar.DaemonMethodStoragePair: true, sidecar.DaemonMethodStoragePairBegin: true,
+		sidecar.DaemonMethodStoragePairFinish: true, sidecar.DaemonMethodStorageUnpair: true,
+		sidecar.DaemonMethodStorageUnpairBegin: true, sidecar.DaemonMethodStorageUnpairFinish: true,
+	} {
+		if relayed := slices.Contains(nativeHostRelayedMethods, name); relayed == confirm {
+			t.Errorf("the native host relays %s: %t", name, relayed)
+		}
 	}
 }
