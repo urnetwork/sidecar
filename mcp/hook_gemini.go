@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/urnetwork/sidecar"
@@ -22,16 +23,36 @@ var geminiDesignHookEvents = []string{
 
 // The field of a Gemini hook payload named in §16.7.
 type geminiHookDraftPayload struct {
-	TranscriptPath string `json:"transcript_path"`
+	TranscriptPath string
 }
 
-// Reads the documented field as data without opening a transcript or interpreting other fields.
+// Reads the documented, case-sensitive transcript key as data.
 func readGeminiHookDraft(payload []byte) (*geminiHookDraftPayload, error) {
-	var decoded *geminiHookDraftPayload
-	if err := json.Unmarshal(payload, &decoded); err != nil || decoded == nil {
+	if !json.Valid(payload) {
 		return nil, hookPayloadError("json")
 	}
-	return decoded, nil
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, hookPayloadError("json")
+	}
+	var decoded geminiHookDraftPayload
+	var ignored json.RawMessage
+	for decoder.More() {
+		name, err := decoder.Token()
+		if err != nil {
+			return nil, hookPayloadError("json")
+		}
+		if name == "transcript_path" {
+			err = decoder.Decode(&decoded.TranscriptPath)
+		} else {
+			err = decoder.Decode(&ignored)
+		}
+		if err != nil {
+			return nil, hookPayloadError("json")
+		}
+	}
+	return &decoded, nil
 }
 
 // The unregistered design revision of Gemini CLI's hook adapter.

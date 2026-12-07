@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // Carries a supplied Gemini design fixture through synthetic process ancestry.
 
 package sidecartest

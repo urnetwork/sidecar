@@ -52,6 +52,21 @@ func TestGeminiDesignHookLeavesSessionUnbound(t *testing.T) {
 	if err != nil || decoded.TranscriptPath != "/fixture/session.jsonl" {
 		t.Fatalf("documented transcript field: %+v, %v", decoded, err)
 	}
+	for _, fixture := range []struct {
+		payload string
+		path    string
+	}{
+		{payload: `{"TRANSCRIPT_PATH":"/fixture/variant.jsonl"}`},
+		{payload: `{"Transcript_Path":7}`},
+		{payload: `{"transcript_path":"/fixture/exact.jsonl","TRANSCRIPT_PATH":"/fixture/variant.jsonl"}`, path: "/fixture/exact.jsonl"},
+		{payload: `{"Transcript_Path":"/fixture/variant.jsonl","transcript_path":"/fixture/exact.jsonl"}`, path: "/fixture/exact.jsonl"},
+		{payload: `{"transcript_path":"/fixture/exact.jsonl","Transcript_Path":7}`, path: "/fixture/exact.jsonl"},
+	} {
+		decoded, err := readGeminiHookDraft([]byte(fixture.payload))
+		if err != nil || decoded.TranscriptPath != fixture.path {
+			t.Fatalf("transcript lookup for %s: %+v, %v", fixture.payload, decoded, err)
+		}
+	}
 	adapter := &geminiHookDraftAdapter{}
 	if adapter.Harness() != geminiHookHarness || adapter.Version() != 0 || !adapter.ReportsSessionStart() {
 		t.Fatal("unexpected Gemini design adapter metadata")
@@ -63,7 +78,15 @@ func TestGeminiDesignHookLeavesSessionUnbound(t *testing.T) {
 			t.Fatalf("an unsupported payload bound an event %v, error %v", event, err)
 		}
 	}
-	for _, raw := range []string{`null`, `[]`, `{"transcript_path":7}`} {
+	for _, raw := range []string{
+		`null`,
+		`[]`,
+		`{"transcript_path":7}`,
+		`{"transcript_path":7,"TRANSCRIPT_PATH":"/fixture/variant.jsonl"}`,
+		`{"transcript_path":7,"transcript_path":"/fixture/exact.jsonl"}`,
+		`{"TRANSCRIPT_PATH":}`,
+		`{} {}`,
+	} {
 		event, err := adapter.Parse([]byte(raw), ingest)
 		if event != nil || !errors.Is(err, ErrHookPayload) || !strings.HasSuffix(err.Error(), ": json") {
 			t.Fatalf("malformed payload %s read as event %v, error %v", raw, event, err)
