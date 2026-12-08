@@ -545,6 +545,11 @@ func (self *pushAttempt) check() *EvsCheckRefusal {
 		}
 		return self.payloadRefusal
 	}
+	if refusal := checkMigrationState(self.reads.view.Repo); refusal != nil {
+		// 5c's migration states, ahead of the rest of 5c: a stale client's push to a moved source or one at the
+		// cut-over answers what the device's write queue needs, and neither is ever recorded (§11.12's Migration)
+		return refusal
+	}
 	refusal := CheckPush(self.reads.view)
 	if refusal == nil && self.seal != nil {
 		// §11.8's seal row: 5g again for the parts against the head the seal commits on, which the joined payload's
@@ -688,4 +693,21 @@ func readAllLimited(object *sidecar.BlobObject, maxByteCount int64) ([]byte, err
 // A proto's deterministic bytes.
 func marshalDeterministic(message proto.Message) ([]byte, error) {
 	return proto.MarshalOptions{Deterministic: true}.Marshal(message)
+}
+
+// 5c's migration states (§11.12's Migration; storage-wire-readings, QD-1714): moving answers 409 MOVING, which refuses
+// nothing, moved 409 MOVED naming the destination's mode, final, and arriving 409 REPO_KEYING, as keying's, outside
+// the migration's own route. nil for every other state, which the rest of 5c judges.
+func checkMigrationState(repo *protocol.EvsRepoObject) *EvsCheckRefusal {
+	switch repo.GetState() {
+	case protocol.EvsRepoState_EVS_REPO_MOVING:
+		return newEvsCheckRefusal(EvsCheckReasonRepoMoving, "repo/ moving")
+	case protocol.EvsRepoState_EVS_REPO_MOVED:
+		refusal := newEvsCheckRefusal(EvsCheckReasonRepoMoved, "repo/ moved")
+		refusal.MovedTo = repo.GetMovedTo()
+		return refusal
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+		return newEvsCheckRefusal(EvsCheckReasonRepoArriving, "repo/ arriving")
+	}
+	return nil
 }

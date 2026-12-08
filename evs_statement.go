@@ -283,7 +283,7 @@ func (self *EvsStatement) checkShape(format2 bool) error {
 // Checks the signature over the statement's received bytes by identityPublicKey, the Ed25519 key §5's binding gives
 // its signer (§11.8's 5b).
 func (self *EvsStatement) Verify(identityPublicKey []byte) error {
-	return bridge.VerifySigned(self.Signed, evsPushPurpose, bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgEd25519, identityPublicKey)
+	return bridge.VerifySigned(self.Signed, evsPushPurpose, bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgSigning, identityPublicKey)
 }
 
 // Signs as this sidecar's identity key, in Sidecar.Sign's shape, as GkmSignFunction does.

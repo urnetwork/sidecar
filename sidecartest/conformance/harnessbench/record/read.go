@@ -107,6 +107,11 @@ type Observation struct {
 	ToolResults    []ToolResult
 	ToolActions    []ToolAction
 	ModelCalls     []ModelCall
+
+	// At least this many adjacent blocks in one original native assistant item have the same tool and exact
+	// canonical argument object. A changed call, a non-call block, missing evidence and a new item break adjacency.
+	// Nil means no streak of at least two was established from fully held eligible items. The whole-run maximum is unknown.
+	IdenticalToolCallStreakLowerBound *int
 }
 
 // The leaf's actual version in the writer stream. Slice order retains its position within the push.
@@ -514,6 +519,9 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available,
 			})
 		}
+		if len(blocks) >= 2 && message.StopReason() == sidecar.HarnessPiStopToolUse && !redactedOrStubbed && len(body.GetParts()) == 0 {
+			self.observeIdenticalToolCallStreak(item, blocks)
+		}
 	case sidecar.HarnessPiRoleToolResult:
 		var isError *bool
 		if raw := message.Field("isError"); raw != nil && json.Unmarshal(raw, &isError) != nil {
@@ -538,6 +546,42 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		self.result.Incomplete = true
 	}
 	return nil
+}
+
+// Retains only the length of a repeated block span in an intact, canonical recorded item.
+func (self *observedPrefix) observeIdenticalToolCallStreak(item []byte, blocks []*sidecar.HarnessPiBlock) {
+	canonical, err := sidecar.CanonicalJson(item)
+	if err != nil || !bytes.Equal(canonical, item) {
+		return
+	}
+	seenIds := map[string]bool{}
+	var previous *sidecar.HarnessPiToolCall
+	streak, longest := 0, 0
+	for _, block := range blocks {
+		var call *sidecar.HarnessPiToolCall
+		if block != nil {
+			call = block.ToolCall()
+		}
+		if call != nil && call.Id != "" {
+			if seenIds[call.Id] {
+				return
+			}
+			seenIds[call.Id] = true
+		}
+		if call == nil || call.Id == "" || call.Name == "" || len(call.Arguments) == 0 || call.Arguments[0] != '{' {
+			previous, streak = nil, 0
+			continue
+		}
+		if previous == nil || call.Name != previous.Name || !bytes.Equal(call.Arguments, previous.Arguments) {
+			streak = 0
+		}
+		streak++
+		longest = max(longest, streak)
+		previous = call
+	}
+	if prior := self.result.IdenticalToolCallStreakLowerBound; longest >= 2 && (prior == nil || *prior < longest) {
+		self.result.IdenticalToolCallStreakLowerBound = &longest
+	}
 }
 
 // Checks the call's references and retains its labels and recorded request exactness.
