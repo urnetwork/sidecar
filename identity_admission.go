@@ -18,7 +18,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -85,7 +84,7 @@ func (self *Sidecar) admittedBy(authority SidecarAuthority) bool {
 // big-endian, and the number N mod 10^60, 60 decimal digits zero-padded. genesisSha256 is SHA-256(Signed Genesis), A_0.
 // ur and SidecarApprovals show it alike (FormatSafetyNumber), so an admitter compares the same digits the device shows.
 func SafetyNumber(genesisSha256 []byte, identityPublicKey []byte) (string, error) {
-	if len(genesisSha256) != sha256.Size || len(identityPublicKey) != ed25519.PublicKeySize {
+	if len(genesisSha256) != sha256.Size || len(identityPublicKey) != bridge.SigningPublicKeyByteCount {
 		return "", ErrSidecarSafetyNumber
 	}
 	hash := sha256.New()
@@ -162,7 +161,7 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		return nil, ErrSidecarDelegationAdmit
 	}
 	defer clear(bundle.DelegationSigningSeed)
-	if len(bundle.DelegationSigningSeed) != ed25519.SeedSize {
+	if len(bundle.DelegationSigningSeed) != bridge.SigningSeedByteCount {
 		return nil, ErrSidecarDelegationAdmit
 	}
 	testHookSecret("delegation_signing_seed", bundle.DelegationSigningSeed)
@@ -179,14 +178,16 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 	if delegationNotAfter <= 0 {
 		return nil, fmt.Errorf("%w: the Delegation has no not_after", ErrSidecarDelegationAdmit)
 	}
-	privateKey := ed25519.NewKeyFromSeed(bundle.DelegationSigningSeed)
-	defer clear(privateKey)
-	publicKey := privateKey.Public().(ed25519.PublicKey)
+	signingKey, err := bridge.SigningKeyFromSeed(bundle.DelegationSigningSeed)
+	if err != nil {
+		return nil, ErrSidecarDelegationAdmit
+	}
+	publicKey := signingKey.PublicKey()
 	// the row's pubkey is the one key the log takes this Delegation's admissions from (§6.9's Signers)
 	if !bytes.Equal(args.delegation.GetPubkey(), publicKey) {
 		return nil, fmt.Errorf("%w: the signing seed is not the Delegation's key", ErrSidecarDelegationAdmit)
 	}
-	keyId := sha256.Sum256(publicKey)
+	keyId := bridge.SigningPublicKeyHash(publicKey)
 	nonce := make([]byte, configNonceByteCount)
 	if _, err := io.ReadFull(args.random, nonce); err != nil {
 		return nil, fmt.Errorf("no randomness for a nonce: %w", err)
@@ -216,7 +217,7 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		return nil, err
 	}
 	signedType := bridge.SignedType_SIGNED_SIDECAR_ADMIT
-	signature := ed25519.Sign(privateKey, bridge.SignedBytes(bridge.SignedPurposeAuthority, signedType, body))
+	signature := signingKey.Sign(bridge.SignedPurposeAuthority, signedType, body)
 	return &bridge.Signed{
 		Type:      uint32(signedType),
 		SignerId:  bytes.Clone(bundle.DelegationId),
