@@ -1,0 +1,160 @@
+// The device's storage mode and the limits it is decided by (§5.4's Storage; §20.5; owner decision 816):
+//
+//	StorageLimits   api's last answer to GET /sidecar/limits, cached with no I/O: storage-host's StorageLimitsSource,
+//	                which a held store's quota reads. The storage component asks again each
+//	                Storage.Device.LimitsRefreshInterval while a generation runs (runStorageLimits)
+//	StorageMode     hosted on Pro and Team; on Community (tier free) network while the network has a store indexer
+//	                and island while it has none. With no answer yet, as at an offline start, the mode storage.state
+//	                kept from the last one; with none kept, hosted, since no store of this device's is known
+//
+// Every Community rule is conditioned on the tier (the handoff's rule): Pro and Team read hosted whatever else holds.
+// The store indexer, a standing IndexerSet's store designation in the verified config (ConfigState.StoreIndexer), makes
+// the mode network only once this device's join to it verifies, which storage-network-store answers from M5 through
+// setStorageHolderSource; until a source is set, a Community network reads island.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// The limits cache.
+type storageLimitsCache struct {
+	// guarded by sidecarStorageDevice.stateLock
+	limits *QuotaLimits
+	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
+	// false while there is none; nil before storage-network-store sets it
+	holderSource func() (*Id, string, bool)
+}
+
+// What a tier reads as.
+const storageTierCommunity = "free"
+
+// api's last answer, with no I/O, and false while it has answered nothing (StorageLimitsSource). The caller does not
+// change it.
+func (self *Sidecar) StorageLimits() (*QuotaLimits, bool) {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	return self.storage.limits.limits, self.storage.limits.limits != nil
+}
+
+// Keeps limits as api's newest answer, the mode it gives in storage.state, and announces the change.
+func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
+	if limits == nil {
+		return
+	}
+	self.storage.stateLock.Lock()
+	self.storage.limits.limits = limits
+	self.storage.stateLock.Unlock()
+	mode, holderId, holderName := self.storageModeAndHolder()
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode = string(mode)
+		record.LastHolderId = holderId
+		record.LastHolder = holderName
+	}); err != nil && !errors.Is(err, errStorageStateNoNetwork) {
+		self.log.Warningf("[storage]the last mode was not kept: %s", err)
+	}
+	self.StorageChanged()
+}
+
+// Sets who holds the network store (storage-network-store's seam, once a join verifies): nil reads no store indexer.
+func (self *Sidecar) setStorageHolderSource(source func() (*Id, string, bool)) {
+	self.storage.stateLock.Lock()
+	self.storage.limits.holderSource = source
+	self.storage.stateLock.Unlock()
+	self.StorageChanged()
+}
+
+// Asks api for the limits now, keeping its answer.
+func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) error {
+	if api == nil {
+		return errors.New("storage limits: no api")
+	}
+	limits, err := api.Limits(ctx)
+	if err != nil {
+		return err
+	}
+	self.setStorageLimits(limits)
+	return nil
+}
+
+// The refresh interval.
+func (self *Sidecar) storageLimitsRefreshInterval() time.Duration {
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsRefreshInterval {
+		return storage.Device.LimitsRefreshInterval
+	}
+	return DefaultSidecarStorageSettings().Device.LimitsRefreshInterval
+}
+
+// Asks api at once and then each refresh interval, until ctx ends, calling after, if any, once each answer is kept. A
+// failed ask keeps the last answer.
+func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {
+	for {
+		if err := self.refreshStorageLimits(ctx, api); err != nil && ctx.Err() == nil {
+			self.log.Infof("[storage]limits not refreshed: %s", err)
+		} else if err == nil && after != nil {
+			after()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-self.clock.After(self.storageLimitsRefreshInterval()):
+		}
+	}
+}
+
+// The device's storage mode (see the file's comment).
+func (self *Sidecar) StorageMode() StorageMode {
+	mode, _, _ := self.storageModeAndHolder()
+	return mode
+}
+
+// The mode, and the holder's sidecar_id and config device name outside hosted.
+func (self *Sidecar) storageModeAndHolder() (StorageMode, *Id, string) {
+	self.storage.stateLock.Lock()
+	limits := self.storage.limits.limits
+	holderSource := self.storage.limits.holderSource
+	self.storage.stateLock.Unlock()
+	if limits == nil {
+		record, err := self.storageStateRecord()
+		if err != nil || record.LastMode == "" {
+			return StorageModeHosted, nil, ""
+		}
+		mode := StorageMode(record.LastMode)
+		if mode == StorageModeHosted {
+			return mode, nil, ""
+		}
+		return mode, record.LastHolderId, record.LastHolder
+	}
+	if limits.Tier != storageTierCommunity {
+		return StorageModeHosted, nil, ""
+	}
+	if holderSource != nil {
+		if holderId, holderName, ok := holderSource(); ok && holderId != nil {
+			id := *holderId
+			return StorageModeNetwork, &id, holderName
+		}
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return StorageModeIsland, nil, ""
+	}
+	id := identity.SidecarId
+	return StorageModeIsland, &id, self.storageThisDeviceName()
+}
+
+// This device's config device name, "" where it carries none or the config is not read yet.
+func (self *Sidecar) storageThisDeviceName() string {
+	devices, err := self.Devices()
+	if err != nil {
+		return ""
+	}
+	for _, device := range devices {
+		if device.This {
+			return device.Name
+		}
+	}
+	return ""
+}
