@@ -866,7 +866,9 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 		},
 	}
 	seenNumbers := map[protoreflect.FieldNumber]bool{}
-	publicKey := testSocketTicketPrivateKey.Public().(ed25519.PublicKey)
+	// a claim is signed by the sidecar's identity key, through the signing seam
+	identityKey := testSigningKeyFromSeed(testSocketTicketPrivateKey.Seed())
+	publicKey := identityKey.PublicKey()
 	claimType := bridge.SignedType_SIGNED_SOCKET_REGISTRATION
 	for _, claim := range claims {
 		body, err := proto.Marshal(claim)
@@ -875,7 +877,7 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 		}
 		encoded, err := proto.Marshal(&bridge.Signed{
 			Body:      body,
-			Signature: ed25519.Sign(testSocketTicketPrivateKey, bridge.SignedBytes(SocketRegistrationPurpose, claimType, body)),
+			Signature: identityKey.Sign(SocketRegistrationPurpose, claimType, body),
 			Type:      uint32(claimType),
 		})
 		if err != nil {
@@ -886,7 +888,7 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 		if err := proto.Unmarshal(encoded, signed); err != nil {
 			t.Fatal(err)
 		}
-		if err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+		if err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgSigning, publicKey); err != nil {
 			t.Fatal(err)
 		}
 		parsed := &protocol.SocketRegistrationClaim{}
