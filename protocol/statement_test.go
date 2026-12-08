@@ -116,7 +116,7 @@ func TestBridgeAliasShowsNoShareTarget(t *testing.T) {
 func TestRecoverySignedStatementsVerifyFromTheirRow(t *testing.T) {
 	key := testSigningKey(bytes.Repeat([]byte{0x66}, bridge.SigningSeedByteCount))
 	publicKey := key.PublicKey()
-	publicKeySha256 := sha256.Sum256(publicKey)
+	publicKeySha256 := bridge.SigningPublicKeyHash(publicKey)
 	memberId := bytes.Repeat([]byte{0x04}, 16)
 	sidecarId := bytes.Repeat([]byte{0x05}, 16)
 	header := &bridge.StatementHeader{
@@ -174,7 +174,7 @@ func TestRecoverySignedStatementsVerifyFromTheirRow(t *testing.T) {
 		{name: "AuthorityProposal", signedType: bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, statement: proposal},
 		{name: "AuthorityCosign", signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, statement: cosign},
 	}
-	otherKeySha256 := sha256.Sum256(bytes.Repeat([]byte{0x08}, bridge.SigningPublicKeyByteCount))
+	otherKeySha256 := bridge.SigningPublicKeyHash(bytes.Repeat([]byte{0x08}, bridge.SigningPublicKeyByteCount))
 	for _, c := range cases {
 		body, err := proto.Marshal(c.statement)
 		if err != nil {

@@ -118,8 +118,11 @@ type computeServiceClientArgs struct {
 	BaseUrl     string
 	Credentials computeServiceCredentials
 	Settings    *InferSettings
-	// Nil: a client of the standard transport that follows no redirect, since a broker that redirects is not answering.
+	// Nil: a client that follows no redirect, since a broker that redirects is not answering, on a transport held to
+	// §6.9's rule for URnetwork's services under ServiceKeyExchange (service_tls.go).
 	HttpClient *http.Client
+	// The groups of that transport's TLS. Nil: DefaultServiceKeyExchangeSettings's.
+	ServiceKeyExchange *ServiceKeyExchangeSettings
 	// Nil reads real time.
 	Clock Clock
 	// Nil logs nothing.
@@ -161,7 +164,7 @@ func newComputeServiceClient(args *computeServiceClientArgs) (*ComputeServiceCli
 	client := args.HttpClient
 	if client == nil {
 		client = &http.Client{
-			Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true},
+			Transport: newServiceHttpTransport(serviceKeyExchangeGroups(args.ServiceKeyExchange)),
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -438,6 +441,8 @@ func newSidecarComputeServiceClient(sidecar *Sidecar) (*ComputeServiceClient, er
 		Settings:    settings,
 		Clock:       sidecar.clock,
 		Log:         sidecar.log,
+		// a compute host is URnetwork's (§6.9)
+		ServiceKeyExchange: sidecar.settings.ServiceKeyExchange,
 	})
 }
 
