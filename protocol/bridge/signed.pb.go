@@ -342,9 +342,8 @@ type Signed struct {
 	Webauthn  *WebAuthnEvidence `protobuf:"bytes,5,opt,name=webauthn,proto3" json:"webauthn,omitempty"` // a presence key's evidence: for Signed's own signature by a
 	// webauthn-es256 key, or, key_id set, §7.9's presence
 	// countersignature beside an identity key's
-	Type      uint32 `protobuf:"varint,6,opt,name=type,proto3" json:"type,omitempty"`                           // SignedType (§6.11)
-	PublicKey []byte `protobuf:"bytes,7,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // a double signing key (D-PROTO-27), where a verifier may hold only its hash;
-	// VerifySigned reads it only under SignedKeyAlgDouble
+	Type          uint32 `protobuf:"varint,6,opt,name=type,proto3" json:"type,omitempty"`                           // SignedType (§6.11)
+	PublicKey     []byte `protobuf:"bytes,7,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // a double signing key (D-PROTO-27), where a verifier may hold only its hash;
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

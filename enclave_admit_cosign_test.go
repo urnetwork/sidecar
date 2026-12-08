@@ -95,7 +95,7 @@ func TestEnclaveAdmitProposalCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityKeySha256 := sha256.Sum256(world.incarnation.publicKey())
+	identityKeySha256 := bridge.SigningPublicKeyHash(world.incarnation.publicKey())
 	row := testConfigProposalRow(world.net.log.State(), world.proposalId)
 	if !bytes.Equal(card.ProposalId, world.proposalId) || card.SidecarId != world.incarnation.sidecarId ||
 		!bytes.Equal(card.IdentityPublicKeySha256, identityKeySha256[:]) || card.SponsorMemberId != world.net.member ||

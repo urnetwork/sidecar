@@ -7,7 +7,6 @@ package evsservice
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"maps"
 	"net/http"
@@ -246,7 +245,7 @@ func TestSubscriptionsSkipAHolderTheProjectionDrops(t *testing.T) {
 	// the projection's newest state reads the repo with no readers
 	view := fixture.check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows:         sidecartest.FakeGkmAuthRows(&protocol.AclRepo{RepoId: fixture.check.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL}),
-		IdentityKeys: map[sidecar.Id][]byte{fixture.check.signerId: fixture.check.signingKey.Public().(ed25519.PublicKey)},
+		IdentityKeys: map[sidecar.Id][]byte{fixture.check.signerId: checkTestPublicKey(fixture.check.signingKey)},
 	})
 	notifier := NewEvsHintNotifier(fixture.ctx, fixture.clock, fixture.host.Redis, fixture.host.Push, &fixedGateViews{networkId: fixture.check.networkId, view: view}, sidecar.NewNoopLogger())
 	leases, err := ReadLeases(fixture.ctx, fixture.host.Redis, fixture.check.repoId)
@@ -350,8 +349,8 @@ func TestSubscriptionsHintAWholeRepoLeaseInEveryEpoch(t *testing.T) {
 	fixture.check.auth = fixture.check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows: rows,
 		IdentityKeys: map[sidecar.Id][]byte{
-			fixture.check.signerId: fixture.check.signingKey.Public().(ed25519.PublicKey),
-			fixture.check.otherId:  fixture.check.otherKey.Public().(ed25519.PublicKey),
+			fixture.check.signerId: checkTestPublicKey(fixture.check.signingKey),
+			fixture.check.otherId:  checkTestPublicKey(fixture.check.otherKey),
 		},
 		RepoReaders: map[sidecar.Id][]sidecar.Id{repoId: {fixture.check.signerId}},
 		RepoWriters: map[sidecar.Id][]sidecar.Id{repoId: {fixture.check.signerId}},

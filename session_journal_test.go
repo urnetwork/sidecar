@@ -106,13 +106,13 @@ func (self *testSessionJournalWorld) stored() (map[sidecar.Id]*protocol.SessionE
 		switch entry.Kind() {
 		case sidecar.RecordKindSessionEntry:
 			body := &protocol.SessionEntryBody{}
-			if err := proto.Unmarshal(entry.Body, body); err != nil {
+			if err := proto.Unmarshal(entry.BodyBytes(), body); err != nil {
 				self.t.Fatalf("a node's body: %v", err)
 			}
 			nodes[sidecar.Id(body.GetNodeId())] = body
 		case sidecar.RecordKindSessionBlob:
 			body := &protocol.SessionBlobBody{}
-			if err := proto.Unmarshal(entry.Body, body); err != nil {
+			if err := proto.Unmarshal(entry.BodyBytes(), body); err != nil {
 				self.t.Fatalf("a blob's body: %v", err)
 			}
 			blobs[entry.EntryId] = body

@@ -142,7 +142,7 @@ func (self *testSafetyDecisionSigner) SignAutoDecision(request *StoredApprovalRe
 	return proto.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: testRecordSigningKey(self.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	})
 }

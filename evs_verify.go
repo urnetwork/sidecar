@@ -1161,7 +1161,7 @@ func (self *EvsVerifier) AcceptReseed(signedBytes []byte, repoId Id, refId Id, h
 		return fmt.Errorf("%w: a reseed by a non-admin", ErrEvsStatementRefused)
 	}
 	identityKey := state.IdentityKey(signerId)
-	if err := bridge.VerifySigned(signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return fmt.Errorf("%w: a reseed's signature: %w", ErrEvsStatementRefused, err)
 	}
 	chain, err := EvsChainFromBytes(head.GetChain())

@@ -49,7 +49,7 @@ func VerifyBaseKeylessDigest(entry *AuthEntry, signerPublicKey []byte, rowsSha25
 	if err := proto.Unmarshal(entry.GetBody(), signed); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBaseRefused, err)
 	}
-	if err := VerifySigned(signed, SignedPurposeAuthority, SignedType_SIGNED_PROJECTION_HEADER, SignedKeyAlgEd25519, signerPublicKey); err != nil {
+	if err := VerifySigned(signed, SignedPurposeAuthority, SignedType_SIGNED_PROJECTION_HEADER, SignedKeyAlgSigning, signerPublicKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBaseRefused, err)
 	}
 	header := &ProjectionHeader{}
