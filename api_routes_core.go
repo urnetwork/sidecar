@@ -16,13 +16,17 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The token exchange's format values (§7.8, RFC 8693).
@@ -450,6 +454,40 @@ func (self *SidecarApi) GetIdentityByClient(ctx context.Context, clientId Id) (*
 	}
 	record.Bindings = nil
 	return record, nil
+}
+
+// GET /sidecar/signing-key's answer: the key's bytes, standard base64 in JSON.
+type sidecarSigningKeyReply struct {
+	SigningKey []byte `json:"signing_key"`
+}
+
+// GET /sidecar/signing-key/<hex hash> (§5.15; owner decision 821; D-TEAM-44): the whole signing key some admission,
+// binding or base of the caller's network names, by its bridge.SigningKeyHash. The answer is held to the hash here,
+// so api stays untrusted for it; a 404, a hash no key of the network has, is ErrSigningKeyUnknown beside the
+// *SidecarApiError. Never the packet path.
+func (self *SidecarApi) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	route := "GET /sidecar/signing-key/<hash>"
+	if keyHash == ([bridge.SigningKeyHashSize]byte{}) {
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &sidecarSigningKeyReply{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     route,
+		operation: "signing_key",
+		method:    "GET",
+		url:       self.settings.ApiUrl + "/sidecar/signing-key/" + hex.EncodeToString(keyHash[:]),
+		bearer:    true,
+	}, nil, reply)
+	if signingKeyApiUnknown(err) {
+		return nil, errors.Join(err, ErrSigningKeyUnknown)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !signingKeyHashes(reply.SigningKey, keyHash) {
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
+	}
+	return reply.SigningKey, nil
 }
 
 // The record of reply about sidecarId, refusing one with no identity key or status.
