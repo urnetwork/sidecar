@@ -690,6 +690,14 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 	case gkmRepoStateReseed:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_KEYING ||
 			state == protocol.EvsRepoState_EVS_REPO_DELETED && self.engine.host.GatesOrClosed().Reseed()
+	case gkmRepoStateMigration:
+		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_KEYING ||
+			state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+			state == protocol.EvsRepoState_EVS_REPO_DELETED && self.engine.host.GatesOrClosed().Reseed()
+	case gkmRepoStateActiveOrArriving:
+		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_ARRIVING
+	case gkmRepoStateArriving:
+		allowed = state == protocol.EvsRepoState_EVS_REPO_ARRIVING
 	}
 	if !allowed {
 		self.Forbidden()

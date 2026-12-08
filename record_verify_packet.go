@@ -201,7 +201,9 @@ type recordVerifyBody struct {
 // an agent-signed entry's agent signature, at version 2 or 3, under the key keys states for the header's writer.
 func recordVerifyOpeningBody(keys []*protocol.DisclosedKey, opening *protocol.Opening, settings *SidecarAgentSubkeySettings) *recordVerifyBody {
 	body := &recordVerifyBody{version: max(opening.GetVersion(), recordEntryVersion)}
-	opened, err := VerifyRecordOpening(opening)
+	// the packet's own bytes as a view: the commitment, the framing, the version-3 hash and the kind's caps stream
+	// through them, so a body past the working set is never copied (owner decision 815's follow-up 17)
+	opened, err := VerifyRecordOpeningSource(opening.GetHeader(), opening.GetSalt(), BlobOf(opening.GetBody()), opening.GetVersion())
 	if err != nil {
 		return body
 	}
@@ -211,11 +213,12 @@ func recordVerifyOpeningBody(keys []*protocol.DisclosedKey, opening *protocol.Op
 	}
 	var identityPublicKey []byte
 	if _, signed, err := recordSignedHeader(opening.GetHeader()); err == nil && bytes.Equal(signed.GetSignerId(), opened.Header.Header.GetWriterSidecarId()) {
-		if key := recordDisclosedKeyFor(keys, signed); key != nil && bridge.SignedKeyAlg(key.GetAlg()) == bridge.SignedKeyAlgEd25519 {
+		if key := recordDisclosedKeyFor(keys, signed); key != nil && bridge.SignedKeyAlg(key.GetAlg()) == bridge.SignedKeyAlgSigning {
 			identityPublicKey = key.GetPublicKey()
 		}
 	}
-	message, provenance, err := opened.KindBody(identityPublicKey, settings)
+	read := defaultSidecarRecordSettings()
+	source, provenance, err := opened.KindBodySource(identityPublicKey, settings, read)
 	switch {
 	case errors.Is(err, ErrRecordOpeningVersion):
 		body.generic = true
@@ -226,8 +229,13 @@ func recordVerifyOpeningBody(keys []*protocol.DisclosedKey, opening *protocol.Op
 		body.provenance = provenance
 		body.failure = "its agent's signature does not verify"
 	default:
-		body.message = message
 		body.provenance = provenance
+		// the message whole only within the working set: step 6 parses an approval's alone, which its caps keep small
+		if source.Size() <= int64(read.ReadBodyByteCount) {
+			if message, err := RecordStreamBytes(source); err == nil {
+				body.message = message
+			}
+		}
 	}
 	return body
 }
@@ -243,10 +251,10 @@ func recordVerifyOpeningHeader(keys []*protocol.DisclosedKey, storedSigned []byt
 		return header, "its header is signed by another than its writer"
 	}
 	key := recordDisclosedKeyFor(keys, signed)
-	if key == nil || bridge.SignedKeyAlg(key.GetAlg()) != bridge.SignedKeyAlgEd25519 {
+	if key == nil || bridge.SignedKeyAlg(key.GetAlg()) != bridge.SignedKeyAlgSigning {
 		return header, "the packet states no identity key for its writer"
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, key.GetPublicKey()); err != nil {
+	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key.GetPublicKey()); err != nil {
 		return header, "its header's signature does not verify under the key the packet states"
 	}
 	return header, ""

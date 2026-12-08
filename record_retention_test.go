@@ -753,7 +753,7 @@ func TestRecordRetentionSetIsAPersonsAct(t *testing.T) {
 		proto.Unmarshal(signed.GetBody(), policy) != nil || policy.GetKeepDays() != 90 || !bytes.Equal(policy.GetLogId(), world.vaultId.Bytes()) {
 		t.Errorf("the entry's policy: %v", policy)
 	}
-	if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RETENTION_POLICY, bridge.SignedKeyAlgEd25519, device.key.Public().(ed25519.PublicKey)); err != nil {
+	if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RETENTION_POLICY, bridge.SignedKeyAlgSigning, device.key.Public().(ed25519.PublicKey)); err != nil {
 		t.Errorf("the policy's signature: %v", err)
 	}
 	// lengthening, and ending expiry, need no confirmation

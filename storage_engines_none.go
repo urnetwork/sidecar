@@ -14,8 +14,10 @@ type StorageFs interface {
 	storageFsNone()
 }
 
+// Stands where the ServiceHost would: this leg has none, and nothing here makes one.
 type storageEnginesNoHost struct{}
 
+// Stands where an HttpEngine would: nothing implements it, so its only value is nil.
 type storageEnginesNoEngine interface {
 	storageEngineNone()
 }

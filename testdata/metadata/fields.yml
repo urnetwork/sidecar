@@ -556,6 +556,7 @@ fields:
   Signed.signature: api-7
   Signed.webauthn: api-7
   Signed.type: api-7
+  Signed.public_key: api-7
   WebAuthnEvidence.authenticator_data: api-7
   WebAuthnEvidence.client_data_json: api-7
   WebAuthnEvidence.key_id: api-7
