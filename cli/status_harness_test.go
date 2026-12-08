@@ -140,7 +140,7 @@ func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
 	}
 	out := stdout.String()
 	for _, line := range []string{
-		"skills:     codex in your own files, 2 installed (sidecar, sidecar-support)\n",
+		"skills:     shared skills in your own files, 2 installed (sidecar, sidecar-support)\n",
 		"skills:     codex in project \"example\", 0 installed, differs from this release (sidecar)\n",
 	} {
 		if !strings.Contains(out, line) {
@@ -162,7 +162,7 @@ func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "status"}); code != urExitOk {
 		t.Fatalf("status exited %d: %s", code, stderr.String())
 	}
-	const different = "skills:     codex in your own files, 1 installed (sidecar-support), differs from this release (sidecar)\n"
+	const different = "skills:     shared skills in your own files, 1 installed (sidecar-support), differs from this release (sidecar)\n"
 	if !strings.Contains(stdout.String(), different) {
 		t.Errorf("different plain file: %s", stdout.String())
 	}

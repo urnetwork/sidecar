@@ -497,21 +497,21 @@ func TestInstallHarnessWritesTelemetry(t *testing.T) {
 	}
 }
 
-// Cursor documents no exporter, so its install says so and draws no pair; a project install takes no token, since its
-// files are committed; and with model calls off no install writes exporter settings.
+// Grok Build's Cursor setup documents no exporter, so its install says so and draws no pair; a project install takes no
+// token, since its files are committed; and with model calls off no install writes exporter settings.
 func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 	none := filepath.Join(shortTestDirectory(t), "none")
 
 	home, state := t.TempDir(), t.TempDir()
 	cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
-		t.Fatalf("cursor: exit %d", code)
+		t.Fatalf("grok: exit %d", code)
 	}
-	if !strings.Contains(tty.written.String(), "cursor documents no OpenTelemetry exporter setting") {
-		t.Errorf("cursor's install says nothing of it:\n%s", tty.written.String())
+	if !strings.Contains(tty.written.String(), "Cursor's compatible setup documents no OpenTelemetry exporter setting") {
+		t.Errorf("grok's install says nothing of it:\n%s", tty.written.String())
 	}
 	if _, err := os.Stat(mcp.HarnessTelemetryPath(state)); !os.IsNotExist(err) {
-		t.Errorf("cursor's install drew a pair: %v", err)
+		t.Errorf("grok's install drew a pair: %v", err)
 	}
 
 	home, state = t.TempDir(), t.TempDir()

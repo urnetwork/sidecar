@@ -92,7 +92,8 @@ func TestHarnessInstalledSkillStatusReadsPlainFiles(t *testing.T) {
 	}
 	wantInstalled := []string{sidecar.SkillName, sidecar.SupportSkillName}
 	status := testHarnessSkillStatus(t, args)
-	if status.Harness != args.Harness || status.Project != "" || !slices.Equal(status.Installed, wantInstalled) || len(status.Changed)+len(status.Different)+len(status.Missing) != 0 {
+	// codex shares ~/.agents with another harness's install, so the row with no seal names no harness
+	if status.Harness != "" || status.Project != "" || !slices.Equal(status.Installed, wantInstalled) || len(status.Changed)+len(status.Different)+len(status.Missing) != 0 {
 		t.Fatalf("home with no seal: %+v", status)
 	}
 
@@ -203,7 +204,12 @@ func TestHarnessInstalledSkillStatusBindsSealFilename(t *testing.T) {
 		rows := InspectHarnessSkills(context.Background(), args.Home, args.UrPath, args.StateDirectory, args.Ingest)
 		var projects, homes int
 		for _, row := range rows {
-			if row.Harness != args.Harness || !slices.Equal(row.Installed, []string{sidecar.SkillName}) || len(row.Changed)+len(row.Different)+len(row.Missing) != 0 {
+			// the home's row has no seal, and codex shares ~/.agents with another harness's install, so it names none
+			wantHarness := args.Harness
+			if row.Project == "" {
+				wantHarness = ""
+			}
+			if row.Harness != wantHarness || !slices.Equal(row.Installed, []string{sidecar.SkillName}) || len(row.Changed)+len(row.Different)+len(row.Missing) != 0 {
 				t.Fatalf("unexpected skill status: %+v", row)
 			}
 			switch row.Project {
