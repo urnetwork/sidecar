@@ -24,7 +24,8 @@
 // What production lacks (K-112, the owner's and Chutes'): the approved account and technical authorities, the account
 // and its unit, the funding rail and rules, the price and billing contract that puts a call's worst case and its usage
 // in the account's unit, and a durable store. No engine installs any of them yet (ComputeEngine.chutesUsdcAccount), so
-// every Chutes call is refused capacity, reason provider, and nothing is reserved.
+// every Chutes call is refused capacity, reason provider, nothing is reserved, and the gate's answer to a catalog
+// boundary (ComputeEngine.ChutesUsdcGateUntil) passes no Chutes line.
 //
 // An account is safe for concurrent use: it holds nothing that changes, and its sources, verifiers and store must be
 // safe.
@@ -288,4 +289,19 @@ func (self *ComputeEngine) chutesUsdcAccount() (*computeChutesUsdcAccount, error
 		now:    self.clock.Now,
 		policy: self.deps.Policy,
 	})
+}
+
+// Until when Chutes' production gate (K-112) passes for the line policy pins, for the compute host to install where a
+// catalog boundary asks it of each TEE provider a production policy pins (teep-m12b-catalog's per-provider
+// eligibility): the engine's account's gate answering (computeChutesUsdcGate.eligibleUntil), the earlier of the two
+// verified results' expiries within the policy's not_after. The zero time for any line but policy's own Chutes one,
+// and for every line while no deployment installs K-112's authorities and an account, as none does yet. Safe for
+// concurrent use.
+func (self *ComputeEngine) ChutesUsdcGateUntil(ctx context.Context, policy *sidecar.ComputePolicy,
+	provider *sidecar.ComputePolicyProvider) time.Time {
+	account, err := self.chutesUsdcAccount()
+	if err != nil {
+		return time.Time{}
+	}
+	return account.gate.eligibleUntil(ctx, policy, provider)
 }

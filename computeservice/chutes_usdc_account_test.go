@@ -589,6 +589,46 @@ func TestComputeChutesUsdcTeeCallRefusesWhatTheAccountCannotCheck(t *testing.T) 
 	}
 }
 
+// Admission and a catalog boundary judge Chutes alike: a synthetic call through the engine's route is admitted exactly
+// while the gate passes the line the catalog would list, and refused capacity, reason provider, while it passes none.
+func TestComputeChutesUsdcTeeCallAgreesWithTheCatalogLine(t *testing.T) {
+	world := newTestChutesUsdcTeeWorld(t, nil)
+	ref := world.ledger.ref
+	line := world.policy.Provider(string(ComputeProviderIdChutes))
+	invokedCount := 0
+	for i, state := range []struct {
+		account   computeUsdcAccountRef
+		technical computeUsdcAccountRef
+		fail      bool
+		eligible  bool
+	}{
+		{account: ref, technical: ref, eligible: true},
+		{account: ref},
+		{technical: ref},
+		{account: ref, technical: ref, fail: true},
+		{account: ref, technical: ref, eligible: true},
+	} {
+		world.authorities.account, world.authorities.technical = state.account, state.technical
+		world.authorities.technicalFail = state.fail
+		until := world.account.gate.eligibleUntil(world.fixture.ctx, world.policy, line)
+		recorder := world.call(testComputeId(fmt.Sprintf("chutes-call-%d", i+1)), "test-model-27b")
+		if !state.eligible {
+			if !until.IsZero() {
+				t.Fatalf("state %d: the line passed until %s", i, until)
+			}
+			world.requireCapacity(recorder, ComputeChutesUsdcCapacityProvider, invokedCount)
+			continue
+		}
+		invokedCount++
+		if !until.Equal(world.authorities.accountExpires) {
+			t.Fatalf("state %d: the line passed until %s, want the results' %s", i, until, world.authorities.accountExpires)
+		}
+		if recorder.Code != http.StatusOK || len(world.invokedRequestIds) != invokedCount {
+			t.Fatalf("state %d: an eligible line's call answered %d %s", i, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
 // The engine's own account, under a current policy carrying Chutes' TEE line, admits no call and reserves nothing:
 // no deployment has installed K-112's authorities, an account or a store.
 func TestComputeChutesUsdcEngineAccountRefusesEveryCall(t *testing.T) {
@@ -640,6 +680,19 @@ func TestComputeChutesUsdcEngineAccountRefusesEveryCall(t *testing.T) {
 	}
 	if err := account.observeBalance(fixture.ctx, computeUsdcBalance{account: account.account(), units: 1, observedAt: fixture.clock.Now()}, nil); !errors.Is(err, errComputeUsdcInput) {
 		t.Fatalf("a balance for no configured account gave %v", err)
+	}
+}
+
+// The engine's gate, as the compute host installs it for a catalog boundary, passes no Chutes line under a current
+// policy carrying it: no deployment has installed K-112's authorities or an account.
+func TestComputeChutesUsdcEngineGateUntilPassesNoLine(t *testing.T) {
+	fixture := newComputeFixture(t, nil)
+	policy := testChutesUsdcTeePolicy(fixture.clock.Now())
+	if until := fixture.engine.ChutesUsdcGateUntil(fixture.ctx, policy, policy.Provider(string(ComputeProviderIdChutes))); !until.IsZero() {
+		t.Fatalf("the engine's gate passed Chutes' line until %s", until)
+	}
+	if until := fixture.engine.ChutesUsdcGateUntil(fixture.ctx, nil, nil); !until.IsZero() {
+		t.Fatalf("the engine's gate passed no line until %s", until)
 	}
 }
 

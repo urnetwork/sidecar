@@ -1,5 +1,10 @@
 // Chutes production eligibility under K-112. The account verifier and technical gate independently attest to
 // the configured production account. The signed TEE policy separately authorizes publication of its model rows.
+//
+// Three boundaries ask it, each answering from both checks on the clock read after each: before a production policy is
+// signed (qualified) or published (eligible, over the policy's signed bytes); at each catalog boundary under a
+// production policy (eligibleUntil, the instant the earlier result or the policy expires); and for each new call
+// (chutes_usdc_account.go's admission).
 
 package computeservice
 
@@ -42,23 +47,55 @@ func (self computeChutesUsdcGate) qualified(ctx context.Context, provider *sidec
 // Rechecks the two independent bindings and any signed policy expiry after the blocking checks.
 func (self computeChutesUsdcGate) qualifiedAt(ctx context.Context, provider *sidecar.ComputePolicyProvider,
 	startedAt time.Time, policyExpiresAt time.Time) bool {
+	return !self.qualifiedUntil(ctx, provider, startedAt, policyExpiresAt).IsZero()
+}
+
+// The exclusive instant until which the two independent bindings qualify provider: the earlier of the verified
+// account's and technical result's expiries, cut to policyExpiresAt where one is set, once both checks pass on the
+// clock read after each. The zero time where either check refuses or binds another account, the clock steps back,
+// ctx ends, or the policy expires first. Never zero once both pass, since each expiry is after the last clock read.
+func (self computeChutesUsdcGate) qualifiedUntil(ctx context.Context, provider *sidecar.ComputePolicyProvider,
+	startedAt time.Time, policyExpiresAt time.Time) time.Time {
 	if !computeChutesUsdcGateCurrent(ctx, startedAt, startedAt, policyExpiresAt) ||
 		self.account.provider != ComputeProviderIdChutes || !self.account.valid() ||
 		provider == nil || provider.Id != string(ComputeProviderIdChutes) || len(provider.Models) == 0 ||
 		self.verifyAccount == nil || self.verifyTechnicalGate == nil {
-		return false
+		return time.Time{}
 	}
 
 	accountEvidence, err := self.verifyAccount(ctx, self.account, startedAt)
 	accountCheckedAt := self.now()
 	if err != nil || !computeChutesUsdcGateCurrent(ctx, startedAt, accountCheckedAt, policyExpiresAt) ||
 		!accountEvidence.currentFor(self.account, accountCheckedAt) {
-		return false
+		return time.Time{}
 	}
 	technicalEvidence, err := self.verifyTechnicalGate(ctx, self.account, provider, accountCheckedAt)
 	finishedAt := self.now()
-	return err == nil && computeChutesUsdcGateCurrent(ctx, accountCheckedAt, finishedAt, policyExpiresAt) &&
-		accountEvidence.currentFor(self.account, finishedAt) && technicalEvidence.currentFor(self.account, finishedAt)
+	if err != nil || !computeChutesUsdcGateCurrent(ctx, accountCheckedAt, finishedAt, policyExpiresAt) ||
+		!accountEvidence.currentFor(self.account, finishedAt) || !technicalEvidence.currentFor(self.account, finishedAt) {
+		return time.Time{}
+	}
+	until := accountEvidence.expiresAt
+	if technicalEvidence.expiresAt.Before(until) {
+		until = technicalEvidence.expiresAt
+	}
+	if !policyExpiresAt.IsZero() && policyExpiresAt.Before(until) {
+		until = policyExpiresAt
+	}
+	return until
+}
+
+// Until when the gate qualifies Chutes for the line policy pins, in the form a catalog boundary asks of each TEE
+// provider a production policy pins (teep-m12b-catalog's per-provider eligibility): the earlier of the two verified
+// results' expiries, within the policy's not_after. The zero time where policy is nil, provider is not policy's own
+// Chutes line, or the gate does not qualify it now. The caller verified policy and reads its own clock after this
+// answers, so a row it lists never outlives the instant answered.
+func (self computeChutesUsdcGate) eligibleUntil(ctx context.Context, policy *sidecar.ComputePolicy,
+	provider *sidecar.ComputePolicyProvider) time.Time {
+	if self.now == nil || policy == nil || provider == nil || provider != policy.Provider(string(ComputeProviderIdChutes)) {
+		return time.Time{}
+	}
+	return self.qualifiedUntil(ctx, provider, self.now(), policy.NotAfter())
 }
 
 // A timed check may proceed on the same or a later clock sample before the applicable policy expiry.
