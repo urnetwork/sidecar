@@ -1,0 +1,316 @@
+//go:build !ios_extension && !sidecar_http
+
+// Prepares the device's evidence and one-use handoff for an admitted TEE call
+// (DESIGN-COMPUTE §5.5, §5.7 and §6.6). The device reads aggregate evidence
+// through its tunnel. The broker's authenticated prepare supplies only the
+// instance keys and invocation nonces. Broker serialization, response
+// authentication and an active remote-work ticket at invoke are prerequisites
+// for registering the remote path.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"math/big"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The immutable signed selection behind one admitted call. Resolved endpoint
+// paths contain only the provider model ID pinned by that policy.
+type inferTeeScope struct {
+	policy          *ComputePolicy
+	provider        string
+	model           string
+	name            string
+	providerModelId string
+	label           ComputeLabel
+	floor           ComputeLabel
+	binding         AttestScheme
+	envelope        string
+	evidence        ComputePolicyTeeEndpoint
+	instanceList    ComputePolicyTeeEndpoint
+	invoke          ComputePolicyTeeEndpoint
+	invokeHeaders   []string
+}
+
+// Resolves a router selection before any evidence or broker access.
+func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope, error) {
+	if call == nil || call.Request == nil || call.Entry == nil || call.Entry.Kind != InferCatalogKindTee || settings == nil {
+		return nil, newInferError(InferErrorTeeUnverified, "TEE admission requires a TEE catalog call")
+	}
+	entry := call.Entry
+	policy := call.Policy
+	if policy == nil || len(policy.signature) == 0 || len(policy.document) == 0 || entry.Unavailable != "" ||
+		!entry.matchesPolicyModel() || entry.policyChanged(policy) {
+		return nil, newInferError(InferErrorTeeUnverified, "the call has no matching signed TEE selection")
+	}
+	if call.Name != entry.Name(call.Effort) || !slices.Contains(entry.Efforts, call.Effort) ||
+		!entry.Label.Tee() || !entry.Label.Meets(call.Floor) {
+		return nil, newInferError(InferErrorTeeUnverified, "the call changes its TEE model or assurance floor")
+	}
+	provider := policy.Provider(entry.Provider)
+	if provider == nil || provider.Label != entry.Label || provider.Transport == nil || policy.DirectProvider(entry.Provider) != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the policy pins no TEE transport for the selected provider")
+	}
+	modelId := provider.ProviderModelId(entry.Model)
+	if modelId == "" || modelId != entry.Remote.ProviderModelId {
+		return nil, newInferError(InferErrorTeeUnverified, "the selected provider model differs from its policy pin")
+	}
+	transport := provider.Transport
+	if err := transport.check(provider, settings); err != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the signed TEE transport cannot be used by this device")
+	}
+	resolve := func(endpoint ComputePolicyTeeEndpoint) ComputePolicyTeeEndpoint {
+		endpoint.Path = strings.Replace(endpoint.Path, "{model}", modelId, 1)
+		return endpoint
+	}
+	return &inferTeeScope{
+		policy:          policy,
+		provider:        entry.Provider,
+		model:           entry.Model,
+		name:            call.Name,
+		providerModelId: modelId,
+		label:           entry.Label,
+		floor:           call.Floor,
+		binding:         AttestScheme(transport.BindingScheme),
+		envelope:        transport.Envelope,
+		evidence:        resolve(transport.Evidence),
+		instanceList:    resolve(transport.InstanceList),
+		invoke:          transport.Invoke,
+		invokeHeaders:   slices.Clone(transport.InvokeHeaders),
+	}, nil
+}
+
+// Requires the exact signed policy that admitted the call to remain current.
+func (self *inferTeeScope) checkPolicy(verifier *AttestVerifier) error {
+	current, err := verifier.policy()
+	if err != nil || current == nil || len(current.signature) == 0 || current.Version != self.policy.Version ||
+		!bytes.Equal(current.document, self.policy.document) || current.NotAfterMs <= verifier.clock.Now().UnixMilli() {
+		return newInferError(InferErrorTeeUnverified, "the signed TEE selection is no longer current")
+	}
+	return nil
+}
+
+// One independent evidence read. Copies of the admission share the same
+// atomic slot, so one caller can finish this admission and take a nonce.
+type inferTeeAdmission struct {
+	scope *inferTeeScope
+	state *atomic.Pointer[inferTeeAdmissionState]
+}
+
+// The source and scheme inputs owned by this evidence read.
+type inferTeeAdmissionState struct {
+	verifier        *AttestVerifier
+	evidence        *AttestChutesEvidence
+	nonce           []byte
+	evidenceExpires time.Time
+}
+
+// Reads the selected model's evidence over the device's own tunneled TLS.
+// The signed instance-list endpoint stays available for the broker prepare.
+func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *AttestVerifier) (*inferTeeAdmission, error) {
+	if ctx.Err() != nil {
+		return nil, inferErrorOf(ctx.Err())
+	}
+	if verifier == nil || verifier.dialer == nil || verifier.policy == nil || verifier.clock == nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the TEE admission has no device evidence tunnel")
+	}
+	scope, err := inferTeeScopeOf(call, verifier.settings)
+	if err != nil {
+		return nil, err
+	}
+	if err := scope.checkPolicy(verifier); err != nil {
+		return nil, err
+	}
+	if verifier.settings.PassLifetime <= 0 {
+		return nil, newInferError(InferErrorTeeUnverified, "the device has no TEE evidence lifetime")
+	}
+	evidenceExpires := verifier.clock.Now().Add(verifier.settings.PassLifetime)
+	nonce, err := verifier.Nonce()
+	if err != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the device could not create an evidence nonce")
+	}
+	target := url.URL{Scheme: "https", Host: scope.evidence.Host, Path: scope.evidence.Path}
+	target.RawQuery = url.Values{"nonce": []string{hex.EncodeToString(nonce)}}.Encode()
+	document, err := attestTunnelGet(ctx, verifier.dialer, target.String(), verifier.settings.ChutesEvidenceTimeout, verifier.settings.ChutesEvidenceMaxByteCount)
+	if ctx.Err() != nil {
+		return nil, inferErrorOf(ctx.Err())
+	}
+	if err != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the device could not read its pinned TEE evidence")
+	}
+	evidence, err := ParseAttestChutesEvidence(document, scope.providerModelId, verifier.settings)
+	if err != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence did not decode")
+	}
+	if err := scope.checkPolicy(verifier); err != nil {
+		return nil, err
+	}
+	if !verifier.clock.Now().Before(evidenceExpires) {
+		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired")
+	}
+	state := new(atomic.Pointer[inferTeeAdmissionState])
+	state.Store(&inferTeeAdmissionState{verifier: verifier, evidence: evidence, nonce: nonce, evidenceExpires: evidenceExpires})
+	return &inferTeeAdmission{scope: scope, state: state}, nil
+}
+
+// A candidate whose key was verified under the same provider-model selection.
+type inferTeeVerifiedCandidate struct {
+	instance inferTeePreparedInstance
+	pass     *AttestPass
+	expires  time.Time
+}
+
+// The local handoff to sealing and the eventual broker invoke. The broker
+// still needs to enforce the provider nonce's replay and lifetime rules.
+// The wire sender must recheck the policy and the deadline before sending.
+type inferTeeVerifiedInvocation struct {
+	scope       *inferTeeScope
+	instanceId  string
+	nonce       string
+	publicKey   []byte
+	attestation *protocol.AttestationResult
+	expires     time.Time
+}
+
+// Consumes the admission before checking an attempt. Only prepared records
+// with independent model evidence can supply the key used for this invoke.
+func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string) (*inferTeeVerifiedInvocation, error) {
+	if self == nil || self.state == nil || self.scope == nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the invoke has no device TEE admission")
+	}
+	state := self.state.Swap(nil)
+	if state == nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the TEE admission has already been used")
+	}
+	if ctx.Err() != nil {
+		return nil, inferErrorOf(ctx.Err())
+	}
+	scope := self.scope
+	if method != http.MethodPost || endpoint != scope.invoke || envelope != scope.envelope {
+		return nil, newInferError(InferErrorTeeUnverified, "the invoke differs from the signed TEE transport")
+	}
+	if err := scope.checkPolicy(state.verifier); err != nil {
+		return nil, err
+	}
+	if !state.verifier.clock.Now().Before(state.evidenceExpires) {
+		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired")
+	}
+	listed := state.evidence.InstanceIds()
+	// A failed evidence fetch leaves the instance in the provider's list and
+	// cannot shrink the independent coverage denominator.
+	listed = append(listed, state.evidence.FailedInstanceIds...)
+	listed = append(listed, state.evidence.ExcludedInstanceIds...)
+	candidates, err := inferTeePrepareCandidates(listed, prepared)
+	if err != nil {
+		return nil, err
+	}
+
+	passing := make([]inferTeeVerifiedCandidate, 0, len(candidates))
+	provider := scope.policy.Provider(scope.provider)
+	scopeExpires := attestEarlier(state.evidenceExpires, time.UnixMilli(scope.policy.NotAfterMs))
+	var failedChecks []string
+	for _, candidate := range candidates {
+		if ctx.Err() != nil {
+			return nil, inferErrorOf(ctx.Err())
+		}
+		pass, err := state.verifier.Verify(ctx, &AttestEvidence{
+			Provider: scope.provider, InstanceId: candidate.InstanceId, Chutes: state.evidence,
+		}, scope.binding, &AttestExpected{
+			Nonce: state.nonce, Model: scope.model, E2ePublicKey: candidate.E2ePublicKey,
+		})
+		if err != nil {
+			for _, check := range AttestChecksOf(err) {
+				if !slices.Contains(failedChecks, check) {
+					failedChecks = append(failedChecks, check)
+				}
+			}
+			continue
+		}
+		if !scope.matchesPass(pass, candidate) {
+			continue
+		}
+		profile := provider.Profile(pass.Result.GetProfileId())
+		if profile != nil {
+			expires := attestEarlier(scopeExpires, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs)))
+			passing = append(passing, inferTeeVerifiedCandidate{instance: candidate, pass: pass, expires: expires})
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, inferErrorOf(ctx.Err())
+	}
+	required := len(listed)/2 + len(listed)%2
+	passing = inferTeeCurrentCandidates(passing, state.verifier.clock.Now())
+	if len(passing) < required {
+		if len(failedChecks) > 0 {
+			return nil, newInferError(InferErrorTeeUnverified, "verified %d of %d independently listed TEE instances, need %d (%s)",
+				len(passing), len(listed), required, strings.Join(failedChecks, ", "))
+		}
+		return nil, newInferError(InferErrorTeeUnverified, "verified %d of %d independently listed TEE instances, need %d",
+			len(passing), len(listed), required)
+	}
+	selected, err := inferTeeChooseCandidate(passing)
+	if err != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance")
+	}
+	invocation := &inferTeeVerifiedInvocation{
+		scope: scope, instanceId: selected.instance.InstanceId, nonce: selected.instance.Nonces[0],
+		publicKey: selected.instance.E2ePublicKey, attestation: selected.pass.ResultCopy(), expires: selected.expires,
+	}
+	if err := scope.checkPolicy(state.verifier); err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, inferErrorOf(ctx.Err())
+	}
+	now := state.verifier.clock.Now()
+	if !now.Before(selected.expires) || len(inferTeeCurrentCandidates(passing, now)) < required {
+		return nil, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing")
+	}
+	return invocation, nil
+}
+
+// Holds verification to the scope and key that the device admitted.
+func (self *inferTeeScope) matchesPass(pass *AttestPass, candidate inferTeePreparedInstance) bool {
+	if pass == nil || pass.Result == nil || pass.OneUse || pass.Scheme != self.binding {
+		return false
+	}
+	result := pass.Result
+	label := ComputeLabel(result.GetLabel())
+	key := sha256.Sum256(candidate.E2ePublicKey)
+	return result.GetPolicyVersion() == self.policy.Version && result.GetProvider() == self.provider &&
+		result.GetProviderModelId() == self.providerModelId && result.GetInstanceId() == candidate.InstanceId &&
+		result.GetScheme() == string(self.binding) && label == self.label && label.Meets(self.floor) &&
+		pass.KeySha256 == key && bytes.Equal(result.GetKeySha256(), key[:])
+}
+
+// Drops candidates whose evidence, profile, pass or signed policy has expired.
+func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.Time) []inferTeeVerifiedCandidate {
+	return slices.DeleteFunc(candidates, func(candidate inferTeeVerifiedCandidate) bool {
+		return !now.Before(candidate.expires)
+	})
+}
+
+// Selects uniformly among current verified instances. The broker's load hints
+// have no signed bounds that preserve a chance of picking each instance.
+func inferTeeChooseCandidate(candidates []inferTeeVerifiedCandidate) (inferTeeVerifiedCandidate, error) {
+	if len(candidates) == 1 {
+		return candidates[0], nil
+	}
+	draw, err := rand.Int(rand.Reader, big.NewInt(int64(len(candidates))))
+	if err != nil {
+		return inferTeeVerifiedCandidate{}, err
+	}
+	return candidates[draw.Int64()], nil
+}
