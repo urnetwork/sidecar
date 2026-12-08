@@ -79,3 +79,53 @@ func TestUrSupportStateReadsTheHostedClientsReleaseGate(t *testing.T) {
 	}
 	t.Fatal("support.state is not registered")
 }
+
+// A network support policy for the hosted client's control-method fixture.
+type testUrSupportNetwork sidecar.SupportNetworkSettings
+
+// Reads the fixture's network policy.
+func (self *testUrSupportNetwork) SupportNetwork() (*sidecar.SupportNetworkSettings, error) {
+	return (*sidecar.SupportNetworkSettings)(self), nil
+}
+
+// The daemon serves the hosted client's settings and passive wake as network-scoped reads.
+func TestUrSupportSettingsAndPassiveWakeUseTheHostedClient(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	client, err := running.Support()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetSources(&sidecar.SupportSources{
+		Network: &testUrSupportNetwork{Egress: sidecar.SupportEgressOn, Agents: true},
+	})
+	if err := client.SetPersonKey(&sidecar.SupportPersonKey{Agents: false, AgentLogs: true}); err != nil {
+		t.Fatal(err)
+	}
+	methods := map[string]*sidecar.DaemonMethod{}
+	for _, method := range urDaemonMethods("default", &testUrDaemonTarget{}, osKeyStoreKeyFile, nil) {
+		methods[method.Name] = method
+	}
+	for _, name := range []string{urMethodSupportSettings, urMethodSupportWake} {
+		if method := methods[name]; method == nil || !method.Network || method.Confirm {
+			t.Fatalf("%s registration = %+v", name, method)
+		}
+	}
+	call := &sidecar.DaemonCall{Sidecar: running}
+	settings, err := methods[urMethodSupportSettings].Handler(world.ctx, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(encoded); got != `{"agents":false,"agent_logs":true,"network_agents":true,"network_logs":false}` {
+		t.Fatalf("support.settings: %s", got)
+	}
+	wake, err := methods[urMethodSupportWake].Handler(world.ctx, call)
+	want := sidecar.SupportWakeView{Code: sidecar.SupportStateReleaseOff, Message: sidecar.ErrSupportUnavailable.Error()}
+	if got, ok := wake.(*sidecar.SupportWakeView); err != nil || !ok || got == nil || *got != want {
+		t.Fatalf("support.wake = %+v, %v, want %+v", wake, err, want)
+	}
+}

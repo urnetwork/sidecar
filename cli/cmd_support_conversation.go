@@ -25,7 +25,8 @@
 //	ur support set [--agents=<on|off>] [--agent-logs=<on|off>] [--network=<net>]
 //	    the person's support key, set only on /dev/tty, refused to a caller under a harness (§28.6)
 //
-// The SDK also reads support.state for the person's readiness and the client's observation of service reachability.
+// support.state reports the person's readiness and the client's observation of service reachability. support.wake
+// reads the client's readiness gates without scheduling an outbound pass.
 // ur support logs and ur support export are cmd_support.go's. Until G-SUP-service passes, the release's switch is off:
 // send and report answer that support is reached through the app's form, nothing is posted, and the conversation the
 // other forms read stays empty (§28.21).
@@ -56,6 +57,7 @@ const (
 	urMethodSupportAgentSend   = "support.agent_send"
 	urMethodSupportDelete      = "support.delete"
 	urMethodSupportState       = "support.state"
+	urMethodSupportWake        = "support.wake"
 	urMethodSupportSettings    = "support.settings"
 	urMethodSupportSet         = "support.set"
 	urMethodSupportWatch       = "support.watch"
@@ -431,6 +433,17 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 			},
 		},
 		{
+			Name:    urMethodSupportWake,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				_, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return client.PassiveWakeView(), nil
+			},
+		},
+		{
 			Name:    urMethodSupportSettings,
 			Network: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -438,7 +451,7 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 				if err != nil {
 					return nil, err
 				}
-				return client.PersonKey()
+				return client.PersonSettings()
 			},
 		},
 		{

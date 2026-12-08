@@ -342,3 +342,158 @@ func TestSupportStateRefusesChangesDuringThePolicyRead(t *testing.T) {
 		}
 	}
 }
+
+// A manual client with an in-process transport, so the passive reads never need a listener.
+func newTestPassiveSupportWorld(t *testing.T) *testSupportWorld {
+	t.Helper()
+	clock := newSupportLogTestClock()
+	world := &testSupportWorld{
+		t: t, clock: clock, host: &testSupportHost{},
+		sources: &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2},
+	}
+	settings := DefaultSupportSettings()
+	settings.ServiceEnabled = true
+	store := newTestMemoryStore()
+	client, err := NewSupportClient(&SupportClientArgs{
+		Host: world.host, Settings: settings, Clock: clock, Sources: world.sources.all(), manual: true,
+		Store: func() (SidecarStore, error) { return store, nil },
+		HttpClient: &http.Client{Transport: testSupportStateTransport(func(_ *http.Request) (*http.Response, error) {
+			t.Error("unexpected support transport call")
+			return nil, errors.New("unexpected support transport call")
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	world.client = client
+	return world
+}
+
+// Network restrictions stay separate from the person's switches and close without a current verified policy.
+func TestSupportPersonSettingsProjectsTheNetworkRestrictions(t *testing.T) {
+	world := newTestPassiveSupportWorld(t)
+	person := SupportPersonKey{Agents: false, AgentLogs: true}
+	if err := world.client.SetPersonKey(&person); err != nil {
+		t.Fatal(err)
+	}
+	policy := func(network *SupportNetworkSettings) SupportNetworkSource {
+		return testSupportStateNetwork(func() (*SupportNetworkSettings, error) { return network, nil })
+	}
+	unread := testSupportStateNetwork(func() (*SupportNetworkSettings, error) { return nil, ErrComputePolicyUnread })
+	replaced := testSupportStateNetwork(func() (*SupportNetworkSettings, error) {
+		world.client.SetSources(&SupportSources{})
+		return defaultSupportNetworkSettings(), nil
+	})
+	for _, test := range []struct {
+		name   string
+		source SupportNetworkSource
+		agents bool
+		logs   bool
+	}{
+		{name: "verified defaults", source: policy(defaultSupportNetworkSettings()), agents: true, logs: true},
+		{name: "logs off", source: policy(&SupportNetworkSettings{Egress: SupportEgressOn, Agents: true}), agents: true},
+		{name: "agents off", source: policy(&SupportNetworkSettings{Egress: SupportEgressOn, Logs: true})},
+		{name: "persons only", source: policy(&SupportNetworkSettings{Egress: SupportEgressPersons, Agents: true, Logs: true})},
+		{name: "paused", source: policy(&SupportNetworkSettings{Egress: SupportEgressOn, Agents: true, Logs: true, Paused: true})},
+		{name: "unread policy", source: unread},
+		{name: "missing source"},
+		{name: "replaced source", source: replaced},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sources := world.sources.all()
+			sources.Network = test.source
+			world.client.SetSources(sources)
+			got, err := world.client.PersonSettings()
+			want := SupportSettingsView{SupportPersonKey: person, NetworkAgents: test.agents, NetworkLogs: test.logs}
+			if err != nil || got == nil || *got != want {
+				t.Fatalf("settings = %+v, %v, want %+v", got, err, want)
+			}
+		})
+	}
+}
+
+// A control wake reports the readiness reason without asking the installed credential provider to run.
+func TestSupportPassiveWakeSharesStateReasons(t *testing.T) {
+	world := newTestPassiveSupportWorld(t)
+	for _, test := range []struct {
+		state   SupportStateReason
+		release bool
+		host    bool
+		token   bool
+		network SupportNetworkSettings
+	}{
+		{state: SupportStateReleaseOff, network: SupportNetworkSettings{Egress: SupportEgressOn}},
+		{state: SupportStateNoHost, release: true, network: SupportNetworkSettings{Egress: SupportEgressOn}},
+		{state: SupportStateNoToken, release: true, host: true, network: SupportNetworkSettings{Egress: SupportEgressOn}},
+		{state: SupportStateOff, release: true, host: true, token: true, network: SupportNetworkSettings{Egress: SupportEgressOff}},
+		{state: SupportStatePaused, release: true, host: true, token: true, network: SupportNetworkSettings{Egress: SupportEgressOn, Paused: true}},
+		{release: true, host: true, token: true, network: SupportNetworkSettings{Egress: SupportEgressOn}},
+	} {
+		world.client.settings.ServiceEnabled = test.release
+		world.sources.network = &test.network
+		sources := world.sources.all()
+		if !test.host {
+			sources.Policy = nil
+		}
+		sources.Tokens = nil
+		if test.token {
+			sources.Tokens = testSupportStateToken(func(_ context.Context) (string, error) {
+				t.Fatal("passive readiness requested a token")
+				return "", nil
+			})
+		}
+		world.client.SetSources(sources)
+		state, err := world.client.State()
+		if err != nil || state == nil || state.Reason != test.state || state.Open != (test.state == "") || state.Reached {
+			t.Fatalf("state with %+v = %+v, %v", test, state, err)
+		}
+		code := test.state
+		if state.Open {
+			code = SupportWakeReadUnsupported
+		}
+		wake := world.client.PassiveWakeView()
+		if wake.Code != code || wake.Notifications != 0 || (wake.Message == "") != state.Open {
+			t.Fatalf("wake with %+v = %+v, want readiness code %s", test, wake, code)
+		}
+	}
+}
+
+// A daemon control wake observes readiness while a message and its attachment remain due for the ordinary loop.
+func TestSupportPassiveWakeNeverRunsTheDueOutbox(t *testing.T) {
+	world := newTestPassiveSupportWorld(t)
+	var requests atomic.Int64
+	world.client.service.client.Transport = testSupportStateTransport(func(_ *http.Request) (*http.Response, error) {
+		requests.Add(1)
+		return nil, errors.New("unexpected support transport call")
+	})
+	result, err := world.send(&SupportSendArgs{
+		Surface: SupportSurfacePerson, Text: "a queued support message",
+		Files: []*SupportFile{{Name: "detail.txt", Data: []byte("support fixture")}},
+	})
+	if err != nil || result == nil || result.Outcome != SupportOutcomeQueued {
+		t.Fatalf("Send = %+v, %v", result, err)
+	}
+	item, err := world.client.outboxItem(result.ClientRef)
+	if err != nil || item == nil || item.State != supportOutboxPending || item.FileCount != 1 || item.NextMillis > world.clock.Now().UnixMilli() {
+		t.Fatalf("due outbox = %+v, %v", item, err)
+	}
+	// Clear the ordinary wake from enqueueing before checking whether a control wake schedules a pass.
+	select {
+	case <-world.client.wake:
+	default:
+	}
+	wake := world.client.PassiveWakeView()
+	if wake.Code != SupportWakeReadUnsupported || wake.Notifications != 0 || requests.Load() != 0 {
+		t.Fatalf("wake = %+v; transport calls = %d", wake, requests.Load())
+	}
+	select {
+	case <-world.client.wake:
+		t.Fatal("a passive wake scheduled an outbound pass")
+	default:
+	}
+	item, err = world.client.outboxItem(result.ClientRef)
+	if err != nil || item == nil || item.State != supportOutboxPending || item.Attempts != 0 || item.FileCount != 1 {
+		t.Fatalf("outbox after passive wake = %+v, %v", item, err)
+	}
+}
