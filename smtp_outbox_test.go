@@ -15,7 +15,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"strings"
 	"sync"
@@ -33,12 +32,12 @@ import (
 // One device of the member: its sidecar id and identity key.
 type testOutboxDevice struct {
 	sidecarId sidecar.Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 }
 
 func newTestOutboxDevice() *testOutboxDevice {
-	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	return &testOutboxDevice{sidecarId: sidecar.NewId(), key: key}
+	sidecarId := sidecar.NewId()
+	return &testOutboxDevice{sidecarId: sidecarId, key: sidecartest.TestSigningKey("outbox device " + sidecarId.String())}
 }
 
 // §6.9's Signed by the device's identity key.
@@ -46,7 +45,7 @@ func (self *testOutboxDevice) sign(purpose string, signedType bridge.SignedType,
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -60,7 +59,7 @@ type testOutboxMember struct {
 func (self *testOutboxMember) admit(device *testOutboxDevice) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.devices[device.sidecarId] = device.key.Public().(ed25519.PublicKey)
+	self.devices[device.sidecarId] = device.key.PublicKey()
 }
 
 func (self *testOutboxMember) key(sidecarId sidecar.Id) ed25519.PublicKey {
