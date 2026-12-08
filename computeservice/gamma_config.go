@@ -9,8 +9,11 @@
 //	  method          gamma, paid by gamma's top-up: TAO bought, minted into the provider's deposit and spent whole at
 //	                  its service in one sitting (GAMMA-M12-07); or manual, a prepaid account at the provider under
 //	                  URnetwork's API key, which an operator tops up by card, TAO or USDC when the balance check pages and
-//	                  records with one command (GAMMA-M12-12), the landed ApiKey method (PROV-M12-05)
-//	  netuid          the provider's subnet; for manual, optional, kept for the day its subnet takes gamma
+//	                  records with one command (GAMMA-M12-12), the landed ApiKey method (PROV-M12-05). The method also
+//	                  names the balance check's page and the top-up's target (GammaTreasurySettings.Bounds, QD-1776): by
+//	                  default under 3 days of the provider's forecast and up to 7 for gamma, under 5 and up to 14 for
+//	                  manual
+//	  netuid         the provider's subnet; for manual, optional, kept for the day its subnet takes gamma
 //	  service_hotkey  gamma's S_P, from the provider's published service document
 //	  api_key_hotkey  gamma's K_P, URnetwork's API-key hotkey at the provider, one per provider and environment
 //	                  (D-GAMMA-1)

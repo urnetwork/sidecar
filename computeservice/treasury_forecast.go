@@ -14,6 +14,12 @@
 // raises the account to the settings' target (GAMMA-M12-10, GAMMA-M12-07, GAMMA-M12-12), which Lasts, Low and
 // TopUpNanoUsd answer.
 //
+// The page and the target are those of the provider's method, which the forecast carries from compute_gamma.yml
+// (QD-1776): by default under 3 days and up to 7 for a provider paid in gamma, whose account at the provider one chain
+// key controls, and under 5 and up to 14 for one paid by hand. A provider the file gives no method, one with charges or
+// a running enclave that the file does not list, still has its forecast, but Low and TopUpNanoUsd refuse it rather than
+// take either pair.
+//
 // Reading the window touches the charges of every provider once; its days are whole UTC days before today, so a caller
 // that reads it hourly reads the same answer all day and may keep it. NewComputeTreasuryForecast holds no state; a
 // forecast is plain data a caller owns.
@@ -22,6 +28,7 @@ package computeservice
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"math/big"
 	"time"
@@ -72,6 +79,10 @@ type ComputeTreasuryCostDay struct {
 // One provider's forecast. See the file header.
 type ComputeTreasuryForecast struct {
 	Provider ComputeProviderId
+	// How compute_gamma.yml pays the provider, which names its page and its target (QD-1776): gamma, or
+	// ComputeProviderPaymentApiKey for a provider paid by hand. ComputeTreasuryForecasts sets it from the file, and
+	// leaves ComputeProviderPaymentNone, which Low and TopUpNanoUsd refuse, for a provider the file does not list.
+	Method ComputeProviderPaymentMethod
 	// The forecast, nano-USD a day: the largest of the three below.
 	DailyNanoUsd int64
 	Basis        ComputeTreasuryForecastBasis
@@ -108,7 +119,9 @@ func computeTreasuryScale(amount int64, numerator int64, denominator int64) int6
 
 // provider's forecast as of until: its cost days in the settings' trailing window, the whole UTC days before until's
 // (a day outside the window is not read, a day missing reads as nothing), the running enclaves' hourly rate at it and
-// its floor, each in nano-USD. A mean that refunds take under zero reads as zero.
+// its floor, each in nano-USD. A mean that refunds take under zero reads as zero. Its Method is none until the caller
+// sets the one compute_gamma.yml gives, as ComputeTreasuryForecasts does, so until then its page and target are
+// refused.
 func NewComputeTreasuryForecast(provider ComputeProviderId, until time.Time, costDays []*ComputeTreasuryCostDay, enclaveHourlyNanoUsd int64, floorNanoUsd int64, settings *GammaTreasurySettings) *ComputeTreasuryForecast {
 	if settings == nil {
 		settings = DefaultGammaTreasurySettings()
@@ -155,24 +168,38 @@ func (self *ComputeTreasuryForecast) Lasts(balanceNanoUsd int64) time.Duration {
 	return time.Duration(computeTreasuryScale(balanceNanoUsd, int64(computeTreasuryDay), self.DailyNanoUsd))
 }
 
-// Whether balanceNanoUsd holds less than the settings' page of the forecast (GAMMA-M12-10's page, QD-1637).
-func (self *ComputeTreasuryForecast) Low(balanceNanoUsd int64, settings *GammaTreasurySettings) bool {
+// Whether balanceNanoUsd holds less of the forecast than the page the provider's method names (GAMMA-M12-10's page;
+// QD-1637, QD-1776): by default under 3 days for gamma, under 5 for a provider paid by hand. An error, wrapping
+// ErrGammaTreasuryConfig, for a provider compute_gamma.yml gives no method, answered with true, so a caller that pages on
+// the answer pages rather than stay quiet about a provider no pair bounds.
+func (self *ComputeTreasuryForecast) Low(balanceNanoUsd int64, settings *GammaTreasurySettings) (bool, error) {
 	if settings == nil {
 		settings = DefaultGammaTreasurySettings()
 	}
-	return self.Lasts(balanceNanoUsd) < settings.PageUnder
+	pageUnder, _, err := settings.Bounds(self.Method)
+	if err != nil {
+		return true, fmt.Errorf("%s: %w", self.Provider, err)
+	}
+	return self.Lasts(balanceNanoUsd) < pageUnder, nil
 }
 
-// What raises balanceNanoUsd to the settings' target of the forecast, in nano-USD: nothing where it holds that already.
-func (self *ComputeTreasuryForecast) TopUpNanoUsd(balanceNanoUsd int64, settings *GammaTreasurySettings) int64 {
+// What raises balanceNanoUsd to the target of the forecast that the provider's method names, in nano-USD (QD-1776): by
+// default 7 days for gamma, 14 for a provider paid by hand; nothing where it holds that already. An error, wrapping
+// ErrGammaTreasuryConfig, with nothing, for a provider compute_gamma.yml gives no method: no amount is sized from another
+// method's target.
+func (self *ComputeTreasuryForecast) TopUpNanoUsd(balanceNanoUsd int64, settings *GammaTreasurySettings) (int64, error) {
 	if settings == nil {
 		settings = DefaultGammaTreasurySettings()
 	}
-	target := computeTreasuryScale(self.DailyNanoUsd, int64(settings.TopUpTo), int64(computeTreasuryDay))
-	if target <= balanceNanoUsd {
-		return 0
+	_, topUpTo, err := settings.Bounds(self.Method)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", self.Provider, err)
 	}
-	return target - max(balanceNanoUsd, 0)
+	target := computeTreasuryScale(self.DailyNanoUsd, int64(topUpTo), int64(computeTreasuryDay))
+	if target <= balanceNanoUsd {
+		return 0, nil
+	}
+	return target - max(balanceNanoUsd, 0), nil
 }
 
 // The running enclaves' rates at each provider, in nano-USD an hour, for the forecast (§10.4): ENC's orchestrator
@@ -185,8 +212,9 @@ type ComputeTreasuryEnclaveRates interface {
 
 // Every provider's forecast as of now: one for each provider config lists, each with a charge in the window and each
 // with an enclave running, the window's cost days read once from the charges (model.ComputeProviderCostDays), the
-// running enclaves' rates through rates, nil reading nothing, and each floor from config, nil or unlisted reading none.
-// A charge under a code this build does not know names no provider and is left out.
+// running enclaves' rates through rates, nil reading nothing, and each floor and method from config, nil or unlisted
+// reading none, so an unlisted provider's page and target are refused (QD-1776). A charge under a code this build does
+// not know names no provider and is left out.
 func ComputeTreasuryForecasts(env operator.Env, ctx context.Context, config *GammaTreasuryConfig, rates ComputeTreasuryEnclaveRates, now time.Time, settings *GammaTreasurySettings) (map[ComputeProviderId]*ComputeTreasuryForecast, error) {
 	if settings == nil {
 		settings = DefaultGammaTreasurySettings()
@@ -230,10 +258,16 @@ func ComputeTreasuryForecasts(env operator.Env, ctx context.Context, config *Gam
 	providerIdForecasts := map[ComputeProviderId]*ComputeTreasuryForecast{}
 	for id, days := range providerIdCostDays {
 		var floorNanoUsd int64
+		method := ComputeProviderPaymentNone
 		if config != nil {
-			floorNanoUsd = config.Floor(id)
+			if provider := config.Provider(id); provider != nil {
+				floorNanoUsd = provider.FloorNanoUsd
+				method = provider.Method
+			}
 		}
-		providerIdForecasts[id] = NewComputeTreasuryForecast(id, now, days, providerIdHourlyNanoUsds[id], floorNanoUsd, settings)
+		forecast := NewComputeTreasuryForecast(id, now, days, providerIdHourlyNanoUsds[id], floorNanoUsd, settings)
+		forecast.Method = method
+		providerIdForecasts[id] = forecast
 	}
 	return providerIdForecasts, nil
 }

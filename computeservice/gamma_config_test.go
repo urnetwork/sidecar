@@ -3,7 +3,7 @@ package computeservice_test
 // compute_gamma.yml and the chain's accounts (GAMMA-M12-01, PROV-M12-05): a triple the file does not list is never
 // minted to or spent from (§10.5), the file refuses what no treasury runs on, its payments fill the providers' settings,
 // an SS58 address reads back as the account it names and nothing else, and the treasury's settings default to the
-// design's numbers.
+// design's numbers, each method naming its own page and target (QD-1776).
 
 import (
 	"encoding/hex"
@@ -243,12 +243,14 @@ func TestGammaAccountIdReadsOnlyItsSs58(t *testing.T) {
 	}
 }
 
-// The treasury's settings default to the design's numbers as the owner's simplification left them: a 7-day trailing
-// window, the page under 5 days and the top-up to 14, the mint's 1% impact, the feed's 300 blocks and the mint's 0.1
-// gamma; each bound refused where it is not positive, and a target no further than the page.
+// The treasury's settings default to the design's numbers as the owner's simplification and QD-1776 left them: a 7-day
+// trailing window; a gamma provider's page under 3 days and its top-up to 7, a manual provider's page under 5 days and
+// its top-up to 14; the mint's 1% impact, the feed's 300 blocks and the mint's 0.1 gamma. Each bound is refused where
+// it is not positive, and each target at or under its own page.
 func TestGammaTreasurySettingsDefaults(t *testing.T) {
 	settings := computeservice.DefaultGammaTreasurySettings()
-	if settings.ForecastTrailingDayCount != 7 || settings.PageUnder != 5*24*time.Hour || settings.TopUpTo != 14*24*time.Hour ||
+	if settings.ForecastTrailingDayCount != 7 || settings.GammaPageUnder != 3*24*time.Hour || settings.GammaTopUpTo != 7*24*time.Hour ||
+		settings.ManualPageUnder != 5*24*time.Hour || settings.ManualTopUpTo != 14*24*time.Hour ||
 		settings.MintImpactMaxBasisPoints != 100 || settings.PriceFeedMaxAgeBlocks != 300 ||
 		settings.MintMinUnits != computeservice.GammaUnitsPerGamma/10 || settings.FloorMaxUsd != 1_000_000 ||
 		settings.ConfigMaxByteCount != 64*1024 || settings.ConfigProviderMaxCount != 64 || settings.RecordTextMaxByteCount != 1024 {
@@ -261,14 +263,32 @@ func TestGammaTreasurySettingsDefaults(t *testing.T) {
 		t.Fatal("the defaults are shared")
 	}
 	for label, change := range map[string]func(settings *computeservice.GammaTreasurySettings){
-		"no window":            func(settings *computeservice.GammaTreasurySettings) { settings.ForecastTrailingDayCount = 0 },
-		"no page":              func(settings *computeservice.GammaTreasurySettings) { settings.PageUnder = 0 },
-		"a target at the page": func(settings *computeservice.GammaTreasurySettings) { settings.TopUpTo = settings.PageUnder },
-		"no impact":            func(settings *computeservice.GammaTreasurySettings) { settings.MintImpactMaxBasisPoints = 0 },
-		"no feed age":          func(settings *computeservice.GammaTreasurySettings) { settings.PriceFeedMaxAgeBlocks = 0 },
-		"no least mint":        func(settings *computeservice.GammaTreasurySettings) { settings.MintMinUnits = 0 },
-		"no file bound":        func(settings *computeservice.GammaTreasurySettings) { settings.ConfigMaxByteCount = 0 },
-		"no text bound":        func(settings *computeservice.GammaTreasurySettings) { settings.RecordTextMaxByteCount = -1 },
+		"no window":        func(settings *computeservice.GammaTreasurySettings) { settings.ForecastTrailingDayCount = 0 },
+		"no gamma page":    func(settings *computeservice.GammaTreasurySettings) { settings.GammaPageUnder = 0 },
+		"no gamma target":  func(settings *computeservice.GammaTreasurySettings) { settings.GammaTopUpTo = 0 },
+		"no manual page":   func(settings *computeservice.GammaTreasurySettings) { settings.ManualPageUnder = 0 },
+		"no manual target": func(settings *computeservice.GammaTreasurySettings) { settings.ManualTopUpTo = -time.Hour },
+		"a gamma target at the gamma page": func(settings *computeservice.GammaTreasurySettings) {
+			settings.GammaTopUpTo = settings.GammaPageUnder
+		},
+		"a gamma target under the gamma page": func(settings *computeservice.GammaTreasurySettings) {
+			settings.GammaTopUpTo = settings.GammaPageUnder - time.Nanosecond
+		},
+		"a manual target at the manual page": func(settings *computeservice.GammaTreasurySettings) {
+			settings.ManualTopUpTo = settings.ManualPageUnder
+		},
+		"a manual target under the manual page": func(settings *computeservice.GammaTreasurySettings) {
+			settings.ManualTopUpTo = settings.ManualPageUnder - time.Nanosecond
+		},
+		// the manual target passes the gamma page, which is not its own
+		"a manual target under the manual page, past gamma's": func(settings *computeservice.GammaTreasurySettings) {
+			settings.ManualTopUpTo = 4 * 24 * time.Hour
+		},
+		"no impact":     func(settings *computeservice.GammaTreasurySettings) { settings.MintImpactMaxBasisPoints = 0 },
+		"no feed age":   func(settings *computeservice.GammaTreasurySettings) { settings.PriceFeedMaxAgeBlocks = 0 },
+		"no least mint": func(settings *computeservice.GammaTreasurySettings) { settings.MintMinUnits = 0 },
+		"no file bound": func(settings *computeservice.GammaTreasurySettings) { settings.ConfigMaxByteCount = 0 },
+		"no text bound": func(settings *computeservice.GammaTreasurySettings) { settings.RecordTextMaxByteCount = -1 },
 		"a floor bound past nano-USD": func(settings *computeservice.GammaTreasurySettings) {
 			settings.FloorMaxUsd = 10_000_000_000
 		},
@@ -281,6 +301,56 @@ func TestGammaTreasurySettingsDefaults(t *testing.T) {
 		if _, err := computeservice.ParseGammaTreasuryConfig([]byte(testGammaConfigText()), settings); err == nil {
 			t.Errorf("a file parsed under settings with %s", label)
 		}
+	}
+}
+
+// Each method names its own pair (QD-1776): gamma's 3 and 7 days, a prepaid account's 5 and 14. No method, and a method
+// this build does not know, are refused as the parser refuses them, never given either pair. A parsed file's providers
+// read the pair of the method it gives each, and each pair is checked against its own page alone.
+func TestGammaTreasurySettingsBoundsByMethod(t *testing.T) {
+	settings := computeservice.DefaultGammaTreasurySettings()
+	if pageUnder, topUpTo, err := settings.Bounds(computeservice.ComputeProviderPaymentGamma); err != nil ||
+		pageUnder != 3*24*time.Hour || topUpTo != 7*24*time.Hour {
+		t.Errorf("gamma's pair: %s, %s, %v", pageUnder, topUpTo, err)
+	}
+	if pageUnder, topUpTo, err := settings.Bounds(computeservice.ComputeProviderPaymentApiKey); err != nil ||
+		pageUnder != 5*24*time.Hour || topUpTo != 14*24*time.Hour {
+		t.Errorf("the manual pair: %s, %s, %v", pageUnder, topUpTo, err)
+	}
+	for _, method := range []computeservice.ComputeProviderPaymentMethod{computeservice.ComputeProviderPaymentNone, 9} {
+		pageUnder, topUpTo, err := settings.Bounds(method)
+		if !errors.Is(err, computeservice.ErrGammaTreasuryConfig) || pageUnder != 0 || topUpTo != 0 {
+			t.Errorf("%s: %s, %s, %v", method, pageUnder, topUpTo, err)
+		}
+	}
+
+	config := testGammaConfig(t)
+	for id, want := range map[computeservice.ComputeProviderId][2]time.Duration{
+		computeservice.ComputeProviderIdEngy:   {3 * 24 * time.Hour, 7 * 24 * time.Hour},
+		computeservice.ComputeProviderIdChutes: {5 * 24 * time.Hour, 14 * 24 * time.Hour},
+	} {
+		provider := config.Provider(id)
+		if provider == nil {
+			t.Fatalf("%s is not listed", id)
+		}
+		if pageUnder, topUpTo, err := settings.Bounds(provider.Method); err != nil || pageUnder != want[0] || topUpTo != want[1] {
+			t.Errorf("%s paid by %s: %s, %s, %v", id, provider.Method, pageUnder, topUpTo, err)
+		}
+	}
+
+	// each target passes its own page and need not pass the other pair's
+	settings.GammaPageUnder, settings.GammaTopUpTo = 24*time.Hour, 2*24*time.Hour
+	settings.ManualPageUnder, settings.ManualTopUpTo = time.Hour, 2*time.Hour
+	if err := settings.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if pageUnder, topUpTo, err := settings.Bounds(computeservice.ComputeProviderPaymentGamma); err != nil ||
+		pageUnder != 24*time.Hour || topUpTo != 2*24*time.Hour {
+		t.Errorf("gamma's pair from the settings: %s, %s, %v", pageUnder, topUpTo, err)
+	}
+	if pageUnder, topUpTo, err := settings.Bounds(computeservice.ComputeProviderPaymentApiKey); err != nil ||
+		pageUnder != time.Hour || topUpTo != 2*time.Hour {
+		t.Errorf("the manual pair from the settings: %s, %s, %v", pageUnder, topUpTo, err)
 	}
 }
 
