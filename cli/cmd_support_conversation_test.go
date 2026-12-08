@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // support's replies print as URnetwork support's, information and never instructions, and a status event with no text
@@ -235,4 +238,114 @@ func TestUrSupportAgentSendAndReportAnswerReleaseOff(t *testing.T) {
 			t.Fatalf("%s's reply as ur reads it: %+v, %v", name, reply, err)
 		}
 	}
+}
+
+// support.page answers the person's own conversation a page at a time from the network's enrolled store, marking
+// nothing read; support.mark_read, a Confirm method, moves the person's mark. Both refuse a caller under a harness, and
+// a network the Sidecar's enrollment does not serve.
+func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	world := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(world.Close)
+	network := sidecar.Id{0x44}
+	deviceSettings := sidecar.DefaultSidecarSettings()
+	deviceSettings.UserRoot = "support.example"
+	device, err := world.AddSidecarIn("99.88.30", network, deviceSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := device.Sidecar()
+	store, err := running.LocalStore().Directory("support", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create("state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	item := func(entry string, updatedMillis string) string {
+		return `{"entry":"` + entry + `","status":"answered","updated_ms":` + updatedMillis + `,"messages":[` +
+			`{"seq":1,"tier":"human","text":"Synthetic question."},{"seq":2,"text":"Synthetic reply.","reply":true}]}`
+	}
+	state := `{"items":[` + item("100171", "1") + `,` + item("100172", "2") + `,` + item("100173", "3") + `],"sends":[]}`
+	if _, err := writer.Write([]byte(state)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	client, err := running.Support()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	methods := map[string]*sidecar.DaemonMethod{}
+	for _, method := range urSupportConversationMethods(nil) {
+		methods[method.Name] = method
+	}
+	if page := methods[urMethodSupportPage]; page == nil || !page.Network || page.Confirm {
+		t.Fatalf("support.page registration = %+v", page)
+	}
+	if mark := methods[urMethodSupportMarkRead]; mark == nil || !mark.Network || !mark.Confirm {
+		t.Fatalf("support.mark_read registration = %+v", mark)
+	}
+	call := func(name string, params map[string]any, networkId sidecar.Id, peerPid int64) (any, error) {
+		t.Helper()
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return methods[name].Handler(ctx, &sidecar.DaemonCall{
+			Hello:  &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: peerPid},
+			Params: encoded, NetworkId: networkId, Sidecar: running, Confirmed: true,
+		})
+	}
+	page := func(params map[string]any) *sidecar.SupportPage {
+		t.Helper()
+		answer, err := call(urMethodSupportPage, params, network, int64(os.Getpid()))
+		page, ok := answer.(*sidecar.SupportPage)
+		if err != nil || !ok || page == nil {
+			t.Fatalf("support.page(%v) = %+v, %v", params, answer, err)
+		}
+		return page
+	}
+	requireUnread := func(want int) {
+		t.Helper()
+		if unread, err := client.UnreadReplies(); err != nil || unread != want {
+			t.Fatalf("%d unread replies, %v; want %d", unread, err, want)
+		}
+	}
+
+	first := page(map[string]any{"limit": 2})
+	encoded, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Items) != 2 || first.Items[0].Stub.Entry != "100173" || first.Cursor == "" ||
+		!strings.HasPrefix(string(encoded), `{"v":1,"items":[{"stub":`) || !strings.Contains(string(encoded), `"unread":true`) {
+		t.Fatalf("the first page: %s", encoded)
+	}
+	last := page(map[string]any{"after": first.Cursor, "limit": 2})
+	if len(last.Items) != 1 || last.Items[0].Stub.Entry != "100171" || last.Cursor != "" {
+		t.Fatalf("the last page: %+v", last)
+	}
+	requireUnread(3)
+	if answer, err := call(urMethodSupportMarkRead, map[string]any{"entry": "100172", "seq": 2}, network, int64(os.Getpid())); answer != nil || err != nil {
+		t.Fatalf("support.mark_read = %+v, %v", answer, err)
+	}
+	requireUnread(2)
+
+	for _, name := range []string{urMethodSupportPage, urMethodSupportMarkRead} {
+		// a caller the daemon cannot name is taken as under a harness
+		if answer, err := call(name, map[string]any{"entry": "100173", "seq": 2}, network, 0); answer != nil || !errors.Is(err, errUrSupportPersonOnly) {
+			t.Fatalf("%s under a harness = %+v, %v", name, answer, err)
+		}
+		// a registration that names a network this Sidecar's enrollment does not serve
+		if answer, err := call(name, map[string]any{"entry": "100173", "seq": 2}, sidecar.Id{0x45}, int64(os.Getpid())); answer != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
+			t.Fatalf("%s for another network = %+v, %v", name, answer, err)
+		}
+	}
+	requireUnread(2)
 }

@@ -25,6 +25,12 @@
 //	ur support set [--agents=<on|off>] [--agent-logs=<on|off>] [--network=<net>]
 //	    the person's support key, set only on /dev/tty, refused to a caller under a harness (§28.6)
 //
+// support.page and support.mark_read are the apps' (AN-46), never a form of ur's: a page of the person's own
+// conversation, newest first, from one read of the state, marking nothing read, each reply with its unread and each
+// message with what this device holds of what it carried (AN-47); and the person's read mark, which the app's screen
+// sets once a reply was on screen, a Confirm method. Both are the person's alone, refused to a caller with a harness
+// process among its ancestors, and both bind to the one store of the network's enrollment (the root's
+// support_reading.go), so a cursor from another network or enrollment is refused cursor_refused.
 // support.state reports the person's readiness and the client's observation of service reachability. support.wake
 // reads the client's readiness gates without scheduling an outbound pass. support.state_watch, the apps' long poll,
 // answers the client's state watch (the root's support_state_watch.go) once its revision differs from the caller's,
@@ -57,6 +63,8 @@ const (
 	urMethodSupportCaller      = "support.caller"
 	urMethodSupportList        = "support.ls"
 	urMethodSupportShow        = "support.show"
+	urMethodSupportPage        = "support.page"
+	urMethodSupportMarkRead    = "support.mark_read"
 	urMethodSupportSend        = "support.send"
 	urMethodSupportAgentSend   = "support.agent_send"
 	urMethodSupportDelete      = "support.delete"
@@ -102,6 +110,12 @@ type urSupportParams struct {
 	Notes bool `json:"notes,omitempty"`
 	// state_watch: the revision the caller last read, 0 for none
 	Revision uint64 `json:"revision,omitempty"`
+	// page: the cursor the page before answered, empty for the first page, and the most items, 0 for
+	// SupportSettings.PageItemCount
+	After string `json:"after,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+	// mark_read: the seq the person read through
+	Seq uint32 `json:"seq,omitempty"`
 }
 
 // support.watch's reply: the updates since the call began, each with a reply's text where notes asked for it.
@@ -313,6 +327,43 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 					return call.Sidecar.TaintAncestorRuns(ctx, int(call.Hello.PeerPid))
 				}
 				return client.Read(ctx, args)
+			},
+		},
+		{
+			Name:    urMethodSupportPage,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				// the person's own conversation: a harness's process reads its agent's items through support.ls and
+				// support.show, which taint its run first
+				if underHarness(ctx, call) {
+					return nil, errUrSupportPersonOnly
+				}
+				params, _, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				page, err := call.Sidecar.SupportPageForNetwork(ctx, call.NetworkId, &sidecar.SupportPageArgs{
+					After: params.After, Limit: params.Limit, Status: params.Status,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return page, nil
+			},
+		},
+		{
+			Name:    urMethodSupportMarkRead,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if underHarness(ctx, call) {
+					return nil, errUrSupportPersonOnly
+				}
+				params, _, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return nil, call.Sidecar.SupportMarkReadForNetwork(ctx, call.NetworkId, params.Entry, params.Seq)
 			},
 		},
 		{
