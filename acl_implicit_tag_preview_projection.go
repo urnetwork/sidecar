@@ -16,11 +16,13 @@ type aclImplicitTagProjection struct {
 	audit      *aclImplicitTagProjectionAudit
 }
 
+// What the compile showed of one listed id: whether a selector visited it, and whether a derived one did.
 type aclImplicitTagProjectionAtom struct {
 	materialized bool
 	foreign      bool
 }
 
+// The audit block's reader as the compile resolved it, and whether its reader and repos were valid then.
 type aclImplicitTagProjectionAudit struct {
 	atom        Id
 	readerValid bool
@@ -59,6 +61,8 @@ func (self *aclImplicitTagProjection) observe(id Id, derived bool) {
 	}
 }
 
+// Takes what the finished compile knows: its atom count as a bound, its head time, its groups as foreign ids, and
+// the audit reader it would resolve.
 func (self *aclImplicitTagProjection) finish(compiler *aclCompiler) {
 	// The full compile is an upper bound on its fixed atoms. This can decline a preview
 	// near the limit when a live grant or audit reader shares an atom already counted.

@@ -33,8 +33,8 @@ type ImplicitTagInventoryPreview struct {
 	ReviewSha256  string                      `json:"review_sha256"`
 }
 
-// PreviewImplicitTagInventory reads an accepted local head and its published authorization state.
-// A currently verified Owner or Admin device on the selected network is required.
+// The implicit tag inventory an Owner's or Admin's review would sign, read from an accepted local head and its
+// published authorization state. A currently verified Owner or Admin device on the selected network is required.
 func (self *Sidecar) PreviewImplicitTagInventory(ctx context.Context, networkId Id) (*ImplicitTagInventoryPreview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -205,6 +205,8 @@ func (self *ConfigClient) checkImplicitTagPreviewFrontierWithLock(state *ConfigS
 	return nil
 }
 
+// Whether state trails what the client has accepted or been told of: a newer hint or floor, a withheld read, or a
+// floor at state's version on another chain. Caller holds stateLock.
 func (self *ConfigClient) implicitTagPreviewFrontierGapWithLock(state *ConfigState) bool {
 	floor := self.floor
 	return state.n < max(self.hinted, floor.GetVersion()) || !self.withheldSince.IsZero() ||
@@ -236,24 +238,26 @@ type implicitTagPreviewScope struct {
 	authorityChanges uint64
 }
 
-func (scope implicitTagPreviewScope) sameOwner(current implicitTagPreviewScope) bool {
-	return scope.generation == current.generation && scope.instance == current.instance &&
-		scope.instanceChanged == current.instanceChanged && scope.keychain == current.keychain &&
-		scope.record == current.record && scope.follower == current.follower &&
-		scope.followerChanged == current.followerChanged && scope.authority == current.authority &&
-		scope.authorityChanges == current.authorityChanges && scope.aclFollowerDone == current.aclFollowerDone &&
-		sameImplicitTagPreviewIdentity(scope.identity, current.identity)
+// Whether current is the same device, store, follower and authority this scope read under, none replaced since.
+func (self implicitTagPreviewScope) sameOwner(current implicitTagPreviewScope) bool {
+	return self.generation == current.generation && self.instance == current.instance &&
+		self.instanceChanged == current.instanceChanged && self.keychain == current.keychain &&
+		self.record == current.record && self.follower == current.follower &&
+		self.followerChanged == current.followerChanged && self.authority == current.authority &&
+		self.authorityChanges == current.authorityChanges && self.aclFollowerDone == current.aclFollowerDone &&
+		sameImplicitTagPreviewIdentity(self.identity, current.identity)
 }
 
-func (scope implicitTagPreviewScope) projectionFor(checked *configClientLocalHead) *aclImplicitTagProjection {
-	if scope.projectionAt != checked || scope.projection == nil || scope.aclFollowerDone == nil {
+// The follower's projection when it was taken at checked and its follower still runs, else nil.
+func (self implicitTagPreviewScope) projectionFor(checked *configClientLocalHead) *aclImplicitTagProjection {
+	if self.projectionAt != checked || self.projection == nil || self.aclFollowerDone == nil {
 		return nil
 	}
 	select {
-	case <-scope.aclFollowerDone:
+	case <-self.aclFollowerDone:
 		return nil
 	default:
-		return scope.projection
+		return self.projection
 	}
 }
 
@@ -370,6 +374,7 @@ func (self *Sidecar) implicitTagPreviewDevice(networkId Id) (implicitTagPreviewS
 	}, nil
 }
 
+// The running identity and generation on networkId, both nil where the sidecar is busy, closed or elsewhere.
 func (self *Sidecar) implicitTagPreviewGeneration(networkId Id) (*SidecarIdentity, *sidecarGeneration) {
 	if !self.stateLock.TryLock() {
 		return nil, nil
@@ -378,6 +383,8 @@ func (self *Sidecar) implicitTagPreviewGeneration(networkId Id) (*SidecarIdentit
 	return self.implicitTagPreviewGenerationWithLock(networkId)
 }
 
+// implicitTagPreviewGeneration's check: an online or offline generation on networkId whose identity and context
+// still stand. Caller holds stateLock.
 func (self *Sidecar) implicitTagPreviewGenerationWithLock(networkId Id) (*SidecarIdentity, *sidecarGeneration) {
 	identity, generation := self.identity, self.generation
 	if self.closed || self.networkId == nil || *self.networkId != networkId || identity == nil ||
@@ -391,6 +398,7 @@ func (self *Sidecar) implicitTagPreviewGenerationWithLock(networkId Id) (*Sideca
 	return identity, generation
 }
 
+// Whether a and b are one device's identity on one network and generation, keys included; nil is no identity.
 func sameImplicitTagPreviewIdentity(a, b *SidecarIdentity) bool {
 	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId &&
 		a.ClientId == b.ClientId && a.Generation == b.Generation && bytes.Equal(a.IdentityPublicKey, b.IdentityPublicKey) &&

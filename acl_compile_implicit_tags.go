@@ -31,6 +31,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"slices"
 	"strings"
 
@@ -188,13 +189,28 @@ func aclImplicitTagMarkClaims(table *protocol.ConfigAtomTable, claimed func(tagI
 			continue
 		}
 		name := tag.GetName()
-		enclaveId, enclave := ParseEnclaveTagName("tag:" + name)
+		enclaveId, enclave := aclImplicitTagEnclaveId(name)
 		if (name == "enclave" && tagId == EnclaveTagAtom()) || (enclave && tagId == EnclaveIdTagAtom(enclaveId)) {
 			namespaces.reservedTagNames[tagId] = name
 		} else {
 			namespaces.foreignIds[tagId] = struct{}{}
 		}
 	}
+}
+
+// The enclave id a bare enclave-<id> tag name carries, in ParseEnclaveTagName's one spelling, 32 lowercase hex digits,
+// read here on every leg, since the compile runs on each and enclave_formats.go is off the sidecar_http and
+// ios_extension legs; acl_compile_implicit_tags_enclave_test.go holds the two readings alike.
+func aclImplicitTagEnclaveId(name string) (Id, bool) {
+	var enclaveId Id
+	digits, found := strings.CutPrefix(name, "enclave-")
+	if !found || len(digits) != 2*len(enclaveId) {
+		return Id{}, false
+	}
+	if _, err := hex.Decode(enclaveId[:], []byte(digits)); err != nil || hex.EncodeToString(enclaveId[:]) != digits {
+		return Id{}, false
+	}
+	return enclaveId, true
 }
 
 // The tags file as the head the input came from holds it, which only a flagged head's implicit tag owners read

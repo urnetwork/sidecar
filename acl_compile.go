@@ -117,6 +117,8 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	return newAclCompileInput(head, rows, nil)
 }
 
+// NewAclCompileInput, handing observeTags, where not nil, the tags file as the head holds it: the network, whether the
+// file is present, its bytes and its table, nil for an absent file.
 func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags func(Id, bool, []byte, *protocol.ConfigAtomTable)) (*AclCompileInput, error) {
 	if head == nil || rows == nil {
 		return nil, fmt.Errorf("%w: no head or rows", ErrAclCompile)
@@ -384,6 +386,8 @@ func CompileAclLocal(input *AclCompileInput) (*AclLocalPolicy, error) {
 	return compileAclLocal(input, nil)
 }
 
+// CompileAclLocal, projection, where not nil, recording the follower's preview facts as the compile runs; the policy
+// is the same either way.
 func compileAclLocal(input *AclCompileInput, projection *aclImplicitTagProjection) (*AclLocalPolicy, error) {
 	compiler, err := newAclCompilerWithProjection(input, projection)
 	if err != nil {
@@ -562,6 +566,8 @@ func newAclCompiler(input *AclCompileInput) (*aclCompiler, error) {
 	return newAclCompilerWithProjection(input, nil)
 }
 
+// newAclCompiler, projection, where not nil, observing the compile's selectors and taking its finished facts; no row
+// changes by it.
 func newAclCompilerWithProjection(input *AclCompileInput, projection *aclImplicitTagProjection) (*aclCompiler, error) {
 	self, err := newAclCompilerTables(input)
 	if err != nil {
