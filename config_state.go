@@ -15,7 +15,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"slices"
 	"sync"
@@ -710,7 +709,7 @@ func (self *ConfigState) openProposalRows() []*bridge.ProposalRow {
 
 // Checks an Ed25519 identity key's form, as a SidecarAdmit or a Genesis carries it.
 func configIdentityKeyValid(identityKey []byte, identityAlg string) bool {
-	return len(identityKey) == ed25519.PublicKeySize && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
+	return len(identityKey) == bridge.SigningPublicKeyByteCount && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
 }
 
 // A state being built from the one before it: each map is copied on its first write and each row on its own, so the
