@@ -89,9 +89,12 @@ func decodeIdentityPin(encoded []byte) (*identityPin, error) {
 
 // M1's identityPinSource: first use per sidecar_id, in the Subprotocol's sealed store, one file a
 // sidecar_id under pins/. A read or write that fails refuses the binding, so a store fault never reads as
-// a first use.
+// a first use. D-PROTO-25's restricted peers are pinned by the same rules in files of their own,
+// restricted-pins/ (rpc_restricted.go).
 type firstUseIdentityPins struct {
 	store SidecarStore
+	// the file a sidecar_id's pin is kept in: identityPinName, or restrictedPinName
+	pinName func(sidecarId Id) string
 
 	// Serializes each check's read and write, so two first uses of one sidecar_id cannot both pin. It is
 	// held across the store's I/O, which is why it is its own lock and never stateLock: nothing a packet
@@ -103,8 +106,14 @@ type firstUseIdentityPins struct {
 
 // Pins kept in store, read as each sidecar_id first shows.
 func newFirstUseIdentityPins(store SidecarStore) *firstUseIdentityPins {
+	return newFirstUseIdentityPinsNamed(store, identityPinName)
+}
+
+// Pins kept in store in the files pinName names.
+func newFirstUseIdentityPinsNamed(store SidecarStore, pinName func(sidecarId Id) string) *firstUseIdentityPins {
 	return &firstUseIdentityPins{
 		store:         store,
+		pinName:       pinName,
 		sidecarIdPins: map[Id]*identityPin{},
 	}
 }
@@ -119,7 +128,7 @@ func (self *firstUseIdentityPins) loadWithLock(sidecarId Id) (*identityPin, erro
 	if pin, ok := self.sidecarIdPins[sidecarId]; ok {
 		return pin, nil
 	}
-	reader, err := self.store.Open(identityPinName(sidecarId))
+	reader, err := self.store.Open(self.pinName(sidecarId))
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, nil
 	}
@@ -143,7 +152,7 @@ func (self *firstUseIdentityPins) loadWithLock(sidecarId Id) (*identityPin, erro
 func (self *firstUseIdentityPins) storeWithLock(sidecarId Id, pin *identityPin) error {
 	testHookBarrier("rpc.hello_pin.before", sidecarId.String())
 	defer testHookBarrier("rpc.hello_pin.after", sidecarId.String())
-	writer, err := self.store.Create(identityPinName(sidecarId))
+	writer, err := self.store.Create(self.pinName(sidecarId))
 	if err != nil {
 		return err
 	}
