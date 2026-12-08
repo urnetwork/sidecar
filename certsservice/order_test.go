@@ -22,6 +22,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/certsservice"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A good order is written queued, with cert-1's fields from the CSR and the attestation, and spends no
@@ -128,10 +129,7 @@ func TestAcceptRefusesAttestationMismatches(t *testing.T) {
 	}
 	otherSpkiSha256 := testSpkiSha256(t, &otherKey.PublicKey)
 	otherSetSha256, _ := sidecar.TlsIdentifierSetHash([]string{"*.other.root.example", "other.root.example"})
-	_, otherIdentityKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherIdentityKey := bridge.TestSigningKey("another identity key")
 	attestation := func(change func(attestation *protocol.TlsKeyAttestation)) *protocol.TlsKeyAttestation {
 		body := &protocol.TlsKeyAttestation{
 			NetworkId:           device.networkId[:],
