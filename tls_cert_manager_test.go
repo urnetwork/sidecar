@@ -161,7 +161,7 @@ type tlsCertTestApi struct {
 
 func newTlsCertTestApi(t *testing.T, clock *tlsCertTestClock, networkId Id, sidecarId Id, root string) *tlsCertTestApi {
 	t.Helper()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -944,7 +944,7 @@ func TestTlsCertManagerRefusesAChainThatIsNotItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	otherKey, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -964,6 +964,21 @@ func TestTlsCertManagerRefusesAChainThatIsNotItsOwn(t *testing.T) {
 	}
 	ownCsr := csrOn(current, fixture.networkSet())
 	good := fixture.api.chainFor(ownCsr, nil, tlsCertTestLifetime)
+	// the device's own key and names under a P-256 issuer: a key on a 256-bit curve vouches for nothing (D-TLS-17)
+	p256Ca, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256CaTemplate := &x509.Certificate{SerialNumber: big.NewInt(5), NotBefore: fixture.clock.Now().Add(-time.Hour), NotAfter: fixture.clock.Now().Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	p256CaDer, err := x509.CreateCertificate(cryptorand.Reader, p256CaTemplate, p256CaTemplate, &p256Ca.PublicKey, p256Ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256CaCert, _ := x509.ParseCertificate(p256CaDer)
+	underP256Der, err := x509.CreateCertificate(cryptorand.Reader, &x509.Certificate{SerialNumber: big.NewInt(6), NotBefore: fixture.clock.Now().Add(-time.Minute), NotAfter: fixture.clock.Now().Add(tlsCertTestLifetime), DNSNames: fixture.networkSet()}, p256CaCert, current.Public(), p256Ca)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name  string
 		chain [][]byte
@@ -975,6 +990,7 @@ func TestTlsCertManagerRefusesAChainThatIsNotItsOwn(t *testing.T) {
 		{name: "a leaf that does not parse", chain: [][]byte{[]byte("not a certificate"), good[1]}},
 		{name: "a link not signed by the next", chain: [][]byte{good[0], good[0]}},
 		{name: "empty", chain: [][]byte{}},
+		{name: "a P-256 issuer", chain: [][]byte{underP256Der, p256CaDer}},
 		{name: "past the chain bound", chain: slices.Repeat([][]byte{good[0]}, fixture.settings.CertChainMaxCount+1)},
 	}
 	for _, c := range cases {
@@ -1140,7 +1156,7 @@ func TestTlsCertManagerInstallsOnlyItsOwnCustomChain(t *testing.T) {
 	fixture.setCustomHosts(tlsCertTestCustom)
 	fixture.mustSync()
 	row := fixture.api.lastRow()
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	otherKey, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

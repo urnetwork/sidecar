@@ -13,8 +13,6 @@ package certsservice
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -31,7 +29,7 @@ import (
 var (
 	// The caller holds no active §8 tls/ or smtp/ grant for the set.
 	ErrCertsNotGranted = errors.New("no grant for the certificate's names")
-	// The CSR does not parse, its signature does not verify, its key is not P-256, or its names are not
+	// The CSR does not parse, its signature does not verify, its key is not P-384, or its names are not
 	// exactly the caller's set.
 	ErrCertsCsr = errors.New("certificate request refused")
 	// The attestation does not verify under the caller's identity key, or names another network,
@@ -63,7 +61,7 @@ type certsCheckedCsr struct {
 	identifierSetSha256 [sha256.Size]byte
 }
 
-// Parses and checks a CSR against the caller's set: its signature, a P-256 key and SANs exactly equal to
+// Parses and checks a CSR against the caller's set: its signature, a P-384 key (D-TLS-17) and SANs exactly equal to
 // the set, each once, with no other kind of name and no common name outside it.
 func certsCheckCsr(csrDer []byte, identifierSet []string) (*certsCheckedCsr, error) {
 	csr, err := x509.ParseCertificateRequest(csrDer)
@@ -73,9 +71,8 @@ func certsCheckCsr(csrDer []byte, identifierSet []string) (*certsCheckedCsr, err
 	if err := csr.CheckSignature(); err != nil {
 		return nil, fmt.Errorf("%w: its signature does not verify", ErrCertsCsr)
 	}
-	publicKey, ok := csr.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("%w: its key is not P-256", ErrCertsCsr)
+	if !sidecar.TlsKeyIsP384(csr.PublicKey) {
+		return nil, fmt.Errorf("%w: its key is not P-384", ErrCertsCsr)
 	}
 	if 0 < len(csr.IPAddresses) || 0 < len(csr.EmailAddresses) || 0 < len(csr.URIs) {
 		return nil, fmt.Errorf("%w: it names something other than DNS names", ErrCertsCsr)

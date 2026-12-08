@@ -298,7 +298,7 @@ func (self *mailReceiverTestKeys) promote() {
 // §13's chain on key: a leaf a test CA signed for names.
 func (self *mailReceiverTestKeys) issue(t *testing.T, key *TlsDeviceKey, names []string) *tls.Certificate {
 	t.Helper()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
