@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !js
+
 package sidecar
 
 // §6.5's Hello row under double signatures (owner decision 821; sig-hello-size): a Hello or HelloResult of up to
