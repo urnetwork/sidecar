@@ -19,9 +19,13 @@
 // (§5.9's busy rule); an island takes no hold, its device locking as before. The service's figures (StoreBytes,
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
 //
-// Not here yet, each its own track's: the second store at store/<network_id>-<g8>/, which only a migration's record
-// opens (storage-migrate-engine), and the restricted sessions switch (Sidecar.SetRestrictedSessions,
-// storage-restricted-session), neither of which this build has.
+// At each Opened and each limits answer it sets D-PROTO-25's restricted sessions on for a Community mode (island or
+// network) and off for hosted, so Pro and Team stay as they were. The switch, Sidecar.SetRestrictedSessions, is
+// storage-restricted-session's (rpc_restricted.go), which comes after this component: the component finds it through
+// storageRestrictedSessionsSwitch, and sets nothing on a build without it.
+//
+// Not here yet: the second store at store/<network_id>-<g8>/, which only a migration's record opens
+// (storage-migrate-engine), and which this build has no record for.
 
 package sidecar
 
@@ -46,6 +50,8 @@ type storageComponent struct {
 	fs      StorageFs
 	// an app host's or a browser's role
 	appHost bool
+	// D-PROTO-25's switch, Sidecar.SetRestrictedSessions; nil on a build without it
+	restrictedSessions func(on bool)
 
 	stateLock sync.Mutex
 	networkId *Id
@@ -57,17 +63,28 @@ type storageComponent struct {
 	closed       bool
 }
 
+// D-PROTO-25's restricted sessions switch on the Sidecar, which storage-restricted-session adds (rpc_restricted.go):
+// true lets a Community peer whose admission does not stand here hold a restricted session, false keeps Hello as Pro
+// and Team have it.
+type storageRestrictedSessionsSwitch interface {
+	SetRestrictedSessions(on bool)
+}
+
 // The storage component for settings, nil where the host set no engines.
 func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) SidecarComponent {
 	if settings == nil || settings.Connect == nil || settings.Connect.StorageEngines == nil {
 		return nil
 	}
-	return &storageComponent{
+	component := &storageComponent{
 		sidecar: sidecar,
 		engines: settings.Connect.StorageEngines,
 		fs:      settings.Connect.StorageFs,
 		appHost: sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker,
 	}
+	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
+		component.restrictedSessions = restricted.SetRestrictedSessions
+	}
+	return component
 }
 
 // The component's name, "storage" (§5.4).
@@ -115,7 +132,8 @@ func (self *storageComponent) Service() *StorageService {
 	return self.service
 }
 
-// Opens the store the mode says this device holds, or closes the one it no longer does.
+// Opens the store the mode says this device holds, or closes the one it no longer does, and sets restricted sessions
+// by the mode.
 func (self *storageComponent) reconcile() {
 	self.stateLock.Lock()
 	networkId := self.networkId
@@ -124,6 +142,7 @@ func (self *storageComponent) reconcile() {
 	if closed || networkId == nil {
 		return
 	}
+	self.applyRestrictedSessions()
 	hold, network, err := self.holds()
 	if err != nil {
 		self.sidecar.log.Warningf("[storage]no store opened: %s", err)
@@ -144,6 +163,15 @@ func (self *storageComponent) reconcile() {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
 		}
 	}
+}
+
+// Sets D-PROTO-25's restricted sessions by the mode: on for Community's island and network modes, off for hosted,
+// which every unknown mode reads as (StorageMode). Nothing where the Sidecar has no switch.
+func (self *storageComponent) applyRestrictedSessions() {
+	if self.restrictedSessions == nil {
+		return
+	}
+	self.restrictedSessions(self.sidecar.StorageMode() != StorageModeHosted)
 }
 
 // Whether this device holds the current store, and whether it is the network store. An app host's role answers
