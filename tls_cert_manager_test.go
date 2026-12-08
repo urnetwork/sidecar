@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -677,7 +676,7 @@ func tlsCertTestId(label string) Id {
 
 // The identity public key testTlsSign's seed signs under.
 func testTlsIdentityPublicKey(seed []byte) []byte {
-	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	return testSigningKeyFromSeed(seed).PublicKey()
 }
 
 func TestTlsCertManagerAHintFetchesOnce(t *testing.T) {
