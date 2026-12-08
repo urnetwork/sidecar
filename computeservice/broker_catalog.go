@@ -7,16 +7,17 @@
 //	                          whose cost passed its price or whose provider stopped offering it (§4.5), published as a
 //	                          new version where anything changed; and each direct provider's costliest worst case
 //	                          recomputed and published (ComputeDirectExposure)
-//	GET compute/v1/catalog    the current version, as stored, with the broker's clock
+//	GET compute/v1/catalog    the current version filtered by current TEE policy, with the broker's clock
 //	computeCatalogAt          what the authorize and infer routes take a request's version from: the current one, or
 //	                          the one before it for CatalogPreviousGrace after a newer one is published, else
 //	                          catalog_stale, so a modified client cannot keep an old price (§6.3)
 //
 // A build: each enabled, gated inference provider's models, named <provider>-<model>-<effort> by §6.3's normalization
 // over the provider's whole id list (sidecar.InferNormalizeModelId); two ids that still give one name keep the one the
-// broker's newest verified policy names (§5.4), else neither; a model labeled none is direct, AP or A1 TEE; the efforts,
-// limits, tools, modalities and license as the adapter read them; the three prices per million tokens BAL's price
-// function makes of the provider's gamma price at the read's gamma value (the 1.20 markup, rounded up to $0.001); a
+// broker's newest verified policy names (§5.4), else neither; a TEE model needs a current policy pin and a live profile,
+// and takes its label and serving-code disclosure from that policy; the efforts, limits, tools, modalities and license
+// as the adapter read them; the three prices per million tokens BAL's price function makes of the provider's gamma
+// price at the read's gamma value (the 1.20 markup, rounded up to $0.001); a
 // price that varies by request listed at the most it charges, as the adapter reads it (§6.3); "serving code measured:
 // no" where §4.5 says so; and a direct model's host, receiver and target as its adapter would sign for them, which a
 // device holds equal to its own policy's. The result holds to the device's own rules (sidecar.InferCatalogAnswerEntries):
@@ -60,6 +61,14 @@ import (
 // One gamma's units (§10.2): a price in nano-gamma at a gamma worth GammaNanoUsd is that price × GammaNanoUsd / 10^9
 // nano-USD.
 const computeNanoGammaPerGamma = 1_000_000_000
+
+// Omission reasons that keep provider and model identifiers out of the log.
+const (
+	computeCatalogTeePolicyReason    = "a TEE model lacks current verified catalog coverage"
+	computeCatalogDirectTeeReason    = "a direct model conflicts with a verified TEE provider"
+	computeCatalogTeeNameReason      = "a provider model was omitted during catalog name validation"
+	computeCatalogAdapterKindReason  = "a catalog model changed kind at its provider"
+)
 
 // The versions an engine holds: the current one and the one before it, which §6.3's rule takes for a day after a newer
 // one. The rule's, not a tunable.
@@ -300,8 +309,10 @@ func computeCatalogRegisterSection(name string, build ComputeCatalogSectionBuild
 type computeCatalogBuildArgs struct {
 	// The hour's reads, the failed ones among them.
 	Reads []*computeProviderCatalogRead
-	// The broker's newest verified compute policy, which names one of two colliding ids; nil names none.
+	// The broker's newest verified compute policy, which covers TEE rows and names one of two colliding ids.
 	Policy *sidecar.ComputePolicy
+	// Time after the reads and policy callback, used to evaluate TEE policy and profile expiry.
+	PolicyNow time.Time
 	// A direct model's target as its adapter would sign for it, nil where it has none; nil for no adapter.
 	DirectTarget func(provider ComputeProviderId, model string) *ComputeDirectTarget
 	// The sections, nil for the registered ones.
@@ -389,17 +400,18 @@ func computeCatalogDefaultEffort(efforts []sidecar.InferEffort) sidecar.InferEff
 
 // The ids of one provider's models the build names, by the model part each makes: §6.3's normalization over the
 // provider's whole list, and of two ids that make one part, the one the policy names, else neither.
-func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProviderCatalog, policy *sidecar.ComputePolicy, settings *sidecar.InferSettings) (map[string]*ComputeProviderModel, []string, error) {
+func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProviderCatalog, args *computeCatalogBuildArgs, knownTeeProvider bool) (map[string]*ComputeProviderModel, []string, error) {
 	ids := make([]*sidecar.InferProviderModel, 0, len(catalog.Models))
 	for _, providerModel := range catalog.Models {
 		ids = append(ids, &sidecar.InferProviderModel{Id: providerModel.ModelId, Label: providerModel.Label})
 	}
-	normalized, err := sidecar.InferNormalizeModelId(string(provider), ids, settings)
+	normalized, err := sidecar.InferNormalizeModelId(string(provider), ids, args.InferSettings)
 	if err != nil {
 		return nil, nil, err
 	}
 	// the id the policy names for a model part, empty for none
 	policyId := func(part string) string {
+		policy := args.Policy
 		if policy == nil {
 			return ""
 		}
@@ -413,41 +425,138 @@ func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProvid
 		}
 		return ""
 	}
+	// A mixed collision can expose a TEE model's name through the Direct row's diagnostic.
+	teeCollisionParts := map[string]struct{}{}
+	for i, result := range normalized {
+		if result.Collides && catalog.Models[i].Label != sidecar.ComputeLabelNone {
+			teeCollisionParts[result.Model] = struct{}{}
+		}
+	}
 	parts := map[string]*ComputeProviderModel{}
 	faults := []string{}
 	for i, result := range normalized {
 		providerModel := catalog.Models[i]
+		if result.Refused == "" && (!result.Collides || policyId(result.Model) == providerModel.ModelId) {
+			parts[result.Model] = providerModel
+			continue
+		}
+		_, teeCollision := teeCollisionParts[result.Model]
 		switch {
+		case knownTeeProvider || providerModel.Label != sidecar.ComputeLabelNone || teeCollision:
+			faults = append(faults, computeCatalogTeeNameReason)
 		case result.Refused != "":
 			faults = append(faults, fmt.Sprintf("%s's id %q: %s", provider, providerModel.ModelId, result.Refused))
-		case result.Collides && policyId(result.Model) != providerModel.ModelId:
-			faults = append(faults, fmt.Sprintf("%s's id %q collides as %s, and the policy names another", provider, providerModel.ModelId, result.Model))
 		default:
-			parts[result.Model] = providerModel
+			faults = append(faults, fmt.Sprintf("%s's id %q collides as %s, and the policy names another", provider, providerModel.ModelId, result.Model))
 		}
 	}
 	return parts, faults, nil
 }
 
+// Sample the clock after the policy callback, which can take time to return.
+func computeCatalogReadPolicy(read func() *sidecar.ComputePolicy, now func() time.Time) (*sidecar.ComputePolicy, time.Time) {
+	var policy *sidecar.ComputePolicy
+	if read != nil {
+		policy = read()
+	}
+	return policy, now()
+}
+
+// The job and engine take immutable policies from their trusted callbacks. The verifier attaches the signature.
+func computeCatalogVerifiedPolicy(policy *sidecar.ComputePolicy) *sidecar.ComputePolicy {
+	if policy == nil || len(policy.Signature()) == 0 {
+		return nil
+	}
+	return policy
+}
+
+// The signed grammar excludes a slug from Direct when it names a TEE provider. Expiry stops TEE publication, while
+// the newest verified policy still identifies that provider. Uncovered TEE rows are dropped with their original kind.
+func computeCatalogTeeProvider(policy *sidecar.ComputePolicy, provider ComputeProviderId) *sidecar.ComputePolicyProvider {
+	if policy == nil {
+		return nil
+	}
+	return policy.Provider(string(provider))
+}
+
+func computeCatalogTeeLabel(policy *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider, part string, id string, now time.Time) sidecar.ComputeLabel {
+	if provider == nil || id == "" || provider.ProviderModelId(part) != id || now.IsZero() || !policy.Current(now) {
+		return ""
+	}
+	if provider.Label != sidecar.ComputeLabelA1 && provider.Label != sidecar.ComputeLabelAp {
+		return ""
+	}
+	nowMs := now.UnixMilli()
+	if slices.ContainsFunc(provider.Profiles, func(profile *sidecar.ComputePolicyProfile) bool {
+		return profile != nil && nowMs < profile.ExpiresMs && !policy.ProfileRevoked(profile.Id)
+	}) {
+		return provider.Label
+	}
+	return ""
+}
+
+// Which policy condition, if any, rules out keeping an already priced row with its original metadata.
+func computeCatalogPolicyRefusal(row *protocol.InferCatalogModel, verified *sidecar.ComputePolicy, now time.Time) string {
+	provider := ComputeProviderId(row.GetProvider())
+	switch row.GetKind() {
+	case protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE:
+		teeProvider := computeCatalogTeeProvider(verified, provider)
+		label := computeCatalogTeeLabel(verified, teeProvider, row.GetModel(), row.GetProviderModelId(), now)
+		if label == "" || row.GetLabel() != string(label) || row.GetServingCodeUnmeasured() != (label == sidecar.ComputeLabelAp) {
+			return computeCatalogTeePolicyReason
+		}
+	case protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT:
+		if computeCatalogTeeProvider(verified, provider) != nil {
+			return computeCatalogDirectTeeReason
+		}
+	}
+	return ""
+}
+
+// Filter a caller-owned answer in place, keeping its version, sections and the order and prices of its retained rows.
+func computeCatalogFilterPolicy(answer *protocol.InferCatalogAnswer, policy *sidecar.ComputePolicy, now time.Time) {
+	verified := computeCatalogVerifiedPolicy(policy)
+	answer.Models = slices.DeleteFunc(answer.Models, func(row *protocol.InferCatalogModel) bool {
+		return computeCatalogPolicyRefusal(row, verified, now) != ""
+	})
+}
+
 // The models one provider's read gives the catalog, each as the build writes it.
-func computeCatalogProviderModels(read *computeProviderCatalogRead, args *computeCatalogBuildArgs) ([]*protocol.InferCatalogModel, []string) {
+func computeCatalogProviderModels(read *computeProviderCatalogRead, args *computeCatalogBuildArgs, verifiedPolicy *sidecar.ComputePolicy) ([]*protocol.InferCatalogModel, []string) {
 	catalog := read.Catalog
-	parts, faults, err := computeCatalogModelParts(read.Provider, catalog, args.Policy, args.InferSettings)
+	teeProvider := computeCatalogTeeProvider(verifiedPolicy, read.Provider)
+	parts, faults, err := computeCatalogModelParts(read.Provider, catalog, args, teeProvider != nil)
 	if err != nil {
+		if teeProvider != nil || slices.ContainsFunc(catalog.Models, func(model *ComputeProviderModel) bool {
+			return model.Label != sidecar.ComputeLabelNone
+		}) {
+			return nil, []string{computeCatalogTeeNameReason}
+		}
 		return nil, []string{fmt.Sprintf("%s's ids do not normalize: %s", read.Provider, err)}
 	}
 	ledger := args.Settings.ledger()
 	models := []*protocol.InferCatalogModel{}
 	for _, part := range slices.Sorted(maps.Keys(parts)) {
 		providerModel := parts[part]
+		kind := protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE
+		label := providerModel.Label
+		if label == sidecar.ComputeLabelNone {
+			if teeProvider != nil {
+				faults = append(faults, computeCatalogDirectTeeReason)
+				continue
+			}
+			kind = protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT
+		} else {
+			label = computeCatalogTeeLabel(verifiedPolicy, teeProvider, part, providerModel.ModelId, args.PolicyNow)
+			if label == "" {
+				faults = append(faults, computeCatalogTeePolicyReason)
+				continue
+			}
+		}
 		input, output, cached, err := computeCatalogRetailPrices(providerModel, catalog.GammaNanoUsd, ledger)
 		if err != nil {
 			faults = append(faults, fmt.Sprintf("%s's %s does not price: %s", read.Provider, part, err))
 			continue
-		}
-		kind := protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE
-		if providerModel.Label == sidecar.ComputeLabelNone {
-			kind = protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT
 		}
 		efforts := make([]string, len(providerModel.Efforts))
 		for i, effort := range providerModel.Efforts {
@@ -461,7 +570,7 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			Provider:                     string(read.Provider),
 			Model:                        part,
 			Kind:                         kind,
-			Label:                        string(providerModel.Label),
+			Label:                        string(label),
 			Efforts:                      efforts,
 			DefaultEffort:                string(computeCatalogDefaultEffort(providerModel.Efforts)),
 			ContextWindow:                providerModel.ContextWindow,
@@ -475,7 +584,7 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			OutputNanoUsdPerMillion:      output,
 			CachedInputNanoUsdPerMillion: cached,
 			PriceVaries:                  providerModel.PriceVaries,
-			ServingCodeUnmeasured:        providerModel.Label.Tee() && providerModel.ServingCodeUnmeasured,
+			ServingCodeUnmeasured:        label == sidecar.ComputeLabelAp,
 		}
 		if kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && args.DirectTarget != nil {
 			if target := args.DirectTarget(read.Provider, part); target != nil {
@@ -499,6 +608,7 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 	}
 	faults := []string{}
 	catalogs := []*ComputeProviderCatalog{}
+	verifiedPolicy := computeCatalogVerifiedPolicy(args.Policy)
 	for _, read := range args.Reads {
 		if read == nil || read.Catalog == nil {
 			continue
@@ -507,7 +617,7 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		if kind, _ := ComputeProviderKindOf(read.Provider); kind != ComputeProviderKindInference {
 			continue
 		}
-		models, modelFaults := computeCatalogProviderModels(read, args)
+		models, modelFaults := computeCatalogProviderModels(read, args, verifiedPolicy)
 		answer.Models = append(answer.Models, models...)
 		faults = append(faults, modelFaults...)
 	}
@@ -555,8 +665,9 @@ func computeCatalogHold(answer *protocol.InferCatalogAnswer, settings *ComputeBr
 }
 
 // The current version pruned by the hour's reads (§4.5): a model whose provider's read succeeded and no longer offers
-// it, whose provider is no longer enabled and gated, or whose cost at the read passed any of its three prices, taken out
-// at once; a provider whose read failed keeps its models, its last read standing. Whether anything was taken out.
+// it, whose provider is no longer enabled and gated, whose TEE policy coverage or adapter kind changed, or whose cost at
+// the read passed any of its three prices, taken out at once. A failed read keeps otherwise eligible models at their
+// last read.
 func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeProviderCatalogRead, args *computeCatalogBuildArgs) (*protocol.InferCatalogAnswer, []string, bool) {
 	readsByProvider := map[ComputeProviderId]*computeProviderCatalogRead{}
 	for _, read := range reads {
@@ -567,11 +678,16 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 	pruned := proto.Clone(current).(*protocol.InferCatalogAnswer)
 	pruned.Models = []*protocol.InferCatalogModel{}
 	reasons := []string{}
+	verifiedPolicy := computeCatalogVerifiedPolicy(args.Policy)
 	for _, catalogModel := range current.GetModels() {
 		provider := ComputeProviderId(catalogModel.GetProvider())
 		read, enabled := readsByProvider[provider]
 		if !enabled {
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its provider is no longer enabled and gated", provider, catalogModel.GetModel()))
+			continue
+		}
+		if reason := computeCatalogPolicyRefusal(catalogModel, verifiedPolicy, args.PolicyNow); reason != "" {
+			reasons = append(reasons, reason)
 			continue
 		}
 		if read.Catalog == nil {
@@ -585,7 +701,14 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its provider no longer offers it", provider, catalogModel.GetModel()))
 			continue
 		}
-		input, output, cached, err := computeCatalogCosts(read.Catalog.Models[index], read.Catalog.GammaNanoUsd)
+		providerModel := read.Catalog.Models[index]
+		kind := catalogModel.GetKind()
+		if (kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE && !providerModel.Label.Tee()) ||
+			(kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && providerModel.Label != sidecar.ComputeLabelNone) {
+			reasons = append(reasons, computeCatalogAdapterKindReason)
+			continue
+		}
+		input, output, cached, err := computeCatalogCosts(providerModel, read.Catalog.GammaNanoUsd)
 		if err != nil || catalogModel.GetInputNanoUsdPerMillion() < input || catalogModel.GetOutputNanoUsdPerMillion() < output ||
 			catalogModel.GetCachedInputNanoUsdPerMillion() < cached {
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its cost passed its price", provider, catalogModel.GetModel()))
@@ -731,15 +854,18 @@ func (self *ComputeEngine) computeCatalogAt(ctx context.Context, version uint64)
 	return nil, NewComputeRefusal(ComputeRefusalCatalogStale)
 }
 
-// GET /v1/catalog: the current version with the broker's clock; unavailable before the first is published.
+// GET /v1/catalog filters a copy of the current version, preserving the stored version for pricing.
 func serveComputeCatalog(request *ComputeRequest) {
-	versions, err := request.Engine().catalog.newest(request.Ctx, 0)
+	engine := request.Engine()
+	versions, err := engine.catalog.newest(request.Ctx, 0)
 	if err != nil || len(versions) == 0 {
 		request.Unavailable()
 		return
 	}
 	answer := proto.Clone(versions[0].Answer).(*protocol.InferCatalogAnswer)
-	answer.BrokerTimeMs = request.Now().UnixMilli()
+	policy, now := computeCatalogReadPolicy(engine.deps.Policy, request.Now)
+	computeCatalogFilterPolicy(answer, policy, now)
+	answer.BrokerTimeMs = now.UnixMilli()
 	request.Reply(answer)
 }
 
@@ -756,7 +882,7 @@ type ComputeProviderPricesJobArgs struct {
 	Registry *ComputeProviderRegistry
 	// compute_provider, compute_provider_price and compute_catalog_version's database, which links MG-C2.
 	Db operator.Db
-	// The newest verified compute policy taskworker holds (§5.4). nil names no collision's winner.
+	// The newest immutable policy verified under the deployment's trust roots (§5.4). TEE rows require it.
 	Policy func() *sidecar.ComputePolicy
 	// nil: DefaultComputeBrokerSettings.
 	Settings *ComputeBrokerSettings
@@ -852,7 +978,7 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	}
 	for _, read := range reads {
 		if read.Err != nil {
-			// its last read stands, and its models stay where the current version holds them
+			// Its last read stands for models that still qualify for the current catalog.
 			self.log.Warningf("[compute] compute_provider_prices: %s's catalog did not read: %s", read.Provider, read.Err)
 		}
 	}
@@ -873,9 +999,6 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		Log:           self.log,
 		Now:           now,
 	}
-	if self.args.Policy != nil {
-		buildArgs.Policy = self.args.Policy()
-	}
 	if self.args.Registry != nil {
 		registry := self.args.Registry
 		buildArgs.DirectTarget = func(provider ComputeProviderId, model string) *ComputeDirectTarget {
@@ -891,18 +1014,21 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		}
 	}
 	var answer *protocol.InferCatalogAnswer
-	switch {
-	case current == nil || self.settings.CatalogRebuildInterval <= 0 || self.settings.CatalogRebuildInterval <= now.Sub(current.PublishedTime):
+	if current == nil || self.settings.CatalogRebuildInterval <= 0 || self.settings.CatalogRebuildInterval <= now.Sub(current.PublishedTime) {
+		buildArgs.Policy, buildArgs.PolicyNow = computeCatalogReadPolicy(self.args.Policy, self.clock.Now)
 		built, faults, err := computeCatalogBuild(ctx, buildArgs)
 		for _, fault := range faults {
 			self.log.Warningf("[compute] compute_provider_prices left out %s", fault)
 		}
 		if err != nil {
-			self.log.Errorf("[compute] compute_provider_prices: the catalog did not build, so the version that stands keeps standing: %s", err)
+			self.log.Errorf("[compute] compute_provider_prices: the catalog did not build: %s", err)
 		} else {
 			answer = built
 		}
-	default:
+	}
+	// If a rebuild fails, only publish removals from the existing version, using the usual price and policy checks.
+	if answer == nil && current != nil {
+		buildArgs.Policy, buildArgs.PolicyNow = computeCatalogReadPolicy(self.args.Policy, self.clock.Now)
 		pruned, reasons, changed := computeCatalogPrune(current.Answer, reads, buildArgs)
 		for _, reason := range reasons {
 			self.log.Infof("[compute] compute_provider_prices took out %s", reason)
@@ -921,6 +1047,8 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		answer.BrokerTimeMs = 0
 		versionKey := strconv.FormatUint(version, 10)
 		testHookBarrier(BarrierComputeCatalogPublishBefore, versionKey)
+		policy, checkedAt := computeCatalogReadPolicy(self.args.Policy, self.clock.Now)
+		computeCatalogFilterPolicy(answer, policy, checkedAt)
 		err := self.store.Publish(ctx, &ComputeCatalogVersion{
 			Version:       version,
 			PublishedTime: now,
