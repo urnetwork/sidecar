@@ -18,11 +18,12 @@
 //	          check is sure, and a push's batch opens only then too: unsure fails closed
 //	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
 //	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
-//	          and whatever the Sidecar mounts with Mount, its pairing route and remote mail among them, never the
-//	          keyless service's. Any other /evs/v1/store/ path, and every path no route names, is 404. A route's access
-//	          says which classes of peer reach it; the holder's own sidecar, in process, reaches every route, and each
-//	          engine and the log still judge it as they judge any caller. Authorization and Cookie are stripped: a
-//	          held store reads no token
+//	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
+//	          Owner's consented device alone (§11.12's store row; evsservice/store_objects.go); and whatever the Sidecar
+//	          mounts with Mount, its pairing route and remote mail among them, never the keyless service's. Any other
+//	          /evs/v1/store/ path, and every path no route names, is 404. A route's access says which classes of peer
+//	          reach it; the holder's own sidecar, in process, reaches every route, and each engine and the log still
+//	          judge it as they judge any caller. Authorization and Cookie are stripped: a held store reads no token
 //	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
 //	          beside the current store at StorageStoreDirectoryName(networkId, nil), each with its own lock and state
 //	close     Close stops taking streams, lets each request in flight end, a push committing or failing by its head
@@ -82,10 +83,14 @@ func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 	return false
 }
 
-// The service's own routes.
+// The service's own routes, and the store routes it gives evs.
 const (
 	StorageStoreRoutePrefix = "/evs/v1/store/"
 	StorageStatusRoute      = "/evs/v1/store/status"
+	// GET /evs/v1/store/objects?after=<key> and GET /evs/v1/store/object/<key>: evs's on a local store (§11.12's store
+	// row), an export's reads of a store another device holds.
+	StorageStoreObjectsRoute      = "/evs/v1/store/objects"
+	StorageStoreObjectRoutePrefix = "/evs/v1/store/object/"
 )
 
 // A store's directory under <state>/store/ (§5.4, §11.13.1's layout row): the network id for its current store, and
@@ -411,12 +416,16 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	sequencerSettings.Control = self.backend
 	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, nil)
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
+	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
-		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evs.Handler(), engine: evs},
+		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},
 		{pattern: "/gkm/", access: StorageRouteScoped, handler: gkm.Handler(), engine: gkm},
 		{pattern: "/network/config/", access: StorageRoutePreAdmission, handler: self.logRoutes},
 		{pattern: StorageStoreRoutePrefix, access: StorageRouteScoped, handler: http.NotFoundHandler()},
 		{pattern: StorageStatusRoute, access: StorageRouteScoped, handler: http.HandlerFunc(self.serveStatus)},
+		// §11.12's store row: evs's own on a local store, which it refuses but to an Owner's consented device
+		{pattern: StorageStoreObjectsRoute, access: StorageRouteScoped, handler: evsHandler, engine: evs},
+		{pattern: StorageStoreObjectRoutePrefix, access: StorageRouteScoped, handler: evsHandler, engine: evs},
 	}
 	if args.ResumeMigrations != nil {
 		if err := args.ResumeMigrations(self.ctx, self); err != nil {
