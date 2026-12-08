@@ -2255,8 +2255,9 @@ func admissionRowGeneratedLogs(t testing.TB, net *AdmissionNet) {
 	}
 }
 
-// Rules that let every member dial every member and send mail, for a paired device's reach (D-ACL-29).
-func admissionPairedReachRows(net *AdmissionNet) *protocol.AclRows {
+// Rules that let every member dial every member and send mail, for a paired device's reach (D-ACL-29): the paired
+// devices row's and FS-148's paired admission readers' (fault/fs_storage_auth.go).
+func AdmissionPairedReachRows(net *AdmissionNet) *protocol.AclRows {
 	member := sidecar.AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()
 	return &protocol.AclRows{
 		HasDocument: true,
@@ -2312,7 +2313,7 @@ func admissionRowPaired(t testing.TB, net *AdmissionNet) {
 		return acl
 	}
 	reach := func(state *sidecar.ConfigState) *sidecar.AclState {
-		rules, err := sidecar.NewAclState(admissionPairedReachRows(net), state)
+		rules, err := sidecar.NewAclState(AdmissionPairedReachRows(net), state)
 		if err != nil {
 			t.Fatalf("the reach rules: %v", err)
 		}
