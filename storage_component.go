@@ -275,17 +275,6 @@ func (self *storageComponent) setCap(capByteCount int64) error {
 	return service.SetCap(capByteCount)
 }
 
-// <state>, where the instance keeps a directory: "" for one that does not, such as a memory backend.
-func (self *Sidecar) storageStateDirectory() string {
-	if self.instance == nil {
-		return ""
-	}
-	if backend, ok := self.instance.backend.(*osStoreBackend); ok {
-		return backend.directory
-	}
-	return ""
-}
-
 // The storage component listed on this Sidecar, nil for none.
 func (self *Sidecar) storageComponent() *storageComponent {
 	leg, ok := self.leg.(*sidecarConnectLeg)
