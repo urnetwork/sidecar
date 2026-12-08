@@ -98,6 +98,8 @@ const (
 	SocketSuiteCaseRemovalLeavesATombstone = "a removal for cause leaves a tombstone that fences a put admitted below it"
 	SocketSuiteCasePairWriteBelowFloor     = "a pair write below the floor a removal left is refused"
 	SocketSuiteCaseOlderPageIsStale        = "a page of an older set writes no lease a newer page wrote or unlistened"
+	// The listeners list's store read (D-SOCK-21, D-SOCK-22): FS-149's store half.
+	SocketSuiteCaseListenersPages = "a listeners page lists a group's live leases alone, each once by its cursor"
 )
 
 // What a store under the suite offers beside SocketStore, so a case can stand for a race its scripts
@@ -138,6 +140,7 @@ func socketSuiteCases() []socketSuiteCase {
 		{name: "removing a client ends its leases, its set and its pairs", run: caseSocketRemoveClient},
 		{name: "removing entries ends those leases and the set forgets them", run: caseSocketRemoveEntries},
 		{name: "a listing pages through every name", run: caseSocketListNamesPages},
+		{name: SocketSuiteCaseListenersPages, run: caseSocketListenersPages},
 		{name: "first and last listeners are reported on explicit transitions", run: caseSocketFirstAndLastListener},
 		{name: "one name in two networks is two groups", run: caseSocketNetworksIsolated},
 		{name: "a group past the sample size still picks", run: caseSocketSampledGroupPicks},
@@ -2319,6 +2322,105 @@ func caseSocketAcmePickTakesTheNewestClaim(env *socketSuiteEnv) error {
 	}
 	if visitor.Outcome != socketsservice.SocketPickBusy {
 		return fmt.Errorf("a visitor's pick answered %v", visitor.Outcome)
+	}
+	return nil
+}
+
+// Every lease of a group by ListListenerPage, count at a time, each listener client id at most once.
+func (self *socketSuiteEnv) listenersAll(store socketsservice.SocketListenersStore, networkId connect.Id, nameKey []byte, count int) ([]*socketsservice.SocketStoreListener, error) {
+	listeners := []*socketsservice.SocketStoreListener{}
+	seen := map[connect.Id]bool{}
+	cursor := ""
+	for pageCount := 0; ; pageCount += 1 {
+		if 10000 < pageCount {
+			return nil, errors.New("the listeners list never ended")
+		}
+		page, nextCursor, err := store.ListListenerPage(self.ctx, networkId, nameKey, cursor, count)
+		if err != nil {
+			return nil, err
+		}
+		if count < len(page) {
+			return nil, fmt.Errorf("a page of %d for a count of %d", len(page), count)
+		}
+		for _, listener := range page {
+			if seen[listener.Candidate.ListenerClientId] {
+				return nil, errors.New("a lease came back twice")
+			}
+			seen[listener.Candidate.ListenerClientId] = true
+			listeners = append(listeners, listener)
+		}
+		if nextCursor == "" {
+			return listeners, nil
+		}
+		cursor = nextCursor
+	}
+}
+
+// A store without the optional SocketListenersStore answers nothing here: the engine's route answers unavailable for
+// it, failing closed, and server's model store gains it with storage-sockets-server.
+func caseSocketListenersPages(env *socketSuiteEnv) error {
+	store, ok := env.store.(socketsservice.SocketListenersStore)
+	if !ok {
+		return nil
+	}
+	networkId := socketSuiteId()
+	otherNetworkId := socketSuiteId()
+	name := socketSuiteEdgeName()
+	storeGenesis := socketSuiteBytes(32)
+	clientIds := []connect.Id{socketSuiteId(), socketSuiteId(), socketSuiteId()}
+	for index, clientId := range clientIds {
+		registration := socketSuiteRegistration(name)
+		if index == 0 {
+			registration.StoreGenesis = storeGenesis
+		}
+		if err := env.mustApplyWhole(networkId, clientId, 1, registration); err != nil {
+			return err
+		}
+	}
+	// the same plaintext name in another network is another group
+	if err := env.mustApplyWhole(otherNetworkId, socketSuiteId(), 1, socketSuiteRegistration(name)); err != nil {
+		return err
+	}
+	listeners, err := env.listenersAll(store, networkId, []byte(name), 2)
+	if err != nil {
+		return err
+	}
+	if len(listeners) != len(clientIds) {
+		return fmt.Errorf("%d listeners for %d leases", len(listeners), len(clientIds))
+	}
+	for _, listener := range listeners {
+		if !slices.Contains(clientIds, listener.Candidate.ListenerClientId) {
+			return errors.New("another network's lease listed")
+		}
+		if listener.Registration == nil || listener.Registration.ListenId == nil || len(listener.Registration.Claim) == 0 {
+			return errors.New("a lease listed without its registration")
+		}
+		wantGenesis := listener.Candidate.ListenerClientId == clientIds[0]
+		if wantGenesis != bytes.Equal(listener.Registration.StoreGenesis, storeGenesis) {
+			return errors.New("a lease's store_genesis did not round-trip")
+		}
+	}
+	if _, _, err := store.ListListenerPage(env.ctx, networkId, []byte(name), "not a cursor", 2); !errors.Is(err, socketsservice.ErrSocketStoreRequest) {
+		return fmt.Errorf("a cursor no page gave: %v", err)
+	}
+	// an unlisten is gone at once, and the rest once their leases lapse
+	if err := env.mustApplyWhole(networkId, clientIds[1], 2); err != nil {
+		return err
+	}
+	listeners, err = env.listenersAll(store, networkId, []byte(name), 10)
+	if err != nil {
+		return err
+	}
+	if len(listeners) != 2 {
+		return fmt.Errorf("%d listeners after an unlisten", len(listeners))
+	}
+	env.clock.Advance(env.settings.Lease)
+	listeners, err = env.listenersAll(store, networkId, []byte(name), 10)
+	if err != nil {
+		return err
+	}
+	if len(listeners) != 0 {
+		return fmt.Errorf("%d listeners past their leases", len(listeners))
 	}
 	return nil
 }
