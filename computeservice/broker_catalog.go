@@ -15,17 +15,17 @@
 //
 // A build: each enabled, gated inference provider's models, named <provider>-<model>-<effort> by §6.3's normalization
 // over the provider's whole id list (sidecar.InferNormalizeModelId); two ids that still give one name keep the one the
-// broker's newest verified policy names (§5.4), else neither; a TEE model needs a current policy pin and a live profile,
-// under a production policy its provider's production gate passing (broker_catalog_eligibility.go), and an offer from
-// its adapter at the isolation the signed label promises, and takes its label and serving-code disclosure from that
-// policy; the efforts, limits, tools, modalities and license
-// as the adapter read them; the three prices per million tokens BAL's price function makes of the provider's gamma
-// price at the read's gamma value (the 1.20 markup, rounded up to $0.001); a
-// price that varies by request listed at the most it charges, as the adapter reads it (§6.3); "serving code measured:
-// no" where §4.5 says so; and a direct model's host, receiver and target as its adapter would sign for them, which a
-// device holds equal to its own policy's. The result holds to the device's own rules (sidecar.InferCatalogAnswerEntries):
-// an entry that is not whole is left out, and a build in which two entries share a name publishes nothing. ENC's shapes
-// and SRCH's search ids join as sections, each built by its area's own builder (computeCatalogRegisterSection).
+// broker's newest verified policy names (§5.4), else neither; a TEE model needs a current policy pin and a live
+// profile, under a production policy its provider's production gate passing (broker_catalog_eligibility.go), and an
+// offer from its adapter at the isolation the signed label promises, and takes its label and serving-code disclosure
+// from that policy; the efforts, limits, tools, modalities and license as the adapter read them; the three prices per
+// million tokens BAL's price function makes of the provider's gamma price at the read's gamma value (the 1.20 markup,
+// rounded up to $0.001); a price that varies by request listed at the most it charges, as the adapter reads it (§6.3);
+// "serving code measured: no" where §4.5 says so; and a direct model's host, receiver and target as its adapter would
+// sign for them, which a device holds equal to its own policy's. The result holds to the device's own rules
+// (sidecar.InferCatalogAnswerEntries): an entry that is not whole is left out, and a build in which two entries share a
+// name publishes nothing. ENC's shapes and SRCH's search ids join as sections, each built by its area's own builder
+// (computeCatalogRegisterSection).
 //
 // Each version is a compute_catalog_version row (MG-C2, INFER's part; compute-plan-catalog-versions, QD-1237): public
 // prices and no user data, under compute-7, so every broker instance answers alike, and the version a request was
