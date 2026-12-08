@@ -12,12 +12,20 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// The band's settings for a rail of lead, the rest the defaults.
+func testDirectUsdBandSettings(lead time.Duration) *computeservice.ComputeDirectUsdSettings {
+	settings := computeservice.DefaultComputeDirectUsdSettings()
+	settings.RailLead = lead
+	return settings
+}
+
 // TEEP-6's $400 daily forecast and two-day rail lead give an alert below $1,400 and a $2,000 target. The advice names
 // the read it used and treats an unavailable balance as needing refresh.
-func TestPlanComputeDirectUSDFunding(t *testing.T) {
+func TestPlanComputeDirectUsdFunding(t *testing.T) {
 	const dollar = int64(1_000_000_000)
 	const lead = 48 * time.Hour
-	const maxBalanceAge = time.Hour
+	settings := testDirectUsdBandSettings(lead)
+	maxBalanceAge := settings.BalanceMaxAge
 	now := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
 	forecast := computeservice.NewComputeTreasuryForecast(
 		computeservice.ComputeProviderIdReference, now, testCostDays(now, 7, 400, 0), 0, 0, nil,
@@ -61,17 +69,17 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 	cases := []struct {
 		name      string
 		balance   *model.ComputeProviderLedgerEntry
-		status    computeservice.ComputeDirectUSDFundingStatus
+		status    computeservice.ComputeDirectUsdFundingStatus
 		id        operator.Id
 		topUp     int64
 		wantError bool
 	}{
-		{name: "below the floor", balance: &low, status: computeservice.ComputeDirectUSDFundingTopUp, id: observationId, topUp: 610 * dollar},
-		{name: "at the floor", balance: &atFloor, status: computeservice.ComputeDirectUSDFundingSufficient, id: observationId},
-		{name: "between the floor and the target", balance: &inBand, status: computeservice.ComputeDirectUSDFundingSufficient, id: observationId},
-		{name: "empty prepaid balance", balance: &empty, status: computeservice.ComputeDirectUSDFundingTopUp, id: observationId, topUp: 2000 * dollar},
-		{name: "no balance", status: computeservice.ComputeDirectUSDFundingNeedsBalance},
-		{name: "expired observation", balance: &stale, status: computeservice.ComputeDirectUSDFundingNeedsBalance},
+		{name: "below the floor", balance: &low, status: computeservice.ComputeDirectUsdFundingTopUp, id: observationId, topUp: 610 * dollar},
+		{name: "at the floor", balance: &atFloor, status: computeservice.ComputeDirectUsdFundingSufficient, id: observationId},
+		{name: "between the floor and the target", balance: &inBand, status: computeservice.ComputeDirectUsdFundingSufficient, id: observationId},
+		{name: "empty prepaid balance", balance: &empty, status: computeservice.ComputeDirectUsdFundingTopUp, id: observationId, topUp: 2000 * dollar},
+		{name: "no balance", status: computeservice.ComputeDirectUsdFundingNeedsBalance},
+		{name: "expired observation", balance: &stale, status: computeservice.ComputeDirectUsdFundingNeedsBalance},
 		{name: "future observation", balance: &future, wantError: true},
 		{name: "another provider's observation", balance: &otherProvider, wantError: true},
 		{name: "treasury review", balance: &review, wantError: true},
@@ -83,14 +91,14 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 		{name: "balance with a review reference", balance: &withReviewReference, wantError: true},
 	}
 	for _, c := range cases {
-		plan, err := computeservice.PlanComputeDirectUSDFunding(now, forecast, c.balance, lead, maxBalanceAge)
+		plan, err := computeservice.PlanComputeDirectUsdFunding(now, forecast, c.balance, settings)
 		if c.wantError {
-			if !errors.Is(err, computeservice.ErrComputeDirectUSDFundingInput) || plan != (computeservice.ComputeDirectUSDFundingPlan{}) {
+			if !errors.Is(err, computeservice.ErrComputeDirectUsdFundingInput) || plan != (computeservice.ComputeDirectUsdFundingPlan{}) {
 				t.Errorf("%s: got %+v, %v, want an input refusal without a funding plan", c.name, plan, err)
 			}
 			continue
 		}
-		want := computeservice.ComputeDirectUSDFundingPlan{
+		want := computeservice.ComputeDirectUsdFundingPlan{
 			Status:            c.status,
 			BalanceEntryId:    c.id,
 			AlertBelowNanoUsd: 1400 * dollar,
@@ -101,8 +109,8 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 			t.Errorf("%s: got %+v, %v, want %+v", c.name, plan, err, want)
 		}
 	}
-	first, firstErr := computeservice.PlanComputeDirectUSDFunding(now, forecast, &low, lead, maxBalanceAge)
-	repeat, repeatErr := computeservice.PlanComputeDirectUSDFunding(now, forecast, &low, lead, maxBalanceAge)
+	first, firstErr := computeservice.PlanComputeDirectUsdFunding(now, forecast, &low, settings)
+	repeat, repeatErr := computeservice.PlanComputeDirectUsdFunding(now, forecast, &low, settings)
 	if firstErr != nil || repeatErr != nil || repeat != first {
 		t.Errorf("repeated observation: first %+v, %v, then %+v, %v", first, firstErr, repeat, repeatErr)
 	}
@@ -111,16 +119,16 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 	fractionalForecast.DailyNanoUsd = 1
 	fractionalBalance := low
 	fractionalBalance.AmountNanoUsd = 1
-	fractional, err := computeservice.PlanComputeDirectUSDFunding(now, &fractionalForecast, &fractionalBalance, 0, maxBalanceAge)
-	if err != nil || fractional.Status != computeservice.ComputeDirectUSDFundingTopUp ||
+	fractional, err := computeservice.PlanComputeDirectUsdFunding(now, &fractionalForecast, &fractionalBalance, testDirectUsdBandSettings(0))
+	if err != nil || fractional.Status != computeservice.ComputeDirectUsdFundingTopUp ||
 		fractional.AlertBelowNanoUsd != 2 || fractional.TargetNanoUsd != 3 || fractional.TopUpNanoUsd != 2 {
 		t.Errorf("a fractional alert floor: got %+v, %v", fractional, err)
 	}
 
 	exactLimit := *forecast
 	exactLimit.DailyNanoUsd = math.MaxInt64 / 7
-	largest, err := computeservice.PlanComputeDirectUSDFunding(now, &exactLimit, &empty, 4*24*time.Hour, maxBalanceAge)
-	if err != nil || largest.Status != computeservice.ComputeDirectUSDFundingTopUp ||
+	largest, err := computeservice.PlanComputeDirectUsdFunding(now, &exactLimit, &empty, testDirectUsdBandSettings(4*24*time.Hour))
+	if err != nil || largest.Status != computeservice.ComputeDirectUsdFundingTopUp ||
 		largest.BalanceEntryId != observationId || largest.TargetNanoUsd != math.MaxInt64 || largest.TopUpNanoUsd != math.MaxInt64 {
 		t.Errorf("the largest representable target: got %+v, %v", largest, err)
 	}
@@ -129,21 +137,26 @@ func TestPlanComputeDirectUSDFunding(t *testing.T) {
 	hugeForecast.DailyNanoUsd = math.MaxInt64
 	unknown := *forecast
 	unknown.Provider = "fixture-unknown"
+	noWindow := testDirectUsdBandSettings(lead)
+	noWindow.BalanceMaxAge = 0
+	invertedBand := testDirectUsdBandSettings(lead)
+	invertedBand.TargetPastLead = invertedBand.AlertUnderPastLead
 	invalid := []struct {
-		name          string
-		forecast      *computeservice.ComputeTreasuryForecast
-		lead          time.Duration
-		maxBalanceAge time.Duration
+		name     string
+		forecast *computeservice.ComputeTreasuryForecast
+		settings *computeservice.ComputeDirectUsdSettings
 	}{
-		{name: "no forecast", lead: lead, maxBalanceAge: maxBalanceAge},
-		{name: "unknown forecast provider", forecast: &unknown, lead: lead, maxBalanceAge: maxBalanceAge},
-		{name: "unrepresentable target", forecast: &hugeForecast, lead: lead, maxBalanceAge: maxBalanceAge},
-		{name: "unrepresentable rail duration", forecast: forecast, lead: time.Duration(math.MaxInt64), maxBalanceAge: maxBalanceAge},
-		{name: "no observation window", forecast: forecast, lead: lead},
+		{name: "no forecast", settings: settings},
+		{name: "unknown forecast provider", forecast: &unknown, settings: settings},
+		{name: "unrepresentable target", forecast: &hugeForecast, settings: settings},
+		{name: "unrepresentable rail duration", forecast: forecast, settings: testDirectUsdBandSettings(time.Duration(math.MaxInt64))},
+		{name: "negative rail duration", forecast: forecast, settings: testDirectUsdBandSettings(-time.Second)},
+		{name: "no observation window", forecast: forecast, settings: noWindow},
+		{name: "a target no further than the alert", forecast: forecast, settings: invertedBand},
 	}
 	for _, c := range invalid {
-		plan, err := computeservice.PlanComputeDirectUSDFunding(now, c.forecast, &low, c.lead, c.maxBalanceAge)
-		if !errors.Is(err, computeservice.ErrComputeDirectUSDFundingInput) || plan != (computeservice.ComputeDirectUSDFundingPlan{}) {
+		plan, err := computeservice.PlanComputeDirectUsdFunding(now, c.forecast, &low, c.settings)
+		if !errors.Is(err, computeservice.ErrComputeDirectUsdFundingInput) || plan != (computeservice.ComputeDirectUsdFundingPlan{}) {
 			t.Errorf("%s: got %+v, %v, want an input refusal without a funding plan", c.name, plan, err)
 		}
 	}
