@@ -31,6 +31,13 @@ type SidecarProtocolSettings struct {
 	// being established; past this, a HelloResult goes with zero wait, as the dispatcher's other replies do
 	// (rpc_hello.go).
 	HelloResultPeerWaitCount int
+	// The largest Hello or HelloResult body: 10,240 B, at most three envelopes, chunked past 4,016 B (§6.5): §5.5's
+	// binding at about 5.5 KB and the session proof at about 3.6 KB under double signatures (owner decision 821). A
+	// longer one is refused TOO_LARGE at its first chunk, and this side sends none.
+	HelloMaxBodyByteCount int64
+	// How long a peer with no verified Hello may hold a partial Hello or HelloResult, one of each at a time: 10 s from
+	// its first chunk, whatever its later chunks do, then it is dropped (§6.5). A fresh first chunk replaces it.
+	HelloPartialTimeout time.Duration
 	// How long a call waits before it sends again a request connect refused before the call's deadline,
 	// keeping its request_id (§6.6's failure rule): 250 ms, so a refusal that clears quickly costs little
 	// and one that does not costs a few sends a call.
@@ -136,6 +143,8 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		DefaultCallTimeout:               15 * time.Second,
 		HelloUnknownPeerCount:            1024,
 		HelloResultPeerWaitCount:         1,
+		HelloMaxBodyByteCount:            10240,
+		HelloPartialTimeout:              10 * time.Second,
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
 		ReassemblyMaxBodyByteCount:       256 * 1024,
@@ -203,6 +212,12 @@ func (self *SidecarProtocolSettings) validate() error {
 	}
 	if MaxReassemblyBodyByteCount < self.ReassemblyMaxBodyByteCount {
 		return fmt.Errorf("%w: ProtocolSettings.ReassemblyMaxBodyByteCount is past the protocol's maximum", errInvalidSettings)
+	}
+	if self.HelloMaxBodyByteCount <= MaxEnvelopeBodyByteCount || self.ReassemblyMaxBodyByteCount < self.HelloMaxBodyByteCount {
+		return fmt.Errorf("%w: ProtocolSettings.HelloMaxBodyByteCount is outside one envelope's body and the reassembly maximum", errInvalidSettings)
+	}
+	if self.HelloPartialTimeout <= 0 {
+		return fmt.Errorf("%w: ProtocolSettings.HelloPartialTimeout is unset", errInvalidSettings)
 	}
 	if self.Search.RequestByteCount <= 0 || self.Search.StepByteCount <= 0 || self.Search.MaxStepCount <= 0 {
 		return fmt.Errorf("%w: ProtocolSettings.Search is unset", errInvalidSettings)

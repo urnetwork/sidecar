@@ -6,8 +6,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -163,8 +161,8 @@ type gkmUpkeepFixture struct {
 	api        *gkmTestUpkeepApi
 	upkeep     *GkmUpkeep
 	sidecarId  Id
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
+	publicKey  []byte
+	privateKey *bridge.SigningSeamKey
 	role       GkmUpkeepRole
 	ackGroups  []*GkmAckGroup
 	events     []SidecarEvent
@@ -172,10 +170,8 @@ type gkmUpkeepFixture struct {
 }
 
 func newGkmUpkeepFixture(t *testing.T, role GkmUpkeepRole) *gkmUpkeepFixture {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	privateKey := bridge.TestSigningKey("gkm upkeep fixture")
+	publicKey := privateKey.PublicKey()
 	fixture := &gkmUpkeepFixture{
 		t:          t,
 		clock:      newGkmTestClock(),
@@ -186,6 +182,7 @@ func newGkmUpkeepFixture(t *testing.T, role GkmUpkeepRole) *gkmUpkeepFixture {
 		privateKey: privateKey,
 		role:       role,
 	}
+	var err error
 	fixture.upkeep, err = newGkmUpkeep(context.Background(), &GkmUpkeepArgs{
 		SidecarId: fixture.sidecarId,
 		Api:       fixture.api,
@@ -210,7 +207,7 @@ func (self *gkmUpkeepFixture) sign(purpose string, signedType bridge.SignedType,
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.privateKey.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -473,15 +470,12 @@ func TestGkmUpkeepReplacesTheLastResortKeyPackageAfterAJoinThroughIt(t *testing.
 // A running upkeep on a test clock, its loop started, with hints when given.
 func startGkmTestUpkeep(t *testing.T, clock *gkmTestClock, hints *GkmHints, api *gkmTestUpkeepApi) *GkmUpkeep {
 	t.Helper()
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	privateKey := bridge.TestSigningKey("gkm upkeep")
 	upkeep, err := NewGkmUpkeep(context.Background(), &GkmUpkeepArgs{
 		SidecarId: NewId(),
 		Api:       api,
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
-			return &bridge.Signed{Body: bytes.Clone(body), Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType)}, nil
+			return &bridge.Signed{Body: bytes.Clone(body), Signature: privateKey.Sign(purpose, signedType, body), Type: uint32(signedType)}, nil
 		},
 		Secrets: newGkmTestSecrets(),
 		CreateKeyPackage: func(lastResort bool) (*MlsKeyPackage, error) {

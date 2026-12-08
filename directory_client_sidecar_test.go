@@ -9,6 +9,8 @@ package sidecar
 import (
 	"errors"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A Sidecar's directory is nil outside a team network with a directory, and the same client once it has one.
@@ -23,7 +25,7 @@ func TestSidecarDirectoryNilOutsideATeamNetwork(t *testing.T) {
 	}
 	networkId := testNetworkId
 	sidecar.networkId = &networkId
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, 32)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeyByteCount)}
 	client, err := sidecar.DirectoryClient()
 	if err != nil {
 		t.Fatal(err)

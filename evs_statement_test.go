@@ -30,10 +30,25 @@ type evsTestSigner struct {
 	privateKey ed25519.PrivateKey
 }
 
+// The seam key a fixed test seed holds: the seed of a golden vector, so its bytes stay those of the vector.
+func evsTestSigningKey(seed []byte) *bridge.SigningSeamKey {
+	key, err := bridge.SigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+// The seam key of a fixture's identity key, which fixtures hold as an ed25519.PrivateKey because the config
+// fixtures they share keys with do; byte-identical to signing with key itself.
+func evsTestSeamKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	return evsTestSigningKey(key.Seed())
+}
+
 func newEvsTestSigner(label string) *evsTestSigner {
 	return &evsTestSigner{
 		sidecarId:  evsTestId("sidecar " + label),
-		privateKey: ed25519.NewKeyFromSeed(evsTestBytes("identity "+label, ed25519.SeedSize)),
+		privateKey: ed25519.NewKeyFromSeed(evsTestBytes("identity "+label, bridge.SigningSeedByteCount)),
 	}
 }
 
@@ -41,7 +56,7 @@ func newEvsTestSigner(label string) *evsTestSigner {
 func (self *evsTestSigner) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
 	// signed before the body is copied, as Sidecar.Sign does (identity_sign.go), so the signed bytes go before the
 	// copy is made and a caller's body is never held three times over
-	signature := ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body))
+	signature := evsTestSeamKeyOf(self.privateKey).Sign(purpose, signedType, body)
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
@@ -51,7 +66,7 @@ func (self *evsTestSigner) sign(purpose string, signedType bridge.SignedType, bo
 }
 
 func (self *evsTestSigner) publicKey() []byte {
-	return self.privateKey.Public().(ed25519.PublicKey)
+	return evsTestSeamKeyOf(self.privateKey).PublicKey()
 }
 
 // An entry version of a file at path k, written by plan's push.

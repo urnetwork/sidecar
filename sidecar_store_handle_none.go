@@ -1,0 +1,33 @@
+//go:build ios_extension
+
+// The forwarding extension's stand-ins for the store handle (sidecar_store_handle.go, on every other leg; STORAGE-814
+// T13): the extension holds and reaches no store of a device's, and the evs and gkm clients it opens, the bridge
+// forwarding's (bridge_forward_client.go, bridge_forward_heads.go), take hosted endpoints of their own. So its leg
+// compiles the clients' endpoint seam with no handle, and a statement it posts goes to api, as before the handle.
+
+package sidecar
+
+import (
+	"net/http"
+)
+
+// One service a client reaches: its base url and transport, and on hosted, today's token functions. A
+// peer-authenticated endpoint carries no token function: its clients send no Authorization and re-mint nothing on 401.
+type StorageEndpoint struct {
+	// Absolute, no trailing slash.
+	Url       string
+	Transport http.RoundTripper
+	// nil where PeerAuthenticated.
+	Token EvsServiceTokenFunction
+	// nil where PeerAuthenticated.
+	ForgetToken EvsForgetServiceTokenFunction
+	// nil where PeerAuthenticated.
+	GrantedToken GkmGrantedServiceTokenFunction
+	// The store judges the caller by the peer its stream carries, not by a token.
+	PeerAuthenticated bool
+}
+
+// The log a pending statement posts to (identity_pending.go): api's on this leg, as before the store handle.
+func (self *Sidecar) storeLogClient() (*SidecarApi, error) {
+	return self.sidecarApi, nil
+}
