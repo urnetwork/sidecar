@@ -356,6 +356,9 @@ func (self *FakeApi) handleConfigDelta(writer http.ResponseWriter, request *http
 		fakeApiRefuse(writer, http.StatusUnauthorized, "unauthorized", "Unauthorized.", nil)
 		return
 	}
+	if self.refuseLocalStore(writer, client.networkId) {
+		return
+	}
 	args := &fakeApiConfigDeltaArgs{}
 	if !self.readJson(writer, request, args) {
 		return
@@ -398,6 +401,9 @@ func (self *FakeApi) handleConfigProjectionPublish(writer http.ResponseWriter, r
 		fakeApiRefuse(writer, http.StatusUnauthorized, "unauthorized", "Unauthorized.", nil)
 		return
 	}
+	if self.refuseLocalStore(writer, client.networkId) {
+		return
+	}
 	args := &fakeApiConfigProjectionPublishArgs{}
 	if !self.readJson(writer, request, args) {
 		return
@@ -419,6 +425,9 @@ func (self *FakeApi) handleConfigProjection(writer http.ResponseWriter, request 
 	client := self.client(request)
 	if client == nil {
 		fakeApiRefuse(writer, http.StatusUnauthorized, "unauthorized", "Unauthorized.", nil)
+		return
+	}
+	if self.refuseLocalStore(writer, client.networkId) {
 		return
 	}
 	after := uint64(0)
