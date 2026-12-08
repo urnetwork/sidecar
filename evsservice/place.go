@@ -87,9 +87,16 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
-	deletion, ok := self.placeDeletion(request, facts)
+	migrationId, migration, ok := placeMigration(request)
 	if !ok {
 		return
+	}
+	var deletion *EvsRepoDeletionFacts
+	if !migration {
+		deletion, ok = self.placeDeletion(request, facts)
+		if !ok {
+			return
+		}
 	}
 	place, ok := self.placeRepo(request, facts)
 	if !ok {
@@ -102,7 +109,7 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.Unavailable(nil)
 		return
 	}
-	created, ok := self.createRepoObject(request, cluster, facts, deletion)
+	created, ok := self.createRepoObject(request, cluster, facts, deletion, migrationId)
 	if !ok {
 		return
 	}
@@ -237,7 +244,7 @@ func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, h
 // Step 3: repo/ on the placed cluster, keying, or with deletion deleted{its id, its entry's time, its signer} (see the
 // file header). The answer is the repo/ this call's own write created deleted, which leaves its 7-day start due, nil
 // for a keying create and for a retry that found repo/ standing; false once it has answered the refusal.
-func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts) (*protocol.EvsRepoObject, bool) {
+func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts, migrationId sidecar.Id) (*protocol.EvsRepoObject, bool) {
 	repoId := request.RepoId
 	object := &protocol.EvsRepoObject{
 		RepoId:    repoId.Bytes(),
@@ -249,6 +256,13 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	}
 	if facts.OwnerMemberId != (sidecar.Id{}) {
 		object.OwnerMemberId = facts.OwnerMemberId.Bytes()
+	}
+	migration := migrationId != (sidecar.Id{})
+	if migration {
+		// placed arriving under the migration (§11.12's Migration's place row): every route but the migration's
+		// refused until the activate row turns it active
+		object.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
+		object.MigrationId = migrationId.Bytes()
 	}
 	var created *protocol.EvsRepoObject
 	if deletion != nil {
@@ -284,11 +298,26 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		held := read.Object
 		same = held.GetKind() == object.GetKind() && bytes.Equal(held.GetOwnerMemberId(), object.GetOwnerMemberId()) &&
 			(len(held.GetNetworkId()) == 0 || bytes.Equal(held.GetNetworkId(), object.GetNetworkId()))
+		if same && migration && (held.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
+			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
+			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
+			// leaves to the migration engine (§11.12's same-id row), never this place row
+			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
+				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migrationId, request.Now()))
+			if err != nil {
+				return false, true, err
+			}
+			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		}
 		return same, true, nil
 	}
 	settle := func() bool {
 		same, found, err := sameRepo()
+		var refusal *EvsRepoRefusal
 		switch {
+		case errors.As(err, &refusal):
+			request.RefuseRepo(refusal)
+			return false
 		case err != nil && errors.Is(err, sidecar.ErrEvsRepoInvalid):
 			self.alarm("repo_invalid", "repo %s: repo/ breaks its shape", sidecar.EvsKeyId(repoId))
 		case err != nil:
@@ -362,4 +391,23 @@ func (self *EvsEngine) admitCreate(request *EvsRequest, clusterId string, object
 func (self *EvsEngine) alarm(kind string, format string, args ...any) {
 	self.metrics.alarms.Add(1, kind)
 	self.log.Errorf("[evs] alarm "+kind+": "+format, args...)
+}
+
+// ?migration=<migration_id> of PUT /evs/v1/repos/<id> (§11.12's Migration's place row): its 16 bytes as 32 lowercase
+// hex characters, and true, or none and false. false for ok once it has answered 400 INVALID.
+func placeMigration(request *EvsRequest) (migrationId sidecar.Id, migration bool, ok bool) {
+	values, present := request.Http.URL.Query()["migration"]
+	if !present {
+		return sidecar.Id{}, false, true
+	}
+	if len(values) != 1 {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return sidecar.Id{}, false, false
+	}
+	migrationId, err := parseEvsHexId(values[0])
+	if err != nil || migrationId == (sidecar.Id{}) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return sidecar.Id{}, false, false
+	}
+	return migrationId, true, true
 }
