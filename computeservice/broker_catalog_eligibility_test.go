@@ -389,3 +389,64 @@ func TestCatalogTeeLaunchHoldsUntilAProviderQualifies(t *testing.T) {
 		}
 	}
 }
+
+// The engine's own Chutes gate (ComputeEngine.ChutesUsdcGateUntil, K-112's two results) is the eligibility a compute
+// host installs at each catalog boundary. With no K-112 authorities or account installed, as no deployment has yet, a
+// production policy's signed Chutes line leaves every reply at once and the stored catalog at the next hourly read, under
+// the fixed reason alone, while the direct rows stand.
+func TestCatalogTeeEngineChutesGateHoldsChutesUntilK112(t *testing.T) {
+	at := sidecartest.DefaultClockStart()
+	policy := testCatalogVerifiedTeePolicy(t, at, func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
+		p.Id = string(ComputeProviderIdChutes)
+	})
+	chutesModel := testCatalogProviderModel(testCatalogTeeId, sidecar.ComputeLabelAp, 1, 2, 1)
+	chutesModel.ServingCodeUnmeasured = true
+	reads := []*computeProviderCatalogRead{
+		testCatalogCheckedRead(t, ComputeProviderIdChutes, chutesModel),
+		testCatalogCheckedRead(t, ComputeProviderIdSaygm, testCatalogProviderModel("plain-model", sidecar.ComputeLabelNone, 1, 2, 1)),
+	}
+	// a version built while a gate passed Chutes, as a deployment holds once its gate lapses
+	job := newTestCatalogTeeJob(t, policy, nil)
+	job.run(reads...)
+	listed := job.store.newest(t)
+	row := testCatalogModel(listed.Answer, string(ComputeProviderIdChutes), testCatalogTeePart)
+	if row == nil {
+		t.Fatal("the passing gate's build did not list Chutes")
+	}
+
+	fixture := newComputeFixture(t, &computeFixtureOptions{
+		handlers:     map[string]ComputeHandler{ComputeRouteCatalog: serveComputeCatalog},
+		catalogStore: job.store,
+		editDeps: func(deps *ComputeEngineDeps) {
+			deps.Policy = func() *sidecar.ComputePolicy { return policy }
+		},
+	})
+	fixture.engine.SetCatalogTeeEligibility(fixture.engine.ChutesUsdcGateUntil)
+	response := fixture.serve(http.MethodGet, "/v1/catalog", fixture.token(), "", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("the catalog answered %d", response.Code)
+	}
+	answer := &protocol.InferCatalogAnswer{}
+	if err := proto.Unmarshal(response.Body.Bytes(), answer); err != nil {
+		t.Fatal(err)
+	}
+	if testCatalogModel(answer, string(ComputeProviderIdChutes), testCatalogTeePart) != nil ||
+		testCatalogModel(answer, string(ComputeProviderIdSaygm), "plain-model") == nil {
+		t.Fatal("the reply listed Chutes without K-112's results, or dropped the direct control")
+	}
+	if reason := fixture.engine.computeCatalogTeeRefusal(context.Background(), row); reason != computeCatalogTeeEligibilityReason {
+		t.Fatalf("an admission would take Chutes' row without K-112's results: %q", reason)
+	}
+
+	job.job.args.TeeEligibility = fixture.engine.ChutesUsdcGateUntil
+	job.clock.Advance(time.Hour)
+	job.run(reads...)
+	pruned := job.store.newest(t)
+	if pruned.Version != listed.Version+1 || testCatalogModel(pruned.Answer, string(ComputeProviderIdChutes), testCatalogTeePart) != nil ||
+		testCatalogModel(pruned.Answer, string(ComputeProviderIdSaygm), "plain-model") == nil {
+		t.Fatalf("the hourly read under the engine's gate kept Chutes: version %d", pruned.Version)
+	}
+	if log := job.log.text(); !strings.Contains(log, computeCatalogTeeEligibilityReason) || strings.Contains(log, testCatalogTeeId) {
+		t.Fatal("the hold was not logged under its fixed reason alone")
+	}
+}
