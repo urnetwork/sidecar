@@ -9,7 +9,7 @@
 //     it gives the exact bytes an RRSIG over the DNSKEY RRset signs (RFC 4034 §3.1.8.1): the RRSIG's
 //     RDATA without its signature, then each DNSKEY in canonical form and order (§6.2, §6.3), with
 //     their SHA-256, which the officers read against the HSM's own.
-//   - the HSM signs each window's bytes with ECDSA P-256 over SHA-256 (RFC 6605), outside this tool.
+//   - the HSM signs each window's bytes with ECDSA P-384 over SHA-384 (RFC 6605), outside this tool.
 //   - assemble takes those signatures, r||s as RFC 6605 writes it or DER, verifies each against the KSK
 //     over the RRset it covers, and makes the window file for vault (key_window.go). It keeps the
 //     previous file's windows that have not ended, so the API block holds both quarters across the
@@ -22,7 +22,7 @@
 // windows still list the current one, at least the longest TTL before the next quarter's windows drop
 // it, so no cached signature outlives its key's DNSKEY: a runbook step, not code.
 //
-// The ZSK's key file is BIND's private key format, Private-key-format v1.3 for algorithm 13 with the
+// The ZSK's key file is BIND's private key format, Private-key-format v1.3 for algorithm 14 with the
 // scalar in base64, which LoadZsk reads and MarshalDnsZsk writes. It holds only the private key; the
 // public half is in each window that names it.
 
@@ -106,7 +106,7 @@ func dnsCeremonyRefuse(format string, arguments ...any) error {
 	return fmt.Errorf("%w: %s", ErrDnsCeremonyRefused, fmt.Sprintf(format, arguments...))
 }
 
-// One DNSKEY RDATA as a record of root at ttl, which must be a P-256 zone key of the one algorithm.
+// One DNSKEY RDATA as a record of root at ttl, which must be a P-384 zone key of the one algorithm.
 func parseDnsCeremonyKey(root string, rdata string, ttl uint32) (*dns.DNSKEY, error) {
 	set := DnsRecordSet{Owner: root, Type: dns.TypeDNSKEY, Ttl: ttl, Kind: DnsRecordKindKey, Rdata: []string{rdata}}
 	records, err := set.Records()
@@ -114,8 +114,8 @@ func parseDnsCeremonyKey(root string, rdata string, ttl uint32) (*dns.DNSKEY, er
 		return nil, dnsCeremonyRefuse("a DNSKEY that does not parse")
 	}
 	key := records[0].(*dns.DNSKEY)
-	if !dnsUsableZoneKey(key) || !dnsP256PublicKeyValid(key.PublicKey) {
-		return nil, dnsCeremonyRefuse("a DNSKEY that is no P-256 zone key")
+	if !dnsUsableZoneKey(key) || !dnsP384PublicKeyValid(key.PublicKey) {
+		return nil, dnsCeremonyRefuse("a DNSKEY that is no P-384 zone key")
 	}
 	return key, nil
 }
@@ -347,12 +347,12 @@ func (self *DnsCeremonyPlan) check() ([]*dns.DNSKEY, error) {
 	return keys, nil
 }
 
-// One HSM signature in the forms it may come in, raw r||s first: RFC 6605's 64 bytes, and DER's
+// One HSM signature in the forms it may come in, raw r||s first: RFC 6605's 96 bytes, and DER's
 // ECDSA-Sig-Value (RFC 3279 §2.2.3), which some HSM tools write, as r||s. Which one is the signature is
 // for verification to say.
 func dnsCeremonySignatureForms(signature []byte) [][]byte {
 	forms := [][]byte{}
-	if len(signature) == 2*dnsP256ByteCount {
+	if len(signature) == 2*dnsP384ByteCount {
 		forms = append(forms, signature)
 	}
 	var value struct {
@@ -361,10 +361,10 @@ func dnsCeremonySignatureForms(signature []byte) [][]byte {
 	}
 	rest, err := asn1.Unmarshal(signature, &value)
 	if err == nil && len(rest) == 0 && value.R != nil && value.S != nil && 0 < value.R.Sign() && 0 < value.S.Sign() &&
-		value.R.BitLen() <= 8*dnsP256ByteCount && value.S.BitLen() <= 8*dnsP256ByteCount {
-		raw := make([]byte, 2*dnsP256ByteCount)
-		value.R.FillBytes(raw[:dnsP256ByteCount])
-		value.S.FillBytes(raw[dnsP256ByteCount:])
+		value.R.BitLen() <= 8*dnsP384ByteCount && value.S.BitLen() <= 8*dnsP384ByteCount {
+		raw := make([]byte, 2*dnsP384ByteCount)
+		value.R.FillBytes(raw[:dnsP384ByteCount])
+		value.S.FillBytes(raw[dnsP384ByteCount:])
 		forms = append(forms, raw)
 	}
 	return forms
@@ -445,19 +445,19 @@ func CeremonyAssemble(settings *DnsSettings, plan *DnsCeremonyPlan, signatures [
 	return file, coverage, nil
 }
 
-// The ZSK's key file (see the file header). Only a P-256 key is one.
+// The ZSK's key file (see the file header). Only a P-384 key is one.
 func MarshalDnsZsk(key crypto.Signer) ([]byte, error) {
 	ecdsaKey, ok := key.(*ecdsa.PrivateKey)
-	if !ok || ecdsaKey.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("%w: zsk file: not a P-256 key", ErrDnsKeyRefused)
+	if !ok || ecdsaKey.Curve != elliptic.P384() {
+		return nil, fmt.Errorf("%w: zsk file: not a P-384 key", ErrDnsKeyRefused)
 	}
 	scalar, err := ecdsaKey.Bytes()
-	if err != nil || len(scalar) != dnsP256ByteCount {
-		return nil, fmt.Errorf("%w: zsk file: not a P-256 key", ErrDnsKeyRefused)
+	if err != nil || len(scalar) != dnsP384ByteCount {
+		return nil, fmt.Errorf("%w: zsk file: not a P-384 key", ErrDnsKeyRefused)
 	}
 	var file strings.Builder
 	fmt.Fprintf(&file, "Private-key-format: v1.3\n")
-	fmt.Fprintf(&file, "Algorithm: %d (ECDSAP256SHA256)\n", dnsSigningAlgorithm)
+	fmt.Fprintf(&file, "Algorithm: %d (ECDSAP384SHA384)\n", dnsSigningAlgorithm)
 	fmt.Fprintf(&file, "PrivateKey: %s\n", base64.StdEncoding.EncodeToString(scalar))
 	return []byte(file.String()), nil
 }
@@ -467,7 +467,7 @@ func MarshalDnsZsk(key crypto.Signer) ([]byte, error) {
 // scalar goes to the privacy harness as it is made (§22.7).
 func GenerateDnsZsk() (keyFile []byte, dnskey string, returnErr error) {
 	for range dnsZskDrawCount {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			return nil, "", err
 		}
@@ -476,9 +476,9 @@ func GenerateDnsZsk() (keyFile []byte, dnskey string, returnErr error) {
 			return nil, "", err
 		}
 		testHookSecret("dns_zsk", scalar)
-		publicText, ok := dnsP256PublicKeyText(key.Public())
+		publicText, ok := dnsP384PublicKeyText(key.Public())
 		if !ok {
-			return nil, "", fmt.Errorf("%w: a generated key that is no P-256 point", ErrDnsKeyRefused)
+			return nil, "", fmt.Errorf("%w: a generated key that is no P-384 point", ErrDnsKeyRefused)
 		}
 		record := &dns.DNSKEY{
 			Hdr:       dns.RR_Header{Name: ".", Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET},
