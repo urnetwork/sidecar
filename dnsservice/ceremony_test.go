@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
@@ -31,28 +32,28 @@ var (
 	ceremonyTestUntil = time.Date(2027, time.April, 1, 0, 0, 0, 0, time.UTC)
 )
 
-// Visibly synthetic P-256 scalars: the HSM's stand-in KSK, the three ZSKs and a key no window names. No
+// Visibly synthetic P-384 scalars: the HSM's stand-in KSK, the three ZSKs and a key no window names. No
 // key here signs anything outside tests.
 const (
-	ceremonyTestKskScalarHex     = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-	ceremonyTestCurrentScalarHex = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-	ceremonyTestNextScalarHex    = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
-	ceremonyTestStandbyScalarHex = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
-	ceremonyTestOtherScalarHex   = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
+	ceremonyTestKskScalarHex     = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+	ceremonyTestCurrentScalarHex = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+	ceremonyTestNextScalarHex    = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+	ceremonyTestStandbyScalarHex = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+	ceremonyTestOtherScalarHex   = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
 )
 
 // Set to 1 to write the golden files under testdata/dns/windows/ from the stand-in KSK, rather than
 // check them.
 const ceremonyGoldenWriteEnv = "DNSSERVICE_WRITE_CEREMONY_GOLDENS"
 
-// A P-256 key from a fixed scalar.
+// A P-384 key from a fixed scalar.
 func ceremonyTestKey(t testing.TB, scalarHex string) *ecdsa.PrivateKey {
 	t.Helper()
 	scalar, err := hex.DecodeString(scalarHex)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func ceremonyTestDnskey(t testing.TB, key *ecdsa.PrivateKey, flags uint16) strin
 		Hdr:       dns.RR_Header{Name: ceremonyTestRoot, Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 3600},
 		Flags:     flags,
 		Protocol:  3,
-		Algorithm: dns.ECDSAP256SHA256,
+		Algorithm: dns.ECDSAP384SHA384,
 		PublicKey: base64.StdEncoding.EncodeToString(point[1:]),
 	}
 	return strings.TrimSpace(strings.TrimPrefix(record.String(), record.Header().String()))
@@ -84,7 +85,7 @@ type ceremonyTestHsm struct {
 // The DER signature an HSM tool might write over input.
 func (self *ceremonyTestHsm) signDer(t testing.TB, input []byte) []byte {
 	t.Helper()
-	digest := sha256.Sum256(input)
+	digest := sha512.Sum384(input)
 	signature, err := ecdsa.SignASN1(rand.Reader, self.key, digest[:])
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +103,9 @@ func (self *ceremonyTestHsm) signRaw(t testing.TB, input []byte) []byte {
 	if _, err := asn1.Unmarshal(self.signDer(t, input), &value); err != nil {
 		t.Fatal(err)
 	}
-	raw := make([]byte, 64)
-	value.R.FillBytes(raw[:32])
-	value.S.FillBytes(raw[32:])
+	raw := make([]byte, 96)
+	value.R.FillBytes(raw[:48])
+	value.S.FillBytes(raw[48:])
 	return raw
 }
 
@@ -270,7 +271,7 @@ func TestCeremonySigningInputIsWhatAValidatorVerifies(t *testing.T) {
 	slices.Reverse(rrset)
 	rrsig := &dns.RRSIG{
 		Hdr:        dns.RR_Header{Name: ceremonyTestRoot, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 3600},
-		Algorithm:  dns.ECDSAP256SHA256,
+		Algorithm:  dns.ECDSAP384SHA384,
 		KeyTag:     ksk.KeyTag(),
 		SignerName: ceremonyTestRoot,
 		Inception:  uint32(window.NotBefore.Unix()),
@@ -280,12 +281,12 @@ func TestCeremonySigningInputIsWhatAValidatorVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	signature, err := base64.StdEncoding.DecodeString(rrsig.Signature)
-	if err != nil || len(signature) != 64 {
+	if err != nil || len(signature) != 96 {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256(window.SigningInput)
-	r := new(big.Int).SetBytes(signature[:32])
-	s := new(big.Int).SetBytes(signature[32:])
+	digest := sha512.Sum384(window.SigningInput)
+	r := new(big.Int).SetBytes(signature[:48])
+	s := new(big.Int).SetBytes(signature[48:])
 	if !ecdsa.Verify(&ceremony.hsm.key.PublicKey, digest[:], r, s) {
 		t.Error("miekg's signature does not verify over the plan's input")
 	}
@@ -314,7 +315,7 @@ func TestCeremonyAssembleRefusesAWrongSignature(t *testing.T) {
 			return signatures
 		}},
 		{name: "a short signature", change: func(signatures [][]byte) [][]byte {
-			signatures[4] = signatures[4][:63]
+			signatures[4] = signatures[4][:95]
 			return signatures
 		}},
 		{name: "one too few", change: func(signatures [][]byte) [][]byte {
@@ -352,7 +353,7 @@ func TestCeremonyAssembleTakesDerAndRawSignatures(t *testing.T) {
 			t.Fatal(err)
 		}
 		signature, err := base64.StdEncoding.DecodeString(rrsig.(*dns.RRSIG).Signature)
-		if err != nil || len(signature) != 64 {
+		if err != nil || len(signature) != 96 {
 			t.Errorf("window %d holds a %d-byte signature", index, len(signature))
 		}
 	}
@@ -386,7 +387,7 @@ func TestCeremonyAssembleRefusesAnAlteredPlanOrAnUnanchoredKsk(t *testing.T) {
 }
 
 // Prepare refuses keys a ceremony cannot use: a KSK without the SEP bit, a ZSK with it, other than three
-// ZSKs, one key twice, and a key that is no P-256 point.
+// ZSKs, one key twice, and a key that is no P-384 point.
 func TestCeremonyPrepareRefusesKeysItCannotUse(t *testing.T) {
 	ceremony := newCeremonyTest(t)
 	cases := []struct {
@@ -408,8 +409,8 @@ func TestCeremonyPrepareRefusesKeysItCannotUse(t *testing.T) {
 		{name: "the KSK as a ZSK", change: func(request *dnsservice.DnsCeremonyRequest) {
 			request.Zsks[2] = ceremonyTestDnskey(t, ceremony.hsm.key, dns.ZONE)
 		}},
-		{name: "no P-256 point", change: func(request *dnsservice.DnsCeremonyRequest) {
-			request.Zsks[0] = "256 3 13 " + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 64))
+		{name: "no P-384 point", change: func(request *dnsservice.DnsCeremonyRequest) {
+			request.Zsks[0] = "256 3 14 " + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 64))
 		}},
 		{name: "an empty span", change: func(request *dnsservice.DnsCeremonyRequest) {
 			request.Until = request.From
@@ -463,14 +464,14 @@ func TestDnsZskFileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(keyFile), "Private-key-format: v1.3\nAlgorithm: 13 (ECDSAP256SHA256)\nPrivateKey: ") {
+	if !strings.HasPrefix(string(keyFile), "Private-key-format: v1.3\nAlgorithm: 14 (ECDSAP384SHA384)\nPrivateKey: ") {
 		t.Errorf("the key file reads %q", strings.SplitN(string(keyFile), "PrivateKey", 2)[0])
 	}
 	key, err := dnsservice.LoadZsk(keyFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(dnskey, "256 3 13 ") || !strings.HasSuffix(dnskey, ceremonyTestDnskey(t, key.(*ecdsa.PrivateKey), dns.ZONE)[len("256 3 13 "):]) {
+	if !strings.HasPrefix(dnskey, "256 3 14 ") || !strings.HasSuffix(dnskey, ceremonyTestDnskey(t, key.(*ecdsa.PrivateKey), dns.ZONE)[len("256 3 14 "):]) {
 		t.Errorf("the DNSKEY %q is not the key's", dnskey)
 	}
 	again, err := dnsservice.MarshalDnsZsk(key)
