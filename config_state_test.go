@@ -71,6 +71,7 @@ func testConfigSigningKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
 	return testConfigSigningKeyOfSeed(key.Seed())
 }
 
+// The seam key of a fixture's seed (bridge.SigningKeyFromSeed); a seed of another length is the fixture's mistake.
 func testConfigSigningKeyOfSeed(seed []byte) *bridge.SigningSeamKey {
 	key, err := bridge.SigningKeyFromSeed(seed)
 	if err != nil {

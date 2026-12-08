@@ -402,19 +402,20 @@ type enclaveGuestKeys struct {
 
 // Step 4's keys from crypto/rand, refusing a seed the X-Wing KEM does not take.
 func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
-	seed := func(kind string) []byte {
-		seed := make([]byte, 32)
+	seed := func(kind string, byteCount int) []byte {
+		seed := make([]byte, byteCount)
 		// never fails: since Go 1.24 a broken system generator crashes the program instead
 		cryptorand.Read(seed)
 		testHookSecret(kind, seed)
 		return seed
 	}
+	// X-Wing's seeds are 32 bytes, the identity key's the signing seam's, the SSH host key's and the ClientKey's Ed25519's
 	keys := &enclaveGuestKeys{
-		provisioningSeed: seed("enclave_provisioning_key"),
-		sshHostSeed:      seed("enclave_ssh_host_key"),
-		identitySeed:     seed("identity_key"),
-		clientKeySeed:    seed("ClientKey"),
-		readerKeySeed:    seed("ReaderKey"),
+		provisioningSeed: seed("enclave_provisioning_key", 32),
+		sshHostSeed:      seed("enclave_ssh_host_key", ed25519.SeedSize),
+		identitySeed:     seed("identity_key", bridge.SigningSeedByteCount),
+		clientKeySeed:    seed("ClientKey", ed25519.SeedSize),
+		readerKeySeed:    seed("ReaderKey", 32),
 	}
 	xWingPublic := func(seed []byte) ([]byte, error) {
 		privateKey, err := hpke.MLKEM768X25519().NewPrivateKey(seed)
