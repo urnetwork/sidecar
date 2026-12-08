@@ -849,7 +849,8 @@ func tlsAriCertificateId(leaf *x509.Certificate) string {
 
 // Checks chain as a certificate for key and exactly identifierSet at now, and answers its entry. Each certificate
 // must be signed by the next, every key P-384, P-521 or RSA and every signature one of theirs (TlsChainKeysAccepted;
-// D-TLS-17), the leaf must be on key, and its names must be the set and nothing else. It checks no trust root: which CAs may issue is CAA's and the CT watch's to hold (D-TLS-8), and a visitor's own.
+// D-TLS-17), the leaf must be on key, and its names must be the set and nothing else. It checks no trust root: which
+// CAs may issue is CAA's and the CT watch's to hold (D-TLS-8), and a visitor's own.
 func (self *TlsCertManager) checkChain(chain [][]byte, key *TlsDeviceKey, identifierSet []string, now time.Time) (*tlsCertEntry, error) {
 	if len(chain) == 0 || self.settings.CertChainMaxCount < len(chain) {
 		return nil, fmt.Errorf("%w: its length", ErrTlsCertChain)

@@ -11,8 +11,8 @@
 // its 16 bytes. The domain keeps the signature from passing as any TLS one, whose contexts differ, and the lengths
 // keep two tuples from encoding alike. A signature over one name, network or incident fits no other.
 //
-// The key is a device's TLS key, ECDSA P-384 (§13.8, D-TLS-17), signing SHA-384 of the bytes in ASN.1 form, as crypto.Signer
-// does: Sidecar.TlsSignLabelReclaim (TLS-M5-18) signs with it, and api and the dns block verify through
+// The key is a device's TLS key, ECDSA P-384 (§13.8, D-TLS-17), signing SHA-384 of the bytes in ASN.1 form, as
+// crypto.Signer does: Sidecar.TlsSignLabelReclaim (TLS-M5-18) signs with it, and api and the dns block verify through
 // VerifyDnsReclaimProof, so both ends read one encoding. On every leg but the ios_extension legs, with no connect
 // import.
 
