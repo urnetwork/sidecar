@@ -9,6 +9,10 @@ package sidecar
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -118,6 +122,12 @@ type harnessModeTestWorld struct {
 // The world, as its type says.
 func newHarnessModeTestWorld(t *testing.T) *harnessModeTestWorld {
 	t.Helper()
+	return newHarnessModeTestWorldWith(t, nil, nil)
+}
+
+// The world under settings, nil for the defaults, with extra tools beside the file and plan tools.
+func newHarnessModeTestWorldWith(t *testing.T, settings *HarnessSettings, extra map[string]*HarnessToolSpec) *harnessModeTestWorld {
+	t.Helper()
 	check, measured, _ := testInferHarnessModeCheck(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
@@ -151,9 +161,10 @@ func newHarnessModeTestWorld(t *testing.T) *harnessModeTestWorld {
 		}
 		tools[name] = spec
 	}
+	maps.Copy(tools, extra)
 	openRuns := newHarnessTestOpenRuns()
 	harness, err := NewHarness(&HarnessArgs{
-		Router: router, Journal: journal, Runs: runs, Skill: &harnessTestSkill{text: harnessModeTestSkillText},
+		Settings: settings, Router: router, Journal: journal, Runs: runs, Skill: &harnessTestSkill{text: harnessModeTestSkillText},
 		Clock: newHarnessTestClock(), Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
 		OpenRuns: openRuns, RunReader: journal,
 	})
@@ -212,6 +223,64 @@ func harnessModeTestRender(t *testing.T, agent *harnessAgent, prompt string) *ha
 		t.Fatalf("the turn did not prepare: %v %v", refused, fatal)
 	}
 	return prepared
+}
+
+// A tool of about properties times 25 bytes of schema, none of whose strings is long enough for the session journal to
+// cut into a part, so its whole declaration stays in a session item.
+func harnessModeTestWideTool(name string, properties int) *HarnessToolSpec {
+	schema := []byte(`{"type":"object","properties":{`)
+	for i := range properties {
+		if 0 < i {
+			schema = append(schema, ',')
+		}
+		schema = fmt.Appendf(schema, `"p%03d":{"type":"string"}`, i)
+	}
+	schema = append(schema, "}}"...)
+	return harnessTestSpec(&harnessTestTool{name: name, description: "Takes many short fields.", schema: schema}, true,
+		HarnessProfileLocal)
+}
+
+// The system messages of agent's run, in journal order.
+func (self *harnessModeTestWorld) systems(agent *harnessAgent) []*HarnessPiEntry {
+	systems := []*HarnessPiEntry{}
+	for _, entry := range self.journal.entries(agent.run.Id(), HarnessPiEntryMessage) {
+		if sessionHarnessIsSystem(entry) {
+			systems = append(systems, entry)
+		}
+	}
+	return systems
+}
+
+// The tool names a chain of system messages declares, in order, checking that each after the first hangs from the one
+// before, sets no section, and that each holds declarations within settings' SystemToolByteCount, a lone one aside.
+func harnessModeTestDeclared(t *testing.T, settings *HarnessSettings, chain []*HarnessPiEntry) []string {
+	t.Helper()
+	names := []string{}
+	for i, entry := range chain {
+		message := entry.Message()
+		if 0 < i {
+			sections := harnessPiObject{}
+			message.object.decode("sections", &sections)
+			if parentId, _ := entry.ParentId(); parentId != chain[i-1].Id() || len(sections) != 0 {
+				t.Fatalf("system message %d of the chain hangs from %q with %d sections", i, parentId, len(sections))
+			}
+		}
+		tools := []*HarnessPiTool{}
+		message.object.decode("toolsAdded", &tools)
+		byteCount := 0
+		for _, tool := range tools {
+			encoded, err := json.Marshal(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			byteCount += len(encoded)
+			names = append(names, tool.Name)
+		}
+		if settings.SystemToolByteCount < byteCount && len(tools) != 1 {
+			t.Fatalf("system message %d of the chain declares %d tools in %d bytes", i, len(tools), byteCount)
+		}
+	}
+	return names
 }
 
 // The modes from the signed record at an agent's start, through the normal NewAgent entry: the lean model gets the
@@ -599,5 +668,107 @@ func TestHarnessModeReopenTakesTheRecordedMode(t *testing.T) {
 	if len(changes) != 2 || changes[1].object.str("changedBy") != HarnessModelChangedByPolicy ||
 		harnessModelChangeMode(changes[1]) != HarnessModeGuided || again.leanMode() {
 		t.Fatalf("%d model changes after the reopened call", len(changes))
+	}
+}
+
+// Declarations past what one system message carries go in the system messages right after it, each within
+// HarnessSettings.SystemToolByteCount, at a run's start and at a change of mode: the session journal refuses them all in
+// one message and takes the chain, each call renders every declared tool in order, and a restart reads them back.
+func TestHarnessModeSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
+	// six tools of about 3 KiB each, past the session item's 16 KiB together
+	wide := map[string]*HarnessToolSpec{}
+	for _, name := range []string{"wide_a", "wide_b", "wide_c", "wide_d", "wide_e", "wide_f"} {
+		wide[name] = harnessModeTestWideTool(name, 120)
+	}
+	whole := DefaultHarnessSettings()
+	whole.SystemToolByteCount = 0
+	refusing := newHarnessModeTestWorldWith(t, whole, wide)
+	_, err := refusing.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessModeTestGuidedModel,
+		Budget: &HarnessBudget{Id: NewId()}})
+	if !errors.Is(err, ErrSessionNodeRefused) {
+		t.Fatalf("a guided start declaring every tool in one system message: %v", err)
+	}
+
+	world := newHarnessModeTestWorldWith(t, nil, wide)
+	settings := world.harness.settings
+	guided := world.agent(t, harnessModeTestGuidedModel)
+	started := world.systems(guided)
+	guidedTools := slices.Sorted(maps.Keys(world.tools))
+	if declared := harnessModeTestDeclared(t, settings, started); len(started) < 2 || !slices.Equal(declared, guidedTools) {
+		t.Fatalf("the guided start declares %v in %d system messages", declared, len(started))
+	}
+	if skill, ok := harnessSystemSkillText(started[0].Message()); !ok || skill != guided.saltLine+"\n"+harnessModeTestSkillText {
+		t.Fatalf("the guided start's first system message sets %q", skill)
+	}
+	changes := world.journal.entries(guided.run.Id(), HarnessPiEntryModelChange)
+	if len(changes) != 1 {
+		t.Fatalf("%d model changes at the start", len(changes))
+	}
+	last := started[len(started)-1].Id()
+	if parentId, _ := changes[0].ParentId(); parentId != last || guided.systemNodeId != last {
+		t.Fatal("the run's first model_change does not follow the last of its system messages")
+	}
+	system, tools := harnessModeTestRequest(t, harnessModeTestRender(t, guided, "Name a color.").request)
+	if system != guided.saltLine+"\n"+harnessModeTestSkillText || !slices.Equal(tools, guidedTools) {
+		t.Fatalf("the guided call renders %v:\n%s", tools, system)
+	}
+
+	// a lean run moved to the guided model adds the guided set's other tools in the mode's patch and the messages after it
+	lean := world.agent(t, harnessModeTestLeanModel)
+	leanTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	if started := world.systems(lean); len(started) != 1 || !slices.Equal(harnessModeTestDeclared(t, settings, started), leanTools) {
+		t.Fatalf("the lean start's %d system messages", len(started))
+	}
+	if err := lean.SetModel(harnessModeTestGuidedModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := lean.applyPendingModel(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	patched := world.systems(lean)[1:]
+	added := []string{}
+	for _, name := range guidedTools {
+		if !slices.Contains(leanTools, name) {
+			added = append(added, name)
+		}
+	}
+	if declared := harnessModeTestDeclared(t, settings, patched); len(patched) < 2 || !slices.Equal(declared, added) {
+		t.Fatalf("the mode change declares %v in %d system messages", declared, len(patched))
+	}
+	changes = world.journal.entries(lean.run.Id(), HarnessPiEntryModelChange)
+	if parentId, _ := patched[0].ParentId(); len(changes) != 2 || parentId != changes[1].Id() ||
+		harnessModelChangeMode(changes[1]) != HarnessModeGuided || lean.systemNodeId != patched[len(patched)-1].Id() {
+		t.Fatal("the guided patch does not hang from the person's model change")
+	}
+	moved := append(slices.Clone(leanTools), added...)
+	system, tools = harnessModeTestRequest(t, harnessModeTestRender(t, lean, "Name a shape.").request)
+	if system != lean.saltLine+"\n"+harnessModeTestSkillText || !slices.Equal(tools, moved) {
+		t.Fatalf("the moved call renders %v:\n%s", tools, system)
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 2 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	for _, agent := range reopened {
+		again := agent.(*harnessAgent)
+		before, want := guided, guidedTools
+		if again.run.Id() == lean.run.Id() {
+			before, want = lean, moved
+		}
+		if again.systemNodeId != before.systemNodeId || again.contextMode() != HarnessModeGuided {
+			t.Fatalf("the reopened run's system message %q, %s", again.systemNodeId, again.contextMode())
+		}
+		system, tools := harnessModeTestRequest(t, harnessModeTestRender(t, again, "Name a size.").request)
+		if system != before.saltLine+"\n"+harnessModeTestSkillText || !slices.Equal(tools, want) {
+			t.Fatalf("the reopened call renders %v:\n%s", tools, system)
+		}
 	}
 }

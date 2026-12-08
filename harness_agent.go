@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 )
 
 // §7.4's spec of an agent.
@@ -352,8 +353,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 }
 
 // Journals the agent's first nodes: Pi's versioned system message (the run's cache salt as its first line, the skill,
-// the instructions, each tool's schema) and the run's first model_change, a root, or for a continuation hanging from the
-// continued run's node, or for a launched child hanging from its root link back to the parent (§24.4).
+// the instructions, each tool's schema), a root, or for a continuation hanging from the continued run's node, or for a
+// launched child hanging from its root link back to the parent (§24.4); the system messages adding the tools past
+// HarnessSettings.SystemToolByteCount, each hanging from the one before; and the run's first model_change.
 func (self *harnessAgent) journalStart(ctx context.Context, skillText string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
 	saltLine, err := harnessCacheSaltLine(continuation)
 	if err != nil {
@@ -363,9 +365,10 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	// the skill's section renders first, so the salt is the system text's first line; then the skills the agent's
 	// tools come with, after recURd's (§28.4's support), and the instructions
 	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, self.spec.Instructions)
-	tools := harnessPiToolsOf(self.toolSet)
+	// the tools past what one system message carries go in system messages right after it, before the model_change
+	toolRuns := harnessPiToolRuns(harnessPiToolsOf(self.toolSet), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
-	system := NewHarnessPiSystemMessage(sections, tools, now.UnixMilli())
+	system := NewHarnessPiSystemMessage(sections, toolRuns[0], now.UnixMilli())
 	parentId := ""
 	var parentRunId *Id
 	if continuation != nil {
@@ -388,7 +391,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	if err := self.journalWith(ctx, systemEntry, parentRunId, false, ""); err != nil {
 		return err
 	}
-	self.systemNodeId = systemEntry.Id()
+	systemNodeId, err := self.journalToolRuns(ctx, systemEntry.Id(), toolRuns[1:], now)
+	if err != nil {
+		return err
+	}
+	self.systemNodeId = systemNodeId
 	modelChange := &HarnessPiModelChange{Provider: resolution.Entry.Provider, ModelId: resolution.Name, ChangedBy: HarnessModelChangedByPerson}
 	if continuation != nil && continuation.PreviousModel != resolution.Name {
 		// a continuation on another model than the continued run's: the change names the old one (§24.7)
@@ -397,6 +404,19 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	// the run's first model_change records the mode it starts in
 	change := newHarnessModeChangeEntry(self.leafNodeId, self, modelChange, self.mode)
 	return self.journalWith(ctx, change, nil, false, "")
+}
+
+// Journals a system message adding each of runs after the system message at systemNodeId, each hanging from the one
+// before it: the tools one system message does not carry. The last one's id, systemNodeId's where runs is empty.
+func (self *harnessAgent) journalToolRuns(ctx context.Context, systemNodeId string, runs [][]*HarnessPiTool, now time.Time) (string, error) {
+	for _, tools := range runs {
+		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), systemNodeId, now, NewHarnessPiSystemMessage(nil, tools, now.UnixMilli()))
+		if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
+			return "", err
+		}
+		systemNodeId = entry.Id()
+	}
+	return systemNodeId, nil
 }
 
 // The cache salt's line of a run that starts on continuation, nil for none: the continued run's where it has one, else a

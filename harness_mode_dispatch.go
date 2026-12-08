@@ -6,13 +6,14 @@
 // the render and admission is refused before any provider sees the request (inferSelectionRefused), and the turn
 // builds its context once more on the same model (harness_retry.go).
 //
-// The mode a run is in is recorded: each model_change names it in its harnessMode member, a run's first included, and
-// a change of mode alone, a policy refresh's, is a model_change of the same name by policy. Where the mode changes the
-// Harness journals a system message after it that gives the mode's skill section and adds the mode's tools; a later
-// system message cannot take a tool back, so the run keeps declaring the tools it had. A genuine model change checks
-// the declared tools and the skill against the new model's tool budget and tool support first, and refuses the change
-// where they do not fit. Reopen reads the mode from the run's own record, never from the current policy, and the next
-// call records any change the current policy makes.
+// The mode a run is in is recorded: each model_change names it in its harnessMode member, a run's first included, and a
+// change of mode alone, a policy refresh's, is a model_change of the same name by policy. Where the mode changes the
+// Harness journals a system message after it that gives the mode's skill section and adds the mode's tools, those past
+// HarnessSettings.SystemToolByteCount in the system messages right after it, as a run's start does, so each stays
+// within the session record's item; a later system message cannot take a tool back, so the run keeps declaring the
+// tools it had. A genuine model change checks the declared tools and the skill against the new model's tool budget and
+// tool support first, and refuses the change where they do not fit. Reopen reads the mode from the run's own record,
+// never from the current policy, and the next call records any change the current policy makes.
 //
 // Lean runs only on a router that admits a call under its selection (harnessSelectionRouter): elsewhere every model
 // runs guided. Lean keeps the turn cap guided has until run-budget admission lands (harness-run-budget-accounting).
@@ -90,8 +91,8 @@ func (self *harnessAgent) alignSelection(ctx context.Context, selection *InferCa
 
 // Moves the agent to selection, previous being the model it ran on, as the file header says: checks that the
 // declarations the run keeps fit selection, then journals the model_change and, where the mode changes, the system
-// message of the new mode. Answers model_refused where they do not fit, with nothing journaled, and a journal's error,
-// which ends the run.
+// message of the new mode, then the system messages adding the tools past HarnessSettings.SystemToolByteCount. Answers
+// model_refused where they do not fit, with nothing journaled, and a journal's error, which ends the run.
 func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferCatalogResolution, previous string, changedBy string) error {
 	settings := self.harness.settings
 	mode := self.harness.selectionMode(selection)
@@ -151,8 +152,14 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 		return nil
 	}
 	now := self.harness.clock.Now()
-	patch := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), change.Id(), now, NewHarnessPiSystemMessage(sections, added, now.UnixMilli()))
+	// the added tools past what the patch carries go in system messages right after it
+	toolRuns := harnessPiToolRuns(added, settings.SystemToolByteCount)
+	patch := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), change.Id(), now, NewHarnessPiSystemMessage(sections, toolRuns[0], now.UnixMilli()))
 	if err := self.journalWith(ctx, patch, nil, false, ""); err != nil {
+		return err
+	}
+	systemNodeId, err := self.journalToolRuns(ctx, patch.Id(), toolRuns[1:], now)
+	if err != nil {
 		return err
 	}
 	self.stateLock.Lock()
@@ -160,7 +167,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	self.model = selection.Name
 	self.mode = mode
 	self.toolSet = next
-	self.systemNodeId = patch.Id()
+	self.systemNodeId = systemNodeId
 	for _, node := range self.contextNodes {
 		node.needsModePatch = true
 	}
