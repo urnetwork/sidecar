@@ -112,16 +112,16 @@ type SupportSendArgs struct {
 	SecretConfirmed bool
 }
 
-// What Send answers.
+// What Send answers, under the JSON names every other answer uses (AN-40).
 type SupportSendResult struct {
 	// queued or approval_pending.
-	Outcome    string
-	ClientRef  string
-	ApprovalId *Id
+	Outcome    string `json:"outcome"`
+	ClientRef  string `json:"client_ref"`
+	ApprovalId *Id    `json:"approval_id,omitempty"`
 	// The entry the message continues, or once the service has acknowledged it, the one it opened.
-	Entry string
+	Entry string `json:"entry,omitempty"`
 	// The bundle's manifest, where the message carries one: what an agent learns of it (§28.7).
-	Manifest *SupportLogManifest
+	Manifest *SupportLogManifest `json:"manifest,omitempty"`
 }
 
 // Send's outcomes.
@@ -217,6 +217,13 @@ type SupportClient struct {
 	// Advance when an endpoint or credential observation changes while a view could be reading its sources.
 	stateObservationRevision uint64
 
+	// the state watch (support_state_watch.go): a mark asks it to read again, and stateChange holds what it read
+	stateMarks     chan struct{}
+	stateChange    *MonitorValue[*SupportStateChange]
+	stateWatchDone chan struct{}
+	// one read and its publication at a time; taken before sourcesLock and storeLock, never inside them
+	stateWatchLock sync.Mutex
+
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
 	// held from a message's limits check until it is in the outbox, so two sends at once cannot both pass a limit one
@@ -268,11 +275,19 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		passes:     NewMonitorValue(supportPasses{}),
 		sources:    supportClientSources{SupportSources: sources},
 		listeners:  map[int]func(update *SupportUpdate){},
+		// one mark held, so the marks that come while the watch reads make one read more
+		stateMarks:     make(chan struct{}, 1),
+		stateChange:    NewMonitorValue(&SupportStateChange{}),
+		stateWatchDone: make(chan struct{}),
 	}
 	self.unregisterLookup = args.Host.RegisterEffectLookup(SidecarActionSupportSend, self.lookup)
 	if args.manual {
+		// a manual client's test drives its passes and its state watch (publishState), so what the test changes in its
+		// sources is read on the test's goroutine alone
 		close(self.runDone)
+		close(self.stateWatchDone)
 	} else {
+		go self.watchState()
 		go self.run()
 	}
 	return self, nil
@@ -297,6 +312,7 @@ func (self *SupportClient) SetSources(sources *SupportSources) {
 	self.reach = supportReach{}
 	self.credential = supportCredentialObservation{}
 	self.poke()
+	self.markState()
 }
 
 // The sources as SetSources last set them.
@@ -314,11 +330,16 @@ func (self *SupportClient) poke() {
 	}
 }
 
-// Stops the run loop and removes kind 27's lookup. What waits stays in the outbox for the next start.
+// Stops the run loop and the state watch, whose last change marks the client closed, and removes kind 27's lookup. What
+// waits stays in the outbox for the next start.
 func (self *SupportClient) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
 		<-self.runDone
+		if self.stateWatchDone != nil {
+			<-self.stateWatchDone
+			self.endStateWatch()
+		}
 		if self.unregisterLookup != nil {
 			self.unregisterLookup()
 		}
@@ -366,12 +387,14 @@ func (self *SupportClient) PersonKey() (*SupportPersonKey, error) {
 }
 
 // Writes the person's support key: only from their own act, in an app's UI or confirmed on /dev/tty with no harness
-// process among its caller's ancestors, which the surface checks before it calls.
+// process among its caller's ancestors, which the surface checks before it calls. The state watch reads it again.
 func (self *SupportClient) SetPersonKey(key *SupportPersonKey) error {
-	return self.changeState(func(state *supportState) error {
+	err := self.changeState(func(state *supportState) error {
 		state.PersonKey = &SupportPersonKey{Agents: key.Agents, AgentLogs: key.AgentLogs}
 		return nil
 	})
+	self.markState()
+	return err
 }
 
 // A refusal of an agent's or the person's message, recorded in the support log by its code and never its text.
@@ -955,6 +978,7 @@ func (self *SupportClient) hostAndTokenFrom(ctx context.Context, sources support
 			self.credential.attempt < attempt {
 			if self.credential.host != host || self.credential.unavailable != unavailable {
 				self.stateObservationRevision += 1
+				self.markState()
 			}
 			self.credential = supportCredentialObservation{host: host, attempt: attempt, unavailable: unavailable}
 		}
@@ -1036,8 +1060,10 @@ func (self *SupportClient) Wake(ctx context.Context) error {
 	}
 }
 
-// One pass of the loop: nil once it read the member's events, else why it did not.
+// One pass of the loop: nil once it read the member's events, else why it did not. Its end marks the state watch, which
+// so reads at each pass what tells the client nothing: a newly verified policy, or the network's block.
 func (self *SupportClient) pass() error {
+	defer self.markState()
 	if !self.settings.ServiceEnabled {
 		return ErrSupportUnavailable
 	}
