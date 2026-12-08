@@ -33,7 +33,7 @@ type testConfigRecoveryKey struct {
 
 // The key's hash, as rows and RecoveryBind name it.
 func (self testConfigRecoveryKey) sha256() []byte {
-	digest := sha256.Sum256(self.key.Public().(ed25519.PublicKey))
+	digest := bridge.SigningPublicKeyHash(testConfigSigningKeyOf(self.key).PublicKey())
 	return digest[:]
 }
 
@@ -60,8 +60,8 @@ func (self *testConfigNet) signByRecovery(key testConfigRecoveryKey, signedType 
 	return testConfigMarshal(self.t, &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  key.memberId.Bytes(),
-		KeyId:     bytes.Clone(key.key.Public().(ed25519.PublicKey)),
-		Signature: ed25519.Sign(key.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		KeyId:     testConfigSigningKeyOf(key.key).PublicKey(),
+		Signature: testConfigSigningKeyOf(key.key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }

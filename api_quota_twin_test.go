@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 )
 
 // A struct's fields as declared: name, type and tag, in order.
@@ -38,6 +39,9 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`Tier string json:"tier"`,
 		`Limits map[string]int64 json:"limits"`,
 		`Enforced bool json:"enforced"`,
+		`GraceKind string json:"grace_kind,omitempty"`,
+		`GraceEndTime *time.Time json:"grace_end_time,omitempty"`,
+		`StoredByteCount int64 json:"stored_byte_count,omitempty"`,
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaLimits]()); !slices.Equal(fields, limitsFields) {
 		t.Errorf("QuotaLimits's fields are %q, want %q", fields, limitsFields)
@@ -112,5 +116,21 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 	}
 	if older.Enforced || older.Limits["directory_requests_pending"] != 20 {
 		t.Errorf("an older body decoded to %+v", older)
+	}
+
+	// a grace's fields (§20.7; owner decision 816), left out outside one, as above
+	end := time.Date(2027, 3, 6, 12, 0, 0, 0, time.UTC)
+	grace := QuotaLimits{Tier: "free", Limits: map[string]int64{}, GraceKind: "chosen", GraceEndTime: &end, StoredByteCount: 7}
+	graceJson := `{"tier":"free","limits":{},"enforced":false,"grace_kind":"chosen","grace_end_time":"2027-03-06T12:00:00Z","stored_byte_count":7}`
+	encoded, err = json.Marshal(grace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != graceJson {
+		t.Errorf("grace limits %s, want %s", encoded, graceJson)
+	}
+	var decodedGrace QuotaLimits
+	if err := json.Unmarshal([]byte(graceJson), &decodedGrace); err != nil || !reflect.DeepEqual(decodedGrace, grace) {
+		t.Errorf("grace limits decoded to %+v, %v", decodedGrace, err)
 	}
 }

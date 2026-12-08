@@ -8,14 +8,15 @@ package tlsedgeservice_test
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	cryptorand "crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,20 +31,38 @@ import (
 
 const testChargeIssuer = "https://auth.root.example"
 
-// One chg- signing key.
+// One chg- signing pair.
 type testChargeSigner struct {
-	privateKey *ecdsa.PrivateKey
+	privateKey *sidecar.TokenPairPrivateKey
 	kid        string
 }
 
-// A fresh P-256 key and its kid.
+// Test RSA-3072 keys, made once each and handed out in turn: one takes a large part of a second.
+var testChargeRsaKeys [4]func() *rsa.PrivateKey
+var testChargeRsaKeyNext atomic.Uint32
+
+func init() {
+	for i := range testChargeRsaKeys {
+		testChargeRsaKeys[i] = sync.OnceValue(func() *rsa.PrivateKey {
+			key, err := rsa.GenerateKey(cryptorand.Reader, 3072)
+			if err != nil {
+				panic(err)
+			}
+			return key
+		})
+	}
+}
+
+// A fresh pair, one of four RSA keys in turn and a new ML-DSA-65 key, and its kid.
 func newTestChargeSigner(t *testing.T) *testChargeSigner {
 	t.Helper()
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	mlDsaKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	kid, err := sidecar.TlsChargeGrantKid(&privateKey.PublicKey)
+	rsaKey := testChargeRsaKeys[int(testChargeRsaKeyNext.Add(1))%len(testChargeRsaKeys)]()
+	privateKey := &sidecar.TokenPairPrivateKey{Rsa: rsaKey, MlDsa: mlDsaKey}
+	kid, err := sidecar.TlsChargeGrantKid(privateKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,9 +103,9 @@ func (self *testChargeKeySource) loads() int {
 // The set of signers' keys under the test issuer.
 func testChargeKeys(t *testing.T, signers ...*testChargeSigner) *sidecar.TlsChargeGrantKeys {
 	t.Helper()
-	kidKeys := map[string]*ecdsa.PublicKey{}
+	kidKeys := map[string]*sidecar.TokenPairPublicKey{}
 	for _, signer := range signers {
-		kidKeys[signer.kid] = &signer.privateKey.PublicKey
+		kidKeys[signer.kid] = signer.privateKey.Public()
 	}
 	keys, err := sidecar.NewTlsChargeGrantKeys(testChargeIssuer, kidKeys)
 	if err != nil {

@@ -22,7 +22,7 @@ type testForwardingSigner struct {
 	sidecarId    Id
 	target       Id
 	delegationId [sha256.Size]byte
-	publicKey    ed25519.PublicKey
+	publicKey    []byte
 	// what Sign was asked to sign
 	signed [][]byte
 	// the state in force: its link targets, and whether there is one
@@ -32,14 +32,14 @@ type testForwardingSigner struct {
 
 func newTestForwardingSigner(t *testing.T) *testForwardingSigner {
 	t.Helper()
-	privateKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	privateKey := bridgeTestSeamKey(bytes.Repeat([]byte{7}, bridge.SigningSeedByteCount))
 	self := &testForwardingSigner{
 		clock:        newTestEnvelopeClock(),
 		networkId:    NewId(),
 		sidecarId:    NewId(),
 		target:       NewId(),
 		delegationId: sha256.Sum256([]byte("a synthetic forwarding delegation")),
-		publicKey:    privateKey.Public().(ed25519.PublicKey),
+		publicKey:    privateKey.PublicKey(),
 		inForce:      true,
 	}
 	self.targets = []Id{self.target}
@@ -50,7 +50,7 @@ func newTestForwardingSigner(t *testing.T) *testForwardingSigner {
 		PublicKey:    self.publicKey,
 		Sign: func(message []byte) ([]byte, error) {
 			self.signed = append(self.signed, bytes.Clone(message))
-			return ed25519.Sign(privateKey, message), nil
+			return privateKey.SignMessage(message), nil
 		},
 		LinkTargets: func() ([]Id, bool) {
 			return self.targets, self.inForce
@@ -123,7 +123,7 @@ func TestForwardingSignerSignsWhatAHostAdmitsByTheForwardingKey(t *testing.T) {
 	// a host whose state lists another key for the Delegation refuses it
 	other := world.check(request)
 	other.ForwardingKey = func(delegationId []byte) ([]byte, []byte, bool) {
-		return world.sidecarId.Bytes(), bytes.Repeat([]byte{1}, ed25519.PublicKeySize), true
+		return world.sidecarId.Bytes(), bytes.Repeat([]byte{1}, bridge.SigningPublicKeyByteCount), true
 	}
 	if _, err := bridge.VerifyWindowDelegationAdmission(signedBytes, other); err == nil {
 		t.Fatal("a host admitted the delegation under another key")

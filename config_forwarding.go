@@ -119,7 +119,7 @@ func configCheckForwardingDelegation(state *ConfigState, statement *configStatem
 		return fmt.Errorf("%w: a forwarding Delegation with max_admits, which admits nothing", ErrConfigRule)
 	case delegation.GetNotAfter() != 0:
 		return fmt.Errorf("%w: a forwarding Delegation with a not_after", ErrConfigRule)
-	case len(delegation.GetPubkey()) != ed25519.PublicKeySize:
+	case len(delegation.GetPubkey()) != bridge.SigningPublicKeyByteCount:
 		return fmt.Errorf("%w: a forwarding key of %d bytes", ErrConfigRule, len(delegation.GetPubkey()))
 	case len(delegation.GetReaderXwingPublicKey()) != configXwingPublicKeyByteCount:
 		return fmt.Errorf("%w: a reader key of %d bytes", ErrConfigRule, len(delegation.GetReaderXwingPublicKey()))

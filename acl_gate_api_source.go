@@ -55,9 +55,6 @@ const (
 // api's positive local-store marker, the code of its 409 on the projection route.
 const AclGateApiLocalStoreCode = "local_store"
 
-// The most bytes of a 409's body the source reads for its code.
-const aclGateApiRefusalMaxByteCount = 4 * 1024
-
 // api answered its local-store marker; Genesis and Entries hold it to the tier fact.
 var errAclGateApiLocalMarker = errors.New("acl gate api source: api's local_store marker")
 
@@ -83,14 +80,19 @@ type AclGateApiSettings struct {
 	// The most pages one Entries call reads before it fails, so an api that keeps answering more cannot hold a load:
 	// 4,096, some four million entries, past any log a store retains. Non-positive bounds nothing.
 	PageMaxCount int
+	// The most bytes of a 409's body the source reads for api's local_store marker: 4 KiB, the marker's code and
+	// message with room to spare. A body cut there that no longer decodes is no marker, so its load fails, the closed
+	// direction. Non-positive bounds nothing.
+	RefusalMaxByteCount int64
 }
 
 // The defaults.
 func DefaultAclGateApiSettings() *AclGateApiSettings {
 	return &AclGateApiSettings{
-		PageMaxByteCount: 64 * 1024 * 1024,
-		RowsMaxByteCount: 4*1024*1024 + 64*1024,
-		PageMaxCount:     4096,
+		PageMaxByteCount:    64 * 1024 * 1024,
+		RowsMaxByteCount:    4*1024*1024 + 64*1024,
+		PageMaxCount:        4096,
+		RefusalMaxByteCount: 4 * 1024,
 	}
 }
 
@@ -248,7 +250,11 @@ func (self *AclGateApiSource) get(ctx context.Context, path string, maxByteCount
 		refusal := struct {
 			Code string `json:"code"`
 		}{}
-		body, _ := io.ReadAll(io.LimitReader(response.Body, aclGateApiRefusalMaxByteCount))
+		reader := io.Reader(response.Body)
+		if 0 < self.settings.RefusalMaxByteCount {
+			reader = io.LimitReader(response.Body, self.settings.RefusalMaxByteCount)
+		}
+		body, _ := io.ReadAll(reader)
 		if json.Unmarshal(body, &refusal) == nil && refusal.Code == AclGateApiLocalStoreCode &&
 			strings.HasPrefix(path, AclGateApiProjectionPath) {
 			return nil, errAclGateApiLocalMarker

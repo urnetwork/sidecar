@@ -869,33 +869,6 @@ func (self *GkmUpkeep) ack(ctx context.Context, now time.Time) {
 // The namespace of keychain.ur gkm's upkeep keeps its ReaderKeys and KeyPackage times under (§5.9).
 const gkmUpkeepSecretsNamespace = "gkm"
 
-// The args a GkmApi takes from this Sidecar for the network it is enrolled in: the gkm url, SidecarApi's transport,
-// ServiceToken, GrantedServiceToken and ForgetServiceToken, which drops a token gkm answered 401 so the call's one
-// retry presents a new one, the clock and settings.Gkm. The caller sets the repo scopes its verified state gives
-// (SetRepoScopes).
-func (self *Sidecar) GkmApiArgs() (*GkmApiArgs, error) {
-	if self.enrolledNetworkId() == nil || self.sidecarApi == nil {
-		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
-	}
-	// the store handle's gkm endpoint: today's url, transport and tokens on hosted, the device's own service on an
-	// island it holds (sidecar_store_handle.go)
-	handle := self.CurrentStore()
-	if err := handle.Err(); err != nil {
-		return nil, err
-	}
-	endpoint := handle.Gkm()
-	return &GkmApiArgs{
-		GkmUrl:              endpoint.Url,
-		Transport:           endpoint.Transport,
-		ServiceToken:        GkmServiceTokenFunction(endpoint.Token),
-		GrantedServiceToken: endpoint.GrantedToken,
-		ForgetServiceToken:  GkmForgetServiceTokenFunction(endpoint.ForgetToken),
-		PeerAuthenticated:   endpoint.PeerAuthenticated,
-		Settings:            self.settings.Gkm,
-		Clock:               self.clock,
-	}, nil
-}
-
 // The args GkmUpkeep takes from this Sidecar: its sidecar_id, Sign, its network's keychain under gkm's namespace,
 // the registered holds, events, the clock, the log and settings.Gkm, with api and hints. What only MLS and the
 // verified state know, a KeyPackage's making, the device's role and the groups to ack, the caller sets: KEYS-M2-22 and

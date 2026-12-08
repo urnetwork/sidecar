@@ -8,6 +8,7 @@
 // sidecar_store_handle.go's.
 package sidecar
 
+// Gives the store handle the device's own service on the legs that run one.
 func init() {
 	storageIslandStoreHandle = storageOwnStoreHandle
 }
