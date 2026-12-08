@@ -49,14 +49,16 @@ var ErrSidecarBindingInvalid = errors.New("sidecar identity binding invalid")
 // public keys are those the seeds make: one left empty is filled in, and one that differs is refused. Every id must
 // be set, generation must be at least 1 and IssuedAt must be set, as VerifySidecarIdentityBinding requires.
 func NewSidecarIdentityBinding(binding *SidecarIdentityBinding, identitySeed []byte, clientKeySeed []byte) ([]byte, error) {
-	if binding == nil || len(identitySeed) != ed25519.SeedSize || len(clientKeySeed) != ed25519.SeedSize {
+	if binding == nil || len(identitySeed) != bridge.SigningSeedByteCount || len(clientKeySeed) != ed25519.SeedSize {
 		return nil, fmt.Errorf("%w: a binding needs both 32-byte seeds", ErrSidecarBindingInvalid)
 	}
-	identityKey := ed25519.NewKeyFromSeed(identitySeed)
+	identityKey, err := bridge.SigningKeyFromSeed(identitySeed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the identity seed", ErrSidecarBindingInvalid)
+	}
 	clientKey := ed25519.NewKeyFromSeed(clientKeySeed)
-	defer clear(identityKey)
 	defer clear(clientKey)
-	identityPublicKey := identityKey.Public().(ed25519.PublicKey)
+	identityPublicKey := identityKey.PublicKey()
 	clientPublicKey := clientKey.Public().(ed25519.PublicKey)
 	if 0 < len(binding.IdentityPublicKey) && !bytes.Equal(binding.IdentityPublicKey, identityPublicKey) {
 		return nil, fmt.Errorf("%w: the identity public key is not the identity seed's", ErrSidecarBindingInvalid)
@@ -84,8 +86,7 @@ func NewSidecarIdentityBinding(binding *SidecarIdentityBinding, identitySeed []b
 		Body: bodyBytes,
 		ClientSignature: ed25519.Sign(clientKey,
 			bridge.SignedBytes(sidecarBindingClientPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes)),
-		IdentitySignature: ed25519.Sign(identityKey,
-			bridge.SignedBytes(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes)),
+		IdentitySignature: identityKey.Sign(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes),
 	}
 	signedBinding, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
@@ -129,7 +130,7 @@ func VerifySidecarIdentityBinding(signedBinding []byte) (*SidecarIdentityBinding
 		return nil, fmt.Errorf("%w: the ClientKey's signature", ErrSidecarBindingInvalid)
 	}
 	identitySignedBytes := bridge.SignedBytes(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.GetBody())
-	if !ed25519.Verify(body.GetIdentityPublicKey(), identitySignedBytes, signed.GetIdentitySignature()) {
+	if !bridge.VerifySigningMessage(body.GetIdentityPublicKey(), identitySignedBytes, signed.GetIdentitySignature()) {
 		return nil, fmt.Errorf("%w: the identity key's signature", ErrSidecarBindingInvalid)
 	}
 	// every id was checked to decode
@@ -159,7 +160,7 @@ func checkSidecarBindingBody(body *bridge.SidecarIdentityBinding) error {
 	if body.GetGeneration() < 1 {
 		return fmt.Errorf("%w: the generation is below 1", ErrSidecarBindingInvalid)
 	}
-	if len(body.GetClientPublicKey()) != ed25519.PublicKeySize || len(body.GetIdentityPublicKey()) != ed25519.PublicKeySize {
+	if len(body.GetClientPublicKey()) != ed25519.PublicKeySize || len(body.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount {
 		return fmt.Errorf("%w: a public key is not 32 bytes", ErrSidecarBindingInvalid)
 	}
 	if bytes.Equal(body.GetClientPublicKey(), body.GetIdentityPublicKey()) {

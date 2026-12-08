@@ -33,11 +33,11 @@ import (
 )
 
 // The exit's binding as GET /sidecar/identity answers it: its client bound to its client key under its identity key.
-func testUrExitBinding(t *testing.T, networkId sidecar.Id, exitId sidecar.Id, clientId sidecar.Id, identityKey ed25519.PrivateKey, clientKey ed25519.PrivateKey) []byte {
+func testUrExitBinding(t *testing.T, networkId sidecar.Id, exitId sidecar.Id, clientId sidecar.Id, identityKey *bridge.SigningSeamKey, clientKey ed25519.PrivateKey) []byte {
 	t.Helper()
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.SidecarIdentityBinding{
 		NetworkId: networkId.Bytes(), SidecarId: exitId.Bytes(), ClientId: clientId.Bytes(), Generation: 1,
-		ClientPublicKey: clientKey.Public().(ed25519.PublicKey), IdentityPublicKey: identityKey.Public().(ed25519.PublicKey),
+		ClientPublicKey: clientKey.Public().(ed25519.PublicKey), IdentityPublicKey: identityKey.PublicKey(),
 		IssuedAtMs: 1_800_000_000_000,
 	})
 	if err != nil {
@@ -46,7 +46,7 @@ func testUrExitBinding(t *testing.T, networkId sidecar.Id, exitId sidecar.Id, cl
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.SignedSidecarIdentityBinding{
 		Body:              body,
 		ClientSignature:   ed25519.Sign(clientKey, bridge.SignedBytes("binding-client", bridge.SignedType_SIGNED_SIDECAR_BINDING, body)),
-		IdentitySignature: ed25519.Sign(identityKey, bridge.SignedBytes("binding-identity", bridge.SignedType_SIGNED_SIDECAR_BINDING, body)),
+		IdentitySignature: identityKey.Sign("binding-identity", bridge.SignedType_SIGNED_SIDECAR_BINDING, body),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -70,11 +70,11 @@ func TestUrFetchExitLinkOpensToTheComputeExit(t *testing.T) {
 
 	networkId, subjectId, sourceClientId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	exitId, exitClientId := sidecar.NewId(), sidecar.NewId()
-	subjectKey, exitIdentityKey, exitClientKey := testUrExitKey("exit link subject"), testUrExitKey("exit link exit"), testUrExitKey("exit link exit client")
+	subjectKey, exitIdentityKey, exitClientKey := bridge.TestSigningKey("exit link subject"), bridge.TestSigningKey("exit link exit"), testUrExitKey("exit link exit client")
 	selector := "sidecar:" + exitId.String()
 	exitLink := &bridge.BridgeRuleLink{
 		TargetClientId: exitClientId.Bytes(), TargetSidecarId: exitId.Bytes(),
-		TargetIdentityPublicKey: exitIdentityKey.Public().(ed25519.PublicKey), RuleId: bytes.Repeat([]byte{7}, 32), Weight: 1,
+		TargetIdentityPublicKey: exitIdentityKey.PublicKey(), RuleId: bytes.Repeat([]byte{7}, 32), Weight: 1,
 	}
 	source := &testUrExitLinkSource{
 		links:    map[string][]*bridge.BridgeRuleLink{selector: {exitLink}},
@@ -88,7 +88,7 @@ func TestUrFetchExitLinkOpensToTheComputeExit(t *testing.T) {
 		delegations <- proto.Clone(delegation).(*bridge.WindowDelegation)
 		return bridge.WindowDelegationSigned(delegation, func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return &bridge.Signed{Body: body, SignerId: subjectId.Bytes(), Type: uint32(signedType),
-				Signature: ed25519.Sign(subjectKey, bridge.SignedBytes(purpose, signedType, body))}, nil
+				Signature: subjectKey.Sign(purpose, signedType, body)}, nil
 		}, nil)
 	}
 	fetches := make(chan connect.Id, 8)
@@ -157,7 +157,7 @@ func TestUrFetchExitLinkOpensToTheComputeExit(t *testing.T) {
 		NetworkId: networkId.Bytes(), WindowClientId: standIn.windowClientId.Bytes(), WindowClientPublicKey: windowKey,
 		TargetSidecarId: exitId.Bytes(), NowMs: time.Now().UnixMilli(),
 		IdentityKey: func(sidecarId []byte) ([]byte, bool) {
-			return subjectKey.Public().(ed25519.PublicKey), sidecar.Id(sidecarId) == subjectId
+			return subjectKey.PublicKey(), sidecar.Id(sidecarId) == subjectId
 		},
 	}); err != nil {
 		t.Fatalf("the exit's verify of the window client's delegation: %v", err)
@@ -251,12 +251,12 @@ func TestUrFetchExitSessionsLeaveByTheComputeExit(t *testing.T) {
 
 	networkId, subjectId, sourceClientId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	exitId, exitClientId := sidecar.NewId(), sidecar.NewId()
-	exitIdentityKey, exitClientKey := testUrExitKey("session exit"), testUrExitKey("session exit client")
+	exitIdentityKey, exitClientKey := bridge.TestSigningKey("session exit"), testUrExitKey("session exit client")
 	selector := "tag:exit"
 	source := &testUrExitLinkSource{
 		links: map[string][]*bridge.BridgeRuleLink{selector: {{
 			TargetClientId: exitClientId.Bytes(), TargetSidecarId: exitId.Bytes(),
-			TargetIdentityPublicKey: exitIdentityKey.Public().(ed25519.PublicKey), RuleId: bytes.Repeat([]byte{9}, 32), Weight: 1,
+			TargetIdentityPublicKey: exitIdentityKey.PublicKey(), RuleId: bytes.Repeat([]byte{9}, 32), Weight: 1,
 		}}},
 		decision: device.PostureDecision{State: device.PostureEnforcingNoDocument, NetworkId: networkId.Bytes(), SidecarId: subjectId.Bytes()},
 	}
