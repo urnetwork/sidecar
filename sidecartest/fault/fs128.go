@@ -6,21 +6,28 @@
 // (sidecar.NewStorageInProcessStoreHandle, the island's handle.Log(), no token):
 //
 //   - each island's first use posts its own Genesis and base 1 to its own service, and each log holds its own Genesis,
-//     its own config repo and owner device, at position 1: two islands, two logs, two config repos, so a repo of the
-//     same name on each is two repos;
-//   - a statement signed under the other island's Genesis is refused by an island's log, as naming a log, and repos,
-//     it does not know;
+//     its own config repo and owner device, at position 1: two islands, two logs, two config repos;
+//   - each device creates a repo of its own, which lands on its own island's log alone, at position 2: a repo of the
+//     same name on each island is two repos with two ids;
+//   - a statement signed under the other island's Genesis, a MemberAdmit or the other island's RepoCreate, is refused
+//     by an island's log at its tip (403 config_refused), as naming a log, and repos, it does not know;
+//   - each island's service refuses what api refuses (§22.8's tier rule): a directory's RepoCreate, which the island's
+//     own rules take, is refused at its log outside the team tier (403 config_refused), and no log moves for any
+//     refusal;
 //   - neither handle carries a token function, and api (the Net's fakes) counts no stored byte and lists no
 //     over-limit entry for the network: api holds no log entry, proj/ object or token of an island.
 //
 // The twin, Fs128ProSharesOneStore: the Pro shape, both devices on one store: the second device's own Genesis is
-// refused there and it reads the first's, the one log both share.
+// refused there, and it reads the first's Genesis and the first's repo in the one log both share.
 //
-// Readings and gaps: groups and generations per island, the evs call naming another island's repo and the tier rule
-// refusing what api refuses need the local evs and gkm engines on the island's service (storage-conformance's suites
-// run them); here the engines are inert and those clauses are checked at the log, which is where an island's repos
-// are named. FI-31 and FI-34's oracles are not bound for islands (fault.FI fails closed), so the schedule checks its
-// own invariants after each step. Exhaustive schedules are the review phase's.
+// fs128_test.go also runs §7.9's log suite and §22.7's admission rows with an island's own service in api's seat
+// (D-TEST-19's tier rule).
+//
+// Readings and gaps: groups and generations per island and an evs or gkm call naming another island's repo need the
+// local evs and gkm engines on the island's service with a client its Genesis admits (storage-conformance's evs_world
+// local tier, §22.4); here the engines are inert, and those clauses are checked at the log, which is where an island's
+// repos are named. FI-31 and FI-34's oracles are not bound for islands (fault.FI fails closed), so the schedule checks
+// its own invariants after each step. Exhaustive schedules are the review phase's.
 
 package fault
 
@@ -34,6 +41,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -59,7 +67,26 @@ func (self fs128OsClock) Read() sidecar.StorageOsClockReading {
 	return sidecar.StorageOsClockReading{WallKnown: true, Wall: now, Monotonic: now.Sub(sidecartest.DefaultClockStart())}
 }
 
-// One device's island: its service, its handle and the network its first use signs.
+// An island's service on disk, as a device's first use opens it: inert engines, on clock, the OS clock its wall.
+func openFs128Service(networkId sidecar.Id, disk sidecar.StorageFs, clock *sidecartest.FakeClock) (*sidecar.StorageService, error) {
+	return sidecar.OpenStorageService(&sidecar.StorageServiceArgs{
+		NetworkId: networkId,
+		Fs:        disk,
+		Engines: func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+			return fs128Engine{}, fs128Engine{}, nil
+		},
+		Clock:   clock,
+		OsClock: fs128OsClock{clock: clock},
+	})
+}
+
+// Whether err is a log's refusal of an append at its tip, as api answers one: 403 config_refused.
+func fs128RefusedAtTheTip(err error) bool {
+	apiError := &sidecar.SidecarApiError{}
+	return errors.As(err, &apiError) && apiError.Status == http.StatusForbidden && apiError.Code == "config_refused"
+}
+
+// One device's island: its service, its handle, the network its first use signs, and the repo its device made.
 type fs128Island struct {
 	name    string
 	peer    *sidecar.StoragePeer
@@ -67,6 +94,8 @@ type fs128Island struct {
 	handle  *sidecar.StorageStoreHandle
 	world   *sidecartest.ConfigLogSuiteWorld
 	genesis []byte
+	// the device's own repo's RepoCreate, once it lands
+	repoCreate []byte
 }
 
 type fs128World struct {
@@ -90,15 +119,7 @@ func (self *fs128World) device(name string, shared *fs128Island) func(context.Co
 		if shared != nil {
 			service = shared.service
 		} else {
-			opened, err := sidecar.OpenStorageService(&sidecar.StorageServiceArgs{
-				NetworkId: self.networkId,
-				Fs:        sidecartest.NewFakeFs(net.Faults(), nil),
-				Engines: func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
-					return fs128Engine{}, fs128Engine{}, nil
-				},
-				Clock:   net.Clock(),
-				OsClock: fs128OsClock{clock: net.Clock()},
-			})
+			opened, err := openFs128Service(self.networkId, sidecartest.NewFakeFs(net.Faults(), nil), net.Clock())
 			if err != nil {
 				return err
 			}
@@ -147,8 +168,30 @@ func (self *fs128World) firstUse(index int, want bool) func(context.Context, *Ne
 	}
 }
 
-// Each device's log reads genesisOf's Genesis at position 1.
-func (self *fs128World) expectLog(index int, genesisOf int) func(context.Context, *Net) error {
+// The device creates a general repo of its own, through handle.Log(): it lands on its own island's log at position 2.
+func (self *fs128World) createRepo(index int) func(context.Context, *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		island := self.islands[index]
+		logClient, err := island.handle.LogClient()
+		if err != nil {
+			return err
+		}
+		signed := island.world.RepoCreate(protocol.RepoKind_REPO_KIND_GENERAL)
+		pin, err := logClient.PostConfigDelta(ctx, signed)
+		if err != nil {
+			return fmt.Errorf("%s's own repo: %w", island.name, err)
+		}
+		if pin.GetVersion() != 2 {
+			return fmt.Errorf("%s's own repo landed at %d", island.name, pin.GetVersion())
+		}
+		island.world.SetTip(pin)
+		island.repoCreate = signed
+		return nil
+	}
+}
+
+// Each device's log reads genesisOf's Genesis, standing at version.
+func (self *fs128World) expectLog(index int, genesisOf int, version uint64) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		island := self.islands[index]
 		logClient, err := island.handle.LogClient()
@@ -163,8 +206,8 @@ func (self *fs128World) expectLog(index int, genesisOf int) func(context.Context
 		if !bytes.Equal(projection.SignedGenesis, want) {
 			return fmt.Errorf("%s's log holds another Genesis", island.name)
 		}
-		if projection.Tip == nil || projection.Tip.GetVersion() != 1 {
-			return fmt.Errorf("%s's log stands at %v", island.name, projection.Tip)
+		if projection.Tip == nil || projection.Tip.GetVersion() != version {
+			return fmt.Errorf("%s's log stands at %v, not %d", island.name, projection.Tip, version)
 		}
 		return nil
 	}
@@ -178,15 +221,59 @@ func (self *fs128World) expectDistinct(ctx context.Context, net *Net) error {
 	return nil
 }
 
-// A statement signed under one island's Genesis is refused by the other's log.
-func (self *fs128World) crossRefused(from int, to int) func(context.Context, *Net) error {
+// A statement of island from's.
+type fs128Statement func(island *fs128Island) []byte
+
+// A MemberAdmit by the island's owner device, signed at its tip.
+func fs128MemberAdmit(island *fs128Island) []byte {
+	return island.world.MemberAdmit()
+}
+
+// The RepoCreate of the repo the island's device made.
+func fs128OwnRepo(island *fs128Island) []byte {
+	return island.repoCreate
+}
+
+// A statement signed under island from's Genesis is refused by island to's log at its tip.
+func (self *fs128World) crossRefused(from int, to int, statement fs128Statement) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		logClient, err := self.islands[to].handle.LogClient()
 		if err != nil {
 			return err
 		}
-		if pin, err := logClient.PostConfigDelta(ctx, self.islands[from].world.MemberAdmit()); err == nil {
+		pin, err := logClient.PostConfigDelta(ctx, statement(self.islands[from]))
+		if err == nil {
 			return fmt.Errorf("%s's log took %s's statement at %v", self.islands[to].name, self.islands[from].name, pin)
+		}
+		if !fs128RefusedAtTheTip(err) {
+			return fmt.Errorf("%s's log on %s's statement: %w", self.islands[to].name, self.islands[from].name, err)
+		}
+		return nil
+	}
+}
+
+// §22.8's tier rule at the island's own service: a directory's RepoCreate, which the island's log's own rules take, is
+// refused outside the team tier at its log, as api refuses it.
+func (self *fs128World) tierRuleRefuses(index int) func(context.Context, *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		island := self.islands[index]
+		directory := island.world.RepoCreate(protocol.RepoKind_REPO_KIND_DIRECTORY)
+		err := island.service.ConfigSequencer().WithNetwork(ctx, self.networkId, func(log *sidecar.ConfigLog) error {
+			return log.Check(directory, net.Clock().Now().UnixMilli()).Refusal
+		})
+		if err != nil {
+			return fmt.Errorf("%s's directory fails the log's own rules, so no tier refuses it: %w", island.name, err)
+		}
+		logClient, err := island.handle.LogClient()
+		if err != nil {
+			return err
+		}
+		pin, err := logClient.PostConfigDelta(ctx, directory)
+		if err == nil {
+			return fmt.Errorf("%s's log took a directory outside the team tier at %v", island.name, pin)
+		}
+		if !fs128RefusedAtTheTip(err) {
+			return fmt.Errorf("%s's log on a directory: %w", island.name, err)
 		}
 		return nil
 	}
@@ -228,14 +315,22 @@ func Fs128IslandsEachTheirOwn(net *Net) *Schedule {
 		{Actor: "desktopB", Action: world.device("desktop-b", nil)},
 		{Actor: "desktopB", Action: world.firstUse(1, true)},
 		{Actor: "check", Action: world.expectDistinct},
-		{Actor: "desktopA", Action: world.expectLog(0, 0)},
-		{Actor: "desktopB", Action: world.expectLog(1, 1)},
-		{Actor: "desktopA", Action: world.crossRefused(1, 0)},
-		{Actor: "desktopB", Action: world.crossRefused(0, 1)},
+		// a repo of the same name on each island: two repos, each on its own log
+		{Actor: "desktopA", Action: world.createRepo(0)},
+		{Actor: "desktopB", Action: world.createRepo(1)},
+		{Actor: "desktopA", Action: world.crossRefused(1, 0, fs128MemberAdmit)},
+		{Actor: "desktopB", Action: world.crossRefused(0, 1, fs128MemberAdmit)},
+		{Actor: "desktopA", Action: world.crossRefused(1, 0, fs128OwnRepo)},
+		{Actor: "desktopB", Action: world.crossRefused(0, 1, fs128OwnRepo)},
+		{Actor: "desktopA", Action: world.tierRuleRefuses(0)},
+		{Actor: "desktopB", Action: world.tierRuleRefuses(1)},
+		// every refusal left each log where its own repo put it
+		{Actor: "desktopA", Action: world.expectLog(0, 0, 2)},
+		{Actor: "desktopB", Action: world.expectLog(1, 1, 2)},
 	}
 	return &Schedule{
 		Id: "FS-128", Steps: steps, Check: []Invariant{world.apiHoldsNothing()}, Tiers: []Tier{TierT2},
-		Refuses: "a statement signed under one island's Genesis at the other island's log",
+		Refuses: "a statement signed under one island's Genesis at the other island's log, and a directory outside the team tier at an island's own",
 	}
 }
 
@@ -249,8 +344,9 @@ func Fs128ProSharesOneStore(net *Net) *Schedule {
 			return world.device("desktop-b", world.islands[0])(ctx, net)
 		}},
 		{Actor: "desktopB", Action: world.firstUse(1, false)},
-		{Actor: "desktopA", Action: world.expectLog(0, 0)},
-		{Actor: "desktopB", Action: world.expectLog(1, 0)},
+		{Actor: "desktopA", Action: world.createRepo(0)},
+		{Actor: "desktopA", Action: world.expectLog(0, 0, 2)},
+		{Actor: "desktopB", Action: world.expectLog(1, 0, 2)},
 	}
 	return &Schedule{Id: "FS-128", Steps: steps, Check: []Invariant{world.apiHoldsNothing()}, Tiers: []Tier{TierT2}}
 }
