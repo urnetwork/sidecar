@@ -61,7 +61,14 @@ import (
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// The local checks of one confirmed file write at signing and on each attempt to send it.
+type evsFileWriteGuard struct {
+	sign       func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error)
+	beforeSend func(statement *EvsStatement) error
+}
 
 // What WritePaths writes.
 type EvsWritePathsArgs struct {
@@ -82,6 +89,8 @@ type EvsWritePathsArgs struct {
 	// the write's one blob budget, which its content, its plans' reads of the previous versions and its diffs share
 	// (owner decision 815): Write's, which its content's copy took first; nil for one writePathsPlanned makes
 	budget *BlobBudget
+	// The guard of an explicitly scoped single file write. Ordinary writes leave it unset.
+	guard *evsFileWriteGuard
 }
 
 // What a committed WritePaths did.
@@ -328,7 +337,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		// before any upload: a write past one push's slot bodies splits, or fails closed (evs_write_split.go)
 		return nil, plan, err
 	}
-	pushId, reply, err := self.sendSealed(ctx, sealed, rebuilds)
+	pushId, reply, err := self.sendSealedChecked(ctx, sealed, rebuilds, nil, nil, args.guard)
 	if err != nil {
 		return nil, plan, err
 	}
