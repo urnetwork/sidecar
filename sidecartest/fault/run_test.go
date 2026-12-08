@@ -685,13 +685,20 @@ func TestExplorerPassesACorrectProtocol(t *testing.T) {
 	}
 }
 
-// Rule settings for a toy: the merge seeds, and traces written to and read from a directory of the
-// test's own, never the repository's or the one UR_FAULT_TRACE_DIR names. Its store is in memory whatever
-// SIDECAR_STORE_BACKEND names: a toy's tests read the barriers its own steps pass, and a local backend
-// passes its own at each write, sync and rename (sidecartest's local_store.go).
+// A toy's Net: its store is in memory whatever SIDECAR_STORE_BACKEND names, since a toy's tests read the
+// barriers its own steps pass, and a local backend passes its own at each write, sync and rename
+// (sidecartest's local_store.go).
+func toyNetSettings() *sidecartest.NetSettings {
+	settings := sidecartest.DefaultNetSettings()
+	settings.Host.Blobs.Backend = sidecartest.FakeBlobsBackendMemory
+	return settings
+}
+
+// Rule settings for a toy: the merge seeds, a toy's Net (toyNetSettings), and traces written to and read
+// from a directory of the test's own, never the repository's or the one UR_FAULT_TRACE_DIR names.
 func toyRuleSettings(t *testing.T) *RuleSettings {
 	settings := DefaultRuleSettings()
-	settings.Net.Host.Blobs.Backend = sidecartest.FakeBlobsBackendMemory
+	settings.Net = toyNetSettings()
 	settings.SeedsDirectory = t.TempDir()
 	settings.TraceDirectory = settings.SeedsDirectory
 	return settings
