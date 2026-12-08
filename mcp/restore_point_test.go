@@ -165,7 +165,7 @@ func (self *restoreTestEnv) parse(harness string, payload []byte) *HookEvent {
 // A PreToolUse's holds, as the hook path runs them.
 func (self *restoreTestEnv) preToolUse(toolName string, toolUseId string, toolInput map[string]any) {
 	self.t.Helper()
-	event := self.parse("claude-code", self.claudePayload("PreToolUse", toolName, toolUseId, toolInput))
+	event := self.parse("claude", self.claudePayload("PreToolUse", toolName, toolUseId, toolInput))
 	if err := self.points.HookHolds()(context.Background(), self.network, self.networkId, self.runId, event); err != nil {
 		self.t.Fatalf("holds: %s", err)
 	}
@@ -175,7 +175,7 @@ func (self *restoreTestEnv) preToolUse(toolName string, toolUseId string, toolIn
 func (self *restoreTestEnv) postToolUse(toolName string, toolUseId string, toolInput map[string]any) *RestoreScan {
 	self.t.Helper()
 	payload := self.claudePayload("PostToolUse", toolName, toolUseId, toolInput)
-	event := self.parse("claude-code", payload)
+	event := self.parse("claude", payload)
 	scan, err := self.points.NoteEvent(context.Background(), self.network, self.networkId, self.runId, event, payload)
 	if err != nil {
 		self.t.Fatalf("note: %s", err)
