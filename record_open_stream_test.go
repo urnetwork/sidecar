@@ -534,3 +534,83 @@ func TestRecordExportStreamsABodyPastTheWorkingSet(t *testing.T) {
 		t.Error("the streamed line is not the canonical line of the whole body")
 	}
 }
+
+// An export whose second line streams a version-3 blob body past ReadBodyByteCount gives that line whole to a caller
+// whose answer holds it whole, as the daemon's record.export reply does (WholeLines): the canonical line of the whole
+// body, beside the first line as made, and the bytes WriteLines streams. An export of whole lines alone, as a pi
+// export's are, writes them too, and a line whose blob has closed fails rather than go missing.
+func TestRecordExportedWholeLinesAreTheStreamedLines(t *testing.T) {
+	store := evsTestDiskStore(t)
+	world := newTestOpenStreamWorld(store)
+	const byteCount = 3 * 1024 * 1024 / 2
+	blobBody := func(content []byte) []byte {
+		stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.BlobBody{Path: "a/file", Sha256: bytes.Repeat([]byte{0x70}, 32), Content: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	prefix := blobBody(nil)
+	prefix = protowire.AppendTag(prefix, 2, protowire.BytesType)
+	prefix = protowire.AppendVarint(prefix, uint64(byteCount))
+	reader := world.reader(&[]SidecarRecordAlarm{})
+	smallEntry := world.entry(t, RecordKindBlob, recordEntryVersion, recordEntryVersion, BlobOf(blobBody([]byte("a small file"))))
+	small, err := world.open(t, reader, smallEntry)
+	if err != nil || small.BodyInvalid || small.Body == nil || small.CommittedBlob != nil {
+		t.Fatalf("the small entry did not read whole: invalid %t, %v", small.BodyInvalid, err)
+	}
+	small.SignedBytes = smallEntry.signedHeader
+	largeEntry := world.entry(t, RecordKindBlob, recordEntryVersionAgentHash, recordEntryVersionAgentHash,
+		BlobConcat(BlobOf(prefix), testRecordBodyContent(t, store, byteCount)))
+	large, err := world.open(t, reader, largeEntry)
+	if err != nil || large.BodyInvalid || large.CommittedBlob == nil {
+		t.Fatalf("the large entry did not read into a blob: invalid %t, %v", large.BodyInvalid, err)
+	}
+	defer large.CommittedBlob.Close()
+	large.SignedBytes = largeEntry.signedHeader
+	args := &RecordExportArgs{LogId: world.logId, Bodies: true, Format: RecordExportFormatJsonl, Confirmed: true}
+	outs, err := (&RecordExport{}).lines(nil, args, []*RecordReadEntry{small, large}, map[string]string{})
+	if err != nil || len(outs) != 2 || outs[0].body != nil || outs[1].body == nil {
+		t.Fatalf("the lines: %d, %v", len(outs), err)
+	}
+	exported := &RecordExported{outs: outs}
+	whole, err := exported.WholeLines()
+	if err != nil || len(whole) != 2 {
+		t.Fatalf("the lines whole: %d, %v", len(whole), err)
+	}
+	committed, err := RecordStreamBytes(large.CommittedBlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _ := recordExportLine(large, true, "")
+	line["body"] = base64.StdEncoding.EncodeToString(committed)
+	want, err := recordExportCanonical(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(whole[0], outs[0].whole) || !bytes.Equal(whole[1], want) {
+		t.Fatal("a line whole is not the canonical line of its entry")
+	}
+	wantWritten := append(bytes.Join(whole, []byte("\n")), '\n')
+	written := &bytes.Buffer{}
+	if err := exported.WriteLines(written); err != nil || !bytes.Equal(written.Bytes(), wantWritten) {
+		t.Fatalf("WriteLines did not write the lines whole: %v", err)
+	}
+	// whole lines alone, as a pi export makes them
+	pi := &RecordExported{Lines: whole}
+	written.Reset()
+	if err := pi.WriteLines(written); err != nil || !bytes.Equal(written.Bytes(), wantWritten) {
+		t.Fatalf("an export of whole lines alone wrote %d bytes: %v", written.Len(), err)
+	}
+	if lines, err := pi.WholeLines(); err != nil || len(lines) != 2 || !bytes.Equal(lines[1], want) {
+		t.Fatalf("an export of whole lines alone: %d, %v", len(lines), err)
+	}
+	if lines, err := (&RecordExported{outs: []*recordExportOut{}}).WholeLines(); err != nil || len(lines) != 0 {
+		t.Fatalf("an empty export: %d, %v", len(lines), err)
+	}
+	// a blob closed under the export: an error, never a reply without the line
+	large.CommittedBlob.Close()
+	if lines, err := exported.WholeLines(); !errors.Is(err, ErrBlobClosed) {
+		t.Fatalf("a line whose blob closed: %d lines, %v", len(lines), err)
+	}
+}

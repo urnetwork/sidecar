@@ -143,18 +143,51 @@ func (self *RecordExportArgs) piiRedactor() (*Redactor, error) {
 // An export as made, its record landed.
 type RecordExported struct {
 	// One line an entry, in the log's read order, none ending in a newline. Nil where a line carries a body past
-	// SidecarRecordSettings.ReadBodyByteCount, which only WriteLines writes, streaming it.
+	// SidecarRecordSettings.ReadBodyByteCount, which WriteLines writes streaming it and WholeLines makes whole.
 	Lines [][]byte
 	// The record is read receipts alone: this device files no disclosure entry in the log.
 	ReceiptsOnly bool
-	outs         []*recordExportOut
+	// the lines as written, a body past ReadBodyByteCount streaming into its own; nil where Lines holds every line
+	// whole, as a pi export's
+	outs []*recordExportOut
 }
 
 // Writes every line to w, each followed by a newline, a body past ReadBodyByteCount streaming from its blob as
 // base64, never whole (owner decision 815's follow-up 17). The entries' blobs must still be open: write before the
 // log erases them.
 func (self *RecordExported) WriteLines(w io.Writer) error {
+	if self.outs == nil {
+		outs := make([]*recordExportOut, 0, len(self.Lines))
+		for _, line := range self.Lines {
+			outs = append(outs, &recordExportOut{whole: line})
+		}
+		return recordExportWriteLines(w, outs)
+	}
 	return recordExportWriteLines(w, self.outs)
+}
+
+// Every line whole, for a caller whose answer holds them whole anyway, as the daemon's record.export reply does:
+// Lines, or where a line streams its body, each line written out whole from its blob, so no line is left out. A
+// body past ReadBodyByteCount is then whole here, as the answer holds it: a caller that writes to a file streams
+// through WriteLines instead, as a follow job does. The entries' blobs must still be open; a read that fails, as
+// itself.
+func (self *RecordExported) WholeLines() ([][]byte, error) {
+	if self.Lines != nil || self.outs == nil {
+		return self.Lines, nil
+	}
+	lines := make([][]byte, 0, len(self.outs))
+	for _, out := range self.outs {
+		if out.body == nil {
+			lines = append(lines, out.whole)
+			continue
+		}
+		line := bytes.NewBuffer(make([]byte, 0, len(out.before)+base64.StdEncoding.EncodedLen(int(out.body.Size()))+len(out.after)))
+		if err := out.writeTo(line); err != nil {
+			return nil, err
+		}
+		lines = append(lines, line.Bytes())
+	}
+	return lines, nil
 }
 
 // What an export runs by: RECORD.md section 9's limits that are no SidecarRecordSettings field, which section 18 holds to
