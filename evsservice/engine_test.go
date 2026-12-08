@@ -1293,6 +1293,11 @@ func TestEvsEngineRoutesAreTheRoutersTableWithNoHandler(t *testing.T) {
 		"GET /evs/v1/repos/{repo_id}/drops",
 		"POST /evs/v1/repos/{repo_id}/drops/preview",
 		"GET /evs/v1/repos/{repo_id}/drops/preview/{preview_id}",
+		"POST /evs/v1/repos/{repo_id}/migrate",
+		"GET /evs/v1/repos/{repo_id}/objects",
+		"POST /evs/v1/repos/{repo_id}/move",
+		"GET /evs/v1/store/objects",
+		"GET /evs/v1/store/object/{key...}",
 		"GET /evs/v1/repos/{repo_id}/probe",
 	}
 	if !slices.Equal(names, want) {

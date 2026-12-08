@@ -242,6 +242,13 @@ barrier config.run.checked config_rows_only.go
 barrier config_client.confirm.after config_client.go
 barrier config_client.confirm.before config_client.go
 barrier config_client.unconfirmed config_client.go
+barrier config_sequencer.adopt.published storage_log_adopt.go
+barrier config_sequencer.adopt.verified storage_log_adopt.go
+barrier config_sequencer.adopt.written storage_log_adopt.go
+barrier config_sequencer.appended storage_log.go
+barrier config_sequencer.put.after storage_log.go
+barrier config_sequencer.put.before storage_log.go
+barrier config_sequencer.verified storage_log.go
 barrier config_writer.plan.tip config_writer.go
 barrier config_writer.sign.tip config_writer.go
 barrier daemon.claims.choose.after daemon_claims.go
