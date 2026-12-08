@@ -34,6 +34,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Tunes an engine.
@@ -57,7 +59,7 @@ func DefaultMlsSettings() *MlsSettings {
 // What NewMlsEngine builds one sidecar's engine from.
 type MlsEngineArgs struct {
 	SidecarId         Id
-	IdentityPublicKey ed25519.PublicKey
+	IdentityPublicKey []byte
 	// SHA-256 of the SidecarAdmit admitting this sidecar, or of the Genesis for a network's first device, which
 	// every credential it signs names (§10.4).
 	AdmissionSha256 []byte
@@ -83,7 +85,7 @@ func NewMlsEngine(args *MlsEngineArgs) (MlsEngine, error) {
 
 // The engine on suite and groupSettings, which tests vary.
 func newMlsEngine(args *MlsEngineArgs, suite *mlsCipherSuite, groupSettings *mlsGroupSettings) (*mlsEngine, error) {
-	if args == nil || args.Sign == nil || len(args.IdentityPublicKey) != ed25519.PublicKeySize || len(args.AdmissionSha256) != gkmDigestByteCount {
+	if args == nil || args.Sign == nil || len(args.IdentityPublicKey) != bridge.SigningPublicKeyByteCount || len(args.AdmissionSha256) != gkmDigestByteCount {
 		return nil, fmt.Errorf("mls: an engine needs its identity key, its admission's hash and a signer")
 	}
 	store, err := newMlsStateStore(args.Store)
@@ -109,7 +111,7 @@ func newMlsEngine(args *MlsEngineArgs, suite *mlsCipherSuite, groupSettings *mls
 		groupSettings:       groupSettings,
 		settings:            settings,
 		sidecarId:           args.SidecarId,
-		identityPublicKey:   ed25519.PublicKey(bytes.Clone(args.IdentityPublicKey)),
+		identityPublicKey:   bytes.Clone(args.IdentityPublicKey),
 		admissionSha256:     bytes.Clone(args.AdmissionSha256),
 		sign:                args.Sign,
 		clock:               clockOrReal(args.Clock),
@@ -134,7 +136,7 @@ type mlsEngine struct {
 	groupSettings       *mlsGroupSettings
 	settings            *MlsSettings
 	sidecarId           Id
-	identityPublicKey   ed25519.PublicKey
+	identityPublicKey   []byte
 	admissionSha256     []byte
 	sign                GkmSignFunction
 	clock               Clock

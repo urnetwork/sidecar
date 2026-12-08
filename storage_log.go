@@ -31,6 +31,11 @@ type ConfigSequencer struct {
 	idle      chan struct{}
 }
 
+// The sequencer's limits and parts: the attempts at an append and at a
+// create-once write, a read page's entries and bytes, a listing page's keys,
+// the networks whose verifiers stay cached, an entry's most bytes, the clock,
+// and the verifier's rules. A non-positive number, a nil clock or nil rules
+// take their defaults.
 type ConfigSequencerSettings struct {
 	AppendAttemptCount    int
 	ImmutableAttemptCount int
@@ -46,6 +51,10 @@ type ConfigSequencerSettings struct {
 	Control ConfigSequencerControl
 }
 
+// The defaults: 64 attempts at an append and 2 at a create-once write, read
+// pages of 1,024 entries within one rows object's most bytes, listings of 999
+// keys, 10,000 cached networks, 16 MiB an entry, the real clock, the default
+// verifier rules, and no control files.
 func DefaultConfigSequencerSettings() *ConfigSequencerSettings {
 	return &ConfigSequencerSettings{
 		AppendAttemptCount:    64,
@@ -91,6 +100,11 @@ type ConfigSequencerHooks struct {
 	HideRead func(Id, uint64) bool
 }
 
+// One network's slot: the gate that serializes its operations, the callers
+// holding or awaiting it, and the cached verifier with what applying entries
+// noted beside it (the Genesis bytes, each base's pin by its signed header's
+// digest, the bases in order, the last tick's time), and the control
+// checkpoint last read.
 type configSequencerNetwork struct {
 	id         Id
 	gate       chan struct{}
@@ -104,6 +118,9 @@ type configSequencerNetwork struct {
 	checkpoint ConfigSequencerCheckpoint
 }
 
+// One base the cached verifier applied: its pin, its signed header's SHA-256,
+// its entry time, the position it folded through and its rows' digest, which
+// a repeated base and a retention pass read.
 type configSequencerBase struct {
 	pin           *bridge.AuthPin
 	digest        [sha256.Size]byte
@@ -112,6 +129,10 @@ type configSequencerBase struct {
 	rowsSha256    [sha256.Size]byte
 }
 
+// A sequencer over cluster. Settings and hooks are copied, nil settings
+// reading as the defaults and nil hooks as none. The verifier's rules are
+// copied too, without their bridge body judge, since the sequencer holds no
+// key.
 func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, hooks *ConfigSequencerHooks) *ConfigSequencer {
 	defaults := DefaultConfigSequencerSettings()
 	if settings == nil {
@@ -218,6 +239,8 @@ func (self *ConfigSequencer) acquire(ctx context.Context, id Id) (*configSequenc
 	}
 }
 
+// Leaves a network's slot, returning its gate first when held, and wakes the
+// acquirers waiting for an idle slot once no caller uses this one.
 func (self *ConfigSequencer) release(network *configSequencerNetwork, held bool) {
 	if held {
 		network.gate <- struct{}{}
@@ -231,6 +254,8 @@ func (self *ConfigSequencer) release(network *configSequencerNetwork, held bool)
 	}
 }
 
+// Drops a network's cached verifier under its gate, so the next operation
+// loads it from the store again.
 func (self *ConfigSequencer) Forget(ctx context.Context, id Id) error {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -241,6 +266,8 @@ func (self *ConfigSequencer) Forget(ctx context.Context, id Id) error {
 	return nil
 }
 
+// Drops the cached verifier and what was noted beside it. The checkpoint
+// stays.
 func (self *configSequencerNetwork) clearVerifier() {
 	self.log = nil
 	self.genesis = nil
@@ -249,6 +276,22 @@ func (self *configSequencerNetwork) clearVerifier() {
 	self.lastTick = nil
 }
 
+// After an entry read from the store failed to apply to the cached verifier:
+// a malformed or misplaced entry (ErrConfigEntryMalformed: another network's,
+// one at another position) leaves the verified state, which the entry did not
+// change, for a retry once the store holds the right entry, so a misrouted
+// write never costs the verified tip (api's rule before the shared core); a
+// fork, missing history or anything else drops the verifier, and the next
+// operation reads the store afresh.
+func (self *configSequencerNetwork) clearVerifierAfter(err error) {
+	if !errors.Is(err, ErrConfigEntryMalformed) {
+		self.clearVerifier()
+	}
+}
+
+// A refusal or an outage as the log's routes answer it: the http status,
+// api's code, the tip where one is known, and for local_store_moved the
+// holder the store moved to.
 type ConfigSequencerError struct {
 	Status int
 	Code   string
@@ -257,18 +300,26 @@ type ConfigSequencerError struct {
 	Err    error
 }
 
+// The status, code and cause in one line.
 func (self *ConfigSequencerError) Error() string {
 	return fmt.Sprintf("%d %s: %v", self.Status, self.Code, self.Err)
 }
 
+// The cause, for errors.Is and errors.As.
 func (self *ConfigSequencerError) Unwrap() error {
 	return self.Err
 }
 
+// A 503 unavailable around err, with the tip where one is known: the store or
+// a hook failed, and the caller may retry.
 func configSequencerUnavailable(tip *bridge.AuthPin, err error) error {
 	return &ConfigSequencerError{Status: http.StatusServiceUnavailable, Code: "unavailable", Tip: tip, Err: err}
 }
 
+// The refusal of a request the log's rules reject: err itself when it already
+// carries a status, a limit or a quota; 409 config_tip_moved for a moved tip;
+// 403 feature_unsupported for a base's unknown feature, with no tip before
+// the first entry; else 403 config_refused.
 func configSequencerRefused(tip *bridge.AuthPin, err error) error {
 	var status *ConfigSequencerError
 	var limit *ConfigSequencerLimitError
@@ -288,6 +339,9 @@ func configSequencerRefused(tip *bridge.AuthPin, err error) error {
 	return &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_refused", Tip: tip, Err: err}
 }
 
+// Refuses with 409 once the Moved hook says the network's log is held
+// elsewhere: local_store when it names no holder, local_store_moved with the
+// holder when it does.
 func (self *ConfigSequencer) checkMoved(id Id) error {
 	if self.hooks.Moved == nil {
 		return nil
@@ -303,6 +357,8 @@ func (self *ConfigSequencer) checkMoved(id Id) error {
 	return &ConfigSequencerError{Status: http.StatusConflict, Code: code, Holder: holder}
 }
 
+// Reads one object whole, refusing one larger than limit and one whose body
+// is shorter or longer than its reported size.
 func (self *ConfigSequencer) get(ctx context.Context, key string, limit int64) ([]byte, error) {
 	object, err := self.cluster.Get(ctx, key)
 	if err != nil {
@@ -326,6 +382,8 @@ func (self *ConfigSequencer) get(ctx context.Context, key string, limit int64) (
 	return body, nil
 }
 
+// A base's rows by their SHA-256, held whole and checked against it. Refused
+// while an adoption's objects are being written.
 func (self *ConfigSequencer) ReadRows(ctx context.Context, networkId Id, digest []byte) ([]byte, error) {
 	network, err := self.acquire(ctx, networkId)
 	if err != nil {
@@ -338,6 +396,8 @@ func (self *ConfigSequencer) ReadRows(ctx context.Context, networkId Id, digest 
 	return self.readRows(ctx, networkId, digest)
 }
 
+// Rows by digest from their content key, refusing a digest of the wrong
+// length and bytes that do not hash to it.
 func (self *ConfigSequencer) readRows(ctx context.Context, networkId Id, digest []byte) ([]byte, error) {
 	if len(digest) != sha256.Size {
 		return nil, errors.New("config rows digest has the wrong length")
@@ -353,10 +413,13 @@ func (self *ConfigSequencer) readRows(ctx context.Context, networkId Id, digest 
 	return rows, nil
 }
 
+// The verifier's source of a base's rows: the store's, read under ctx.
 func (self *ConfigSequencer) rowsSource(ctx context.Context) ConfigRowsOnlySource {
 	return func(id Id, digest []byte) ([]byte, error) { return self.readRows(ctx, id, digest) }
 }
 
+// One stored entry, parsed: its bytes, the AuthEntry, its pin (n, A_n), and
+// for a base its projection header.
 type configSequencerEntry struct {
 	bytes  []byte
 	value  *bridge.AuthEntry
@@ -364,17 +427,21 @@ type configSequencerEntry struct {
 	header *bridge.ProjectionHeader
 }
 
+// Parses an entry's bytes for the network and computes its chain digest.
+// Refuses position 0, another network's entry, and a base whose header names
+// no rows digest, each ErrConfigEntryMalformed, as the verifier's Apply calls
+// them.
 func parseConfigSequencerEntry(id Id, body []byte) (*configSequencerEntry, error) {
 	entry := &bridge.AuthEntry{}
 	if err := proto.Unmarshal(body, entry); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
 	}
 	if entry.GetN() == 0 || !bytes.Equal(id.Bytes(), entry.GetNetworkId()) {
-		return nil, errors.New("config entry has the wrong network or position")
+		return nil, fmt.Errorf("%w: config entry has the wrong network or position", ErrConfigEntryMalformed)
 	}
 	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
 	}
 	parsed := &configSequencerEntry{
 		bytes: body,
@@ -384,26 +451,34 @@ func parseConfigSequencerEntry(id Id, body []byte) (*configSequencerEntry, error
 	if entry.GetKind() == bridge.AuthEntryKindBase {
 		_, header, err := configParseBase(entry)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
 		}
 		if len(header.GetRowsSha256()) != sha256.Size {
-			return nil, errors.New("config base has no rows digest")
+			return nil, fmt.Errorf("%w: config base has no rows digest", ErrConfigEntryMalformed)
 		}
 		parsed.header = header
 	}
 	return parsed, nil
 }
 
+// Parses the entry stored at position, refusing one that names another
+// position as ErrConfigEntryMalformed.
+func parseConfigSequencerEntryAt(id Id, body []byte, position uint64) (*configSequencerEntry, error) {
+	entry, err := parseConfigSequencerEntry(id, body)
+	if err == nil && entry.pin.GetVersion() != position {
+		err = fmt.Errorf("%w: entry %d is stored at position %d", ErrConfigEntryMalformed, entry.pin.GetVersion(), position)
+	}
+	return entry, err
+}
+
+// Reads and parses the entry stored at position, refusing one that names
+// another position.
 func (self *ConfigSequencer) entry(ctx context.Context, id Id, position uint64) (*configSequencerEntry, error) {
 	body, err := self.get(ctx, ConfigEntryKey(id, position), self.settings.EntryMaxByteCount)
 	if err != nil {
 		return nil, err
 	}
-	entry, err := parseConfigSequencerEntry(id, body)
-	if err == nil && entry.pin.GetVersion() != position {
-		err = fmt.Errorf("entry %d is stored at position %d", entry.pin.GetVersion(), position)
-	}
-	return entry, err
+	return parseConfigSequencerEntryAt(id, body, position)
 }
 
 // Visits the position keys in bounded pages. stop may end the walk without
@@ -438,6 +513,8 @@ func (self *ConfigSequencer) walkPositions(ctx context.Context, id Id, after uin
 
 var ErrConfigSequencerGenesisMissing = errors.New("config entries exist without their signed genesis")
 
+// Notes what an applied entry adds beside the verifier: a base's pin and what
+// retention reads of it, a tick's time.
 func (self *configSequencerNetwork) remember(entry *configSequencerEntry) {
 	if entry.header != nil {
 		digest := sha256.Sum256(entry.value.GetBody())
@@ -457,6 +534,8 @@ func (self *configSequencerNetwork) remember(entry *configSequencerEntry) {
 	}
 }
 
+// Applies a stored entry to the cached verifier, which must then stand at the
+// entry's pin, and notes it.
 func (self *ConfigSequencer) apply(ctx context.Context, network *configSequencerNetwork, entry *configSequencerEntry) error {
 	if _, err := network.log.Apply(entry.bytes, self.rowsSource(ctx)); err != nil {
 		return err
@@ -502,7 +581,9 @@ func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerN
 		return err
 	}
 	if log.State().NetworkId() != network.id {
-		return errors.New("genesis names another network")
+		// a misrouted rebuild: the run is refused whole, as
+		// RestoreConfigLogRowsOnly refuses it for a network-scoped reader
+		return &ConfigRunError{Reason: "genesis names another network"}
 	}
 
 	var anchor []*configSequencerEntry
@@ -554,7 +635,9 @@ func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerN
 }
 
 // Brings a cached verifier up to every consecutive durable entry this store
-// currently holds. A store write remains the linearization point.
+// currently holds. A store write remains the linearization point. A malformed
+// or misplaced next entry answers its error and keeps the verified state
+// (clearVerifierAfter).
 func (self *ConfigSequencer) catchUp(ctx context.Context, network *configSequencerNetwork) error {
 	if network.log == nil {
 		return self.load(ctx, network, nil)
@@ -569,13 +652,17 @@ func (self *ConfigSequencer) catchUp(ctx context.Context, network *configSequenc
 			err = self.apply(ctx, network, entry)
 		}
 		if err != nil {
-			network.clearVerifier()
+			network.clearVerifierAfter(err)
 			return err
 		}
 	}
 	return nil
 }
 
+// Runs visit on the network's verifier, caught up to the store, under the
+// network's gate. The log is nil for a network that has none yet and is
+// borrowed for the call: visit must not keep it, nor call the sequencer for
+// that network.
 func (self *ConfigSequencer) WithNetwork(ctx context.Context, id Id, visit func(*ConfigLog) error) error {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -591,6 +678,8 @@ func (self *ConfigSequencer) WithNetwork(ctx context.Context, id Id, visit func(
 	return visit(network.log)
 }
 
+// The network's verified state at its newest stored entry, nil with no error
+// before it has a log.
 func (self *ConfigSequencer) State(ctx context.Context, id Id) (state *ConfigState, err error) {
 	err = self.WithNetwork(ctx, id, func(log *ConfigLog) error {
 		if log != nil {
@@ -601,6 +690,8 @@ func (self *ConfigSequencer) State(ctx context.Context, id Id) (state *ConfigSta
 	return
 }
 
+// The pin of the last entry the store lists, nil when it lists none: read
+// from the store, not from the verifier.
 func (self *ConfigSequencer) Tip(ctx context.Context, id Id) (*bridge.AuthPin, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -635,6 +726,12 @@ func (self *ConfigSequencer) Admitted(ctx context.Context, id Id, sidecarId Id) 
 	return row != nil && row.GetRevokedAt() == 0 && row.GetParkedAt() == 0, nil
 }
 
+// One append: the entry's kind and body, base 1's Genesis, and the steps the
+// loop runs at each attempt. authorize judges the caller against the current
+// state. check verifies the request at the tip, or answers the pin of an
+// entry that already holds it. charge counts the request against the limits,
+// told whether this is its first attempt, and may answer an earlier entry
+// too. before writes what the entry needs in the store ahead of it.
 type configSequencerAppend struct {
 	kind      uint32
 	body      []byte
@@ -645,6 +742,7 @@ type configSequencerAppend struct {
 	before    func() error
 }
 
+// Runs the Barrier hook at a named step, when a fixture set one.
 func (self *ConfigSequencer) barrier(ctx context.Context, name string, id Id, n uint64) error {
 	if self.hooks.Barrier != nil {
 		return self.hooks.Barrier(ctx, name, id, n)
@@ -652,6 +750,13 @@ func (self *ConfigSequencer) barrier(ctx context.Context, name string, id Id, n 
 	return nil
 }
 
+// The one append loop (§7.9's statement, base and tick rows). Under the
+// network's gate it loads the verifier, then at each attempt judges the
+// caller, verifies the request at the tip, charges it, and creates the entry
+// at the next position. An unknown write outcome is settled by reading the
+// key back. A position lost to another entry is applied, and the request is
+// judged again at the new tip. A request an earlier entry already holds
+// answers that entry's pin.
 func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSequencerAppend) (*bridge.AuthPin, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -772,15 +877,12 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 		if held == nil {
 			held = body
 		}
-		entry, err := parseConfigSequencerEntry(id, held)
-		if err == nil && entry.pin.GetVersion() != n {
-			err = fmt.Errorf("entry %d is stored at position %d", entry.pin.GetVersion(), n)
-		}
+		entry, err := parseConfigSequencerEntryAt(id, held, n)
 		if err == nil {
 			err = self.apply(ctx, network, entry)
 		}
 		if err != nil {
-			network.clearVerifier()
+			network.clearVerifierAfter(err)
 			return nil, configSequencerUnavailable(tip, err)
 		}
 		if !bytes.Equal(held, body) {
@@ -791,8 +893,8 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 	return nil, configSequencerUnavailable(network.log.Pin(), errors.New("too many lost config positions"))
 }
 
-// create returns the bytes already present on a collision, or nil for a
-// confirmed create. An absent read-back retries the exact same request body.
+// Returns the bytes already present on a collision, or nil for a confirmed
+// create. An absent read-back retries the exact same request body.
 func (self *ConfigSequencer) create(ctx context.Context, id Id, key string, body []byte, immutable bool, readBack func() ([]byte, error)) ([]byte, error) {
 	size := int64(len(body))
 	note := func(outcome ConfigSequencerWriteOutcome) {
@@ -872,6 +974,9 @@ func (self *ConfigSequencer) immutableMatch(ctx context.Context, key string, bod
 	return nil
 }
 
+// Writes a create-once object: nothing when the store already holds these
+// exact bytes, a create when it holds none, and ErrBlobImmutableMismatch when
+// it holds others.
 func (self *ConfigSequencer) putImmutable(ctx context.Context, id Id, key string, body []byte) error {
 	readBack := func() ([]byte, error) {
 		return body, self.immutableMatch(ctx, key, body)
@@ -885,6 +990,7 @@ func (self *ConfigSequencer) putImmutable(ctx context.Context, id Id, key string
 	return err
 }
 
+// Stores the Signed Genesis at position 0, create-once. Nil writes nothing.
 func (self *ConfigSequencer) publishGenesis(ctx context.Context, network *configSequencerNetwork, genesis []byte) error {
 	if genesis == nil {
 		return nil
@@ -892,6 +998,10 @@ func (self *ConfigSequencer) publishGenesis(ctx context.Context, network *config
 	return self.putImmutable(ctx, network.id, ConfigEntryKey(network.id, 0), genesis)
 }
 
+// Finishes an append that landed or found its entry: publishes base 1's
+// Genesis, runs Landed and the appended barrier for a new entry, runs
+// Answered with the state at the pin for either, and returns a copy of the
+// pin.
 func (self *ConfigSequencer) answer(ctx context.Context, network *configSequencerNetwork, request configSequencerAppend, pin *bridge.AuthPin, landed []byte) (*bridge.AuthPin, error) {
 	if err := self.publishGenesis(ctx, network, request.genesis); err != nil {
 		return nil, configSequencerUnavailable(pin, err)
@@ -917,10 +1027,17 @@ func (self *ConfigSequencer) answer(ctx context.Context, network *configSequence
 	return proto.Clone(pin).(*bridge.AuthPin), nil
 }
 
+// Appends one Signed statement (§7.9's statement row) and answers its entry's
+// pin: a new entry's, or that of the entry already holding the statement. The
+// hosted form, which judges no caller.
 func (self *ConfigSequencer) AppendStatement(ctx context.Context, id Id, signed []byte) (*bridge.AuthPin, error) {
 	return self.appendStatement(ctx, id, signed, nil)
 }
 
+// The statement append with a caller rule, run against the current state at
+// each attempt. Its check answers a statement the log already holds, then
+// refuses what the verifier refuses, at a holder a statement that needs the
+// team tier, and what the CheckStatement hook refuses.
 func (self *ConfigSequencer) appendStatement(ctx context.Context, id Id, signed []byte, authorize func(*ConfigState) error) (*bridge.AuthPin, error) {
 	return self.append(ctx, id, configSequencerAppend{
 		kind: bridge.AuthEntryKindStatement, body: signed, authorize: authorize,
@@ -946,6 +1063,8 @@ func (self *ConfigSequencer) appendStatement(ctx context.Context, id Id, signed 
 	})
 }
 
+// One base to append: its Signed header and rows, base 1's Signed Genesis,
+// and the Signed EvsPush of each config version it adds.
 type ConfigLogBase struct {
 	SignedHeader []byte
 	Rows         []byte
@@ -953,10 +1072,18 @@ type ConfigLogBase struct {
 	ConfigPushes [][]byte
 }
 
+// Appends a base (§7.9's base row) and answers its entry's pin, the earlier
+// entry's for a header the log already holds. Base 1 alone comes with its
+// Genesis, stored once the base lands. The hosted form, which judges no
+// caller.
 func (self *ConfigSequencer) AppendBase(ctx context.Context, id Id, base *ConfigLogBase) (*bridge.AuthPin, error) {
 	return self.appendBase(ctx, id, base, nil)
 }
 
+// The base append with a caller rule. Before the loop it refuses a missing
+// base, a Genesis on any base but 1 or none on base 1, a Genesis naming
+// another network, and a base 1 that does not chain onto its Genesis. The
+// rows are stored under their digest before the entry is created.
 func (self *ConfigSequencer) appendBase(ctx context.Context, id Id, base *ConfigLogBase, authorize func(*ConfigState) error) (*bridge.AuthPin, error) {
 	if base == nil {
 		return nil, configSequencerRefused(nil, errors.New("missing config base"))
@@ -1006,18 +1133,26 @@ func (self *ConfigSequencer) appendBase(ctx context.Context, id Id, base *Config
 	})
 }
 
+// A tick refused for coming too soon after the last one: After is when the
+// next may land.
 type ConfigSequencerTickSpacingError struct {
 	After time.Time
 }
 
+// Names when the next tick may land.
 func (self *ConfigSequencerTickSpacingError) Error() string {
 	return fmt.Sprintf("the next tick may land at %v", self.After)
 }
 
+// Appends a tick (§7.9's tick row) with no spacing rule.
 func (self *ConfigSequencer) AppendTick(ctx context.Context, id Id, tick *bridge.ApiTick) (*bridge.AuthPin, error) {
 	return self.AppendTickSpaced(ctx, id, tick, 0)
 }
 
+// Appends a tick, refusing one before base 1, one sooner than interval after
+// the last tick this sequencer applied (a ConfigSequencerTickSpacingError
+// inside the refusal), and what the verifier or the CheckTick hook refuses. A
+// non-positive interval sets no spacing.
 func (self *ConfigSequencer) AppendTickSpaced(ctx context.Context, id Id, tick *bridge.ApiTick, interval time.Duration) (*bridge.AuthPin, error) {
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(tick)
 	if err != nil {
@@ -1052,10 +1187,15 @@ func (self *ConfigSequencer) Read(ctx context.Context, id Id, after uint64) (*Co
 	return self.read(ctx, id, after, true, nil)
 }
 
+// The page as Read gives it, without any base's rows.
 func (self *ConfigSequencer) ReadEntries(ctx context.Context, id Id, after uint64) (*ConfigProjection, error) {
 	return self.read(ctx, id, after, false, nil)
 }
 
+// One page, held whole: the Genesis when after is 0, then entries in position
+// order until the page's entry or byte limit, a hidden or just-pruned entry,
+// or the end. authorize, when set, first judges the caller against the
+// caught-up state. A base's rows the store no longer holds are left out.
 func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*ConfigProjection, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -1131,6 +1271,7 @@ func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, with
 	return projection, nil
 }
 
+// The projection header inside a Signed base header, unverified.
 func configBaseHeader(signedHeader []byte) (*bridge.ProjectionHeader, error) {
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(signedHeader, signed); err != nil {
@@ -1154,6 +1295,8 @@ type configSequencerReadPlan struct {
 	more    bool
 }
 
+// One object of a planned page: its key, the SHA-256 its bytes must have, and
+// its size.
 type configSequencerPlannedObject struct {
 	key       string
 	sha256    [sha256.Size]byte
@@ -1298,6 +1441,8 @@ func (self *ConfigSequencer) OpenRows(ctx context.Context, networkId Id, digest 
 	return &configRowsReader{body: blob.Body, left: blob.ByteCount, hash: sha256.New(), digest: bytes.Clone(digest)}, blob.ByteCount, nil
 }
 
+// OpenRows' stream: the rows' body, the bytes left of the reported size, the
+// running hash, and the digest it must reach.
 type configRowsReader struct {
 	body   io.ReadCloser
 	left   int64
@@ -1305,6 +1450,9 @@ type configRowsReader struct {
 	digest []byte
 }
 
+// Reads within the reported size, then answers EOF only if the body ends
+// there and the bytes hash to the digest. A body that ends early is an
+// unexpected EOF.
 func (self *configRowsReader) Read(p []byte) (int, error) {
 	if self.left <= 0 {
 		var extra [1]byte
@@ -1333,6 +1481,7 @@ func (self *configRowsReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Closes the body.
 func (self *configRowsReader) Close() error {
 	return self.body.Close()
 }

@@ -98,7 +98,7 @@ func TestDnsZskLocalRefusesWhatItNeverSigns(t *testing.T) {
 	revoked := *signing.zskRecord
 	revoked.Flags = dns.ZONE | dns.REVOKE
 	otherAlgorithm := *signing.zskRecord
-	otherAlgorithm.Algorithm = dns.ECDSAP384SHA384
+	otherAlgorithm.Algorithm = dns.ECDSAP256SHA256
 	cases := []struct {
 		name    string
 		purpose DnsSignPurpose
@@ -135,7 +135,7 @@ func TestDnsZskLocalRefusesWhatItNeverSigns(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	other := testDnskey(t, testRoot, dns.ZONE, testP256Key(t, testOtherKeyScalarHex))
+	other := testDnskey(t, testRoot, dns.ZONE, testP384Key(t, testOtherKeyScalarHex))
 	_, err = local.SignRrsets(context.Background(), DnsSignPurposeAnswer, testRoot, other, notAfter, [][]dns.RR{good})
 	if !errors.Is(err, ErrDnsSignerUnavailable) || !errors.Is(err, errDnsSignerOtherKey) || errors.Is(err, ErrDnsSignerRefused) {
 		t.Errorf("another key: %v", err)
@@ -201,7 +201,7 @@ func TestDnsZskLocalCapsEachPurposeApartAndAllOrNothing(t *testing.T) {
 	}
 }
 
-// A local key never changes, and a key that is no P-256 key, or none, makes no signer.
+// A local key never changes, and a key that is no P-384 key, or none, makes no signer.
 func TestDnsZskLocalKeyNeverChanges(t *testing.T) {
 	signing := newTestSigning(t, testRoot)
 	settings := zskTestSettings(t)
@@ -226,7 +226,7 @@ func TestDnsZskLocalKeyNeverChanges(t *testing.T) {
 func TestDnsZskLocalRefusesWhatMiekgWouldNotSign(t *testing.T) {
 	settings := zskTestSettings(t)
 	// a synthetic key, and flags with the zone bit and neither SEP nor REVOKE, whose tag is 0
-	key := testP256Key(t, "9999999999999999999999999999999999999999999999999999999999999999")
+	key := testP384Key(t, "020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202")
 	local, err := NewDnsZskLocal(key, settings, newTestClock(testSigningNow))
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestDnsZskLocalRefusesWhatMiekgWouldNotSign(t *testing.T) {
 	record := testDnskey(t, testRoot, dns.ZONE, key)
 	rrset := []dns.RR{zskTestRecord(t, "www.net1."+testRoot+" 300 IN A 192.0.2.7")}
 	tagZero := *record
-	tagZero.Flags = 63798
+	tagZero.Flags = 334
 	if tagZero.KeyTag() != 0 || tagZero.Flags&dns.ZONE == 0 || tagZero.Flags&(dns.SEP|dns.REVOKE) != 0 {
 		t.Fatalf("flags %d give tag %d", tagZero.Flags, tagZero.KeyTag())
 	}

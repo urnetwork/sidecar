@@ -1,5 +1,6 @@
 // The authorization-log clauses of FS-128, FS-135 and FS-136. The held
 // store is the real local backend over a fake filesystem on T2.
+
 package fault
 
 import (

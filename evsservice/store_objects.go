@@ -1,0 +1,192 @@
+// The store routes a device whose store another holds exports it by (§11.12's Migration, its store row; §11.13.1's
+// export; storage-wire's EvsStoreObjectsReply):
+//
+//	GET /evs/v1/store/objects?after=<key>   a page of the store's objects by key as stored, ascending, at most
+//	                                        EvsSettings.ObjectListPageCount (1,000), each with its size and SHA-256
+//	GET /evs/v1/store/object/<key>          one object's bytes as stored
+//
+// On a local store only (EvsSettings.LocalStoreRoutes, which a holder's storage service sets): the hosted store answers
+// both 404 NOT_FOUND, as routes it does not take. Each is for an Owner's consented device alone, which
+// EvsEngineDeps.StoreReader decides from the config log's Owner and consent rows; with none supplied, both answer 403
+// SCOPE, failing closed, since those rows are acl_consent.go's, which cacl-m14-01 holds. The store's bytes are
+// ciphertext and sealed names as their writers made them, so the routes hand over nothing a holder could read (I-1).
+//
+// A local store's clusters are one directory (§11.13.1's layout row); where the first and segment clusters differ
+// both are listed, merged by key. Hashes and bodies stream through one EvsSettings.ObjectStreamChunkByteCount buffer.
+
+package evsservice
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The routes' templates and the path value a key rides in.
+const (
+	evsStoreObjectsRouteTemplate = "GET /evs/v1/store/objects"
+	evsStoreObjectRouteTemplate  = "GET /evs/v1/store/object/{key...}"
+	evsStoreObjectKeyPathValue   = "key"
+)
+
+// A stored key's bound, as the backends' (§11.8's key rule).
+const evsStoreObjectKeyMaxByteCount = 1024
+
+// The store routes.
+func (self *EvsEngine) storeObjectRoutes() []*EvsRoute {
+	return []*EvsRoute{
+		{Method: http.MethodGet, Pattern: evsRoutePrefix + "store/objects", Name: evsStoreObjectsRouteTemplate, Serve: self.serveStoreObjects},
+		{Method: http.MethodGet, Pattern: evsRoutePrefix + "store/object/{" + evsStoreObjectKeyPathValue + "...}", Name: evsStoreObjectRouteTemplate, Serve: self.serveStoreObject},
+	}
+}
+
+// The store's clusters, each once.
+func (self *EvsEngine) storeClusters() ([]sidecar.BlobCluster, error) {
+	first, err := self.blobs.FirstCluster()
+	if err != nil {
+		return nil, err
+	}
+	segments, err := self.blobs.SegmentCluster()
+	if err != nil {
+		return nil, err
+	}
+	if segments.ClusterId() == first.ClusterId() {
+		return []sidecar.BlobCluster{first}, nil
+	}
+	return []sidecar.BlobCluster{first, segments}, nil
+}
+
+// Both routes' gate: a local store's, for an Owner's consented device. false once it has answered.
+func (self *EvsEngine) storeReaderAdmits(request *EvsRequest) bool {
+	if !self.settings.LocalStoreRoutes {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		return false
+	}
+	if self.deps.StoreReader == nil {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		return false
+	}
+	switch self.deps.StoreReader(request.Principal) {
+	case EvsAuthAllowed:
+		return true
+	case EvsAuthDenied:
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	default:
+		request.Unavailable(nil)
+	}
+	return false
+}
+
+// A stored key a route may name: non-empty, bounded, no empty, dot or dot-dot segment and no leading slash.
+func evsStoreObjectKeyValid(key string) bool {
+	if key == "" || evsStoreObjectKeyMaxByteCount < len(key) {
+		return false
+	}
+	for _, segment := range strings.Split(key, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// GET /evs/v1/store/objects: see the file header.
+func (self *EvsEngine) serveStoreObjects(request *EvsRequest) {
+	if !self.storeReaderAdmits(request) {
+		return
+	}
+	after := request.Http.URL.Query().Get("after")
+	if after != "" && !evsStoreObjectKeyValid(after) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	clusters, err := self.storeClusters()
+	if err != nil {
+		request.Unavailable(nil)
+		return
+	}
+	reply, err := self.listStoreObjects(request.Ctx, clusters, after)
+	if err != nil {
+		request.Unavailable(nil)
+		return
+	}
+	request.Reply(reply)
+}
+
+// One page of the store's keys after after, merged across clusters by key.
+func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.BlobCluster, after string) (*protocol.EvsStoreObjectsReply, error) {
+	pageCount := min(self.settings.ObjectListPageCount, evsObjectListMaxCount)
+	type listed struct {
+		info    *sidecar.BlobInfo
+		cluster sidecar.BlobCluster
+	}
+	candidates := []listed{}
+	more := false
+	for _, cluster := range clusters {
+		infos, clusterMore, err := cluster.List(ctx, "", after, pageCount)
+		if err != nil {
+			return nil, err
+		}
+		more = more || clusterMore
+		for _, info := range infos {
+			candidates = append(candidates, listed{info: info, cluster: cluster})
+		}
+	}
+	slices.SortFunc(candidates, func(a listed, b listed) int { return strings.Compare(a.info.Key, b.info.Key) })
+	if pageCount < len(candidates) {
+		candidates = candidates[:pageCount]
+		more = true
+	}
+	buffer := make([]byte, self.settings.ObjectStreamChunkByteCount)
+	reply := &protocol.EvsStoreObjectsReply{}
+	for _, candidate := range candidates {
+		digest, byteCount, err := hashBlobObject(ctx, candidate.cluster, candidate.info.Key, buffer)
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		reply.Objects = append(reply.Objects, &protocol.EvsListedObject{Key: candidate.info.Key, ByteCount: uint64(byteCount), Sha256: digest})
+	}
+	if more && 0 < len(candidates) {
+		reply.After = candidates[len(candidates)-1].info.Key
+	}
+	return reply, nil
+}
+
+// GET /evs/v1/store/object/<key>: see the file header.
+func (self *EvsEngine) serveStoreObject(request *EvsRequest) {
+	if !self.storeReaderAdmits(request) {
+		return
+	}
+	key := request.Http.PathValue(evsStoreObjectKeyPathValue)
+	if !evsStoreObjectKeyValid(key) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	clusters, err := self.storeClusters()
+	if err != nil {
+		request.Unavailable(nil)
+		return
+	}
+	for _, cluster := range clusters {
+		object, err := cluster.Get(request.Ctx, key)
+		switch {
+		case errors.Is(err, sidecar.ErrBlobNotFound):
+			continue
+		case err != nil:
+			request.Unavailable(nil)
+			return
+		}
+		defer object.Body.Close()
+		request.ReplyStream(object.ByteCount, object.Body, make([]byte, self.settings.ObjectStreamChunkByteCount))
+		return
+	}
+	request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+}

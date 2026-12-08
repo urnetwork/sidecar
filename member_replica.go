@@ -9,6 +9,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -34,6 +35,13 @@ type MemberReplica struct {
 	closeOnce      sync.Once
 
 	removeSearchRequester func()
+
+	// The store this Sidecar's clients use (sidecar_store_handle.go): the clients its listener points at a new one, each
+	// set once built, and the count of the listener's calls, so a move while the clients were built is not missed.
+	removeStore func()
+	storeEvs    atomic.Pointer[EvsClient]
+	storeGkm    atomic.Pointer[GkmApi]
+	storeMoves  atomic.Uint64
 }
 
 // Opens the enrolled identity's replica. Calls for the same identity share the same replica and its lifetime.
@@ -138,6 +146,9 @@ func (self *MemberReplica) activeIdentity() *SidecarIdentity {
 func (self *MemberReplica) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
+		if self.removeStore != nil {
+			self.removeStore()
+		}
 		if self.removeSearchRequester != nil {
 			self.removeSearchRequester()
 		}
@@ -159,9 +170,33 @@ func (self *MemberReplica) Close() {
 	})
 }
 
+// Points the replica's gkm and evs clients at the store this Sidecar's clients now use (D-CORE-21, D-EVS-80), as the
+// daemon's clients follow it: each swaps atomically at its next attempt, and a call already sent ends where it went. A
+// store this device cannot reach leaves them where they are. The Sidecar's store listener, called in order of change.
+func (self *MemberReplica) storeMoved(handle *StorageStoreHandle) {
+	self.storeMoves.Add(1)
+	if err := handle.Err(); err != nil {
+		self.running.log.Warningf("[member]the store moved where this device cannot reach it: %v", err)
+		return
+	}
+	if api := self.storeGkm.Load(); api != nil {
+		if err := api.SetStoreEndpoint(handle.Gkm()); err != nil {
+			self.running.log.Warningf("[member]gkm kept its store: %v", err)
+		}
+	}
+	if evs := self.storeEvs.Load(); evs != nil {
+		if err := evs.SetStoreEndpoint(handle.Evs()); err != nil {
+			self.running.log.Warningf("[member]evs kept its store: %v", err)
+		}
+	}
+}
+
 // Open EVS before the follower so even its first anchored base can read the config repo over that same client.
 func (self *MemberReplica) open() error {
 	running := self.running
+	// the store the clients reach follows the one this Sidecar's clients use, heard from before they take its endpoints
+	self.removeStore = running.AddStoreListener(self.storeMoved)
+	moves := self.storeMoves.Load()
 	apiArgs, err := running.GkmApiArgs()
 	if err != nil {
 		return err
@@ -170,6 +205,7 @@ func (self *MemberReplica) open() error {
 	if err != nil {
 		return err
 	}
+	self.storeGkm.Store(api)
 	self.hints, err = NewGkmHints(self.ctx, &GkmHintsArgs{Clock: running.clock, Settings: running.settings.Gkm, Log: running.log})
 	if err != nil {
 		return err
@@ -212,6 +248,11 @@ func (self *MemberReplica) open() error {
 	self.evs, err = NewEvsClient(args)
 	if err != nil {
 		return err
+	}
+	self.storeEvs.Store(self.evs)
+	if self.storeMoves.Load() != moves {
+		// the store moved while the clients took their endpoints: each takes the one in use now
+		self.storeMoved(running.CurrentStore())
 	}
 	running.BindEvsFormat2(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
