@@ -51,6 +51,7 @@ type testVerifierTeeWorld struct {
 	gpus attestGpuVerifier
 }
 
+// A world whose instance, quote, collateral and GPUs pass every check until a test changes one.
 func newTestVerifierTeeWorld(t *testing.T) *testVerifierTeeWorld {
 	t.Helper()
 	chutes := newTestChutesWorld(t)
@@ -145,15 +146,15 @@ func TestVerifierTeeMeasurementRefused(t *testing.T) {
 		check string
 		edit  func(world *testVerifierTeeWorld)
 	}{
-		{AttestTeeCheckMeasurement, func(world *testVerifierTeeWorld) { world.chutes.tdx.body.mrTd[0] ^= 0xff }},
-		{AttestTeeCheckMeasurement, func(world *testVerifierTeeWorld) { world.chutes.tdx.body.rtmrs[0][5] ^= 0x01 }},
-		{AttestTeeCheckMeasurement, func(world *testVerifierTeeWorld) { world.chutes.tdx.body.rtmrs[2][47] ^= 0x01 }},
-		{AttestTeeCheckReplay, func(world *testVerifierTeeWorld) { world.chutes.tdx.body.rtmrs[3][0] ^= 0x01 }},
-		{AttestTeeCheckXfam, func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.Xfam = "e71a060000000001" }},
-		{AttestTeeCheckProfileRevoked, func(world *testVerifierTeeWorld) {
+		{check: AttestTeeCheckMeasurement, edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.body.mrTd[0] ^= 0xff }},
+		{check: AttestTeeCheckMeasurement, edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.body.rtmrs[0][5] ^= 0x01 }},
+		{check: AttestTeeCheckMeasurement, edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.body.rtmrs[2][47] ^= 0x01 }},
+		{check: AttestTeeCheckReplay, edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.body.rtmrs[3][0] ^= 0x01 }},
+		{check: AttestTeeCheckXfam, edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.Xfam = "e71a060000000001" }},
+		{check: AttestTeeCheckProfileRevoked, edit: func(world *testVerifierTeeWorld) {
 			world.chutes.tdx.policy.Revoked.Profiles = []string{testVerifierTeeProfile}
 		}},
-		{AttestTeeCheckProfileExpired, func(world *testVerifierTeeWorld) {
+		{check: AttestTeeCheckProfileExpired, edit: func(world *testVerifierTeeWorld) {
 			world.chutes.tdx.profile.ExpiresMs = testAttestNow.UnixMilli()
 		}},
 	}
@@ -436,6 +437,7 @@ type testVerifierSnpWorld struct {
 	verifier *AttestVerifier
 }
 
+// The enclave world over snp, whose report passes every check until a test changes one.
 func newTestVerifierSnpWorld(t *testing.T, snp *testSnpWorld) *testVerifierSnpWorld {
 	t.Helper()
 	enclave := newTestAttestEnclave(t, "snp", []byte("a test enclave's bootstrap bundle"))
@@ -478,18 +480,18 @@ func TestVerifierSnpEnclaveVectors(t *testing.T) {
 		check string
 		edit  func(world *testVerifierSnpWorld, expected *AttestExpected)
 	}{
-		{AttestTeeCheckMeasurement, func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.Measurement[0] ^= 0xff }},
-		{AttestTeeCheckDebug, func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.Policy |= 1 << 19 }},
-		{AttestTeeCheckVmpl, func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.Vmpl = 1 }},
-		{AttestTeeCheckChipRevoked, func(world *testVerifierSnpWorld, expected *AttestExpected) {
+		{check: AttestTeeCheckMeasurement, edit: func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.Measurement[0] ^= 0xff }},
+		{check: AttestTeeCheckDebug, edit: func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.Policy |= 1 << 19 }},
+		{check: AttestTeeCheckVmpl, edit: func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.Vmpl = 1 }},
+		{check: AttestTeeCheckChipRevoked, edit: func(world *testVerifierSnpWorld, expected *AttestExpected) {
 			world.snp.policy.Revoked.Chips = []*ComputePolicyChip{{Kind: ComputePolicyChipAmdChipId, Id: hex.EncodeToString(world.snp.chipId[:])}}
 		}},
-		{AttestTeeCheckBinding, func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.HostData[0] = 0x01 }},
-		{AttestTeeCheckBinding, func(world *testVerifierSnpWorld, expected *AttestExpected) {
+		{check: AttestTeeCheckBinding, edit: func(world *testVerifierSnpWorld, expected *AttestExpected) { world.snp.report.HostData[0] = 0x01 }},
+		{check: AttestTeeCheckBinding, edit: func(world *testVerifierSnpWorld, expected *AttestExpected) {
 			expected.Nonce = slices.Clone(expected.Nonce)
 			expected.Nonce[0] ^= 1
 		}},
-		{AttestTeeCheckBinding, func(world *testVerifierSnpWorld, expected *AttestExpected) {
+		{check: AttestTeeCheckBinding, edit: func(world *testVerifierSnpWorld, expected *AttestExpected) {
 			expected.EnclaveKeys = newTestAttestEnclave(t, "snp other", []byte("another enclave's bootstrap bundle")).keys
 		}},
 	}
