@@ -105,6 +105,8 @@ type harnessContextNode struct {
 	tokens int64
 	// The node predates the salt patch of a reopened run.
 	needsCacheSaltPatch bool
+	// The node predates the system message of the run's newest mode change (harness_mode_dispatch.go).
+	needsModePatch bool
 }
 
 // One agent.
@@ -127,6 +129,12 @@ type harnessAgent struct {
 
 	stateLock sync.Mutex
 	model     string
+	// the mode the context was built for (harness_mode_dispatch.go)
+	mode HarnessMode
+	// the run's cache salt line, which a mode change's skill section starts with
+	saltLine string
+	// the sections the run's mode changes gave, which a branch from before the newest carries
+	modePatchSections []*HarnessPiSection
 	// a SetModel waiting for the next call, and who asked
 	pendingModel     string
 	pendingChangedBy string
@@ -269,7 +277,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText,
+	// the selected model's verified record picks the mode, and the mode the prompt and the tools (harness_mode_prompt.go)
+	mode := self.selectionMode(resolution)
+	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -318,6 +328,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCtx:      lifeCtx,
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
+		mode:         mode,
 		idle:         make(chan struct{}),
 		parent:       start.parent,
 		depth:        max(start.depth, 1),
@@ -348,19 +359,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	if err != nil {
 		return err
 	}
-	// the skill's section renders first, so the salt is the system text's first line
-	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, skillText)}}
-	// the skills the agent's tools come with, after recURd's (§28.4's support)
-	for _, skill := range self.toolSet.skills {
-		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
-	}
-	if self.spec.Instructions != "" {
-		sections = append(sections, &HarnessPiSection{Name: "instructions", Text: self.spec.Instructions})
-	}
-	tools := []*HarnessPiTool{}
-	for _, tool := range self.toolSet.tools {
-		tools = append(tools, &HarnessPiTool{Name: tool.Name(), Description: tool.Description(), Parameters: tool.Schema()})
-	}
+	self.saltLine = saltLine
+	// the skill's section renders first, so the salt is the system text's first line; then the skills the agent's
+	// tools come with, after recURd's (§28.4's support), and the instructions
+	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, self.spec.Instructions)
+	tools := harnessPiToolsOf(self.toolSet)
 	now := self.harness.clock.Now()
 	system := NewHarnessPiSystemMessage(sections, tools, now.UnixMilli())
 	parentId := ""
@@ -391,7 +394,8 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 		// a continuation on another model than the continued run's: the change names the old one (§24.7)
 		modelChange.PreviousModelId = continuation.PreviousModel
 	}
-	change := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), self.leafNodeId, now, modelChange)
+	// the run's first model_change records the mode it starts in
+	change := newHarnessModeChangeEntry(self.leafNodeId, self, modelChange, self.mode)
 	return self.journalWith(ctx, change, nil, false, "")
 }
 
@@ -755,8 +759,8 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 }
 
 // Takes a pending model change before a call, journaling its model_change. Answers an *InferError where the catalog
-// stopped naming the model after SetModel took it, the call's failure for the failure choice, and any other error where
-// the model_change did not journal, which ends the run.
+// stopped naming the model after SetModel took it or the run's tools and skill do not fit it, the call's failure for
+// the failure choice, and any other error where the model_change did not journal, which ends the run.
 func (self *harnessAgent) applyPendingModel(ctx context.Context) error {
 	model, changedBy, previous := func() (string, string, string) {
 		self.stateLock.Lock()
@@ -772,20 +776,8 @@ func (self *harnessAgent) applyPendingModel(ctx context.Context) error {
 	if err != nil {
 		return &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
 	}
-	leaf := func() string {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.leafNodeId
-	}()
-	change := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), &HarnessPiModelChange{
-		Provider: resolution.Entry.Provider, ModelId: resolution.Name, PreviousModelId: previous, ChangedBy: changedBy})
-	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.model = resolution.Name
-	return nil
+	// the new model's mode, prompt and tools, as a policy refresh's mode change takes them (harness_mode_dispatch.go)
+	return self.changeSelection(ctx, resolution, previous, changedBy)
 }
 
 // The model the next call runs on.

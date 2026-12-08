@@ -509,6 +509,14 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if err != nil {
 		return nil, &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}, nil
 	}
+	// the context takes the mode of the selection the call is admitted under (harness_mode_dispatch.go)
+	if err := self.alignSelection(ctx, resolution); err != nil {
+		refused := &InferError{}
+		if errors.As(err, &refused) {
+			return nil, refused, nil
+		}
+		return nil, nil, err
+	}
 	systemNodeId, leafNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -550,12 +558,20 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 // fatal error where the journal or the renderer failed, which no retry cures: nothing that would carry an unjournaled
 // context is sent, and the run ends.
 func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *InferError, error) {
-	if err := self.applyPendingModel(ctx); err != nil {
-		refused := &InferError{}
-		if errors.As(err, &refused) {
-			return nil, refused, nil
+	return self.call(ctx, true)
+}
+
+// callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
+// before admission stays on its model, and a later change waits for the next call.
+func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
+	if applyPending {
+		if err := self.applyPendingModel(ctx); err != nil {
+			refused := &InferError{}
+			if errors.As(err, &refused) {
+				return nil, refused, nil
+			}
+			return nil, nil, err
 		}
-		return nil, nil, err
 	}
 	prepared, refused, fatal := self.prepareTurnCall(ctx)
 	if refused != nil || fatal != nil {
@@ -574,7 +590,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	var failure *InferError
-	err := self.inferWithObservedWork(ctx, request, "working on a turn", func(event *InferEvent) {
+	err := self.inferWithObservedWork(ctx, request, resolution, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {

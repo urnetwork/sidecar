@@ -1,0 +1,222 @@
+//go:build !ios_extension && !sidecar_http
+
+// An agent's mode stays with the model selection each of its calls is admitted under (HARNESS-MODES's runtime
+// contracts; DESIGN-COMPUTE §7.4, §6.4). A main turn and a compaction resolve the agent's model once, bring the context
+// to that selection's mode, render, and send the request bound to the selection, so a signed same-name repin between
+// the render and admission is refused before any provider sees the request (inferSelectionRefused), and the turn
+// builds its context once more on the same model (harness_retry.go).
+//
+// The mode a run is in is recorded: each model_change names it in its harnessMode member, a run's first included, and
+// a change of mode alone, a policy refresh's, is a model_change of the same name by policy. Where the mode changes the
+// Harness journals a system message after it that gives the mode's skill section and adds the mode's tools; a later
+// system message cannot take a tool back, so the run keeps declaring the tools it had. A genuine model change checks
+// the declared tools and the skill against the new model's tool budget and tool support first, and refuses the change
+// where they do not fit. Reopen reads the mode from the run's own record, never from the current policy, and the next
+// call records any change the current policy makes.
+//
+// Lean runs only on a router that admits a call under its selection (harnessSelectionRouter): elsewhere every model
+// runs guided. Lean keeps the turn cap guided has until run-budget admission lands (harness-run-budget-accounting).
+
+package sidecar
+
+import (
+	"context"
+	"fmt"
+	"slices"
+)
+
+// Who changed a run's model or mode where the selected model's verified record did: a signed policy refresh that
+// repinned the name or measured another mode.
+const HarnessModelChangedByPolicy = "policy"
+
+// The model_change member naming the mode the run is in from that change on. An older record without it ran guided.
+const harnessModelChangeModeMember = "harnessMode"
+
+// A router that admits a call only under the catalog selection its context was built from: INFER's own and a
+// Sidecar's adapter to it. expected nil admits the call as Infer does; observed, where given, receives the dispatch.
+type harnessSelectionRouter interface {
+	inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error)
+}
+
+// The mode an agent runs selection in: the verified record's where the router binds calls to their selection, guided
+// otherwise and wherever the record measures none.
+func (self *Harness) selectionMode(selection *InferCatalogResolution) HarnessMode {
+	if selection == nil || selection.Entry == nil {
+		return HarnessModeGuided
+	}
+	if _, binds := self.router.(harnessSelectionRouter); !binds {
+		return HarnessModeGuided
+	}
+	return selection.Entry.HarnessMode.effective()
+}
+
+// The mode a model_change records, guided where it names none.
+func harnessModelChangeMode(entry *HarnessPiEntry) HarnessMode {
+	return HarnessMode(entry.object.str(harnessModelChangeModeMember)).effective()
+}
+
+// A model_change entry naming the mode the run is in from it on.
+func newHarnessModeChangeEntry(parentId string, at *harnessAgent, change *HarnessPiModelChange, mode HarnessMode) *HarnessPiEntry {
+	entry := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), parentId, at.harness.clock.Now(), change)
+	entry.object.set(harnessModelChangeModeMember, string(mode.effective()))
+	return entry
+}
+
+// The mode the agent's context was built for.
+func (self *harnessAgent) contextMode() HarnessMode {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.mode.effective()
+}
+
+// Whether the agent's context is lean.
+func (self *harnessAgent) leanMode() bool {
+	return self.contextMode() == HarnessModeLean
+}
+
+// A refusal of a model change for selection, saying why, which the failure choice offers alternatives to.
+func harnessSelectionRefusal(selection *InferCatalogResolution, format string, a ...any) *InferError {
+	return &InferError{Code: InferErrorModelRefused, Model: selection.Name, Message: fmt.Sprintf(format, a...)}
+}
+
+// Brings the context to the current verified record of its own model before a call on it: a policy change of mode is
+// recorded and applied as changeSelection says.
+func (self *harnessAgent) alignSelection(ctx context.Context, selection *InferCatalogResolution) error {
+	if self.harness.selectionMode(selection) == self.contextMode() {
+		return nil
+	}
+	return self.changeSelection(ctx, selection, selection.Name, HarnessModelChangedByPolicy)
+}
+
+// Moves the agent to selection, previous being the model it ran on, as the file header says: checks that the
+// declarations the run keeps fit selection, then journals the model_change and, where the mode changes, the system
+// message of the new mode. Answers model_refused where they do not fit, with nothing journaled, and a journal's error,
+// which ends the run.
+func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferCatalogResolution, previous string, changedBy string) error {
+	settings := self.harness.settings
+	mode := self.harness.selectionMode(selection)
+	current, toolSet, saltLine := func() (HarnessMode, *harnessToolSet, string) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.mode.effective(), self.toolSet, self.saltLine
+	}()
+	skillText, err := self.harness.skill.Text(self.profile)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
+	}
+	budget := harnessToolBudget(settings, selection.Entry)
+	next := toolSet
+	var sections []*HarnessPiSection
+	var added []*HarnessPiTool
+	if mode != current {
+		target, err := newHarnessModeToolSet(settings, self.harness.tools, mode, self.profile, self.spec.Tools, skillText, budget)
+		if err != nil {
+			return harnessSelectionRefusal(selection, "the %s mode's tools do not fit the model: %v", mode, err)
+		}
+		next = toolSet.union(target)
+		sections = []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, skillText))}}
+		for _, skill := range next.skills {
+			if !slices.Contains(toolSet.skills, skill) {
+				sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
+			}
+		}
+		for i, name := range next.names {
+			if !slices.Contains(toolSet.names, name) {
+				tool := next.tools[i]
+				added = append(added, &HarnessPiTool{Name: name, Description: tool.Description(), Parameters: tool.Schema()})
+			}
+		}
+	}
+	if 0 < len(next.names) && !selection.Entry.Tools {
+		return harnessSelectionRefusal(selection, "the model calls no tools, and the run declares %d", len(next.names))
+	}
+	// the guided small set is taken unchecked at a start, and so here
+	if tokens := next.tokens(settings, harnessModeSkillText(mode, skillText)); !(mode == HarnessModeGuided && next.small) && budget < tokens {
+		return harnessSelectionRefusal(selection, "the run's tools and skill take %d tokens, past the model's tool budget of %d", tokens, budget)
+	}
+	leaf := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.leafNodeId
+	}()
+	change := newHarnessModeChangeEntry(leaf, self, &HarnessPiModelChange{Provider: selection.Entry.Provider,
+		ModelId: selection.Name, PreviousModelId: previous, ChangedBy: changedBy}, mode)
+	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
+		return err
+	}
+	if mode == current {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.model = selection.Name
+		return nil
+	}
+	now := self.harness.clock.Now()
+	patch := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), change.Id(), now, NewHarnessPiSystemMessage(sections, added, now.UnixMilli()))
+	if err := self.journalWith(ctx, patch, nil, false, ""); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.model = selection.Name
+	self.mode = mode
+	self.toolSet = next
+	self.systemNodeId = patch.Id()
+	for _, node := range self.contextNodes {
+		node.needsModePatch = true
+	}
+	self.modePatchSections = harnessMergeSections(self.modePatchSections, sections)
+	if _, _, declared := next.tool(AgentToolWorkPlan); declared {
+		self.workPlanReminder.toolNotDeclared = false
+	}
+	return nil
+}
+
+// sections over earlier, by name, in order.
+func harnessMergeSections(earlier []*HarnessPiSection, sections []*HarnessPiSection) []*HarnessPiSection {
+	merged := slices.Clone(earlier)
+	for _, section := range sections {
+		index := slices.IndexFunc(merged, func(held *HarnessPiSection) bool { return held.Name == section.Name })
+		if index < 0 {
+			merged = append(merged, section)
+		} else {
+			merged[index] = section
+		}
+	}
+	return merged
+}
+
+// The system message a branch hanging from a node before the newest mode change carries, so a compaction's call
+// renders the prompt of the mode it is admitted in: the sections the mode changes gave. A compaction sends no tools.
+func (self *harnessAgent) newModePatch(parentId string) *HarnessPiEntry {
+	sections := func() []*HarnessPiSection {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.modePatchSections)
+	}()
+	now := self.harness.clock.Now()
+	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))
+}
+
+// The mode a reopened run is in: its path's newest model_change's, guided where none names one.
+func harnessRecordedMode(path []*HarnessJournalNode) HarnessMode {
+	mode := HarnessModeGuided
+	for _, node := range path {
+		if node.Entry != nil && node.Entry.Type() == HarnessPiEntryModelChange {
+			mode = harnessModelChangeMode(node.Entry)
+		}
+	}
+	return mode
+}
+
+// The model a reopened run runs on: its path's newest model_change's, else the registry's.
+func harnessRecordedModel(path []*HarnessJournalNode, registered string) string {
+	model := registered
+	for _, node := range path {
+		if node.Entry != nil && node.Entry.Type() == HarnessPiEntryModelChange {
+			if name := node.Entry.object.str("modelId"); name != "" {
+				model = name
+			}
+		}
+	}
+	return model
+}

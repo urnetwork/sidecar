@@ -120,6 +120,10 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	if err != nil {
 		return err
 	}
+	// the summary's call is admitted under this selection, so the context takes its mode first (harness_mode_dispatch.go)
+	if err := self.alignSelection(ctx, resolution); err != nil {
+		return err
+	}
 	_, keep := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
 	if reason == HarnessCompactionManual {
 		keep = 0
@@ -135,7 +139,7 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	}
 	tokensBefore := self.contextTokens()
 	self.emit(NewHarnessCompactionStartEvent(reason))
-	summary, err := self.summarize(ctx, nodes[cut-1], instructions)
+	summary, err := self.summarize(ctx, nodes[cut-1], instructions, resolution)
 	if err != nil {
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
@@ -177,9 +181,10 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	return nil
 }
 
-// Summarizes the context ending at last. The instruction hangs from it in a separate branch, with the run's salt
-// patched onto the branch when its context predates the salt.
-func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNode, instructions string) (string, error) {
+// Summarizes the context ending at last under selection, the model's selection its call is admitted under. The
+// instruction hangs from it in a separate branch, with the run's salt, or the system message of its newest mode
+// change, patched onto the branch when its context predates it.
+func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNode, instructions string, selection *InferCatalogResolution) (string, error) {
 	instruction := harnessCompactionInstruction
 	if instructions != "" {
 		instruction += "\n\n" + instructions
@@ -203,14 +208,21 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 		return self.systemNodeId
 	}()
 	inputNodeId := request.Id()
-	if last.needsCacheSaltPatch {
+	if last.needsModePatch {
+		// the mode's sections carry the run's salt line
+		patch := self.newModePatch(inputNodeId)
+		if err := journal(patch); err != nil {
+			return "", fmt.Errorf("the compaction's mode did not journal: %w", err)
+		}
+		systemNodeId, inputNodeId = patch.Id(), patch.Id()
+	} else if last.needsCacheSaltPatch {
 		patch := self.newCacheSaltPatch(inputNodeId)
 		if err := journal(patch); err != nil {
 			return "", fmt.Errorf("the compaction's cache salt did not journal: %w", err)
 		}
 		systemNodeId, inputNodeId = patch.Id(), patch.Id()
 	}
-	model := self.currentModel()
+	model := selection.Name
 	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
 		SystemNodeId: systemNodeId, Model: model})
 	if err != nil {
@@ -227,7 +239,7 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 	text := strings.Builder{}
 	var failure *InferError
 	var usage *InferUsage
-	err = self.inferWithWork(ctx, rendered, "compacting context", func(event *InferEvent) {
+	err = self.inferWithWork(ctx, rendered, selection, "compacting context", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventText:
 			text.WriteString(event.Text)

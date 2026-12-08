@@ -1,0 +1,118 @@
+//go:build !ios_extension && !sidecar_http
+
+// The prompt and the first tools of the two Harness modes (DESIGN-COMPUTE §7.4's Modes, CO-56, CO-57). The mode is the
+// selected model's verified record's (the signed policy for a remote model, the release manifest for a local one): no
+// tool, agent spec or setting picks it, and a record that measures none runs guided.
+//
+//	guided  the skill section is the run's salt line then the sidecar skill, followed by the skills its tools come
+//	        with and the instructions; the profile's whole set where it fits the tool budget, else the small set
+//	lean    the skill section is the run's salt line, the §7.4 prompt verbatim, then the sidecar skill's core (§20.9);
+//	        the small set, bash where the profile serves it, context_edit and tools_load, within the tool budget
+//
+// Until the integration skills split the sidecar skill (owner decision 819), its core is the profile's whole text.
+// The turn cap and the summary and plan reminders follow the mode in harness_mode_dispatch.go and agents_summary.go.
+
+package sidecar
+
+import (
+	"context"
+	"fmt"
+	"slices"
+)
+
+// The lean prompt, verbatim from DESIGN-COMPUTE §7.4, which the sidecar skill's core follows.
+const harnessLeanPrompt = `You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
+call and adds their results. Nothing else is decided for you. How you approach the task and how you use
+your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
+shortens earlier tool results and summarizes finished work; the full record is kept either way. After
+each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
+left, and the time elapsed. Some actions ask the person first. When the task is done, reply without
+calling a tool, and say what you produced and where.`
+
+// The tools lean mode declares beside the small set, each where the agent's profile serves it (§7.4): bash only in
+// an enclave's profile, context_edit and tools_load once their tracks register them.
+const (
+	harnessToolBash        = "bash"
+	harnessToolContextEdit = "context_edit"
+	harnessToolToolsLoad   = "tools_load"
+)
+
+// The skill section's text after the salt line for mode: the sidecar skill for guided, the lean prompt and the
+// skill's core for lean.
+func harnessModeSkillText(mode HarnessMode, skillText string) string {
+	if mode.effective() == HarnessModeLean {
+		return harnessLeanPrompt + "\n\n" + skillText
+	}
+	return skillText
+}
+
+// The tools lean mode starts with: the small set, then its own additions, each named once.
+func harnessLeanToolNames(settings *HarnessSettings) []string {
+	names := slices.Clone(settings.SmallToolNames)
+	for _, name := range []string{harnessToolBash, harnessToolContextEdit, harnessToolToolsLoad} {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// The tools a lean agent in profile starts with (§7.4): harnessLeanToolNames each served by profile, under ceiling's
+// names where the spec gives any, together with the skill within budget. A ceiling naming a tool profile does not
+// serve is refused as for guided; the ceiling's other tools are left for tools_load.
+func newHarnessLeanToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile, ceiling []string, skillText string, budget int64) (*harnessToolSet, error) {
+	names := harnessLeanToolNames(settings)
+	if 0 < len(ceiling) {
+		for _, name := range ceiling {
+			if _, _, ok := registry.Tool(name, profile); !ok {
+				return nil, fmt.Errorf("%w: %s is not served in %s", ErrHarnessToolOutsideProfile, name, profile)
+			}
+		}
+		names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(ceiling, name) })
+	}
+	set := &harnessToolSet{}
+	for _, name := range names {
+		tool, spec, ok := registry.Tool(name, profile)
+		if !ok {
+			continue
+		}
+		if available, offered := tool.(HarnessToolAvailable); offered && !available.Available(context.Background()) {
+			continue
+		}
+		set.add(name, tool, spec)
+	}
+	if tokens := set.tokens(settings, skillText); budget < tokens {
+		return nil, fmt.Errorf("%w: %d tokens for a budget of %d", ErrHarnessToolBudget, tokens, budget)
+	}
+	return set, nil
+}
+
+// The tools an agent in profile starts with in mode, as the file header says.
+func newHarnessModeToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, mode HarnessMode, profile HarnessProfile, ceiling []string, skillText string, budget int64) (*harnessToolSet, error) {
+	if mode.effective() == HarnessModeLean {
+		return newHarnessLeanToolSet(settings, registry, profile, ceiling, skillText, budget)
+	}
+	return newHarnessToolSet(settings, registry, profile, ceiling, skillText, budget)
+}
+
+// The first system message's sections for mode: the skill section with its salt line, the skills the tools come with
+// and the instructions.
+func harnessModeSections(mode HarnessMode, saltLine string, skillText string, toolSet *harnessToolSet, instructions string) []*HarnessPiSection {
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, skillText))}}
+	for _, skill := range toolSet.skills {
+		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
+	}
+	if instructions != "" {
+		sections = append(sections, &HarnessPiSection{Name: sessionHarnessSectionLast, Text: instructions})
+	}
+	return sections
+}
+
+// The declarations of set's tools, in its order.
+func harnessPiToolsOf(set *harnessToolSet) []*HarnessPiTool {
+	tools := []*HarnessPiTool{}
+	for _, tool := range set.tools {
+		tools = append(tools, &HarnessPiTool{Name: tool.Name(), Description: tool.Description(), Parameters: tool.Schema()})
+	}
+	return tools
+}
