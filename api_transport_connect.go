@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 
 	"github.com/urnetwork/connect"
@@ -35,10 +36,12 @@ func defaultSidecarApiTransport() http.RoundTripper {
 }
 
 // The transport a SidecarApi takes from strategy, the client strategy its sidecar dials with, until
-// ctx ends. It keeps strategy's TLS roots and timeouts, never takes the environment's proxy, and
+// ctx ends. Its TLS is §6.9's toward URnetwork's services: TLS 1.3 on groups alone and a chain of RSA or
+// P-384 keys, a refusal reported as ErrServiceTlsUnavailable (service_tls.go). It keeps strategy's TLS
+// roots and timeouts, never takes the environment's proxy, and
 // drops its idle connections when the host's network changes or memory runs short, as the
 // strategy's own pools do, since a pooled socket is bound to the old path.
-func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrategy) http.RoundTripper {
+func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrategy, groups []tls.CurveID) http.RoundTripper {
 	connectSettings := strategy.ConnectSettings()
 	transport := &http.Transport{
 		// nil: no proxy from the environment, which would skip the egress binding
@@ -52,10 +55,8 @@ func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrateg
 			WriteByteTimeout: connectSettings.ConnectTimeout,
 		},
 	}
-	if connectSettings.TlsConfig != nil {
-		// a clone shares the session cache, so a re-dial resumes (connect/net_tls.go)
-		transport.TLSClientConfig = connectSettings.TlsConfig.Clone()
-	}
+	// a clone shares the session cache, so a re-dial resumes (connect/net_tls.go)
+	transport.TLSClientConfig = serviceTlsConfig(connectSettings.TlsConfig, groups)
 	unsubNetworkChange := connect.AddNetworkChangeListener(transport.CloseIdleConnections)
 	unsubMemoryShed := connect.AddMemoryShedder(transport.CloseIdleConnections)
 	go connect.HandleError(func() {
@@ -64,5 +65,12 @@ func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrateg
 		unsubMemoryShed()
 		transport.CloseIdleConnections()
 	})
-	return &absoluteUrlTransport{transport: transport}
+	return &absoluteUrlTransport{transport: &serviceTlsTransport{transport: transport}}
+}
+
+// The transport a host's own client of a URnetwork service takes from strategy until ctx ends: SidecarApi's, its TLS
+// held to §6.9's rule on settings' groups (nil: DefaultServiceKeyExchangeSettings's), a refusal reported as
+// ErrServiceTlsUnavailable. `ur enclave boot`'s evidence route to the compute broker, a compute host, is one.
+func NewServiceTransport(ctx context.Context, strategy *connect.ClientStrategy, settings *ServiceKeyExchangeSettings) http.RoundTripper {
+	return newSidecarApiTransport(ctx, strategy, serviceKeyExchangeGroups(settings))
 }
