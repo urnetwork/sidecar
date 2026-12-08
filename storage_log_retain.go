@@ -12,12 +12,17 @@ import (
 	"time"
 )
 
+// A retention pass's limits: how long entries stay after a newer base folds
+// them, the most objects one pass deletes, and the keys one listing page
+// holds.
 type ConfigSequencerRetentionSettings struct {
 	KeepAfterNewerBase time.Duration
 	DeleteMaxCount     int
 	ListPageCount      int
 }
 
+// The defaults: 30 days after a newer base, 1,000 deletes a pass, 500 keys a
+// listing page.
 func DefaultConfigSequencerRetentionSettings() *ConfigSequencerRetentionSettings {
 	return &ConfigSequencerRetentionSettings{
 		KeepAfterNewerBase: 30 * 24 * time.Hour,
@@ -26,12 +31,17 @@ func DefaultConfigSequencerRetentionSettings() *ConfigSequencerRetentionSettings
 	}
 }
 
+// One pass's result: the lowest position kept, the objects deleted, and
+// whether the delete limit stopped the pass with more left to remove.
 type ConfigSequencerRetention struct {
 	Point        uint64
 	DeletedCount int
 	More         bool
 }
 
+// The lowest position a pass keeps: one past what the newest base at least
+// keep old folded through, and no higher than the base before that one, so
+// that base stays. 1, which keeps every entry, while no base is that old.
 func configSequencerRetentionPoint(bases []configSequencerBase, now time.Time, keep time.Duration) uint64 {
 	for i := len(bases) - 1; 0 <= i; i-- {
 		base := bases[i]
@@ -144,6 +154,9 @@ func (self *ConfigSequencer) Retain(ctx context.Context, id Id, now time.Time, s
 	return result, err
 }
 
+// Lists the keys under prefix after start in pages of limit, in key order,
+// until visit stops the walk or fails. A listing that does not advance, or an
+// empty page that promises more, is an error.
 func (self *ConfigSequencer) walkRetention(ctx context.Context, prefix string, start string, limit int, visit func(*BlobInfo) (bool, error)) error {
 	for {
 		objects, more, err := self.cluster.List(ctx, prefix, start, limit)

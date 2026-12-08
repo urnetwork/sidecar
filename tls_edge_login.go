@@ -17,15 +17,17 @@
 //	callback  GET /.well-known/ur/callback: the counted pre-cookie opens under the endpoint's audience and its state
 //	          is the query's and still pending, then leaves the pending set, so a copied pre-cookie never completes
 //	          twice; the code redeems at <issuer>/oauth/token for an ID token, which must verify under the issuer's id-
-//	          key set (ES256), with iss the issuer, aud the origin alone, the nonce the cookie's, and a live exp no
-//	          further than IdTokenMaxLifetime past iat; then by the audience:
+//	          key set, both halves of its PS256+ML-DSA-65 pair and no other alg (token_pair.go; D-TEAM-43), with iss
+//	          the issuer, aud the origin alone, the nonce the cookie's, and a live exp no further than
+//	          IdTokenMaxLifetime past iat; then by the audience:
 //	          members, members-device  network_id this network, sub a member this config holds now, ur_user_id the
 //	                    member's user where the issuer names it (tls-signin-issuer), network_name where it names one
 //	          accounts, invited  network_id the visitor's own network, whichever it is, sub the visitor's user,
 //	                    network_name that network's, and ur_client_id the client that signed in where it names one
 //	          the token response's charge_grant, where it carries one, is kept in the session for the charge binds
 //	          (tls_charge_bind.go) within ChargeGrantMaxByteCount, and a longer or malformed one is dropped and
-//	          counted (chargeGrantDropCount); then __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), and 302
+//	          counted (chargeGrantDropCount); then __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), in parts
+//	          where a pair-signed grant takes it past one cookie's 4 KiB (tls_session.go), and 302
 //	          back to where the visitor began, or under members-device no session yet: the device step begins
 //	          (tls_members_device.go). A visitor who declined at the issuer (access_denied) gets 403, and where the
 //	          endpoint's visitors must pay the top-up page (§13.7's visitors-pay row: a visitor who refuses gets it)
@@ -45,8 +47,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -54,7 +54,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math/big"
 	"net/http"
 	"net/url"
 	"slices"
@@ -77,10 +76,7 @@ const (
 	tlsEdgeLoginJwksPath      = "/.well-known/ur/id-jwks.json"
 	tlsEdgeLoginScope         = "openid"
 	tlsEdgeLoginKidPrefix     = "id-"
-	tlsEdgeLoginAlg           = "ES256"
-	// r || s, 32 bytes each (RFC 7518 §3.4)
-	tlsEdgeLoginSignatureByteCount  = 64
-	tlsEdgeLoginCoordinateByteCount = 32
+	tlsEdgeLoginAlg           = TokenPairAlg
 	// https's own port, which an origin never writes: the issuer takes 443 bare alone (QD-723).
 	tlsEdgeLoginBarePort = 443
 	// The authorize request's repeated parameter carrying an invited endpoint's invite hashes
@@ -112,7 +108,7 @@ type tlsEdgeLogin struct {
 	// each pending login's state, as base64url, to when it ends
 	pendingStates map[string]time.Time
 	// the issuer's id- keys by kid, when they were read and when a read was last tried
-	jwksKeys      map[string]*ecdsa.PublicKey
+	jwksKeys      map[string]*TokenPairPublicKey
 	jwksReadTime  time.Time
 	jwksTriedTime time.Time
 
@@ -153,7 +149,7 @@ func newTlsEdgeLogin(front *TlsFront, issuerUrl string, client *http.Client) *tl
 		issuerUrl:     strings.TrimSuffix(issuerUrl, "/"),
 		client:        client,
 		pendingStates: map[string]time.Time{},
-		jwksKeys:      map[string]*ecdsa.PublicKey{},
+		jwksKeys:      map[string]*TokenPairPublicKey{},
 	}
 }
 
@@ -378,15 +374,8 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     tlsSessionCookieName,
-		Value:    value,
-		Path:     "/",
-		MaxAge:   int(self.front.settings.SessionLifetime / time.Second),
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	// in parts, since a pair-signed charge grant passes one cookie's 4 KiB (tls_session.go)
+	tlsSetSessionCookies(w, r, value, int(self.front.settings.SessionLifetime/time.Second))
 	header.Set("Location", preLogin.returnPath)
 	w.WriteHeader(http.StatusFound)
 }
@@ -553,9 +542,9 @@ func (self *tlsEdgeLogin) redeem(ctx context.Context, origin string, code string
 
 // The id- key kid names, reading the issuer's key set when it is older than JwksLifetime or lacks kid, at most once
 // per JwksRefetchMinInterval. Nil when no such key is known.
-func (self *tlsEdgeLogin) key(ctx context.Context, kid string, now time.Time) *ecdsa.PublicKey {
+func (self *tlsEdgeLogin) key(ctx context.Context, kid string, now time.Time) *TokenPairPublicKey {
 	settings := self.front.settings
-	key, read := func() (*ecdsa.PublicKey, bool) {
+	key, read := func() (*TokenPairPublicKey, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		key := self.jwksKeys[kid]
@@ -589,35 +578,21 @@ func (self *tlsEdgeLogin) key(ctx context.Context, kid string, now time.Time) *e
 	return keys[kid]
 }
 
-// The P-256 ES256 keys of the id- set in a JWKS: every other key is left out.
-func tlsEdgeLoginParseJwks(body []byte) (map[string]*ecdsa.PublicKey, error) {
+// The PS256+ML-DSA-65 pairs of the id- set in a JWKS, each under its own thumbprint's kid: every other key, an ES256
+// one among them, is left out.
+func tlsEdgeLoginParseJwks(body []byte) (map[string]*TokenPairPublicKey, error) {
 	jwks := struct {
-		Keys []struct {
-			Kty string `json:"kty"`
-			Crv string `json:"crv"`
-			Kid string `json:"kid"`
-			Alg string `json:"alg"`
-			Use string `json:"use"`
-			X   string `json:"x"`
-			Y   string `json:"y"`
-		} `json:"keys"`
+		Keys []*TokenPairJwk `json:"keys"`
 	}{}
 	if err := json.Unmarshal(body, &jwks); err != nil {
 		return nil, errTlsEdgeLogin
 	}
-	keys := map[string]*ecdsa.PublicKey{}
+	keys := map[string]*TokenPairPublicKey{}
 	for _, jwk := range jwks.Keys {
-		if jwk.Kty != "EC" || jwk.Crv != "P-256" || !strings.HasPrefix(jwk.Kid, tlsEdgeLoginKidPrefix) ||
-			(jwk.Alg != "" && jwk.Alg != tlsEdgeLoginAlg) || (jwk.Use != "" && jwk.Use != "sig") {
+		if jwk == nil || !strings.HasPrefix(jwk.Kid, tlsEdgeLoginKidPrefix) {
 			continue
 		}
-		x, xErr := base64.RawURLEncoding.DecodeString(jwk.X)
-		y, yErr := base64.RawURLEncoding.DecodeString(jwk.Y)
-		if xErr != nil || yErr != nil || len(x) != tlsEdgeLoginCoordinateByteCount || len(y) != tlsEdgeLoginCoordinateByteCount {
-			continue
-		}
-		point := append(append([]byte{4}, x...), y...)
-		key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+		key, err := jwk.PublicKey(tlsEdgeLoginKidPrefix)
 		if err != nil {
 			continue
 		}
@@ -662,16 +637,14 @@ func (self *tlsEdgeLogin) verify(ctx context.Context, idToken string, origin str
 		return nil, errTlsEdgeLogin
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || len(signature) != tlsEdgeLoginSignatureByteCount {
+	if err != nil || len(signature) != TokenPairSignatureByteCount {
 		return nil, errTlsEdgeLogin
 	}
 	key := self.key(ctx, header.Kid, now)
 	if key == nil {
 		return nil, errTlsEdgeLogin
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	half := tlsEdgeLoginSignatureByteCount / 2
-	if !ecdsa.Verify(key, digest[:], new(big.Int).SetBytes(signature[:half]), new(big.Int).SetBytes(signature[half:])) {
+	if VerifyTokenPair(key, []byte(parts[0]+"."+parts[1]), signature) != nil {
 		return nil, errTlsEdgeLogin
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
