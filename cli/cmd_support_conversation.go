@@ -26,10 +26,14 @@
 //	    the person's support key, set only on /dev/tty, refused to a caller under a harness (§28.6)
 //
 // support.state reports the person's readiness and the client's observation of service reachability. support.wake
-// reads the client's readiness gates without scheduling an outbound pass.
+// reads the client's readiness gates without scheduling an outbound pass. support.state_watch, the apps' long poll,
+// answers the client's state watch (the root's support_state_watch.go) once its revision differs from the caller's,
+// with State's view and the settings, or unmoved once SupportSettings.WatchWait passes or the session ends.
+// send and report answer the core's SupportSendAnswer (the root's support_send_answer.go): the result, or the refusal's
+// code and English line, which ur prints, with its fields beside them for the apps.
 // ur support logs and ur support export are cmd_support.go's. Until G-SUP-service passes, the release's switch is off:
-// send and report answer that support is reached through the app's form, nothing is posted, and the conversation the
-// other forms read stays empty (§28.21).
+// send and report are refused release_off, whose line says support is reached through the app's form, nothing is
+// posted, and the conversation the other forms read stays empty (§28.21).
 
 package main
 
@@ -57,6 +61,7 @@ const (
 	urMethodSupportAgentSend   = "support.agent_send"
 	urMethodSupportDelete      = "support.delete"
 	urMethodSupportState       = "support.state"
+	urMethodSupportStateWatch  = "support.state_watch"
 	urMethodSupportWake        = "support.wake"
 	urMethodSupportSettings    = "support.settings"
 	urMethodSupportSet         = "support.set"
@@ -95,6 +100,8 @@ type urSupportParams struct {
 	AgentLogs       string `json:"agent_logs,omitempty"`
 	// watch: replies' text too, tainting first
 	Notes bool `json:"notes,omitempty"`
+	// state_watch: the revision the caller last read, 0 for none
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 // support.watch's reply: the updates since the call began, each with a reply's text where notes asked for it.
@@ -125,12 +132,9 @@ type urSupportListReply struct {
 	Items []*sidecar.SupportItemStub `json:"items"`
 }
 
-// What a send's refusal carries back to ur, so it can ask the person about a warning.
-type urSupportSendReply struct {
-	Result  *sidecar.SupportSendResult `json:"result,omitempty"`
-	Refusal string                     `json:"refusal,omitempty"`
-	Detail  string                     `json:"detail,omitempty"`
-}
+// What a send or a report answers: the result, or the refusal, whose code and line ur reads so it can ask the person
+// about a warning, and whose fields the apps read. The sdk's Send answers the same type.
+type urSupportSendReply = sidecar.SupportSendAnswer
 
 // The network's support client, or why there is none.
 func urSupportClient(call *sidecar.DaemonCall) (*sidecar.SupportClient, error) {
@@ -181,16 +185,16 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		client, err := urSupportClient(call)
 		return params, client, err
 	}
-	// A refusal as a reply ur reads, any other error as the call's.
-	answer := func(result *sidecar.SupportSendResult, err error) (any, error) {
-		var refusal *sidecar.SupportRefusalError
-		if errors.As(err, &refusal) {
-			return &urSupportSendReply{Refusal: string(refusal.Refusal), Detail: refusal.Error()}, nil
+	// The answer to surface's send or report on client: a refusal as a reply ur and the apps read, the release's switch
+	// off among them, and any other error as the call's.
+	answerOf := func(client *sidecar.SupportClient, surface sidecar.SupportSurface) func(result *sidecar.SupportSendResult, err error) (any, error) {
+		return func(result *sidecar.SupportSendResult, err error) (any, error) {
+			reply, err := client.SendAnswer(surface, result, err)
+			if err != nil {
+				return nil, err
+			}
+			return reply, nil
 		}
-		if err != nil {
-			return nil, err
-		}
-		return &urSupportSendReply{Result: result}, nil
 	}
 	// The agent a harness's process sends as, and the run its ancestry binds, nil for none.
 	agentOf := func(ctx context.Context, call *sidecar.DaemonCall, where string) (*sidecar.SupportSender, *sidecar.RunFile) {
@@ -209,6 +213,7 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		if err != nil {
 			return nil, err
 		}
+		answer := answerOf(client, surface)
 		args := &sidecar.SupportSendArgs{
 			Surface: surface, Text: params.Text, Entry: params.Entry, Kind: params.Kind, Logs: params.Logs,
 			SecretConfirmed: params.SecretConfirmed,
@@ -262,7 +267,7 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		if surface != sidecar.SupportSurfacePerson {
 			args.Sender, _ = agentOf(ctx, call, "ur support report")
 		}
-		return answer(client.Report(ctx, args))
+		return answerOf(client, surface)(client.Report(ctx, args))
 	}
 	return []*sidecar.DaemonMethod{
 		{
@@ -430,6 +435,31 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 					return nil, err
 				}
 				return client.State()
+			},
+		},
+		{
+			Name:    urMethodSupportStateWatch,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				waitCtx, cancel := context.WithTimeout(ctx, client.Settings().WatchWait)
+				defer cancel()
+				// the poll ends with its session, as support.watch's does; this ends with the poll
+				go func() {
+					select {
+					case <-call.SessionDone:
+						cancel()
+					case <-waitCtx.Done():
+					}
+				}()
+				change, err := client.AwaitStateChange(waitCtx, params.Revision)
+				if err != nil {
+					return nil, err
+				}
+				return change, nil
 			},
 		},
 		{
