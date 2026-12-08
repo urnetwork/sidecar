@@ -74,7 +74,7 @@ type gkmTestSigner struct {
 func newGkmTestSigner(label string) *gkmTestSigner {
 	return &gkmTestSigner{
 		sidecarId:  gkmTestId("sidecar " + label),
-		privateKey: ed25519.NewKeyFromSeed(gkmTestBytes("identity "+label, ed25519.SeedSize)),
+		privateKey: ed25519.NewKeyFromSeed(gkmTestBytes("identity "+label, bridge.SigningSeedByteCount)),
 	}
 }
 
@@ -83,14 +83,14 @@ func (self *gkmTestSigner) sign(purpose string, signedType bridge.SignedType, bo
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: evsTestSeamKeyOf(self.privateKey).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
 
 // The public identity key.
-func (self *gkmTestSigner) publicKey() ed25519.PublicKey {
-	return self.privateKey.Public().(ed25519.PublicKey)
+func (self *gkmTestSigner) publicKey() []byte {
+	return evsTestSeamKeyOf(self.privateKey).PublicKey()
 }
 
 // A GkmIdentityKeyFunction that knows only this signer.
@@ -804,7 +804,7 @@ func TestParseGenRotateRefusesWhatItCannotVerify(t *testing.T) {
 	misPurposed := &bridge.Signed{
 		Body:      body,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.privateKey, bridge.SignedBytes("reader-wrap", bridge.SignedType_SIGNED_GEN_ROTATE, body)),
+		Signature: evsTestSeamKeyOf(signer.privateKey).Sign("reader-wrap", bridge.SignedType_SIGNED_GEN_ROTATE, body),
 		Type:      uint32(bridge.SignedType_SIGNED_GEN_ROTATE),
 	}
 	encoded, _ := proto.Marshal(misPurposed)
