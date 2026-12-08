@@ -31,6 +31,11 @@ type SidecarConnectSettings struct {
 	// ApiOutOfBandControl and a PlatformTransport (sidecar_new_connect.go). sidecartest's Net sets
 	// its in-process exchange.
 	Platform SidecarPlatform
+	// The engines a held store serves (§5.4's storage component, D-CORE-21): cli's urStorageEngines on a daemon, an
+	// app host's own; nil runs no storage service, so this device holds no store.
+	StorageEngines SidecarStorageEngines
+	// The disk a held store lives on: nil, the default, is this system's under <state>/store/.
+	StorageFs StorageFs
 }
 
 // A fresh value each call, as DefaultSidecarSettings's is. ApplySidecarClientSettings (rpc_subprotocol.go)
