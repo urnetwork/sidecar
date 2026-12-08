@@ -202,6 +202,8 @@ type urNetworkClients struct {
 	// the head reader, over the config repo the trusted genesis names
 	reader       *sidecar.EvsConfigHeadReader
 	readerRepoId sidecar.Id
+	// stops following the store this Sidecar's clients use
+	removeStore func()
 }
 
 // running's clients, nothing built yet, the EvsClient's key client to come from gkmHook.
@@ -217,7 +219,33 @@ func newUrNetworkClients(running *sidecar.Sidecar, args *urDaemonClientsArgs, gk
 	}
 	self.gkm = &urNetworkGkm{clients: self}
 	self.heads = &urNetworkConfigHeads{clients: self}
+	self.removeStore = running.AddStoreListener(self.storeMoved)
 	return self
+}
+
+// Points the built evs and gkm clients at the store this Sidecar's clients now use (D-CORE-21): each swaps atomically,
+// and a client built later takes the handle from its args. A store this device cannot reach leaves them where they are.
+func (self *urNetworkClients) storeMoved(handle *sidecar.StorageStoreHandle) {
+	if handle.Err() != nil {
+		self.log.Warningf("[ur]the store moved where this device cannot reach it: %s", handle.Err())
+		return
+	}
+	self.stateLock.Lock()
+	evs, api, closed := self.evs, self.api, self.closed
+	self.stateLock.Unlock()
+	if closed {
+		return
+	}
+	if evs != nil {
+		if err := evs.SetStoreEndpoint(handle.Evs()); err != nil {
+			self.log.Warningf("[ur]evs kept its store: %s", err)
+		}
+	}
+	if api != nil {
+		if err := api.SetStoreEndpoint(handle.Gkm()); err != nil {
+			self.log.Warningf("[ur]gkm kept its store: %s", err)
+		}
+	}
 }
 
 // Ends the clients: the hint intake, the upkeep and the key client's timers stop, and the hooks build nothing more for
@@ -238,6 +266,9 @@ func (self *urNetworkClients) close() {
 	}()
 	if !closed {
 		return
+	}
+	if self.removeStore != nil {
+		self.removeStore()
 	}
 	self.cancel()
 	if removeRecovery != nil {
