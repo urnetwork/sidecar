@@ -17,12 +17,13 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -51,7 +52,7 @@ type identityPinAdmission struct {
 
 // One sidecar_id's pin as stored: its identity key and the highest generation seen.
 type identityPin struct {
-	identityPublicKey [ed25519.PublicKeySize]byte
+	identityPublicKey [bridge.SigningPublicKeyByteCount]byte
 	generation        int64
 }
 
@@ -59,7 +60,7 @@ type identityPin struct {
 const (
 	identityPinMagic     = "URPIN"
 	identityPinVersion   = 1
-	identityPinByteCount = len(identityPinMagic) + 1 + ed25519.PublicKeySize + 8
+	identityPinByteCount = len(identityPinMagic) + 1 + bridge.SigningPublicKeyByteCount + 8
 )
 
 // The pin's file bytes.
@@ -78,8 +79,8 @@ func decodeIdentityPin(encoded []byte) (*identityPin, error) {
 	}
 	pin := &identityPin{}
 	keyStart := len(identityPinMagic) + 1
-	copy(pin.identityPublicKey[:], encoded[keyStart:keyStart+ed25519.PublicKeySize])
-	pin.generation = int64(binary.BigEndian.Uint64(encoded[keyStart+ed25519.PublicKeySize:]))
+	copy(pin.identityPublicKey[:], encoded[keyStart:keyStart+bridge.SigningPublicKeyByteCount])
+	pin.generation = int64(binary.BigEndian.Uint64(encoded[keyStart+bridge.SigningPublicKeyByteCount:]))
 	if pin.generation < 1 {
 		return nil, fmt.Errorf("%w: a pin below generation 1", ErrSidecarStoreFailed)
 	}
@@ -170,7 +171,7 @@ func (self *firstUseIdentityPins) storeWithLock(sidecarId Id, pin *identityPin) 
 // key and no lower generation, and a higher generation is recorded before this answers. First use knows
 // no admission, so the answer's admission is always nil.
 func (self *firstUseIdentityPins) checkPin(ctx context.Context, sidecarId Id, identityPublicKey []byte, generation int64) (*identityPinAdmission, error) {
-	if len(identityPublicKey) != ed25519.PublicKeySize || generation < 1 {
+	if len(identityPublicKey) != bridge.SigningPublicKeyByteCount || generation < 1 {
 		return nil, errHelloPinMismatch
 	}
 	self.pinLock.Lock()
