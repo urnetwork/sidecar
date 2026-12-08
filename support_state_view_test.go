@@ -400,16 +400,14 @@ func TestSupportPersonSettingsProjectsTheNetworkRestrictions(t *testing.T) {
 		{name: "missing source"},
 		{name: "replaced source", source: replaced},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			sources := world.sources.all()
-			sources.Network = test.source
-			world.client.SetSources(sources)
-			got, err := world.client.PersonSettings()
-			want := SupportSettingsView{SupportPersonKey: person, NetworkAgents: test.agents, NetworkLogs: test.logs}
-			if err != nil || got == nil || *got != want {
-				t.Fatalf("settings = %+v, %v, want %+v", got, err, want)
-			}
-		})
+		sources := world.sources.all()
+		sources.Network = test.source
+		world.client.SetSources(sources)
+		got, err := world.client.PersonSettings()
+		want := SupportSettingsView{SupportPersonKey: person, NetworkAgents: test.agents, NetworkLogs: test.logs}
+		if err != nil || got == nil || *got != want {
+			t.Errorf("%s: settings = %+v, %v, want %+v", test.name, got, err, want)
+		}
 	}
 }
 
