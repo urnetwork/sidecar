@@ -30,6 +30,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -258,6 +259,19 @@ func (self *inferRouter) Infer(ctx context.Context, request *InferRequest) (<-ch
 
 // Runs request with the catalog resolution used to build its context, where supplied by the Harness.
 func (self *inferRouter) infer(ctx context.Context, request *InferRequest, expected *InferCatalogResolution) (<-chan *InferEvent, error) {
+	return self.inferObserved(ctx, request, expected, nil)
+}
+
+// The selected identity and logical request hash from one checked dispatch.
+type inferDispatchedCall struct {
+	name          string
+	entry         *InferCatalogEntry
+	requestSha256 [sha256.Size]byte
+	requestHashed bool
+}
+
+// Runs the existing call path and optionally captures its resolved identity and logical request before dispatch.
+func (self *inferRouter) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
 	call, err := self.prepare(ctx, request, expected)
 	if err != nil {
 		return nil, err
@@ -266,7 +280,13 @@ func (self *inferRouter) infer(ctx context.Context, request *InferRequest, expec
 	if err != nil {
 		return nil, err
 	}
-	return self.dispatch(ctx, call, source, self.onGpu(ctx, call)), nil
+	gpu := self.onGpu(ctx, call)
+	if observed != nil {
+		hash, err := SessionRequestSha256Of(call.Request)
+		*observed = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
+			requestSha256: hash, requestHashed: err == nil}
+	}
+	return self.dispatch(ctx, call, source, gpu), nil
 }
 
 // The call request makes, resolved and checked; else the *InferError Infer answers.
