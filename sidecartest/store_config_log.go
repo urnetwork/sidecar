@@ -296,7 +296,7 @@ func (self *configLogSuiteConfigRepo) through(version uint64) {
 			Body:     body,
 			SignerId: self.signer.sidecarId.Bytes(),
 			// §6.11's evs-push purpose
-			Signature: ed25519.Sign(self.signer.key, bridge.SignedBytes("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body)),
+			Signature: SigningKeyOf(self.signer.key).Sign("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body),
 			Type:      uint32(bridge.SignedType_SIGNED_EVS_PUSH),
 		})
 		self.versionPushes = append(self.versionPushes, signed)
@@ -323,7 +323,7 @@ func (self *configLogSuiteEnv) sign(signer configLogSuiteDevice, signedType brid
 	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(signer.key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
 	signedBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -1139,10 +1139,14 @@ func (self *ConfigLogSuiteWorld) SignAsOwner(signedType bridge.SignedType, body 
 	return self.env.sign(self.env.owner, signedType, body)
 }
 
+// The read a sequencer may offer beside its appends. A case that needs it passes without running for a sequencer that
+// has none, so server's old copy stays green until storage-log-server moves it onto the core.
 type configLogStoreReader interface {
 	ReadConfigProjection(context.Context, sidecar.Id, uint64) (*sidecar.ConfigProjection, error)
 }
 
+// A second sequencer over the same cluster, cold, reads from 0 the Genesis, base 1 with its rows and a statement
+// verbatim, through the tip the first answered.
 func caseConfigLogRead(env *configLogSuiteEnv) error {
 	first := env.sequencer()
 	reader, ok := env.sequencer().(configLogStoreReader)
@@ -1172,6 +1176,7 @@ func caseConfigLogRead(env *configLogSuiteEnv) error {
 	return nil
 }
 
+// The Ed25519 identity key of the owner's first device, the Genesis signer, as a route test's caller presents it.
 func (self *ConfigLogSuiteWorld) OwnerIdentityPublicKey() []byte {
 	return bytes.Clone(self.env.owner.key.Public().(ed25519.PublicKey))
 }

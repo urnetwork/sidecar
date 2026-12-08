@@ -13,7 +13,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"testing"
@@ -440,7 +439,7 @@ func (self *testApprovalWorld) signedCancel(signerId Id, approvalId Id) *bridge.
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  signerId.Bytes(),
-		Signature: ed25519.Sign(self.spend.keys[signerId], bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body)),
+		Signature: testRecordSigningKey(self.spend.keys[signerId]).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
 	}
 }

@@ -37,7 +37,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -822,7 +821,7 @@ func RecordStreamChainHead(ctx context.Context, streams RecordStreams, logId Id,
 
 // Recovers the writer's signed head. Every removed file must be covered by that head's counter or the committed counter.
 func readRecordWriterChain(ctx context.Context, streams RecordStreams, logId Id, writerSidecarId Id, identityKey []byte, localHead RecordChainHead, committedCounter uint64) (*recordWriterStreamRead, error) {
-	if len(identityKey) != ed25519.PublicKeySize {
+	if len(identityKey) != bridge.SigningPublicKeyByteCount {
 		return nil, fmt.Errorf("%w: invalid record writer identity key", ErrRecordDraftInvalid)
 	}
 	read := &recordWriterStreamRead{logId: logId, writerSidecarId: writerSidecarId, identityKey: identityKey, localHead: localHead}
@@ -871,7 +870,7 @@ func recordStreamEntryOf(entryBytes []byte, logId Id, writerSidecarId Id, identi
 		!bytes.Equal(entry.GetHeader().GetSignerId(), writerSidecarId[:]) {
 		return 0, [sha256.Size]byte{}, false
 	}
-	err = bridge.VerifySigned(entry.GetHeader(), RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, identityKey)
+	err = bridge.VerifySigned(entry.GetHeader(), RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, identityKey)
 	if err != nil {
 		return 0, [sha256.Size]byte{}, false
 	}

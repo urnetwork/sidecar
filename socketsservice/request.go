@@ -226,8 +226,8 @@ func socketTokenPathFormed(nameToken []byte) bool {
 }
 
 // The name exactly one of name and nameToken carries, or false. A name in the clear must be canonical and an
-// edge name's (D-SOCK-13), or evs/store, the store socket's, which is never blinded (D-SOCK-17): the service refuses any other plaintext name, and never folds one, since the
-// bytes a client sends are the key it pages and claims by.
+// edge name's (D-SOCK-13), or evs/store, the store socket's, which is never blinded (D-SOCK-17): the service refuses
+// any other plaintext name, and never folds one, since the bytes a client sends are the key it pages and claims by.
 func parseSocketRequestName(name string, nameToken []byte) (*socketParsedName, bool) {
 	if (name == "") == (len(nameToken) == 0) {
 		return nil, false

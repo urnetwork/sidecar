@@ -65,7 +65,7 @@ type testSessionWriter struct {
 
 func newTestSessionWriter(t *testing.T) *testSessionWriter {
 	t.Helper()
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x54}, ed25519.SeedSize))
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x54}, bridge.SigningSeedByteCount))
 	writerId := NewId()
 	logId := NewId()
 	auth := &fuzzRecordAuth{
