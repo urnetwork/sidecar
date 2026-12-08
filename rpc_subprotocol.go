@@ -170,7 +170,7 @@ type Subprotocol struct {
 	admissions SubprotocolAdmissions
 	// D-PROTO-25's predicate and the restricted peers' first-use pins (rpc_restricted.go)
 	restrictedSessions func() bool
-	restrictedPins     *restrictedIdentityPins
+	restrictedPins     *firstUseIdentityPins
 	// core's live raise of the secure floor, 0 for none (QD-032)
 	raisedSecureFloor atomic.Uint32
 	// mutating handlers' answers (rpc_idempotency.go)
