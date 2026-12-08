@@ -147,10 +147,10 @@ func TestNewClientKeyKeepsTheIdentityKey(t *testing.T) {
 		t.Fatal("the identity key and ClientKey are one seed")
 	}
 	next.erase()
-	if !bytes.Equal(next.identitySeed, make([]byte, ed25519.SeedSize)) || !bytes.Equal(keys.identitySeed, keys.identitySeed) {
+	if !bytes.Equal(next.identitySeed, make([]byte, bridge.SigningSeedByteCount)) || !bytes.Equal(keys.identitySeed, keys.identitySeed) {
 		t.Fatal("erase")
 	}
-	if bytes.Equal(keys.identitySeed, make([]byte, ed25519.SeedSize)) {
+	if bytes.Equal(keys.identitySeed, make([]byte, bridge.SigningSeedByteCount)) {
 		t.Fatal("erasing the next generation zeroed this one's identity seed")
 	}
 }
@@ -172,7 +172,7 @@ func TestSignBuildsAStatementOfTheIdentityKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
-		bridge.SignedKeyAlgEd25519, keys.identityPublicKey()); err != nil {
+		bridge.SignedKeyAlgSigning, keys.identityPublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(signed.SignerId, testBindingFields().SidecarId.Bytes()) || len(signed.KeyId) != 0 {
@@ -247,7 +247,7 @@ func TestClientKeyNeverSignsStatements(t *testing.T) {
 		if ed25519.Verify(keys.clientPublicKey(), signedBytes, signed.Signature) {
 			t.Fatalf("%s verifies under the ClientKey", signedType)
 		}
-		if !ed25519.Verify(keys.identityPublicKey(), signedBytes, signed.Signature) {
+		if !bridge.VerifySigningMessage(keys.identityPublicKey(), signedBytes, signed.Signature) {
 			t.Fatalf("%s does not verify under the identity key", signedType)
 		}
 	}
@@ -275,4 +275,15 @@ func TestSignWhileLockedIsAnError(t *testing.T) {
 	if !errors.Is(err, ErrSidecarNoIdentity) {
 		t.Fatalf("before enrollment: %v", err)
 	}
+}
+
+// The seam key of an identity seed a test holds (the signing seam, SIGNATURES-821.md §2 step 2): one line for a switch
+// track to change.
+func testIdentitySigningKey(t testing.TB, seed []byte) *bridge.SigningSeamKey {
+	t.Helper()
+	key, err := bridge.SigningKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }
