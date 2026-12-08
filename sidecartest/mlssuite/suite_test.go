@@ -335,7 +335,7 @@ func realEngines(t *testing.T, count int) []sidecar.MlsEngine {
 				return &bridge.Signed{
 					Body:      bytes.Clone(body),
 					SignerId:  sidecarId.Bytes(),
-					Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)),
+					Signature: sidecartest.SigningKeyOf(privateKey).Sign(purpose, signedType, body),
 					Type:      uint32(signedType),
 				}, nil
 			},

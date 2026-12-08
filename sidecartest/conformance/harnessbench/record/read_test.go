@@ -101,7 +101,7 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 			Sign: func(purpose string, signedType bridge.SignedType, body []byte, _ *sidecar.Id) (*bridge.Signed, error) {
 				return &bridge.Signed{
 					Body: bytes.Clone(body), SignerId: id.Bytes(),
-					Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType),
+					Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body), Type: uint32(signedType),
 				}, nil
 			},
 		})

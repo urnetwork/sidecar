@@ -168,7 +168,7 @@ func (self *FakeGkmSigner) Sign(purpose string, signedType bridge.SignedType, bo
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.SidecarId.Bytes(),
-		Signature: ed25519.Sign(self.PrivateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: SigningKeyOf(self.PrivateKey).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
