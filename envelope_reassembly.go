@@ -161,8 +161,9 @@ func newReassembler(
 
 // While any group is held, sleeps to the earliest deadline and then drops what is due. A group added
 // during the sleep cannot beat that deadline, since every deadline is its last chunk's time plus one
-// timeout, so only an empty set has to be woken, and a group with a hold, which wakes run itself. A group's arrival only wakes run to sleep: every drop
-// follows a wait the clock fired, so whoever moves the clock decides when run drops anything.
+// timeout, unless the group has a hold, which wakes run itself; so only an empty set has to be woken
+// otherwise. A group's arrival only wakes run to sleep: every drop follows a wait the clock fired, so
+// whoever moves the clock decides when run drops anything.
 func (self *reassembler) run() {
 	defer close(self.runDone)
 	defer self.dropAll()

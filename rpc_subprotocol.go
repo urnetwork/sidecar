@@ -666,8 +666,9 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	defer item.release(&self.stats)
 	whole, err := self.reassembler.offerBounded(Id(item.sourceId), item.envelope(), self.reassemblyBoundOf(item))
 	if err != nil {
-		// a body over a cap answers RESOURCE_EXHAUSTED at its first chunk; anything else that broke a
-		// group is dropped, and the reassembler counted it
+		// a request's body over a cap answers RESOURCE_EXHAUSTED at its first chunk, and a Hello past
+		// HelloMaxBodyByteCount TOO_LARGE (§6.5); anything else that broke a group is dropped, and the
+		// reassembler counted it
 		if code, ok := envelopeErrorCode(err); ok && item.answerable() {
 			self.offerReply(refusalReply(item.sourceId, item.transferKey, item.requestId, item.streamId, code))
 		}
