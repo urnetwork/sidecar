@@ -1,7 +1,8 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // §22.6's `ur hook` payloads: every adapter reads any bytes without a panic, and refuses with a field's name alone,
-// never echoing what the payload held (I-7). Seeds are testdata/harness's payloads, each harness's own shape.
+// never echoing what the payload held (I-7). Seeds are testdata/harness's payloads, each harness's own shape, and each
+// recorded version's events, the design recordings' camelCase and snake_case shapes among them.
 
 package mcp
 
@@ -25,18 +26,27 @@ func FuzzHookPayload(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
+	seeds := []string{}
 	for _, entry := range entries {
 		if strings.HasSuffix(entry.Name(), ".json") {
-			payload, err := os.ReadFile(filepath.Join(directory, entry.Name()))
-			if err != nil {
-				f.Fatal(err)
-			}
-			f.Add(payload)
+			seeds = append(seeds, filepath.Join(directory, entry.Name()))
 		}
+	}
+	recorded, err := filepath.Glob(filepath.Join(directory, "*", "*", "events", "*.json"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	for _, path := range append(seeds, recorded...) {
+		payload, err := os.ReadFile(path)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(payload)
 	}
 	// a secret-shaped value where a refusal could be tempted to quote it
 	f.Add([]byte(`{"session_id":"ur-authkey-synthetic-0000","tool_name":"Bash"}`))
 	f.Add([]byte(`{"conversation_id":"","hook_event_name":"ur_sk_synthetic"}`))
+	f.Add([]byte(`{"conversationId":"","hookEventName":"ur_sk_synthetic","modelName":"ur-authkey-synthetic-0000"}`))
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		for _, harness := range HookHarnesses() {
