@@ -850,6 +850,14 @@ type recordSpoolDraft struct {
 	bodySource BlobSource
 	// A ProgramStore write must extend this exact audited head. The check is never spooled.
 	expectedHead *RecordChainHead
+	// A native model_call can only seal beside its verified assistant. This restriction is never spooled.
+	requiredVault *Id
+}
+
+// Reports whether the ordinary route seals just one entry in the assistant's vault.
+func (self *recordSpoolDraft) matchesRequiredVault(routes *recordRoutes) bool {
+	return routes != nil && routes.vault != nil && routes.vaultEntry && routes.vault.logId == *self.requiredVault &&
+		routes.team == nil && routes.directory == nil && !routes.copy && len(routes.ledgers) == 0
 }
 
 // The draft's own content refs as a header carries them.
@@ -909,9 +917,8 @@ func decodeRecordSpoolDraft(encoded []byte) (*recordSpoolDraft, bool) {
 	return draft, true
 }
 
-// The seal's args for one entry of a spooled draft at logId: kind and body its own, with content refs, and the run's
-// taint now ORed in.
-func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind RecordKind, body []byte, content []*protocol.ContentRef, captureId []byte) *RecordSealArgs {
+// Builds one entry's seal arguments with current taint and checks a native model call's vault under sealLock.
+func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, kind RecordKind, body []byte, content []*protocol.ContentRef, captureId []byte) (*RecordSealArgs, error) {
 	tainted := draft.Tainted
 	switch {
 	case draft.RunId != nil:
@@ -920,8 +927,18 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 		// an entry a session filed while no run binds it (section 5.3's unbound row)
 		tainted = true
 	}
+	auth := self.auth()
+	if draft.requiredVault != nil {
+		routes, err := recordRoutesFor(auth, self.sidecarId, kind, false)
+		if err != nil {
+			return nil, err
+		}
+		if !draft.matchesRequiredVault(routes) || routes.vault.deposit != route.deposit {
+			return nil, fmt.Errorf("%w: the model call's vault route changed before signing", ErrRecordRouteNoLog)
+		}
+	}
 	args := &RecordSealArgs{
-		LogId:         logId,
+		LogId:         route.logId,
 		Kind:          kind,
 		Source:        RecordSource(draft.Source),
 		AgentSource:   RecordAgentSource(draft.AgentSource),
@@ -930,7 +947,7 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 		ActionId:      bytes.Clone(draft.ActionId),
 		TimeMillis:    draft.TimeMillis,
 		Tainted:       tainted,
-		PolicyVersion: self.auth().Pin().GetVersion(),
+		PolicyVersion: auth.Pin().GetVersion(),
 		GrantId:       bytes.Clone(draft.GrantId),
 		Content:       content,
 		StoredBody:    body,
@@ -953,7 +970,7 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 			return signature, err
 		}
 	}
-	return args
+	return args, nil
 }
 
 // Appends draft: section 4.2's route, then section 5.3's seal and journal, or the spool. See the file's header.
@@ -963,6 +980,19 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 
 // Appends through the usual routing and spool ordering. A supplied head is checked at signing time.
 func (self *recordWriter) appendAtHead(draft *RecordDraft, expectedHead *RecordChainHead) ([]*RecordEntryRef, error) {
+	return self.appendDraft(draft, expectedHead, nil)
+}
+
+// Appends a native model call once, through its ordinary route, only in the vault of its signed assistant.
+func (self *recordWriter) appendModelCallInVault(draft *RecordDraft, vault Id) ([]*RecordEntryRef, error) {
+	if draft == nil || draft.Kind != RecordKindModelCall || draft.LogId != nil || draft.TeamOnly || vault == (Id{}) {
+		return nil, fmt.Errorf("%w: the model call requires its assistant's vault", ErrRecordDraftInvalid)
+	}
+	return self.appendDraft(draft, nil, &vault)
+}
+
+// Appends through the ordinary draft path with an optional in-memory head or vault restriction.
+func (self *recordWriter) appendDraft(draft *RecordDraft, expectedHead *RecordChainHead, requiredVault *Id) ([]*RecordEntryRef, error) {
 	if draft == nil {
 		return nil, fmt.Errorf("%w: no draft", ErrRecordDraftInvalid)
 	}
@@ -1003,6 +1033,7 @@ func (self *recordWriter) appendAtHead(draft *RecordDraft, expectedHead *RecordC
 		bodySource:  bodySource,
 	}
 	spoolDraft.expectedHead = expectedHead
+	spoolDraft.requiredVault = requiredVault
 	if draft.RunId != nil {
 		spoolDraft.Tainted = self.runs.RunTainted(*draft.RunId)
 	}
@@ -1028,6 +1059,9 @@ func (self *recordWriter) appendAtHead(draft *RecordDraft, expectedHead *RecordC
 	if err != nil {
 		return nil, err
 	}
+	if requiredVault != nil && !spoolDraft.matchesRequiredVault(routes) {
+		return nil, fmt.Errorf("%w: the model call's current vault differs from its assistant's vault", ErrRecordRouteNoLog)
+	}
 	if err := self.load(); err != nil {
 		// locked, or state this process cannot read: the capture keeps in the spool either way
 		if !errors.Is(err, ErrSidecarStoreLocked) {
@@ -1045,6 +1079,9 @@ func (self *recordWriter) appendAtHead(draft *RecordDraft, expectedHead *RecordC
 		}
 	}
 	refs, err := self.sealRoutes(spoolDraft, routes, nil)
+	if requiredVault != nil {
+		return refs, err
+	}
 	if err != nil && (recordDraftNeverSeals(err) || errors.Is(err, ErrProgramJournalUnavailable)) {
 		return nil, err
 	}
@@ -1087,7 +1124,11 @@ func (self *recordWriter) sealOne(env *RecordSealEnv, draft *recordSpoolDraft, r
 			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
 		}
 	}
-	sealed, err := RecordSeal(env, self.sealArgs(draft, route.logId, kind, body, content, captureId))
+	args, err := self.sealArgs(draft, route, kind, body, content, captureId)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := RecordSeal(env, args)
 	if err != nil {
 		return nil, err
 	}
@@ -1135,6 +1176,9 @@ func (self *recordWriter) backlogged() bool {
 // Spools draft unsealed, durable when this returns nil, counting gapCode against its run when one is given. A spool
 // that refuses it, full or with no key, drops it, and the run's coverage names spool_drop.
 func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([]*RecordEntryRef, error) {
+	if draft.requiredVault != nil {
+		return nil, fmt.Errorf("%w: the model call cannot seal in its assistant's vault now", ErrRecordRouteNoLog)
+	}
 	if RecordKind(draft.Kind) == RecordKindProgram {
 		// A definition needs a signed entry id for its successors. Its writer retries when it can journal directly.
 		return nil, ErrProgramJournalUnavailable
