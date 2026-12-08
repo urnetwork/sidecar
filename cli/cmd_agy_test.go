@@ -1,13 +1,16 @@
 // Antigravity through the command parser: `ur install agy` refused while the release does not hold it, naming why, and
-// on a list that holds it the diff of its two files under ~/.gemini/config; `ur hook agy` force-asking for ur's outward
-// tools with no daemon, and saying nothing of a payload it cannot read.
+// on a list that holds it the diff of its two files under ~/.gemini/config, then, confirmed, exactly its planned files
+// and their seal; `ur hook agy` passing each recorded event to the daemon whole, force-asking for ur's outward tools
+// with no daemon, and saying nothing of a payload it cannot read.
 
 package main
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // Antigravity is registered but not in this release (QD-1589): `ur install agy`, `ur install-harness agy` and
@@ -138,6 +142,188 @@ func TestAgyHookCommandIsSilentOnDaemonRefusal(t *testing.T) {
 		code := cli.main(t.Context(), args)
 		if code != want || !dialed || stdout.Len() != 0 || strings.Contains(stderr.String(), path) {
 			t.Errorf("required=%t exit=%d dialed=%t stdout=%q stderr=%q", required, code, dialed, stdout, stderr)
+		}
+	}
+}
+
+// A copy of the Antigravity install fixture's home, in a fresh directory, and every regular file under it with its bytes.
+func newTestAgyHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	source := filepath.Join("..", "testdata", "harness", "install", "agy", "home")
+	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(filepath.Join(home, relative), 0o700)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(home, relative), content, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// Every regular file under root by its path, with its bytes.
+func readTestAgyTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		tree[path] = string(content)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// The normal entry on a list that holds agy, as a live conformance run's build has it: a confirmed `ur install agy`
+// shows the diff before its one question, then writes exactly its planned files, ur's entries in mcp_config.json and
+// hooks.json and the same skills under ~/.agents/skills and ~/.gemini/config/skills, with a seal of the two config
+// files; every other file in the home, Gemini CLI's settings.json among them, keeps its bytes; and a second run has
+// nothing to change and asks nothing.
+func TestAgyInstallWritesExactlyItsFiles(t *testing.T) {
+	home, state := newTestAgyHome(t), t.TempDir()
+	config := filepath.Join(home, ".gemini", "config")
+	mcpConfig, hooksPath := filepath.Join(config, "mcp_config.json"), filepath.Join(config, "hooks.json")
+	before := readTestAgyTree(t, home)
+	cli, tty := newTestCodexInstallCli(t, home, state, "yes")
+	cli.ingest.InstallHarnesses = append(slices.Clone(cli.ingest.InstallHarnesses), "agy")
+	args := []string{"ur", "--instance", "test", "install", "agy"}
+	if exit := cli.main(t.Context(), args); exit != urExitOk {
+		t.Fatalf("install returned %d: %s", exit, cli.stderr)
+	}
+	output := tty.written.String()
+	diffAt := strings.Index(output, "+++ b"+filepath.ToSlash(hooksPath))
+	promptAt := strings.Index(output, "[y/N]")
+	if diffAt < 0 || promptAt < diffAt || strings.Count(output, "[y/N]") != 1 {
+		t.Errorf("expected the diff before one confirmation: %s", output)
+	}
+	after := readTestAgyTree(t, home)
+	changed := []string{}
+	for path, content := range after {
+		if previous, ok := before[path]; !ok || previous != content {
+			changed = append(changed, path)
+		}
+	}
+	for path := range before {
+		if _, ok := after[path]; !ok {
+			changed = append(changed, path)
+		}
+	}
+	skills := map[string][]string{}
+	for _, directory := range []string{filepath.Join(home, ".agents", "skills"), filepath.Join(config, "skills")} {
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			skills[directory] = append(skills[directory], entry.Name())
+		}
+	}
+	names := skills[filepath.Join(home, ".agents", "skills")]
+	if !slices.Contains(names, sidecar.SkillName) || !slices.Equal(names, skills[filepath.Join(config, "skills")]) {
+		t.Errorf("the skills directories hold %v", skills)
+	}
+	want := []string{mcpConfig, hooksPath}
+	for _, name := range names {
+		for _, directory := range []string{filepath.Join(home, ".agents", "skills"), filepath.Join(config, "skills")} {
+			want = append(want, filepath.Join(directory, name, "SKILL.md"))
+			if after[filepath.Join(directory, name, "SKILL.md")] != after[filepath.Join(home, ".agents", "skills", name, "SKILL.md")] {
+				t.Errorf("the two copies of %s differ", name)
+			}
+		}
+	}
+	slices.Sort(changed)
+	slices.Sort(want)
+	if !slices.Equal(changed, want) {
+		t.Errorf("the install changed %v, want %v", changed, want)
+	}
+	if got := strings.Count(after[hooksPath], "/opt/ur/bin/ur hook agy --instance test"); got != 6 {
+		t.Errorf("%d hook commands of this instance's:\n%s", got, after[hooksPath])
+	}
+	var seal mcp.HarnessSeal
+	if err := json.Unmarshal(readTestCodexInstallFile(t, filepath.Join(state, "harness", "agy.json")), &seal); err != nil {
+		t.Fatal(err)
+	}
+	if seal.Harness != "agy" || seal.Instance != "test" || seal.Home != home || seal.ProjectDirectory != "" || seal.Gateway != nil ||
+		seal.ConfigSha256 == "" {
+		t.Fatalf("expected a named instance's plain Antigravity user seal: %+v", seal)
+	}
+	checkTestCodexProtectedSeal(t, &seal, mcpConfig, hooksPath)
+	tty.written.Reset()
+	cli.openTty = func() (urTty, error) {
+		t.Error("an install with nothing to change asked")
+		return nil, errors.New("unexpected confirmation")
+	}
+	if exit := cli.main(t.Context(), args); exit != urExitOk || !strings.Contains(tty.written.String(), "nothing to change") {
+		t.Errorf("the second run returned %d: %s", exit, tty.written.String())
+	}
+}
+
+// The normal entry of the hooks: each of the design recording's six payloads, fed to `ur hook agy`, reaches the daemon
+// whole in hook mode with agy named and reads as a known event of the adapter's, and only the O tool's PreToolUse
+// prints anything, force_ask.
+func TestHookAgyAdmitsTheRecordedEvents(t *testing.T) {
+	directory := shortTestDirectory(t)
+	hookDaemon := startTestHookDaemon(t, directory)
+	recording := filepath.Join("..", "testdata", "harness", "agy", "docs-2026-12-01", "events")
+	entries, err := os.ReadDir(recording)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 6 {
+		t.Fatalf("the recording holds %d events", len(entries))
+	}
+	adapter, ok := mcp.HookAdapterFor("agy")
+	if !ok {
+		t.Fatal("no agy adapter")
+	}
+	for _, entry := range entries {
+		payload, err := os.ReadFile(filepath.Join(recording, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		event, err := adapter.Parse(payload, sidecar.DefaultSidecarSettings().Ingest)
+		if err != nil || event.Unknown || event.Drifted {
+			t.Errorf("%s reads as %+v %v", entry.Name(), event, err)
+		}
+		cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+		finished := runTestHook(t.Context(), cli, string(payload), "agy")
+		call := hookDaemon.next(t, finished)
+		close(call.release)
+		if code := awaitTestHook(t, finished); code != urExitOk {
+			t.Fatalf("%s: exit %d; stderr %q", entry.Name(), code, stderr.String())
+		}
+		// the payload as the call carries it, JSON's value without the file's last newline
+		if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "agy" || !bytes.Equal(call.params.Payload, bytes.TrimSpace(payload)) ||
+			call.params.ByteCount != int64(len(payload)) || call.params.Oversize {
+			t.Errorf("%s: the daemon took %+v %+v", entry.Name(), call.hello, call.params)
+		}
+		want := ""
+		if strings.Contains(entry.Name(), "PreToolUse") {
+			want = "{\"decision\":\"force_ask\"}\n"
+		}
+		if stdout.String() != want || stderr.Len() != 0 {
+			t.Errorf("%s: stdout %q, stderr %q", entry.Name(), stdout.String(), stderr.String())
 		}
 	}
 }
