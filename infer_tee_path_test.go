@@ -1,0 +1,1531 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The TEE path through its normal entry, the router, over the real checks: one signed test policy with two synthetic TEE
+// providers, each with its own signed transport, instances and ML-KEM-768 keys, answered from one loopback TLS listener
+// by the host each request names; a broker fake that prepares from their instance endpoints and relays to the route it
+// is given; and the device's own evidence read through the verifier's tunnel.
+//
+// Both providers share the one remote binding the signed transport reads today, chutes-e2e-v1 with its invoke header
+// set, each under its own identity, hosts, model pins, profile and keys; the envelope is a synthetic ML-KEM-768 one under
+// a format id of its own.
+
+package sidecar
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/mlkem"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The synthetic envelope's format id, which both providers' signed transports pin, and the model both serve.
+const (
+	testTeePathEnvelope = "test-tee-envelope-v1"
+	testTeePathModel    = "synth-27b"
+	testTeePathInvoke   = "/e2e/invoke"
+	testTeePathPlain    = "/v1/chat/completions"
+)
+
+// The words only the TEE may read.
+const testTeePathPrompt = "the plaintext only a verified instance may read"
+
+// The synthetic envelope's frame kinds.
+const (
+	testTeeFrameInit = 'i'
+	testTeeFrameData = 'd'
+	testTeeFrameEnd  = 'e'
+)
+
+// A cache salt's line, as the system text's first line.
+var testTeeSaltLine = regexp.MustCompile(`^\[ur:[0-9a-f]{64}\]$`)
+
+// The AEAD of one direction of the synthetic envelope: AES-256-GCM under HKDF-SHA256 of secret, salted by the
+// provider's one-use nonce.
+func testTeeAead(secret []byte, nonce string, label string) (cipher.AEAD, error) {
+	key, err := hkdf.Key(sha256.New, secret, []byte(nonce), testTeePathEnvelope+" "+label, 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// The counter nonce of a frame.
+func testTeeFrameNonce(aead cipher.AEAD, counter uint64) []byte {
+	nonce := make([]byte, aead.NonceSize())
+	binary.BigEndian.PutUint64(nonce[len(nonce)-8:], counter)
+	return nonce
+}
+
+// The synthetic envelope on the device: ML-KEM-768 to the instance's key, the request and a fresh response key sealed
+// under the shared secret, the answer in sealed frames under the response key, ending with a sealed end frame.
+type testTeeEnvelope struct {
+	id string
+}
+
+// See InferProviderEnvelope.
+func (self *testTeeEnvelope) Id() string {
+	return self.id
+}
+
+// See InferProviderEnvelope.
+func (self *testTeeEnvelope) Seal(instanceKey []byte, nonce string, body []byte) ([]byte, InferProviderEnvelopeOpener, error) {
+	encapsulationKey, err := mlkem.NewEncapsulationKey768(instanceKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	shared, kemCiphertext := encapsulationKey.Encapsulate()
+	aead, err := testTeeAead(shared, nonce, "request")
+	if err != nil {
+		return nil, nil, err
+	}
+	responseKey := make([]byte, 32)
+	if _, err := rand.Read(responseKey); err != nil {
+		return nil, nil, err
+	}
+	sealed := aead.Seal(nil, testTeeFrameNonce(aead, 0), append(slices.Clone(responseKey), body...), []byte(nonce))
+	return append(kemCiphertext, sealed...), &testTeeOpener{key: responseKey, nonce: nonce}, nil
+}
+
+// Opens one call's answer under its response key.
+type testTeeOpener struct {
+	key   []byte
+	nonce string
+}
+
+// See InferProviderEnvelopeOpener.
+func (self *testTeeOpener) Open(relayed io.Reader) (io.Reader, error) {
+	aead, err := testTeeAead(self.key, self.nonce, "response")
+	if err != nil {
+		return nil, err
+	}
+	frames := &testTeeFrames{relayed: bufio.NewReader(relayed), aead: aead}
+	kind, _, err := frames.next()
+	if err != nil || kind != testTeeFrameInit {
+		return nil, errors.New("the answer's first frame does not open")
+	}
+	return frames, nil
+}
+
+// The opened frames of one answer.
+type testTeeFrames struct {
+	relayed *bufio.Reader
+	aead    cipher.AEAD
+	counter uint64
+	pending []byte
+	ended   bool
+}
+
+// The next frame's kind and payload.
+func (self *testTeeFrames) next() (byte, []byte, error) {
+	header := make([]byte, 4)
+	if _, err := io.ReadFull(self.relayed, header); err != nil {
+		return 0, nil, io.ErrUnexpectedEOF
+	}
+	size := binary.BigEndian.Uint32(header)
+	if 1<<20 < size {
+		return 0, nil, errors.New("a frame past its bound")
+	}
+	sealed := make([]byte, size)
+	if _, err := io.ReadFull(self.relayed, sealed); err != nil {
+		return 0, nil, io.ErrUnexpectedEOF
+	}
+	plain, err := self.aead.Open(nil, testTeeFrameNonce(self.aead, self.counter), sealed, nil)
+	if err != nil || len(plain) == 0 {
+		return 0, nil, errors.New("a frame does not open")
+	}
+	self.counter += 1
+	return plain[0], plain[1:], nil
+}
+
+// See io.Reader: the data frames' payloads, and io.EOF only after the sealed end frame with nothing past it.
+func (self *testTeeFrames) Read(out []byte) (int, error) {
+	for len(self.pending) == 0 {
+		if self.ended {
+			return 0, io.EOF
+		}
+		kind, payload, err := self.next()
+		if err != nil {
+			return 0, err
+		}
+		switch kind {
+		case testTeeFrameData:
+			self.pending = payload
+		case testTeeFrameEnd:
+			if _, err := self.relayed.ReadByte(); !errors.Is(err, io.EOF) {
+				return 0, errors.New("bytes past the answer's end")
+			}
+			self.ended = true
+		default:
+			return 0, errors.New("a frame of no known kind")
+		}
+	}
+	count := copy(out, self.pending)
+	self.pending = self.pending[count:]
+	return count, nil
+}
+
+// Writes an answer's sealed frames.
+type testTeeFrameWriter struct {
+	writer  io.Writer
+	aead    cipher.AEAD
+	counter uint64
+}
+
+// Writes one frame.
+func (self *testTeeFrameWriter) frame(kind byte, payload []byte) error {
+	sealed := self.aead.Seal(nil, testTeeFrameNonce(self.aead, self.counter), append([]byte{kind}, payload...), nil)
+	self.counter += 1
+	_, err := self.writer.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(sealed))), sealed...))
+	return err
+}
+
+// The synthetic providers' device half: a Chat Completions body with the salt as the system text's first line, the
+// opened answer read as JSON lines.
+type testTeeHalf struct {
+	provider string
+	envelope *testTeeEnvelope
+}
+
+// See InferProviderHalf.
+func (self *testTeeHalf) Provider() string {
+	return self.provider
+}
+
+// See InferProviderHalf.
+func (self *testTeeHalf) Efforts() map[InferEffort]string {
+	return map[InferEffort]string{InferEffortOff: ""}
+}
+
+// One message of the synthetic body.
+type testTeeMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// The synthetic body.
+type testTeeBody struct {
+	Model    string            `json:"model"`
+	Messages []*testTeeMessage `json:"messages"`
+	Stream   bool              `json:"stream"`
+}
+
+// See InferProviderHalf.
+func (self *testTeeHalf) BuildRequest(args *InferProviderRequestArgs) (*InferProviderRequest, error) {
+	body := &testTeeBody{Model: args.ProviderModelId, Stream: true, Messages: []*testTeeMessage{{Role: string(InferRoleSystem), Content: args.CacheSaltLine}}}
+	for _, message := range args.Call.Request.Messages {
+		body.Messages = append(body.Messages, &testTeeMessage{Role: string(message.Role), Content: message.Text()})
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return &InferProviderRequest{Method: http.MethodPost, Path: testTeePathInvoke, Body: encoded, Stream: true}, nil
+}
+
+// One line of the synthetic answer.
+type testTeeAnswerLine struct {
+	Text  string      `json:"text,omitempty"`
+	Usage *InferUsage `json:"usage,omitempty"`
+	Done  bool        `json:"done,omitempty"`
+}
+
+// See InferProviderHalf.
+func (self *testTeeHalf) ReadStream(ctx context.Context, answer *InferProviderAnswer, emit InferEmit) (*InferProviderStreamEnd, error) {
+	end := &InferProviderStreamEnd{}
+	lines := bufio.NewReader(answer.Body)
+	for {
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			return end, err
+		}
+		parsed := &testTeeAnswerLine{}
+		if err := json.Unmarshal(line, parsed); err != nil {
+			return end, err
+		}
+		emit(&InferEvent{Kind: InferEventText, Text: parsed.Text})
+		if parsed.Usage != nil {
+			end.Usage = parsed.Usage
+		}
+		if parsed.Done {
+			end.Complete = true
+			return end, nil
+		}
+	}
+}
+
+// See InferProviderHalf.
+func (self *testTeeHalf) CheckReceipt(args *InferProviderReceiptArgs) (*InferProviderReceipt, error) {
+	return nil, newInferError(InferErrorModelRefused, "a TEE provider signs no receipt")
+}
+
+// See InferProviderHalf.
+func (self *testTeeHalf) Envelope() InferProviderEnvelope {
+	return self.envelope
+}
+
+// One synthetic TEE instance: its key, made in the TEE, and the one-use nonces handed out for it.
+type testTeeInstance struct {
+	id  string
+	key *mlkem.DecapsulationKey768
+
+	stateLock sync.Mutex
+	// unused nonces
+	nonces map[string]bool
+}
+
+// The instance's E2E public key.
+func (self *testTeeInstance) publicKey() []byte {
+	return self.key.EncapsulationKey().Bytes()
+}
+
+// A fresh one-use nonce.
+func (self *testTeeInstance) mintNonce() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	nonce := rand.Text()
+	self.nonces[nonce] = true
+	return nonce
+}
+
+// Uses nonce once: false where it was never handed out or was used.
+func (self *testTeeInstance) useNonce(nonce string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.nonces[nonce] {
+		return false
+	}
+	delete(self.nonces, nonce)
+	return true
+}
+
+// Opens a sealed request: its response key and body.
+func (self *testTeeInstance) open(nonce string, envelope []byte) ([]byte, []byte, error) {
+	if len(envelope) < mlkem.CiphertextSize768 {
+		return nil, nil, errors.New("a short envelope")
+	}
+	shared, err := self.key.Decapsulate(envelope[:mlkem.CiphertextSize768])
+	if err != nil {
+		return nil, nil, err
+	}
+	aead, err := testTeeAead(shared, nonce, "request")
+	if err != nil {
+		return nil, nil, err
+	}
+	plain, err := aead.Open(nil, testTeeFrameNonce(aead, 0), envelope[mlkem.CiphertextSize768:], []byte(nonce))
+	if err != nil || len(plain) < 32 {
+		return nil, nil, errors.New("the envelope does not open")
+	}
+	return plain[:32], plain[32:], nil
+}
+
+// One synthetic TEE provider.
+type testTeeProvider struct {
+	id        string
+	modelId   string
+	transport *ComputePolicyTeeTransport
+	plainHost string
+	instances []*testTeeInstance
+	// the answer's text, the usage it seals and the usage it reports in the clear; nil seals none
+	answer      []string
+	sealedUsage *InferUsage
+	clearUsage  InferUsage
+	// its policy line signed without the transport it serves, as before readers of the descriptor shipped
+	unsigned bool
+	// its evidence's signatures broken
+	breakEvidence bool
+	// its answer cut before its sealed end
+	truncate bool
+	// the instances that answer at capacity
+	busy map[string]bool
+	// where set, its answer stops after the first token until the request ends, which closes it
+	stall chan struct{}
+
+	stateLock sync.Mutex
+	// each request body an instance opened, as it read it
+	opened []string
+}
+
+// A provider of id serving the model under modelId on the instances named, each with a key of its own, its hosts named
+// for it.
+func newTestTeeProvider(t *testing.T, id string, modelId string, instanceIds ...string) *testTeeProvider {
+	t.Helper()
+	provider := &testTeeProvider{
+		id:      id,
+		modelId: modelId,
+		transport: &ComputePolicyTeeTransport{
+			Evidence:      ComputePolicyTeeEndpoint{Host: "evidence." + id + ".test", Path: "/evidence/{model}"},
+			InstanceList:  ComputePolicyTeeEndpoint{Host: "instances." + id + ".test", Path: "/instances/{model}"},
+			Invoke:        ComputePolicyTeeEndpoint{Host: "invoke." + id + ".test", Path: testTeePathInvoke},
+			BindingScheme: ComputePolicySchemeChutesE2e,
+			Envelope:      testTeePathEnvelope,
+			InvokeHeaders: []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"},
+		},
+		plainHost:   "api." + id + ".test",
+		answer:      []string{"verified ", "answer from " + id},
+		sealedUsage: &InferUsage{InputTokens: 1000, OutputTokens: 2000},
+		clearUsage:  InferUsage{InputTokens: 1000, OutputTokens: 2030},
+	}
+	for _, instanceId := range instanceIds {
+		key, err := mlkem.GenerateKey768()
+		if err != nil {
+			t.Fatal(err)
+		}
+		provider.instances = append(provider.instances, &testTeeInstance{id: instanceId, key: key, nonces: map[string]bool{}})
+	}
+	return provider
+}
+
+// The instance of id, or nil.
+func (self *testTeeProvider) instance(id string) *testTeeInstance {
+	for _, instance := range self.instances {
+		if instance.id == id {
+			return instance
+		}
+	}
+	return nil
+}
+
+// The request bodies its instances opened.
+func (self *testTeeProvider) openedBodies() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.opened)
+}
+
+// One request any synthetic endpoint received.
+type testTeeReceived struct {
+	provider string
+	endpoint string
+	host     string
+	path     string
+	header   http.Header
+	body     []byte
+}
+
+// The broker fake: prepare reads a provider's instance endpoint, invoke relays to the route it is given, each with a
+// way to misbehave.
+type testTeeBroker struct {
+	world *testTeePathWorld
+
+	stateLock sync.Mutex
+	prepares  []*inferTeePrepareRequest
+	invokes   []*inferTeeInvokeRequest
+	// prepare answers only the first keep instances, where positive
+	keep int
+	// prepare answers keys of the broker's own
+	swapKeys bool
+	// invoke relays to the provider's plain route, reporting the signed one where reportSigned
+	offRoute     bool
+	reportSigned bool
+	// run once prepare is asked, and as each invoke is asked, before it is relayed
+	onPrepare func()
+	onInvoke  func()
+}
+
+// See inferTeeBroker.
+func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepareRequest) ([]inferTeePreparedInstance, error) {
+	self.stateLock.Lock()
+	self.prepares = append(self.prepares, request)
+	keep, swapKeys, onPrepare := self.keep, self.swapKeys, self.onPrepare
+	self.stateLock.Unlock()
+	if onPrepare != nil {
+		onPrepare()
+	}
+	answer, err := self.world.brokerRequest(ctx, http.MethodGet, request.InstanceList.Host, request.InstanceList.Path, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer answer.Body.Close()
+	listed := &struct {
+		Instances []struct {
+			InstanceId   string   `json:"instance_id"`
+			E2ePublicKey string   `json:"e2e_public_key"`
+			Nonces       []string `json:"nonces"`
+			LoadHint     float64  `json:"load_hint"`
+		} `json:"instances"`
+	}{}
+	if err := json.NewDecoder(answer.Body).Decode(listed); err != nil {
+		return nil, err
+	}
+	prepared := []inferTeePreparedInstance{}
+	for _, instance := range listed.Instances {
+		key, err := base64.StdEncoding.DecodeString(instance.E2ePublicKey)
+		if err != nil {
+			return nil, err
+		}
+		if swapKeys {
+			own, err := mlkem.GenerateKey768()
+			if err != nil {
+				return nil, err
+			}
+			key = own.EncapsulationKey().Bytes()
+		}
+		prepared = append(prepared, inferTeePreparedInstance{InstanceId: instance.InstanceId, E2ePublicKey: key, Nonces: instance.Nonces, LoadHint: instance.LoadHint})
+	}
+	if 0 < keep && keep < len(prepared) {
+		prepared = prepared[:keep]
+	}
+	return prepared, nil
+}
+
+// See inferTeeBroker.
+func (self *testTeeBroker) Invoke(ctx context.Context, request *inferTeeInvokeRequest) (*inferTeeRelayedAnswer, error) {
+	self.stateLock.Lock()
+	self.invokes = append(self.invokes, request)
+	offRoute, reportSigned, onInvoke := self.offRoute, self.reportSigned, self.onInvoke
+	self.stateLock.Unlock()
+	if onInvoke != nil {
+		onInvoke()
+	}
+	route := request.Route
+	if offRoute {
+		route = ComputePolicyTeeEndpoint{Host: self.world.provider(request.Provider).plainHost, Path: testTeePathPlain}
+	}
+	header := http.Header{}
+	for _, name := range request.Headers {
+		switch name {
+		case "x-chute-id":
+			header.Set(name, request.ProviderModelId)
+		case "x-instance-id":
+			header.Set(name, request.InstanceId)
+		case "x-e2e-nonce":
+			header.Set(name, request.Nonce)
+		case "x-e2e-stream":
+			header.Set(name, strconv.FormatBool(request.Stream))
+		}
+	}
+	answer, err := self.world.brokerRequest(ctx, request.Method, route.Host, route.Path, header, request.Envelope)
+	if err != nil {
+		return nil, err
+	}
+	var charge *inferTeeCharge
+	if clear := answer.Header.Get("X-Test-Clear-Usage"); clear != "" {
+		usage := &InferUsage{}
+		if err := json.Unmarshal([]byte(clear), usage); err != nil {
+			answer.Body.Close()
+			return nil, err
+		}
+		usage.ProviderChargeNanoUsd = (usage.InputTokens + usage.OutputTokens) * 1000
+		usage.ChargeNanoUsd = usage.ProviderChargeNanoUsd
+		charge = &inferTeeCharge{ChargeId: testTeeChargeId, Usage: usage}
+	}
+	if reportSigned {
+		route = request.Route
+	}
+	return &inferTeeRelayedAnswer{
+		Method:     request.Method,
+		Route:      route,
+		StatusCode: answer.StatusCode,
+		Header:     answer.Header,
+		Body:       answer.Body,
+		Charge:     func() *inferTeeCharge { return charge },
+	}, nil
+}
+
+// What the broker was asked.
+func (self *testTeeBroker) asked() ([]*inferTeePrepareRequest, []*inferTeeInvokeRequest) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.prepares), slices.Clone(self.invokes)
+}
+
+// The path's own remote-work gate, which can lapse after the router's check passed.
+type testTeeGate struct {
+	stateLock sync.Mutex
+	err       error
+	asked     int
+}
+
+// See inferTeeGate.
+func (self *testTeeGate) RemoteWork(ctx context.Context, operation ComputeRemoteOperation) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if operation != ComputeRemoteModelCallTee {
+		return errors.New("a TEE call asked for another operation")
+	}
+	self.asked += 1
+	return self.err
+}
+
+// Lapses the ticket with err from now on.
+func (self *testTeeGate) lapse(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.err = err
+}
+
+// How many times the gate was asked.
+func (self *testTeeGate) count() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.asked
+}
+
+// The charge's operation key the broker fake gives.
+var testTeeChargeId = Id{0x7e, 0xe0, 0x01}
+
+// The dispute route, recording what it was sent.
+type testTeeDisputes struct {
+	stateLock sync.Mutex
+	disputes  []*protocol.InferDispute
+}
+
+// See InferDisputeBroker.
+func (self *testTeeDisputes) Dispute(ctx context.Context, dispute *protocol.InferDispute) (*protocol.InferDisputeAnswer, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.disputes = append(self.disputes, dispute)
+	return &protocol.InferDisputeAnswer{Recorded: true}, nil
+}
+
+// What was filed.
+func (self *testTeeDisputes) filed() []*protocol.InferDispute {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.disputes)
+}
+
+// The router over the real checks and the TEE path, the two synthetic providers, and the broker fake.
+type testTeePathWorld struct {
+	t         *testing.T
+	settings  *InferSettings
+	chutes    *testChutesWorld
+	providers []*testTeeProvider
+	// the envelope format the halves name
+	envelopeId string
+	policy     *ComputePolicy
+	dialer     *testAttestDialer
+	verifier   *AttestVerifier
+	gate       *testInferPolicySource
+	pathGate   *testTeeGate
+	broker     *testTeeBroker
+	disputes   *testTeeDisputes
+	watch      *InferChargeWatch
+	direct     *testInferPath
+	engine     *testInferEngine
+	router     *inferRouter
+
+	stateLock sync.Mutex
+	received  []*testTeeReceived
+}
+
+// The world, with change made to its providers before the policy is signed over them.
+func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *testTeePathWorld {
+	t.Helper()
+	world := &testTeePathWorld{
+		t:          t,
+		settings:   DefaultInferSettings(),
+		chutes:     newTestChutesWorld(t),
+		envelopeId: testTeePathEnvelope,
+		providers: []*testTeeProvider{
+			newTestTeeProvider(t, "teeone", "synth-0001", "instance-a1", "instance-a2", "instance-a3"),
+			newTestTeeProvider(t, "teetwo", "synth-0002", "instance-b1", "instance-b2"),
+		},
+		disputes: &testTeeDisputes{},
+		direct:   &testInferPath{script: testInferAnswer("direct")},
+		engine: &testInferEngine{
+			capabilities: testInferDevice("darwin/arm64", InferDeviceClassDesktop, 64, true, InferAcceleratorGpu),
+			script:       testInferAnswer("local"),
+		},
+	}
+	world.broker = &testTeeBroker{world: world}
+	world.pathGate = &testTeeGate{}
+	if change != nil {
+		change(world)
+	}
+
+	// one synthetic platform: each provider line with the image's profile under an id of its own
+	tdx := world.chutes.tdx
+	lines := []*ComputePolicyProvider{}
+	for i, provider := range world.providers {
+		line := *tdx.provider
+		profile := *tdx.profile
+		profile.Id = fmt.Sprintf("tdx-synth-%d", i+1)
+		line.Id = provider.id
+		line.Profiles = []*ComputePolicyProfile{&profile}
+		line.Models = []*ComputePolicyModel{{Model: testTeePathModel, ProviderModelId: provider.modelId}}
+		line.Transport = provider.transport
+		if provider.unsigned {
+			line.Transport = nil
+		}
+		lines = append(lines, &line)
+	}
+	tdx.policy.Providers = lines
+	world.policy = testInferTeeAdmissionSign(t, tdx.policy)
+	tdx.policy = world.policy
+	tdx.serve()
+
+	world.dialer = newTestAttestDialer(t, http.HandlerFunc(world.serve))
+	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
+		Policy:     func() (*ComputePolicy, error) { return world.gate.PolicyCurrent() },
+		Collateral: tdx.client,
+		Dialer:     world.dialer,
+		Settings:   tdx.settings,
+		Clock:      tdx.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.verifier = verifier
+	world.gate = &testInferPolicySource{policy: world.policy, now: testAttestNow}
+	world.watch, err = NewInferChargeWatch(context.Background(), &InferChargeWatchArgs{
+		Settings: world.settings,
+		Disputes: world.disputes,
+		Clock:    tdx.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	salts, err := NewInferRunSalts(world.settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := newInferTeePath(&inferTeePathArgs{
+		Settings: world.settings,
+		Broker:   world.broker,
+		Gate:     world.pathGate,
+		Salts:    salts,
+		Verifier: func() (*AttestVerifier, error) { return world.verifier, nil },
+		Charges:  world.watch,
+		Halves:   world.half,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entries := []*InferCatalogEntry{}
+	for _, provider := range world.providers {
+		model := &protocol.InferCatalogModel{
+			Provider:        provider.id,
+			Model:           testTeePathModel,
+			Kind:            protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE,
+			Label:           string(ComputeLabelAp),
+			Efforts:         []string{string(InferEffortOff)},
+			DefaultEffort:   string(InferEffortOff),
+			ContextWindow:   32768,
+			MaxOutput:       4096,
+			Modalities:      []string{string(InferModalityText)},
+			ProviderModelId: "unsigned-catalog-id",
+		}
+		entries = append(entries, inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, world.policy))
+	}
+	checker := newInferSourceChecker(world.settings, &InferCheckSources{
+		Policy:          world.gate,
+		ModelsKey:       &testInferModelsKey{read: &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}},
+		ComputeBlock:    &testInferComputeBlock{network: DefaultComputeNetworkModels()},
+		Budgets:         &testInferBudgets{},
+		Acknowledgments: &testInferAcknowledgments{scope: InferAcknowledgmentPerson, versions: map[string]uint32{}},
+		Marks:           &testInferMarks{runs: map[Id][]string{}, bindings: map[string][]string{}},
+		Asker:           &testInferAsker{attached: map[Id]bool{}},
+	}, nil)
+	paths := &inferRemotePaths{
+		paths: map[InferCatalogKind]InferRemotePath{InferCatalogKindTee: path, InferCatalogKindDirect: world.direct},
+		errs:  map[InferCatalogKind]error{},
+	}
+	router, err := newInferRouter(&inferRouterArgs{
+		Settings:      world.settings,
+		Manifest:      testInferManifest(),
+		RemotePaths:   paths,
+		RemoteCatalog: &testInferRemoteCatalog{entries: entries},
+		Checker:       checker,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.setLocalEngine(world.engine)
+	world.router = router
+	return world
+}
+
+// The provider of id, or nil.
+func (self *testTeePathWorld) provider(id string) *testTeeProvider {
+	for _, provider := range self.providers {
+		if provider.id == id {
+			return provider
+		}
+	}
+	return nil
+}
+
+// See inferTeePathArgs.Halves: the synthetic half of each provider, with the envelope format the world names.
+func (self *testTeePathWorld) half(provider string, settings *InferSettings) (InferProviderHalf, error) {
+	if self.provider(provider) == nil {
+		return nil, newInferError(InferErrorModelRefused, "this build reaches no provider %q", provider)
+	}
+	return &testTeeHalf{provider: provider, envelope: &testTeeEnvelope{id: self.envelopeId}}, nil
+}
+
+// A request of the broker's to a provider's host, through the listener every synthetic host shares.
+func (self *testTeePathWorld) brokerRequest(ctx context.Context, method string, host string, path string, header http.Header, body []byte) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, self.dialer.server.URL+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Host = host
+	for name, values := range header {
+		request.Header[name] = values
+	}
+	return self.dialer.server.Client().Do(request)
+}
+
+// Every synthetic host's answers, by the host and path each request names.
+func (self *testTeePathWorld) serve(writer http.ResponseWriter, request *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(request.Body, 1<<20))
+	if err != nil {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	received := &testTeeReceived{host: request.Host, path: request.URL.Path, header: request.Header.Clone(), body: body}
+	var serve func(provider *testTeeProvider)
+	for _, provider := range self.providers {
+		transport := provider.transport
+		resolve := func(endpoint ComputePolicyTeeEndpoint) ComputePolicyTeeEndpoint {
+			endpoint.Path = strings.Replace(endpoint.Path, "{model}", provider.modelId, 1)
+			return endpoint
+		}
+		at := ComputePolicyTeeEndpoint{Host: request.Host, Path: request.URL.Path}
+		switch at {
+		case resolve(transport.Evidence):
+			received.endpoint = "evidence"
+			serve = func(provider *testTeeProvider) { self.serveEvidence(provider, writer, request) }
+		case resolve(transport.InstanceList):
+			received.endpoint = "instances"
+			serve = func(provider *testTeeProvider) { self.serveInstances(provider, writer) }
+		case transport.Invoke:
+			received.endpoint = "invoke"
+			serve = func(provider *testTeeProvider) { self.serveInvoke(provider, writer, request, body) }
+		case ComputePolicyTeeEndpoint{Host: provider.plainHost, Path: testTeePathPlain}:
+			received.endpoint = "plain"
+			serve = func(provider *testTeeProvider) { self.servePlain(provider, writer) }
+		default:
+			continue
+		}
+		received.provider = provider.id
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.received = append(self.received, received)
+		}()
+		serve(provider)
+		return
+	}
+	writer.WriteHeader(http.StatusNotFound)
+}
+
+// The provider's evidence for its whole instance list, bound to the device's nonce.
+func (self *testTeePathWorld) serveEvidence(provider *testTeeProvider, writer http.ResponseWriter, request *http.Request) {
+	nonce, err := hex.DecodeString(request.URL.Query().Get("nonce"))
+	if request.Method != http.MethodGet || err != nil || len(nonce) != 32 {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	response := *self.chutes
+	tdx := *self.chutes.tdx
+	response.tdx = &tdx
+	response.nonce = nonce
+	response.bodyNonce = hex.EncodeToString(nonce)
+	response.breakSignature = provider.breakEvidence
+	entries := []any{}
+	for _, instance := range provider.instances {
+		response.instanceId = instance.id
+		response.e2eKey = instance.publicKey()
+		response.reportE2eKey = response.e2eKey
+		entries = append(entries, response.entry())
+	}
+	json.NewEncoder(writer).Encode(map[string]any{"evidence": entries, "failed_instance_ids": []string{}, "excluded_instance_ids": []string{}})
+}
+
+// The provider's authenticated instance endpoint: each instance's key and a fresh one-use nonce.
+func (self *testTeePathWorld) serveInstances(provider *testTeeProvider, writer http.ResponseWriter) {
+	instances := []map[string]any{}
+	for _, instance := range provider.instances {
+		instances = append(instances, map[string]any{
+			"instance_id":    instance.id,
+			"e2e_public_key": base64.StdEncoding.EncodeToString(instance.publicKey()),
+			"nonces":         []string{instance.mintNonce()},
+			"load_hint":      0.25,
+		})
+	}
+	json.NewEncoder(writer).Encode(map[string]any{"instances": instances})
+}
+
+// The provider's TEE route: the instance the headers name opens the envelope under the nonce, once, and answers in
+// sealed frames, with its usage sealed and in the clear.
+func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http.ResponseWriter, request *http.Request, envelope []byte) {
+	instance := provider.instance(request.Header.Get("x-instance-id"))
+	nonce := request.Header.Get("x-e2e-nonce")
+	if request.Method != http.MethodPost || request.Header.Get("x-chute-id") != provider.modelId || instance == nil || !instance.useNonce(nonce) {
+		writer.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if provider.busy[instance.id] {
+		writer.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	responseKey, plain, err := instance.open(nonce, envelope)
+	if err != nil {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	body := &testTeeBody{}
+	if err := json.Unmarshal(plain, body); err != nil || body.Model != provider.modelId || len(body.Messages) == 0 ||
+		body.Messages[0].Role != string(InferRoleSystem) || !testTeeSaltLine.MatchString(body.Messages[0].Content) {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	func() {
+		provider.stateLock.Lock()
+		defer provider.stateLock.Unlock()
+		provider.opened = append(provider.opened, string(plain))
+	}()
+	aead, err := testTeeAead(responseKey, nonce, "response")
+	if err != nil {
+		writer.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	clear, _ := json.Marshal(provider.clearUsage)
+	writer.Header().Set("X-Test-Clear-Usage", string(clear))
+	writer.WriteHeader(http.StatusOK)
+	frames := &testTeeFrameWriter{writer: writer, aead: aead}
+	frames.frame(testTeeFrameInit, nil)
+	for i, text := range provider.answer {
+		line, _ := json.Marshal(&testTeeAnswerLine{Text: text})
+		frames.frame(testTeeFrameData, append(line, '\n'))
+		if i == 0 && provider.stall != nil {
+			if flusher, ok := writer.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			select {
+			case <-request.Context().Done():
+				close(provider.stall)
+			case <-time.After(testInferWait):
+				self.t.Errorf("%s's stalled answer was still open %s on", provider.id, testInferWait)
+			}
+			return
+		}
+	}
+	last, _ := json.Marshal(&testTeeAnswerLine{Usage: provider.sealedUsage, Done: true})
+	frames.frame(testTeeFrameData, append(last, '\n'))
+	if !provider.truncate {
+		frames.frame(testTeeFrameEnd, nil)
+	}
+}
+
+// The provider's plain route, outside its TEE: it answers in the clear.
+func (self *testTeePathWorld) servePlain(provider *testTeeProvider, writer http.ResponseWriter) {
+	clear, _ := json.Marshal(provider.clearUsage)
+	writer.Header().Set("X-Test-Clear-Usage", string(clear))
+	writer.WriteHeader(http.StatusOK)
+	line, _ := json.Marshal(&testTeeAnswerLine{Text: "an answer from outside the TEE", Usage: &provider.clearUsage, Done: true})
+	writer.Write(append(line, '\n'))
+}
+
+// Every request the synthetic hosts received.
+func (self *testTeePathWorld) requests() []*testTeeReceived {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.received)
+}
+
+// The endpoints of provider's that received requests, in order.
+func (self *testTeePathWorld) endpointsOf(provider string) []string {
+	endpoints := []string{}
+	for _, received := range self.requests() {
+		if received.provider == provider {
+			endpoints = append(endpoints, received.endpoint)
+		}
+	}
+	return endpoints
+}
+
+// A request for the model of provider, the prompt its one message.
+func (self *testTeePathWorld) request(provider string) *InferRequest {
+	return &InferRequest{
+		Model:    provider + "-" + testTeePathModel + "-" + string(InferEffortOff),
+		Messages: []*InferMessage{{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: testTeePathPrompt}}}},
+	}
+}
+
+// The world's policy at the next version, signed, for a test to make current.
+func (self *testTeePathWorld) newerPolicy(t *testing.T) *ComputePolicy {
+	t.Helper()
+	newer := *self.policy
+	newer.Version += 1
+	return testInferTeeAdmissionSign(t, &newer)
+}
+
+// Infers the model of provider through the router, draining the stream: its events, and the stream's terminal error,
+// nil for end.
+func (self *testTeePathWorld) infer(t *testing.T, provider string) ([]*InferEvent, error) {
+	t.Helper()
+	events, err := self.router.Infer(context.Background(), self.request(provider))
+	if err != nil {
+		return nil, err
+	}
+	all := testInferDrain(t, events)
+	if last := all[len(all)-1]; last.Kind == InferEventError {
+		return all, last.Error
+	}
+	return all, nil
+}
+
+// Fails unless nothing past the prepare left the device: no invoke, no request at any invoke or plain route, no prompt
+// in any request, and no other path, model or provider reached.
+func (self *testTeePathWorld) requireNothingSent(t *testing.T, events []*InferEvent) {
+	t.Helper()
+	if _, invokes := self.broker.asked(); len(invokes) != 0 {
+		t.Fatalf("%d invokes after a failed admission", len(invokes))
+	}
+	self.requireNoPromptOutside(t)
+	for _, received := range self.requests() {
+		if received.endpoint == "invoke" || received.endpoint == "plain" {
+			t.Fatalf("%s's %s route received a request", received.provider, received.endpoint)
+		}
+	}
+	for _, event := range events {
+		if event.Kind == InferEventAttestation || event.Kind == InferEventText {
+			t.Fatalf("a %s event from a call that sent nothing", event.Kind)
+		}
+	}
+	self.requireNoOtherPath(t)
+}
+
+// Fails where the prompt appears in any request a synthetic host received: only an instance that opened an envelope
+// reads it.
+func (self *testTeePathWorld) requireNoPromptOutside(t *testing.T) {
+	t.Helper()
+	for _, received := range self.requests() {
+		if bytes.Contains(received.body, []byte(testTeePathPrompt)) {
+			t.Fatalf("%s's %s route received the prompt in the clear", received.provider, received.endpoint)
+		}
+	}
+}
+
+// Fails where the direct path or the local engine was called.
+func (self *testTeePathWorld) requireNoOtherPath(t *testing.T) {
+	t.Helper()
+	if 0 < len(self.direct.called()) || 0 < len(self.engine.called()) {
+		t.Fatal("a TEE call reached another path")
+	}
+}
+
+// The events of kind.
+func testTeeEventsOf(events []*InferEvent, kind InferEventKind) []*InferEvent {
+	found := []*InferEvent{}
+	for _, event := range events {
+		if event.Kind == kind {
+			found = append(found, event)
+		}
+	}
+	return found
+}
+
+// A TEE model in a signed test policy runs through the router: the device reads its provider's evidence over its own
+// TLS from the pinned host, takes prepare's key and nonce for an instance that evidence lists and binds, seals to it,
+// and the broker relays to the signed route with the signed headers. The attestation event comes before the first
+// token, the answer opens to its authenticated end, the usage shown is the sealed usage with the broker's charge, and a
+// charge within the tolerance raises nothing. The second provider, alongside in the same policy, serves its own call on
+// its own transport the same way, and neither call reaches the other provider, another route or another path.
+func TestTeePathServesSignedModelsOfTwoProvidersThroughTheRouter(t *testing.T) {
+	world := newTestTeePathWorld(t, nil)
+	for _, id := range []string{"teeone", "teetwo"} {
+		provider := world.provider(id)
+		before := len(world.requests())
+		events, err := world.infer(t, id)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		attestations := testTeeEventsOf(events, InferEventAttestation)
+		texts := testTeeEventsOf(events, InferEventText)
+		if len(attestations) != 1 || len(texts) == 0 || slices.Index(events, attestations[0]) > slices.Index(events, texts[0]) {
+			t.Fatalf("%s: the attestation did not come once, before the first token", id)
+		}
+		answer := ""
+		for _, text := range texts {
+			answer += text.Text
+		}
+		if answer != strings.Join(provider.answer, "") {
+			t.Fatalf("%s answered %q", id, answer)
+		}
+		_, invokes := world.broker.asked()
+		invoke := invokes[len(invokes)-1]
+		attest := attestations[0].Attest
+		instance := provider.instance(invoke.InstanceId)
+		if instance == nil {
+			t.Fatalf("%s: the call went to an instance the provider does not list", id)
+		}
+		key := sha256.Sum256(instance.publicKey())
+		if attest.GetProvider() != id || attest.GetProviderModelId() != provider.modelId || attest.GetInstanceId() != invoke.InstanceId ||
+			!bytes.Equal(attest.GetKeySha256(), key[:]) || attest.GetPolicyVersion() != world.policy.Version {
+			t.Fatalf("%s: the attestation does not name the verified instance and its key", id)
+		}
+		if invoke.Method != http.MethodPost || invoke.Route != provider.transport.Invoke ||
+			!slices.Equal(invoke.Headers, provider.transport.InvokeHeaders) || invoke.ProviderModelId != provider.modelId ||
+			invoke.Name != id+"-"+testTeePathModel+"-off" || !invoke.Stream {
+			t.Fatalf("%s: the invoke did not take the signed route and headers", id)
+		}
+		if instance.useNonce(invoke.Nonce) {
+			t.Fatalf("%s: the call's one-use nonce was not prepare's for the chosen instance, or was not used", id)
+		}
+		opened := provider.openedBodies()
+		if len(opened) == 0 || !strings.Contains(opened[len(opened)-1], testTeePathPrompt) {
+			t.Fatalf("%s: the chosen instance did not open the prompt", id)
+		}
+		usages := testTeeEventsOf(events, InferEventUsage)
+		if len(usages) != 1 {
+			t.Fatalf("%s: %d usage events", id, len(usages))
+		}
+		usage := usages[0].Usage
+		if usage.InputTokens != provider.sealedUsage.InputTokens || usage.OutputTokens != provider.sealedUsage.OutputTokens ||
+			usage.ChargeNanoUsd != (provider.clearUsage.InputTokens+provider.clearUsage.OutputTokens)*1000 {
+			t.Fatalf("%s: the usage shown is %+v", id, usage)
+		}
+		endpoints := []string{}
+		for _, received := range world.requests()[before:] {
+			if received.provider != id {
+				t.Fatalf("%s's call reached %s's %s route", id, received.provider, received.endpoint)
+			}
+			endpoints = append(endpoints, received.endpoint)
+		}
+		if !slices.Equal(endpoints, []string{"evidence", "instances", "invoke"}) {
+			t.Fatalf("%s: the call reached %v", id, endpoints)
+		}
+	}
+	if asked := world.dialer.asked(); !slices.Equal(asked, []string{"evidence.teeone.test:443", "evidence.teetwo.test:443"}) {
+		t.Fatalf("the device's own TLS addressed %v", asked)
+	}
+	world.requireNoPromptOutside(t)
+	world.requireNoOtherPath(t)
+	world.watch.Wait()
+	if 0 < len(world.watch.Mismatches()) || 0 < len(world.disputes.filed()) {
+		t.Fatal("a charge within the tolerance raised charge_mismatch")
+	}
+}
+
+// A prepare whose keys cover fewer than half of the instances the device's own evidence lists refuses tee_unverified,
+// and nothing is sealed or sent.
+func TestTeePathRefusesPrepareBelowHalfTheList(t *testing.T) {
+	world := newTestTeePathWorld(t, nil)
+	world.broker.keep = 1
+	events, err := world.infer(t, "teeone")
+	refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if !strings.Contains(refused.Message, "covers 1 of 3") {
+		t.Fatalf("refused with %q", refused.Message)
+	}
+	world.requireNothingSent(t, events)
+}
+
+// A broker that swaps in keys of its own, which no instance's evidence binds, gets tee_unverified, and nothing is sealed
+// to its keys.
+func TestTeePathRefusesKeysNoEvidenceBinds(t *testing.T) {
+	world := newTestTeePathWorld(t, nil)
+	world.broker.swapKeys = true
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorTeeUnverified)
+	world.requireNothingSent(t, events)
+}
+
+// Evidence whose signatures do not verify refuses tee_unverified, naming the failed checks, and nothing is sent.
+func TestTeePathRefusesInvalidEvidence(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").breakEvidence = true
+	})
+	events, err := world.infer(t, "teeone")
+	refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if !strings.Contains(refused.Message, "verified 0 of 3") {
+		t.Fatalf("refused with %q", refused.Message)
+	}
+	world.requireNothingSent(t, events)
+}
+
+// An answer the broker relayed from another route than the signed invoke route is tee_unverified before any of it is
+// read, and the call moves nowhere else: one invoke, no other provider, path or model.
+func TestTeePathRefusesAnAnswerFromAnotherRoute(t *testing.T) {
+	world := newTestTeePathWorld(t, nil)
+	world.broker.offRoute = true
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if _, invokes := world.broker.asked(); len(invokes) != 1 {
+		t.Fatalf("%d invokes", len(invokes))
+	}
+	if len(testTeeEventsOf(events, InferEventAttestation)) != 0 || len(testTeeEventsOf(events, InferEventText)) != 0 {
+		t.Fatal("an answer from another route reached the caller")
+	}
+	world.requireNoPromptOutside(t)
+	world.requireNoOtherPath(t)
+	if 0 < len(world.endpointsOf("teetwo")) {
+		t.Fatal("the call reached the other provider")
+	}
+}
+
+// An answer from another route that the broker reports as the signed one does not open under the call's envelope:
+// tee_unverified, no attestation and no token, and nothing else tried.
+func TestTeePathRefusesAnAnswerThatDoesNotOpen(t *testing.T) {
+	world := newTestTeePathWorld(t, nil)
+	world.broker.offRoute = true
+	world.broker.reportSigned = true
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if len(testTeeEventsOf(events, InferEventAttestation)) != 0 || len(testTeeEventsOf(events, InferEventText)) != 0 {
+		t.Fatal("an answer that does not open reached the caller")
+	}
+	if _, invokes := world.broker.asked(); len(invokes) != 1 {
+		t.Fatalf("%d invokes", len(invokes))
+	}
+	if !slices.Equal(world.endpointsOf("teeone"), []string{"evidence", "instances", "plain"}) {
+		t.Fatalf("the call reached %v", world.endpointsOf("teeone"))
+	}
+	world.requireNoPromptOutside(t)
+	world.requireNoOtherPath(t)
+}
+
+// An answer cut before the envelope's sealed end fails tee_unverified once the cut shows, though its tokens came.
+func TestTeePathRefusesAnAnswerCutBeforeItsEnd(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").truncate = true
+	})
+	_, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorTeeUnverified)
+	world.requireNoOtherPath(t)
+}
+
+// TEEP-5's vector: the broker's charge, made from clear usage 5% over the usage sealed inside the ciphertext, raises
+// charge_mismatch and files the dispute with both counts.
+func TestTeePathChecksTheChargeAgainstTheSealedUsage(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").clearUsage = InferUsage{InputTokens: 1000, OutputTokens: 2100}
+	})
+	events, err := world.infer(t, "teeone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usages := testTeeEventsOf(events, InferEventUsage); len(usages) != 1 || usages[0].Usage.OutputTokens != 2000 {
+		t.Fatal("the usage shown is not the sealed usage")
+	}
+	world.watch.Wait()
+	mismatches := world.watch.Mismatches()
+	if len(mismatches) != 1 || mismatches[0].Device.OutputTokens != 2000 || mismatches[0].Charged.OutputTokens != 2100 ||
+		mismatches[0].Provider != "teeone" {
+		t.Fatalf("mismatches %+v", mismatches)
+	}
+	if filed := world.disputes.filed(); len(filed) != 1 || !bytes.Equal(filed[0].GetChargeId(), testTeeChargeId.Bytes()) {
+		t.Fatal("no dispute filed with the charge's id")
+	}
+}
+
+// A signed policy whose TEE provider pins no transport, as one signed before readers of the descriptor shipped, leaves
+// its models refused tee_unverified before the device reads any evidence or asks the broker anything.
+func TestTeePathRefusesAProviderWithoutASignedTransport(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").unsigned = true
+	})
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if prepares, _ := world.broker.asked(); 0 < len(prepares) || 0 < len(world.requests()) || 0 < len(world.dialer.asked()) {
+		t.Fatal("a call with no signed transport left the device")
+	}
+	world.requireNothingSent(t, events)
+}
+
+// A provider half whose envelope is not the format the policy pins refuses tee_unverified before anything leaves.
+func TestTeePathRefusesAnEnvelopeThePolicyDoesNotPin(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.envelopeId = "other-envelope-v1"
+	})
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if 0 < len(world.requests()) || 0 < len(world.dialer.asked()) {
+		t.Fatal("a call with another envelope left the device")
+	}
+	world.requireNothingSent(t, events)
+}
+
+// A remote-work ticket that lapsed after the router's checks passed refuses the call at the path, before anything
+// leaves the device.
+func TestTeePathRefusesWithoutARemoteWorkTicket(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.pathGate.err = errors.New("the remote-work ticket lapsed")
+	})
+	events, err := world.infer(t, "teeone")
+	refused := testInferErrorOf(t, err, InferErrorModelRefused)
+	if refused.Reason != InferRefusedRulePolicy || world.pathGate.count() != 1 {
+		t.Fatalf("refused %q under %q after %d asks", refused.Message, refused.Reason, world.pathGate.count())
+	}
+	if 0 < len(world.requests()) || 0 < len(world.dialer.asked()) {
+		t.Fatal("a call without a ticket left the device")
+	}
+	world.requireNothingSent(t, events)
+}
+
+// Without a registered client of the broker's TEE routes, the registered TEE path does not construct, and the router
+// refuses the kind before any evidence read or prompt leaves.
+func TestTeePathDoesNotConstructWithoutABrokerClient(t *testing.T) {
+	if inferTeeBrokerRegistration != nil {
+		t.Skip("this build registers a TEE broker client")
+	}
+	if _, err := newSidecarInferTeePath(nil, DefaultInferSettings()); !errors.Is(err, errInferTeeNoBroker) {
+		t.Fatalf("constructed without a broker client: %v", err)
+	}
+	registrations := slices.DeleteFunc(slices.Clone(inferRemotePathRegistrations), func(registration *inferRemotePathRegistration) bool {
+		return registration.kind != InferCatalogKindTee
+	})
+	if len(registrations) != 1 {
+		t.Fatal("no TEE path is registered")
+	}
+	path, refused := newInferRemotePaths(nil, DefaultInferSettings(), registrations).path(InferCatalogKindTee)
+	if path != nil || refused == nil || refused.Code != InferErrorModelRefused || !strings.Contains(refused.Message, errInferTeeNoBroker.Error()) {
+		t.Fatalf("the router's TEE kind answered %v", refused)
+	}
+}
+
+// An instance that answers at capacity moves the call to the next verified instance of the same selection, sealed afresh
+// to that instance's own key and nonce, on the signed route: the call is served by the one instance that was not busy,
+// its attestation the only one the caller sees.
+func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true}
+	})
+	events, err := world.infer(t, "teeone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, invokes := world.broker.asked()
+	instances := []string{}
+	for _, invoke := range invokes {
+		if invoke.Route != world.provider("teeone").transport.Invoke || slices.Contains(instances, invoke.InstanceId) {
+			t.Fatal("a move left the signed route or went to an instance twice")
+		}
+		instances = append(instances, invoke.InstanceId)
+	}
+	if len(instances) == 0 || 3 < len(instances) || instances[len(instances)-1] != "instance-a3" {
+		t.Fatalf("the call went to %v", instances)
+	}
+	attestations := testTeeEventsOf(events, InferEventAttestation)
+	if len(attestations) != 1 || attestations[0].Attest.GetInstanceId() != "instance-a3" {
+		t.Fatal("the caller did not see the serving instance's attestation alone")
+	}
+	world.requireNoPromptOutside(t)
+	world.requireNoOtherPath(t)
+	if 0 < len(world.endpointsOf("teetwo")) {
+		t.Fatal("a move reached the other provider")
+	}
+}
+
+// With every instance of the selection at capacity the call ends capacity after trying each once, and nothing moves to
+// another provider, route or path.
+func TestTeePathEndsCapacityWhenEveryInstanceIsBusy(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
+	})
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorCapacity)
+	_, invokes := world.broker.asked()
+	instances := []string{}
+	for _, invoke := range invokes {
+		if slices.Contains(instances, invoke.InstanceId) {
+			t.Fatal("the call went to an instance twice")
+		}
+		instances = append(instances, invoke.InstanceId)
+	}
+	if len(instances) != 3 {
+		t.Fatalf("the call went to %v", instances)
+	}
+	if len(testTeeEventsOf(events, InferEventAttestation)) != 0 || len(testTeeEventsOf(events, InferEventText)) != 0 {
+		t.Fatal("a busy instance's answer reached the caller")
+	}
+	world.requireNoPromptOutside(t)
+	world.requireNoOtherPath(t)
+	if 0 < len(world.endpointsOf("teetwo")) {
+		t.Fatal("the call reached the other provider")
+	}
+}
+
+// A remote-work ticket that lapses while prepare is out refuses the call at the send, where the path asks the gate
+// again, before anything is sealed or sent.
+func TestTeePathRechecksTheTicketAtTheSend(t *testing.T) {
+	world := newTestTeePathWorld(t, nil)
+	world.broker.onPrepare = func() {
+		world.pathGate.lapse(errors.New("the remote-work ticket lapsed"))
+	}
+	events, err := world.infer(t, "teeone")
+	refused := testInferErrorOf(t, err, InferErrorModelRefused)
+	if refused.Reason != InferRefusedRulePolicy || world.pathGate.count() != 2 {
+		t.Fatalf("refused %q under %q after %d asks", refused.Message, refused.Reason, world.pathGate.count())
+	}
+	world.requireNothingSent(t, events)
+}
+
+// A policy replaced while prepare is out refuses the call tee_unverified before anything is sealed: the selection was
+// admitted under a policy that is no longer the current one.
+func TestTeePathRefusesAPolicyReplacedBeforeTheSend(t *testing.T) {
+	world := newTestTeePathWorld(t, nil)
+	newer := world.newerPolicy(t)
+	world.broker.onPrepare = func() {
+		world.gate.setPolicy(newer, nil)
+	}
+	events, err := world.infer(t, "teeone")
+	refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if !strings.Contains(refused.Message, "no longer current") {
+		t.Fatalf("refused with %q", refused.Message)
+	}
+	world.requireNothingSent(t, events)
+}
+
+// The send checks the exact signed policy again at each instance it moves to: a policy replaced after the first
+// instance answered at capacity refuses the call tee_unverified before anything is sealed to the next.
+func TestTeePathRechecksThePolicyAtEachMove(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
+	})
+	newer := world.newerPolicy(t)
+	world.broker.onInvoke = func() {
+		world.gate.setPolicy(newer, nil)
+	}
+	events, err := world.infer(t, "teeone")
+	refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
+	if !strings.Contains(refused.Message, "no longer current") {
+		t.Fatalf("refused with %q", refused.Message)
+	}
+	if _, invokes := world.broker.asked(); len(invokes) != 1 {
+		t.Fatalf("%d invokes", len(invokes))
+	}
+	if len(testTeeEventsOf(events, InferEventAttestation)) != 0 || len(testTeeEventsOf(events, InferEventText)) != 0 {
+		t.Fatal("a busy instance's answer reached the caller")
+	}
+	world.requireNoPromptOutside(t)
+	world.requireNoOtherPath(t)
+}
+
+// An answer that seals no usage is shown with the broker's charge alone, and the charge is checked as against an answer
+// that served nothing: a charge past the tolerance raises charge_mismatch.
+func TestTeePathChecksAChargeAgainstAnAnswerThatSealedNoUsage(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").sealedUsage = nil
+	})
+	events, err := world.infer(t, "teeone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	usages := testTeeEventsOf(events, InferEventUsage)
+	if len(usages) != 1 || usages[0].Usage.InputTokens != 0 || usages[0].Usage.OutputTokens != 0 || usages[0].Usage.ChargeNanoUsd == 0 {
+		t.Fatal("the usage shown is not the broker's charge alone")
+	}
+	world.watch.Wait()
+	if mismatches := world.watch.Mismatches(); len(mismatches) != 1 || mismatches[0].Device.OutputTokens != 0 ||
+		mismatches[0].Charged.OutputTokens != 2030 {
+		t.Fatalf("mismatches %+v", mismatches)
+	}
+}
+
+// A caller that cancels mid-answer ends the call canceled, and the path lets go of the provider's answer: the TEE
+// route's request ends with the call, and nothing moves elsewhere.
+func TestTeePathLetsGoOfTheAnswerWhenTheCallerCancels(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").stall = make(chan struct{})
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, err := world.router.Infer(ctx, world.request("teeone"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for first := false; !first; {
+		select {
+		case event, ok := <-events:
+			if !ok || event.Kind == InferEventError {
+				t.Fatalf("the call ended before its first token: %v", event)
+			}
+			first = event.Kind == InferEventText
+		case <-time.After(testInferWait):
+			t.Fatal("no first token")
+		}
+	}
+	cancel()
+	all := testInferDrain(t, events)
+	if len(all) == 0 || all[len(all)-1].Kind != InferEventError || all[len(all)-1].Error.Code != InferErrorCanceled {
+		t.Fatalf("the call ended with %v", all)
+	}
+	select {
+	case <-world.provider("teeone").stall:
+	case <-time.After(testInferWait):
+		t.Fatal("the TEE route's request outlived the call")
+	}
+	if _, invokes := world.broker.asked(); len(invokes) != 1 {
+		t.Fatalf("%d invokes", len(invokes))
+	}
+	world.requireNoOtherPath(t)
+	if 0 < len(world.endpointsOf("teetwo")) {
+		t.Fatal("the call reached the other provider")
+	}
+}
+
+// The call's choice among verified instances follows their load hints within the bound: an instance the hints make far
+// busier keeps the bound's share, and a ratio of 1 or none chooses uniformly; every order holds each instance once.
+func TestTeePathWeightsItsChoiceByLoadWithinItsBound(t *testing.T) {
+	idle := &inferTeeVerifiedInvocation{instanceId: "idle", loadHint: 0}
+	busy := &inferTeeVerifiedInvocation{instanceId: "busy", loadHint: 1e9}
+	half := &inferTeeVerifiedInvocation{instanceId: "half", loadHint: 1}
+	const draws = 3000
+	for _, test := range []struct {
+		why         string
+		invocations []*inferTeeVerifiedInvocation
+		ratio       float64
+		// about how many draws put the first invocation first
+		want int
+	}{
+		{why: "hints past the bound", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 2, want: 2000},
+		{why: "hints within the bound", invocations: []*inferTeeVerifiedInvocation{idle, half}, ratio: 4, want: 2000},
+		{why: "a ratio of 1", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 1, want: 1500},
+		{why: "no ratio", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 0, want: 1500},
+	} {
+		first := 0
+		for range draws {
+			order, err := inferTeeWeightedOrder(test.invocations, test.ratio, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(order) != len(test.invocations) || order[0] == order[1] {
+				t.Fatalf("%s: an order that is not the selection's", test.why)
+			}
+			if order[0] == test.invocations[0] {
+				first += 1
+			}
+		}
+		// about 7 standard deviations of the count either way
+		if first < test.want-200 || test.want+200 < first {
+			t.Fatalf("%s: the first instance led %d of %d orders, want about %d", test.why, first, draws, test.want)
+		}
+	}
+	if order, err := inferTeeWeightedOrder(nil, 2, rand.Reader); err != nil || len(order) != 0 {
+		t.Fatal("an empty selection ordered")
+	}
+	if _, err := inferTeeWeightedOrder([]*inferTeeVerifiedInvocation{idle, busy}, 2, bytes.NewReader(nil)); err == nil {
+		t.Fatal("an order drawn without randomness")
+	}
+}
