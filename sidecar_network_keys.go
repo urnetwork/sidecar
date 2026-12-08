@@ -16,6 +16,8 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Builds network group-client arguments from this sidecar's identity, signer, keychain, clock and settings.
@@ -88,7 +90,7 @@ func (self *Sidecar) MlsEngineArgs(admissionSha256 []byte, check MlsCredentialCh
 	if networkId == nil || identity == nil || self.instance == nil {
 		return nil, fmt.Errorf("%w: mls needs an enrolled network", errInvalidSettings)
 	}
-	if len(admissionSha256) != sha256.Size || len(identity.IdentityPublicKey) != ed25519.PublicKeySize {
+	if len(admissionSha256) != sha256.Size || len(identity.IdentityPublicKey) != bridge.SigningPublicKeyByteCount {
 		return nil, fmt.Errorf("%w: mls needs the admission's hash and the identity key", errInvalidSettings)
 	}
 	return &MlsEngineArgs{
