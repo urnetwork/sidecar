@@ -26,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -303,6 +304,7 @@ type harnessStreamBlock struct {
 // The response as it streams: its blocks, its usage and its charge.
 type harnessStream struct {
 	agent       *harnessAgent
+	receipt     *harnessTurnReceipt
 	model       string
 	provider    string
 	label       ComputeLabel
@@ -356,7 +358,9 @@ func (self *harnessStream) start() {
 	}
 	self.started = true
 	if !self.silent {
-		self.agent.emit(NewHarnessMessageStartEvent(self.message(HarnessPiStopPending, "")))
+		start := NewHarnessMessageStartEvent(self.message(HarnessPiStopPending, ""))
+		start.turnReceipt = self.receipt
+		self.agent.emit(start)
 	}
 }
 
@@ -495,6 +499,7 @@ func (self *harnessStream) finalStopReason(failure *InferError, aborted bool, ha
 type harnessTurnCall struct {
 	request   *InferRequest
 	selection *InferCatalogResolution
+	receipt   *harnessTurnReceipt
 }
 
 // Resolves the current model and renders one request from the turn's journaled context.
@@ -514,19 +519,30 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if self.spec.Budget != nil {
 		budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
-	request, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: runId, InputNodeId: leafNodeId,
-		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget})
+	args := &HarnessRenderArgs{RunId: runId, InputNodeId: leafNodeId,
+		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget}
+	journal, nativeJournal := self.harness.journal.(*harnessSessionJournal)
+	router, nativeRouter := self.harness.router.(*harnessSidecarRouter)
+	var receipt *harnessTurnReceipt
+	var request *InferRequest
+	if runtime.GOARCH != "wasm" && nativeRouter && router != nil && nativeJournal && journal.recorder != nil &&
+		journal.recorder.harness.Load() == self.harness && self.harness.observer != nil {
+		receipt = &harnessTurnReceipt{journal: journal, runId: runId, agentId: agentId}
+		request, err = journal.renderTurn(args, receipt)
+	} else {
+		request, err = self.harness.journal.Render(ctx, args)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("the context did not render, so nothing was sent: %w", err)
 	}
-	if _, native := self.harness.journal.(*harnessSessionJournal); !native {
+	if !nativeJournal {
 		// Injected journals can return a request independently of the render parameters.
 		request.Model = model
 		request.RunId = &runId
 		request.AgentId = &agentId
 		request.Budget = budget
 	}
-	return &harnessTurnCall{request: request, selection: resolution}, nil, nil
+	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 
 // One call: the request rendered from the journal, sent through the router, its stream turned into Pi's events; the
@@ -545,29 +561,43 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	if refused != nil || fatal != nil {
 		return nil, refused, fatal
 	}
-	request, resolution := prepared.request, prepared.selection
+	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	var observed *inferDispatchedCall
+	if receipt != nil {
+		observed = &receipt.dispatched
+	}
 	model := request.Model
 	maxOutput := int64(request.MaxOutput)
 	if maxOutput == 0 {
 		maxOutput = resolution.Entry.MaxOutput
 	}
-	stream := &harnessStream{agent: self, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
+	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	var failure *InferError
-	err := self.inferWithWork(ctx, request, "working on a turn", func(event *InferEvent) {
+	err := self.inferWithObservedWork(ctx, request, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
+			if receipt != nil {
+				receipt.ended = true
+			}
 		case InferEventError:
 			failure = event.Error
 			if failure == nil {
 				failure = newInferError(InferErrorEngineFailed, "the call failed")
 			}
 		default:
+			if event.Kind == InferEventAttestation && receipt != nil {
+				receipt.attestation = event.Attest
+			}
 			stream.take(event)
 		}
-	})
+	}, observed)
 	if err != nil {
 		return nil, inferErrorOf(err), nil
+	}
+	if receipt != nil && stream.actualUsage != nil {
+		usage := *stream.actualUsage
+		receipt.usage = &usage
 	}
 	response := &harnessResponseUsage{Call: stream.actualUsage, ContextWindow: uint64(max(resolution.Entry.ContextWindow, 0)),
 		Billing: harnessMeterBilling(resolution.Entry)}
@@ -584,7 +614,11 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		// the failed call's partial output is kept beside the leaf, off the context's path
 		self.journalAside(partial)
 		if stream.started {
-			self.emit(NewHarnessMessageEndEvent(partial))
+			end := NewHarnessMessageEndEvent(partial)
+			end.turnReceipt = receipt
+			self.emit(end)
+		} else if receipt != nil && stream.actualUsage != nil {
+			receipt.journal.recorder.abandonTurnReceipt(receipt)
 		}
 		return nil, failure, nil
 	}
@@ -592,13 +626,27 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	stream.start()
 	message := stream.message(stopReason, "")
 	message.object.set(harnessResponseUsageMember, response)
-	if _, err := self.journalMessage(ctx, message, false, ""); err != nil {
+	journalCtx := ctx
+	if receipt != nil {
+		journalCtx = context.WithValue(ctx, harnessTurnAppendKey{}, receipt)
+	}
+	entry, err := self.journalMessage(journalCtx, message, false, "")
+	if err != nil {
 		if hasTools {
 			self.emitResponseUsage(model, response, nil)
 		}
+		if receipt != nil {
+			receipt.journal.recorder.abandonTurnReceipt(receipt)
+		}
 		return nil, nil, err
 	}
-	self.emit(NewHarnessMessageEndEvent(message))
+	if receipt != nil && receipt.output != nil && (entry != receipt.outputEntry || entry.Id() != receipt.outputKey) {
+		receipt.output = nil
+		receipt.context.OutputNodeIds = nil
+	}
+	end := NewHarnessMessageEndEvent(message)
+	end.turnReceipt = receipt
+	self.emit(end)
 	return message, nil, nil
 }
 

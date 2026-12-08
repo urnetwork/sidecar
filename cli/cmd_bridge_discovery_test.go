@@ -45,6 +45,7 @@ func TestUrBridgeDiscoveryCommandsParse(t *testing.T) {
 }
 
 // The listing names each device's share, why a service is withheld, what is published and what each host gives.
+// Turning discovery off prints the command to hide the whole device from the listeners list.
 func TestUrBridgeDevicesPrints(t *testing.T) {
 	stdout := &bytes.Buffer{}
 	cli := &urCli{stdout: stdout}
@@ -63,5 +64,16 @@ func TestUrBridgeDevicesPrints(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("the listing lacks %q:\n%s", want, text)
 		}
+	}
+
+	daemon := &testUrBridgeDaemon{}
+	offCli, offStdout, offStderr := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodBridgeDiscovery, false, func(int) (any, error) {
+		return &sidecar.DaemonBridgeDevicesReply{}, nil
+	}))
+	if code := offCli.main(t.Context(), []string{"ur", "bridge", "discovery", "off"}); code != urExitOk {
+		t.Fatalf("discovery off: exit %d, stderr %q", code, offStderr.String())
+	}
+	if printed := offStdout.String(); !strings.Contains(printed, "ur listeners hide device") || strings.Contains(printed, "ur listeners hide --device") {
+		t.Errorf("discovery off printed the wrong hide command: %q", printed)
 	}
 }
