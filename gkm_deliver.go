@@ -309,6 +309,12 @@ func (self *gkmGroupManager) ownStagedWinner(state GkmAuthView, winner []byte, s
 // generation 1. Returns once every one stands at gkm, this call's or an earlier try's.
 func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthView, groupId Id, key *EvsRepoKey, targets []*gkmDeliveryTarget) error {
 	client := self.client
+	// Resuming with a held key can reach staging without a new Form or Rotate check.
+	if configRowEnclave(state.SidecarRow(client.args.SidecarId)) && slices.ContainsFunc(targets, func(target *gkmDeliveryTarget) bool {
+		return target.kind != gkmDeliveryTargetRecovery
+	}) {
+		return fmt.Errorf("%w: an agents' enclave cannot sign a staged wrap", ErrGkmNotWriter)
+	}
 	wrapItems := []*gkmStagedItem{}
 	recoveryItems := []*gkmStagedItem{}
 	yield := client.newYield()
@@ -574,9 +580,10 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 	if err != nil {
 		return nil, err
 	}
-	// the deliverer: a holder, or covered, standing and not read_only
+	// A deliverer needs standing, signing authority and a key, directly or through a Delegation.
 	selfRow := state.SidecarRow(client.args.SidecarId)
-	if !gkmRowStanding(selfRow) || gkmRowReadOnly(selfRow) || !gkmHolderOrCovered(state, holders, self.repoId, client.args.SidecarId, at) {
+	if !gkmRowStanding(selfRow) || gkmRowReadOnly(selfRow) || configRowEnclave(selfRow) ||
+		!gkmHolderOrCovered(state, holders, self.repoId, client.args.SidecarId, at) {
 		return nil, nil
 	}
 	return &gkmLateDelivery{state: state, pins: pins, top: top, at: at, holders: holders}, nil

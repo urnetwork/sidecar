@@ -25,13 +25,13 @@ func TestHarnessAncestorReadsTheCallersAncestry(t *testing.T) {
 		t.Fatal("a caller with no run among its ancestors reads as under a harness")
 	}
 	// a run of an earlier process that held pid 20 is no ancestor
-	if err := runs.Create(ctx, &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 50}); err != nil {
+	if err := runs.Create(ctx, &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 50}); err != nil {
 		t.Fatal(err)
 	}
 	if harnessAncestorOn(ctx, runs, table, ingest, 40) {
 		t.Fatal("a run of a process that held the pid before reads as an ancestor")
 	}
-	if err := runs.Create(ctx, &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 200}); err != nil {
+	if err := runs.Create(ctx, &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}); err != nil {
 		t.Fatal(err)
 	}
 	if !harnessAncestorOn(ctx, runs, table, ingest, 40) {

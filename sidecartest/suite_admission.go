@@ -2389,24 +2389,30 @@ type ConfigSequencerAdmission struct {
 	Core *sidecar.ConfigSequencer
 }
 
+// The core's statement append, a refusal as a *ConfigLogRefusal, as FakeApi answers.
 func (self ConfigSequencerAdmission) AppendStatement(ctx context.Context, id sidecar.Id, signed []byte) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.Core.AppendStatement(ctx, id, signed))
 }
 
+// The core's base append, genesis nil but for base 1, a refusal as a *ConfigLogRefusal.
 func (self ConfigSequencerAdmission) AppendBase(ctx context.Context, id sidecar.Id, header, rows, genesis []byte, pushes [][]byte) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.Core.AppendBase(ctx, id, &sidecar.ConfigLogBase{
 		SignedHeader: header, Rows: rows, Genesis: genesis, ConfigPushes: pushes,
 	}))
 }
 
+// The core's tick append, a refusal as a *ConfigLogRefusal.
 func (self ConfigSequencerAdmission) AppendTick(ctx context.Context, id sidecar.Id, tick *bridge.ApiTick) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.Core.AppendTick(ctx, id, tick))
 }
 
+// The core's page after a position, with the Genesis from 0 and every base's rows.
 func (self ConfigSequencerAdmission) ReadConfigProjection(ctx context.Context, id sidecar.Id, after uint64) (*sidecar.ConfigProjection, error) {
 	return self.Core.Read(ctx, id, after)
 }
 
+// Refused: a holder's sequencer verifies every append, so its tier sets ForgedAppends false and the forged clauses
+// run on FakeApi.
 func (self ConfigSequencerAdmission) SequenceAnyway(context.Context, sidecar.Id, uint32, []byte) (*bridge.AuthPin, error) {
 	return nil, errors.New("the holder's sequencer verifies every append")
 }

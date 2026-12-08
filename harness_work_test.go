@@ -44,6 +44,19 @@ func harnessWorkPrompt(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 	}
 }
 
+// Compares the accepted plan independently of the observed runtime progress.
+func harnessReportedWork(update *HarnessWorkUpdate) *HarnessWorkUpdate {
+	if update == nil || update.Work == nil {
+		return update
+	}
+	report := *update
+	report.ProgressRevision = 0
+	work := *update.Work
+	work.Progress = nil
+	report.Work = &work
+	return &report
+}
+
 // A clear coalesced behind more reports still reaches the view at its normal
 // deadline, before the agent's view closes.
 func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
@@ -132,17 +145,54 @@ func TestHarnessWorkSubscriptionStartsAtLatestQuietRevision(t *testing.T) {
 	if world.clock.TimerCount() != 0 {
 		t.Fatal("a run without a view scheduled work delivery")
 	}
-	updates := make(chan *HarnessWorkUpdate, 4)
+	updates := make(chan *HarnessEvent, 4)
 	state, stop, err := world.harness.SubscribeWork(agent.Id(), agent.Run().Id(), func(event *HarnessEvent) {
-		updates <- event.WorkUpdate()
+		updates <- event
 	})
-	if err != nil || state == nil || state.Revision != 2 || state.Work.Goal != "Second" {
+	if err != nil || state == nil || state.Revision != 2 || state.Work == nil || state.Work.Goal != "Second" ||
+		state.Work.Progress == nil || state.Work.Progress.Ended == nil {
 		t.Fatalf("a late view missed quiet work: %+v, %v", state, err)
 	}
 	t.Cleanup(stop)
+	readUpdate := func() *HarnessEvent {
+		t.Helper()
+		select {
+		case event := <-updates:
+			return event
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatal("timed out waiting for a work update")
+			return nil
+		}
+	}
+	view := world.harness.viewLog()
 	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
-	if update := <-updates; update == nil || update.Revision != 3 || update.Work != nil {
-		t.Fatalf("a subscribed view missed live work: %+v", update)
+	continued := readUpdate()
+	if update := continued.WorkUpdate(); update == nil || update.Work == nil || !reflect.DeepEqual(harnessReportedWork(update), harnessReportedWork(state)) ||
+		update.ProgressRevision <= state.ProgressRevision || update.Work.Progress == nil || update.Work.Progress.Ended != nil {
+		t.Fatalf("a subscribed view missed the continued plan: %+v", update)
+	}
+	interval := world.harness.settings.WorkUpdateMinInterval
+	world.clock.Advance(interval - time.Millisecond)
+	// Emit records in the view before dispatching the subscription callback.
+	before := view.read(agent.Id(), continued.Seq, world.harness.settings.DaemonViewEventCount,
+		int(world.harness.settings.DaemonViewEventByteCount))
+	if !before.known || before.gap {
+		t.Fatal("the view log did not cover the interval after continuation")
+	}
+	for _, raw := range before.events {
+		var event HarnessEvent
+		if err := event.UnmarshalJSON(raw); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == HarnessEventWorkUpdate {
+			t.Fatalf("a work update was emitted before the deadline: %s", raw)
+		}
+	}
+	world.clock.Advance(time.Millisecond)
+	cleared := readUpdate()
+	if update := cleared.WorkUpdate(); update == nil || update.RunId != state.RunId || update.Revision != 3 ||
+		update.Work != nil || update.ProgressRevision != 0 || cleared.Seq <= continued.Seq || string(cleared.Field("work")) != "null" {
+		t.Fatalf("a subscribed view missed the accepted clear: %+v", update)
 	}
 }
 
@@ -392,7 +442,8 @@ func TestHarnessWorkJournalRefusalDoesNotInstallStagedItems(t *testing.T) {
 	}
 	<-held
 	during, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
-	if err != nil || !reflect.DeepEqual(during, previous) {
+	if err != nil || !reflect.DeepEqual(harnessReportedWork(during), harnessReportedWork(previous)) ||
+		during.Work.Progress == nil || during.Work.Progress.Ended != nil {
 		t.Fatalf("uncommitted state reached the live view: %+v, %v", during, err)
 	}
 	if _, err := world.harness.WorkItems(agent.Id(), agent.Run().Id(), HarnessWorkItemQuery{Step: "audit"}); !errors.Is(err, ErrAgentToolArguments) {
@@ -568,6 +619,122 @@ func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*Ha
 		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, recorded: harnessRecordedSessionNode(read.Body, held.Body, entry)})
 	}
 	return nodes, ctx.Err()
+}
+
+func TestHarnessTurnMeterReopenPreservesPartsAndToolProvenance(t *testing.T) {
+	large := strings.Repeat("An ordinary line from the workspace.\n", 1_200)
+	tools := map[string]*HarnessToolSpec{}
+	for _, result := range []struct {
+		name, text string
+		trust      string
+	}{
+		{name: "taint", text: "Outside text.", trust: HarnessToolUntrusted},
+		{name: "small", text: "Ordinary trusted tool result.", trust: HarnessToolTrusted},
+		{name: "large", text: large, trust: HarnessToolTrusted},
+	} {
+		tools[result.name] = harnessLoopTool(result.name, "", HarnessToolTierRead, func(context.Context, []byte) (*HarnessToolResult, error) {
+			return &HarnessToolResult{Text: result.text, Trust: result.trust}, nil
+		})
+	}
+	world := newHarnessRecordTestWorld(t, nil, tools)
+	openRuns := newHarnessTestOpenRuns()
+	world.harness.openRuns = openRuns
+	agent := world.agent(t, nil)
+	world.router.script(
+		harnessToolsCall([3]string{"taint", "taint", `{}`}),
+		harnessToolsCall([3]string{"small", "small", `{}`}),
+		harnessToolsCall([3]string{"large", "large", `{}`}),
+		harnessTextCall("Done."),
+	)
+	if err := agent.Prompt(t.Context(), "Read the results.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !agent.Run().Tainted() {
+		t.Fatal("the earlier outside tool did not taint the run")
+	}
+	record := &harnessWorkAppendFaults{harnessTestRecordLog: world.record}
+	view, err := record.view(t.Context(), agent.Run().Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerId := NewId()
+	for _, node := range view.Nodes {
+		node.WriterSidecarId = writerId
+		// The test writer keeps bodies. Model the flagged headers the
+		// native writer places on the subsequent trusted results.
+		if entry := sessionContinueEntryOf(node.Body.GetItem()); entry != nil {
+			if message := entry.Message(); message != nil && (message.ToolCallId() == "small" || message.ToolCallId() == "large") {
+				node.Flagged, node.Untrusted = true, true
+			}
+		}
+	}
+	nodes, err := harnessNodesFromSessionView(view, writerId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]*HarnessPiMessage{}
+	for _, node := range nodes {
+		message := node.Entry.Message()
+		if message != nil && (message.ToolCallId() == "small" || message.ToolCallId() == "large") {
+			if !node.Tainted || node.Untrusted || message.TurnMeter() == nil {
+				t.Fatalf("the flagged header changed tool provenance for %s", message.ToolCallId())
+			}
+			if message.ToolCallId() == "large" && (node.archived == nil || len(node.archived.Parts) == 0) {
+				t.Fatal("the large metered tool result did not retain its original parts")
+			}
+			kept[message.ToolCallId()] = message
+		}
+	}
+	if len(kept) != 2 {
+		t.Fatalf("recorded %d trusted tool results", len(kept))
+	}
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Observer: world.journal.observe,
+		Skill: world.skill, Runs: world.runs, Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
+		OpenRuns: openRuns, RunReader: harnessMeterTestReader(nodes), WorkspaceParent: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	world.journal.bind(restarted)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d runs: %v", len(reopened), err)
+	}
+	world.router.script(harnessTextCall("Still done."))
+	if err := reopened[0].Prompt(t.Context(), "Review the results.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened[0].WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := record.view(t.Context(), agent.Run().Id())
+	if err != nil || len(after.Calls) != len(view.Calls)+1 {
+		t.Fatalf("the new call did not journal: %v", err)
+	}
+	last := after.Calls[len(after.Calls)-1]
+	rebuilt, err := SessionRebuild(t.Context(), &SessionRebuildArgs{Run: after, Call: last})
+	if err != nil || rebuilt.Check != SessionCheckVerified || rebuilt.Request == nil || !rebuilt.Exact ||
+		!bytes.Equal(rebuilt.RequestSha256[:], last.Body.GetContext().GetRequestSha256()) {
+		t.Fatalf("the post-reopen model call did not verify: %+v, %v", rebuilt, err)
+	}
+	requests := world.router.made()
+	for _, request := range []*InferRequest{requests[len(requests)-1], rebuilt.Request} {
+		seen := 0
+		for _, message := range request.Messages {
+			if original := kept[message.ToolCallId]; original != nil {
+				seen++
+				if message.Text() != original.Text()+"\n"+original.TurnMeter().Text() {
+					t.Fatalf("replay changed the trusted meter or tool payload for %s", message.ToolCallId)
+				}
+			}
+		}
+		if seen != len(kept) {
+			t.Fatalf("the reopened request carried %d of %d trusted results", seen, len(kept))
+		}
+	}
 }
 
 // The largest legal native batch fits the ordinary journal, survives a full
@@ -863,7 +1030,7 @@ func TestHarnessWorkArgumentPartsPreserveSessionRendering(t *testing.T) {
 		if _, err := SessionItemRestore(recorded, parts, node.PartBytes); !errors.Is(err, ErrSessionPartInvalid) {
 			t.Fatalf("omitted=%t accepted a held marker as work bytes: %v", omitted, err)
 		}
-		if _, err := SessionRenderRequest(sessionHarness1Renderer{}, &SessionRenderInput{Nodes: []*SessionRenderNode{node}}); !errors.Is(err, ErrSessionPartInvalid) {
+		if _, err := SessionRenderRequest(sessionHarnessRenderer{}, &SessionRenderInput{Nodes: []*SessionRenderNode{node}}); !errors.Is(err, ErrSessionPartInvalid) {
 			t.Fatalf("omitted=%t sent a held marker as work bytes: %v", omitted, err)
 		}
 		node.PartBytes = nil
@@ -982,7 +1149,8 @@ func TestHarnessWorkReceiptCommitAgreesWithReopenAcrossJournalFaults(t *testing.
 	}
 	reopened, last := reopen()
 	restored, err := reopened.WorkState(last.Id(), last.Run().Id())
-	if err != nil || !reflect.DeepEqual(current, restored) {
+	if err != nil || !reflect.DeepEqual(harnessReportedWork(current), harnessReportedWork(restored)) ||
+		restored.Work.Progress == nil || restored.Work.Progress.TimeLeftS != nil {
 		t.Fatalf("replay disagreed with live commitment: %+v, %+v, %v", current, restored, err)
 	}
 }
@@ -1017,7 +1185,8 @@ func TestHarnessWorkReopenReplaysCurrentAndEarlierGoals(t *testing.T) {
 		t.Fatalf("reopened %d: %v", len(reopened), err)
 	}
 	after, err := restarted.WorkState(agent.Id(), agent.Run().Id())
-	if err != nil || !reflect.DeepEqual(after, before) {
+	if err != nil || !reflect.DeepEqual(harnessReportedWork(after), harnessReportedWork(before)) ||
+		after.Work.Progress == nil || after.Work.Progress.Ended != nil || after.Work.Progress.TimeLeftS != nil {
 		t.Fatalf("work changed at restart: %+v / %+v, %v", before, after, err)
 	}
 	history := reopened[0].Run().work.history(0, restarted.workSettings())
@@ -1087,6 +1256,13 @@ func TestHarnessWorkAttachScopesReadToAuthorizedRunAndPerson(t *testing.T) {
 	if err != nil || event.WorkUpdate() == nil || event.WorkUpdate().Work.Goal != "Review boxes" {
 		t.Fatalf("remote event: %+v, %v", event, err)
 	}
+	late, stopLate, err := attachment.Subscribe(func(event *HarnessEvent) {})
+	if err != nil || late == nil || late.Revision != 2 || late.ProgressRevision == 0 || late.Work == nil || late.Work.Progress == nil ||
+		late.Work.Progress.Ended == nil || *late.Work.Progress.Ended != AgentWorkOutcomeEnded ||
+		late.Work.Progress.Kind != AgentWorkProgressCount || late.Work.Progress.Total != 1 {
+		t.Fatalf("late attach did not start with numeric progress: %+v, %v", late, err)
+	}
+	t.Cleanup(stopLate)
 	page, err := attachment.Items(HarnessWorkItemQuery{Step: "box"})
 	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "Private box" {
 		t.Fatalf("remote item: %+v, %v", page, err)
@@ -1151,14 +1327,14 @@ func TestHarnessWorkDaemonWithholdsReportAndStreamingArguments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if person.Work == nil || person.Work.Work.Goal != secret || model.Work != nil || person.Next != model.Next ||
-		len(person.Events) != len(model.Events) {
+	if person.Work == nil || person.Work.ProgressRevision == 0 || person.Work.Work == nil || person.Work.Work.Goal != secret ||
+		model.Work != nil || person.Next != model.Next || len(person.Events) != len(model.Events) {
 		t.Fatalf("unexpected view envelopes: person=%+v model=%+v", person.Work, model.Work)
 	}
 	sawPrivate, sawStub, sawPublic := false, false, false
 	for i, raw := range model.Events {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("the model received private work text in event %d: %s", i, raw)
+		if bytes.Contains(raw, []byte(secret)) || bytes.Contains(raw, []byte(`"progress_revision"`)) {
+			t.Fatalf("the model received private work data in event %d: %s", i, raw)
 		}
 		sawPrivate = sawPrivate || bytes.Contains(person.Events[i], []byte(secret))
 		sawStub = sawStub || bytes.Contains(raw, []byte("Work report withheld."))

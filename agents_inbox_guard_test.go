@@ -92,7 +92,7 @@ func TestInboxWriteRefusedEverywhere(t *testing.T) {
 		if version, _ := writer.world.head(); version != 0 {
 			t.Fatalf("%s: a refused write reached evs: head %d", repo.name, version)
 		}
-		// the agents client's message write lands, and a path outside inbox/ is any path
+		// The agents client's create-only message write is allowed.
 		writer.server.know(path)
 		if _, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{Path: path, Content: bytes.NewReader(content),
 			IfVersion: &zero, inboxMessage: &evsInboxMessageGrant{path: path}}}}); err != nil {
@@ -101,7 +101,12 @@ func TestInboxWriteRefusedEverywhere(t *testing.T) {
 		if version, _ := writer.world.head(); version != 1 {
 			t.Fatalf("%s: the message write committed at head %d", repo.name, version)
 		}
-		if _, err := writer.write(t, "notes/plan.md", content); err != nil {
+		_, err := writer.write(t, "notes/plan.md", content)
+		if repo.inbox == protocol.RepoInbox_REPO_INBOX_TEAM {
+			if !errors.Is(err, ErrEvsInboxMessagesOnly) {
+				t.Fatalf("%s: outside the dedicated Team inbox: %v", repo.name, err)
+			}
+		} else if err != nil {
 			t.Fatalf("%s: a write outside inbox/: %v", repo.name, err)
 		}
 		if err := AgentsInboxGuard(writer.world.config.repo, path); !errors.Is(err, ErrEvsInboxMessagesOnly) {
@@ -126,5 +131,37 @@ func TestInboxWriteRefusedEverywhere(t *testing.T) {
 	writer.test.client.SetWriteGuard(nil)
 	if _, err := writer.write(t, "notes/other.md", content); err != nil {
 		t.Fatalf("with the client's guard removed: %v", err)
+	}
+}
+
+// The signed Team marker reserves ordinary file and Git content beyond inbox/, while the established index and LFS
+// writer paths remain available to their own planners.
+func TestTeamInboxGuardRejectsOrdinaryRepoContent(t *testing.T) {
+	ctx := t.Context()
+	writer := newEvsTestWriter(t)
+	repo := writer.world.config.repo
+	repo.Kind, repo.Inbox = protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoInbox_REPO_INBOX_TEAM
+	path := "cards/unexpected.json"
+	if _, err := writer.write(t, path, []byte(`{"v":1}`)); !errors.Is(err, ErrEvsInboxMessagesOnly) {
+		t.Fatalf("file outside inbox: %v", err)
+	}
+	if _, err := writer.repo.PlanGitUpdate(ctx, &EvsGitPlanArgs{RefName: []byte("work"), RefId: writer.world.refId,
+		Update: &protocol.EvsGitUpdate{}, Blobs: testAgentsNoBlobs{},
+		Changes: []*EvsGitPathChange{{Path: path, Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE}}}); !errors.Is(err, ErrEvsInboxMessagesOnly) {
+		t.Fatalf("Git file outside inbox: %v", err)
+	}
+	if version, _ := writer.world.head(); version != 0 {
+		t.Fatalf("a refused ordinary write reached the backend at head %d", version)
+	}
+	for _, refName := range [][]byte{evsIndexRefName, EvsLfsRefName} {
+		if _, err := writer.repo.PlanWrite(ctx, &EvsPlanArgs{RefName: refName, RefId: writer.world.refId,
+			Writes: []*EvsPathWrite{{Path: path, Content: bytes.NewReader([]byte(`{"v":1}`))}}}); !errors.Is(err, ErrEvsReservedPath) {
+			t.Fatalf("an ordinary write selected reserved ref %s: %v", refName, err)
+		}
+		check := &EvsWriteGuardCheck{Repo: repo, RefName: refName,
+			Writes: []*EvsWriteGuardWrite{{Path: "state/fixture", reservedSystem: true}}}
+		if err := evsInboxGuard(check); err != nil {
+			t.Fatalf("Team inbox guard blocked existing reserved writer on %s: %v", refName, err)
+		}
 	}
 }

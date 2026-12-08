@@ -512,13 +512,13 @@ type StoredApprovalDecision struct {
 	Bytes []byte
 }
 
-// ApprovalDecision's versions: 1, §16.8's; 2, which adds selected, a kind-25 approval's events (DESIGN-COMPUTE §23.9);
-// and 3, channel 4's alone, which adds auto and auto_verdict and may carry selected (§27.9). A reader that predates a
-// version refuses it whole.
+// ApprovalDecision's versions: 1, §16.8's; 2 adds selected (DESIGN-COMPUTE §23.9); 3, channel 4 alone, adds auto
+// and auto_verdict (§27.9); 4, channel 5 alone, adds basis (§29.10). A reader that predates a version refuses it whole.
 const (
 	approvalDecisionVersion1        uint32 = 1
 	approvalDecisionVersionSelected uint32 = 2
 	approvalDecisionVersionAuto     uint32 = 3
+	approvalDecisionVersionStanding uint32 = 4
 )
 
 // The scale AutoVerdict's score and threshold are in, basis points (DESIGN-COMPUTE §27.6).
@@ -534,7 +534,7 @@ const (
 // ApprovalDecision versions this build knows.
 func approvalDecisionVersionKnown(version uint32) bool {
 	switch version {
-	case approvalDecisionVersion1, approvalDecisionVersionSelected, approvalDecisionVersionAuto:
+	case approvalDecisionVersion1, approvalDecisionVersionSelected, approvalDecisionVersionAuto, approvalDecisionVersionStanding:
 		return true
 	}
 	return false
@@ -561,7 +561,9 @@ func ParseStoredApprovalDecision(storedSigned []byte) (*StoredApprovalDecision, 
 // only on channel 4, auto, and channel 4 only at version 3: auto set, an approval of one use, evidence_sha256 the
 // SHA-256 of its auto_verdict entry, and an AutoVerdict that allowed, clean, its score under its threshold, naming its
 // model by name and SHA-256, its inputs by SHA-256, and counting at least one window, run and day; it may carry a
-// selection as version 2's. Whether a selection fits its action is CheckApprovalDecisionSelection's.
+// selection as version 2's. Version 4 exists only on channel 5, standing: a one-use approval with a basis naming
+// the schedule's approval and the payload it approved. Whether a selection fits its action is
+// CheckApprovalDecisionSelection's.
 func ParseSignedApprovalDecision(signed *bridge.Signed) (*StoredApprovalDecision, error) {
 	return parseSignedApprovalDecision(signed, approvalDecisionVersionKnown)
 }
@@ -599,7 +601,8 @@ func parseSignedApprovalDecision(signed *bridge.Signed, known func(version uint3
 		return nil, fmt.Errorf("%w: verdict %d", ErrRecordStoredInvalid, decision.GetDecision())
 	}
 	switch protocol.ApprovalChannel(decision.GetChannel()) {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
+		ApprovalChannelStanding:
 		if len(decision.GetEvidenceSha256()) != 0 {
 			return nil, fmt.Errorf("%w: evidence_sha256 on channel %d", ErrRecordStoredInvalid, decision.GetChannel())
 		}
@@ -626,15 +629,20 @@ func parseSignedApprovalDecision(signed *bridge.Signed, known func(version uint3
 	return &StoredApprovalDecision{Decision: decision, Signed: signed, Bytes: bytes.Clone(signed.GetBody())}, nil
 }
 
-// Holds a decision to its version's fields (DESIGN-COMPUTE §23.9, §27.9), as ParseSignedApprovalDecision describes.
+// Holds a decision to its version's fields (DESIGN-COMPUTE §23.9, §27.9, §29.10), as its parser describes.
 func approvalDecisionVersionCheck(decision *protocol.ApprovalDecision) error {
 	version := decision.GetVersion()
-	auto := protocol.ApprovalChannel(decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO
-	if auto != (version == approvalDecisionVersionAuto) {
+	channel := protocol.ApprovalChannel(decision.GetChannel())
+	auto := channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO
+	standing := channel == ApprovalChannelStanding
+	if auto != (version == approvalDecisionVersionAuto) || standing != (version == approvalDecisionVersionStanding) {
 		return fmt.Errorf("%w: channel %d at decision version %d", ErrRecordStoredInvalid, decision.GetChannel(), version)
 	}
 	if decision.GetAuto() != auto || (decision.GetAutoVerdict() != nil) != auto {
 		return fmt.Errorf("%w: auto or auto_verdict at decision version %d", ErrRecordStoredInvalid, version)
+	}
+	if (decision.GetBasis() != nil) != standing {
+		return fmt.Errorf("%w: missing or unexpected basis at decision version %d", ErrRecordStoredInvalid, version)
 	}
 	approve := protocol.ApprovalVerdict(decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 	selected := decision.GetSelected()
@@ -660,6 +668,15 @@ func approvalDecisionVersionCheck(decision *protocol.ApprovalDecision) error {
 		if err := approvalAutoVerdictCheck(decision.GetAutoVerdict()); err != nil {
 			return err
 		}
+	case approvalDecisionVersionStanding:
+		basis := decision.GetBasis()
+		if !approve || decision.GetUses() != 1 || len(basis.ProtoReflect().GetUnknown()) != 0 {
+			return fmt.Errorf("%w: invalid channel-5 decision or basis", ErrRecordStoredInvalid)
+		}
+		return errors.Join(
+			recordCheckLength("basis approval_id", basis.GetApprovalId(), recordIdByteCount, false),
+			recordCheckLength("basis payload_sha256", basis.GetPayloadSha256(), recordHashByteCount, false),
+		)
 	}
 	return nil
 }
@@ -684,8 +701,8 @@ func approvalAutoVerdictCheck(verdict *protocol.AutoVerdict) error {
 	)
 }
 
-// Whether decision's selection fits action (DESIGN-COMPUTE §23.9, §27.9): an approval of a kind-25 action selects its
-// events at version 2 or 3, each index below the action's event count, an automatic one every event; a decision on
+// Whether decision's selection fits action (DESIGN-COMPUTE §23.9, §27.9, §29.10): an approval of a kind-25 action
+// selects events, each index below the action's event count, an automatic one every event; a decision on
 // any other action selects none and is no version 2's. A denial approves nothing, so its selection is the parse's
 // alone. The spend check runs this beside its payload step, so no decision spends on events it did not select or that
 // its action does not hold.
@@ -704,7 +721,7 @@ func CheckApprovalDecisionSelection(decision *StoredApprovalDecision, action *St
 	if protocol.ApprovalVerdict(body.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 		return nil
 	}
-	if body.GetVersion() == approvalDecisionVersion1 {
+	if body.GetVersion() == approvalDecisionVersion1 || len(selected) == 0 {
 		return fmt.Errorf("%w: a kind-25 approval selecting no events", ErrRecordStoredInvalid)
 	}
 	eventCount := len(action.Action.GetCalendarEvents())

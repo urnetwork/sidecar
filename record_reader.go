@@ -132,8 +132,17 @@ type RecordReadEntry struct {
 	SignedBytes []byte
 	Leaf        [sha256.Size]byte
 	State       RecordEntryState
-	// The body as stored, opened and committed to; nil without its key, while invalid, and once erased.
+	// The body as stored, opened and committed to; nil without its key, while invalid, once erased, and while it
+	// stays in BodyBlob.
 	Body []byte
+	// The body as stored where what its commitment covers passes SidecarRecordSettings.ReadBodyByteCount: a view of
+	// CommittedBlob, streamed through its open, its commitment, its kind's caps and an agent signature's hash and
+	// never held whole (owner decision 815's follow-up 17; D-RECORD-17). Nil where Body holds it.
+	BodyBlob BlobSource
+	// What the commitment covers, past ReadBodyByteCount: the opened plaintext in a Blob, in the record's store's
+	// scratch past its budget, which the reader owns and closes at the entry's erasure; a clone shares it. Nil where
+	// Body and Sealed hold it.
+	CommittedBlob *Blob
 	// The salt body_commitment opens with, held with Body and gone with it: what a disclosure packet or an export
 	// with bodies carries beside the body (RECORD.md sections 9 and 11). Never a key.
 	Salt []byte
@@ -186,6 +195,42 @@ func (self *RecordReadEntry) Kind() RecordKind {
 	return self.Header.Kind()
 }
 
+// CommittedBody's bytes as a source, whole or in CommittedBlob: what an opening, a packet or an export streams past
+// ReadBodyByteCount. Nil without the key and once erased.
+func (self *RecordReadEntry) CommittedSource() BlobSource {
+	if self.CommittedBlob != nil {
+		return self.CommittedBlob
+	}
+	if committed := self.CommittedBody(); committed != nil {
+		return BlobOf(committed)
+	}
+	return nil
+}
+
+// The body as stored as a source, whole or in BodyBlob. Nil where neither holds it.
+func (self *RecordReadEntry) BodySource() BlobSource {
+	if self.BodyBlob != nil {
+		return self.BodyBlob
+	}
+	if self.Body != nil {
+		return BlobOf(self.Body)
+	}
+	return nil
+}
+
+// The body as stored, whole: Body, or BodyBlob read whole for a caller that parses it as a message anyway, such as
+// session_reader.go's pieces. Nil where neither holds it or the blob's read fails.
+func (self *RecordReadEntry) BodyBytes() []byte {
+	if self.BodyBlob == nil {
+		return self.Body
+	}
+	body, err := RecordStreamBytes(self.BodyBlob)
+	if err != nil {
+		return nil
+	}
+	return body
+}
+
 // The bytes body_commitment opens with beside Salt (§16.8's disclosure row): the body as stored, and for an
 // agent-signed entry, version 2 or 3, the AgentSignedBody holding it. What an Opening, a packet or an export with bodies carries; nil without the
 // key and once erased. The reader's own bytes: a caller copies before it keeps them.
@@ -217,6 +262,9 @@ type recordAgentBodyOpenArgs struct {
 	header *StoredRecordHeader
 	// the sealed plaintext, opened and committed to
 	sealed []byte
+	// the same as a source, for the streamed hook, and the bounds it reads with
+	committed BlobSource
+	read      *SidecarRecordSettings
 	// RecordEntry.version, 2 or 3, which says what the subkey signed and under which tag (D-RECORD-17)
 	version uint32
 	// the writer's identity key as the reader's state admits it
@@ -229,6 +277,10 @@ type recordAgentBodyOpenArgs struct {
 // that links no agent provenance, the ios_extension legs, where such an entry shows generically, as a version the
 // reader does not know.
 var recordAgentBodyOpener func(args *recordAgentBodyOpenArgs) ([]byte, RecordAgentProvenance, error)
+
+// recordAgentBodyOpener of args.committed as a source: the kind's body a view of it, its version-3 hash streamed
+// (RecordAgentBodyOpenSource). Nil where recordAgentBodyOpener is.
+var recordAgentBodyStreamOpener func(args *recordAgentBodyOpenArgs) (*RecordAgentBodySource, error)
 
 // What a RecordReader reads with.
 type RecordReaderArgs struct {
@@ -257,12 +309,14 @@ type RecordReaderArgs struct {
 type RecordReader struct {
 	sidecarId Id
 	chain     *RecordChainStore
-	streams   func() RecordStreams
-	auth      func() RecordAuthView
-	alarm     func(alarm *RecordAlarm)
-	clock     Clock
-	settings  *SidecarRecordSettings
-	log       Logger
+	// RecordReaderArgs.Store, whose scratch a body past ReadBodyByteCount opens into
+	store    SidecarStore
+	streams  func() RecordStreams
+	auth     func() RecordAuthView
+	alarm    func(alarm *RecordAlarm)
+	clock    Clock
+	settings *SidecarRecordSettings
+	log      Logger
 	// RecordReaderArgs.UnretainedAtHead
 	unretainedAtHead bool
 	agentSubkeys     *SidecarAgentSubkeySettings
@@ -357,6 +411,7 @@ func NewRecordReader(args *RecordReaderArgs) *RecordReader {
 	return &RecordReader{
 		sidecarId: args.SidecarId,
 		chain:     NewRecordChainStore(args.Store, args.SidecarId),
+		store:     args.Store,
 		streams:   streams,
 		auth:      auth,
 		alarm:     args.Alarm,
@@ -781,7 +836,9 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 				}
 				slotRead = true
 			}
-			self.openBody(log.logId, writerId, entry, arrival.fields, slotRows, entryCopy.SlotId == version.SlotId)
+			if err := self.openBody(log.logId, writerId, entry, arrival.fields, BlobOf(arrival.fields.sealedBody), slotRows, entryCopy.SlotId == version.SlotId); err != nil {
+				return false, err
+			}
 		}
 		self.chainEntry(auth, log, writerId, entry)
 		func() {
@@ -832,6 +889,10 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 // source observed alone, and a vault's membership and key entries come only from its own member's devices.
 func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId Id, header *StoredRecordHeader) bool {
 	kind := header.Kind()
+	if recordProgramKind(kind) {
+		// VerifyRecordEntry already checked the member and vault at this direct push's authenticated pin.
+		return true
+	}
 	judged, err := auth.AtPosition(max(header.Header.GetPolicyVersion(), 1))
 	if err != nil {
 		judged = auth
@@ -861,68 +922,131 @@ func recordLogIsAVault(auth RecordAuthView, logId Id) bool {
 }
 
 // Step 5: opens the body with its slot row and holds it to its commitment and its kind's caps. A row this push's slot
-// object does not hold is a key gone: the entry shows erased.
-func (self *RecordReader) openBody(logId Id, writerId Id, entry *RecordReadEntry, fields *recordEntryFields, slotRows map[uint32][]byte, inThisSlot bool) {
+// object does not hold is a key gone: the entry shows erased. The body streams through its open into a Blob
+// (RecordOpenStream), an agent-signed one through its framing and its hash (RecordAgentBodyOpenSource), and what its
+// commitment covers is held in Body and Sealed up to ReadBodyByteCount and in BodyBlob and CommittedBlob past it, so
+// no body is whole here past the working set (owner decision 815's follow-up 17). An error is a read or a write of the
+// store that failed, which leaves the entry as it came; every refusal of the body is the entry's, BodyInvalid.
+func (self *RecordReader) openBody(logId Id, writerId Id, entry *RecordReadEntry, fields *recordEntryFields, sealedBody BlobSource, slotRows map[uint32][]byte, inThisSlot bool) error {
 	row, ok := slotRows[fields.keyIndex]
 	if !ok || !inThisSlot {
 		entry.State = RecordEntryErased
-		return
+		return nil
+	}
+	invalid := func(alarm SidecarRecordAlarm) error {
+		entry.BodyInvalid = true
+		self.raise(alarm, logId, &writerId)
+		return nil
 	}
 	key, salt, err := RecordSlotRowSplit(row)
-	if err == nil {
-		var body []byte
-		body, err = RecordOpen(entry.Header, fields.sealedBody, key, salt)
-		clear(key)
-		if err == nil {
-			entry.Version = max(fields.version, recordEntryVersion)
-			var sealed []byte
-			switch {
-			case entry.Version == recordEntryVersion:
-			case recordEntryVersionAgentSigned(entry.Version) && recordAgentBodyOpener != nil:
-				// the agent's subkey signed inside the body, as its version says: the kind's message is the
-				// AgentSignedBody's body
-				inner, provenance, openErr := recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-					header: entry.Header, sealed: body, version: entry.Version, identityPublicKey: self.authNow().IdentityKey(writerId),
-					settings: self.agentSubkeys,
-				})
-				if openErr != nil {
-					entry.BodyInvalid = true
-					clear(body)
-					clear(salt)
-					self.raise(SidecarRecordAlarmBadEntry, logId, &writerId)
-					return
-				}
-				if provenance == RecordAgentProvenanceInvalid {
-					// never attributed; the body stands on the writer's own signature over its commitment
-					self.raise(SidecarRecordAlarmBadEntry, logId, &writerId)
-				}
-				entry.AgentProvenance = provenance
-				sealed = body
-				body = inner
-			default:
-				// a version this reader does not know: kept, its header verified, its body shown generically
-				entry.Sealed = body
-				entry.Salt = salt
-				entry.BodyGeneric = true
-				return
-			}
-			if capErr := RecordBodyValidateStored(entry.Kind(), body); capErr != nil {
-				entry.BodyInvalid = true
-				clear(body)
-				clear(sealed)
-				clear(salt)
-				self.raise(SidecarRecordAlarmOverCap, logId, &writerId)
-				return
-			}
-			entry.Body = body
-			entry.Sealed = sealed
-			entry.Salt = salt
-			return
-		}
-		clear(salt)
+	if err != nil {
+		return invalid(SidecarRecordAlarmBadEntry)
 	}
-	entry.BodyInvalid = true
-	self.raise(SidecarRecordAlarmBadEntry, logId, &writerId)
+	committed, err := RecordOpenStream(entry.Header, sealedBody, key, salt, self.store, NewBlobBudget(int64(self.settings.ReadBodyByteCount)))
+	clear(key)
+	if err != nil {
+		clear(salt)
+		if errors.Is(err, ErrRecordBodyInvalid) {
+			return invalid(SidecarRecordAlarmBadEntry)
+		}
+		return err
+	}
+	held := false
+	defer func() {
+		if !held {
+			committed.Close()
+		}
+	}()
+	version := max(fields.version, recordEntryVersion)
+	var body BlobSource = committed
+	var provenance RecordAgentProvenance
+	switch {
+	case version == recordEntryVersion:
+	case recordEntryVersionAgentSigned(version) && recordAgentBodyStreamOpener != nil:
+		// the agent's subkey signed inside the body, as its version says: the kind's message is the
+		// AgentSignedBody's body
+		opened, openErr := recordAgentBodyStreamOpener(&recordAgentBodyOpenArgs{
+			header: entry.Header, committed: committed, version: version, identityPublicKey: self.authNow().IdentityKey(writerId),
+			settings: self.agentSubkeys, read: self.settings,
+		})
+		if openErr != nil && !errors.Is(openErr, ErrRecordBodyInvalid) {
+			clear(salt)
+			return openErr
+		}
+		if openErr != nil {
+			clear(salt)
+			entry.Version = version
+			return invalid(SidecarRecordAlarmBadEntry)
+		}
+		if opened.Provenance == RecordAgentProvenanceInvalid {
+			// never attributed; the body stands on the writer's own signature over its commitment
+			self.raise(SidecarRecordAlarmBadEntry, logId, &writerId)
+		}
+		body, provenance = opened.Body, opened.Provenance
+	default:
+		// a version this reader does not know: kept, its header verified, its body shown generically
+		entry.Version = version
+		entry.Salt = salt
+		entry.BodyGeneric = true
+		if committed.Size() <= int64(self.settings.ReadBodyByteCount) {
+			sealed, err := RecordStreamBytes(committed)
+			if err != nil {
+				entry.Salt = nil
+				entry.BodyGeneric = false
+				clear(salt)
+				return err
+			}
+			entry.Sealed = sealed
+			return nil
+		}
+		entry.CommittedBlob = committed
+		held = true
+		return nil
+	}
+	entry.Version = version
+	if committed.Size() <= int64(self.settings.ReadBodyByteCount) {
+		whole, err := RecordStreamBytes(committed)
+		if err != nil {
+			clear(salt)
+			return err
+		}
+		inner := whole
+		var sealed []byte
+		if version != recordEntryVersion {
+			// the body is a view of the AgentSignedBody's bytes, read again from them
+			inner, err = RecordStreamBytes(body)
+			if err != nil {
+				clear(whole)
+				clear(salt)
+				return err
+			}
+			sealed = whole
+		}
+		if capErr := RecordBodyValidateStored(entry.Kind(), inner); capErr != nil {
+			clear(inner)
+			clear(sealed)
+			clear(salt)
+			return invalid(SidecarRecordAlarmOverCap)
+		}
+		entry.Body = inner
+		entry.Sealed = sealed
+		entry.Salt = salt
+		entry.AgentProvenance = provenance
+		return nil
+	}
+	if capErr := recordBodyValidateSource(entry.Kind(), body, self.settings); capErr != nil {
+		clear(salt)
+		if !errors.Is(capErr, ErrRecordBodyOverCap) {
+			return capErr
+		}
+		return invalid(SidecarRecordAlarmOverCap)
+	}
+	entry.BodyBlob = body
+	entry.CommittedBlob = committed
+	entry.Salt = salt
+	entry.AgentProvenance = provenance
+	held = true
+	return nil
 }
 
 // Step 4: the entry's place in its writer's chain, across every stream of the log.
@@ -1117,15 +1241,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 			}()
 			continue
 		}
-		sealedBody, err := func() ([]byte, error) {
-			body, err := streams.ReadBody(ctx, log.logId, p.entryCopy.StreamSidecarId, p.entryCopy.BodyVersion, p.entryCopy.BodyPath)
-			if err != nil {
-				return nil, err
-			}
-			defer body.Close()
-			// opened whole, as a body is (record_seam.go's file header)
-			return RecordStreamBytes(body)
-		}()
+		sealedBody, err := streams.ReadBody(ctx, log.logId, p.entryCopy.StreamSidecarId, p.entryCopy.BodyVersion, p.entryCopy.BodyPath)
 		if code, ok := RecordStreamRefusalCode(err); ok && code == protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND {
 			// a BASE took the file: the body stays away, unfetched
 			continue
@@ -1135,8 +1251,13 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		}
 		opened := p.view
 		opened.State = RecordEntryLive
-		fields := &recordEntryFields{sealedBody: sealedBody, keyIndex: p.entryCopy.KeyIndex, version: opened.Version}
-		self.openBody(log.logId, p.writerId, opened, fields, rows, true)
+		fields := &recordEntryFields{keyIndex: p.entryCopy.KeyIndex, version: opened.Version}
+		// streamed from the fetched Blob through its open, never whole (owner decision 815's follow-up 17)
+		err = self.openBody(log.logId, p.writerId, opened, fields, sealedBody, rows, true)
+		sealedBody.Close()
+		if err != nil {
+			return fetched, err
+		}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -1145,10 +1266,15 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 				clear(opened.Body)
 				clear(opened.Salt)
 				clear(opened.Sealed)
+				if opened.CommittedBlob != nil {
+					opened.CommittedBlob.Close()
+				}
 				return
 			}
 			p.entry.State = opened.State
 			p.entry.Body = opened.Body
+			p.entry.BodyBlob = opened.BodyBlob
+			p.entry.CommittedBlob = opened.CommittedBlob
 			p.entry.Salt = opened.Salt
 			p.entry.Sealed = opened.Sealed
 			p.entry.BodyInvalid = opened.BodyInvalid
@@ -1402,6 +1528,12 @@ func recordEraseEntryWithLock(entry *RecordReadEntry) {
 	entry.Salt = nil
 	clear(entry.Sealed)
 	entry.Sealed = nil
+	entry.BodyBlob = nil
+	if entry.CommittedBlob != nil {
+		// a clone's view fails its reads from here, ErrBlobClosed
+		entry.CommittedBlob.Close()
+		entry.CommittedBlob = nil
+	}
 	entry.BodyGeneric = false
 	entry.BodyInvalid = false
 	entry.State = RecordEntryErased

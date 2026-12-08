@@ -1,7 +1,7 @@
 // §7.9's authority on the test network: k of n with its default and its forced 1, who counts, and proposals with
 // their cosigns, §22.7's admission suite's authority rows at k = 2 among them; an agents' enclave's admission where
 // self_admit is off, an enclave proposal one admission signer's cosign completes (QD-1533); and a personal network's
-// authority carrying its team's records once it converts into a team in place (owner decision 854).
+// authority carrying its team's records once it converts into a team in place (owner decision 934).
 
 package sidecar
 
@@ -382,7 +382,7 @@ func TestCountedCountsEachMemberOnce(t *testing.T) {
 	}
 }
 
-// A personal network's config authority once the network converts into a team in place (owner decision 854;
+// A personal network's config authority once the network converts into a team in place (owner decision 934;
 // team-create-in-place): its genesis's one member is the person, whose id the server keeps as the team's first Owner's
 // member_id, and its member devices are the person's, so the authority holds the team's first Owner as it stands and
 // the conversion signs no record. The person's devices then sign the team's records as that Owner, a device admitted

@@ -103,7 +103,7 @@ func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 		{kind: RecordKindCheck, source: RecordSourceAgent, agent: true, body: &protocol.CoordinationBody{Text: "the retry tests pass", Result: 1}},
 		{kind: RecordKindNote, source: RecordSourceAgent, agent: true, body: &protocol.CoordinationBody{Text: "synthetic note"}},
 		{kind: RecordKindContext, source: RecordSourceHook, agent: true, body: &protocol.ContextBody{
-			Stage: 1, Harness: "claude-code", HarnessVersion: "2.1.0", AgentLabel: "limiter-fix", SessionIds: []string{"session-0001"},
+			Stage: 1, Harness: "claude", HarnessVersion: "2.1.0", AgentLabel: "limiter-fix", SessionIds: []string{"session-0001"},
 			Model: "sonnet", PermissionMode: "default", Project: "github.com/example/limiter", Branch: "fix/retry",
 			Title: "Fix the limiter's retry path", ConfigSha256: hash(0x21)}},
 		{kind: RecordKindChange, source: RecordSourceObserved, agent: true, body: &protocol.ChangeBody{
@@ -125,13 +125,13 @@ func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 		{kind: RecordKindKey, source: RecordSourceObserved, body: &protocol.KeyBody{
 			Event: 1, GroupId: id(0x29), Generation: 3, AuthPosition: 413, StatementSha256: hash(0x2a)}},
 		{kind: RecordKindCoverage, source: RecordSourceObserved, agent: true, body: &protocol.Coverage{
-			RunId: runId, Harness: "claude-code", Version: "0.0.0-test", Sources: []string{RecordCoverageSourceHooks},
+			RunId: runId, Harness: "claude", Version: "0.0.0-test", Sources: []string{RecordCoverageSourceHooks},
 			Gaps: []string{RecordCoverageGapTruncation + ":2"}, FirstSeq: 1, LastSeq: 17}},
 		{kind: RecordKindRead, source: RecordSourceObserved, body: &protocol.ReadBody{ObjectIds: [][]byte{id(0x2b), hash(0x2c)}, Purpose: 1}},
 		{kind: RecordKindErasure, source: RecordSourceObserved, body: &protocol.ErasureBody{ErasureId: id(0x2d), EntryIds: [][]byte{id(0x2e)}, Reason: 1}},
 		{kind: RecordKindInventory, source: RecordSourceObserved, body: &protocol.InventoryBody{
 			SponsorMemberId: id(0x66), Day: 20398, CredentialRef: id(0x2f),
-			Agents: []*protocol.InventoryAgent{{AgentId: id(0x88), AgentLabel: "limiter-fix", AgentSource: 1, Harnesses: []string{"claude-code/2.1.0"},
+			Agents: []*protocol.InventoryAgent{{AgentId: id(0x88), AgentLabel: "limiter-fix", AgentSource: 1, Harnesses: []string{"claude/2.1.0"},
 				Models: []string{"sonnet"}, Projects: []string{"github.com/example/limiter"}, Runs: 1, FirstSeenMillis: 1762387200000, LastSeenMillis: 1762387260000}}}},
 		{kind: RecordKindTranscript, source: RecordSourceHook, agent: true, body: &protocol.TranscriptBody{
 			FirstLine: 1, LineCount: 1, Lines: []byte("{\"type\":\"user\",\"text\":\"synthetic\"}\n")}},

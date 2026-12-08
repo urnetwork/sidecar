@@ -64,6 +64,8 @@ type HarnessToolResult struct {
 	// A built-in tool's record stub where its details say keep: false: SRCH's web search stub (§21.6, §24.9), which the
 	// journal keeps in place of the result. Nil for every other tool.
 	SearchStub []byte
+	// A Calendar Add's private display projection, consumed only by its native Harness.
+	calendarProposals *calendarProposalProjection
 }
 
 // A call's partial result so far, which the loop emits as tool_execution_update.
@@ -290,6 +292,8 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err != nil {
 		return nil, err
 	}
+	ctx, done := harnessObserveToolWork(ctx, call)
+	defer done()
 	if tier == HarnessToolTierOutward {
 		outward, ok := tool.(HarnessOutwardTool)
 		if !ok {

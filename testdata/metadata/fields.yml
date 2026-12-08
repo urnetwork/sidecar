@@ -272,6 +272,7 @@ sealed_files:
   protocol/harness.proto: "peer to peer in a session of the bundled SSH, over a Required overlay connection between a member's sidecar and its enclave, so only sizes and timing show (DESIGN-COMPUTE §7.10, §12.5, IC-2; HARN-M14-01)"
   protocol/listeners.proto: "a device's list as JSON inside its versionless s/<sidecar_id> in the network's listeners repo, which evs seals as any file, and the live ask peer to peer over a Required session on the control class, so only sizes and timing show (DESIGN-COMPUTE §26.6, §26.8, §26.11; LSTN-M13-01)"
   protocol/mail.proto: "only MailIngress and MailHint pass through a server, and the rest is sealed under §11 (§15.5, §15.7, §15.8)"
+  protocol/program.proto: "program records are sealed in the member's vault and generic device actions never take a server path (DESIGN-COMPUTE §29.13, QD-1516, QD-1675)"
   protocol/record.proto: "each RecordEntry is a sealed file in its writer's stream (§16.8); the roots above are what a gate reads"
   protocol/search.proto: "peer to peer over a Required session, so only sizes show (§11.14, connect-5)"
   protocol/storage.proto: "what only devices and a holder's keyless storage service read, on the person's own device or cloud account: a local store's status, an export's manifest among the person's own files, a held store's migrate/ record, and §9.9's stream header, end to end over evs/store; no hosted store serves or keeps one (§11.13.1; owner decisions 816, 817)"
@@ -555,6 +556,7 @@ fields:
   Signed.signature: api-7
   Signed.webauthn: api-7
   Signed.type: api-7
+  Signed.public_key: api-7
   WebAuthnEvidence.authenticator_data: api-7
   WebAuthnEvidence.client_data_json: api-7
   WebAuthnEvidence.key_id: api-7
@@ -787,12 +789,14 @@ unset:
   CanonicalAction.service_call: "DESIGN-COMPUTE §25.10: kind 26's, which no URnetwork server sees"
   CanonicalAction.auto: "DESIGN-COMPUTE §27.9: kinds 23 to 26's, which reach no server path"
   CanonicalAction.support: "DESIGN-COMPUTE §28.8: kind 27's, which reaches no server path"
+  CanonicalAction.device_action: "DESIGN-COMPUTE §29.10 and §29.11 (QD-1675): kinds 28 and 29, which reach no server path"
   EnclaveFields.name: "DESIGN-COMPUTE §16.3: empty on kind 19, the one kind whose enclave a server sees, its name riding sealed in field 38"
   # A version-2 decision is kind 25's and a version-3 decision channel 4's, and neither reaches a server gate, since
   # kinds 23 to 26 have none (DESIGN-COMPUTE §23.9, §27.9).
   ApprovalDecision.selected: "DESIGN-COMPUTE §23.9: version 2's, kind 25's alone, which no server gate takes"
   ApprovalDecision.auto: "DESIGN-COMPUTE §27.9: version 3's, channel 4's alone, which no server gate takes"
   ApprovalDecision.auto_verdict: "DESIGN-COMPUTE §27.9: version 3's, channel 4's alone, which no server gate takes"
+  ApprovalDecision.basis: "DESIGN-COMPUTE §29.10 (QD-1520): version 4's, channel 5's alone, which no server gate takes"
 
 open:
   EvsUploadReceipt.key_id: {row: evs-4, question: protos-services-metadata-rows.md, until: M2}

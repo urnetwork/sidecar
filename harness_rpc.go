@@ -967,7 +967,8 @@ func (self *HarnessRpcWorkView) admit() error {
 }
 
 // Supplies the latest state and subscribes to later work events for this run.
-// Revisions let a dispatcher order the initial state with queued events.
+// The initial state reseeds ordering after each attach. Within this view a
+// newer accepted plan wins, followed by its progress revision on equal plans.
 func (self *HarnessRpcWorkView) Subscribe(listener func(*HarnessEvent)) (*HarnessWorkUpdate, func(), error) {
 	if listener == nil {
 		return nil, nil, ErrHarnessRpcRefused

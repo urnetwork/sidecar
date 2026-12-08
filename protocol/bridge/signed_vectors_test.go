@@ -47,7 +47,27 @@ type testSignedVectors struct {
 	Trees       []*testTreeVector         `json:"trees"`
 	Acts        []*testActVector          `json:"acts"`
 	Refusals    []*testCountersignRefusal `json:"countersign_refusals"`
+	// D-PROTO-27's double signatures, last and apart, so the file without them is the legacy file to the byte
+	// (TestSignedVectorsLegacyUnchanged).
+	Double []*testDoubleVector `json:"double_statements,omitempty"`
 }
+
+// One double-signature check (§6.9, D-PROTO-27): seed is the synthetic key's seed, signed is signed by it with the
+// ML-DSA half deterministic, and record is what the verifier's key record holds, the key itself or its hash.
+type testDoubleVector struct {
+	Name         string `json:"name"`
+	Seed         string `json:"seed"`
+	PublicKey    string `json:"public_key"`
+	KeyHash      string `json:"key_hash"`
+	Record       string `json:"record"`
+	Purpose      string `json:"purpose"`
+	ExpectedType uint32 `json:"expected_type"`
+	Signed       string `json:"signed"`
+	Refusal      string `json:"refusal"`
+}
+
+// The SHA-256 of testdata/signed/vectors.json before sig-key added the double statements.
+const testLegacySignedVectorsSha256 = "326f0aea7587a59d7ff952d0928ed0033368d33fad93ed2ee0823a2bd49dd537"
 
 // §6.9's signed bytes and their SHA-256.
 type testSignedBytesVector struct {
@@ -120,6 +140,7 @@ var testVectorKeyAlgs = map[string]SignedKeyAlg{
 	"ed25519":           SignedKeyAlgEd25519,
 	"ecdsa-p256-sha256": SignedKeyAlgEcdsaP256,
 	"webauthn-es256":    SignedKeyAlgWebAuthnEs256,
+	"double":            SignedKeyAlgDouble,
 }
 
 // The file's refusal values.
@@ -456,6 +477,7 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 			}
 			vectors.Refusals = append(vectors.Refusals, testBuildRefusalVectors(t, profile)...)
 		}
+		vectors.Double = testBuildDoubleVectors(t)
 		return vectors
 	}
 
@@ -585,6 +607,30 @@ func TestSignedVectorsVerify(t *testing.T) {
 		}
 	}
 
+	for _, vector := range vectors.Double {
+		record := testFromHex(t, vector.PublicKey)
+		keyHash := SigningKeyHash(record)
+		if hex.EncodeToString(keyHash[:]) != vector.KeyHash {
+			t.Errorf("%s: key hash %x", vector.Name, keyHash)
+		}
+		if vector.Record == "hash" {
+			record = keyHash[:]
+		}
+		err := VerifySigned(
+			testParseVectorSigned(t, vector.Signed),
+			vector.Purpose,
+			SignedType(vector.ExpectedType),
+			SignedKeyAlgDouble,
+			record,
+		)
+		if !errors.Is(err, testVectorRefusals[vector.Refusal]) {
+			t.Errorf("%s: got %v, want %s", vector.Name, err, vector.Refusal)
+		}
+	}
+	if len(vectors.Double) == 0 {
+		t.Error("no double statements")
+	}
+
 	for _, vector := range vectors.Refusals {
 		err := verifyPresenceCountersign(
 			testParseVectorSigned(t, vector.Signed),
@@ -645,5 +691,97 @@ func TestSignedVectorsWalk(t *testing.T) {
 	}
 	if !slices.Equal(sizes, []uint32{1, 2, 3, 7, testActMaxSize}) {
 		t.Errorf("trees at %v", sizes)
+	}
+}
+
+// The double statements: each key's seed is SHA-256 of a label, and every refusal spoils one input of a good one.
+func testBuildDoubleVectors(t testing.TB) []*testDoubleVector {
+	purpose := "authority"
+	signedType := SignedType_SIGNED_SIDECAR_REVOKE
+	keyFor := func(label string) ([]byte, *SigningKey) {
+		seed := sha256.Sum256([]byte("synthetic double signing key " + label))
+		key, err := NewSigningKey(seed[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seed[:], key
+	}
+	seed, key := keyFor("a")
+	_, otherKey := keyFor("b")
+	sign := func(key *SigningKey, purpose string, signedType SignedType) *Signed {
+		signature, err := key.signDeterministic(purpose, signedType, testBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &Signed{Body: testBody, Signature: signature, Type: uint32(signedType)}
+	}
+	good := sign(key, purpose, signedType)
+	other := sign(otherKey, purpose, signedType)
+	spoiled := func(mutate func(signed *Signed)) *Signed {
+		signed := proto.CloneOf(good)
+		mutate(signed)
+		return signed
+	}
+	carrying := func(publicKey []byte) *Signed {
+		return spoiled(func(signed *Signed) { signed.PublicKey = publicKey })
+	}
+	publicKey := key.PublicKey()
+	keyHash := SigningKeyHash(publicKey)
+	vector := func(name string, record string, signed *Signed, refusal string) *testDoubleVector {
+		return &testDoubleVector{
+			Name: name, Seed: hex.EncodeToString(seed), PublicKey: hex.EncodeToString(publicKey),
+			KeyHash: hex.EncodeToString(keyHash[:]), Record: record, Purpose: purpose,
+			ExpectedType: uint32(signedType), Signed: testHexSigned(t, signed), Refusal: refusal,
+		}
+	}
+	return []*testDoubleVector{
+		vector("double, the record holding the key", "key", good, ""),
+		vector("double, the record holding the hash, the key carried", "hash", carrying(publicKey), ""),
+		vector("the record holding the hash, no key carried", "hash", good, "ErrSignedKey"),
+		vector("the record holding the hash, another key carried", "hash", carrying(otherKey.PublicKey()), "ErrSignedKey"),
+		vector("the record holding the key, another key carried", "key", carrying(otherKey.PublicKey()), "ErrSignedKey"),
+		vector("the ed25519 half alone", "key", spoiled(func(signed *Signed) {
+			signed.Signature = signed.Signature[:64]
+		}), "ErrSignedSignature"),
+		vector("the ml-dsa-65 half alone", "key", spoiled(func(signed *Signed) {
+			signed.Signature = signed.Signature[64:]
+		}), "ErrSignedSignature"),
+		vector("one byte short", "key", spoiled(func(signed *Signed) {
+			signed.Signature = signed.Signature[:len(signed.Signature)-1]
+		}), "ErrSignedSignature"),
+		vector("one byte long", "key", spoiled(func(signed *Signed) {
+			signed.Signature = append(signed.Signature, 0)
+		}), "ErrSignedSignature"),
+		vector("the ed25519 half wrong", "key", spoiled(func(signed *Signed) {
+			signed.Signature[0] ^= 0x01
+		}), "ErrSignedSignature"),
+		vector("the ml-dsa-65 half wrong", "key", spoiled(func(signed *Signed) {
+			signed.Signature[100] ^= 0x01
+		}), "ErrSignedSignature"),
+		vector("the ml-dsa-65 half another key's", "key", spoiled(func(signed *Signed) {
+			signed.Signature = append(signed.Signature[:64], other.Signature[64:]...)
+		}), "ErrSignedSignature"),
+		vector("the ed25519 half another key's", "key", spoiled(func(signed *Signed) {
+			signed.Signature = append(bytes.Clone(other.Signature[:64]), signed.Signature[64:]...)
+		}), "ErrSignedSignature"),
+		vector("another key's signature", "key", other, "ErrSignedSignature"),
+		vector("another type rewritten in", "key", spoiled(func(signed *Signed) {
+			signed.Type = uint32(SignedType_SIGNED_KEY_REVOKE)
+		}), "ErrSignedTypeMismatch"),
+	}
+}
+
+// The legacy path stays byte-identical: the file without its double statements is the file as it was before them,
+// so the Ed25519, ECDSA and WebAuthn vectors, signatures included, did not move.
+func TestSignedVectorsLegacyUnchanged(t *testing.T) {
+	vectors := testReadSignedVectors(t)
+	vectors.Double = nil
+	legacy, err := json.MarshalIndent(vectors, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy = append(legacy, '\n')
+	if got := sha256.Sum256(legacy); hex.EncodeToString(got[:]) != testLegacySignedVectorsSha256 {
+		t.Fatalf("the legacy vectors moved: %x", got)
 	}
 }

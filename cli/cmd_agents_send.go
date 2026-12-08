@@ -3,7 +3,7 @@
 // ur daemon's agents methods (the root's agents_daemon.go, registered here with urDaemonMethodExtensions).
 //
 //	ur agents send <name> <text> [--subject=<subject>]
-//	ur agents broadcast <text> [--subject=<subject>]
+//	ur agents broadcast <text> [--team] [--subject=<subject>]
 //	ur agents reply <thread> <text> [--to=<name>]
 //	ur agents inbox [--thread=<thread>] [--untrusted=<untrusted>]
 //
@@ -108,11 +108,16 @@ func runUrAgentsSend(ctx context.Context, cli *urCli, options docopt.Opts) error
 	return urAgentsSendConfirmed(ctx, cli, options, params, "to "+name)
 }
 
-// ur agents broadcast <text>.
+// ur agents broadcast <text> [--team].
 func runUrAgentsBroadcast(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &sidecar.DaemonAgentsSendParams{Network: urOptionString(options, "--network"), Broadcast: true,
 		Subject: urOptionString(options, "--subject"), Body: urOptionString(options, "<text>")}
-	return urAgentsSendConfirmed(ctx, cli, options, params, "to every agent")
+	where := "to every agent"
+	if urOptionBool(options, "--team") {
+		params.Scope = sidecar.AgentFindScopeTeam
+		where = "to every agent on this Team"
+	}
+	return urAgentsSendConfirmed(ctx, cli, options, params, where)
 }
 
 // ur agents reply <thread> <text>.
