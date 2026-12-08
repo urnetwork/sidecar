@@ -31,6 +31,11 @@ const (
 	urBinaryName    = "ur"
 )
 
+// Registers Cursor's hook parser and its local permission answer.
+func init() {
+	registerMcpHarness(mcpHarness{hook: &cursorHookAdapter{}, hookAnswer: CursorHookAnswer})
+}
+
 // Cursor's adapter, version 1.
 type cursorHookAdapter struct{}
 

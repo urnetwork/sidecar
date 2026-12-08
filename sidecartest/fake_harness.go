@@ -97,7 +97,7 @@ type FakeHookSink func(hello *sidecar.DaemonHello, payload []byte) error
 
 // The harnesses `ur hook` names.
 const (
-	FakeHarnessClaudeCode = "claude-code"
+	FakeHarnessClaudeCode = "claude"
 	FakeHarnessCodex      = "codex"
 	FakeHarnessCursor     = "cursor"
 )

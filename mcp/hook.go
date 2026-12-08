@@ -127,7 +127,7 @@ type HookEvent struct {
 
 // One harness's reading of its hook payloads, at one version.
 type HookAdapter interface {
-	// `ur hook`'s argument: claude-code, codex or cursor.
+	// `ur hook`'s argument: claude, codex or cursor.
 	Harness() string
 	Version() int
 	// Whether the harness reports each session's start, so an event of a session never seen whose first is no
@@ -135,29 +135,6 @@ type HookAdapter interface {
 	ReportsSessionStart() bool
 	// The event, or ErrHookPayload naming the field it could not read.
 	Parse(payload []byte, ingest *sidecar.SidecarIngestSettings) (*HookEvent, error)
-}
-
-// The adapters, by harness.
-var hookAdapters = map[string]HookAdapter{
-	claudeHookHarness: &claudeHookAdapter{},
-	codexHookHarness:  &codexHookAdapter{},
-	cursorHookHarness: &cursorHookAdapter{},
-}
-
-// The adapter of a harness `ur hook` names.
-func HookAdapterFor(harness string) (HookAdapter, bool) {
-	adapter, ok := hookAdapters[harness]
-	return adapter, ok
-}
-
-// The harnesses `ur hook` takes, sorted.
-func HookHarnesses() []string {
-	harnesses := []string{}
-	for harness := range hookAdapters {
-		harnesses = append(harnesses, harness)
-	}
-	slices.Sort(harnesses)
-	return harnesses
 }
 
 // The refusal of a payload's field.

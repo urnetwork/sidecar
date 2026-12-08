@@ -56,10 +56,12 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 			name: "Mcp",
 			got:  *settings.Mcp,
 			want: SidecarMcpSettings{
-				SessionCallCount: 8,
-				SessionWriteRate: SidecarRate{Count: 20, Burst: settings.Mcp.SessionWriteRate.Burst, Interval: 1 * time.Second},
-				ResultByteCount:  256 * 1024,
-				CallTimeout:      30 * time.Second,
+				InstructionsHeadCharCount: 512,
+				InstructionsCharCount:     2048,
+				SessionCallCount:          8,
+				SessionWriteRate:          SidecarRate{Count: 20, Burst: settings.Mcp.SessionWriteRate.Burst, Interval: 1 * time.Second},
+				ResultByteCount:           256 * 1024,
+				CallTimeout:               30 * time.Second,
 				// MCP-M3-13's reading: a read's in-memory bound, past §16.4's result cap
 				ResourceByteCount: 16 * 1024 * 1024,
 				// §16.6's retention row

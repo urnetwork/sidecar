@@ -130,7 +130,7 @@ func TestModelCallRedacted(t *testing.T) {
 		otelBody.DurationMillis != 2100 || otelBody.StartedMillis != 1767323045000 {
 		t.Errorf("the telemetry call %+v", otelBody)
 	}
-	claudeRun := env.runFile(env.runOf("claude-code", "s1"))
+	claudeRun := env.runFile(env.runOf("claude", "s1"))
 	if !env.hasGap(claudeRun.RunId, sidecar.RecordCoverageGapRedaction) {
 		t.Errorf("no redaction gap: %v", claudeRun.Gaps)
 	}
@@ -169,7 +169,7 @@ func TestDroppedExportIsGap(t *testing.T) {
 	if err := claude.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	gaps := func() int {
 		for _, gap := range env.runFile(runId).Gaps {
 			if code, count, ok := sidecar.RecordCoverageGapParse(gap); ok && code == sidecar.RecordCoverageGapMissedEvent {
@@ -408,7 +408,7 @@ func TestHookModelCallMergesKeepingGatewayCounts(t *testing.T) {
 	if after := env.writer.of(sidecar.RecordKindModelCall); len(after) != 2 {
 		t.Errorf("telemetry for a gateway call wrote an entry: %d entries", len(after))
 	}
-	claudeRun := env.runOf("claude-code", "s1")
+	claudeRun := env.runOf("claude", "s1")
 	if env.hasGap(claudeRun, sidecar.RecordCoverageGapContextPartial) {
 		t.Error("telemetry for a call the gateway saw counted context_partial")
 	}
