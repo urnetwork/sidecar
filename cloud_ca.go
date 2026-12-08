@@ -13,6 +13,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -96,6 +97,12 @@ func newCloudCaIssuer(args *CloudCaIssuerArgs) (*CloudCaIssuer, *ecdsa.PublicKey
 	if args == nil || args.StackId == (Id{}) || args.Signer == nil {
 		return nil, nil, cloudCaRefusal("a stack id and device signer are required")
 	}
+	switch signer := reflect.ValueOf(args.Signer); signer.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+		if signer.IsNil() {
+			return nil, nil, cloudCaRefusal("a device signer is required")
+		}
+	}
 	defaults := DefaultCloudCaSettings()
 	settings := *defaults
 	if args.Settings != nil {
@@ -129,8 +136,12 @@ func (self *CloudCaIssuer) loadCa(stackId Id, key *ecdsa.PublicKey, der []byte) 
 	if err != nil {
 		return err
 	}
+	// The issued CA carries KeyUsage, BasicConstraints and SubjectKeyIdentifier.
+	if len(ca.Extensions) != 3 || len(ca.SubjectKeyId) == 0 {
+		return cloudCaRefusal("unexpected stack CA extensions")
+	}
 	ou := ca.Subject.OrganizationalUnit
-	if len(ou) != 1 || ou[0] != stackId.String() || !key.Equal(ca.PublicKey) ||
+	if len(ca.Subject.Names) != 1 || len(ou) != 1 || ou[0] != stackId.String() || !key.Equal(ca.PublicKey) ||
 		!ca.BasicConstraintsValid || !ca.IsCA || !ca.MaxPathLenZero || ca.KeyUsage != x509.KeyUsageCertSign ||
 		len(ca.UnhandledCriticalExtensions) != 0 || ca.SignatureAlgorithm != x509.ECDSAWithSHA256 ||
 		!ca.NotBefore.Before(ca.NotAfter) ||
@@ -196,9 +207,10 @@ func (self *CloudCaIssuer) checkLeaf(der []byte) (*x509.Certificate, error) {
 		return nil, err
 	}
 	key := self.certificate.PublicKey.(*ecdsa.PublicKey)
-	if !leaf.BasicConstraintsValid || leaf.IsCA || !key.Equal(leaf.PublicKey) ||
+	if !leaf.BasicConstraintsValid || leaf.IsCA || len(leaf.Subject.Names) == 0 || !key.Equal(leaf.PublicKey) ||
 		leaf.KeyUsage != x509.KeyUsageDigitalSignature || len(leaf.ExtKeyUsage) != 1 ||
-		leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || leaf.SignatureAlgorithm != x509.ECDSAWithSHA256 ||
+		leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || len(leaf.UnknownExtKeyUsage) != 0 ||
+		leaf.SignatureAlgorithm != x509.ECDSAWithSHA256 ||
 		len(leaf.UnhandledCriticalExtensions) != 0 ||
 		!bytes.Equal(leaf.RawIssuer, self.certificate.RawSubject) || bytes.Equal(leaf.RawSubject, leaf.RawIssuer) ||
 		!self.leafWindowValid(leaf.NotBefore, leaf.NotAfter) || leaf.CheckSignatureFrom(self.certificate) != nil {

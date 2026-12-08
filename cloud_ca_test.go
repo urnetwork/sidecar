@@ -9,6 +9,7 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"errors"
 	"slices"
 	"testing"
@@ -149,6 +150,14 @@ func TestCloudCaRejectsSignerAndCertificateBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var nilSigner *ecdsa.PrivateKey
+	nilSignerArgs := &CloudCaIssuerArgs{StackId: args.StackId, Signer: nilSigner}
+	if _, err := NewCloudCaIssuer(nilSignerArgs, now, now.AddDate(1, 0, 0)); !errors.Is(err, ErrCloudCaRefused) {
+		t.Errorf("a typed-nil signer passed issuance: %v", err)
+	}
+	if _, err := OpenCloudCaIssuer(nilSignerArgs, issuer.CertificateDer()); !errors.Is(err, ErrCloudCaRefused) {
+		t.Errorf("a typed-nil signer passed restore: %v", err)
+	}
 	args.Settings = DefaultCloudCaSettings()
 	args.Settings.CertificateMaxByteCount = 1
 	if _, err := OpenCloudCaIssuer(args, issuer.CertificateDer()); !errors.Is(err, ErrCloudCaRefused) {
@@ -158,5 +167,90 @@ func TestCloudCaRejectsSignerAndCertificateBounds(t *testing.T) {
 	args.Settings.LeafMaxLifetime += time.Second
 	if _, err := OpenCloudCaIssuer(args, issuer.CertificateDer()); !errors.Is(err, ErrCloudCaRefused) {
 		t.Errorf("settings extended the 390-day bound: %v", err)
+	}
+}
+
+func TestCloudCaRejectsRestoredCaUsageRestriction(t *testing.T) {
+	now := time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
+	key := testCloudCaSigner(t, elliptic.P256())
+	args := &CloudCaIssuerArgs{StackId: Id{1}, Signer: key}
+	issuer, err := NewCloudCaIssuer(args, now, now.AddDate(1, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenCloudCaIssuer(args, issuer.CertificateDer()); err != nil {
+		t.Fatalf("the issued CA failed to restore: %v", err)
+	}
+	ca, err := x509.ParseCertificate(issuer.CertificateDer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca.SerialNumber = nil
+	ca.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	der, err := x509.CreateCertificate(cryptorand.Reader, ca, ca, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restricted.CheckSignatureFrom(restricted) != nil || !slices.Equal(restricted.ExtKeyUsage, ca.ExtKeyUsage) {
+		t.Fatal("the fixture must be a self-signed server-only CA")
+	}
+	if _, err := OpenCloudCaIssuer(args, der); !errors.Is(err, ErrCloudCaRefused) {
+		t.Errorf("the server-only CA passed restore: %v", err)
+	}
+}
+
+func TestCloudLeafRenewalRejectsUnsupportedSignedProfiles(t *testing.T) {
+	now := time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
+	key := testCloudCaSigner(t, elliptic.P256())
+	issuer, err := NewCloudCaIssuer(&CloudCaIssuerArgs{StackId: Id{1}, Signer: key}, now, now.AddDate(1, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(issuer.CertificateDer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlDer, err := issuer.IssueLeaf(pkix.Name{CommonName: "synthetic device"}, now, now.AddDate(0, 0, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if due, err := issuer.LeafRenewalDue(controlDer, now, time.Hour); err != nil || due {
+		t.Fatalf("the issued leaf must be valid and current: %v, %v", due, err)
+	}
+	control, err := x509.ParseCertificate(controlDer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		change func(template *x509.Certificate)
+	}{
+		{name: "unknown extended key usage", change: func(template *x509.Certificate) {
+			template.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 3, 6, 1, 4, 1, 99999, 1}}
+		}},
+		{name: "empty subject", change: func(template *x509.Certificate) {
+			template.Subject = pkix.Name{}
+			template.RawSubject = nil
+			template.DNSNames = []string{"fixture.test.example"}
+		}},
+	} {
+		template := *control
+		template.SerialNumber = nil
+		test.change(&template)
+		der, err := x509.CreateCertificate(cryptorand.Reader, &template, ca, key.Public(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil || leaf.CheckSignatureFrom(ca) != nil {
+			t.Fatalf("%s: the fixture must be signed by the stack CA", test.name)
+		}
+		if _, err := issuer.LeafRenewalDue(der, now, time.Hour); !errors.Is(err, ErrCloudCaRefused) {
+			t.Errorf("%s: the leaf passed the renewal check: %v", test.name, err)
+		}
 	}
 }
