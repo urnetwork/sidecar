@@ -1529,3 +1529,33 @@ func TestTeePathWeightsItsChoiceByLoadWithinItsBound(t *testing.T) {
 		t.Fatal("an order drawn without randomness")
 	}
 }
+
+// The path's limits are the inference settings' Tee, the defaults' own by default: a call moves at capacity only as far
+// as CapacityMoveCount lets it, and a body past BodyMaxByteCount refuses context_length before anything leaves.
+func TestTeePathReadsItsLimitsFromTheInferenceSettings(t *testing.T) {
+	if tee := DefaultInferSettings().Tee; tee == nil || *tee != *DefaultInferTeeSettings() {
+		t.Fatal("the inference defaults do not hold the TEE path's")
+	}
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.settings.Tee.CapacityMoveCount = 1
+		world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
+	})
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorCapacity)
+	if _, invokes := world.broker.asked(); len(invokes) != 2 || invokes[0].InstanceId == invokes[1].InstanceId {
+		t.Fatalf("%d invokes where the settings allow one move", len(invokes))
+	}
+	if len(testTeeEventsOf(events, InferEventAttestation)) != 0 {
+		t.Fatal("a busy instance's answer reached the caller")
+	}
+
+	world = newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.settings.Tee.BodyMaxByteCount = 64
+	})
+	events, err = world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorContextLength)
+	if 0 < len(world.requests()) || 0 < len(world.dialer.asked()) {
+		t.Fatal("a body past the settings' bound left the device")
+	}
+	world.requireNothingSent(t, events)
+}

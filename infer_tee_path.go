@@ -64,7 +64,7 @@ import (
 	"time"
 )
 
-// The TEE path's limits (QD-702).
+// The TEE path's limits (QD-702): InferSettings.Tee, which the path reads from the settings it is built with.
 type InferTeeSettings struct {
 	// The largest body the path seals; a larger one refuses context_length before anything leaves the device.
 	BodyMaxByteCount int
@@ -81,7 +81,7 @@ type InferTeeSettings struct {
 	LoadWeightMaxRatio float64
 }
 
-// The TEE path's defaults.
+// The TEE path's defaults, which DefaultInferSettings takes as its Tee.
 func DefaultInferTeeSettings() *InferTeeSettings {
 	return &InferTeeSettings{
 		BodyMaxByteCount:        32 * 1024 * 1024,
@@ -184,10 +184,8 @@ type inferTeeChargeCheck interface {
 
 // What newInferTeePath builds on.
 type inferTeePathArgs struct {
-	// Required.
+	// Required: the inference settings, whose Tee the path's limits are; a nil Tee reads DefaultInferTeeSettings.
 	Settings *InferSettings
-	// Nil reads DefaultInferTeeSettings.
-	TeeSettings *InferTeeSettings
 	// Required: the broker's TEE routes.
 	Broker inferTeeBroker
 	// Required: the policy's remote-work gate.
@@ -228,7 +226,7 @@ func newInferTeePath(args *inferTeePathArgs) (*inferTeePath, error) {
 	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || args.Verifier == nil {
 		return nil, errors.New("TEE path: settings, a broker, the gate, the salts and a verifier")
 	}
-	teeSettings := args.TeeSettings
+	teeSettings := args.Settings.Tee
 	if teeSettings == nil {
 		teeSettings = DefaultInferTeeSettings()
 	}
