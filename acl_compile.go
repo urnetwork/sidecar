@@ -106,6 +106,10 @@ type AclCompileInput struct {
 
 	// the head the input came from, nil for an input built by hand
 	head *ConfigHead
+	// the tags file as that head holds it, which only implicit tag owners read strictly (acl_compile_implicit_tags.go)
+	tagsFile aclCompileTagsFile
+	// L(folded_through)'s enclave tag claims, each binding its id to the one enclave name deriving it
+	tagClaims []*bridge.TagClaimRow
 }
 
 // The input a head and the log's rows at its folded_through give.
@@ -145,6 +149,7 @@ func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags f
 		Members:       rows.Members,
 		Sidecars:      rows.Sidecars,
 		Statements:    rows.AclStatements,
+		tagClaims:     rows.TagClaims,
 	}
 	if input.Statements == nil {
 		input.Statements = &protocol.AclRows{}
@@ -153,6 +158,9 @@ func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags f
 		data, err := head.fileBytes(path)
 		if err != nil {
 			return false, err
+		}
+		if path == ConfigHeadTagsPath {
+			input.tagsFile = aclCompileTagsFile{read: true, present: true, raw: data}
 		}
 		if data == nil {
 			if observeTags != nil && path == ConfigHeadTagsPath {
@@ -181,8 +189,11 @@ func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags f
 	}
 	for _, table := range tables {
 		if !head.HasFile(table.path) {
-			if observeTags != nil && table.path == ConfigHeadTagsPath {
-				observeTags(networkId, false, nil, nil)
+			if table.path == ConfigHeadTagsPath {
+				input.tagsFile = aclCompileTagsFile{read: true}
+				if observeTags != nil {
+					observeTags(networkId, false, nil, nil)
+				}
 			}
 			continue
 		}
@@ -529,7 +540,8 @@ type aclCompiler struct {
 	socketKeys []*SocketKeys
 	// the atoms compiled so far, by id
 	atoms map[Id]*protocol.AclAtom
-	// The derived ids requested by a private inventory review. Nil during ordinary compilation.
+	// The derived ids this compile materializes, collected for an inventory's check: the follower's private review, or
+	// a flagged head with no document's implicit tag owners (acl_compile_implicit_tags.go). Nil otherwise.
 	observedDerivedAtoms map[Id]struct{}
 	// The optional release view records selector provenance without changing any atom.
 	tagProjection *aclImplicitTagProjection
@@ -788,6 +800,10 @@ func (self *aclCompiler) compile() error {
 		EvidenceDefault: aclEvidenceChannels(self.policy.EvidenceDefault),
 	}
 	self.local.HasDocument = self.hasDocument
+	// implicit tag owners refuse a listed id that any derived atom this compile materializes holds
+	if self.implicitTagOwnersApply() && self.observedDerivedAtoms == nil {
+		self.observedDerivedAtoms = map[Id]struct{}{}
+	}
 	// channel auto's admission stays on the device (DESIGN-COMPUTE §27.10), read where the document wrote its lists
 	if err := self.checkEvidenceAuto(); err != nil {
 		return err
@@ -921,6 +937,10 @@ func (self *aclCompiler) compile() error {
 	}
 	// DESIGN-COMPUTE §26.6's listeners block, under its feature, its subjects' atoms among the rows' atoms
 	if err := self.compileListenersBlock(); err != nil {
+		return err
+	}
+	// QD-1587's implicit tag owners, last, once every other atom is materialized (acl_compile_implicit_tags.go)
+	if err := self.compileImplicitTagOwners(); err != nil {
 		return err
 	}
 

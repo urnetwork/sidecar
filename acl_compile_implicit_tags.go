@@ -1,14 +1,26 @@
-// QD-1587's implicit tag inventory (QD-1754): the strict reading of a config head's tags file that an Owner's or
-// Admin's activation of implicit_tag_owners is to review, and its bounds, one copy for the compile and the follower's
-// preview (acl_implicit_tag_preview.go).
+// QD-1587's implicit tag owners, the compile's half (QD-1754): which ordinary tags a config head with no document lets
+// the network's Owners and Admins apply, under the signed implicit_tag_owners feature (DESIGN-COMPUTE §16.6's bits; the
+// owner's decisions of 2026-12-04 on question lstn-m13-12-no-document-tag-owners).
 //
 //	inventory   the head's tags file read as it was signed: a canonical ConfigAtomTable, names in strict order and
 //	            no unknown field, each id 16 bytes and none twice. Its commitment covers a domain, the network id, the
-//	            file's presence, its length and its bytes
+//	            file's presence, its length and its bytes, and is what an Owner's or Admin's activation reviews
 //	eligible    the ordinary names' ids, sorted. The mail indexer's tag and the enclave and enclave-* names keep their
-//	            own authorizers (acl_kind.go, config_enclave.go). An id the caller's namespaces hold for another
-//	            selector class refuses the file, as do the autogroup form, network:* and tag:enclave's atom under
-//	            another name
+//	            own authorizers (acl_kind.go, config_enclave.go). An id another selector class holds refuses the head:
+//	            a group, a derived atom the compile materialized, an activated grant's source or a statement's atom
+//	            row, the autogroup form, network:*, tag:enclave's atom under another name, or an enclave claim under
+//	            any name but the one deriving its id
+//	document    a head with one gives a tag owners by its tagOwners alone and suppresses the list
+//	authority   the list stands apart from the atoms: no tag atom's tag_owner_member_ids gains a member, so CanApplyTag,
+//	            confirmations, revocations and every Delegation path gain nothing. Only the direct SidecarAdmit path
+//	            is to read it, checking that its sole signer's member is an Owner or Admin at the statement's position
+//
+// What this release lacks, and so refuses: the list's AclRows field, the reviewed inventory's sealed ServiceSettings
+// field, the activation that writes them, the feature's registration and the direct-admission check, all in files
+// SPLIT1 reserves. Until they land a flagged head with no document compiles to nothing, so no reader holds rows that
+// give an ordinary tag an implicit owner. The config writer also refuses the bit before it prepares a head
+// (config_writer.go), and a reader holds at a base turning on a bit it does not implement. A head without the bit
+// compiles exactly as it did.
 //
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type. Nothing here creates, derives or
 // unwraps a key.
@@ -26,6 +38,10 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The prospective implicit_tag_owners bit, the writer veto's (config_writer.go). The format names it only once the
+// feature is registered, so it reads as bit4 until then.
+const aclImplicitTagOwnersFeature = AuthFeature(configImplicitTagSettingsFeature)
 
 // The inventory's bounds (QD-702): format values every reader holds alike, so changing one is a format change. The
 // package-level read takes DefaultAclImplicitTagSettings(), as ParseAclPolicy takes DefaultAclPolicySettings();
@@ -179,4 +195,103 @@ func aclImplicitTagMarkClaims(table *protocol.ConfigAtomTable, claimed func(tagI
 			namespaces.foreignIds[tagId] = struct{}{}
 		}
 	}
+}
+
+// The tags file as the head the input came from holds it, which only a flagged head's implicit tag owners read
+// strictly. Read is false for an input built by hand, which no flagged head's compile accepts.
+type aclCompileTagsFile struct {
+	read    bool
+	present bool
+	raw     []byte
+}
+
+// Whether the input's head turns implicit_tag_owners on and holds no document: the compile then collects every
+// derived atom it materializes, which no listed id may be.
+func (self *aclCompiler) implicitTagOwnersApply() bool {
+	return self.input.AuthFeatures&aclImplicitTagOwnersFeature != 0 && !self.hasDocument
+}
+
+// Under implicit_tag_owners, a head with no document's direct-admission list, after every other atom this compile
+// materializes. This release cannot project the list, so such a head is refused. Without the feature, or with a
+// document, nothing changes.
+func (self *aclCompiler) compileImplicitTagOwners() error {
+	if !self.implicitTagOwnersApply() {
+		return nil
+	}
+	admissionTagIds, err := self.implicitAdmissionTagIds()
+	if err != nil {
+		return err
+	}
+	return self.projectImplicitAdmissionTagIds(admissionTagIds)
+}
+
+// The inventory's eligible ordinary ids, sorted. Each is checked against the selector classes this compile holds:
+// the groups file's ids, the derived atoms it materialized, every activated grant's source atom and every atom row
+// the log's acl statements carry, kept or not (each a subject's sidecar atom), and the log's enclave claims, each of
+// which binds its id to the one enclave name that derives it.
+func (self *aclCompiler) implicitAdmissionTagIds() ([]Id, error) {
+	tags := self.input.tagsFile
+	if !tags.read {
+		return nil, aclCompileRefusal("implicit tag owners need the head's own tags file")
+	}
+	namespaces := aclImplicitTagNamespaces{foreignIds: map[Id]struct{}{}, reservedTagNames: map[Id]string{}}
+	for _, groupId := range self.groupIds {
+		namespaces.foreignIds[groupId] = struct{}{}
+	}
+	for atomId := range self.observedDerivedAtoms {
+		namespaces.foreignIds[atomId] = struct{}{}
+	}
+	statements := self.input.Statements
+	for _, rule := range statements.GetRules() {
+		if len(rule.GetSourceRuleId()) == 0 {
+			continue
+		}
+		for _, srcAtom := range rule.GetSrcAtoms() {
+			atomId, err := IdFromBytes(srcAtom)
+			if err != nil {
+				return nil, aclCompileRefusal("an activated grant names a malformed source atom")
+			}
+			namespaces.foreignIds[atomId] = struct{}{}
+		}
+	}
+	for i, atom := range statements.GetAtoms() {
+		atomId, err := IdFromBytes(atom.GetAtom())
+		if err != nil {
+			return nil, aclCompileRefusal("statements' atoms[%d] is malformed", i)
+		}
+		namespaces.foreignIds[atomId] = struct{}{}
+	}
+	inventory, err := aclReadImplicitTagInventory(self.input.NetworkId, tags.present, tags.raw, namespaces)
+	if err != nil {
+		return nil, err
+	}
+	// the names this compile resolved must be the very rows reviewed, so an input whose tags were swapped refuses
+	if !slices.EqualFunc(inventory.table.GetAtoms(), self.input.Tags.GetAtoms(), func(a *protocol.ConfigAtomName, b *protocol.ConfigAtomName) bool {
+		return proto.Equal(a, b)
+	}) {
+		return nil, aclCompileRefusal("the input's tags are not the head's tags file")
+	}
+	claimedTagIds := map[Id]bool{}
+	for i, claim := range self.input.tagClaims {
+		tagId, err := IdFromBytes(claim.GetTagId())
+		if err != nil {
+			return nil, aclCompileRefusal("tag claims[%d] names a malformed tag", i)
+		}
+		claimedTagIds[tagId] = true
+	}
+	if len(claimedTagIds) == 0 {
+		return inventory.admissionTagIds, nil
+	}
+	aclImplicitTagMarkClaims(inventory.table, func(tagId Id) bool { return claimedTagIds[tagId] }, namespaces)
+	if inventory, err = aclReadImplicitTagInventory(self.input.NetworkId, tags.present, tags.raw, namespaces); err != nil {
+		return nil, err
+	}
+	return inventory.admissionTagIds, nil
+}
+
+// Where the list enters the rows. This release declares neither an AclRows field for it nor the ServiceSettings field
+// holding the reviewed inventory's commitment to check it against (QD-1754's second half), so a flagged head with no
+// document compiles to no rows at all, never to rows a later release would compile otherwise.
+func (self *aclCompiler) projectImplicitAdmissionTagIds(admissionTagIds []Id) error {
+	return aclCompileRefusal("implicit tag owners have no projection in this release")
 }
