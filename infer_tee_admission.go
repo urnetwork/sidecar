@@ -182,6 +182,32 @@ type inferTeeVerifiedInvocation struct {
 	publicKey   []byte
 	attestation *protocol.AttestationResult
 	expires     time.Time
+	// the selection this instance came from, whose coverage every send holds again
+	selection *inferTeeSelection
+	// the selection's other verified instances in a random order, each with its own key, nonce and expiry: where the
+	// chosen instance answers at capacity, the call moves to the next of them and never past them (§6.6)
+	alternates []*inferTeeVerifiedInvocation
+	// the provider's load figure for the instance as prepare relayed it, higher meaning busier, which nothing signs:
+	// the TEE path weights its choice by it within its settings' bound (§5.5)
+	loadHint float64
+}
+
+// One selection's verified instances: each one's expiry, and how many of them must stay current for the selection to
+// cover half the device's own list.
+type inferTeeSelection struct {
+	required int
+	expires  []time.Time
+}
+
+// Whether the selection still covers the required count at now.
+func (self *inferTeeSelection) covered(now time.Time) bool {
+	current := 0
+	for _, expires := range self.expires {
+		if now.Before(expires) {
+			current += 1
+		}
+	}
+	return self.required <= current
 }
 
 // Consumes the admission before checking an attempt. Only prepared records
@@ -260,14 +286,25 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 		return nil, newInferError(InferErrorTeeUnverified, "verified %d of %d independently listed TEE instances, need %d",
 			len(passing), len(listed), required)
 	}
-	selected, err := inferTeeChooseCandidate(passing)
+	order, err := inferTeeOrderCandidates(passing)
 	if err != nil {
 		return nil, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance")
 	}
-	invocation := &inferTeeVerifiedInvocation{
-		scope: scope, instanceId: selected.instance.InstanceId, nonce: selected.instance.Nonces[0],
-		publicKey: selected.instance.E2ePublicKey, attestation: selected.pass.ResultCopy(), expires: selected.expires,
+	selected := order[0]
+	selection := &inferTeeSelection{required: required}
+	for _, candidate := range passing {
+		selection.expires = append(selection.expires, candidate.expires)
 	}
+	invocations := make([]*inferTeeVerifiedInvocation, len(order))
+	for i, candidate := range order {
+		invocations[i] = &inferTeeVerifiedInvocation{
+			scope: scope, instanceId: candidate.instance.InstanceId, nonce: candidate.instance.Nonces[0],
+			publicKey: candidate.instance.E2ePublicKey, attestation: candidate.pass.ResultCopy(), expires: candidate.expires,
+			selection: selection, loadHint: candidate.instance.LoadHint,
+		}
+	}
+	invocation := invocations[0]
+	invocation.alternates = invocations[1:]
 	if err := scope.checkPolicy(state.verifier); err != nil {
 		return nil, err
 	}
@@ -302,15 +339,23 @@ func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.
 	})
 }
 
-// Selects uniformly among current verified instances. The broker's load hints
-// have no signed bounds that preserve a chance of picking each instance.
-func inferTeeChooseCandidate(candidates []inferTeeVerifiedCandidate) (inferTeeVerifiedCandidate, error) {
-	if len(candidates) == 1 {
-		return candidates[0], nil
+// Orders the current verified instances uniformly at random: the first is the
+// call's, the rest where it moves at capacity. The broker's load hints have no
+// signed bounds that preserve a chance of picking each instance, so a taker
+// that weights the order by them bounds the weights itself (the TEE path's
+// inferTeeWeightedOrder).
+func inferTeeOrderCandidates(candidates []inferTeeVerifiedCandidate) ([]inferTeeVerifiedCandidate, error) {
+	if len(candidates) == 0 {
+		return nil, newInferError(InferErrorTeeUnverified, "no verified TEE instance to order")
 	}
-	draw, err := rand.Int(rand.Reader, big.NewInt(int64(len(candidates))))
-	if err != nil {
-		return inferTeeVerifiedCandidate{}, err
+	order := slices.Clone(candidates)
+	for i := len(order) - 1; 0 < i; i -= 1 {
+		draw, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return nil, err
+		}
+		j := draw.Int64()
+		order[i], order[j] = order[j], order[i]
 	}
-	return candidates[draw.Int64()], nil
+	return order, nil
 }
