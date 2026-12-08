@@ -28,7 +28,7 @@ import (
 func testPebbleChallenge(t *testing.T, ctx context.Context, pebble *Pebble, name string) (*acme.Client, acme.Account, acme.Authorization, acme.Challenge) {
 	t.Helper()
 	client := &acme.Client{Directory: pebble.DirectoryUrl, HTTPClient: pebble.HttpClient}
-	accountKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	accountKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
