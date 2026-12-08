@@ -186,6 +186,10 @@ func configHeadPathKnown(path string) bool {
 	if _, ok := configFoldIndex(path); ok {
 		return true
 	}
+	// keys/<hex hash>, a signing key by its hash (§6.9's keys row; signing_keys.go)
+	if configHeadSigningKeyPathKnown(path) {
+		return true
+	}
 	shareIdHexKnown := func(shareIdHex string) bool {
 		decoded, err := hex.DecodeString(shareIdHex)
 		return err == nil && len(shareIdHex) == configHeadShareIdHexLength && hex.EncodeToString(decoded) == shareIdHex
