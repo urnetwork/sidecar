@@ -394,6 +394,11 @@ func (self *Subprotocol) Call(ctx context.Context, clientId Id, messageType prot
 			}
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, RequestId: requestId}
 		}
+		if refusal := self.restrictedCallRefusal(peerId, messageType); refusal != nil {
+			// a restricted session carries this side's calls as it carries the peer's (rpc_restricted.go)
+			refusal.RequestId = requestId
+			return nil, refusal
+		}
 		// the Hello this attempt goes under, which a refusal ends, leaving a newer one standing
 		helloSerial := self.standingHelloSerial(peerId)
 		// the first RPC with a peer each HeadCheckInterval starts a HeadCheck beside it (rpc_headcheck_rounds.go)
