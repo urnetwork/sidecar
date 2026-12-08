@@ -20,7 +20,6 @@ package bridge
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -102,7 +101,7 @@ func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, err
 	if !bytes.Equal(signed.GetSignerId(), check.ShareId) {
 		return nil, fmt.Errorf("%w: signed for another share", ErrShareCertSigner)
 	}
-	if keyDigest := sha256.Sum256(check.SharePublicKey); !bytes.Equal(signed.GetKeyId(), keyDigest[:]) {
+	if keyDigest := SigningPublicKeyHash(check.SharePublicKey); !bytes.Equal(signed.GetKeyId(), keyDigest[:]) {
 		return nil, fmt.Errorf("%w: a key_id that is not the pinned ShareKey's", ErrShareCertSigner)
 	}
 	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, SignedKeyAlgSigning, check.SharePublicKey); err != nil {
@@ -159,7 +158,7 @@ func ShareCertSigned(cert *ShareCert, shareSeed []byte, settings *ShareCertSetti
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrShareCertMalformed, err)
 	}
-	keyDigest := sha256.Sum256(shareKey.PublicKey())
+	keyDigest := SigningPublicKeyHash(shareKey.PublicKey())
 	signed := &Signed{
 		Body:      body,
 		SignerId:  bytes.Clone(cert.GetShareId()),
@@ -188,7 +187,7 @@ func ShareSignerSign(shareId []byte, signerSeed []byte, body []byte) (*Signed, e
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWindowDelegationMalformed, err)
 	}
-	keyDigest := sha256.Sum256(signer.PublicKey())
+	keyDigest := SigningPublicKeyHash(signer.PublicKey())
 	return &Signed{
 		Body:      body,
 		SignerId:  bytes.Clone(shareId),

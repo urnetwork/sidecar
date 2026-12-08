@@ -199,7 +199,7 @@ func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegation
 		if !ok || len(forwardSidecarId) != windowDelegationIdByteCount || len(forwardKey) != SigningPublicKeyByteCount {
 			return nil, fmt.Errorf("%w: no live forwarding Delegation of that id", ErrWindowDelegationSigner)
 		}
-		if keyDigest := sha256.Sum256(forwardKey); !bytes.Equal(keyId, keyDigest[:]) {
+		if keyDigest := SigningPublicKeyHash(forwardKey); !bytes.Equal(keyId, keyDigest[:]) {
 			return nil, fmt.Errorf("%w: a key_id that is not the forwarding key's", ErrWindowDelegationSigner)
 		}
 		publicKey, subjectId, forwardDelegationId = forwardKey, forwardSidecarId, bytes.Clone(signerId)
@@ -293,7 +293,7 @@ func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (
 	if err != nil {
 		return nil, fmt.Errorf("window delegation: %w", err)
 	}
-	if keyDigest := sha256.Sum256(cert.GetSignerPublicKey()); !bytes.Equal(signed.GetKeyId(), keyDigest[:]) {
+	if keyDigest := SigningPublicKeyHash(cert.GetSignerPublicKey()); !bytes.Equal(signed.GetKeyId(), keyDigest[:]) {
 		return nil, fmt.Errorf("%w: a key_id that is not the certified signer's", ErrWindowDelegationSigner)
 	}
 	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, SignedKeyAlgSigning, cert.GetSignerPublicKey()); err != nil {
