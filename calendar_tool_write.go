@@ -661,7 +661,12 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 				}
 			}
 		}
-		return calendarToolWriteResult(result)
+		answer, err := calendarToolWriteResult(result)
+		if err != nil {
+			return nil, err
+		}
+		answer.calendarProposals = calendarProposalsOf(self, result.Proposals, refusal)
+		return answer, nil
 	}
 	result.Calendar = entry.Link.Label
 	// a link reached through a connection waits on its service's disclosure before it is opened (§15.2, §25.12)

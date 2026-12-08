@@ -132,6 +132,11 @@ type EvsEngineDeps struct {
 	Drops DropSink
 	// The holds a slot takeover reads (DESIGN-DETAILS 14.2.4): nil reads hold/ through a HoldCache of the engine's own.
 	Holds *HoldCache
+	// Whether a token's sidecar is an Owner's device whose Owner consented to a store export (§11.12's store row):
+	// GET /evs/v1/store/objects and /evs/v1/store/object/<key> on a local store. The Owner and consent rows are the
+	// config log's (acl_consent.go, which cacl-m14-01 holds), so a holder supplies this once they land; nil refuses
+	// both routes 403 SCOPE, failing closed (store_objects.go).
+	StoreReader func(principal *sidecar.Principal) EvsAuthAnswer
 	// Routes a test serves beside the engine's own, to hold the guard to a route shape no task has built yet.
 	testRoutes []*EvsRoute
 }
@@ -303,6 +308,10 @@ func (self *EvsEngine) routes() []*EvsRoute {
 	routes = append(routes, self.repoRoutes()...)
 	routes = append(routes, self.reseedRoutes()...)
 	routes = append(routes, self.dropRoutes()...)
+	routes = append(routes, self.migrateRoutes()...)
+	routes = append(routes, self.objectsListRoutes()...)
+	routes = append(routes, self.moveRoutes()...)
+	routes = append(routes, self.storeObjectRoutes()...)
 	return append(routes, self.deps.testRoutes...)
 }
 
@@ -815,11 +824,23 @@ func (self *EvsRequest) refuseDeleted() bool {
 		return false
 	}
 	switch read.Object.GetState() {
-	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
+	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING:
+		// a moving repo serves reads as before; a write route's own 5c answers its MOVING (§11.12's Migration)
 		return true
 	}
-	self.RefuseCode(repoStateRefusal(read.Object).Code)
+	// arriving refuses every route but the migration's, which reads no guard of this row; moved answers MOVED naming
+	// the destination's mode
+	self.RefuseRepo(repoStateRefusal(read.Object))
 	return false
+}
+
+// A repo/ state's refusal, MOVED's destination mode with it.
+func (self *EvsRequest) RefuseRepo(refusal *EvsRepoRefusal) {
+	if refusal == nil {
+		self.Unavailable(nil)
+		return
+	}
+	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo})
 }
 
 // Notes ref ids for evs-7's line.
@@ -921,6 +942,23 @@ func (self *EvsRequest) Unavailable(reply *protocol.EvsRefusalReply) {
 	}
 	reply.Code = protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE
 	self.Refuse(reply)
+}
+
+// 200 with body's byteCount bytes, streamed through buffer as they are read, never whole: an object as stored
+// (store_objects.go). A read that fails after the header has gone ends the response short, which the client's length
+// check refuses.
+func (self *EvsRequest) ReplyStream(byteCount int64, body io.Reader, buffer []byte) {
+	if self.answered {
+		return
+	}
+	self.answered = true
+	self.status = http.StatusOK
+	header := self.Writer.Header()
+	header.Set("Content-Type", "application/octet-stream")
+	header.Set("Content-Length", strconv.FormatInt(byteCount, 10))
+	self.Writer.WriteHeader(http.StatusOK)
+	written, _ := io.CopyBuffer(self.Writer, io.LimitReader(body, byteCount), buffer)
+	self.replyByteCount = written
 }
 
 // Writes the answer once. A 503 always carries Retry-After: a closed gate's interval, the reply's, or
