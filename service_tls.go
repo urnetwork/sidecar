@@ -74,6 +74,8 @@ func isServiceKeyExchangeGroup(group tls.CurveID) bool {
 	return group == tls.X25519MLKEM768
 }
 
+// Refuses settings that name no group, a group §6.9 does not admit or one twice, so the rule has no off switch, and
+// settings that name no mode, or an unknown one, for connect's platform transports.
 func (self *ServiceKeyExchangeSettings) validate() error {
 	if self == nil || len(self.Groups) == 0 {
 		return fmt.Errorf("%w: ServiceKeyExchange names no group", errInvalidSettings)
@@ -159,6 +161,8 @@ func checkServiceCertificateChains(state tls.ConnectionState) error {
 	return refusal
 }
 
+// Accepts a chain of at least one certificate whose every key, the leaf's and each authority's, §6.9 admits; the
+// refusal names the first certificate that falls short.
 func checkServiceCertificateChain(chain []*x509.Certificate) error {
 	if len(chain) == 0 {
 		return fmt.Errorf("%w: no certificate", ErrServiceTlsUnavailable)
@@ -195,6 +199,7 @@ type serviceTlsTransport struct {
 	transport http.RoundTripper
 }
 
+// Sends request through the transport below, a TLS refusal reported as ErrServiceTlsUnavailable (serviceTlsError).
 func (self *serviceTlsTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	response, err := self.transport.RoundTrip(request)
 	if err != nil {
