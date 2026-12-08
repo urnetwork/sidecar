@@ -598,7 +598,7 @@ func Fs38ShareRefusals(net *Net) *Schedule {
 			return world.share.Cert(7, now().Add(7*24*time.Hour+2*time.Minute), nil)
 		}},
 		{name: "a cert not by the pinned ShareKey", cert: func() []byte {
-			return world.share.Cert(7, now().Add(time.Hour), ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+			return world.share.Cert(7, now().Add(time.Hour), ed25519.NewKeyFromSeed(make([]byte, bridge.SigningSeedByteCount)))
 		}},
 	}
 	steps := []*Step{fsShareSetup(world, DefaultFs38ShareSettings())}

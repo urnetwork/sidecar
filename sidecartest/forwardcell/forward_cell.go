@@ -102,7 +102,7 @@ func signedBytes(device int, purpose string, signedType bridge.SignedType, body 
 	return proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  SidecarId(device),
-		Signature: ed25519.Sign(IdentityKey(device), bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: signingKeyOf(IdentityKey(device)).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }
@@ -286,7 +286,7 @@ func (self *hostKeys) Delegation() ([sha256.Size]byte, ed25519.PublicKey, bool) 
 }
 
 func (self *hostKeys) Sign(message []byte) ([]byte, error) {
-	return ed25519.Sign(self.key, message), nil
+	return signingKeyOf(self.key).SignMessage(message), nil
 }
 
 func (self *hostKeys) ReaderKeys() ([]sidecar.ForwarderReaderKey, error) {

@@ -1240,7 +1240,7 @@ func (self *directoryLoadWriter) sign(purpose string, signedType bridge.SignedTy
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.planned.SidecarId.Bytes(),
-		Signature: ed25519.Sign(self.planned.Key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: SigningKeyOf(self.planned.Key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

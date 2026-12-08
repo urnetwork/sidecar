@@ -188,7 +188,7 @@ func TestEffectSinkThroughTheGate(t *testing.T) {
 		}
 		signed := &bridge.Signed{
 			Body: body, SignerId: states.phone.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
-			Signature: ed25519.Sign(phoneKey, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+			Signature: SigningKeyOf(phoneKey).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		}
 		decision, err := sidecar.ParseSignedApprovalDecision(signed)
 		if err != nil {
