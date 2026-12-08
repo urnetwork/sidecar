@@ -363,8 +363,10 @@ func TestHarnessModeReopenReadsTheRecordedMode(t *testing.T) {
 	}
 	change := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), older.Id(), now, &HarnessPiModelChange{Provider: "a", ModelId: "a-m"})
 	change.object.set(harnessModelChangeModeMember, string(HarnessModeLean))
-	patch := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), change.Id(), now,
-		NewHarnessPiSystemMessage([]*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: "lean"}}, nil, now.UnixMilli()))
+	// written out of name order, as a patch's added skills follow its skill section
+	written := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: "lean"}, {Name: "web", Text: "web skill"},
+		{Name: "mail", Text: "mail skill"}}
+	patch := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), change.Id(), now, NewHarnessPiSystemMessage(written, nil, now.UnixMilli()))
 	user := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), patch.Id(), now, NewHarnessPiUserMessage("go", nil, now.UnixMilli()))
 	path = append(path, node(change), node(patch), node(user))
 	keyNodes := map[string]*HarnessJournalNode{}
@@ -372,8 +374,43 @@ func TestHarnessModeReopenReadsTheRecordedMode(t *testing.T) {
 		keyNodes[held.Entry.Id()] = held
 	}
 	at, sections := harnessModePatches(path, keyNodes)
-	if harnessRecordedMode(path) != HarnessModeLean || at != 3 || len(sections) != 1 || sections[0].Text != "lean" {
+	if harnessRecordedMode(path) != HarnessModeLean || at != 3 || len(sections) != len(written) {
 		t.Fatalf("the recorded lean mode: patch at %d, %d sections", at, len(sections))
+	}
+	for i, section := range sections {
+		if section.Name != written[i].Name || section.Text != written[i].Text {
+			t.Fatalf("section %d read back as %q, written as %q", i, section.Name, written[i].Name)
+		}
+	}
+	// a branch's patch rebuilt from them is the record's patch, byte for byte
+	rebuilt, err := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()).object.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := patch.Message().object.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rebuilt) != string(recorded) {
+		t.Fatalf("the rebuilt patch %s differs from the recorded %s", rebuilt, recorded)
+	}
+	// a later mode change replaces the skill section where it stands and adds its own sections after the earlier ones
+	back := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), user.Id(), now, &HarnessPiModelChange{Provider: "a", ModelId: "a-m"})
+	back.object.set(harnessModelChangeModeMember, string(HarnessModeGuided))
+	again := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), back.Id(), now, NewHarnessPiSystemMessage(
+		[]*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: "guided again"}, {Name: "calendar", Text: "calendar skill"}},
+		nil, now.UnixMilli()))
+	path = append(path, node(back), node(again))
+	keyNodes[back.Id()] = path[len(path)-2]
+	keyNodes[again.Id()] = path[len(path)-1]
+	at, sections = harnessModePatches(path, keyNodes)
+	names := []string{}
+	for _, section := range sections {
+		names = append(names, section.Name)
+	}
+	if want := []string{sessionHarnessSectionFirst, "web", "mail", "calendar"}; at != 6 || !slices.Equal(names, want) ||
+		sections[0].Text != "guided again" || harnessRecordedMode(path) != HarnessModeGuided {
+		t.Fatalf("the merged patches: at %d, sections %v", at, names)
 	}
 }
 

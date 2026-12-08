@@ -27,7 +27,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"sync"
 )
@@ -551,19 +550,32 @@ func harnessModePatches(path []*HarnessJournalNode, keyNodes map[string]*Harness
 		if parent == nil || parent.Entry.Type() != HarnessPiEntryModelChange {
 			continue
 		}
-		texts := map[string]string{}
-		if raw := node.Entry.Message().Field("sections"); raw == nil || json.Unmarshal(raw, &texts) != nil {
+		patch, ok := harnessPiSystemSections(node.Entry.Message())
+		if !ok {
 			continue
-		}
-		names := slices.Sorted(maps.Keys(texts))
-		patch := []*HarnessPiSection{}
-		for _, name := range names {
-			patch = append(patch, &HarnessPiSection{Name: name, Text: texts[name]})
 		}
 		at = i
 		sections = harnessMergeSections(sections, patch)
 	}
 	return at, sections
+}
+
+// A system message's sections in the order it wrote them, so a patch rebuilt from the record lays them out as the
+// run did; false where it holds none or one is not text.
+func harnessPiSystemSections(message *HarnessPiMessage) ([]*HarnessPiSection, bool) {
+	written := harnessPiObject{}
+	if message == nil || !message.object.decode("sections", &written) {
+		return nil, false
+	}
+	sections := make([]*HarnessPiSection, 0, len(written))
+	for _, field := range written {
+		text := ""
+		if json.Unmarshal(field.value, &text) != nil {
+			return nil, false
+		}
+		sections = append(sections, &HarnessPiSection{Name: field.name, Text: text})
+	}
+	return sections, true
 }
 
 // The tools path's system messages declare that profile serves, in the order they were declared.
