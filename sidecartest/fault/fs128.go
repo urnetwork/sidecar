@@ -23,11 +23,15 @@
 // fs128_test.go also runs §7.9's log suite and §22.7's admission rows with an island's own service in api's seat
 // (D-TEST-19's tier rule).
 //
-// Readings and gaps: groups and generations per island and an evs or gkm call naming another island's repo need the
-// local evs and gkm engines on the island's service with a client its Genesis admits (storage-conformance's evs_world
-// local tier, §22.4); here the engines are inert, and those clauses are checked at the log, which is where an island's
-// repos are named. FI-31 and FI-34's oracles are not bound for islands (fault.FI fails closed), so the schedule checks
-// its own invariants after each step. Exhaustive schedules are the review phase's.
+// Readings and gaps: groups and generations per island and an evs or gkm call naming another island's repo need each
+// island's own evs and gkm (NewLocalEvs and NewLocalGkm over its service's host, as cli/storage_engines.go builds
+// them) and a device's call peer-authenticated through its island's handle, whose Principal carries scopes for its own
+// island's repos alone (storage_auth.go). evs_world's local tier (storage-conformance, §22.4) runs evs's code over a
+// local store but judges every caller by the world's own auth state, so it shows neither. Here the engines are inert,
+// and those clauses are checked at the log, which is where an island's repos are named. FI-31's oracle judges the
+// Net's own store on the local backend (the evs world's holder) and FI-34's needs its custody witness; an island here
+// is a service over a FakeFs of its own, which neither reads, so the schedule checks its own invariants after each
+// step. Exhaustive schedules are the review phase's.
 
 package fault
 
