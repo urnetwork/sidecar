@@ -23,6 +23,9 @@ type ConfigSequencerLimiter interface {
 	ChargeBase(context.Context, Id) error
 }
 
+// Orders a sidecar revocation's reasons, so a repeated revocation lands only
+// when its reason is stronger: compromise 4, lost and removed 3, unpaired 2,
+// reaped 1, any other 0.
 func ConfigRevokeReasonStrength(reason bridge.SidecarRevokeReason) int {
 	switch reason {
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE:
@@ -38,6 +41,10 @@ func ConfigRevokeReasonStrength(reason bridge.SidecarRevokeReason) int {
 	}
 }
 
+// Whether a statement type is outside the append limits (§7.9's append
+// limits, revocations exempt): the revocations, a suspension, a bridge
+// withdrawal and a recovery veto. Such a statement is checked for repeating a
+// revocation the log already holds instead.
 func configSequencerExempt(kind bridge.SignedType) bool {
 	switch kind {
 	case bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_MEMBER_REVOKE,
@@ -50,6 +57,8 @@ func configSequencerExempt(kind bridge.SignedType) bool {
 	}
 }
 
+// Whether a revocation's since_n reaches further back than the previous
+// one's: set where the previous had none, or lower.
 func configRevokeSinceStronger(since, previous uint64) bool {
 	return since != 0 && (previous == 0 || since < previous)
 }
@@ -85,6 +94,8 @@ func (self *ConfigSequencer) chargeStatement(ctx context.Context, network *confi
 	return entry.pin, nil
 }
 
+// Reads the stored entry at position into body when it is a statement of
+// kind; false when it is another kind of entry or another type of statement.
 func (self *ConfigSequencer) priorRevocation(ctx context.Context, id Id, position uint64, kind bridge.SignedType, body proto.Message) (bool, error) {
 	entry, err := self.entry(ctx, id, position)
 	if err != nil {
@@ -106,6 +117,12 @@ func (self *ConfigSequencer) priorRevocation(ctx context.Context, id Id, positio
 	return true, nil
 }
 
+// The position of the entry that already made this revocation, or 0 when the
+// statement adds something. A sidecar revocation adds a stronger reason or an
+// earlier since_n, a delegation revocation an earlier since_n, and either
+// adds when the store no longer holds the original entry. A key revocation
+// repeats while the key's row is revoked and that entry is still held. No
+// other type repeats.
 func (self *ConfigSequencer) repeatedRevocation(ctx context.Context, network *configSequencerNetwork, kind bridge.SignedType, body []byte) (uint64, error) {
 	state := network.log.State()
 	switch kind {
@@ -191,6 +208,10 @@ func ConfigAdmissionCount(state *ConfigState, timeMs int64) int64 {
 	return count
 }
 
+// Whether an accepted statement adds an admission to the count: a
+// SidecarAdmit, or an authority proposal or cosign that completes a proposal
+// to admit. A completed proposal whose type cannot be read counts as one, so
+// the cap fails closed.
 func ConfigStatementAdmits(state *ConfigState, signedBytes []byte, verdict ConfigVerdict) bool {
 	if !verdict.Accepted() {
 		return false
@@ -216,6 +237,8 @@ func ConfigStatementAdmits(state *ConfigState, signedBytes []byte, verdict Confi
 	}
 }
 
+// Whether the open proposal with this id admits a sidecar; true when the
+// state or the proposal cannot be read.
 func configProposalAdmits(state *ConfigState, id []byte) bool {
 	if state == nil || len(id) != sha256.Size {
 		return true
@@ -224,6 +247,8 @@ func configProposalAdmits(state *ConfigState, id []byte) bool {
 	return proposal == nil || bridge.SignedType(proposal.row.GetStatementType()) == bridge.SignedType_SIGNED_SIDECAR_ADMIT
 }
 
+// How many admissions a tick adds: the proposals it activates that admit a
+// sidecar.
 func ConfigTickAdmissionCount(state *ConfigState, tick *bridge.ApiTick) int64 {
 	count := int64(0)
 	for _, id := range tick.GetActivatedProposalIds() {
@@ -234,22 +259,29 @@ func ConfigTickAdmissionCount(state *ConfigState, tick *bridge.ApiTick) int64 {
 	return count
 }
 
+// An append refused at a rate or day limit (§7.9's append limits): 429 with
+// the wait.
 type ConfigSequencerLimitError struct {
 	RetryAfterMs uint32
 }
 
+// The 429 line with the wait in milliseconds.
 func (self *ConfigSequencerLimitError) Error() string {
 	return fmt.Sprintf("429 config log append limit reached, retry in %d ms", self.RetryAfterMs)
 }
 
+// The wait in whole seconds, rounded up, for Retry-After.
 func (self *ConfigSequencerLimitError) RetryAfterSeconds() int {
 	return int((int64(self.RetryAfterMs) + int64(time.Second/time.Millisecond) - 1) / int64(time.Second/time.Millisecond))
 }
 
+// An append refused at a counted limit, config_admissions: 429 with the quota
+// refusal as its body.
 type ConfigSequencerQuotaError struct {
 	Refusal *QuotaRefusal
 }
 
+// The 429 line naming the limit.
 func (self *ConfigSequencerQuotaError) Error() string {
 	return fmt.Sprintf("429 %s limit reached", self.Refusal.LimitKey)
 }
@@ -263,6 +295,9 @@ const (
 	ConfigAdmissionsLimit          = "config_admissions"
 )
 
+// The in-memory limiter's clock, its rate and day windows, and how many
+// networks it counts at once. A nil clock or a non-positive number takes its
+// default.
 type ConfigSequencerMemoryLimitSettings struct {
 	Clock        Clock
 	RateWindow   time.Duration
@@ -270,6 +305,8 @@ type ConfigSequencerMemoryLimitSettings struct {
 	NetworkCount int
 }
 
+// The defaults: the real clock, a one-minute rate window, a 24 h day window,
+// and the sequencer's NetworkCount.
 func DefaultConfigSequencerMemoryLimitSettings() *ConfigSequencerMemoryLimitSettings {
 	return &ConfigSequencerMemoryLimitSettings{
 		Clock: RealClock{}, RateWindow: time.Minute, DayWindow: 24 * time.Hour,
@@ -277,6 +314,11 @@ func DefaultConfigSequencerMemoryLimitSettings() *ConfigSequencerMemoryLimitSett
 	}
 }
 
+// A holder's append limits, counted in memory (§7.9's limits on Community): a
+// GCRA rate and a day count for statements and for bases, and the admissions
+// cap, each read from the network's QuotaLimits and refused only while those
+// are enforced on the free tier. It is the sequencer's Limiter, and its
+// CheckStatement and CheckTick are the hooks of those names.
 type ConfigSequencerMemoryLimiter struct {
 	limits    func(context.Context, Id) (*QuotaLimits, error)
 	settings  ConfigSequencerMemoryLimitSettings
@@ -284,17 +326,22 @@ type ConfigSequencerMemoryLimiter struct {
 	networks  map[Id]*configSequencerRateState
 }
 
+// One network's counters: the day they count, and a bucket each for
+// statements and for bases.
 type configSequencerRateState struct {
 	day        time.Time
 	statements configSequencerBucket
 	bases      configSequencerBucket
 }
 
+// A GCRA bucket: when its next append is due, and the day's count.
 type configSequencerBucket struct {
 	next  time.Time
 	count int64
 }
 
+// A limiter that reads each network's limits through limits. A nil limits
+// function limits nothing, and nil settings are the defaults.
 func NewConfigSequencerMemoryLimiter(limits func(context.Context, Id) (*QuotaLimits, error), settings *ConfigSequencerMemoryLimitSettings) *ConfigSequencerMemoryLimiter {
 	defaults := DefaultConfigSequencerMemoryLimitSettings()
 	if settings == nil {
@@ -318,6 +365,9 @@ func NewConfigSequencerMemoryLimiter(limits func(context.Context, Id) (*QuotaLim
 	}
 }
 
+// The limits to apply to a network, nil when none apply: no source, limits
+// not enforced, or a tier other than free. A failed read is unavailable,
+// never an allow.
 func (self *ConfigSequencerMemoryLimiter) effective(ctx context.Context, id Id) (*QuotaLimits, error) {
 	if self.limits == nil {
 		return nil, nil
@@ -332,14 +382,23 @@ func (self *ConfigSequencerMemoryLimiter) effective(ctx context.Context, id Id) 
 	return limits, nil
 }
 
+// Charges one statement against the network's per-minute, burst and per-day
+// limits.
 func (self *ConfigSequencerMemoryLimiter) ChargeStatement(ctx context.Context, id Id) error {
 	return self.charge(ctx, id, false)
 }
 
+// Charges one base against the network's per-minute and per-day limits, with
+// no burst.
 func (self *ConfigSequencerMemoryLimiter) ChargeBase(ctx context.Context, id Id) error {
 	return self.charge(ctx, id, true)
 }
 
+// The GCRA step and the day count for a statement or a base. A limit of -1 is
+// none, and a rate of 0 or less admits nothing. A refusal is a
+// ConfigSequencerLimitError with the wait and charges nothing. At
+// NetworkCount, a new network's counters replace those of networks idle since
+// an earlier day, and with none to replace the charge is unavailable.
 func (self *ConfigSequencerMemoryLimiter) charge(ctx context.Context, id Id, base bool) error {
 	limits, err := self.effective(ctx, id)
 	if err != nil || limits == nil {
@@ -410,6 +469,8 @@ func (self *ConfigSequencerMemoryLimiter) charge(ctx context.Context, id Id, bas
 	return nil
 }
 
+// The CheckStatement hook: refuses a statement that would admit a sidecar
+// past config_admissions.
 func (self *ConfigSequencerMemoryLimiter) CheckStatement(ctx context.Context, id Id, state *ConfigState, body []byte, verdict ConfigVerdict, timeMs int64) error {
 	if !ConfigStatementAdmits(state, body, verdict) {
 		return nil
@@ -417,10 +478,14 @@ func (self *ConfigSequencerMemoryLimiter) CheckStatement(ctx context.Context, id
 	return self.checkAdmissions(ctx, id, state, timeMs, 1)
 }
 
+// The CheckTick hook: refuses a tick whose activated proposals would admit
+// past config_admissions.
 func (self *ConfigSequencerMemoryLimiter) CheckTick(ctx context.Context, id Id, state *ConfigState, tick *bridge.ApiTick, timeMs int64) error {
 	return self.checkAdmissions(ctx, id, state, timeMs, ConfigTickAdmissionCount(state, tick))
 }
 
+// Refuses added admissions that do not fit under config_admissions beside
+// those the state counts now; -1 is no cap.
 func (self *ConfigSequencerMemoryLimiter) checkAdmissions(ctx context.Context, id Id, state *ConfigState, timeMs int64, added int64) error {
 	if added == 0 {
 		return nil
