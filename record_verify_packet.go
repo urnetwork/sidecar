@@ -213,7 +213,7 @@ func recordVerifyOpeningBody(keys []*protocol.DisclosedKey, opening *protocol.Op
 	}
 	var identityPublicKey []byte
 	if _, signed, err := recordSignedHeader(opening.GetHeader()); err == nil && bytes.Equal(signed.GetSignerId(), opened.Header.Header.GetWriterSidecarId()) {
-		if key := recordDisclosedKeyFor(keys, signed); key != nil && bridge.SignedKeyAlg(key.GetAlg()) == bridge.SignedKeyAlgEd25519 {
+		if key := recordDisclosedKeyFor(keys, signed); key != nil && bridge.SignedKeyAlg(key.GetAlg()) == bridge.SignedKeyAlgSigning {
 			identityPublicKey = key.GetPublicKey()
 		}
 	}
@@ -251,10 +251,10 @@ func recordVerifyOpeningHeader(keys []*protocol.DisclosedKey, storedSigned []byt
 		return header, "its header is signed by another than its writer"
 	}
 	key := recordDisclosedKeyFor(keys, signed)
-	if key == nil || bridge.SignedKeyAlg(key.GetAlg()) != bridge.SignedKeyAlgEd25519 {
+	if key == nil || bridge.SignedKeyAlg(key.GetAlg()) != bridge.SignedKeyAlgSigning {
 		return header, "the packet states no identity key for its writer"
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, key.GetPublicKey()); err != nil {
+	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key.GetPublicKey()); err != nil {
 		return header, "its header's signature does not verify under the key the packet states"
 	}
 	return header, ""
