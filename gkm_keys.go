@@ -611,7 +611,7 @@ func ParseGenRotate(objectBytes []byte, groupId Id, generation uint64, identityK
 	if err != nil {
 		return nil, err
 	}
-	err = bridge.VerifySigned(signed, gkmGenRotatePurpose, bridge.SignedType_SIGNED_GEN_ROTATE, bridge.SignedKeyAlgEd25519, publicKey)
+	err = bridge.VerifySigned(signed, gkmGenRotatePurpose, bridge.SignedType_SIGNED_GEN_ROTATE, bridge.SignedKeyAlgSigning, publicKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}

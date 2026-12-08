@@ -30,8 +30,6 @@ package mlsinterop
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -66,10 +64,10 @@ func TestTmcSuiteIsPatched(t *testing.T) {
 // either stack passes only for a sidecar admitted under the identity key its credential names.
 type tmcAdmissions struct {
 	stateLock     sync.Mutex
-	sidecarIdKeys map[sidecar.Id]ed25519.PublicKey
+	sidecarIdKeys map[sidecar.Id][]byte
 }
 
-func (self *tmcAdmissions) admit(sidecarId sidecar.Id, publicKey ed25519.PublicKey) {
+func (self *tmcAdmissions) admit(sidecarId sidecar.Id, publicKey []byte) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.sidecarIdKeys[sidecarId] = publicKey
@@ -88,18 +86,16 @@ func (self *tmcAdmissions) check(credential *protocol.UrMlsCredential) error {
 // A sidecar's identity: its id, its admission's hash and its identity key's signer.
 type tmcIdentity struct {
 	sidecarId  sidecar.Id
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
+	publicKey  []byte
+	privateKey *bridge.SigningSeamKey
 	admission  []byte
 }
 
 func newTmcIdentity(t *testing.T, admissions *tmcAdmissions) *tmcIdentity {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	sidecarId := sidecar.NewId()
+	privateKey := bridge.TestSigningKey("interop identity " + sidecarId.String())
+	publicKey := privateKey.PublicKey()
 	admission := sha256.Sum256(append([]byte("interop admission "), sidecarId.Bytes()...))
 	admissions.admit(sidecarId, publicKey)
 	return &tmcIdentity{sidecarId: sidecarId, publicKey: publicKey, privateKey: privateKey, admission: admission[:]}
@@ -110,7 +106,7 @@ func (self *tmcIdentity) sign(purpose string, signedType bridge.SignedType, body
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.privateKey.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -507,7 +503,7 @@ func (self *tmcLifecycle) loseRace(committer *tmcMember) {
 
 // The scripted lifecycle, both directions at every kind of step, at least 10 epochs.
 func TestTmcLifecycleInBothDirections(t *testing.T) {
-	admissions := &tmcAdmissions{sidecarIdKeys: map[sidecar.Id]ed25519.PublicKey{}}
+	admissions := &tmcAdmissions{sidecarIdKeys: map[sidecar.Id][]byte{}}
 	life := &tmcLifecycle{t: t, repoId: sidecar.NewId(), groupId: sidecar.NewId(), decrypted: map[uint64]int{}}
 	header := func(step string) []byte { return []byte("GkmCommitHeader of " + step) }
 
