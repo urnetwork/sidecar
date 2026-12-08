@@ -343,6 +343,9 @@ type calendarHarnessTool struct {
 	schema      []byte
 	tier        string
 	core        func() (*CalendarTools, error)
+
+	proposalHarness *Harness
+	proposalSidecar *Sidecar
 }
 
 // The core of the Sidecar harness runs on; off on a Harness no Sidecar hosts.
@@ -374,7 +377,8 @@ func newCalendarAddHarnessTool(harness *Harness) (HarnessTool, error) {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolAdd, description: calendarAddDescription, schema: calendarAddSchema,
-		tier: HarnessToolTierWrite, core: core}, nil
+		tier: HarnessToolTierWrite, core: core, proposalHarness: harness,
+		proposalSidecar: harness.network.(*harnessSidecarNetwork).sidecar}, nil
 }
 
 // calendar_update for harness.
