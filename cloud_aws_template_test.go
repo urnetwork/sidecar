@@ -27,6 +27,7 @@ type cloudAwsTemplateTestDocument struct {
 
 type cloudAwsTemplateTestResource struct {
 	Type       string
+	Condition  json.RawMessage
 	Properties map[string]any
 }
 
@@ -78,6 +79,8 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 			return errors.New("the stack declares an ingress rule")
 		case resource.Type == "AWS::EC2::NatGateway":
 			return errors.New("the stack declares a NAT gateway")
+		case resource.Type == "AWS::EC2::NetworkInterface" || resource.Type == "AWS::EC2::NetworkInterfaceAttachment":
+			return errors.New("the stack must bind network interfaces directly in its instance")
 		case resource.Type == "AWS::CloudFormation::Stack" || resource.Type == "AWS::CloudFormation::CustomResource" ||
 			strings.HasPrefix(resource.Type, "Custom::"):
 			return errors.New("an indirect resource obscures the stack's direct resources")
@@ -85,7 +88,11 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 		switch resource.Type {
 		case "AWS::EC2::VPC", "AWS::EC2::Subnet", "AWS::EC2::InternetGateway", "AWS::EC2::VPCGatewayAttachment",
 			"AWS::EC2::RouteTable", "AWS::EC2::Route", "AWS::EC2::SubnetRouteTableAssociation",
-			"AWS::EC2::SecurityGroup", "AWS::EC2::Instance", "AWS::EC2::Volume", "AWS::EC2::VolumeAttachment":
+			"AWS::EC2::SecurityGroup", "AWS::EC2::Instance", "AWS::EC2::LaunchTemplate", "AWS::EC2::Volume",
+			"AWS::EC2::VolumeAttachment":
+			if len(resource.Condition) != 0 {
+				return fmt.Errorf("the stack's %s must exist for every Kind", resource.Type)
+			}
 			if resourcesByType[resource.Type] != "" {
 				return fmt.Errorf("the stack declares more than one %s", resource.Type)
 			}
@@ -93,7 +100,7 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 		}
 	}
 	for _, kind := range []string{"VPC", "Subnet", "InternetGateway", "VPCGatewayAttachment", "RouteTable", "Route",
-		"SubnetRouteTableAssociation", "SecurityGroup", "Instance", "Volume"} {
+		"SubnetRouteTableAssociation", "SecurityGroup", "Instance", "LaunchTemplate", "Volume"} {
 		if resourcesByType["AWS::EC2::"+kind] == "" {
 			return fmt.Errorf("the stack omits its %s", kind)
 		}
@@ -155,6 +162,9 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 			return errors.New("the instance must use one subnet and security group binding")
 		}
 		network, _ = attachments[0].(map[string]any)
+		if _, existing := network["NetworkInterfaceId"]; existing {
+			return errors.New("the instance must declare its own egress-only network interface")
+		}
 		groupField = "GroupSet"
 		publicAddress = network["AssociatePublicIpAddress"]
 	}
@@ -164,31 +174,102 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 		instance["SecurityGroups"] != nil {
 		return errors.New("the instance must use the stack's egress-only group and public subnet")
 	}
-	metadata, _ := instance["MetadataOptions"].(map[string]any)
-	if metadata["HttpTokens"] != "required" || (metadata["HttpEndpoint"] != nil && metadata["HttpEndpoint"] != "enabled") {
+	for _, indexer := range []bool{true, false} {
+		if err := checkCloudAwsTemplateTestLaunch(template, instance, name("LaunchTemplate"), properties("LaunchTemplate")["LaunchTemplateData"], indexer); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SEV-SNP is a launch template CPU option. Check the exact selected version and any direct overrides.
+func checkCloudAwsTemplateTestLaunch(template *cloudAwsTemplateTestDocument, instance map[string]any, launchName string, launchData any, indexer bool) error {
+	value, known := cloudAwsTemplateTestKindValue(template, instance["LaunchTemplate"], indexer)
+	selection, _ := value.(map[string]any)
+	version := map[string]any{"Fn::GetAtt": []any{launchName, "LatestVersionNumber"}}
+	if !known || len(selection) != 2 || !cloudAwsTemplateTestRef(selection["LaunchTemplateId"], launchName) ||
+		!reflect.DeepEqual(selection["Version"], version) {
+		return errors.New("the instance must use the stack's launch template and its latest version")
+	}
+	value, known = cloudAwsTemplateTestKindValue(template, launchData, indexer)
+	launch, ok := value.(map[string]any)
+	if !known || !ok {
+		return errors.New("the stack's launch template data must resolve for every Kind")
+	}
+	for _, key := range []string{"NetworkInterfaces", "SecurityGroupIds", "SecurityGroups", "SubnetId"} {
+		value, known := cloudAwsTemplateTestKindValue(template, launch[key], indexer)
+		if !known || cloudAwsTemplateTestHasValue(value) {
+			return errors.New("the launch template must leave the checked network binding to its instance")
+		}
+	}
+
+	override, overrideKnown := cloudAwsTemplateTestKindValue(template, instance["CpuOptions"], indexer)
+	options, optionsKnown := cloudAwsTemplateTestKindValue(template, launch["CpuOptions"], indexer)
+	cpu, _ := options.(map[string]any)
+	snp, snpKnown := cloudAwsTemplateTestKindValue(template, cpu["AmdSevSnp"], indexer)
+	if !overrideKnown || !optionsKnown || !snpKnown {
+		return errors.New("CPU options must resolve for every Kind")
+	}
+	if cloudAwsTemplateTestHasValue(override) {
+		direct, isObject := override.(map[string]any)
+		if !isObject {
+			return errors.New("the instance CPU override must use supported properties")
+		}
+		for key := range direct {
+			if key != "CoreCount" && key != "ThreadsPerCore" {
+				return errors.New("the instance CPU override must use supported properties")
+			}
+		}
+		if !indexer {
+			return errors.New("an enclave's instance CPU options must preserve the launch template settings")
+		}
+	}
+	if !indexer && snp != "enabled" {
+		return errors.New("enclaves must enable SEV-SNP in the launch template")
+	}
+	if indexer && cloudAwsTemplateTestHasValue(snp) && snp != "disabled" {
+		return errors.New("the plain indexer must use ordinary EC2 CPU options")
+	}
+
+	metadataFound, userDataFound := false, false
+	for _, properties := range []map[string]any{instance, launch} {
+		value, known := cloudAwsTemplateTestKindValue(template, properties["MetadataOptions"], indexer)
+		if !known {
+			return errors.New("instance metadata must resolve for every Kind")
+		}
+		if cloudAwsTemplateTestHasValue(value) {
+			metadata, _ := value.(map[string]any)
+			if metadata["HttpTokens"] != "required" || (metadata["HttpEndpoint"] != nil && metadata["HttpEndpoint"] != "enabled") {
+				return errors.New("instance metadata must be enabled and require IMDSv2")
+			}
+			metadataFound = true
+		}
+		if indexer {
+			value, known := cloudAwsTemplateTestKindValue(template, properties["UserData"], indexer)
+			if !known {
+				return errors.New("the plain indexer's user data must resolve")
+			}
+			if cloudAwsTemplateTestHasValue(value) {
+				userData, _ := value.(map[string]any)
+				plain, known := cloudAwsTemplateTestKindValue(template, userData["Fn::Base64"], indexer)
+				if !known || len(userData) != 1 || !cloudAwsTemplateTestRef(plain, "Invite") {
+					return errors.New("the plain indexer's user data must carry the raw invite")
+				}
+				userDataFound = true
+			}
+		}
+	}
+	if !metadataFound {
 		return errors.New("instance metadata must be enabled and require IMDSv2")
 	}
-	for _, indexer := range []bool{true, false} {
-		options, optionsKnown := cloudAwsTemplateTestKindValue(template, instance["CpuOptions"], indexer)
-		cpu, _ := options.(map[string]any)
-		snp, snpKnown := cloudAwsTemplateTestKindValue(template, cpu["AmdSevSnp"], indexer)
-		if !optionsKnown || !snpKnown {
-			return errors.New("the instance's CPU options must use the selected Kind")
-		}
-		if !indexer && snp != "enabled" {
-			return errors.New("enclaves must enable SEV-SNP")
-		}
-		if indexer && snp != nil && snp != "disabled" && !cloudAwsTemplateTestRef(snp, "AWS::NoValue") {
-			return errors.New("the plain indexer must use ordinary EC2 CPU options")
-		}
-	}
-	value, userDataKnown := cloudAwsTemplateTestKindValue(template, instance["UserData"], true)
-	userData, _ := value.(map[string]any)
-	plain, plainKnown := cloudAwsTemplateTestKindValue(template, userData["Fn::Base64"], true)
-	if !userDataKnown || !plainKnown || len(userData) != 1 || !cloudAwsTemplateTestRef(plain, "Invite") {
+	if indexer && !userDataFound {
 		return errors.New("the plain indexer's user data must carry the raw invite")
 	}
 	return nil
+}
+
+func cloudAwsTemplateTestHasValue(value any) bool {
+	return value != nil && !cloudAwsTemplateTestRef(value, "AWS::NoValue")
 }
 
 // This source check resolves a direct Kind comparison, or its negation, on the selected Fn::If branch.
@@ -278,10 +359,13 @@ const cloudAwsTemplateTestFixture = `{
     "Egress": {"Type": "AWS::EC2::Route", "Properties": {"RouteTableId": {"Ref": "Routes"}, "GatewayId": {"Ref": "Gateway"}, "DestinationCidrBlock": "0.0.0.0/0"}},
     "SubnetRoutes": {"Type": "AWS::EC2::SubnetRouteTableAssociation", "Properties": {"RouteTableId": {"Ref": "Routes"}, "SubnetId": {"Ref": "Subnet"}}},
     "EgressOnly": {"Type": "AWS::EC2::SecurityGroup", "Properties": {"VpcId": {"Ref": "Network"}, "SecurityGroupIngress": []}},
+    "Launch": {"Type": "AWS::EC2::LaunchTemplate", "Properties": {"LaunchTemplateData": {
+      "CpuOptions": {"AmdSevSnp": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, "enabled"]}}
+    }}},
     "Vm": {"Type": "AWS::EC2::Instance", "Properties": {
+      "LaunchTemplate": {"LaunchTemplateId": {"Ref": "Launch"}, "Version": {"Fn::GetAtt": ["Launch", "LatestVersionNumber"]}},
       "SubnetId": {"Ref": "Subnet"}, "SecurityGroupIds": [{"Ref": "EgressOnly"}],
       "MetadataOptions": {"HttpTokens": "required"},
-      "CpuOptions": {"AmdSevSnp": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, "enabled"]}},
       "UserData": {"Fn::Base64": {"Fn::If": ["Plain", {"Ref": "Invite"}, "fixture enclave data"]}}
     }},
     "Data": {"Type": "AWS::EC2::Volume", "Properties": {"Size": {"Ref": "DataDiskGiB"}}},
@@ -307,12 +391,26 @@ func TestCloudAwsTemplateStructuralContractFixtures(t *testing.T) {
 		"AssociatePublicIpAddress": true,
 	}}
 	vm["Volumes"] = []any{map[string]any{"VolumeId": map[string]any{"Ref": "Data"}}}
+	launch := resources["Launch"].(map[string]any)["Properties"].(map[string]any)["LaunchTemplateData"].(map[string]any)
+	launch["MetadataOptions"] = vm["MetadataOptions"]
+	launch["UserData"] = vm["UserData"]
+	delete(vm, "MetadataOptions")
+	delete(vm, "UserData")
+	vm["CpuOptions"] = map[string]any{"Fn::If": []any{"Plain", map[string]any{"ThreadsPerCore": 1}, map[string]any{"Ref": "AWS::NoValue"}}}
 	encoded, err := json.Marshal(alternate)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := checkCloudAwsTemplateTestDocument(encoded); err != nil {
-		t.Fatalf("the network interface and instance volume attachment fixture failed structural validation: %v", err)
+		t.Fatalf("the alternate direct stack fixture failed structural validation: %v", err)
+	}
+	vm["NetworkInterfaces"].([]any)[0].(map[string]any)["NetworkInterfaceId"] = "eni-synthetic"
+	encoded, err = json.Marshal(alternate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCloudAwsTemplateTestDocument(encoded); err == nil || !strings.Contains(err.Error(), "own egress-only network interface") {
+		t.Fatalf("expected rejection of a pre-existing network interface, got %v", err)
 	}
 	for _, test := range []struct {
 		name        string
@@ -323,14 +421,24 @@ func TestCloudAwsTemplateStructuralContractFixtures(t *testing.T) {
 		{"inline ingress", `"SecurityGroupIngress": []`, `"SecurityGroupIngress": [{"IpProtocol":"-1","CidrIp":"0.0.0.0/0"}]`, "declares ingress"},
 		{"separate ingress", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "Ingress":{"Type":"AWS::EC2::SecurityGroupIngress"},`, "declares an ingress rule"},
 		{"NAT gateway", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "Nat":{"Type":"AWS::EC2::NatGateway"},`, "declares a NAT gateway"},
+		{"separate network interface", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "ExtraInterface":{"Type":"AWS::EC2::NetworkInterface","Properties":{"GroupSet":["sg-synthetic"]}},`, "bind network interfaces directly"},
+		{"separate network interface attachment", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "ExtraInterface":{"Type":"AWS::EC2::NetworkInterfaceAttachment","Properties":{"NetworkInterfaceId":"eni-synthetic","InstanceId":{"Ref":"Vm"}}},`, "bind network interfaces directly"},
 		{"external security group", `"SecurityGroupIds": [{"Ref": "EgressOnly"}]`, `"SecurityGroupIds": ["sg-synthetic"]`, "egress-only group"},
+		{"external launch binding", `"LaunchTemplateId": {"Ref": "Launch"}`, `"LaunchTemplateId": "lt-synthetic"`, "stack's launch template and its latest version"},
+		{"unbound launch version", `"Fn::GetAtt": ["Launch", "LatestVersionNumber"]`, `"Fn::GetAtt": ["Launch", "DefaultVersionNumber"]`, "stack's launch template and its latest version"},
+		{"launch template network override", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"SecurityGroupIds": ["sg-synthetic"],`, "leave the checked network binding"},
 		{"external route", `"GatewayId": {"Ref": "Gateway"}`, `"GatewayId": {"Ref": "OtherGateway"}`, "Route.GatewayId"},
 		{"IMDSv1 allowed", `"HttpTokens": "required"`, `"HttpTokens": "optional"`, "require IMDSv2"},
 		{"VM metadata disabled", `"HttpTokens": "required"`, `"HttpTokens": "required", "HttpEndpoint": "disabled"`, "require IMDSv2"},
 		{"conflicting token settings", `"HttpTokens": "required"`, `"HttpTokens": "optional", "HttpTokens": "required"`, "duplicate CloudFormation field"},
 		{"SEV-SNP disabled on enclaves", `{"Ref": "AWS::NoValue"}, "enabled"`, `{"Ref": "AWS::NoValue"}, "disabled"`, "enclaves must enable SEV-SNP"},
 		{"SEV-SNP enabled on a plain indexer", `{"Ref": "AWS::NoValue"}, "enabled"`, `"enabled", "enabled"`, "ordinary EC2 CPU options"},
+		{"unsupported direct CPU option", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"AmdSevSnp":"enabled"},`, "instance CPU override must use supported properties"},
+		{"direct CPU override for enclaves", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1},`, "must preserve the launch template settings"},
 		{"wrong plain user data", `["Plain", {"Ref": "Invite"}, "fixture enclave data"]`, `["Plain", {"Ref": "Nonce"}, "fixture enclave data"]`, "raw invite"},
+		{"conditional instance", `"Vm": {"Type": "AWS::EC2::Instance",`, `"Vm": {"Type": "AWS::EC2::Instance", "Condition": "Plain",`, "AWS::EC2::Instance must exist for every Kind"},
+		{"conditional launch template", `"Launch": {"Type": "AWS::EC2::LaunchTemplate",`, `"Launch": {"Type": "AWS::EC2::LaunchTemplate", "Condition": "Plain",`, "AWS::EC2::LaunchTemplate must exist for every Kind"},
+		{"conditional data attachment", `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment",`, `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment", "Condition": "Plain",`, "AWS::EC2::VolumeAttachment must exist for every Kind"},
 		{"VM and data disk wiring", `"VolumeId": {"Ref": "Data"}`, `"VolumeId": {"Ref": "SomeOtherVolume"}`, "VolumeAttachment must attach"},
 	} {
 		encoded := strings.Replace(cloudAwsTemplateTestFixture, test.before, test.after, 1)
