@@ -3,6 +3,7 @@ package computeservice
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -313,6 +314,78 @@ func TestCatalogTeeReplyRefusesMisroutedAndMislabeledRows(t *testing.T) {
 		}
 		if reason := fixture.engine.computeCatalogTeeRefusal(context.Background(), changed); reason != computeCatalogTeePolicyReason {
 			t.Errorf("%s: an admission would take the row: %q", tc.name, reason)
+		}
+	}
+}
+
+// Version 0's hold (TEE-LAUNCH-M12B: the launch takes one TEE provider passing its own production gate) on a production
+// policy that pins two TEE providers: while neither gate passes the catalog lists no TEE row and its direct rows stand,
+// and a provider whose gate passes joins alone, whichever it is.
+func TestCatalogTeeLaunchHoldsUntilAProviderQualifies(t *testing.T) {
+	at := sidecartest.DefaultClockStart()
+	// the part is the id as §6.3 normalizes it, which the policy pins
+	const chutesPart, chutesId = "held-model", "Held_Model"
+	policy := testCatalogVerifiedTeePolicy(t, at, func(policy *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
+		profile := *p.Profiles[0]
+		profile.Id = "synthetic-chute-profile"
+		chutes := *p
+		chutes.Id = string(ComputeProviderIdChutes)
+		chutes.Models = []*sidecar.ComputePolicyModel{{Model: chutesPart, ProviderModelId: chutesId}}
+		chutes.Profiles = []*sidecar.ComputePolicyProfile{&profile}
+		policy.Providers = append(policy.Providers, &chutes)
+		// the fixture's disclosure for its TEE provider, which the helper renames after this change
+		for _, disclosure := range slices.Clone(policy.Disclosures) {
+			if disclosure.Id == "inference:teetest" {
+				copied := *disclosure
+				copied.Id = "inference:" + chutes.Id
+				policy.Disclosures = append(policy.Disclosures, &copied)
+			}
+		}
+	})
+	teeModel := testCatalogProviderModel(testCatalogTeeId, sidecar.ComputeLabelAp, 1, 2, 1)
+	teeModel.ServingCodeUnmeasured = true
+	chutesModel := testCatalogProviderModel(chutesId, sidecar.ComputeLabelAp, 1, 2, 1)
+	chutesModel.ServingCodeUnmeasured = true
+	reads := []*computeProviderCatalogRead{
+		testCatalogCheckedRead(t, testCatalogTeeProvider, teeModel),
+		testCatalogCheckedRead(t, ComputeProviderIdChutes, chutesModel),
+		testCatalogCheckedRead(t, ComputeProviderIdSaygm, testCatalogProviderModel("plain-model", sidecar.ComputeLabelNone, 1, 2, 1)),
+	}
+	rows := []struct {
+		provider ComputeProviderId
+		part     string
+	}{{testCatalogTeeProvider, testCatalogTeePart}, {ComputeProviderIdChutes, chutesPart}}
+	for _, tc := range []struct {
+		name    string
+		passing []ComputeProviderId
+	}{
+		{name: "neither provider qualifies"},
+		{name: "Chutes alone qualifies", passing: []ComputeProviderId{ComputeProviderIdChutes}},
+		{name: "the other TEE provider alone qualifies", passing: []ComputeProviderId{testCatalogTeeProvider}},
+		{name: "both qualify", passing: []ComputeProviderId{ComputeProviderIdChutes, testCatalogTeeProvider}},
+	} {
+		job := newTestCatalogJob(t, policy, nil)
+		job.job.args.TeeEligibility = func(_ context.Context, _ *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) time.Time {
+			if slices.Contains(tc.passing, ComputeProviderId(provider.Id)) {
+				return at.Add(time.Hour)
+			}
+			return time.Time{}
+		}
+		job.run(reads...)
+		answer := job.store.newest(t).Answer
+		if testCatalogModel(answer, string(ComputeProviderIdSaygm), "plain-model") == nil {
+			t.Fatalf("%s: the direct control disappeared", tc.name)
+		}
+		for _, row := range rows {
+			listed := testCatalogModel(answer, string(row.provider), row.part) != nil
+			if listed != slices.Contains(tc.passing, row.provider) {
+				t.Fatalf("%s: %s's row listed: %v", tc.name, row.provider, listed)
+			}
+		}
+		log := job.log.text()
+		if held := len(tc.passing) < len(rows); held != strings.Contains(log, computeCatalogTeeEligibilityReason) ||
+			strings.Contains(log, testCatalogTeeId) || strings.Contains(log, chutesId) {
+			t.Fatalf("%s: the hold was not logged under its fixed reason alone", tc.name)
 		}
 	}
 }
