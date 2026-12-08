@@ -187,7 +187,7 @@ func TestDeviceDecisionSignedAndFiled(t *testing.T) {
 	}
 	decision := world.lastDecision()
 	identity := world.sidecar.currentIdentity()
-	if err := decision.Verify(bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+	if err := decision.Verify(bridge.SignedKeyAlgSigning, identity.IdentityPublicKey); err != nil {
 		t.Fatalf("the decision does not verify under the identity key: %v", err)
 	}
 	if !decision.Binds(request) || recordIdOf(decision.Decision.GetApproverMemberId()) != world.memberId ||
@@ -399,7 +399,7 @@ func TestCancelFiledInTheRequestsLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := world.sidecar.currentIdentity()
-	if err := bridge.VerifySigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bridge.SignedKeyAlgEd25519, ed25519.PublicKey(identity.IdentityPublicKey)); err != nil {
+	if err := bridge.VerifySigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bridge.SignedKeyAlgSigning, ed25519.PublicKey(identity.IdentityPublicKey)); err != nil {
 		t.Errorf("the cancel does not verify: %v", err)
 	}
 	cancel := &protocol.ApprovalCancel{}
