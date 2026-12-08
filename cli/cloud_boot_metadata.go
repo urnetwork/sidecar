@@ -6,13 +6,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The cloud selected by --cloud-boot.
@@ -29,6 +35,8 @@ const (
 	cloudBootImdsUserDataUrl = "http://169.254.169.254/latest/user-data"
 	cloudBootImdsTtlHeader   = "X-Aws-Ec2-Metadata-Token-Ttl-Seconds"
 	cloudBootImdsTokenHeader = "X-Aws-Ec2-Metadata-Token"
+
+	cloudBootInviteBundleVersion = 1
 )
 
 var (
@@ -37,8 +45,14 @@ var (
 	errCloudBootMetadataRead     = errors.New("could not read cloud boot metadata")
 	errCloudBootMetadataResponse = errors.New("invalid cloud boot metadata response")
 	errCloudBootMetadataToken    = errors.New("invalid IMDSv2 session token")
-	errCloudBootMetadataInvite   = errors.New("cloud boot metadata requires an auth key without pre-approval")
+	errCloudBootMetadataInvite   = errors.New("cloud boot metadata requires an anchored auth key without pre-approval")
 )
+
+// The credential carries the key and the log anchor. The holder is a separate Community routing value.
+type cloudBootMetadataInvite struct {
+	credential      *sidecar.SidecarEnrollCredential
+	holderSidecarId *sidecar.Id
+}
 
 // Bounds on the full exchange and the two values it can return.
 type cloudBootMetadataSettings struct {
@@ -78,8 +92,8 @@ func newCloudBootMetadataClient(settings *cloudBootMetadataSettings, transport h
 	}
 }
 
-// Reads and validates an enrollment key in memory. The caller erases the returned key when it is done.
-func readCloudBootMetadataInvite(ctx context.Context, provider cloudBootProvider, settings *cloudBootMetadataSettings, transport http.RoundTripper) (*sidecar.AuthKey, error) {
+// Reads and validates a boot invite in memory. The caller erases the credential if it does not use it to enroll.
+func readCloudBootMetadataInvite(ctx context.Context, provider cloudBootProvider, settings *cloudBootMetadataSettings, transport http.RoundTripper) (*cloudBootMetadataInvite, error) {
 	if provider != cloudBootGcp && provider != cloudBootAws {
 		return nil, errCloudBootMetadataProvider
 	}
@@ -127,19 +141,92 @@ func readCloudBootMetadataInvite(ctx context.Context, provider cloudBootProvider
 		return nil, err
 	}
 	defer clear(content)
-	invite, err := sidecar.ParseAuthKey(string(bytes.TrimSpace(content)), &settings.AuthKey)
+	invite, err := parseCloudBootMetadataInvite(content, &settings.AuthKey)
 	if err != nil {
-		return nil, errCloudBootMetadataInvite
-	}
-	if invite.Bundle() != nil {
-		invite.Erase()
-		return nil, errCloudBootMetadataInvite
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		invite.Erase()
+		invite.credential.Erase()
 		return nil, err
 	}
 	return invite, nil
+}
+
+// The cloud invite uses AuthKeyBundle's version, genesis hash, head, and optional Community holder
+// (STORAGE-814 T65 and QD-1580). The enrollment credential keeps the bearer and anchor separately.
+func parseCloudBootMetadataInvite(content []byte, settings *sidecar.AuthKeySettings) (*cloudBootMetadataInvite, error) {
+	bearer, fragment, found := bytes.Cut(bytes.TrimSpace(content), []byte{'#'})
+	if !found || len(fragment) == 0 {
+		return nil, errCloudBootMetadataInvite
+	}
+	encoding := base64.RawURLEncoding.Strict()
+	encoded := make([]byte, encoding.DecodedLen(len(fragment)))
+	defer clear(encoded)
+	count, err := encoding.Decode(encoded, fragment)
+	if err != nil || encoding.EncodedLen(count) != len(fragment) {
+		return nil, errCloudBootMetadataInvite
+	}
+	encoded = encoded[:count]
+
+	var seen uint16
+	for remaining := encoded; len(remaining) > 0; {
+		number, wireType, tagByteCount := protowire.ConsumeTag(remaining)
+		// Refuse every occurrence of a delegation field, including one overwritten by a later occurrence.
+		switch {
+		case tagByteCount < 0:
+			return nil, errCloudBootMetadataInvite
+		case number == 1 && wireType == protowire.VarintType:
+		case (number == 2 || number == 3 || number == 8) && wireType == protowire.BytesType:
+		default:
+			return nil, errCloudBootMetadataInvite
+		}
+		valueByteCount := protowire.ConsumeFieldValue(number, wireType, remaining[tagByteCount:])
+		field := uint16(1) << number
+		if valueByteCount < 0 || seen&field != 0 {
+			return nil, errCloudBootMetadataInvite
+		}
+		if number == 1 {
+			version, _ := protowire.ConsumeVarint(remaining[tagByteCount:])
+			if version != cloudBootInviteBundleVersion {
+				return nil, errCloudBootMetadataInvite
+			}
+		}
+		seen |= field
+		remaining = remaining[tagByteCount+valueByteCount:]
+	}
+	bundle := &protocol.AuthKeyBundle{}
+	if err := proto.Unmarshal(encoded, bundle); err != nil || len(bundle.ProtoReflect().GetUnknown()) != 0 {
+		return nil, errCloudBootMetadataInvite
+	}
+	head := bundle.GetHead()
+	if bundle.GetVersion() != cloudBootInviteBundleVersion || len(bundle.GetGenesisSha256()) != sha256.Size ||
+		head == nil || head.GetVersion() == 0 || len(head.GetChain()) != sha256.Size || len(head.ProtoReflect().GetUnknown()) != 0 {
+		return nil, errCloudBootMetadataInvite
+	}
+	var holderSidecarId *sidecar.Id
+	if holder := bundle.GetHolderSidecarId(); len(holder) != 0 {
+		id, err := sidecar.IdFromBytes(holder)
+		if err != nil || id == (sidecar.Id{}) {
+			return nil, errCloudBootMetadataInvite
+		}
+		holderSidecarId = &id
+	}
+	authKey, err := sidecar.ParseAuthKey(string(bearer), settings)
+	if err != nil {
+		return nil, errCloudBootMetadataInvite
+	}
+	defer authKey.Erase()
+	return &cloudBootMetadataInvite{
+		credential: &sidecar.SidecarEnrollCredential{
+			AuthKey: authKey.Bearer(),
+			Anchor: &sidecar.SidecarEnrollAnchor{
+				GenesisSha256: bytes.Clone(bundle.GetGenesisSha256()),
+				HeadVersion:   head.GetVersion(),
+				HeadChain:     bytes.Clone(head.GetChain()),
+			},
+		},
+		holderSidecarId: holderSidecarId,
+	}, nil
 }
 
 // Reads a bounded response from one of the fixed metadata paths. Errors never retain headers or bodies.

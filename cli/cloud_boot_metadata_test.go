@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
@@ -63,10 +64,49 @@ func cloudBootMetadataTestKey(fixture byte) string {
 		"-" + encoding.EncodeToString(bytes.Repeat([]byte{fixture + 1}, 32))
 }
 
+func cloudBootMetadataTestBundle(holder []byte) *protocol.AuthKeyBundle {
+	return &protocol.AuthKeyBundle{
+		Version: 1, GenesisSha256: bytes.Repeat([]byte{1}, 32),
+		Head:            &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{2}, 32)},
+		HolderSidecarId: holder,
+	}
+}
+
+func cloudBootMetadataTestText(t *testing.T, key string, bundle *protocol.AuthKeyBundle) string {
+	t.Helper()
+	encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(encoded)
+	return key + "#" + base64.RawURLEncoding.EncodeToString(encoded)
+}
+
+func cloudBootMetadataTestCheckInvite(t *testing.T, invite *cloudBootMetadataInvite, key string, bundle *protocol.AuthKeyBundle) {
+	t.Helper()
+	if invite == nil || invite.credential == nil || invite.credential.AuthKey != key || invite.credential.Bundle != nil {
+		t.Fatal("the invite did not project its bearer alone into the enrollment credential")
+	}
+	anchor := invite.credential.Anchor
+	if anchor == nil || !bytes.Equal(anchor.GenesisSha256, bundle.GenesisSha256) ||
+		anchor.HeadVersion != bundle.Head.GetVersion() || !bytes.Equal(anchor.HeadChain, bundle.Head.GetChain()) {
+		t.Fatal("the enrollment credential lost the metadata's genesis or head")
+	}
+	if len(bundle.HolderSidecarId) == 0 {
+		if invite.holderSidecarId != nil {
+			t.Fatal("the hosted invite gained a Community holder")
+		}
+	} else if invite.holderSidecarId == nil || !bytes.Equal(invite.holderSidecarId.Bytes(), bundle.HolderSidecarId) {
+		t.Fatal("the Community invite lost its holder")
+	}
+}
+
 func TestCloudBootReadsGceInvite(t *testing.T) {
 	cloudBootMetadataTestEnvironment(t)
 	key := cloudBootMetadataTestKey(1)
-	response, body := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, key+"\n")
+	bundle := cloudBootMetadataTestBundle(bytes.Repeat([]byte{3}, 16))
+	text := cloudBootMetadataTestText(t, key, bundle)
+	response, body := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, text+"\n")
 	calls := 0
 	transport := cloudBootMetadataTestTransport(func(request *http.Request) (*http.Response, error) {
 		calls++
@@ -80,10 +120,11 @@ func TestCloudBootReadsGceInvite(t *testing.T) {
 		return response, nil
 	})
 	invite, err := readCloudBootMetadataInvite(t.Context(), cloudBootGcp, nil, transport)
-	if err != nil || invite == nil || invite.Bearer() != key || invite.Bundle() != nil {
+	if err != nil {
 		t.Fatalf("GCE invite was not decoded: %v", err)
 	}
-	defer invite.Erase()
+	cloudBootMetadataTestCheckInvite(t, invite, key, bundle)
+	defer invite.credential.Erase()
 	if calls != 1 || !body.closed {
 		t.Fatal("the client did not close its only response")
 	}
@@ -91,8 +132,9 @@ func TestCloudBootReadsGceInvite(t *testing.T) {
 
 func TestCloudBootGceRequiresMetadataFlavor(t *testing.T) {
 	cloudBootMetadataTestEnvironment(t)
+	text := cloudBootMetadataTestText(t, cloudBootMetadataTestKey(2), cloudBootMetadataTestBundle(nil))
 	for _, flavors := range [][]string{nil, {"Other"}, {"Google", "Google"}, {"Google, Other"}} {
-		response, body := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": flavors}, cloudBootMetadataTestKey(2))
+		response, body := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": flavors}, text)
 		transport := cloudBootMetadataTestTransport(func(*http.Request) (*http.Response, error) { return response, nil })
 		invite, err := readCloudBootMetadataInvite(t.Context(), cloudBootGcp, nil, transport)
 		if invite != nil || !errors.Is(err, errCloudBootMetadataResponse) || body.readByteCount != 0 || !body.closed {
@@ -106,7 +148,8 @@ func TestCloudBootImdsV2Only(t *testing.T) {
 	key := cloudBootMetadataTestKey(3)
 	token := "synthetic-imdsv2+/token=="
 	tokenReply, tokenBody := cloudBootMetadataTestResponse(http.StatusOK, nil, token)
-	inviteReply, inviteBody := cloudBootMetadataTestResponse(http.StatusOK, nil, key)
+	bundle := cloudBootMetadataTestBundle(nil)
+	inviteReply, inviteBody := cloudBootMetadataTestResponse(http.StatusOK, nil, cloudBootMetadataTestText(t, key, bundle))
 	settings := defaultCloudBootMetadataSettings()
 	settings.ImdsTokenTtlSeconds = 37
 	settings.ImdsTokenMaxByteCount = len(token)
@@ -134,10 +177,11 @@ func TestCloudBootImdsV2Only(t *testing.T) {
 		}
 	})
 	invite, err := readCloudBootMetadataInvite(t.Context(), cloudBootAws, settings, transport)
-	if err != nil || invite == nil || invite.Bearer() != key {
+	if err != nil {
 		t.Fatalf("IMDSv2 invite was not decoded: %v", err)
 	}
-	defer invite.Erase()
+	cloudBootMetadataTestCheckInvite(t, invite, key, bundle)
+	defer invite.credential.Erase()
 	if calls != 2 || !inviteBody.closed {
 		t.Fatal("the user-data response was not closed")
 	}
@@ -214,24 +258,20 @@ func TestCloudBootMetadataRefusesRedirects(t *testing.T) {
 func TestCloudBootMetadataRefusesInvalidAndPreapprovedKeys(t *testing.T) {
 	cloudBootMetadataTestEnvironment(t)
 	key := cloudBootMetadataTestKey(4)
-	bundle, err := proto.Marshal(&protocol.AuthKeyBundle{
-		Version: 1, GenesisSha256: bytes.Repeat([]byte{1}, 32),
-		Head:         &bridge.AuthPin{Version: 1, Chain: bytes.Repeat([]byte{2}, 32)},
-		DelegationId: bytes.Repeat([]byte{3}, 32), DelegationSigningSeed: bytes.Repeat([]byte{4}, 32),
-		DelegationReaderSeed: bytes.Repeat([]byte{5}, 32),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer clear(bundle)
-	preapproved := key + "#" + base64.RawURLEncoding.EncodeToString(bundle)
+	bundle := cloudBootMetadataTestBundle(nil)
+	text := cloudBootMetadataTestText(t, key, bundle)
+	bundle.DelegationId = bytes.Repeat([]byte{3}, 32)
+	bundle.DelegationSigningSeed = bytes.Repeat([]byte{4}, 32)
+	bundle.DelegationReaderSeed = bytes.Repeat([]byte{5}, 32)
+	preapproved := cloudBootMetadataTestText(t, key, bundle)
 	parsed, err := sidecar.ParseAuthKey(preapproved, nil)
 	if err != nil || parsed.Bundle() == nil {
 		t.Fatalf("the pre-approved fixture is invalid: %v", err)
 	}
 	parsed.Erase()
-	for _, value := range []string{"", "urn_synthetic", strings.Replace(key, "ur-authkey-", "ur-invite-", 1),
-		key + "\n" + key, "#!/bin/sh\n" + key, base64.StdEncoding.EncodeToString([]byte(key)), preapproved} {
+	for _, value := range []string{"", key, key + "#", strings.Replace(text, key, "urn_synthetic", 1),
+		strings.Replace(text, "ur-authkey-", "ur-invite-", 1), text + "\n" + text, "#!/bin/sh\n" + text,
+		base64.StdEncoding.EncodeToString([]byte(text)), text + "#another", preapproved} {
 		response, _ := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, value)
 		transport := cloudBootMetadataTestTransport(func(*http.Request) (*http.Response, error) { return response, nil })
 		invite, err := readCloudBootMetadataInvite(t.Context(), cloudBootGcp, nil, transport)
@@ -239,6 +279,69 @@ func TestCloudBootMetadataRefusesInvalidAndPreapprovedKeys(t *testing.T) {
 			t.Fatalf("an invalid cloud boot enrollment key was accepted: %v", err)
 		}
 	}
+}
+
+func TestCloudBootMetadataRefusesMalformedAnchors(t *testing.T) {
+	cloudBootMetadataTestEnvironment(t)
+	key := cloudBootMetadataTestKey(7)
+	refuse := func(name string, text string) {
+		t.Helper()
+		response, _ := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, text)
+		transport := cloudBootMetadataTestTransport(func(*http.Request) (*http.Response, error) { return response, nil })
+		invite, err := readCloudBootMetadataInvite(t.Context(), cloudBootGcp, nil, transport)
+		if invite != nil || !errors.Is(err, errCloudBootMetadataInvite) {
+			t.Fatalf("%s: the metadata reader accepted an invalid anchor: %v", name, err)
+		}
+	}
+	for _, fixture := range []struct {
+		name string
+		edit func(*protocol.AuthKeyBundle)
+	}{
+		{"version", func(bundle *protocol.AuthKeyBundle) { bundle.Version = 2 }},
+		{"genesis hash length", func(bundle *protocol.AuthKeyBundle) { bundle.GenesisSha256 = []byte{1} }},
+		{"missing head", func(bundle *protocol.AuthKeyBundle) { bundle.Head = nil }},
+		{"zero head version", func(bundle *protocol.AuthKeyBundle) { bundle.Head.Version = 0 }},
+		{"head hash length", func(bundle *protocol.AuthKeyBundle) { bundle.Head.Chain = []byte{1} }},
+		{"holder id length", func(bundle *protocol.AuthKeyBundle) { bundle.HolderSidecarId = []byte{1} }},
+		{"zero holder id", func(bundle *protocol.AuthKeyBundle) { bundle.HolderSidecarId = make([]byte, 16) }},
+		{"delegation id", func(bundle *protocol.AuthKeyBundle) { bundle.DelegationId = bytes.Repeat([]byte{3}, 32) }},
+		{"signing seed", func(bundle *protocol.AuthKeyBundle) { bundle.DelegationSigningSeed = bytes.Repeat([]byte{4}, 32) }},
+		{"reader seed", func(bundle *protocol.AuthKeyBundle) { bundle.DelegationReaderSeed = bytes.Repeat([]byte{5}, 32) }},
+		{"delegation tag", func(bundle *protocol.AuthKeyBundle) { bundle.TagIds = [][]byte{bytes.Repeat([]byte{6}, 16)} }},
+		{"unknown head field", func(bundle *protocol.AuthKeyBundle) {
+			bundle.Head.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 9, protowire.VarintType), 1))
+		}},
+	} {
+		bundle := cloudBootMetadataTestBundle(nil)
+		fixture.edit(bundle)
+		refuse(fixture.name, cloudBootMetadataTestText(t, key, bundle))
+	}
+	valid, err := proto.Marshal(cloudBootMetadataTestBundle(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		name  string
+		field protowire.Number
+		body  []byte
+	}{
+		{"explicit empty delegation", 4, nil},
+		{"duplicate genesis hash", 2, bytes.Repeat([]byte{9}, 32)},
+		{"unknown bundle field", 9, []byte{1}},
+	} {
+		encoded := protowire.AppendBytes(protowire.AppendTag(bytes.Clone(valid), fixture.field, protowire.BytesType), fixture.body)
+		refuse(fixture.name, key+"#"+base64.RawURLEncoding.EncodeToString(encoded))
+	}
+	fragment := base64.RawURLEncoding.EncodeToString(valid)
+	refuse("padded base64", key+"#"+fragment+"=")
+	refuse("embedded line break", key+"#"+fragment[:3]+"\n"+fragment[3:])
+	// The version is a uint32. A larger varint must not truncate to version 1.
+	if len(valid) < 2 || valid[0] != 0x08 || valid[1] != 1 {
+		t.Fatal("the synthetic v1 bundle does not begin with its version")
+	}
+	overflow := protowire.AppendVarint([]byte{valid[0]}, 1<<32|1)
+	overflow = append(overflow, valid[2:]...)
+	refuse("overflowing bundle version", key+"#"+base64.RawURLEncoding.EncodeToString(overflow))
 }
 
 func TestCloudBootRefusesEnvironmentKey(t *testing.T) {
@@ -255,13 +358,13 @@ func TestCloudBootRefusesEnvironmentKey(t *testing.T) {
 
 func TestCloudBootMetadataBoundsTheInviteRead(t *testing.T) {
 	cloudBootMetadataTestEnvironment(t)
-	key := cloudBootMetadataTestKey(6)
+	text := cloudBootMetadataTestText(t, cloudBootMetadataTestKey(6), cloudBootMetadataTestBundle(nil))
 	settings := defaultCloudBootMetadataSettings()
-	settings.AuthKey.MaxByteCount = len(key)
-	response, body := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, key+strings.Repeat(" ", 100))
+	settings.AuthKey.MaxByteCount = len(text)
+	response, body := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, text+strings.Repeat(" ", 100))
 	transport := cloudBootMetadataTestTransport(func(*http.Request) (*http.Response, error) { return response, nil })
 	invite, err := readCloudBootMetadataInvite(t.Context(), cloudBootGcp, settings, transport)
-	if invite != nil || !errors.Is(err, errCloudBootMetadataResponse) || body.readByteCount != len(key)+1 || !body.closed {
+	if invite != nil || !errors.Is(err, errCloudBootMetadataResponse) || body.readByteCount != len(text)+1 || !body.closed {
 		t.Fatalf("oversized metadata used %d bytes: %v", body.readByteCount, err)
 	}
 }
@@ -298,15 +401,21 @@ func TestCloudBootMetadataReadsFreshInviteOnEachCall(t *testing.T) {
 	calls := 0
 	transport := cloudBootMetadataTestTransport(func(*http.Request) (*http.Response, error) {
 		calls++
-		response, _ := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, cloudBootMetadataTestKey(byte(calls)))
+		bundle := cloudBootMetadataTestBundle(nil)
+		bundle.Head.Version += uint64(calls)
+		text := cloudBootMetadataTestText(t, cloudBootMetadataTestKey(byte(calls)), bundle)
+		response, _ := cloudBootMetadataTestResponse(http.StatusOK, http.Header{"Metadata-Flavor": {"Google"}}, text)
 		return response, nil
 	})
 	for _, fixture := range []byte{1, 2} {
 		invite, err := readCloudBootMetadataInvite(t.Context(), cloudBootGcp, nil, transport)
-		if err != nil || invite == nil || invite.Bearer() != cloudBootMetadataTestKey(fixture) {
+		if err != nil {
 			t.Fatalf("the metadata reader did not return the current invite: %v", err)
 		}
-		invite.Erase()
+		bundle := cloudBootMetadataTestBundle(nil)
+		bundle.Head.Version += uint64(fixture)
+		cloudBootMetadataTestCheckInvite(t, invite, cloudBootMetadataTestKey(fixture), bundle)
+		invite.credential.Erase()
 	}
 	if calls != 2 {
 		t.Fatalf("expected fresh metadata on both calls, got %d reads", calls)
