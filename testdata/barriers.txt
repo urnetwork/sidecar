@@ -1297,10 +1297,12 @@ secret reader_private_key record_secret_match.go
 secret record_entry_key record_capture.go
 secret record_entry_key record_chain.go
 secret record_entry_key record_deposit.go
+secret record_entry_key record_open_stream.go
 secret record_entry_key record_seal.go
 secret record_entry_salt record_capture.go
 secret record_entry_salt record_chain.go
 secret record_entry_salt record_deposit.go
+secret record_entry_salt record_open_stream.go
 secret record_entry_salt record_seal.go
 secret record_log_key record_log.go
 secret record_reach_visitor_key record_reach.go

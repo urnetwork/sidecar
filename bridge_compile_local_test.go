@@ -8,7 +8,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -29,7 +28,7 @@ func testBridgeSignedBinding(t testing.TB, networkId Id, sidecarId Id, identityL
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityKey := ed25519.NewKeyFromSeed(identitySeed[:]).Public().(ed25519.PublicKey)
+	identityKey := bridgeTestSeamKey(identitySeed[:]).PublicKey()
 	return signed, clientId, identityKey
 }
 
