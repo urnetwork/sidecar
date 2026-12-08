@@ -26,6 +26,10 @@
 //	           store writes go under an inspecting context: they take no fault and count toward no Nth, so §22.8's
 //	           unknown rule loses the row's writes, never the fixture's, and a plan's Nth names the same write on
 //	           every run
+//	local      with LocalHolder set, one instance is the holder H of a Community store (evs_world_local.go): the Net's
+//	           FakeBlobs keep the objects on the local backend, which H's every start opens from its directory alone,
+//	           so a kill of H, a crash at a write, sync or rename of the disk, or a power cut runs as FS-127 asks; a
+//	           restart of H loses the soft state its StorageMemory would, and the hints each start sends are recorded
 //
 // Barrier sites a schedule names here carry no key: one world holds one repo, and the instance a step names is the
 // arm's actor, so a hold is the instance's request and no other. Safe for concurrent use.
@@ -204,6 +208,10 @@ type EvsWorldSettings struct {
 	// own (sidecar.ConfigPlatformVersioningRules, off above 64 MiB). A schedule sets a rule of the same shape at a
 	// smaller size, since a step that moves 64 MiB does not end within the driver's wait on a loaded machine.
 	PlatformVersioning *protocol.VersioningRules
+	// The local tier (evs_world_local.go; owner decision 816): the one instance that is the holder H, whose store is
+	// the Net's FakeBlobs on the local backend, opened from its directory alone at each start of H's. Empty for the
+	// hosted tier.
+	LocalHolder string
 }
 
 // One device of a world.
@@ -404,6 +412,10 @@ type EvsWorld struct {
 	repoRules      *protocol.VersioningRules
 	pushStatements map[sidecar.Id]*sidecar.EvsStatement
 	pushPayloads   map[sidecar.Id][]byte
+	// how many times the local tier's holder H started, and every hint each start handed the push service, in order
+	// (evs_world_local.go)
+	holderStarts int
+	holderHints  []*EvsWorldHolderHint
 }
 
 // One attempt of a push as an instance took it, for a history check of §11.8's commit rule (Porcupine, EVS1-M2-42):
@@ -561,6 +573,9 @@ func (self *EvsWorld) creator() *EvsWorldDevice {
 // The schedule's first step: see the file header. Run it as the creator's actor, which is the first writer's name.
 func (self *EvsWorld) Setup(ctx context.Context, net *Net) error {
 	inspect := sidecartest.InspectContext(ctx)
+	if err := self.setupLocal(net); err != nil {
+		return err
+	}
 	fakes := net.Fakes()
 	if err := fakes.Gates.Set(self.gatesText()); err != nil {
 		return err
@@ -852,6 +867,10 @@ func (self *EvsWorld) StartInstance(instance string) error {
 
 // One instance's block: see the file header.
 func (self *EvsWorld) buildInstance(ctx context.Context, host *sidecar.ServiceHost, instance string) (sidecar.Engine, error) {
+	if err := self.openLocal(ctx, instance); err != nil {
+		return nil, err
+	}
+	host = self.holderHost(host, instance)
 	settings := evsservice.DefaultEvsSettings()
 	settings.InstanceFormat = self.instanceFormat(instance)
 	settings.BatchFlushDelay = 0
@@ -1361,7 +1380,9 @@ func (self *EvsWorld) serveHelper(device *EvsWorldDevice, request *http.Request,
 		recorder := httptest.NewRecorder()
 		served := request.Clone(request.Context())
 		served.Body = io.NopCloser(bytes.NewReader(body))
-		self.handlerOf(tried[len(tried)-1], host).ServeHTTP(recorder, served)
+		if !self.serveHelperOn(tried[len(tried)-1], host, recorder, served) {
+			return nil, fmt.Errorf("evs world lb: instance %s died serving a helper's request", tried[len(tried)-1])
+		}
 		if err := self.awaitStepEights(host.Engine()); err != nil {
 			return nil, err
 		}
