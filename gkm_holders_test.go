@@ -1071,7 +1071,7 @@ func TestGkmNeverEventsDropNoHolder(t *testing.T) {
 func TestKeyHoldersOverAConfigState(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := net.device("member device", net.ownerMemberId)
-	agentKey := testConfigDeviceKey("agent")
+	agentKey := testConfigSigningKey("agent")
 	agentId := testConfigId("agent")
 	tagId := testConfigId("tag")
 	configId := Id(net.log.State().Genesis().GetConfigRepoId())
@@ -1102,7 +1102,7 @@ func TestKeyHoldersOverAConfigState(t *testing.T) {
 		},
 		&bridge.SidecarRow{
 			SidecarId: agentId.Bytes(), AdmissionSigners: [][]byte{delegationId[:]}, AdmittedAt: 1, NotAfter: notAfter,
-			IdentityPublicKey: evsTestSeamKeyOf(agentKey).PublicKey(), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
+			IdentityPublicKey: agentKey.PublicKey(), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
 			DelegationId: delegationId[:], Sponsor: net.ownerMemberId.Bytes(),
 		},
 	)
