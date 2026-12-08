@@ -974,6 +974,59 @@ func TestTlsEdgeLoginKeepsTheChargeGrant(t *testing.T) {
 	}
 }
 
+// A charge grant as api signs it, under a PS256+ML-DSA-65 pair, about 5.7 KB (owner decision 821), takes the session
+// past one cookie a browser keeps, so the callback sets it in parts: each a __Host- session cookie whose whole
+// Set-Cookie line, name, value and attributes, stays within RFC 6265's 4 KiB. A navigation carrying the parts back
+// opens the session with the grant whole and reaches the service, which sees no part.
+func TestTlsEdgeLoginKeepsAPairGrantInPartsABrowserKeeps(t *testing.T) {
+	fixture, issuer := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, nil)
+	grant := newTestChargeGrantSigner(t).sign(t, testChargeGrantClaims(fixture.clock.Now()))
+	client := fixture.httpClient(tlsAlpnHttp11)
+	query, preCookie := tlsEdgeTestStart(t, client, "/app")
+	response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, NewId(), NewId(), tlsEdgeTestAccountClaims("visitor-network", nil),
+		map[string]any{"charge_grant": grant}), query.Get("state"), preCookie)
+	if response.StatusCode != http.StatusFound {
+		t.Fatalf("the callback: %d", response.StatusCode)
+	}
+	parts := []*http.Cookie{}
+	for _, line := range response.Header.Values("Set-Cookie") {
+		cookie, err := http.ParseSetCookie(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(cookie.Name, tlsSessionCookieName) {
+			continue
+		}
+		if 4096 < len(line) {
+			t.Errorf("%s's Set-Cookie takes %d bytes", cookie.Name, len(line))
+		}
+		if cookie.Name != tlsSessionCookiePartName(len(parts)) || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" ||
+			cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge != int(fixture.settings.SessionLifetime/time.Second) {
+			t.Errorf("part %d: %s", len(parts), cookie.Name)
+		}
+		parts = append(parts, cookie)
+	}
+	if len(parts) < 2 {
+		t.Fatalf("a %d-byte grant's session took %d cookies", len(grant), len(parts))
+	}
+
+	request := tlsFrontTestNavigation(t, http.MethodGet, "/app")
+	for _, part := range parts {
+		request.AddCookie(&http.Cookie{Name: part.Name, Value: part.Value})
+	}
+	session := fixture.front.sessions.openSession(newTlsHttpSessionView(request, tlsFrontTestServerName).session, tlsFrontTestOrigin,
+		fixture.clock.Now())
+	if session == nil || session.chargeGrant != grant {
+		t.Fatal("the parts did not open the session with its grant")
+	}
+	if response, body := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusOK || body != "backend" {
+		t.Fatalf("signed in: %d %q", response.StatusCode, body)
+	}
+	if backendRequest := fixture.backend.nextRequest(t); 0 < len(backendRequest.header.Values("Cookie")) {
+		t.Errorf("the backend saw cookies %q", backendRequest.header.Values("Cookie"))
+	}
+}
+
 // A login completes under the audience it began under alone: one begun under accounts, the endpoint then publishing
 // to members, completes nothing, before any redemption.
 func TestTlsEdgeLoginPreCookieKeepsItsAudience(t *testing.T) {

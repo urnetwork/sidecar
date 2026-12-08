@@ -17,15 +17,17 @@
 //	callback  GET /.well-known/ur/callback: the counted pre-cookie opens under the endpoint's audience and its state
 //	          is the query's and still pending, then leaves the pending set, so a copied pre-cookie never completes
 //	          twice; the code redeems at <issuer>/oauth/token for an ID token, which must verify under the issuer's id-
-//	          key set, both halves of its PS256+ML-DSA-65 pair and no other alg (token_pair.go; D-TEAM-43), with iss the issuer, aud the origin alone, the nonce the cookie's, and a live exp no
-//	          further than IdTokenMaxLifetime past iat; then by the audience:
+//	          key set, both halves of its PS256+ML-DSA-65 pair and no other alg (token_pair.go; D-TEAM-43), with iss
+//	          the issuer, aud the origin alone, the nonce the cookie's, and a live exp no further than
+//	          IdTokenMaxLifetime past iat; then by the audience:
 //	          members, members-device  network_id this network, sub a member this config holds now, ur_user_id the
 //	                    member's user where the issuer names it (tls-signin-issuer), network_name where it names one
 //	          accounts, invited  network_id the visitor's own network, whichever it is, sub the visitor's user,
 //	                    network_name that network's, and ur_client_id the client that signed in where it names one
 //	          the token response's charge_grant, where it carries one, is kept in the session for the charge binds
 //	          (tls_charge_bind.go) within ChargeGrantMaxByteCount, and a longer or malformed one is dropped and
-//	          counted (chargeGrantDropCount); then __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), and 302
+//	          counted (chargeGrantDropCount); then __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), in parts
+//	          where a pair-signed grant takes it past one cookie's 4 KiB (tls_session.go), and 302
 //	          back to where the visitor began, or under members-device no session yet: the device step begins
 //	          (tls_members_device.go). A visitor who declined at the issuer (access_denied) gets 403, and where the
 //	          endpoint's visitors must pay the top-up page (§13.7's visitors-pay row: a visitor who refuses gets it)
@@ -372,15 +374,8 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     tlsSessionCookieName,
-		Value:    value,
-		Path:     "/",
-		MaxAge:   int(self.front.settings.SessionLifetime / time.Second),
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	// in parts, since a pair-signed charge grant passes one cookie's 4 KiB (tls_session.go)
+	tlsSetSessionCookies(w, r, value, int(self.front.settings.SessionLifetime/time.Second))
 	header.Set("Location", preLogin.returnPath)
 	w.WriteHeader(http.StatusFound)
 }
