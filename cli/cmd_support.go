@@ -236,7 +236,7 @@ func urSupportSentBundle(ctx context.Context, daemon *sidecar.Daemon, hello *sid
 		if err != nil {
 			continue
 		}
-		document, err := sidecar.SupportLogBundleOpen(compressed, sidecar.DefaultSupportSettings().BundleMaxByteCount*16)
+		document, err := sidecar.SupportLogBundleOpen(compressed, client.Settings().BundleDocumentMaxByteCount)
 		if err != nil {
 			return nil, err
 		}

@@ -84,6 +84,33 @@ func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 		SidecarStoreBackend: NewSidecarMemoryBackend(),
 		attachmentPath:      networkFilePath(enrollment.networkId, supportStoreName+"/"+supportOutboxName(supportSentReadClientRef, ".0")),
 	}
+	instance, running := newSupportEnrolledSidecar(t, enrollment, backend, fixedClock{at: time.Now()}, nil)
+	client, err := running.Support()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := OpenSupportLog(&SupportLogArgs{Directory: t.TempDir(), Settings: client.Settings(), Deferred: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	bundle, err := log.Bundle(&SupportLogBundleArgs{Host: &SupportLogBundleHost{Version: supportSentReadVersion}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := &supportOutboxItem{ClientRef: supportSentReadClientRef, State: supportOutboxPosted, Logs: true, Manifest: bundle.Manifest}
+	if err := client.storeOutboxItem(item, [][]byte{bundle.Bytes}, bundle); err != nil {
+		t.Fatal(err)
+	}
+	fixture := supportSentReadFixture{backend: backend, instance: instance, enrollment: enrollment, running: running}
+	fixture.requireBundle(t)
+	return fixture
+}
+
+// Opens an actual enrolled Sidecar of enrollment's network, generation 1, on backend with an inert host credential
+// scanner and transport, on clock and with support's settings where they are not nil; closed at the test's end.
+func newSupportEnrolledSidecar(t *testing.T, enrollment *testEnrollment, backend SidecarStoreBackend, clock Clock, support *SupportSettings) (*SidecarInstance, *Sidecar) {
+	t.Helper()
 	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
@@ -107,7 +134,10 @@ func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 	}
 	host := &testScanCountingHost{store: instance.Store(&enrollment.networkId), scans: NewMonitorValue(0)}
 	settings := testSidecarSettings(supportSentReadPlatform{testSidecarPlatform: newTestSidecarPlatform()})
-	settings.Clock = fixedClock{at: time.Now()}
+	settings.Clock = clock
+	if support != nil {
+		settings.Support = support
+	}
 	running, err := NewSidecar(t.Context(), host, nil, settings)
 	if err != nil {
 		t.Fatal(err)
@@ -121,26 +151,7 @@ func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 	})
 	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
 	awaitSupportSentReadGeneration(t, running, 1)
-	client, err := running.Support()
-	if err != nil {
-		t.Fatal(err)
-	}
-	log, err := OpenSupportLog(&SupportLogArgs{Directory: t.TempDir(), Settings: client.Settings(), Deferred: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer log.Close()
-	bundle, err := log.Bundle(&SupportLogBundleArgs{Host: &SupportLogBundleHost{Version: supportSentReadVersion}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	item := &supportOutboxItem{ClientRef: supportSentReadClientRef, State: supportOutboxPosted, Logs: true, Manifest: bundle.Manifest}
-	if err := client.storeOutboxItem(item, [][]byte{bundle.Bytes}, bundle); err != nil {
-		t.Fatal(err)
-	}
-	fixture := supportSentReadFixture{backend: backend, instance: instance, enrollment: enrollment, running: running}
-	fixture.requireBundle(t)
-	return fixture
+	return instance, running
 }
 
 // Waits until the fixture has published the generation or finished stopping it.
@@ -339,7 +350,7 @@ func TestSupportSentBundleScopeRefusesColdKeychain(t *testing.T) {
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
-	if scope, encoded, err := running.supportSentBundleScope(enrollment.networkId, nil); scope.keychain != nil ||
+	if scope, encoded, err := running.supportStoreScope(enrollment.networkId, nil); scope.keychain != nil ||
 		len(encoded) != 0 || !errors.Is(err, ErrSupportUnavailable) {
 		clear(encoded)
 		t.Fatal("the read accepted a cold keychain")

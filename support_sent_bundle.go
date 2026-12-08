@@ -1,17 +1,35 @@
 //go:build !ios_extension && !sidecar_http
 
-// Reads a retained Support bundle from the selected network's open store and checks the enrollment before release.
+// The support store's scope: one enrolled network's open keychain, its committed network row, the running identity
+// and the authority's change count, captured together and checked again once a read is done, so what the read took
+// came from the one store of the one enrollment the scope names and no other (the first review's hold on 2b6873fb).
+// Its reads and writes go through the captured keychain alone, never through a store resolved again.
+//
+// The scope takes its locks with TryLock and refuses rather than waits, as the calendar's link read does: an
+// enrollment, pairing or logout under way, or a keychain or document write not yet published in memory, refuses. A
+// refusal of that kind, and a recheck that finds the scope changed during the read, is errSupportScopeBusy, which a
+// page or a read mark (support_reading.go) tries again; every other refusal is ErrSupportUnavailable alone.
+//
+// Here too the sent bundle's read (§28.7): a retained bundle of the selected network, read once, its descriptor and
+// attachment from the same keychain, released only once the scope still holds.
+
 package sidecar
 
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
 )
 
-// The enrolled network, open keychain and authorization observations used by one retained bundle read.
-type supportSentBundleScope struct {
+// What a scope answers while a step holding one of its locks is under way, or when what it captured changed during the
+// read: worth another attempt, unlike a refusal that is ErrSupportUnavailable alone.
+var errSupportScopeBusy = fmt.Errorf("%w: its store is changing", ErrSupportUnavailable)
+
+// The enrolled network, open keychain and authorization observations one support read or write is bound to.
+type supportStoreScope struct {
 	identity         *SidecarIdentity
 	binding          SidecarNetworkRecord
 	keychain         *keychain
@@ -21,19 +39,19 @@ type supportSentBundleScope struct {
 }
 
 // Compares the immutable fields of a binding, allowing an equivalent identity copy from ordinary reconciliation.
-func sameSupportSentBundleIdentity(a, b *SidecarIdentity) bool {
+func sameSupportScopeIdentity(a, b *SidecarIdentity) bool {
 	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId && a.ClientId == b.ClientId &&
 		a.Generation == b.Generation && bytes.Equal(a.IdentityPublicKey, b.IdentityPublicKey) && bytes.Equal(a.ClientPublicKey, b.ClientPublicKey)
 }
 
 // Checks that both observations describe the same open store, enrollment and authority.
-func (self supportSentBundleScope) matches(other supportSentBundleScope) bool {
+func (self supportStoreScope) matches(other supportStoreScope) bool {
 	return self.binding == other.binding && self.keychain == other.keychain && self.instanceChanged == other.instanceChanged &&
 		self.authorityChanges == other.authorityChanges && self.identityHash == other.identityHash &&
-		sameSupportSentBundleIdentity(self.identity, other.identity)
+		sameSupportScopeIdentity(self.identity, other.identity)
 }
 
-// Reads a retained bundle of the selected enrolled network through its already open keychain.
+// Reads a retained bundle of the selected enrolled network through its already open keychain, in one attempt.
 func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId Id, clientRef string) (*SupportLogBundleDocument, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -41,75 +59,108 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 	if supportClientRefBytes(clientRef) == nil {
 		return nil, supportRefused(SupportRefusalNotFound)
 	}
-	scope, encoded, err := self.supportSentBundleScope(networkId, nil)
+	var document *SupportLogBundleDocument
+	err := self.supportInScopeOnce(ctx, networkId, func(scope supportStoreScope) error {
+		client, err := self.Support()
+		if err != nil {
+			return ErrSupportUnavailable
+		}
+		compressed, err := client.sentBundleInScope(scope, clientRef)
+		defer clear(compressed)
+		if err != nil {
+			return err
+		}
+		document, err = SupportLogBundleOpen(compressed, client.settings.BundleDocumentMaxByteCount)
+		return err
+	})
+	if errors.Is(err, errSupportScopeBusy) {
+		return nil, ErrSupportUnavailable
+	}
 	if err != nil {
 		return nil, err
+	}
+	return document, nil
+}
+
+// Runs use on the scope of networkId's enrollment once: the scope captured, the keychain's identity record decoded and
+// held to it, use, and the scope checked again, whose change is errSupportScopeBusy. use's own error is answered only
+// once the scope still holds, so nothing it read leaves a scope that changed under it.
+func (self *Sidecar) supportInScopeOnce(ctx context.Context, networkId Id, use func(scope supportStoreScope) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	scope, encoded, err := self.supportStoreScope(networkId, nil)
+	if err != nil {
+		return err
 	}
 	// The decoder can invoke a test hook. It reads the captured bytes outside the scope's locks.
 	record, err := decodeSidecarIdentityRecord(encoded)
 	clear(encoded)
 	if err != nil {
-		return nil, ErrSupportUnavailable
+		return ErrSupportUnavailable
 	}
 	record.keys.erase()
-	if !sameSupportSentBundleIdentity(record.identity, scope.identity) {
-		return nil, ErrSupportUnavailable
+	if !sameSupportScopeIdentity(record.identity, scope.identity) {
+		return ErrSupportUnavailable
 	}
-	client, err := self.Support()
-	if err != nil {
-		return nil, ErrSupportUnavailable
+	useErr := use(scope)
+	if _, _, err := self.supportStoreScope(networkId, &scope); err != nil {
+		return errSupportScopeBusy
 	}
-	var document *SupportLogBundleDocument
-	compressed, err := client.sentBundleInScope(scope, clientRef)
-	if err == nil {
-		document, err = SupportLogBundleOpen(compressed, DefaultSupportSettings().BundleMaxByteCount*16)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	clear(compressed)
-	if _, _, scopeErr := self.supportSentBundleScope(networkId, &scope); scopeErr != nil {
-		return nil, ErrSupportUnavailable
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
-	}
-	return document, err
+	return useErr
 }
 
 // Captures or rechecks the enrolled binding and already open keychain under the same locks. Only the initial
 // capture returns identity bytes for the caller to decode and clear outside the locks.
-func (self *Sidecar) supportSentBundleScope(networkId Id, prior *supportSentBundleScope) (supportSentBundleScope, []byte, error) {
+func (self *Sidecar) supportStoreScope(networkId Id, prior *supportStoreScope) (supportStoreScope, []byte, error) {
 	instance := self.instance
-	if instance == nil || instance.ctx == nil || self.ctx == nil || networkId == (Id{}) || !self.enrollLock.TryLock() {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	if instance == nil || instance.ctx == nil || self.ctx == nil || networkId == (Id{}) {
+		return supportStoreScope{}, nil, ErrSupportUnavailable
+	}
+	if !self.enrollLock.TryLock() {
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	defer self.enrollLock.Unlock()
 	// A write can reach the backend before its new network row or keychain records are published in memory.
 	if !instance.operationLock.TryLock() {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	defer instance.operationLock.Unlock()
 	state, changed := instance.State()
-	if state != SidecarInstanceOpen || !instance.stateLock.TryLock() {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	if state != SidecarInstanceOpen {
+		return supportStoreScope{}, nil, ErrSupportUnavailable
+	}
+	if !instance.stateLock.TryLock() {
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	opened, document := instance.networkIdKeychains[networkId], instance.document
 	instance.stateLock.Unlock()
-	if opened == nil || document == nil || !opened.persistLock.TryLock() {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	if opened == nil || document == nil {
+		return supportStoreScope{}, nil, ErrSupportUnavailable
+	}
+	if !opened.persistLock.TryLock() {
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	defer opened.persistLock.Unlock()
 	if !opened.stateLock.TryLock() {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	defer opened.stateLock.Unlock()
 	encoded, ok := opened.records[sidecarCoreSecretsNamespace+"/"+sidecarIdentityRecordName]
-	if opened.closed || !ok || !self.stateLock.TryLock() {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+	if opened.closed || !ok {
+		return supportStoreScope{}, nil, ErrSupportUnavailable
+	}
+	if !self.stateLock.TryLock() {
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	defer self.stateLock.Unlock()
 	identity := self.identity
 	if self.closed || self.lifecycle.state == SidecarStateRevoked || self.networkId == nil || *self.networkId != networkId ||
 		identity == nil || identity.NetworkId != networkId || identity.Generation <= self.endedGeneration {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, ErrSupportUnavailable
 	}
 	var binding SidecarNetworkRecord
 	for _, record := range document.NetworkRecords {
@@ -120,45 +171,104 @@ func (self *Sidecar) supportSentBundleScope(networkId Id, prior *supportSentBund
 	}
 	if binding.NetworkId != networkId || binding.ReplaceRequired || binding.SidecarId != identity.SidecarId ||
 		binding.ClientId != identity.ClientId || (binding.Generation != 0 && binding.Generation != identity.Generation) {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, ErrSupportUnavailable
 	}
 	if !self.authorities.stateLock.TryLock() {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	defer self.authorities.stateLock.Unlock()
 	if self.ctx.Err() != nil || instance.ctx.Err() != nil {
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, ErrSupportUnavailable
 	}
 	select {
 	case <-changed:
-		return supportSentBundleScope{}, nil, ErrSupportUnavailable
+		// the instance moved while the scope looked: its next state is published, so another attempt reads it
+		return supportStoreScope{}, nil, errSupportScopeBusy
 	default:
 	}
-	scope := supportSentBundleScope{
+	scope := supportStoreScope{
 		identity: identity, binding: binding, keychain: opened, instanceChanged: changed,
 		authorityChanges: self.authorities.changes, identityHash: sha256.Sum256(encoded),
 	}
 	if prior != nil {
 		if !scope.matches(*prior) {
-			return supportSentBundleScope{}, nil, ErrSupportUnavailable
+			return supportStoreScope{}, nil, errSupportScopeBusy
 		}
 		return scope, nil, nil
 	}
 	return scope, bytes.Clone(encoded), nil
 }
 
+// The captured keychain's support directory as a store, so what a page or a read mark reads and writes is the one
+// store the scope checked.
+func (self supportStoreScope) store() SidecarStore {
+	return supportScopeStore{keychain: self.keychain}
+}
+
 // Opens a bounded Support read on the captured keychain and its Support directory.
-func (self supportSentBundleScope) open(name string) (io.ReadCloser, error) {
+func (self supportStoreScope) open(name string) (io.ReadCloser, error) {
+	return self.store().Open(name)
+}
+
+// One captured keychain's support directory, sealed under the support class. Directory is refused: nothing beneath the
+// support directory is narrowed.
+type supportScopeStore struct {
+	keychain *keychain
+}
+
+// name's path in the network's directory, as the support client's own store spells it.
+func (self supportScopeStore) path(name string) (string, error) {
 	store := sealedStore{directory: supportStoreName}
-	path, err := store.networkPath(name)
+	return store.networkPath(name)
+}
+
+// Streams a sealed file of the support directory. See SidecarStore.
+func (self supportScopeStore) Open(name string) (io.ReadCloser, error) {
+	path, err := self.path(name)
 	if err != nil {
 		return nil, err
 	}
 	return self.keychain.openSealed(supportStoreName, path)
 }
 
+// Starts replacing a sealed file of the support directory. See SidecarStore.
+func (self supportScopeStore) Create(name string) (SidecarStoreWriter, error) {
+	path, err := self.path(name)
+	if err != nil {
+		return nil, err
+	}
+	writer, err := self.keychain.createSealed(supportStoreName, path)
+	if err != nil {
+		return nil, err
+	}
+	return writer, nil
+}
+
+// Takes a file of the support directory away. See SidecarStore.
+func (self supportScopeStore) Remove(name string) error {
+	path, err := self.path(name)
+	if err != nil {
+		return err
+	}
+	return self.keychain.removeSealed(path)
+}
+
+// Lists the support directory by prefix. See SidecarStore.
+func (self supportScopeStore) List(prefix string) ([]SidecarStoreEntry, error) {
+	// a prefix may end mid-segment, so what it holds is held to the rule by finishing that segment
+	if prefix != "" && !isStoreName(prefix+"x") {
+		return nil, ErrSidecarStoreName
+	}
+	return self.keychain.listSealed(supportStoreName+"/", prefix)
+}
+
+// Refused: a scope's store is the support directory alone.
+func (self supportScopeStore) Directory(name string, class string) (SidecarStore, error) {
+	return nil, ErrSidecarStoreName
+}
+
 // Reads the descriptor and attachment from the same keychain while holding the outbox's store lock.
-func (self *SupportClient) sentBundleInScope(scope supportSentBundleScope, clientRef string) ([]byte, error) {
+func (self *SupportClient) sentBundleInScope(scope supportStoreScope, clientRef string) ([]byte, error) {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()
 	item, err := self.readOutboxItem(clientRef, scope.open)

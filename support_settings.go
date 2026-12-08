@@ -118,6 +118,19 @@ type SupportSettings struct {
 	// The most one ur support export archive holds: 40 MiB, so the daemon's reply, base64 in JSON, stays within ur's
 	// 64 MiB answer (DaemonClientSettings.AnswerByteCount); one message's, 3 files of 10 MiB and its bundle, fits.
 	ExportMaxByteCount int64
+	// The most a sent message's bundle opens to when the person reads it whole: 64 MiB, sixteen times
+	// BundleMaxByteCount, past what the ring's events render to. A bundle past it is refused, never cut.
+	BundleDocumentMaxByteCount int64
+	// The times a page of the person's conversation or their read mark (support_reading.go) takes its store's scope
+	// (support_sent_bundle.go) before it answers ErrSupportUnavailable: 4. A scope refuses at once, without waiting,
+	// while an enrollment, keychain or document step holds one of its locks, and again when what it captured changed
+	// during the read; a non-positive count takes one attempt.
+	ScopeAttemptCount int
+	// The wait between two such attempts, on the client's clock: 25 ms, past a keychain or document write's sync.
+	ScopeRetryInterval time.Duration
+	// The items a page of the person's conversation holds when its caller names no count (AN-46): 50, a screen's
+	// scroll or two.
+	PageItemCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -166,5 +179,10 @@ func DefaultSupportSettings() *SupportSettings {
 		StateMaxByteCount:        64 * 1024 * 1024,
 		WatchWait:                25 * time.Second,
 		ExportMaxByteCount:       40 * 1024 * 1024,
+		// sixteen times BundleMaxByteCount
+		BundleDocumentMaxByteCount: 16 * 4 * 1024 * 1024,
+		ScopeAttemptCount:          4,
+		ScopeRetryInterval:         25 * time.Millisecond,
+		PageItemCount:              50,
 	}
 }

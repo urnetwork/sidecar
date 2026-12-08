@@ -11,6 +11,11 @@
 //
 // Each change reads, changes and writes its file under storeLock, so two changes never interleave. The view's items are
 // bounded by ConversationMaxItemCount, oldest first out; the outbox by §28.14's limits.
+//
+// Each item's read_through holds each reader's read mark: the person's under "", which Read moves to the newest it
+// returns and markReadIn, the screen's own call (AN-46), to the seq the person saw. A page (support_page.go) and a read
+// mark read and write through the store their scope captured (support_sent_bundle.go), the client's own store func
+// never consulted again for them.
 
 package sidecar
 
@@ -268,6 +273,24 @@ func (self *supportItem) markRead(reader string) {
 	self.ReadThrough[reader] = newest
 }
 
+// Marks reader's read through seq, or through the newest message the view holds where seq is past it, so a reply that
+// comes later stays unread; a mark never moves back. False where the mark already reached there.
+func (self *supportItem) markReadThrough(reader string, seq uint32) bool {
+	newest := uint32(0)
+	for _, message := range self.Messages {
+		newest = max(newest, message.Seq)
+	}
+	through := min(seq, newest)
+	if through <= self.ReadThrough[reader] {
+		return false
+	}
+	if self.ReadThrough == nil {
+		self.ReadThrough = map[string]uint32{}
+	}
+	self.ReadThrough[reader] = through
+	return true
+}
+
 // The client's store, or why there is none yet.
 func (self *SupportClient) supportStore() (SidecarStore, error) {
 	store, err := self.store()
@@ -286,11 +309,17 @@ func (self *SupportClient) loadState() (*supportState, error) {
 
 // loadState's work, its caller holding storeLock.
 func (self *SupportClient) loadStateWithStoreLock() (*supportState, error) {
-	state := &supportState{Items: []*supportItem{}, Sends: []*supportSend{}, PersonKey: &SupportPersonKey{Agents: true, AgentLogs: true}}
 	store, err := self.supportStore()
 	if err != nil {
 		return nil, err
 	}
+	return self.loadStateFromWithStoreLock(store)
+}
+
+// The state as store holds it, in one read, its defaults where there is none; the caller holds storeLock. A scope's
+// store (support_sent_bundle.go) reads through here, so a page reads the store its scope checked.
+func (self *SupportClient) loadStateFromWithStoreLock(store SidecarStore) (*supportState, error) {
+	state := &supportState{Items: []*supportItem{}, Sends: []*supportSend{}, PersonKey: &SupportPersonKey{Agents: true, AgentLogs: true}}
 	reader, err := store.Open(supportStateFileName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return state, nil
@@ -328,6 +357,29 @@ func (self *SupportClient) changeState(change func(state *supportState) error) e
 		return err
 	}
 	store, err := self.supportStore()
+	if err != nil {
+		return err
+	}
+	return supportWriteStoreFile(store, supportStateFileName, data)
+}
+
+// Marks the person's read through seq on entry's item of store's view (AN-46), under storeLock, and writes the state
+// back only where the mark moved; not_found where the view holds no such item.
+func (self *SupportClient) markReadIn(store SidecarStore, entry string, seq uint32) error {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	state, err := self.loadStateFromWithStoreLock(store)
+	if err != nil {
+		return err
+	}
+	item := state.item(entry)
+	if item == nil {
+		return supportRefused(SupportRefusalNotFound)
+	}
+	if !item.markReadThrough("", seq) {
+		return nil
+	}
+	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
