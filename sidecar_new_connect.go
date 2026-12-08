@@ -33,6 +33,7 @@ import (
 	"maps"
 	"math/big"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -324,6 +325,10 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		platform: platform,
 		budget:   NewSubprotocolBudget(settings.ProtocolSettings, settings.MemoryBudgetByteCount),
 		tls:      newTlsDeviceState(settings.Tls),
+	}
+	if storage := sidecarStorageComponentFor(self, settings); storage != nil {
+		// the store this device holds, where the host set StorageEngines (storage_component.go)
+		components = append(slices.Clone(components), storage)
 	}
 	for _, component := range components {
 		if err := leg.addComponent(component); err != nil {
