@@ -67,6 +67,7 @@ var harnessTelemetryNoneReasons = map[string]string{
 	codexHookHarness:  "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it",
 	grokHookHarness:   "Cursor's compatible setup documents no OpenTelemetry exporter setting, so Grok Build's model calls are not recorded",
 	geminiHookHarness: "§16.7 names no OpenTelemetry exporter setting of Gemini CLI's, so its model calls are not recorded",
+	agyHookHarness:    "§16.7 names no OpenTelemetry exporter setting of Antigravity's, so its model calls are not recorded",
 }
 
 // Whether ur writes exporter settings into harness: Claude Code alone (QD-822, QD-835).

@@ -1,0 +1,1 @@
+{"conversationId":"conf-agy-0001","transcriptPath":"/work/home/.transcripts/conf-agy-0001.jsonl","cwd":"/work/project","hookEventName":"PreToolUse","modelName":"fixture-model","toolName":"mcp__ur__dns_set","toolInput":{"name":"build.example.test","type":"TXT","value":"the build passed"}}

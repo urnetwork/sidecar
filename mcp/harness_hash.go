@@ -473,6 +473,8 @@ func HarnessFailClosedNote(seal *HarnessSeal) string {
 		return "fail-closed only while each hook runs: Codex documents no fail-closed setting"
 	case geminiHookHarness:
 		return "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting"
+	case agyHookHarness:
+		return "fail-closed only while each hook runs: Antigravity documents no fail-closed setting"
 	}
 	return "fail-closed: the harness stops while the daemon cannot take its events"
 }

@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "user-server": {"command": "/fixture/user-server", "args": ["--fixture"]}
+  },
+  "fixturePersonalSettings": {"keep": true}
+}

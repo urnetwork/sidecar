@@ -1,0 +1,21 @@
+{
+  "harness": "agy",
+  "version": "docs-2026-12-01",
+  "pinned": "no Antigravity release named: the names DESIGN.md §16.7 and DESIGN-COMPUTE.md §7.12 give Antigravity's hooks and the lane's reading of them (QD-1592, QD-1789), until a live run at a pinned release",
+  "schema": "DESIGN.md §16.7, Antigravity's row; DESIGN-COMPUTE.md §7.12, the session id and models rows",
+  "read": "2026-12-01",
+  "recorded": "design",
+  "cwd": "/work/project",
+  "files": {
+    "src/main.go": "package main\n\nfunc main() {\n\tprintln(\"before\")\n}\n"
+  },
+  "gaps": [
+    "no_tool_id"
+  ],
+  "coverage": false,
+  "home": "/work/home",
+  "transcript": {
+    "path": "/work/home/.transcripts/conf-agy-0001.jsonl",
+    "content": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"publish the build status\"}}\n"
+  }
+}

@@ -122,6 +122,7 @@ func NewFakeHarness(table *FakeProcessTable, parentPid int, harness string, cwd 
 		FakeHarnessCodex:      "codex",
 		FakeHarnessGrok:       "grok",
 		FakeHarnessGemini:     "gemini",
+		FakeHarnessAgy:        "agy",
 	}[harness]
 	return &FakeHarness{harness: harness, table: table, cwd: cwd, sink: sink, process: table.Spawn(parentPid, name)}
 }
@@ -186,7 +187,8 @@ func (self *FakeHarness) hookHello(process *sidecar.ProcessInfo) *sidecar.Daemon
 }
 
 // The harness's payload for an event of sessionId, with fields beside its common ones. Claude Code and Codex share a
-// shape; Cursor's names its session conversation_id and its directory workspace_roots.
+// shape; Cursor's names its session conversation_id and its directory workspace_roots; Antigravity's is camelCase,
+// its event hookEventName (fake_harness_agy.go).
 func (self *FakeHarness) Payload(sessionId string, event string, fields map[string]any) []byte {
 	payload := map[string]any{}
 	switch self.harness {
@@ -197,13 +199,17 @@ func (self *FakeHarness) Payload(sessionId string, event string, fields map[stri
 		payload["transcript_path"] = nil
 	case FakeHarnessGemini:
 		fakeGeminiPayload(payload, sessionId, self.cwd)
+	case FakeHarnessAgy:
+		fakeAgyPayload(payload, sessionId, self.cwd, event)
 	default:
 		payload["session_id"] = sessionId
 		payload["cwd"] = self.cwd
 		payload["transcript_path"] = self.cwd + "/.transcripts/" + sessionId + ".jsonl"
 		payload["permission_mode"] = "default"
 	}
-	payload["hook_event_name"] = event
+	if self.harness != FakeHarnessAgy {
+		payload["hook_event_name"] = event
+	}
 	for name, value := range fields {
 		payload[name] = value
 	}
@@ -214,10 +220,10 @@ func (self *FakeHarness) Payload(sessionId string, event string, fields map[stri
 	return encoded
 }
 
-// A SessionStart of source: startup, resume, clear or compact. Claude Code's, and Gemini CLI's, which names no model;
-// the others report none.
+// A SessionStart of source: startup, resume, clear or compact. Claude Code's, Gemini CLI's, which names no model, and
+// Antigravity's, whose model is in every payload; the others report none.
 func (self *FakeHarness) SessionStart(sessionId string, source string) error {
-	if self.harness == FakeHarnessGemini {
+	if self.harness == FakeHarnessGemini || self.harness == FakeHarnessAgy {
 		return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source}))
 	}
 	return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source, "model": "test-model"}))
@@ -241,6 +247,10 @@ func (self *FakeHarness) ToolCall(sessionId string, pre bool, toolName string, t
 func (self *FakeHarness) ToolPayload(sessionId string, pre bool, toolName string, toolInput map[string]any) []byte {
 	if self.harness == FakeHarnessGemini {
 		event, fields := fakeGeminiToolPayload(pre, toolName, toolInput)
+		return self.Payload(sessionId, event, fields)
+	}
+	if self.harness == FakeHarnessAgy {
+		event, fields := fakeAgyToolPayload(pre, toolName, toolInput)
 		return self.Payload(sessionId, event, fields)
 	}
 	if self.harness != FakeHarnessGrok {

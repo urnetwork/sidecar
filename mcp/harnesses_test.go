@@ -27,9 +27,10 @@ func TestHarnessNamesAreBinaries(t *testing.T) {
 	}
 }
 
-// The hook ids select their actual adapters, and only Grok Build and Gemini CLI supply a local permission answer.
+// The hook ids select their actual adapters, and only Grok Build, Gemini CLI and Antigravity supply a local permission
+// answer.
 func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
-	if got := HookHarnesses(); !slices.Equal(got, []string{"claude", "codex", "gemini", "grok"}) {
+	if got := HookHarnesses(); !slices.Equal(got, []string{"agy", "claude", "codex", "gemini", "grok"}) {
 		t.Fatalf("hook harnesses = %v", got)
 	}
 	ingest := sidecar.DefaultSidecarSettings().Ingest
@@ -39,6 +40,12 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 		kind    HookEventKind
 		answer  string
 	}{
+		{
+			id:      "agy",
+			payload: `{"conversationId":"s1","hookEventName":"PreToolUse","toolName":"mcp__ur__dns_set","toolInput":{}}`,
+			kind:    HookEventPreToolUse,
+			answer:  `{"decision":"force_ask"}`,
+		},
 		{
 			id:      "claude",
 			payload: `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`,

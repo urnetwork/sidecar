@@ -1,0 +1,65 @@
+[
+  {
+    "file": "01-SessionStart.json",
+    "kind": "session_start",
+    "harness_event": "SessionStart",
+    "session_id": "conf-agy-0001",
+    "start": "fresh",
+    "cwd": "/work/project",
+    "model": "fixture-model",
+    "transcript": true
+  },
+  {
+    "file": "02-PreInvocation.json",
+    "kind": "user_prompt",
+    "harness_event": "PreInvocation",
+    "session_id": "conf-agy-0001",
+    "cwd": "/work/project",
+    "model": "fixture-model",
+    "transcript": true
+  },
+  {
+    "file": "03-PreToolUse-dns_set.json",
+    "kind": "pre_tool_use",
+    "harness_event": "PreToolUse",
+    "session_id": "conf-agy-0001",
+    "cwd": "/work/project",
+    "model": "fixture-model",
+    "transcript": true,
+    "tool_kind": "mcp",
+    "tool_name": "dns_set",
+    "tool_server": "ur",
+    "input_hashed": true
+  },
+  {
+    "file": "04-PostToolUse-dns_set.json",
+    "kind": "post_tool_use",
+    "harness_event": "PostToolUse",
+    "session_id": "conf-agy-0001",
+    "cwd": "/work/project",
+    "model": "fixture-model",
+    "transcript": true,
+    "tool_kind": "mcp",
+    "tool_name": "dns_set",
+    "tool_server": "ur",
+    "input_hashed": true
+  },
+  {
+    "file": "05-PostInvocation.json",
+    "kind": "other",
+    "harness_event": "PostInvocation",
+    "session_id": "conf-agy-0001",
+    "cwd": "/work/project",
+    "model": "fixture-model",
+    "transcript": true
+  },
+  {
+    "file": "06-Stop.json",
+    "kind": "stop",
+    "harness_event": "Stop",
+    "session_id": "conf-agy-0001",
+    "cwd": "/work/project",
+    "model": "fixture-model",
+    "transcript": true
+  }
+]
