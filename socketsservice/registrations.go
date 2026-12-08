@@ -519,7 +519,9 @@ func socketStoredRegistration(registration *sidecar.SocketRegistration, name *so
 
 // Whether the entry's claim is the caller's sidecar's, under its identity key in view, over exactly what the
 // entry registers (§9.5): network, name or token path, listen id, protocol and app_mode as the page sent them.
-// A claim this process has seen pass for the same client, bytes, key and entry passes from memory.
+// A claim this process has seen pass for the same client, bytes, key and entry passes from memory. On a Community
+// network's view (gate_community.go) api holds no identity key, so only the claim's body is checked, and the dialers
+// verify its signature.
 func (self *SocketsService) claimHolds(
 	caller *socketCaller,
 	view SocketGateView,
@@ -529,6 +531,9 @@ func (self *SocketsService) claimHolds(
 ) bool {
 	if caller.principal.SidecarId == nil || len(registration.Claim) == 0 {
 		return false
+	}
+	if socketCommunityViewOf(view) {
+		return socketClaimBodyHolds(registration.Claim, networkId, registration, name)
 	}
 	publicKey, found := view.IdentityKey(*caller.principal.SidecarId)
 	if !found || len(publicKey) != ed25519.PublicKeySize {
@@ -551,20 +556,8 @@ func (self *SocketsService) claimHolds(
 	if err := proto.Unmarshal(signed.GetBody(), claim); err != nil {
 		return false
 	}
-	switch {
-	case !bytes.Equal(claim.GetNetworkId(), networkId.Bytes()),
-		!bytes.Equal(claim.GetListenId(), registration.ListenId.Bytes()),
-		claim.GetProtocol() != registration.Protocol,
-		claim.GetAppMode() != registration.AppMode:
+	if !socketClaimMatches(claim, networkId, registration, name) {
 		return false
-	case name.name != "":
-		if claim.GetName() != name.name || len(claim.GetNameToken()) != 0 {
-			return false
-		}
-	default:
-		if claim.GetName() != "" || !bytes.Equal(claim.GetNameToken(), name.nameToken) {
-			return false
-		}
 	}
 	self.claimMemo.add(memoKey)
 	return true
