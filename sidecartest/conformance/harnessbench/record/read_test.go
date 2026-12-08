@@ -1,11 +1,15 @@
 //go:build !ios_extension && !sidecar_http
 
+// Synthetic sealed checkpoints for native Harness evidence.
+
 package record
 
 import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -167,11 +171,15 @@ func (self *checkpointWorld) message(parent string, message *sidecar.HarnessPiMe
 
 // An assistant action scripted entirely in the fixture.
 func (self *checkpointWorld) assistant(callId string, arguments json.RawMessage) *sidecar.HarnessPiMessage {
+	return self.assistantBlocks(sidecar.HarnessPiStopToolUse, sidecar.NewHarnessPiToolCallBlock(&sidecar.HarnessPiToolCall{
+		Id: callId, Name: testToolName, Arguments: arguments,
+	}))
+}
+
+// An assistant item with a fixture-selected stop and ordered blocks.
+func (self *checkpointWorld) assistantBlocks(stop string, blocks ...*sidecar.HarnessPiBlock) *sidecar.HarnessPiMessage {
 	return sidecar.NewHarnessPiAssistantMessage(&sidecar.HarnessPiAssistant{
-		Content: []*sidecar.HarnessPiBlock{sidecar.NewHarnessPiToolCallBlock(&sidecar.HarnessPiToolCall{
-			Id: callId, Name: testToolName, Arguments: arguments,
-		})},
-		Provider: testProvider, Model: testModel, StopReason: sidecar.HarnessPiStopToolUse, TimestampMs: self.clock.Now().UnixMilli(),
+		Content: blocks, Provider: testProvider, Model: testModel, StopReason: stop, TimestampMs: self.clock.Now().UnixMilli(),
 	})
 }
 
@@ -260,12 +268,26 @@ func testModelCall(input []byte, outputs ...[]byte) *protocol.ModelCallBody {
 	}
 }
 
+// The synthetic tools' IDs, names and argument forms are chosen independently by the case.
+func testStreakBlock(id string, name string, arguments string) *sidecar.HarnessPiBlock {
+	return sidecar.NewHarnessPiToolCallBlock(&sidecar.HarnessPiToolCall{
+		Id: id, Name: name, Arguments: json.RawMessage(arguments),
+	})
+}
+
 // Denials remain observed, and unrelated, lookalike and after-cut assistant calls stay out.
 func TestReadCheckpointObservesBlockedOriginalWithoutLaterCalls(t *testing.T) {
 	world := newCheckpointWorld(t)
 	ms := world.clock.Now().UnixMilli()
 	user := sidecar.NewHarnessPiUserMessage("test request", nil, ms)
-	if err := user.SetField("content", world.assistant("user-lookalike", json.RawMessage("{}")).Blocks()); err != nil {
+	lookalikes := []*sidecar.HarnessPiBlock{
+		testStreakBlock("lookalike-a", testToolName, "{}"),
+		testStreakBlock("lookalike-b", testToolName, "{}"),
+	}
+	if err := user.SetField("content", lookalikes); err != nil {
+		t.Fatal(err)
+	}
+	if err := user.SetField("stopReason", sidecar.HarnessPiStopToolUse); err != nil {
 		t.Fatal(err)
 	}
 	root := world.message("", user, 0)
@@ -278,7 +300,10 @@ func TestReadCheckpointObservesBlockedOriginalWithoutLaterCalls(t *testing.T) {
 		Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved,
 		Body: testModelCall(root.NodeId.Bytes(), blocked.NodeId.Bytes()),
 	})
-	reply := sidecar.NewHarnessPiToolResultMessage("blocked", testToolName, world.assistant("result-lookalike", nil).Blocks(), nil, true, ms)
+	reply := sidecar.NewHarnessPiToolResultMessage("blocked", testToolName, lookalikes, nil, true, ms)
+	if err := reply.SetField("stopReason", sidecar.HarnessPiStopToolUse); err != nil {
+		t.Fatal(err)
+	}
 	result := world.message(blocked.Key, reply, sidecar.HarnessMarkPrivate)
 	actionId, err := sidecar.RecordToolActionId(world.runId, "blocked")
 	if err != nil {
@@ -306,7 +331,8 @@ func TestReadCheckpointObservesBlockedOriginalWithoutLaterCalls(t *testing.T) {
 		Body: &protocol.ModelCallBody{Model: testModel, Provider: testProvider},
 	})
 	anchor := world.coverage(root.Entry.Seq, alias.Seq, sidecar.RecordCoverageGapTruncation)
-	late := world.message(root.Key, world.assistant("after-cut", json.RawMessage("{}")), 0)
+	late := world.message(root.Key, world.assistantBlocks(sidecar.HarnessPiStopToolUse,
+		testStreakBlock("after-cut-a", testToolName, "{}"), testStreakBlock("after-cut-b", testToolName, "{}")), 0)
 	checkpoint := world.checkpoint(anchor, late.Entry)
 
 	actual, err := Read(t.Context(), world.reader, checkpoint)
@@ -326,6 +352,9 @@ func TestReadCheckpointObservesBlockedOriginalWithoutLaterCalls(t *testing.T) {
 		NodeId: blocked.NodeId, ToolUseId: "blocked", ToolName: testToolName, ArgumentsAvailable: true,
 	}}) {
 		t.Fatalf("tool attempts: %+v", actual.ToolAttempts)
+	}
+	if actual.IdenticalToolCallStreakLowerBound != nil {
+		t.Fatal("lookalike, alias and after-cut blocks cannot witness a repeated span")
 	}
 	if len(actual.ToolResults) != 1 || actual.ToolResults[0].NodeId != result.NodeId || actual.ToolResults[0].IsError == nil ||
 		!*actual.ToolResults[0].IsError {
@@ -349,9 +378,11 @@ func TestReadCheckpointObservesBlockedOriginalWithoutLaterCalls(t *testing.T) {
 func TestReadCheckpointPreservesBlobAndOmission(t *testing.T) {
 	world := newCheckpointWorld(t)
 	root := world.message("", sidecar.NewHarnessPiUserMessage("root", nil, world.clock.Now().UnixMilli()), 0)
-	large := world.message(root.Key, sidecar.NewHarnessPiUserMessage(strings.Repeat("fixture text ", 1800), nil, world.clock.Now().UnixMilli()), 0)
-	if len(large.Parts) != 1 || len(large.Parts[0].GetBlobEntryIds()) == 0 {
-		t.Fatal("fixture must publish a separate native blob")
+	large := world.message(root.Key, world.assistantBlocks(sidecar.HarnessPiStopToolUse,
+		sidecar.NewHarnessPiTextBlock(strings.Repeat("fixture text ", 1800)),
+		testStreakBlock("blob-a", testToolName, "{}"), testStreakBlock("blob-b", testToolName, "{}")), 0)
+	if len(large.Parts) != 1 || len(large.Parts[0].GetBlobEntryIds()) == 0 || large.Parts[0].GetOmitted() {
+		t.Fatal("fixture must publish the assistant's complete text in a separate native blob")
 	}
 
 	// The omitted value is committed by hash and size and still leaves the action name and ID.
@@ -365,7 +396,8 @@ func TestReadCheckpointPreservesBlobAndOmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := world.assistant("omitted", ref)
-	if err := message.SetField("content", append(message.Blocks(), world.assistant("held", json.RawMessage("{}")).Blocks()...)); err != nil {
+	if err := message.SetField("content", append(message.Blocks(),
+		testStreakBlock("held", testToolName, "{}"), testStreakBlock("held-repeat", testToolName, "{}"))); err != nil {
 		t.Fatal(err)
 	}
 	item := sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), "", world.clock.Now(), message)
@@ -381,15 +413,159 @@ func TestReadCheckpointPreservesBlobAndOmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(actual.Nodes) != 3 || len(actual.Nodes[1].BlobEntries) != len(large.Parts[0].GetBlobEntryIds()) ||
-		actual.Nodes[1].BlobEntries[0].Seq >= large.Entry.Seq || !actual.Nodes[2].OmittedParts || !actual.Incomplete {
+		actual.Nodes[1].BlobEntries[0].Seq >= large.Entry.Seq || actual.Nodes[1].OmittedParts ||
+		!actual.Nodes[2].OmittedParts || !actual.Incomplete {
 		t.Fatalf("part evidence: %+v", actual)
 	}
 	nodeId := sidecar.Id(body.GetNodeId())
 	if !slices.Equal(actual.ToolAttempts, []ToolAttempt{
+		{NodeId: large.NodeId, ToolUseId: "blob-a", ToolName: testToolName, ArgumentsAvailable: true},
+		{NodeId: large.NodeId, ToolUseId: "blob-b", ToolName: testToolName, ArgumentsAvailable: true},
 		{NodeId: nodeId, ToolUseId: "omitted", ToolName: testToolName},
 		{NodeId: nodeId, ToolUseId: "held", ToolName: testToolName, ArgumentsAvailable: true},
+		{NodeId: nodeId, ToolUseId: "held-repeat", ToolName: testToolName, ArgumentsAvailable: true},
 	}) {
 		t.Fatalf("the omitted and held arguments should have distinct availability: %+v", actual.ToolAttempts)
+	}
+	if actual.IdenticalToolCallStreakLowerBound != nil {
+		t.Fatal("items with held or omitted parts cannot witness an inline repeated span")
+	}
+}
+
+// The journal canonicalizes matching objects. Changed objects, changed tools and text each break adjacency.
+func TestReadCheckpointReportsIdenticalAdjacentToolCalls(t *testing.T) {
+	world := newCheckpointWorld(t)
+	const canary = "fixture-repeat-argument-canary"
+	ordered := "{\"alpha\":1,\"zeta\":\"" + canary + "\"}"
+	reordered := "{\"zeta\":\"" + canary + "\",\"alpha\":1}"
+	first := world.message("", world.assistantBlocks(sidecar.HarnessPiStopToolUse,
+		testStreakBlock("a", testToolName, ordered),
+		testStreakBlock("b", testToolName, reordered),
+		testStreakBlock("c", testToolName, "{\"alpha\":3,\"zeta\":\""+canary+"\"}"),
+		testStreakBlock("d", testToolName, ordered),
+		testStreakBlock("e", testToolName, reordered),
+		sidecar.NewHarnessPiTextBlock("synthetic intervening text"),
+		testStreakBlock("f", testToolName, ordered),
+		testStreakBlock("g", "test_other", ordered),
+		testStreakBlock("h", testToolName, ordered),
+	), 0)
+	last := world.message(first.Key, world.assistant("separate", json.RawMessage(ordered)), 0)
+	checkpoint := world.checkpoint(world.coverage(first.Entry.Seq, last.Entry.Seq, sidecar.RecordCoverageGapTruncation))
+	actual, err := Read(t.Context(), world.reader, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streak := actual.IdenticalToolCallStreakLowerBound
+	if streak == nil {
+		t.Fatal("the signed inline item establishes a repeated span")
+	}
+	if *streak != 2 || !actual.Incomplete || len(actual.ToolAttempts) != 9 {
+		t.Fatalf("checkpoint streak %d, incomplete %t, attempts %d", *streak, actual.Incomplete, len(actual.ToolAttempts))
+	}
+	encoded, err := json.Marshal(actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := sidecar.CanonicalJson([]byte(ordered))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(canonical)
+	digestArray, err := json.Marshal(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digestHex := hex.EncodeToString(digest[:])
+	for _, private := range [][]byte{
+		[]byte(canary), []byte(base64.StdEncoding.EncodeToString(canonical)),
+		[]byte(digestHex), []byte(strings.ToUpper(digestHex)),
+		[]byte(base64.StdEncoding.EncodeToString(digest[:])), digestArray,
+	} {
+		if bytes.Contains(encoded, private) {
+			t.Fatal("the successful checkpoint report exposes the fixture arguments or their hash")
+		}
+	}
+
+	longer := world.message(last.Key, world.assistantBlocks(sidecar.HarnessPiStopToolUse,
+		testStreakBlock("longer-a", testToolName, ordered), testStreakBlock("longer-b", testToolName, reordered),
+		testStreakBlock("longer-c", testToolName, ordered)), 0)
+	shorter := world.message(longer.Key, world.assistantBlocks(sidecar.HarnessPiStopToolUse,
+		testStreakBlock("shorter-a", testToolName, ordered), testStreakBlock("shorter-b", testToolName, reordered)), 0)
+	later := world.checkpoint(world.coverage(first.Entry.Seq, shorter.Entry.Seq))
+	actual, err = Read(t.Context(), world.reader, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streak = actual.IdenticalToolCallStreakLowerBound
+	if streak == nil || *streak != 3 {
+		t.Fatal("the later checkpoint should retain the longest witnessed span of three")
+	}
+}
+
+// Successive distinct originals do not establish adjacency across the writer's message boundary.
+func TestReadCheckpointRestartsIdenticalCallStreakAtNextItem(t *testing.T) {
+	world := newCheckpointWorld(t)
+	first := world.message("", world.assistant("first", json.RawMessage("{}")), 0)
+	second := world.message(first.Key, world.assistant("second", json.RawMessage("{}")), 0)
+	checkpoint := world.checkpoint(world.coverage(first.Entry.Seq, second.Entry.Seq))
+	actual, err := Read(t.Context(), world.reader, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual.IdenticalToolCallStreakLowerBound != nil || len(actual.ToolAttempts) != 2 {
+		t.Fatal("separate originals cannot establish one adjacent span")
+	}
+}
+
+// Ambiguous blocks and unsupported recorded forms leave the count unavailable while the verified read succeeds.
+func TestReadCheckpointWithholdsIdenticalCallStreakForAmbiguousItems(t *testing.T) {
+	first := testStreakBlock("first", testToolName, "{}")
+	second := testStreakBlock("second", testToolName, "{}")
+	whole := []*sidecar.HarnessPiBlock{first, second}
+	for _, test := range []struct {
+		name   string
+		stop   string
+		blocks []*sidecar.HarnessPiBlock
+		change func(*protocol.SessionEntryBody)
+	}{
+		{name: "duplicate ID after two matching blocks", blocks: []*sidecar.HarnessPiBlock{first, second, first}},
+		{name: "missing ID between matching objects", blocks: []*sidecar.HarnessPiBlock{first, testStreakBlock("", testToolName, "{}"), second}},
+		{name: "wrapped invalid arguments", blocks: []*sidecar.HarnessPiBlock{
+			testStreakBlock("first", testToolName, "invalid JSON"), testStreakBlock("second", testToolName, "invalid JSON"),
+		}},
+		{name: "cut response", stop: sidecar.HarnessPiStopLength, blocks: whole},
+		{name: "redaction", blocks: whole, change: func(body *protocol.SessionEntryBody) { body.Redactions = 1 }},
+		{name: "stub", blocks: whole, change: func(body *protocol.SessionEntryBody) { body.Stubs = 1 }},
+		{name: "noncanonical signed item", blocks: whole, change: func(body *protocol.SessionEntryBody) {
+			body.Item = append([]byte{' '}, body.Item...)
+			itemHash := sha256.Sum256(body.Item)
+			chain := sha256.Sum256(append(make([]byte, sha256.Size), itemHash[:]...))
+			body.ItemSha256, body.ChainSha256 = itemHash[:], chain[:]
+		}},
+	} {
+		world := newCheckpointWorld(t)
+		stop := test.stop
+		if stop == "" {
+			stop = sidecar.HarnessPiStopToolUse
+		}
+		message := world.assistantBlocks(stop, test.blocks...)
+		entry := sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), "", world.clock.Now(), message)
+		body := world.nodeBody(entry, nil)
+		if test.change != nil {
+			test.change(body)
+		}
+		ref := world.append(&sidecar.RecordDraft{
+			Kind: sidecar.RecordKindSessionEntry, Source: sidecar.RecordSourceObserved, Body: body,
+		})
+		checkpoint := world.checkpoint(world.coverage(ref.Seq, ref.Seq))
+		actual, err := Read(t.Context(), world.reader, checkpoint)
+		if err != nil {
+			t.Errorf("%s: verified read failed: %v", test.name, err)
+			continue
+		}
+		if actual.IdenticalToolCallStreakLowerBound != nil || len(actual.ToolAttempts) < 2 {
+			t.Errorf("%s: the item should supply attempts without a repeated span", test.name)
+		}
 	}
 }
 

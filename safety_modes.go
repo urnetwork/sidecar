@@ -5,10 +5,16 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const (
+	harnessApprovalsKey        = "approvals"
 	safetyApprovalModeAuto     = "auto"
 	safetyApprovalModeAsk      = "ask"
 	safetyApprovalDisclosureId = "approvals:auto"
@@ -18,11 +24,11 @@ const (
 // device's runtime and the network's policy.
 type SafetyApprovalSettings struct {
 	// The stored preference, or auto when the member's config holds no approvals key.
-	Preference string
+	Preference string `json:"mode"`
 	// The version of approvals:auto in the currently verified policy.
-	DisclosureVersion uint32
+	DisclosureVersion uint32 `json:"disclosure_version"`
 	// The member's config acknowledges that exact version.
-	Acknowledged bool
+	Acknowledged bool `json:"acknowledged"`
 }
 
 // Reads the member's preference and acknowledgment through this Sidecar's already-open native
@@ -116,6 +122,122 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 		return nil, ErrDisclosureChanged
 	}
 	return settings, readErr
+}
+
+// Sets the member's one approval preference on their confirmed act on an approval-capable native device.
+// An app confirms this in its own UI. Disclosure acknowledgment is its own act.
+func (self *Sidecar) SetSafetyApprovalSettings(ctx context.Context, args *MemberHarnessConfigUpdateArgs, settingsJson string) error {
+	if err := checkHarnessConfigConfirmation(args); err != nil {
+		return err
+	}
+	mode, err := parseSafetyApprovalMode([]byte(settingsJson))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrHarnessConfigEdit, err)
+	}
+	scope, err := self.safetyApprovalScope()
+	if err != nil {
+		return err
+	}
+	store, err := self.MemberHarnessConfig()
+	if err != nil {
+		return err
+	}
+	place, _, err := store.place()
+	if err != nil {
+		return err
+	}
+	if !scope.owns(place) {
+		return ErrHarnessConfigUnavailable
+	}
+	if !place.authority.ApprovalCapable(place.sidecarId) {
+		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	}
+
+	writeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-scope.instanceChanged:
+		case <-scope.followerChanged:
+		case <-scope.replica.ctx.Done():
+		case <-self.ctx.Done():
+		case <-writeCtx.Done():
+		}
+		cancel()
+	}()
+	check := func() error {
+		return self.withSafetyApprovalWriteBinding(writeCtx, scope, nil)
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	pin := scope.state.Pin()
+	guard := &evsFileWriteGuard{
+		sign: func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error) {
+			if plan.RepoId != place.vaultId || plan.SignerSidecarId != place.sidecarId ||
+				plan.ClientId != scope.identity.ClientId || !proto.Equal(plan.Auth, pin) {
+				return nil, ErrHarnessConfigUnavailable
+			}
+			var signed *bridge.Signed
+			err := self.withSafetyApprovalWriteBinding(writeCtx, scope, func() error {
+				var err error
+				signed, err = sign()
+				return err
+			})
+			return signed, err
+		},
+		beforeSend: func(statement *EvsStatement) error {
+			if err := statement.Verify(scope.identity.IdentityPublicKey); err != nil {
+				cancel()
+				return fmt.Errorf("%w: the settings push was signed under another identity", ErrHarnessConfigUnavailable)
+			}
+			if err := check(); err != nil {
+				cancel()
+				return err
+			}
+			return nil
+		},
+	}
+	_, err = store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		if err := check(); err != nil {
+			return nil, err
+		}
+		previous, err := safetyApprovalMode(config)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
+		}
+		if previous == mode {
+			return nil, nil
+		}
+		return []*MemberHarnessConfigEdit{{
+			Path: []string{harnessApprovalsKey}, Value: json.RawMessage(`{"mode":"` + mode + `"}`),
+		}}, nil
+	}, guard)
+	return err
+}
+
+// Checks the same binding across local signing. Vault reads and network sends take place outside enrollLock.
+func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope safetyApprovalScope, sign func() error) error {
+	if !self.enrollLock.TryLock() {
+		return ErrHarnessConfigUnavailable
+	}
+	defer self.enrollLock.Unlock()
+	check := func() error {
+		if !self.safetyApprovalBindingMatches(scope.identity) {
+			return ErrHarnessConfigUnavailable
+		}
+		if err := self.checkSafetyApprovalScope(scope); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
+	if err := check(); err != nil || sign == nil {
+		return err
+	}
+	if err := sign(); err != nil {
+		return err
+	}
+	return check()
 }
 
 // The lifetime and verified config that own one vault read.
@@ -263,23 +385,37 @@ func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32)
 	if config.Source == MemberHarnessConfigSourceUnreadable || config.Gap != "" {
 		return nil, ErrHarnessConfigUnreadable
 	}
-	preference := safetyApprovalModeAuto
-	if raw, present := config.Key("approvals"); present {
-		object, err := parseHarnessJsonObject(raw, 0, len(raw))
-		if err != nil || len(object.members) != 1 || object.members[0].key != "mode" {
-			return nil, fmt.Errorf("%w: approvals needs one mode", ErrHarnessConfigUnreadable)
-		}
-		field := object.members[0]
-		var mode string
-		if err := json.Unmarshal(raw[field.valueStart:field.valueEnd], &mode); err != nil ||
-			(mode != safetyApprovalModeAsk && mode != safetyApprovalModeAuto) {
-			return nil, fmt.Errorf("%w: approvals mode must be ask or auto", ErrHarnessConfigUnreadable)
-		}
-		preference = mode
+	preference, err := safetyApprovalMode(config)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
 	}
 	ack := readComputeDisclosureAcks(config)
 	return &SafetyApprovalSettings{
 		Preference: preference, DisclosureVersion: version,
 		Acknowledged: ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version,
 	}, nil
+}
+
+// Returns the stored preference, or its default where the key is absent.
+func safetyApprovalMode(config *MemberHarnessConfigRead) (string, error) {
+	raw, present := config.Key(harnessApprovalsKey)
+	if !present {
+		return safetyApprovalModeAuto, nil
+	}
+	return parseSafetyApprovalMode(raw)
+}
+
+// Parses exactly one switch in the format shared by the vault and the SDK.
+func parseSafetyApprovalMode(raw []byte) (string, error) {
+	object, err := parseHarnessJsonObject(raw, 0, len(raw))
+	if err != nil || len(object.members) != 1 || object.members[0].key != "mode" {
+		return "", errors.New("approvals needs one mode")
+	}
+	field := object.members[0]
+	var mode string
+	if err := json.Unmarshal(raw[field.valueStart:field.valueEnd], &mode); err != nil ||
+		(mode != safetyApprovalModeAsk && mode != safetyApprovalModeAuto) {
+		return "", errors.New("approvals mode must be ask or auto")
+	}
+	return mode, nil
 }
