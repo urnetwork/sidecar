@@ -119,7 +119,7 @@ func testDirectoryRunItem(memberId *sidecar.Id, tainted bool, label string) *sid
 			RenewedMillis:  1000,
 			ExpiresMillis:  2000,
 			Tainted:        tainted,
-			Who:            &protocol.AnnounceWho{AgentLabel: label, Harness: "claude-code"},
+			Who:            &protocol.AnnounceWho{AgentLabel: label, Harness: "claude"},
 			What:           &protocol.AnnounceWhat{Title: testDirectoryTitle, RunId: sidecar.NewId().Bytes()},
 			Where:          &protocol.AnnounceWhere{Project: "sidecar", Branch: "main"},
 		},

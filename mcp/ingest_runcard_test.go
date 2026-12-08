@@ -119,9 +119,9 @@ func TestRunCardCadence(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	dues := want("start", 0)
-	if dues[0].capture.RunId != runId || dues[0].capture.Harness != "claude-code" || dues[0].capture.StartedMillis != start.UnixMilli() {
+	if dues[0].capture.RunId != runId || dues[0].capture.Harness != "claude" || dues[0].capture.StartedMillis != start.UnixMilli() {
 		t.Fatalf("the start's capture %+v", dues[0].capture)
 	}
 
@@ -215,7 +215,7 @@ func TestRunCardInputsRedacted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	capture := env.ingest.Capture(env.networkId, runId)
 	if capture == nil {
 		t.Fatal("no capture of the run")

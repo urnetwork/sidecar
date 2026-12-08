@@ -438,7 +438,7 @@ func TestSocketListenUncoveredAsksTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runId := env.runOf("claude-code", "socket session"); action.RunId == nil || *action.RunId != runId || action.AgentId == nil || *action.AgentId != agentId {
+	if runId := env.runOf("claude", "socket session"); action.RunId == nil || *action.RunId != runId || action.AgentId == nil || *action.AgentId != agentId {
 		t.Errorf("the listen binds run %v and agent %v, not %s and %s", action.RunId, action.AgentId, runId, agentId)
 	}
 	if bytes.Contains(action.Canonical, agentId.Bytes()) {

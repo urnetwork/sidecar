@@ -300,8 +300,8 @@ func TestTaggedSidecarNamesNetworkDisclosures(t *testing.T) {
 // Cursor's gateway is refused, naming its cloud, before anything is made or written; and --default needs --gateway.
 func TestCursorGatewayRefusedByUr(t *testing.T) {
 	world := newTestUrGatewayWorld(t)
-	if code := world.run("install-harness", "cursor", "--gateway"); code == urExitOk || !strings.Contains(world.stderr.String(), "cloud") {
-		t.Errorf("cursor: exit %d, %s", code, world.stderr.String())
+	if code := world.run("install-harness", "grok", "--gateway"); code == urExitOk || !strings.Contains(world.stderr.String(), "cloud") {
+		t.Errorf("grok: exit %d, %s", code, world.stderr.String())
 	}
 	if code := world.run("install-harness", "codex", "--default"); code == urExitOk || !strings.Contains(world.stderr.String(), "--gateway") {
 		t.Errorf("--default alone: exit %d, %s", code, world.stderr.String())
@@ -392,8 +392,8 @@ func TestGatewayConfigPerHarness(t *testing.T) {
 	if code := world.run("gateway", "config", "codex"); code != urExitOk || !strings.Contains(world.stdout.String(), "ur install-harness codex --gateway") {
 		t.Errorf("codex: exit %d: %s", code, world.stdout.String())
 	}
-	if code := world.run("gateway", "config", "cursor"); code == urExitOk {
-		t.Error("cursor's config printed")
+	if code := world.run("gateway", "config", "grok"); code == urExitOk {
+		t.Error("grok's config printed")
 	}
 	if code := world.run("gateway", "config", "aider", "--model=nobody-nothing-high"); code == urExitOk {
 		t.Error("a model the catalog lacks printed")

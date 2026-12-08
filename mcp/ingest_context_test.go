@@ -90,7 +90,7 @@ func TestChangeEntryProjectIsCut(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	input := map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt"), "old_string": "two", "new_string": "2"}
 	if err := harness.ToolCall("s1", true, "Edit", input); err != nil {
 		t.Fatal(err)
