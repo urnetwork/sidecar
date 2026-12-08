@@ -28,7 +28,8 @@
 //	           every run
 //	local      with LocalHolder set, one instance is the holder H of a Community store (evs_world_local.go): the Net's
 //	           FakeBlobs keep the objects on the local backend, which H's every start opens from its directory alone,
-//	           so a kill of H, a crash at a write, sync or rename of the disk, or a power cut runs as FS-127 asks
+//	           so a kill of H, a crash at a write, sync or rename of the disk, or a power cut runs as FS-127 asks; a
+//	           restart of H loses the soft state its StorageMemory would, and the hints each start sends are recorded
 //
 // Barrier sites a schedule names here carry no key: one world holds one repo, and the instance a step names is the
 // arm's actor, so a hold is the instance's request and no other. Safe for concurrent use.
@@ -411,6 +412,10 @@ type EvsWorld struct {
 	repoRules      *protocol.VersioningRules
 	pushStatements map[sidecar.Id]*sidecar.EvsStatement
 	pushPayloads   map[sidecar.Id][]byte
+	// how many times the local tier's holder H started, and every hint each start handed the push service, in order
+	// (evs_world_local.go)
+	holderStarts int
+	holderHints  []*EvsWorldHolderHint
 }
 
 // One attempt of a push as an instance took it, for a history check of §11.8's commit rule (Porcupine, EVS1-M2-42):
@@ -865,6 +870,7 @@ func (self *EvsWorld) buildInstance(ctx context.Context, host *sidecar.ServiceHo
 	if err := self.openLocal(ctx, instance); err != nil {
 		return nil, err
 	}
+	host = self.holderHost(host, instance)
 	settings := evsservice.DefaultEvsSettings()
 	settings.InstanceFormat = self.instanceFormat(instance)
 	settings.BatchFlushDelay = 0

@@ -8,8 +8,14 @@
 //	           sync and rename of a segment, slot, batch record, head or log page
 //	holder     H is the world's one instance and every device's: each start of H's (Setup, a Restart) opens the store
 //	           from its directory alone as a process of H's actor, so a crash at the disk kills H, and a Kill drops
-//	           H's memory, its leases, push sequence, hints and head cache among it, with the process that had the
-//	           store. gkm's objects are on the same store, as a holder's are
+//	           H's memory with the process that had the store. gkm's objects are on the same store, as a holder's are
+//	soft       H's Redis is the Net's, where a holder's is its StorageMemory, in process (§11.13.1's memory row): so each
+//	           restart of H loses every key a StorageMemory loses at one, its leases, hints' state, head cache, drop
+//	           hints, budgets and counts, and keeps what it keeps, the push sequence {evsq_}, which a StorageMemory
+//	           holds above a ceiling durable in the store (the root's StorageMemory tests hold that ceiling across a
+//	           restart and a clock set back); on the local tier the Net's Redis serves H alone
+//	hints      every hint each start of H's hands the push service, as it hands it (HolderHints): the push fake keeps a
+//	           client's highest version, which would hide a lowered one, so FI-31's oracle reads these
 //	power      PowerLoss cuts the disk's power: every process on it dies and only what a sync covered stays; H then
 //	           restarts as after a kill
 //
@@ -24,7 +30,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"slices"
 
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -66,15 +77,93 @@ func (self *EvsWorld) setupLocal(net *Net) error {
 	return blobs.UseLocal(nil)
 }
 
-// At each start of the holder's, its store opens from its directory alone as the holder's process.
+// At each start of the holder's, its store opens from its directory alone as the holder's process, and a restart finds
+// the soft state the process before it held gone.
 func (self *EvsWorld) openLocal(ctx context.Context, instance string) error {
 	if !self.IsLocal() || instance != self.settings.LocalHolder {
 		return nil
+	}
+	self.stateLock.Lock()
+	restart := 0 < self.holderStarts
+	self.holderStarts += 1
+	self.stateLock.Unlock()
+	if restart {
+		self.dropHolderSoftState()
 	}
 	if err := self.net.Fakes().Blobs.ReopenLocal(ctx); err != nil {
 		return fmt.Errorf("holder %s's store: %w", instance, err)
 	}
 	return nil
+}
+
+// What a holder's restart loses (see the file header): every key of the Net's Redis but those a StorageMemory keeps.
+func (self *EvsWorld) dropHolderSoftState() {
+	kept := sidecar.DefaultStorageMemorySettings().KeptKeyPatterns
+	redis := self.net.Fakes().Redis
+	for key := range redis.Dump() {
+		if !slices.ContainsFunc(kept, func(pattern string) bool {
+			matched, err := path.Match(pattern, key)
+			return err == nil && matched
+		}) {
+			redis.LoseKeys(key)
+		}
+	}
+}
+
+// One hint the holder handed the push service.
+type EvsWorldHolderHint struct {
+	// the holder's start it came from, 1 for its first
+	Start   int
+	Topic   string
+	Version uint64
+}
+
+// Every hint the holder's starts handed the push service, in the order each handed it (see the file header).
+func (self *EvsWorld) HolderHints() []*EvsWorldHolderHint {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.holderHints)
+}
+
+// The host the holder's start builds on: the Net's, its Push recording each hint before it goes. Another instance's,
+// or one off the local tier, is the Net's as it is.
+func (self *EvsWorld) holderHost(host *sidecar.ServiceHost, instance string) *sidecar.ServiceHost {
+	if !self.IsLocal() || instance != self.settings.LocalHolder {
+		return host
+	}
+	self.stateLock.Lock()
+	start := self.holderStarts
+	self.stateLock.Unlock()
+	hostCopy := *host
+	hostCopy.Push = &evsWorldHolderPush{world: self, start: start, push: host.Push}
+	return &hostCopy
+}
+
+// The holder's Push for one of its starts.
+type evsWorldHolderPush struct {
+	world *EvsWorld
+	start int
+	push  sidecar.Push
+}
+
+// A start that is no longer the holder's newest is a dead process's, whose hint reaches no one: it is not recorded.
+func (self *evsWorldHolderPush) record(hint *sidecar.ClientHint) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	if self.start != self.world.holderStarts {
+		return
+	}
+	self.world.holderHints = append(self.world.holderHints, &EvsWorldHolderHint{Start: self.start, Topic: hint.Topic, Version: hint.Version})
+}
+
+func (self *evsWorldHolderPush) Hint(ctx context.Context, clientIds []connect.Id, hint *sidecar.ClientHint) error {
+	self.record(hint)
+	return self.push.Hint(ctx, clientIds, hint)
+}
+
+func (self *evsWorldHolderPush) HintSidecars(ctx context.Context, sidecarIds []connect.Id, hint *sidecar.ClientHint) error {
+	self.record(hint)
+	return self.push.HintSidecars(ctx, sidecarIds, hint)
 }
 
 // The holder's disk, nil off the local tier.

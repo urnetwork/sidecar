@@ -13,18 +13,25 @@
 //   - a second process opening H's directory while H runs is refused (ErrStorageHeld);
 //   - the nightly pass, its orphan GC among it, killed mid-run after a LIST, deletes nothing a committed head names,
 //     and its rerun completes;
-//   - each restart opens the store again (FakeBlobs.LocalOpenCount) on an engine built again, so H's leases, push
-//     sequence, hints and head cache are dropped with its process.
+//   - each restart opens the store again (FakeBlobs.LocalOpenCount) on an engine built again, and H's Redis loses what
+//     a holder's StorageMemory loses at a restart, its leases, hints' state and head cache among it, the push sequence
+//     kept above every value sent (evs_world_local.go);
+//   - a subscriber across a restart of H's (fs127Subscriber): its lease goes with H, so the next commit is hinted to no
+//     one; its hourly resync reads main from its pin and raises that commit, it leases again, and the next hint exceeds
+//     every hint H sent before the restart, which FI-31's oracle judges, no client alarming.
 //
 // FI-31's oracle checks FI-1, FI-2, FI-6 and FI-15 on H's store after every step (fi31.go), beside FI-3 and the world's
-// outcome rules. The twin, Fs127NoFault: the same pushes, fold and pass with no fault, every push landing at once.
+// outcome rules. The twin, Fs127NoFault: the same pushes, fold, subscription and pass with no fault and no restart,
+// every push landing at once and every commit hinted.
 //
 // Fs127EveryStep is the exhaustive form the row asks for, one rerun per disk step of a push with H killed there and
 // again with the power cut there; the registered case takes the points above, and the exhaustive runs are the review
 // phase's (fs127_test.go runs a bounded sample). Gaps, held as the report names them: the seal of a git-mode ref under
-// a dropped lease, a CONSUME and an ERASE are not driven on the local tier yet (the world's git and erasure steps
-// build on the hosted tier's instances), nor FS-2's and FS-3's schedules with H in evs's place; the hint version rule
-// after a restart is not judged; the M5 case over evs/store is storage-socket's and the M10 purge and drop cases later.
+// a dropped lease, a CONSUME, an ERASE and a slot-keyed repo's slots are not driven on the local tier yet (the world's
+// repo is a general file-mode one; git-mode seals run in evsgit's world over real git, and CONSUME and ERASE in
+// mailworld's and the erasure rows' worlds, each on a hosted host of its own), nor FS-2's and FS-3's schedules with H
+// in evs's place, FS-2's disjoint pushes at v+1 and v+2 among them; the M5 case over evs/store is storage-socket's and
+// the M10 purge and drop cases later.
 
 package fault
 
@@ -142,6 +149,9 @@ func fs127Steps(world *EvsWorld, faulted bool) []*Step {
 			}
 			return nil
 		})},
+	)
+	steps = append(steps, fs127Subscriber(world, faulted)...)
+	steps = append(steps,
 		&Step{Advance: 26 * time.Hour},
 		&Step{Actor: "evacuator", Action: world.Evacuate()},
 		&Step{Advance: 25 * time.Hour},
@@ -161,7 +171,7 @@ func fs127Steps(world *EvsWorld, faulted bool) []*Step {
 		&Step{Actor: "check", Action: world.Expect("each restart opened the store again", func(ctx context.Context) error {
 			restarts := 0
 			if faulted {
-				restarts = 4
+				restarts = 5
 			}
 			if got := world.net.Fakes().Blobs.LocalOpenCount(); got != opens+restarts {
 				return fmt.Errorf("the store opened %d times past Setup's, where H restarted %d times", got-opens, restarts)
@@ -170,6 +180,59 @@ func fs127Steps(world *EvsWorld, faulted bool) []*Step {
 		})},
 	)
 	return steps
+}
+
+// A subscriber across H's restart: the reader subscribes to main and is hinted of a commit; H restarts (faulted alone),
+// losing the lease and the head cache with its process (evs_world_local.go), so the next commit is hinted to no one;
+// the reader's hourly resync reads main from its pin, raising that commit, and leases again at its next round; the
+// commit after is hinted at a version above every hint before the restart (FI-31's oracle) and raised. The twin keeps
+// H running, so the lease stands and every commit is hinted. FS-12's limits let the lease route write.
+func fs127Subscriber(world *EvsWorld, faulted bool) []*Step {
+	steps := []*Step{
+		{Actor: "admin", Action: world.SetQuotaLimits(map[string]int64{"evs_subscribers_per_repo": fs12SubscribersPerRepo, "evs_repos_per_client": fs12ReposPerClient})},
+		{Actor: "reader", Action: world.Subscribe("reader")},
+		{Actor: "check", Action: world.ExpectLease("reader", true)},
+		// past the repo's hint interval, so each commit's hint goes at once
+		{Advance: time.Second},
+		{Actor: "writerA", Action: world.Write("writerA", "sub.txt", EvsWorldContent("fs127 subscribed", 100))},
+		{Actor: "reader", Action: world.DeliverHints("reader")},
+		{Actor: "check", Action: world.ExpectHinted("reader", "sub.txt", true)},
+		{Actor: "reader", Action: world.SubscriptionRound("reader")},
+		{Actor: "check", Action: world.ExpectChange("reader", "sub.txt")},
+	}
+	if faulted {
+		steps = append(steps, world.RestartHolder()...)
+	}
+	return append(steps, []*Step{
+		{Actor: "check", Action: world.ExpectLease("reader", !faulted)},
+		{Advance: time.Second},
+		{Actor: "writerB", Action: world.Write("writerB", "sub.txt", EvsWorldContent("fs127 subscribed past the restart", 100))},
+		{Actor: "reader", Action: world.DeliverHints("reader")},
+		{Actor: "check", Action: world.ExpectHinted("reader", "sub.txt", !faulted)},
+		// the hourly resync, half an hour after the subscription's first round at the world's draws
+		{Advance: time.Hour},
+		{Actor: "reader", Action: world.SubscriptionRound("reader")},
+		{Actor: "check", Action: world.ExpectChange("reader", "sub.txt")},
+		{Actor: "reader", Action: world.SubscriptionRound("reader")},
+		{Actor: "check", Action: world.ExpectLease("reader", true)},
+		{Advance: time.Second},
+		{Actor: "writerA", Action: world.Write("writerA", "sub.txt", EvsWorldContent("fs127 subscribed again", 100))},
+		{Actor: "reader", Action: world.DeliverHints("reader")},
+		{Actor: "check", Action: world.ExpectHinted("reader", "sub.txt", true)},
+		{Actor: "reader", Action: world.SubscriptionRound("reader")},
+		{Actor: "check", Action: world.ExpectChange("reader", "sub.txt")},
+		// FI-31's hint rule judged something: hints from both sides of the restart
+		{Actor: "check", Action: world.Expect("the subscriber's hints span H's restart", func(ctx context.Context) error {
+			starts := map[int]bool{}
+			for _, hint := range world.HolderHints() {
+				starts[hint.Start] = true
+			}
+			if faulted && len(starts) < 2 {
+				return fmt.Errorf("the holder's hints came from %d of its starts, not from both sides of its restart", len(starts))
+			}
+			return nil
+		})},
+	}...)
 }
 
 // The checks FS-127 names: FI-31, which holds the store to FI-1, FI-2, FI-6 and FI-15, beside FI-3 and the world's own.

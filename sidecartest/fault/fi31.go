@@ -12,12 +12,17 @@
 //     temporary file, holds a secret any actor of the Net held (HeldSecrets, as testHookSecret gives them), a key's
 //     bytes among them;
 //   - the store opened at least once since the holder's last start, the index the fake rebuilt from its directory
-//     alone being what every read above went through.
+//     alone being what every read above went through;
+//   - a restart lowers no hint version: on the evs world's local tier, every hint a start of the holder's handed the
+//     push service (EvsWorld.HolderHints, as sent, before the push service keeps each client's highest) exceeds every
+//     hint of its topic an earlier start handed it. Within one start evs may send an older commit's hint after a
+//     newer one's, which the push service's highest-version rule absorbs, so the rule judges restarts alone.
 //
 // Readings and gaps, held as the report names them: a restart's loss of in-process state alone (leases, the push
-// sequence, hints, the head cache) is FS-127's schedule's to show, through H's engine built again on its restart, and
-// the hint version rule is not judged here; the export, a phone's OS backup and the clause naming URnetwork-run stores
-// are the rows that make them (FS-128, FS-139, FS-147), where T2 has a hosted store beside the holder's.
+// sequence, hints, the head cache) is FS-127's schedule's to show, through H's engine built again on its restart and
+// its Redis losing what a StorageMemory loses (evs_world_local.go); the export, a phone's OS backup and the clause
+// naming URnetwork-run stores are the rows that make them (FS-128, FS-139, FS-147), where T2 has a hosted store
+// beside the holder's.
 
 package fault
 
@@ -58,7 +63,45 @@ func checkFi31(ctx context.Context, oracle *Oracle) error {
 	if err := fi31NoSecretOnDisk(oracle.Net, blobs); err != nil {
 		errs = append(errs, err)
 	}
+	if world := EvsWorldOf(oracle.Net); world != nil && world.IsLocal() {
+		if err := fi31HintVersions(world.HolderHints()); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// A restart lowers no hint version: see the file header. hints are in the order the holder's starts handed them.
+func fi31HintVersions(hints []*EvsWorldHolderHint) error {
+	type topicVersions struct {
+		// the newest start that hinted the topic, the highest version it hinted, and the highest any start before it did
+		start          int
+		startHighest   uint64
+		earlierHighest uint64
+		earlierStart   int
+	}
+	topics := map[string]*topicVersions{}
+	for _, hint := range hints {
+		versions, ok := topics[hint.Topic]
+		if !ok {
+			versions = &topicVersions{start: hint.Start}
+			topics[hint.Topic] = versions
+		}
+		if versions.start < hint.Start {
+			if versions.earlierHighest < versions.startHighest {
+				versions.earlierHighest = versions.startHighest
+				versions.earlierStart = versions.start
+			}
+			versions.start = hint.Start
+			versions.startHighest = 0
+		}
+		if 0 < versions.earlierStart && hint.Version <= versions.earlierHighest {
+			return fmt.Errorf("a restart lowered a hint version: the holder's start %d hinted %s at %d, where its start %d had hinted %d",
+				hint.Start, hint.Topic, hint.Version, versions.earlierStart, versions.earlierHighest)
+		}
+		versions.startHighest = max(versions.startHighest, hint.Version)
+	}
+	return nil
 }
 
 // I-1 on the holder's disk: see the file header.

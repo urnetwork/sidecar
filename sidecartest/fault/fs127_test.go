@@ -20,6 +20,32 @@ func TestFs127NoFault(t *testing.T) {
 	}
 }
 
+// FI-31's hint rule (fi31.go): a restart lowers no hint version, and within one start an older commit's hint after a
+// newer one's is evs's to send.
+func TestFi31CatchesARestartThatLowersAHintVersion(t *testing.T) {
+	hint := func(start int, topic string, version uint64) *EvsWorldHolderHint {
+		return &EvsWorldHolderHint{Start: start, Topic: topic, Version: version}
+	}
+	for _, test := range []struct {
+		name    string
+		hints   []*EvsWorldHolderHint
+		lowered bool
+	}{
+		{name: "none"},
+		{name: "one start, out of order", hints: []*EvsWorldHolderHint{hint(1, "evs:a", 12), hint(1, "evs:a", 11), hint(1, "evs:a", 12)}},
+		{name: "a restart above", hints: []*EvsWorldHolderHint{hint(1, "evs:a", 11), hint(1, "evs:a", 12), hint(3, "evs:a", 13), hint(3, "evs:a", 14)}},
+		{name: "a restart repeating", hints: []*EvsWorldHolderHint{hint(1, "evs:a", 11), hint(1, "evs:a", 12), hint(2, "evs:a", 12)}, lowered: true},
+		{name: "a restart below", hints: []*EvsWorldHolderHint{hint(1, "evs:a", 12), hint(2, "evs:a", 14), hint(2, "evs:a", 13), hint(3, "evs:a", 13)}, lowered: true},
+		{name: "a restart below the start before the last", hints: []*EvsWorldHolderHint{hint(1, "evs:a", 20), hint(2, "evs:b", 5), hint(3, "evs:a", 19)}, lowered: true},
+		{name: "topics apart", hints: []*EvsWorldHolderHint{hint(1, "evs:a", 20), hint(2, "evs:b", 5), hint(3, "evs:b", 6), hint(3, "evs:a", 21)}},
+	} {
+		err := fi31HintVersions(test.hints)
+		if (err != nil) != test.lowered {
+			t.Errorf("%s: %v", test.name, err)
+		}
+	}
+}
+
 // The review phase runs every step; this runs the first two of each kind.
 func TestFs127EveryStepSample(t *testing.T) {
 	if testing.Short() {
