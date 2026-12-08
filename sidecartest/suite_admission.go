@@ -245,7 +245,7 @@ type AdmissionRecoveryKey struct {
 
 // The key's hash, as rows and a RecoveryBind name it.
 func (self *AdmissionRecoveryKey) Sha256() []byte {
-	digest := sha256.Sum256(self.Key.Public().(ed25519.PublicKey))
+	digest := bridge.SigningPublicKeyHash(self.Key.Public().(ed25519.PublicKey))
 	return digest[:]
 }
 
@@ -520,7 +520,7 @@ func (self *AdmissionNet) signFunction(device *AdmissionDevice) sidecar.ConfigSi
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  device.SidecarId.Bytes(),
-			Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -710,7 +710,7 @@ func (self *AdmissionNet) SignedBy(device *AdmissionDevice, signedType bridge.Si
 	return &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
 }
@@ -730,7 +730,7 @@ func (self *AdmissionNet) SignByRecovery(key *AdmissionRecoveryKey, signedType b
 		Body:      bodyBytes,
 		SignerId:  key.MemberId.Bytes(),
 		KeyId:     bytes.Clone(key.Key.Public().(ed25519.PublicKey)),
-		Signature: ed25519.Sign(key.Key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(key.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }
@@ -741,12 +741,12 @@ func (self *AdmissionNet) SignByDelegation(delegation *AdmissionDelegation, sign
 	self.t.Helper()
 	bodyBytes := self.marshal(body)
 	purpose, _ := sidecar.ConfigStatementPurpose(signedType)
-	keySha256 := sha256.Sum256(delegation.Key.Public().(ed25519.PublicKey))
+	keySha256 := bridge.SigningPublicKeyHash(delegation.Key.Public().(ed25519.PublicKey))
 	return self.marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  bytes.Clone(delegation.Id),
 		KeyId:     keySha256[:],
-		Signature: ed25519.Sign(delegation.Key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(delegation.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }
@@ -1447,6 +1447,7 @@ func AdmissionRows() []*AdmissionRow {
 		{Name: "the cascade reads every confirmation", Run: admissionRowCascadeConfirmations},
 		{Name: "auth keys", Run: admissionRowAuthKeys},
 		{Name: "generated logs", Run: admissionRowGeneratedLogs},
+		{Name: "paired devices", Run: admissionRowPaired},
 	}
 }
 
@@ -2254,6 +2255,187 @@ func admissionRowGeneratedLogs(t testing.TB, net *AdmissionNet) {
 	}
 }
 
+// Rules that let every member dial every member and send mail, for a paired device's reach (D-ACL-29): the paired
+// devices row's and FS-148's paired admission readers' (fault/fs_storage_auth.go).
+func AdmissionPairedReachRows(net *AdmissionNet) *protocol.AclRows {
+	member := sidecar.AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()
+	return &protocol.AclRows{
+		HasDocument: true,
+		Rules: []*protocol.AclRule{
+			{RuleId: net.Id("paired dial rule").Bytes(), SrcAtoms: [][]byte{member}, Targets: []*protocol.AclTarget{{Atom: member}},
+				Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)}},
+			{RuleId: net.Id("paired send rule").Bytes(), SrcAtoms: [][]byte{member}, Targets: []*protocol.AclTarget{{MailSend: true}},
+				Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_SEND)}},
+		},
+	}
+}
+
+// §7.9's pair, unpair and retire rows and its Indexers paragraph's store at M2's readers (D-PHASE-15; D-TEAM-35, D-TEAM-42's
+// reader clauses, D-ACL-29; FS-148's config clauses, FS-129's and FS-142's reader clauses), at api and at every reader
+// alike, before M5 files any of it. An Owner's device admits a device with capability bit 5 alone, k = 1: it is no
+// config writer or signer, holds no leaf, commits nothing, holds no key of the config, is consented for no one and has
+// no evs right, while a reach rule's dial passes and a send does not; it signs no admission and its cosign counts toward
+// no k of n. Bit 4 off an enclave's admission, bit 5 beside another bit, an unpaired revocation of a full device, a
+// same-sidecar_id replacement either way and an unpaired revocation's lift are refused while their rule is not in the
+// design (questions storage-plan-same-id-readmission and storage-plan-paired-row-reason). An unpaired revocation is
+// read as removed and rotates nothing. A store designation by an Owner's device at network scope with no services,
+// naming the daemon the island is paired with, holds past a fold at every reader, retires the pairings and refuses the
+// next until it retires; one at member scope or naming an ephemeral or read_only subject is refused.
+func admissionRowPaired(t testing.TB, net *AdmissionNet) {
+	owner := net.Owner()
+	paired := uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
+	persistentDisk := uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
+	readOnly := uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	// fails the row unless every standing reader answers want
+	everyReader := func(what string, want bool, answer func(state *sidecar.ConfigState) bool) {
+		t.Helper()
+		for _, reader := range net.standing() {
+			if got := answer(reader.log.State()); got != want {
+				t.Fatalf("%s answers %t for %s, want %t", reader.name, got, what, want)
+			}
+		}
+	}
+	keyHolder := func(state *sidecar.ConfigState, device *AdmissionDevice) bool {
+		holders, err := sidecar.KeyHolders(state, net.configRepoId, net.clock.Now())
+		if err != nil {
+			t.Fatalf("the config's key holders: %v", err)
+		}
+		return slices.ContainsFunc(holders, func(holder sidecar.GkmHolder) bool {
+			return bytes.Equal(holder.Id, device.SidecarId.Bytes())
+		})
+	}
+	// whether the island's acl part, or reach rules over its rows, give device what is asked
+	acl := func(state *sidecar.ConfigState) *sidecar.AclState {
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatalf("the acl state: %v", err)
+		}
+		return acl
+	}
+	reach := func(state *sidecar.ConfigState) *sidecar.AclState {
+		rules, err := sidecar.NewAclState(AdmissionPairedReachRows(net), state)
+		if err != nil {
+			t.Fatalf("the reach rules: %v", err)
+		}
+		return rules
+	}
+	dials := func(device *AdmissionDevice) func(state *sidecar.ConfigState) bool {
+		return func(state *sidecar.ConfigState) bool {
+			return reach(state).MayDial(sidecar.AclSidecarSubject(device.SidecarId), sidecar.AclSidecarSubject(owner.SidecarId), net.clock.Now()).Allowed
+		}
+	}
+
+	// bit 5's shape and bit 4's place
+	shapes := net.Device("paired shapes", owner.MemberId)
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(shapes, nil, false, 0, paired|readOnly)), sidecar.ErrConfigRule)
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(shapes, nil, false, 0, paired|persistentDisk)), sidecar.ErrConfigRule)
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(shapes, nil, false, 0, persistentDisk)), sidecar.ErrConfigRule)
+
+	// the paired phone: reach alone
+	phone := net.Device("paired phone", owner.MemberId)
+	net.AdmitDevice(owner, phone, paired)
+	everyReader("the phone's row", true, func(state *sidecar.ConfigState) bool {
+		return state.SidecarRow(phone.SidecarId).GetCapabilities() == paired
+	})
+	everyReader("the phone as a config writer", false, func(state *sidecar.ConfigState) bool { return state.IsConfigWriter(phone.SidecarId) })
+	everyReader("the phone's leaf", false, func(state *sidecar.ConfigState) bool {
+		_, live := state.LeafRank(phone.SidecarId)
+		return live || state.LeafEntitled(phone.SidecarId)
+	})
+	everyReader("a commit for the phone's admission", false, func(state *sidecar.ConfigState) bool {
+		return state.MayCommit(owner.SidecarId, phone.SidecarId) != sidecar.ConfigCommits{}
+	})
+	everyReader("the phone as a key holder", false, func(state *sidecar.ConfigState) bool { return keyHolder(state, phone) })
+	everyReader("the owner's device as a key holder", true, func(state *sidecar.ConfigState) bool { return keyHolder(state, owner) })
+	everyReader("the phone's class", true, func(state *sidecar.ConfigState) bool { return acl(state).Paired(phone.SidecarId) })
+	everyReader("the phone's consent", false, func(state *sidecar.ConfigState) bool {
+		return acl(state).ConsentedFor(phone.SidecarId, owner.MemberId) || acl(state).ConfigSigner(phone.SidecarId, owner.MemberId)
+	})
+	everyReader("the phone's evs right", false, func(state *sidecar.ConfigState) bool {
+		access := acl(state).EvsAccess(sidecar.AclSidecarSubject(phone.SidecarId), net.configRepoId, sidecar.AclTokenAudienceEvs, net.clock.Now())
+		return access.Allowed || access.Rights != 0
+	})
+	everyReader("the phone's dial", true, dials(phone))
+	everyReader("the phone's send", false, func(state *sidecar.ConfigState) bool {
+		return reach(state).MaySend(sidecar.AclSidecarSubject(phone.SidecarId), net.clock.Now()).Allowed
+	})
+	net.MustRefuse(net.Sign(phone, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(net.Device("by the paired phone", owner.MemberId), nil, false, 0, 0)), sidecar.ErrConfigAuthority)
+
+	// the replacements and the lift, refused while their rule is not in the design; unpaired names a bit-5 admission
+	laptop := net.Device("full laptop", owner.MemberId)
+	net.AdmitDevice(owner, laptop, 0)
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(phone, nil, false, 0, 0)), sidecar.ErrConfigRule)
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(laptop, nil, false, 0, paired)), sidecar.ErrConfigRule)
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.Revocation(laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED, 0)), sidecar.ErrConfigRule)
+	net.Fold(true)
+	everyReader("the phone's dial past a base", true, dials(phone))
+
+	// unpaired: read as removed, rotating nothing; its lift refused
+	before := net.State()
+	net.MustLand(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.Revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED, 0)))
+	if net.Admitted(phone) {
+		t.Fatal("unpaired left the phone admitted")
+	}
+	if dropped, err := sidecar.GkmHoldersDropped(before, net.State(), net.configRepoId, net.clock.Now()); err != nil || len(dropped) != 0 {
+		t.Fatalf("unpaired dropped %v, %v", dropped, err)
+	}
+	everyReader("a commit for the unpairing", false, func(state *sidecar.ConfigState) bool {
+		return state.MayCommit(owner.SidecarId, phone.SidecarId) != sidecar.ConfigCommits{}
+	})
+	everyReader("the unpaired phone's dial", false, dials(phone))
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(phone, nil, false, 0, paired)), sidecar.ErrConfigRule)
+
+	// IndexerSet.store naming the paired daemon retires the pairings
+	daemon := net.Device("paired daemon", owner.MemberId)
+	net.AdmitDevice(owner, daemon, paired)
+	ephemeral := net.Device("ephemeral", owner.MemberId)
+	net.MustLand(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(ephemeral, nil, true, net.clock.Now().Add(time.Hour).UnixMilli(), 0)))
+	worker := net.Device("read-only worker", owner.MemberId)
+	net.AdmitDevice(owner, worker, readOnly)
+	store := func(subject *AdmissionDevice, scope protocol.IndexerScope, retire bool) []byte {
+		return net.Sign(owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+			Header: net.Header(), SidecarId: subject.SidecarId.Bytes(), Scope: scope, Store: !retire, Retire: retire,
+		})
+	}
+	net.MustRefuse(store(daemon, protocol.IndexerScope_INDEXER_SCOPE_MEMBER, false), sidecar.ErrConfigRule)
+	net.MustRefuse(store(ephemeral, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false), sidecar.ErrConfigRule)
+	net.MustRefuse(store(worker, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false), sidecar.ErrConfigRule)
+	everyReader("the daemon's dial", true, dials(daemon))
+	designated := net.MustLand(store(daemon, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false)).Pin.GetVersion()
+	storeIndexer := func(state *sidecar.ConfigState) bool {
+		indexer, ok := state.StoreIndexer()
+		return ok && indexer.SidecarId == daemon.SidecarId && indexer.At == designated && indexer.Store && len(indexer.SealedServices) == 0
+	}
+	everyReader("the store indexer", true, storeIndexer)
+	everyReader("the retirement of the pairings", true, func(state *sidecar.ConfigState) bool { return acl(state).StoreIndexerStands() })
+	everyReader("the daemon's dial once it holds the store", false, dials(daemon))
+	everyReader("the daemon's evs right", false, func(state *sidecar.ConfigState) bool {
+		return acl(state).EvsAccess(sidecar.AclSidecarSubject(daemon.SidecarId), net.configRepoId, sidecar.AclTokenAudienceEvs, net.clock.Now()).Allowed
+	})
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(net.Device("a pairing past the store", owner.MemberId), nil, false, 0, paired)), sidecar.ErrConfigRule)
+	net.Fold(true)
+	everyReader("the store indexer past a base", true, storeIndexer)
+	net.MustLand(store(daemon, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
+	everyReader("a store indexer past its retirement", false, func(state *sidecar.ConfigState) bool {
+		_, ok := state.StoreIndexer()
+		return ok
+	})
+	everyReader("the daemon's dial past the retirement", true, dials(daemon))
+
+	// at k = 2 a paired device's cosign counts for no one
+	adminB, _ := admissionTeam(t, net)
+	bPaired := net.Device("admin b paired", adminB.MemberId)
+	net.MustRefuse(net.Sign(adminB, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(bPaired, nil, false, 0, paired)), sidecar.ErrConfigAuthority)
+	net.AdmitDevice(owner, bPaired, paired)
+	proposalId, _ := net.Propose(owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.MemberAdmit(net.Id("member at k = 2"), bridge.MemberRole_MEMBER_ROLE_MEMBER))
+	net.MustRefuse(net.Sign(bPaired, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, net.Cosign(proposalId)), sidecar.ErrConfigAuthority)
+	net.MustLand(net.Sign(adminB, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, net.Cosign(proposalId)))
+	everyReader("the member admitted at k = 2", true, func(state *sidecar.ConfigState) bool {
+		return state.Member(net.Id("member at k = 2")) != nil
+	})
+	net.Fold(true)
+}
+
 // Runs before once before the writer's next base reaches api, as another appender's entry landing first, so the base
 // meets api's 409 and the writer re-signs at the new tip (§7.9's base row). before appends through the api directly,
 // since the writer's publish holds the world: Post and Sync are not called from it.
@@ -2355,7 +2537,7 @@ func (self *AdmissionNet) RegisterPresenceKey(device *AdmissionDevice, key *Fixt
 	signed := &bridge.Signed{
 		Body:      body,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_KEY_REGISTER, body)),
+		Signature: SigningKeyOf(device.Key).Sign(purpose, bridge.SignedType_SIGNED_KEY_REGISTER, body),
 		Type:      uint32(bridge.SignedType_SIGNED_KEY_REGISTER),
 	}
 	if countersigner != nil {
@@ -2389,24 +2571,30 @@ type ConfigSequencerAdmission struct {
 	Core *sidecar.ConfigSequencer
 }
 
+// The core's statement append, a refusal as a *ConfigLogRefusal, as FakeApi answers.
 func (self ConfigSequencerAdmission) AppendStatement(ctx context.Context, id sidecar.Id, signed []byte) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.Core.AppendStatement(ctx, id, signed))
 }
 
+// The core's base append, genesis nil but for base 1, a refusal as a *ConfigLogRefusal.
 func (self ConfigSequencerAdmission) AppendBase(ctx context.Context, id sidecar.Id, header, rows, genesis []byte, pushes [][]byte) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.Core.AppendBase(ctx, id, &sidecar.ConfigLogBase{
 		SignedHeader: header, Rows: rows, Genesis: genesis, ConfigPushes: pushes,
 	}))
 }
 
+// The core's tick append, a refusal as a *ConfigLogRefusal.
 func (self ConfigSequencerAdmission) AppendTick(ctx context.Context, id sidecar.Id, tick *bridge.ApiTick) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.Core.AppendTick(ctx, id, tick))
 }
 
+// The core's page after a position, with the Genesis from 0 and every base's rows.
 func (self ConfigSequencerAdmission) ReadConfigProjection(ctx context.Context, id sidecar.Id, after uint64) (*sidecar.ConfigProjection, error) {
 	return self.Core.Read(ctx, id, after)
 }
 
+// Refused: a holder's sequencer verifies every append, so its tier sets ForgedAppends false and the forged clauses
+// run on FakeApi.
 func (self ConfigSequencerAdmission) SequenceAnyway(context.Context, sidecar.Id, uint32, []byte) (*bridge.AuthPin, error) {
 	return nil, errors.New("the holder's sequencer verifies every append")
 }

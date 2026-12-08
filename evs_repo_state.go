@@ -18,6 +18,15 @@
 //	deleted   -> shredding{id, time}            the 7-day start, or DELETE under a newer RepoDelete{now}
 //	shredding -> shredded{id, time}             the shred's last step: a tombstone kept with place/
 //
+// and a migration's three (§11.12's Migration; D-EVS-77; owner decision 816), each naming its migration id:
+//
+//	(none)    -> arriving{migration}            the destination's PUT /evs/v1/repos/<id>?migration=
+//	moved     -> arriving{migration'}           a move back up into a store that keeps the repo's tombstone (QD-1559)
+//	arriving  -> active                         activate, once its group and history have landed and verified
+//	active    -> moving{migration}              the source's cut-over (POST .../move {to: moving})
+//	moving    -> active                         an abort back from the cut-over, under the same migration
+//	moving    -> moved{migration, mode}         the completion, its destination's mode kept: the store's tombstone
+//
 // Every state past active carries the deletion id of the RepoDelete that began it, the incarnation a shred job
 // rereads, so a stale job of an earlier deletion deletes nothing. The repo id, kind, owner and network never change,
 // and the format only rises, from 1 to 2. A parse is lenient about which state carries which deletion fields, since
@@ -89,7 +98,7 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	if !EvsRepoKindKnown(object.GetKind()) {
 		return nil, fmt.Errorf("%w: kind %d", ErrEvsRepoInvalid, object.GetKind())
 	}
-	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_SHREDDED < object.GetState() {
+	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_MOVED < object.GetState() {
 		return nil, fmt.Errorf("%w: state %d", ErrEvsRepoInvalid, object.GetState())
 	}
 	if object.GetFormat() != EvsRepoFormat1 && object.GetFormat() != EvsRepoFormat2 {
@@ -103,10 +112,14 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 		{name: "owner", value: object.GetOwnerMemberId()},
 		{name: "deletion id", value: object.GetDeletionId()},
 		{name: "deletion's signer", value: object.GetStateSigner()},
+		{name: "migration id", value: object.GetMigrationId()},
 	} {
 		if length := len(field.value); length != 0 && length != 16 {
 			return nil, fmt.Errorf("%w: a %s of %d bytes", ErrEvsRepoInvalid, field.name, length)
 		}
+	}
+	if object.GetMovedTo() < protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || protocol.EvsStoreMode_EVS_STORE_ISLAND < object.GetMovedTo() {
+		return nil, fmt.Errorf("%w: a destination mode %d", ErrEvsRepoInvalid, object.GetMovedTo())
 	}
 	return object, nil
 }
@@ -149,6 +162,19 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			if len(next.GetDeletionId()) != 0 || len(next.GetStateSigner()) != 0 {
 				return refuse("%s naming a deletion", to)
 			}
+			if len(next.GetMigrationId()) != 0 || next.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED {
+				return refuse("%s naming a migration", to)
+			}
+		case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED:
+			if len(next.GetDeletionId()) != 0 || len(next.GetStateSigner()) != 0 {
+				return refuse("%s naming a deletion", to)
+			}
+			if len(next.GetMigrationId()) != 16 {
+				return refuse("%s naming no migration", to)
+			}
+			if (to == protocol.EvsRepoState_EVS_REPO_MOVED) != (next.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED) {
+				return refuse("%s with destination mode %s", to, next.GetMovedTo())
+			}
 		case protocol.EvsRepoState_EVS_REPO_DELETED:
 			if len(next.GetDeletionId()) != 16 || len(next.GetStateSigner()) != 16 {
 				return refuse("deleted naming no deletion or signer")
@@ -161,8 +187,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		return nil
 	}
 	if from == to {
-		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs() {
-			return refuse("a write in %s changing its deletion", to)
+		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs() ||
+			!bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || prior.GetMovedTo() != next.GetMovedTo() {
+			return refuse("a write in %s changing its deletion or migration", to)
 		}
 		return nil
 	}
@@ -178,6 +205,17 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	case from == protocol.EvsRepoState_EVS_REPO_SHREDDING && to == protocol.EvsRepoState_EVS_REPO_SHREDDED:
 		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) {
 			return refuse("a shred finishing another deletion")
+		}
+	case from == protocol.EvsRepoState_EVS_REPO_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
+	case from == protocol.EvsRepoState_EVS_REPO_ACTIVE && to == protocol.EvsRepoState_EVS_REPO_MOVING:
+	case from == protocol.EvsRepoState_EVS_REPO_MOVING && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
+	case from == protocol.EvsRepoState_EVS_REPO_MOVING && to == protocol.EvsRepoState_EVS_REPO_MOVED:
+		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
+			return refuse("a cut completing another migration")
+		}
+	case from == protocol.EvsRepoState_EVS_REPO_MOVED && to == protocol.EvsRepoState_EVS_REPO_ARRIVING:
+		if bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
+			return refuse("a move back up under the migration that moved it")
 		}
 	default:
 		return refuse("%s to %s", from, to)

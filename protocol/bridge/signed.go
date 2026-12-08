@@ -70,6 +70,11 @@ const (
 	// A P-256 public key as for SignedKeyAlgEcdsaP256, with a DER signature over authenticator data and
 	// client data (§16.6's webauthn-es256).
 	SignedKeyAlgWebAuthnEs256
+	// A double signing key (D-PROTO-27; signing_key.go): Ed25519 and ML-DSA-65, both of which must verify. Its
+	// record holds either the 1,984-byte key, which the check uses, or the key's 32-byte hash (SigningKeyHash),
+	// in which case the check takes the key from Signed.public_key and refuses one whose hash differs. Identity,
+	// recovery, Delegation, forwarding and share keys switch to it one kind at a time; nothing uses it yet.
+	SignedKeyAlgDouble
 )
 
 // What a signature covers (§6.9): "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body.
@@ -105,7 +110,7 @@ func SignedBytesSha256(purpose string, signedType SignedType, body []byte) [sha2
 // A heterogeneous list (deltas) maps each Signed.type to its purpose and parser before calling this (§6.11).
 //
 // Evidence must fit: without its key_id only for a webauthn-es256 signer, and with it, a countersignature,
-// only beside an Ed25519 signature, which is as near as this comes to knowing an identity key. A
+// only beside an Ed25519 or double signature, which is as near as this comes to knowing an identity key. A
 // countersignature is never checked here: nil says nothing about one, so a caller holding a statement
 // §7.9's presence row covers must check it apart with VerifyPresenceCountersign, and any other caller
 // ignores it.
@@ -157,6 +162,16 @@ func verifySigned(
 		}
 		return nil
 
+	case SignedKeyAlgDouble:
+		if evidence != nil && len(evidence.GetKeyId()) == 0 {
+			return fmt.Errorf("%w: webauthn evidence beside a double signature", ErrSignedEvidence)
+		}
+		doubleKey, err := signedDoubleKey(signed, publicKey)
+		if err != nil {
+			return err
+		}
+		return verifyDouble(doubleKey, SignedBytes(purpose, expectedType, signed.GetBody()), signed.GetSignature())
+
 	case SignedKeyAlgEcdsaP256:
 		if evidence != nil {
 			return fmt.Errorf("%w: evidence beside an ecdsa-p256-sha256 signature", ErrSignedEvidence)
@@ -186,6 +201,30 @@ func verifySigned(
 
 	default:
 		return fmt.Errorf("%w: algorithm %d", ErrSignedKey, int(keyAlg))
+	}
+}
+
+// The double key a check runs under (§6.9's "the key"): the record's own 1,984-byte key, which a Signed.public_key
+// beside it must equal, or for a record holding the key's hash, Signed.public_key once its hash matches.
+func signedDoubleKey(signed *Signed, recordKey []byte) ([]byte, error) {
+	carried := signed.GetPublicKey()
+	switch len(recordKey) {
+	case SigningPublicKeySize:
+		if len(carried) != 0 && !bytes.Equal(carried, recordKey) {
+			return nil, fmt.Errorf("%w: a carried key that is not the record's", ErrSignedKey)
+		}
+		return recordKey, nil
+	case SigningKeyHashSize:
+		if len(carried) != SigningPublicKeySize {
+			return nil, fmt.Errorf("%w: a carried double key of %d bytes", ErrSignedKey, len(carried))
+		}
+		carriedHash := SigningKeyHash(carried)
+		if !bytes.Equal(carriedHash[:], recordKey) {
+			return nil, fmt.Errorf("%w: a carried key whose hash is not the record's", ErrSignedKey)
+		}
+		return carried, nil
+	default:
+		return nil, fmt.Errorf("%w: a double key record of %d bytes", ErrSignedKey, len(recordKey))
 	}
 }
 
@@ -225,9 +264,9 @@ func VerifyRecoverySigned(signed *Signed, purpose string, expectedType SignedTyp
 	if signed == nil {
 		return ErrSignedMissing
 	}
-	publicKeySha256 := sha256.Sum256(signed.GetKeyId())
+	publicKeySha256 := SigningPublicKeyHash(signed.GetKeyId())
 	if !bytes.Equal(publicKeySha256[:], recoveryKeySha256) {
 		return fmt.Errorf("%w: not the member's recovery key", ErrSignedKey)
 	}
-	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgEd25519, signed.GetKeyId())
+	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgSigning, signed.GetKeyId())
 }

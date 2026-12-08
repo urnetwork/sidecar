@@ -490,7 +490,7 @@ func (self *SmtpSendHost) Sign(purpose string, signedType bridge.SignedType, bod
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  self.SidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: SigningKeyOf(self.key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

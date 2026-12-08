@@ -938,7 +938,7 @@ func approvalWorldSignedBody(device *ApprovalWorldDevice, signedType bridge.Sign
 	return proto.Marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(device.Key).Sign(sidecar.ApprovalPurpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }

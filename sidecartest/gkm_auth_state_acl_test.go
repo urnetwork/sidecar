@@ -302,7 +302,7 @@ func (self *gkmAclStateWorld) readerKey(device *AdmissionDevice) []byte {
 			return &bridge.Signed{
 				Body:      bytes.Clone(body),
 				SignerId:  device.SidecarId.Bytes(),
-				Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		})
