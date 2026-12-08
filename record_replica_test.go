@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -26,7 +25,7 @@ func TestRecordReplicaWaitsForPublishedConfig(t *testing.T) {
 		SidecarId: device.sidecarId, IdentityPublicKey: identity.IdentityPublicKey, Store: newTestConfigClientStore(),
 		Settings: DefaultSidecarSettings().Record,
 		Sign: func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
-			return &bridge.Signed{Body: body, Type: uint32(kind), SignerId: device.sidecarId.Bytes(), Signature: ed25519.Sign(device.key, bridge.SignedBytes(purpose, kind, body))}, nil
+			return &bridge.Signed{Body: body, Type: uint32(kind), SignerId: device.sidecarId.Bytes(), Signature: testRecordSigningKey(device.key).Sign(purpose, kind, body)}, nil
 		},
 	})
 	if err != nil {

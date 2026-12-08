@@ -245,7 +245,7 @@ func encodeDnsSignerKeyAnswer(publicText string) ([]byte, error) {
 	return json.Marshal(&dnsSignerKeyAnswer{Format: dnsSignerFormat, Algorithm: dnsSigningAlgorithm, PublicKey: publicText})
 }
 
-// Reads GET /key's answer: a P-256 point of the one algorithm, returned as the DNSKEY field in
+// Reads GET /key's answer: a P-384 point of the one algorithm, returned as the DNSKEY field in
 // canonical base64, so two readings of one key compare equal.
 func decodeDnsSignerKeyAnswer(data []byte, settings *DnsSettings) (string, error) {
 	if settings.Signer.MessageMaxByteCount < len(data) {
@@ -258,16 +258,16 @@ func decodeDnsSignerKeyAnswer(data []byte, settings *DnsSettings) (string, error
 	if body.Format <= 0 || dnsSignerFormat < body.Format {
 		return "", dnsSignerMalformed("format %d, where this reads %d", body.Format, dnsSignerFormat)
 	}
-	if body.Algorithm != dnsSigningAlgorithm || !dnsP256PublicKeyValid(body.PublicKey) {
-		return "", dnsSignerMalformed("a key that is no P-256 point of algorithm %d", dnsSigningAlgorithm)
+	if body.Algorithm != dnsSigningAlgorithm || !dnsP384PublicKeyValid(body.PublicKey) {
+		return "", dnsSignerMalformed("a key that is no P-384 point of algorithm %d", dnsSigningAlgorithm)
 	}
-	public, err := dnsP256PublicKeyFromText(body.PublicKey)
+	public, err := dnsP384PublicKeyFromText(body.PublicKey)
 	if err != nil {
-		return "", dnsSignerMalformed("a key that is no P-256 point")
+		return "", dnsSignerMalformed("a key that is no P-384 point")
 	}
-	publicText, ok := dnsP256PublicKeyText(public)
+	publicText, ok := dnsP384PublicKeyText(public)
 	if !ok {
-		return "", dnsSignerMalformed("a key that is no P-256 point")
+		return "", dnsSignerMalformed("a key that is no P-384 point")
 	}
 	return publicText, nil
 }

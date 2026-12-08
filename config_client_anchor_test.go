@@ -8,7 +8,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"sync"
@@ -75,7 +74,7 @@ func (self *testConfigAnchorHeads) reads() ([]testConfigAnchorRead, []uint64) {
 
 // A device's identity key as a state admits it.
 func testConfigIdentityKey(device testConfigDevice) []byte {
-	return []byte(device.key.Public().(ed25519.PublicKey))
+	return []byte(device.publicKey())
 }
 
 func TestConfigClientReadsAnAnchorsHeadUnderItsRowsAndTail(t *testing.T) {
