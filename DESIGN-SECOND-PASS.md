@@ -44,6 +44,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 8 | [Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`](#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | CO-77, CO-81, CO-79 | 2026-12-07 | DESIGN-COMPUTE.md: a new §38, 32 edits across the front matter, §2, §7, §8, §15, §18 to §20 and the registers, and 3 to Appendix K; DESIGN.md: 10 edits to §4.10, §5.8, §16.7 and §16.16; DESIGN-UI.md: 3 edits, and the site mockup's install box; INTEGRATION.md section 10: INST-1 to INST-27, with SITE-7's change for the install box's `ur setup`; its notes in research_notes/Getting started with ur install/. It folds in after entry 6, changes no earlier owner position, and records the owner's answers (CO-79) | decided |
 | 9 | [Files: names indexed, mentions linked, and `open`](#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | CO-78, UI-48, CO-80 | 2026-12-07 | DESIGN-COMPUTE.md: a new §39, 57 edits across the front matter, §2, §7, §15, §18 to §20, §24, §32, §33, §36, §37 and the registers, and 3 to Appendix K; DESIGN.md: 11 edits to §11.14, §16.5, §16.7, §16.10 and §18.5; RECORD.md: 7 edits to section 6.4's bodies and section 7's search text; DESIGN-UI.md: 8 edits; INTEGRATION.md section 10: FILE-1 to FILE-11 and OPEN-1 to OPEN-11. It folds in after entry 8, changes no earlier owner position, and records the owner's answers to its two questions (CO-80) | decided |
 | 10 | [TEE inference at launch: Partner P, and Chutes paid in USDC](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85) | CO-82, CO-84, CO-85, CO-83 | 2026-12-07 | DESIGN-COMPUTE.md: 155 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83) and CO-85 | decided; blocks the current build: built before the merge |
+| 11 | [Burner mail: email-security records checked, with tap to fix](#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | CO-86, UI-49, CO-88, CO-87 | 2026-12-08 | DESIGN.md: a new §15.9.1, and 90 edits across the front matter, §2, §5, §7, §12 to §15, §18, §19, §22 and Appendices A, B and E; DESIGN-COMPUTE.md: 4 edits to the owner statements and Appendices D and F, and 2 rows to Appendix K; DESIGN-UI.md: 7 edits, among them B21, B22, TM10 and TM11; INTEGRATION.md section 10: MAILDNS-1 to MAILDNS-23; its notes in research_notes/Burner mail security records and checks/. It folds in after entry 10, changes two earlier owner positions, both accepted by the owner, records the owner's answers to its four questions (CO-87), and designs "Manage for me" for a Team's DMARC (CO-88) | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -19890,3 +19891,2803 @@ OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven 
 CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
 since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
 GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold.
+
+## 11. Burner mail: email-security records checked, with tap to fix (CO-86, UI-49, CO-88)
+
+### The owner's words
+
+> CO-86: "In the sidecar DESIGN-SECOND-PASS.ms, For emails set up with burner, we need to make sure we set the dmarc, dkim, spf and other emails security fields correctly in the user network dns. There should be a regular check for these settings, and if they are not set, we should show a prompt tot he user in their burner settings to tap to fix." (2026-12-08)
+
+> UI-49: CO-86's last sentence, for the apps: "There should be a regular check for these settings, and if they are not set, we should show a prompt tot he user in their burner settings to tap to fix." (2026-12-08)
+
+> CO-87: Asked this entry's questions one at a time (2026-12-08):
+> 1. Whether it covers only burner addresses or Team custom-domain mail too: "Also Team custom domains", over the recommended "Burners only".
+> 2. Q-MAILDNS-2: "Fix at once (Recommended)". The option read: "URnetwork rewrites it right away and notes it in Burner settings' history, e.g. "Fixed by URnetwork today: TLS reports record". The tap-to-fix prompt shows only when a fix needs you, such as a key on a device that's away. If many networks need the same fix at once (a bug), repairs stop and ops is paged."
+> 3. Q-MAILDNS-3: "Settings + home line (Recommended)". The option read: "The prompt lives in Burner settings. While a fix needs you, one line at the top of Burner's home, beside the indexer's status, says "1 mail record needs a fix" and opens settings."
+> 4. Q-MAILDNS-4: "Start gently, step up (Recommended)". The option read: "Propose a reporting-only record (p=none) with reports to URnetwork's report address. After 30 days, if reports show only properly signed mail, suggest quarantine; after 30 more, reject. An admin approves each step."
+> 5. The two changes to the owner's earlier positions, storing the check's results, public DNS facts only, against owner decision 656, and delegating only `ur._domainkey` for new Team delegations, against owner decision 623: "Accept both (Recommended)".
+
+> CO-88: "I want to make dmarc management have an option "manage for me" at the prompt, and then the right thing just happens automatically on schedule without any user input" (2026-12-08)
+
+Drafted 2026-12-08 and decided the same day. The owner answered each of its four owner questions and accepted both changes to earlier positions (CO-87), then asked for "Manage for me" (CO-88), which the entry designs: its details are the designer's, Q-MAILDNS-18 to Q-MAILDNS-22. It lands in the second pass, after entry 10.
+
+### Summary
+
+Every mail domain URnetwork hosts gets the whole set of email-security records, with exact values: a network's label, alias and Team scope zones, the burners under them, Community's included. Where a record is new, the label's draw or `POST /mail/enable` writes it, and a one-time job adds it to the zones that exist. The new records are an SPF `-all` beside the wildcard MX, so every burner name has one; SPF at `mx` and at the HELO names; `psd=n` in each network's DMARC record, so a receiver that walks the DNS tree (RFC 9989) stops at the network; `~all` at the bounce domain; a named writer for TLS-RPT; and the MTA-STS policy's fields. A Team custom domain gets a set too, most of it delegated to URnetwork once: its DKIM under `ur._domainkey`, MTA-STS and TLS-RPT. Its MX and its own DMARC record stay the Team's, and URnetwork never weakens the Team's DMARC policy.
+A regular check reads every record at each authoritative name server and through validating resolvers, after each write, once a day, when the settings open and on Check now. It prompts only when a record has failed twice, an hour apart, both times after the old answer's TTL and the negative TTL have run out. So a record that's still propagating never raises a prompt. DMARC and TLS reports, bounce codes and a daily canary trigger a check, but never prompt by themselves, and nothing reads mail.
+URnetwork fixes its own records at once and notes it in Burner settings' history, and each device posts its own keys again, so the prompt shows only when a fix needs the person (CO-87). It sits in Burner settings, a new screen, B21, with a line on Burner's home that opens it. Tap Fix, see what changes, and approve. For a Team's domain, the fix is a one-time delegation in its domain settings, TM10. Where the DNS host supports Domain Connect, that's one consent screen at the host; elsewhere, records to copy, then Check now. After that, fixes are URnetwork's own writes.
+A Team's DMARC prompt offers two choices. By default, URnetwork proposes a reporting-only record and suggests each step up for an admin to approve. With "Manage for me" (CO-88), the Team delegates `_dmarc` once, and URnetwork runs the policy on schedule with no input. It starts at the Team's own policy, steps up to quarantine and then reject after 30 days of clean reports at each step, holds while a sending source fails, and never goes below where it started. An admin can leave at any time.
+After a Postgres restore, each sending device checks its DKIM selectors at the name servers before it signs and posts again any the dump lost, so no mail fails DMARC. No fix ever points a name at another network.
+
+### To become DESIGN.md §15.9.1
+
+Folded in, this is `#### 15.9.1 Mail records: set, checked, and fixed with a tap`, after §15.9's App seams paragraph and before §15.10. Its requirements, alternatives, decisions, questions and risks join §15.2, §15.11, §15.12, §15.13 and §15.16, and its phasing §15.17, as the items below place them. §12.7 stays the only table of a URnetwork zone's rows (§14.6): what follows is the set each kind of domain must hold, which the check expects, and §12.7's rows write it.
+
+**Scope (CO-86, CO-87; D-MAILDNS-1).** The owner, 2026-12-08: "For emails set up with burner, we need to make sure we set the dmarc, dkim, spf and other emails security fields correctly in the user network dns. There should be a regular check for these settings, and if they are not set, we should show a prompt tot he user in their burner settings to tap to fix." Asked whether that covers Team custom domains' mail too, the owner chose "Also Team custom domains" (CO-87). So this covers:
+- every zone URnetwork hosts that carries mail: a network's label zone, its alias zone and its Team scopes, on every tier, Community's included, with the burners under them and every other address there (§15.8), since one set of records serves them all;
+- each Team custom domain (§12.8), whose DNS is usually hosted elsewhere;
+- the shared names every network's mail rests on, the root's and the platform's, which operators check and fix, so they never prompt a person.
+
+**The research (2026-12-08).** Every RFC was read in its rfc-editor.org text, and the mailbox providers' rules on their own pages, the same day. Each paper's figure was checked against its PDF, and its notes are in factury's research/papers, cited here by file name. The findings, with the exact quotes and what wasn't verified, are summed up in [research_notes/Burner mail security records and checks/findings.md](research_notes/Burner%20mail%20security%20records%20and%20checks/findings.md).
+- **Enforce from the first record.** A reject policy cut forged mail reaching the inbox from 60.5% with no records to 28.4% (spoofing-end-to-end-2018.md). 13 of 30 services fell to spoofing from names that don't exist, and only 1 had a wildcard SPF (weak-links-2021.md). About 87% of top sites could be spoofed through subdomains (subdomain-protection-2020.md). Supports `sp=reject`, `np=reject` and an SPF `-all` beside the wildcard MX.
+- **Records break often, and owners rarely fix them.** SPF errors run from 2.9% to 13% of records, most of them over 10 lookups or duplicates (lazy-gatekeepers-2502.08240.md, email-auth-evolution-2021.md, breakspf-2024.md). 26% of external DMARC report destinations lack their authorization (dmarc-reporting-2023.md). 29.6% of MTA-STS domains are misconfigured (mta-sts-deployment-2025.md), and 87% to 94% of servers that rolled their DANE keys failed at least once (dane-email-2020.md, dane-mismanagement-2022.md). Notified, owners fixed only 3.3% to 10% (lazy-gatekeepers-2502.08240.md, mta-sts-deployment-2025.md). Supports a check that fixes, rather than one that only reports.
+- **Caches decide when a fix is visible.** Resolvers mostly honour TTLs, but about 2.25% are sticky and about 10% follow the parent's TTL (dns-ttl-2019.md). Supports the grace window and the rule of two failures.
+- **Small answers.** RSA-2048 selectors in answers that carried an authority section gave 8% to 9% DKIM temporary errors at one large receiver, and an apex TXT set over 1,232 bytes doubled SPF's (dns-fragility-email-auth-2026.md). Supports minimal answers and the apex TXT limit.
+- **Delegation dangles.** Over 90% of dangling records found stayed exploitable for over a year (dangling-dns-2016.md), and 14% of domains had a lame delegation (lame-delegations-2020.md). Supports targets unique to a network and never reused, safe answers after a domain leaves, and a check of each name server.
+- **DMARC is now RFC 9989 to RFC 9991** (May 2026). A receiver finds the policy by a walk up the DNS tree, and `psd=n` makes a domain its own organizational domain. Receivers that follow RFC 7489 still fall back by the Public Suffix List, so both kinds must meet the same strict policy.
+- **Domain Connect** (draft-ietf-dconn-domainconnect-04) applies a signed template in one consent screen at the DNS host. About 20 DNS hosts support it, managing 35% of .com in May 2024. The draft says to trust DNS, not the redirect, to check the result (§8.4), and it warns that a template can hide a delegation of DKIM or DMARC in an underscore name (§11.3).
+
+**Who owns each record (D-MAILDNS-11, D-MAILDNS-13).** Each record has one kind of fixer, so the check knows who acts:
+
+| Kind | Records | Fixed by |
+|---|---|---|
+| URnetwork's own | in a URnetwork zone: MX and null MX, every SPF, `_dmarc`, `_mta-sts`, `_smtp._tls`, `mx`'s addresses, `b`, a replying burner's label copy | URnetwork, at once, through §12.6's write (CO-87) |
+| A device's key | a sending sidecar's DKIM selectors; a receiver's TLSA | the device that holds the key, which posts it again by itself (§14.6, §15.5) |
+| The person's choice | mail on or off; `_mta-sts` while the network isn't verified; no receiver, so no TLSA | the person, never a fault: the settings say what turning it on takes |
+| The operators' | the root's and the platform's: `_dmarc.<root>`, `_spf.<root>`, the report host, the HELO names and their PTRs, the DS | URnetwork's rota (§19.8), never a person's prompt |
+| A Team domain's, delegated | `ur._domainkey`, `_mta-sts`, `_smtp._tls`, in normal mode `mta-sts`, the policy host's challenge name, and `_dmarc` under Manage for me (CO-88) | the Team once, then URnetwork (below) |
+| A Team domain's own | its MX, its `_dmarc` unless it chose Manage for me, strict mode's MX hosts, their TLSA and `b.<domain>`, in strict mode the policy host's addresses | the Team's admin at its DNS host, guided: Domain Connect for one write where the host offers it, else records to copy |
+
+**A network's zones: the set (D-MAILDNS-2).** For a label's zone, `<net>.<root>`, as §12.7's rows write it. "New" marks what this subsection adds:
+
+```text
+mail off   from the label's draw (12.5), and while mail is off:
+  @, *               MX 0 .                                   null MX: this zone takes no mail (RFC 7505)
+  @, *               TXT "v=spf1 -all"                        no name here sends; * new (RFC 7208 §3.5)
+  _dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s; aspf=s;
+                          rua=mailto:<report_token>@rpt.bringyour.com"
+                                                              one string, 121 bytes; psd=n new (RFC 9989 §4.7)
+  no DKIM key, no _mta-sts, no _smtp._tls and no TLSA
+mail on    from POST /mail/enable (§15.15); SPF at @ and * and _dmarc stay as above:
+  @, *               MX 10 mx.<net>.<root>                    every burner label too
+  mx                 A, AAAA                                  the router interfaces, or a direct MX's (§12.8)
+  mx                 TXT "v=spf1 -all"                        new: mx never sends
+  _25._tcp.mx        TLSA 3 1 1 <SHA-256 of the SPKI>         one per receiver key, live 2 TTLs after it is
+                                                              published (RFC 7671 §8.1)
+  b                  MX 10 mx.<net>.<root>                    bounces come home (§15.10)
+  b                  TXT "v=spf1 include:_spf.<root> ~all"    ~all new, from -all (Q-MAILDNS-7)
+  <sel>._domainkey   TXT "v=DKIM1; k=rsa; p=<base64 of the RSA-2048 SubjectPublicKeyInfo>"
+                                                              one record, strings of 255 bytes or less, per
+                                                              sending sidecar (§14.6); the form new
+  _mta-sts           TXT "v=STSv1; id=<the policy's UTC change time, YYYYMMDDhhmmss>"
+                                                              while network_verified (owner decision 630)
+  _smtp._tls         TXT "v=TLSRPTv1; rua=mailto:<report_token>@rpt.bringyour.com"
+                                                              writer new: POST /mail/enable; gone with mail
+TTLs       dns.yml's: mx 300, tlsa 300, mail_policy 3600 for SPF, _dmarc, _mta-sts and _smtp._tls, and
+           dkim 3600, new (12.6); the zone's negative TTL, soa_minimum, 60
+answers    minimal: a positive answer carries no authority or additional section, so a 2,048-bit selector
+           fits in 512 bytes without EDNS (12.6; dns-fragility-email-auth-2026.md)
+```
+
+A burner is `<name>@<blabel>.<net>.<root>` (15.9; D-MAILDNS-3):
+- **Receive-only.** It owns no record. The wildcard answers its MX and, new, its SPF `-all`, so a forged envelope from it fails SPF rather than finding none. Its DMARC is the network's: a receiver that follows RFC 7489 finds no `_dmarc.<blabel>.<net>.<root>`, falls back to `_dmarc.<root>`, strict until the PSL listing (§14.6), and sends the aggregates to `root@rpt.bringyour.com`. One that follows RFC 9989 walks up to `_dmarc.<net>.<root>`, whose `psd=n` ends the walk, takes `sp=reject`, and sends the aggregates to the network's own token, sealed to the network as its own are (§14.8). The wildcard's TXT answers `_dmarc.<blabel>`, `_mta-sts.<blabel>` and `_smtp._tls.<blabel>` too, and each of those protocols discards a record that isn't its own version, so it changes nothing there.
+- **Replying or forwarding.** Its selectors, `<sel>._domainkey.<blabel>`, one per sending sidecar, are posted through `POST /smtp/dkim-keys` before its first send. Its label holds a copy of `*`'s MX, TXT, A and AAAA, TXT new, written and deleted with its selectors (D-DNS-11).
+- **No MTA-STS.** Burner domains publish no policy, and senders never take a parent's (RFC 8461 §3.4), so burner mail relies on DANE, as owner decision 32 has it (15.5).
+
+An alias zone, `<alias>.<root>`, repeats the label's set, with its own `mx` host, TLSA and policy and the same report token, `psd=n` included, since an alias is its own organizational domain. A Team scope, `<scope>.<net>.<root>`, repeats it with its own `mx.<scope>`, TLSA and `_smtp._tls`, but no `_mta-sts` (owner decision 715), and its `_dmarc` carries no `psd` tag, since the network is its organization. A Community network's zones hold the same set; their gates take any client of the network (owner decision 816).
+
+**The MTA-STS policy (D-MAILDNS-2).** The receivers serve it at `https://mta-sts.<net>.<root>/.well-known/mta-sts.txt`, as `text/plain`:
+
+```text
+version: STSv1
+mode: enforce
+mx: mx.<net>.<root>
+max_age: 1209600
+```
+
+An alias zone's policy names `mx.<alias>.<root>`. `_mta-sts`'s `id` is the UTC time of the policy's last change, so it changes exactly when the policy does. A zone that turns mail off needs no step-down: its null MX ends delivery before a sender applies any policy.
+
+**The root and the platform names (D-MAILDNS-4).** These are the operators', checked by the monitor every hour:
+
+```text
+<root>                               @ TXT "v=spf1 -all"; MX 10 rpt.bringyour.com, as now
+_dmarc.<root>                        p=reject, from D-DNS-1's step 4; burner mail falls back to it until the PSL listing
+_spf.<root>                          TXT "v=spf1 ip4:<each sending address> -all": the sending addresses alone,
+                                     no include and no wider range (breakspf-2024.md)
+*._report._dmarc.rpt.bringyour.com   TXT "v=DMARC1", every network's rua authorized (RFC 9990 §4)
+o<k>.out.bringyour.com               A <its sending address>; TXT "v=spf1 a -all", new (RFC 7208 §2.3); W11
+<sending address>                    PTR o<k>.out.bringyour.com, forward-confirmed
+DS                                   at the parent, the chain 12.6's canary validates
+```
+
+**A Team custom domain: the set (D-MAILDNS-5).** The domain's own DNS host holds these. Normal mode sends the domain's mail to `mx.<net>.<root>`. Strict mode (15.4) keeps the MX host in the customer's own signed zone. The delegated names, set once, are those whose later changes are then URnetwork's own writes:
+
+| Name | Normal mode | Strict mode | Set |
+|---|---|---|---|
+| `<domain>` MX | `10 mx.<net>.<root>.` | `10 <mx>.<domain>.`, the customer's | guided, once |
+| `ur._domainkey.<domain>` | NS `ns1.<root>.`, `ns2.<root>.` | the same | delegated once; where the host refuses NS, one CNAME per selector |
+| `_dmarc.<domain>` | the Team's own TXT, with `adkim=s`; or, under Manage for me, CNAME `<acme_token>._dmarc.<net>.<root>.` | the same | guided, never weakened; or delegated once (CO-88) |
+| `_mta-sts.<domain>` | CNAME `_mta-sts.<net>.<root>.` | the same | delegated once |
+| `mta-sts.<domain>` | CNAME `mta-sts.<net>.<root>.`, weak mode for this host alone (§2.8 EX1) | A and AAAA, the lb addresses, or an ALIAS that flattens only A and AAAA (strong mode) | normal: delegated once; strict: guided |
+| `_acme-challenge.mta-sts.<domain>` | CNAME `<acme_token>.acme.<root>.` | the same | once, as every custom host's (§12.8 step 3) |
+| `_smtp._tls.<domain>` | CNAME `_smtp._tls.<net>.<root>.` | the same | delegated once |
+| `b.<domain>` | none | MX `10 <mx>.<domain>.`; TXT `v=spf1 include:_spf.<root> ~all` | strict: guided |
+| `<mx>.<domain>`, `_25._tcp.<mx>.<domain>` | none | A and AAAA, the router interfaces; TLSA `3 1 1` per receiver key, customer-signed | strict: guided (§12.8 step 4) |
+| SPF at `<domain>` | not URnetwork's: its mail's envelope is `b.<net>.<root>` | the same | a note only |
+
+Notes on the set:
+- **DKIM under `ur._domainkey`.** Selectors for the domain are `<sel>.ur`, two DNS labels. RFC 6376 §3.1 allows periods in selectors so that part of the selector namespace can be delegated. So the delegation covers URnetwork's keys alone, and a selector of another sender the Team uses, such as `s1._domainkey.<domain>`, stays the Team's. A delegation of the whole `_domainkey.<domain>` made before this entry keeps working, and the check accepts it. Where the host refuses NS at an underscore name, each selector gets its own CNAME, `<sel>.ur._domainkey.<domain>` to `<sel>._domainkey.<net>.<root>`, owed 7 days before the selector signs, as a rotation starts (§14.6).
+- **The policy host.** `mta-sts.<domain>` is a custom host of the network (§12.8), mapped to its MTA-STS system publish and served by its receivers. They order its certificate as any custom host's devices do (§13.8): in weak mode under the root's CAA, through its `_acme-challenge` CNAME; in strict mode under the Team's own pinned account. Its policy names the domain's own MX hosts, `mx.<net>.<root>` in normal mode and the strict MX hosts in strict mode, with `max_age: 86400`, so a sender that cached it holds a departed domain's mail for at most a day. `_mta-sts.<domain>` shares the network's record, whose `id` changes when any of the network's policies changes.
+- **The Team's DMARC.** It is the Team's: URnetwork's mail needs only `adkim=s` in it (§14.6). A fix never lowers `p`, `sp` or `np`, never drops a tag the Team set, and adds the network's `rua` only where the admin chooses to. The check keeps the strictest policy it has seen and notes a later, weaker one to the admins. Its prompt offers two choices (CO-87, CO-88). By default, a domain with no record gets a proposal, `v=DMARC1; p=none; adkim=s; rua=mailto:<report_token>@rpt.bringyour.com`. After 30 days of reports, an admin's device, which alone opens the sealed copies, suggests `p=quarantine`, and after 30 more `p=reject`, each only where every source in them aligns and each the admin's to approve. Or the Team chooses Manage for me, with a record already or none (below).
+
+**What the check reads (D-MAILDNS-6).** It runs on URnetwork's servers for every domain above, since phones run none and a network may have only phones (owner decision 731). Devices check their own keys, and the zone watch keeps its outside view:
+
+```text
+server    taskworker's mail-records job, for every mail-carrying zone and Team custom domain:
+            the source      a URnetwork zone's rows against the set its network's state calls for: the zone's
+                            and labels' rows, mail_network, network_verified, mail_host_key and smtp_dkim_key
+            authoritative   each running name server, ns1 and ns2 for URnetwork's zones, and for a custom
+                            domain each server its parent's delegation names, found as §13.8's walk finds them,
+                            asked with recursion off, over UDP on IPv4 and IPv6, and over TCP where an answer is
+                            truncated or past 512 bytes
+            validating      two validating resolvers URnetwork runs, Unbound at the site and on the outside
+                            monitor host (12.6), each validating from the root's trust anchor, with QNAME
+                            minimisation (RFC 9156), so the DS at the parent is checked and no third party learns
+                            a name below the zone it asks
+            sender-like     the MTA-STS policy fetched over HTTPS as a sender would fetch it; a STARTTLS handshake
+                            to each MX host through the router, its key compared with the TLSA and, for
+                            MTA-STS, its certificate's name, the session closed before MAIL, and with no
+                            receiver online read as coverage, not a fault (15.6); SPF evaluated from start to
+                            finish
+monitor   the root's and the platform's names, every hour, from the site and the outside host
+devices   ur daemon and the sdk's desktop class: a sending sidecar checks each selector it signs under, asking
+          the zone's name servers directly for the network's and its burners' selectors and its DoH resolver
+          for a custom domain's (§14.6); a receiver checks its TLSA the same way, at its start and daily; and
+          the zone watch, D-TRUST-9, reads the network's own mail names through two public resolvers every 6 h,
+          jittered, beside the CT watch
+phones    show the server's results; they run no DNS check
+never     a burner label to a public resolver: the server asks only URnetwork's name servers and resolvers for
+          it, and a device asks the name servers directly
+```
+
+**What "not set" and "wrong" mean.** For each record, at the authoritative servers:
+
+| Record | Not set | Wrong |
+|---|---|---|
+| MX | mail on with no MX, or mail off with no `MX 0 .` | an MX not the network's, another network's included, or any MX beside it |
+| SPF | no `v=spf1` record where the set has one | two records; a syntax error; over 10 lookups or 2 void lookups, counted to the end; an `all` other than the set's; addresses beyond `_spf.<root>`'s; over 450 bytes |
+| DKIM | no record at a selector a device signs under | two records; a `p=` that doesn't parse, isn't RSA-2048 or isn't the posting device's key; `t=y`; a retired selector past its 7 days |
+| DMARC | no record | two records; in a URnetwork zone any tag other than the set's; at a custom domain no `adkim=s`, or a policy weaker than the strictest seen; a `rua` without its `_report._dmarc` authorization; over 255 bytes |
+| MTA-STS | no TXT, or no policy file, where the set has one | an `id` that isn't 1 to 32 letters and digits; a fetch that fails its TLS name check or isn't `text/plain`; `mx` lines that miss a live MX; a `max_age` other than the set's |
+| TLS-RPT | no record | two records; a `rua` inside the domain it covers |
+| TLSA | no record for a live receiver key in a signed zone | no DS at the parent; a bogus chain; no record matching the key the MX serves |
+| Answers | | over 512 bytes without EDNS at a selector, `_dmarc` or an SPF name; `@`'s TXT set over 1,232 bytes; an authority or additional section on a positive answer |
+
+A record may also be `propagating`, `unreachable`, `bogus` or `by_design` (False alarms, below), or a `note`, which is advice that never prompts: a custom domain's SPF, or a `p=none` the Team keeps.
+
+**Cadence (D-MAILDNS-7).**
+
+```text
+write      after every write to a domain's mail set, §12.6's ready confirms the edges serve it; the check
+           reads the written records once their grace window has passed
+daily      every mail-carrying zone and custom domain, spread over the day
+open       Burner settings and the Team's domain settings ask for a check when they open, if the last is over
+           10 minutes old; the server answers within 10 s, or with the last result while it runs
+now        Check now, at most once a minute a network; after a Team's fix or Domain Connect's return, the
+           domain's authoritative servers every 30 s for 10 minutes, then the resolvers past the grace window
+failing    again at the end of the grace window, then 1 h, 6 h and daily after, jittered
+signals    at once, for the domain an end-to-end signal names (below)
+keys       a sending sidecar's selectors before their first use, at each dns or mail push for its zone and
+           daily; a receiver's TLSA at its start and daily
+shared     the root's and the platform's names, every hour
+managed    each Team domain under Manage for me, once a day, its ramp read from the last 30 days' reports
+```
+
+**False alarms (D-MAILDNS-8).** A prompt that fires while records propagate teaches people to ignore it, so:
+1. **Set is judged at the authoritative servers; visible, after the caches.** A record's grace window is the longer of the replaced answer's TTL and the zone's negative TTL, the smaller of its SOA minimum and the SOA's own TTL (RFC 2308 §5), capped at 24 hours. Inside it, a resolver's old answer reads `propagating`.
+2. **Agreement.** Name servers that disagree read `propagating` until the window ends. One validating resolver alone is never a failure.
+3. **Persistence.** The prompt shows only after two failing checks, at least an hour apart, both past the window. One passing check clears it.
+4. **Transport.** Timeouts, SERVFAIL and REFUSED read `unreachable`, retried with backoff, and prompt only after 6 hours. NXDOMAIN, NODATA and a wrong value are findings.
+5. **Bogus DNSSEC.** In a URnetwork zone it is an outage, which pages the rota at once (§19.8) and never prompts a person. At a custom domain it is a fault of the Team's DNS host, and it prompts the Team's admins.
+6. **One prompt per domain,** updated in place, never repeated as a reminder.
+7. **A record of brief failures.** Each check's result is kept, so failures that come and go surface on their own, as DANE's otherwise go unseen (dane-mismanagement-2022.md).
+
+**End-to-end signals (D-MAILDNS-9).** Evidence that already arrives triggers a check of the domain it names, never a prompt by itself, and nothing reads mail:
+- **DMARC aggregates.** §14.8's intake already counts them per network, day and reporter. A day with DKIM or DMARC failures for one of the network's own domains, from URnetwork's sending addresses, triggers a check.
+- **TLS reports.** Their failure types for the network's domain trigger a check of its TLSA, policy host and certificates: `tlsa-invalid`, `dnssec-invalid`, `sts-policy-fetch-error`, `sts-webpki-invalid`, `validation-failure`.
+- **Bounce codes.** A sending sidecar that meets 5.7.26, 4.7.27, 5.7.27 or 5.7.515 checks its selectors at once and asks the server for a check.
+- **The canary.** URnetwork's own test network, dark in main as D-MAIL-9's is, with mail on and a replying burner, sends each day through every sending address to URnetwork's own test mailboxes at Gmail, Outlook.com and Yahoo. It reads Authentication-Results (RFC 8601) for `spf=pass`, `dkim=pass` with the expected `header.d`, and `dmarc=pass`. It reads only its own test mail, so it proves the shared path, never a person's records.
+
+**State, events and alarms (D-MAILDNS-10).**
+
+```text
+state     mail_dns_check, a row per record a domain's set holds: network, domain, owner, type, state
+          (ok, propagating, missing, wrong, unreachable, bogus, by_design or note), a reason code, the first
+          failure, the last check and pass, the failure count, and the last fix with its time and who made it,
+          server, device or person; public DNS facts the check can't keep without; while the domain is the
+          network's, and a departed custom domain's for 90 days (§2.8 dns-1)
+events    SidecarEvent mail_records (§5.4): a domain's prompt changed, a fix was made, or a key this device
+          holds is missing or isn't its own; MailHint RECORDS (3) on the mail push topic, from the server, so a
+          network's sending and receiving sidecars check their keys and post again (15.15)
+managed   network_domain's DMARC management, off, managed or leaving, with its floor, its step and since
+          when (§2.8 api-3); the managed record (dns-1); its reports' sources (smtp-5)
+admin     each repair, each fix and each managed step or hold is an admin event (§7.11); a Team domain's prompt
+          raises one that alarms its admins, once per fault, as §13.8's CAA failure does
+alarms    the rota (§19.8): a shared name failing, or the repair breaker tripping, pages; a network's repair
+          failing twice, or a day's canary failing at one provider, warns
+```
+
+**Fixing a network's zones (D-MAILDNS-11).** What URnetwork writes, URnetwork fixes:
+- **Its own records, at once (CO-87).** A row the set calls for and the zone lacks, or holds with another value, is written again through §12.6's one transaction, as the hourly reconcile repairs edge addresses (12.7). Each repair is an admin event and shows in Burner settings' history, "Fixed by URnetwork today: TLS reports record". A row that's present but an edge doesn't serve is the edges' fault, an operators' alarm (§19.8), never a rewrite.
+- **The breaker.** If more than 50 networks, or 1% of mail-carrying networks, whichever is more, need the same repair in one pass, the pass makes none of that kind and pages the rota, since a fleet-wide difference is a fault in the writers or in the set, not drift. The rows this subsection adds come in once, by a batched one-time job, before the check repairs anything.
+- **A device's keys, by the device.** A sending sidecar whose selector a name server doesn't answer with its key posts it again through `POST /smtp/dkim-keys` before it signs, and holds a send as deferred until it is served. A receiver posts its TLSA again through `POST /dns/key-record`. The server can't post either, holding no key (R-SMTP-10), so a missing key it finds raises `MailHint{RECORDS}` to the network's devices.
+- **The person approves what replaces a key.** A device that finds another key at its own selector, a forgery or a fault, raises `mail_records` and the zone watch's alarm (EX2). It posts its own key again only after the person approves, on that device, with a preview of the record before and after.
+
+**After a restore (D-MAILDNS-12).** Postgres comes back at the dump's age, so a selector posted after the dump is gone from `smtp_dkim_key` and from the zone, and the server can't know it. Three things bring it back before any mail fails DMARC:
+1. Every sender signs only under a selector it has found served (§14.6), so none signs under a lost one.
+2. §12.6's restore step lists every RRset that differs between an edge's replaced snapshot and the restored zone. For each network whose list holds a `_domainkey` or `_25._tcp` owner, api sends `MailHint{RECORDS}` once the restore ends, and each sending or receiving sidecar checks its keys and posts again what is missing.
+3. A refresh that answers `restore_required` posts the DKIM selectors again with the mail host keys (§5.4, §19.10).
+
+**Fixing a Team custom domain (D-MAILDNS-13).** A one-time delegation, then URnetwork's own writes:
+- **Once.** An Owner or Admin opens the domain's mail in TM10. Where the domain's DNS host offers Domain Connect, Set up opens the host's consent screen for the delegated names, and the MX where the domain's mail goes to the network. Elsewhere, TM11 lists the records to copy, each with Copy, and Check now. Either way, success is what the authoritative servers answer, never the redirect (draft §8.4).
+- **After.** A selector, `_mta-sts`'s `id`, the policy and TLS-RPT change in URnetwork's zone, or in the delegated `ur._domainkey`, with no step for the Team. Only the guided records ever need the Team again: the MX, its `_dmarc` unless it chose Manage for me, strict mode's names, and in strict mode the policy host's addresses. Each one has its own prompt, Domain Connect for one write where the host offers it, else Copy and Check now.
+- **No DNS-host credential.** Neither Domain Connect's asynchronous flow nor a host's API token is used (Q-MAILDNS-13). The admin signs in at the DNS host, in the browser, and no login, token or session reaches URnetwork.
+
+**Domain Connect (D-MAILDNS-13).**
+
+```text
+template   provider id bringyour.com, service id mail, shown as "URnetwork mail"; merged in the public
+           templates repository (K-113) and taken by each DNS host's onboarding (K-114); signed: its public key
+           at _dck1.bringyour.com (W11), the private key in vault for api alone; the synchronous flow alone
+delegate   ur._domainkey NS ns1.<root>, ns2.<root>, where the host takes NS, which the protocol leaves
+           optional (draft §6.2); _mta-sts CNAME _mta-sts.%net%.<root>; _smtp._tls CNAME _smtp._tls.%net%.<root>;
+           _acme-challenge.mta-sts CNAME %acme%.acme.<root>; in normal mode mta-sts CNAME mta-sts.%net%.<root>
+mx         @ MX 10 mx.%net%.<root>, offered only in normal mode and only where it replaces no MX of another
+           service, or the admin chooses to replace it, which the consent screen shows
+dmarc      _dmarc TXT "v=DMARC1; p=none; adkim=s; rua=mailto:%tok%@rpt.bringyour.com", applied only where the
+           domain has no _dmarc record, never over one (CO-87)
+managed    _dmarc CNAME %acme%._dmarc.%net%.<root>, for Manage for me, replacing the Team's TXT there, which the
+           consent screen shows (CO-88)
+no SPF     no SPF record, as the draft advises (§9.4); URnetwork's mail needs none at the domain
+apply      POST /network/dns/connect {domain, groups} (Network class, DNS permission, Team): api checks that the
+           domain is the caller's network's and verified, finds its DNS host from _domainconnect.<domain> and the
+           host's settings, fills every variable from its own rows, never the caller's, signs, and answers the
+           apply URL; the app opens it in the system browser, where the admin signs in at the host and approves
+           a consent screen that names each record, underscore names included (draft §11.3)
+verify     the authoritative servers every 30 s for 10 minutes, then the resolvers (Cadence, above)
+record     an admin event: the domain, the groups and the time
+```
+
+**Manage for me (CO-88; D-MAILDNS-17, D-MAILDNS-18).** The owner, 2026-12-08: "I want to make dmarc management have an option "manage for me" at the prompt, and then the right thing just happens automatically on schedule without any user input". A Team domain's DMARC prompt in TM10 offers two choices, whether the domain has a record or not: Step up with my approval, the default (CO-87's item 4), and Manage for me. Manage for me delegates `_dmarc.<domain>` to URnetwork once. From then on URnetwork runs the policy on a schedule and asks nothing. Its details are the designer's (Q-MAILDNS-18 to Q-MAILDNS-22):
+
+```text
+take       at the admin's Manage for me, api first writes the managed record, <acme_token>._dmarc.<net>.<root>
+           TXT, from the domain's policy as the check last read it; then _dmarc.<domain> becomes a CNAME to it,
+           through Domain Connect's managed group where the host offers it, the consent screen showing the
+           Team's TXT it replaces, else as a record to copy in TM11 with Check now; the check confirms the CNAME
+           at the domain's authoritative servers, so the domain is never without a policy
+start      the floor: the Team's policy at that moment, its p, sp and np, or p=none where it had none; an old
+           pct below 100 becomes RFC 9989's t=y on the same p, the first step dropping t=y; the managed record
+           keeps the Team's own rua and ruf, adds the network's token to rua, and sets adkim=s (§14.6)
+window     each day, the last 30 days of the domain's aggregate reports, a month a step as RFC 9989 §7.4 gives
+enough     reports on at least 14 of those days, from at least 2 reporters, covering at least 100 messages;
+           with less, the step holds, "Waiting for enough reports"
+failing    a source, a sending /24 or /48 the reports name, whose messages that fail DMARC, aligned DKIM and
+           aligned SPF both failing, number at least 10 in the window and at least 0.5% of the domain's
+           messages, not counting those its reporter marks forwarded or mailing_list (RFC 9990)
+step up    after 30 days at a step, with enough reports and no failing source: none to quarantine, then
+           quarantine to reject; sp and np follow p, unless the floor's were stricter
+hold       while a source fails, the step stays; one that starts failing after a step holds the new step, and
+           the ramp never steps back (below)
+floor      no write ever sets p, sp or np below the floor, and leaving keeps the step reached
+history    each step and each hold, with its cause, in TM10's history, "Stepped up to quarantine: 30 days of
+           reports, all signed", "Holding at quarantine: 210 unsigned messages last month from
+           203.0.113.0/24", each an admin event, with no prompt and no approval
+```
+
+**Why a new failing source holds the step and never steps it back** (the designer's reading of CO-88). A source that starts failing after a step is as likely someone forging the domain, whom the stricter policy now stops, as a sender the Team forgot. Stepping back would reopen the domain to the forger, and a ramp that moves both ways can swing with each new source. Holding keeps the floor and the step. A forgotten sender's mail stays quarantined or rejected until it is signed, and the history names its source, so the Team can sign that mail, or leave Manage for me and set any policy itself.
+
+**Leaving, and a CNAME removed** (D-MAILDNS-18):
+
+```text
+leave      an admin's Stop managing in TM10: the step freezes, and TM11 shows the record the Team now hosts in
+           the CNAME's place, the step reached with the Team's own tags, with Check now; the managed record keeps
+           answering, frozen, until the check finds the Team's own record at _dmarc, then a day for caches,
+           then goes
+removed    a CNAME gone without Stop managing, past the check's two failures an hour apart: the Team's own
+           record there, or a CNAME to anywhere else, ends Manage for me as leaving does, the history saying so;
+           no record there shows TM10's DMARC prompt again, with both choices, while the managed record answers
+           its last step for 90 days, and a CNAME put back in that time resumes the ramp where it was
+departure  a domain that leaves the network keeps its managed record answering its last step for 90 days (When
+           a custom domain leaves, below)
+```
+
+**Reports.** The managed record's `rua` names the network's report token at `rpt.bringyour.com`, as every network's `_dmarc` does, authorized by the existing `*._report._dmarc.rpt.bringyour.com` (§14.6). §14.8's intake parses these reports as it parses every aggregate: within its bounds, from reporters whose DKIM verifies, each report once, its raw bytes sealed to the network mail key for 30 days. For a managed domain alone it also keeps each row's source as a /24 or /48, with its count, its DMARC, DKIM and SPF results and the reporter's override reason, for 60 days, which the ramp reads (§2.8 smtp-5). So URnetwork learns which addresses send mail as the Team's domain, how much, and whether that mail passes, by day and reporter. It never learns a message, subject, recipient or body. The Team's own `rua` addresses keep receiving their copies.
+
+**Burners need none of this.** Their DMARC is `p=reject` from the label's draw, in URnetwork's own zone (D-MAILDNS-2).
+
+**When a custom domain leaves (D-MAILDNS-16).** A domain the Team removes, or that §7.6's daily recheck drops, keeps safe answers at URnetwork's names until the Team's records are gone:
+- `ur._domainkey.<domain>` answers no selector.
+- The policy host serves `mode: none` with a new `id` for a day, the domain's `max_age`, then nothing (RFC 8461 §8.3).
+- The check watches the domain's records for 90 days, telling the admins which records to remove.
+- A domain under Manage for me keeps its managed record answering its last step for 90 days, and its CNAME is among the records to remove.
+- Every target sits under the network's own label, never reassigned (D-DNS-2), so no other network ever answers a dangling name.
+
+**The prompt (UI-49; D-MAILDNS-14).** It shows when a fix needs the person, in Burner settings, B21, for a network's zones, and in the Team's domain settings, TM10, for a custom domain. A line at the top of Burner's home opens B21, beside the indexer's status (CO-87), and TM9's domain row opens TM10. Each follows the copy rules: a headline, a few points and one action, saying plainly what the fix does and that nothing else changes; a key does one thing (UI-36, UI-43). Its states:
+
+| State | When | It shows | Its action |
+|---|---|---|---|
+| hidden | every record ok, or a failure not yet past the persistence rule | "Your mail records are set", with when they were last checked | Check now, a text button |
+| fix | a fix this person may make on this device | what's wrong in a line, what the fix changes in a line | Fix, which opens B22: what changes, then approve |
+| another device | a key only another device holds, and that device hasn't posted it | "Open sidecar on sam-laptop", and that mail still arrives | none |
+| ask an admin | the person may not fix it: on a Team, anyone but an Owner or Admin (Q-UI-8) | the fault, and who can fix it | none |
+| checking | after a fix, until the authoritative servers agree | "Checking your mail records…", with each record's progress | none |
+| ours | an operators' fault, or a repair the rota is on | "We're fixing a problem on our side. Nothing for you to do." | none |
+
+**Every surface (D-MAILDNS-15).**
+- **The apps and ur.io.** B21 and B22 in Burner; TM10 and TM11 in Account › Team; ur.io's web app the same, in the same sections (Q-UI-22).
+- **The CLI.** `ur mail records [--network <n>] [--check]` prints each domain's records and their states. `ur mail records fix [--dry-run] [--yes]` gathers the fixes into one preview and asks one approval on /dev/tty, "Apply these 2 fixes? [y/N]", No by default, as `ur doctor` does (DESIGN-COMPUTE.md §38.16). Without a terminal it changes nothing unless `--yes`, which is refused to a caller with a harness process among its ancestors. A Team domain's fix prints the records to copy, or the Domain Connect link to open in a browser.
+- **`ur status` and `ur doctor`.** `ur status` adds one line while a fix needs the person, "Mail records: 1 fix · ur mail records fix". `ur doctor` names that as data, not its own: "data, not doctor's: ur mail records fix".
+- **Agents.** No MCP tool or agent fixes mail records. `dns_records` still lists them.
+- **Phones.** They show everything. They start a fix that is a server write, a Domain Connect flow or a copy; a key only the device that holds it posts.
+
+**Abuse (D-MAILDNS-16).** No fix points a name at another network:
+- A repair writes only its network's own zone, from that network's own state.
+- A device posts only its own attested key, under its own network.
+- Domain Connect's variables and the records to copy come from api's rows for a domain verified to the caller's network, never from the caller.
+- A custom domain whose records point at another network's names reads `wrong`, and its fix offers this network's names only once the domain is verified to it.
+- A name whose mail belongs to another network, such as an alias released under DESIGN-NAMES.md's S6, keeps the mail-off set, and no fix turns its mail on.
+- A managed DMARC record sits under the network's own label, keyed by the domain's own token, so no other network's ramp ever answers for the domain.
+
+**Who sees what.**
+- **URnetwork's servers** read DNS, which is public, and what they already keep: §14.8's aggregate counts, §14.4's send results and `SmtpOutcome`'s reply codes. They add `mail_dns_check`, public facts about the records, and, for a Team domain under Manage for me, its senders' /24s or /48s with their counts and results. Nothing reads mail, or a report's content beyond those.
+- **A Team domain's DNS host and its parents** see URnetwork's authoritative queries for its mail names (§2.8 ext-16), and through Domain Connect the template and its values, the `_dmarc` CNAME of Manage for me among them, which the Team's admin applies in their own account.
+- **Public resolvers** see a device's zone watch ask for the network's own mail names, never a burner label (ext-3).
+- **The canary's mailboxes** see only URnetwork's own test mail.
+- **A compelled operator** can fake the check's result. The devices' zone watch, through public resolvers, is the outside view (§2.8 EX2, D-TRUST-9).
+
+### Changes to the current text
+
+This entry adds one subsection to DESIGN.md, 15.9.1, and edits DESIGN.md around it. The edits are §2.8's rows, D-TRUST-9, the `SidecarEvent` kinds and the restore's refresh in §5.4, the domain rule in §7.6, §12's set, routes and lint, §13.8's custom domains, §14.6's records and alignment, the report intake's rows in §14.8, §14.11 and §14.14, §15's tables, `SidecarMail` in §18.5, §19's writers, alerts and restore, §22's tests and the registers. It also edits DESIGN-COMPUTE.md's owner statements and Appendices D and F, and adds two rows to Appendix K, which follow in their own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The DESIGN.md items quote DESIGN.md as entries 6, 8 and 9 leave it, the only earlier entries that change it, none of them in a place this entry changes. The DESIGN-COMPUTE.md items quote it with entries 1 to 10 folded in. Each quote occurs once in its document. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in each document's order.
+
+#### DESIGN.md: the front matter
+
+1. **DESIGN.md How to review, the codes.** Replace:
+
+```text
+SMTP §14, MAIL §15, MCP §16,
+```
+
+with:
+
+```text
+SMTP §14, MAIL and MAILDNS §15, MCP §16,
+```
+
+2. **DESIGN.md How to review, the fault schedules.** Replace:
+
+```text
+FS-1 to FS-150 (fault schedules, §22.8)
+```
+
+with:
+
+```text
+FS-1 to FS-151 (fault schedules, §22.8)
+```
+
+#### §2
+
+3. **DESIGN.md §2.8, EX2.** Replace:
+
+```text
+- **EX2.** Forged TLSA, CAA, MX, DKIM or MTA-STS records in URnetwork-signed zones ([owner decision 69](#od-69)); zone watch (D-TRUST-9).
+```
+
+with:
+
+```text
+- **EX2.** Forged TLSA, CAA, MX, DKIM or MTA-STS records in URnetwork-signed zones ([owner decision 69](#od-69)), and in the names a Team custom domain delegates to them for its mail, `ur._domainkey`, `_mta-sts`, `_smtp._tls`, in normal mode `mta-sts`, and `_dmarc` for a domain under Manage for me, whose policy then covers mail URnetwork doesn't send (§15.9.1); and a faked result of the mail records check, which URnetwork runs (§15.9.1); zone watch (D-TRUST-9).
+```
+
+4. **DESIGN.md §2.8, the list's version.** Replace:
+
+```text
+# metadata_list.yml v79; v7 was updated
+```
+
+with:
+
+```text
+# metadata_list.yml v80; v7 was updated
+```
+
+5. **DESIGN.md §2.8, the version note.** After the line that starts `# lease keeps the listener's ticket_key, a random 32-byte MAC key it was given.`, add:
+
+```text
+# v80, updated for CO-86 and CO-87 (DESIGN-SECOND-PASS.md entry 11, §15.9.1), adds dns-1's mail_dns_check, the mail
+# records check's state for each record of a mail domain's set, public DNS facts, and the delegated name a Team
+# domain's DKIM now takes, ur._domainkey.<domain>; api-3's network_domain gains its mail delegation's state and its
+# DNS host's Domain Connect provider id, and its DMARC management under Manage for me (CO-88), whose record dns-1
+# serves and whose reports' sources, as /24s or /48s with their counts and results, smtp-5 keeps 60 days in
+# smtp_dmarc_source; smtp-6's lookup at each GET /network/dns reads the check's state; ext-3 names the devices' key
+# checks and the zone watch's cadence; and ext-16 is new: the DNS hosts of Team domains, and the registries above
+# them, which see URnetwork's queries for the domains' mail names and Domain Connect's template.
+```
+
+6. **DESIGN.md §2.8, api-3.** Replace:
+
+```text
+verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01);
+```
+
+with:
+
+```text
+verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1);
+```
+
+7. **DESIGN.md §2.8, dns-1's store.** Replace:
+
+```text
+dns_restore_incident, dns_canary_verdict, dns_ns; Redis {dns}serial:<root>;
+```
+
+with:
+
+```text
+dns_restore_incident, dns_canary_verdict, dns_ns, mail_dns_check; Redis {dns}serial:<root>;
+```
+
+8. **DESIGN.md §2.8, dns-1's delegated zones.** Replace:
+
+```text
+each Team network's delegated _domainkey.<domain> apexes (§14.6; owner decision 623),
+```
+
+with:
+
+```text
+each Team network's delegated ur._domainkey.<domain> apexes, or a _domainkey.<domain> one delegated before §15.9.1 (§14.6; owner decision 623),
+```
+
+9. **DESIGN.md §2.8, dns-1's sees.** Replace:
+
+```text
+each NS's state, stopped time and reason; each network's report token, public in _dmarc
+```
+
+with:
+
+```text
+each NS's state, stopped time and reason; each network's report token, public in _dmarc; for each record of each mail domain's set, a URnetwork zone's or a Team custom domain's (§15.9.1), the mail records check's state, a reason code, the first failure, the last check and pass, the failure count, and the last fix with its time and who made it (server, device or person), public DNS facts, a replying burner's label only as the zone already holds it; and each Team domain's managed DMARC record under Manage for me, at <acme_token>._dmarc.<net>.<root> (§15.9.1)
+```
+
+10. **DESIGN.md §2.8, dns-1's ttl.** Replace:
+
+```text
+NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row
+```
+
+with:
+
+```text
+NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row; mail_dns_check rows while their domain is the network's, and a departed custom domain's for 90 days; a managed DMARC record while managed, then until the check finds the CNAME gone, at most 90 days
+```
+
+11. **DESIGN.md §2.8, smtp-5's store.** Replace:
+
+```text
+  store: smtp_complaint (with sealed_report), smtp_dmarc_daily
+```
+
+with:
+
+```text
+  store: smtp_complaint (with sealed_report), smtp_dmarc_daily, smtp_dmarc_source
+```
+
+12. **DESIGN.md §2.8, smtp-5's sees.** Replace:
+
+```text
+sealed report copies, only of reports at a network's own token, none of <root>'s, whose counts are split by header_from's label
+```
+
+with:
+
+```text
+sealed report copies, only of reports at a network's own token, none of <root>'s, whose counts are split by header_from's label; for a Team domain under Manage for me, each aggregate row's source as its /24 or /48, with its message count, its DMARC, DKIM and SPF results and alignment, and the reporter's override reason, which its ramp reads (§15.9.1)
+```
+
+13. **DESIGN.md §2.8, smtp-5's ttl.** Replace:
+
+```text
+sealed copies 30 d (owner decision 78); Received IPs, other third-party IPs and bodies never stored
+```
+
+with:
+
+```text
+sealed copies 30 d (owner decision 78); Received IPs, other third-party IPs and bodies never stored, but a managed Team domain's report sources, as /24s or /48s, 60 d (§15.9.1)
+```
+
+14. **DESIGN.md §2.8, smtp-6.** Replace:
+
+```text
+by api's own lookup of <sel>._domainkey.<domain>, whether a Team custom domain answers each of its published selectors, which the read lists as owed CNAMEs until it does and never stores (owner decision 656)
+```
+
+with:
+
+```text
+by api's own lookup of <sel>.ur._domainkey.<domain>, or of <sel>._domainkey.<domain> under a delegation made before §15.9.1, whether a Team custom domain answers each of its published selectors, which the read lists as owed CNAMEs until it does (owner decision 656), the mail records check keeping each selector's state since the second pass (dns-1's mail_dns_check; §15.9.1)
+```
+
+15. **DESIGN.md §2.8, ext-3.** Replace:
+
+```text
+  why: reception-time evidence for §15.5's labels (D-MAIL-14), independent MX checks (TL3) and the zone watch (§14.4, D-TRUST-9)
+```
+
+with:
+
+```text
+  why: reception-time evidence for §15.5's labels (D-MAIL-14), independent MX checks (TL3), the zone watch (§14.4, D-TRUST-9), every 6 h and only of the network's own mail names, never a burner label, and a sender's check of a custom domain's selectors (§14.6, §15.9.1)
+```
+
+16. **DESIGN.md §2.8, ext-16.** After:
+
+```text
+  why: the mail breakers' SNDS measure (§21.5, D-ABUSE-2; owner decision 611)
+  ttl: Microsoft's
+  owner: §21.5
+```
+
+add:
+
+```text
+ext-16:
+  service: the DNS hosts of Team custom domains, and the registries above them
+  store: external
+  sees: URnetwork's authoritative queries, from the site, for a Team domain's mail names (its MX, ur._domainkey selectors, _dmarc, _mta-sts, mta-sts, _smtp._tls and, in strict mode, its MX hosts, their TLSA and b.<domain>), daily and after a fix; through Domain Connect, the signed template URnetwork mail and its values, Manage for me's _dmarc CNAME among them, which the Team's admin applies in their own account at the host, never a credential of theirs (§15.9.1)
+  why: the mail records check and its fix for Team custom domains (CO-86, CO-87)
+  ttl: the host's and the registries'
+  owner: §15.9.1
+```
+
+17. **DESIGN.md §2.14, D-TRUST-9.** Replace:
+
+```text
+watch their zone's records through two public resolvers, alarming on changes they did not request ([owner decision 98](#od-98)), on the hosts that run D-TLS-8's CT watch:
+```
+
+with:
+
+```text
+watch their zone's records through two public resolvers every 6 h, jittered, and at each `MailHint{RECORDS}`, alarming on changes they did not request and on a key at one of their own selectors that isn't theirs ([owner decision 98](#od-98)), reading the network's own mail names and never a burner label, beside the server's mail records check, whose result the watch's outside view keeps honest (§15.9.1), on the hosts that run D-TLS-8's CT watch:
+```
+
+#### §5 and §7
+
+18. **DESIGN.md §5.4, the `SidecarEvent` kinds.** Replace:
+
+```text
+	                             // SHA-256; mail_receiver_alarm: D-MAIL-15's and D-MAIL-17's (§15); bridge_alarm
+```
+
+with:
+
+```text
+	                             // SHA-256; mail_receiver_alarm: D-MAIL-15's and D-MAIL-17's (§15); mail_records:
+	                             // a mail domain's prompt changed, a fix was made, or a key this device holds is
+	                             // missing from DNS or not its own (§15.9.1); bridge_alarm
+```
+
+19. **DESIGN.md §5.4, Refresh.** Replace:
+
+```text
+then its mail host keys, TLS endpoints and push token (§19.10).
+```
+
+with:
+
+```text
+then its mail host keys, its DKIM selectors, TLS endpoints and push token (§19.10, §15.9.1).
+```
+
+20. **DESIGN.md §7.6, Domains.** Replace:
+
+```text
+rechecked daily, dropped after 7 failed days, one network per domain;
+```
+
+with:
+
+```text
+rechecked daily, dropped after 7 failed days, one network per domain, its mail records checked beside it by §15.9.1's check, which never drops a domain;
+```
+
+#### §12
+
+21. **DESIGN.md §12.1, the scope.** Replace:
+
+```text
+§13 owns certificates and CAA, §14 and §15 mail record content,
+```
+
+with:
+
+```text
+§13 owns certificates and CAA, §14 and §15 mail record content, §15.9.1 the mail records check and its fixes,
+```
+
+22. **DESIGN.md §12.5, the label's draw.** Replace:
+
+```text
+writes the label's 12.7 set with mail off, null MX at `@` and `*`, `v=spf1 -all` at `@` and the strict `_dmarc`,
+```
+
+with:
+
+```text
+writes the label's 12.7 set with mail off, null MX and `v=spf1 -all` at `@` and `*`, and the strict `_dmarc` with `psd=n` (§15.9.1),
+```
+
+23. **DESIGN.md §12.6, dns.yml's delegated zones.** Replace:
+
+```text
+delegated: Team customers' _domainkey.<domain> zones   # v1 (§14.6); not roots
+```
+
+with:
+
+```text
+delegated: Team customers' ur._domainkey.<domain> zones, and _domainkey.<domain> ones delegated before §15.9.1
+                                # v1 (§14.6); not roots
+```
+
+24. **DESIGN.md §12.6, dns.yml's TTLs.** Replace:
+
+```text
+ttl: {challenge: 60, edge: 60, mx: 300, mx_host: 300, tlsa: 300, mail_policy: 3600, caa: 3600,
+```
+
+with:
+
+```text
+ttl: {challenge: 60, edge: 60, mx: 300, mx_host: 300, tlsa: 300, mail_policy: 3600, dkim: 3600, caa: 3600,
+```
+
+25. **DESIGN.md §12.6, dns.yml's answers.** After the line that starts `any: minimal                    # RFC 8482`, add:
+
+```text
+minimal_responses: yes          # a positive answer carries no authority or additional section, so a 2,048-bit
+                                # DKIM selector fits in 512 bytes without EDNS (§15.9.1)
+```
+
+26. **DESIGN.md §12.7, SPF at `@` and `*`.** Replace:
+
+```text
+@                  TXT "v=spf1 -all"                                              §14.6
+```
+
+with:
+
+```text
+@, *               TXT "v=spf1 -all"                                              §14.6; * from §15.9.1
+```
+
+27. **DESIGN.md §12.7, `mx`'s SPF.** After the line that starts `mx                 A, AAAA: healthy router interfaces (12.6)`, add:
+
+```text
+mx                 TXT "v=spf1 -all"                                              §15.9.1; mail on
+```
+
+28. **DESIGN.md §12.7, `b`.** Replace:
+
+```text
+b                  MX 10 mx.<net>.<root>; TXT "v=spf1 include:_spf.<root> -all"   §14.6; mail on
+```
+
+with:
+
+```text
+b                  MX 10 mx.<net>.<root>; TXT "v=spf1 include:_spf.<root> ~all"   §14.6; mail on
+```
+
+29. **DESIGN.md §12.7, `_dmarc`.** Replace:
+
+```text
+_dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; adkim=s; aspf=s;
+```
+
+with:
+
+```text
+_dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s; aspf=s;
+```
+
+30. **DESIGN.md §12.7, the selectors.** Replace:
+
+```text
+<sel>._domainkey   TXT DKIM per sending sidecar; writer /smtp/dkim-keys; rotation  §14.6
+```
+
+with:
+
+```text
+<sel>._domainkey   TXT "v=DKIM1; k=rsa; p=<base64 RSA-2048 SPKI>", one record, per  §14.6
+                   sending sidecar; writer /smtp/dkim-keys; rotation
+```
+
+31. **DESIGN.md §12.7, a replying burner's copy.** Replace:
+
+```text
+<blabel>           a copy of *'s MX, A, AAAA, written in the same journal         D-DNS-11
+```
+
+with:
+
+```text
+<blabel>           a copy of *'s MX, TXT, A, AAAA, written in the same journal    D-DNS-11
+```
+
+32. **DESIGN.md §12.7, `_mta-sts` and `_smtp._tls`.** Replace:
+
+```text
+_mta-sts           TXT "v=STSv1; id=<n>"                                          §15; mail on, verified
+_smtp._tls         TXT "v=TLSRPTv1; rua=mailto:<report_token>@rpt.bringyour.com"  §15
+```
+
+with:
+
+```text
+_mta-sts           TXT "v=STSv1; id=<the policy's UTC change time>"               §15; mail on, verified
+_smtp._tls         TXT "v=TLSRPTv1; rua=mailto:<report_token>@rpt.bringyour.com"  §15; mail on;
+                   writer POST /mail/enable (§15.9.1)
+<acme_token>._dmarc  TXT a Team domain's DMARC policy under Manage for me, its    §15.9.1
+                   _dmarc CNAMEd here: "v=DMARC1; p=<step>; sp=<step>; adkim=s; rua=mailto:
+                   <report_token>@rpt.bringyour.com[,the Team's own]"; writer the ramp (CO-88)
+```
+
+33. **DESIGN.md §12.7, the draw's set.** Replace:
+
+```text
+; from M5 a label's draw writes this set with mail off, the null MX at @ and *, @'s SPF and _dmarc, in the
+```
+
+with:
+
+```text
+; from M5 a label's draw writes this set with mail off, the null MX and SPF at @ and *, and _dmarc, in the
+```
+
+34. **DESIGN.md §12.7, aliases' and scopes' DMARC.** Replace:
+
+```text
+; DESIGN-DEFER.md's dns-scope-mta-sts entry)
+```
+
+with:
+
+```text
+; DESIGN-DEFER.md's dns-scope-mta-sts entry); an alias's _dmarc carries psd=n as the label's does, a scope's
+; carries no psd tag, the network being its organization, and a scope's set holds its own _smtp._tls (§15.9.1)
+```
+
+35. **DESIGN.md §12.7, the lint.** Replace:
+
+```text
+- **Lint.** No journal row commits a CNAME beside other data at one owner, system records included (RFC 2181 §10.1).
+```
+
+with:
+
+```text
+- **Lint.** No journal row commits a CNAME beside other data at one owner, system records included (RFC 2181 §10.1). Nor does one commit a second `v=spf1` or `v=DMARC1` record at an owner, a system `_dmarc` that differs from 15.9.1's set, an SPF record past 10 lookups or 2 void lookups, counted to the end, or a user TXT write that would take the TXT set at `@` past 1,000 bytes, so the set with its signature stays under the edge's 1,232 (§15.9.1).
+```
+
+36. **DESIGN.md §12.8, `GET /network/dns`.** Replace:
+
+```text
+each custom domain's owed DKIM CNAMEs, name and target, by api's own lookup at each read of whether the domain answers each published selector, never stored (§14.6; [owner decision 656](#od-656)) |
+```
+
+with:
+
+```text
+each custom domain's owed DKIM CNAMEs, name and target, by api's own lookup at each read of whether the domain answers each published selector (§14.6; [owner decision 656](#od-656)); and each mail domain's records with the mail records check's state, a fresh check run first where the last is over 10 minutes old, and a custom domain's delegation and records to copy (§15.9.1) |
+```
+
+37. **DESIGN.md §12.8, the Domain Connect route.** After the row that starts `` | `POST /network/dns/label-reclaim` | Network, DNS permission | after a Postgres restore only: ``, add:
+
+```text
+| `POST /network/dns/connect` | Network, DNS permission; Team only | `{domain, groups}`: for a domain verified to the caller's network, api finds the domain's DNS host from its `_domainconnect` record, fills the template's variables from its own rows, never the caller's, signs, and answers the apply URL of §15.9.1's Domain Connect template, which the app opens in the system browser; an admin event records the domain, the groups and the time; a host without Domain Connect answers `unsupported`, and the app offers records to copy |
+| `POST /network/dns/dmarc-manage` | Network, DNS permission; Team only | `{domain, manage}`: Manage for me (§15.9.1; CO-88). On, for a domain verified to the caller's network, api writes the managed record at `<acme_token>._dmarc.<net>.<root>` from the domain's current policy, its floor, and answers the `_dmarc` CNAME to apply, by the template's managed group or as a record to copy; off freezes the step and answers the record the Team hosts in the CNAME's place; each an admin event |
+```
+
+38. **DESIGN.md §12.8, custom domains' mail.** Replace:
+
+```text
+mail uses MX `mx.<net>.<root>`, §14.6's selectors (CNAMEd or delegated to `dns`) and the customer's `_dmarc` with `adkim=s`.
+```
+
+with:
+
+```text
+mail uses MX `mx.<net>.<root>`, §14.6's selectors (delegated to `dns` under `ur._domainkey`, or CNAMEd) and the customer's `_dmarc` with `adkim=s`, and §15.9.1's set: `_mta-sts` and `_smtp._tls` CNAMEd to the network's, `_dmarc` too under Manage for me, and `mta-sts.<domain>`, a custom host that maps to the network's MTA-STS system publish and that its receivers certify and serve, weak mode in normal mode and strong in strict, all delegated once, through Domain Connect where the domain's DNS host offers it, else by records to copy, and checked by §15.9.1's check.
+```
+
+39. **DESIGN.md §12.11, D-DNS-11.** Replace:
+
+```text
+**D-DNS-11 (proposed).** A `<blabel>` with any child owner carries an explicit copy of the wildcard's MX, A and AAAA,
+```
+
+with:
+
+```text
+**D-DNS-11 (proposed).** A `<blabel>` with any child owner carries an explicit copy of the wildcard's MX, TXT, A and AAAA,
+```
+
+40. **DESIGN.md §12.14, Provides.** Replace:
+
+```text
+`model.DnsSyncEdgeRecords`, which api calls after each accepted delta or projection, and taskworker's hourly reconcile of edge address records (12.7);
+```
+
+with:
+
+```text
+`model.DnsSyncEdgeRecords`, which api calls after each accepted delta or projection, and taskworker's hourly reconcile of edge address records (12.7); the mail records check and its repairs, `POST /network/dns/connect` and the delegated `ur._domainkey.<domain>` zones (§15.9.1);
+```
+
+41. **DESIGN.md §12.14, Tables.** Replace:
+
+```text
+`network_dns_zone` (with a zone suspension's reason and until, and its `report_token`, unique, §14.6),
+```
+
+with:
+
+```text
+`network_dns_zone` (with a zone suspension's reason and until, and its `report_token`, unique, §14.6), `mail_dns_check` (§15.9.1's state, a row per record of a mail domain's set),
+```
+
+42. **DESIGN.md §12.14, §22's tests.** Replace:
+
+```text
+and the TLSA and DKIM selectors of sidecars revoked after it gone from both NS once api's replay ends (M7, M9).
+```
+
+with:
+
+```text
+and the TLSA and DKIM selectors of sidecars revoked after it gone from both NS once api's replay ends (M7, M9); and §15.9.1's check: each kind's set, no alarm while records propagate, URnetwork's repairs and the breaker, and selectors posted after a dump back before any send (FS-151).
+```
+
+43. **DESIGN.md §12.16, Phasing.** Before the line that starts `- **Deferred:** DESIGN-DEFER.md holds an entry for each Later item, linked above, and for [this section's v1 set](DESIGN-DEFER.md#dns-v1)`, add:
+
+```text
+- **Second pass** (DESIGN-SECOND-PASS.md entry 11, after version 0): §15.9.1's rows, the wildcard's SPF, `mx`'s, `psd=n`, `b`'s `~all`, `_smtp._tls`'s writer, the selectors' form and TTL and minimal answers, added to every zone once by a batched job; the mail records check and its repairs; `POST /network/dns/connect` and the delegated `ur._domainkey` zones (§15.17).
+```
+
+#### §13 and §14
+
+44. **DESIGN.md §13.8, custom domains.** Replace:
+
+```text
+certs walks the whole discovery chain and publishes §12.8's canary CAA
+```
+
+with:
+
+```text
+The network's receivers certify and serve `mta-sts.<domain>`, its MTA-STS policy host, as any custom host's devices do, under its MTA-STS system publish rather than a publish grant (§15.9.1). certs walks the whole discovery chain and publishes §12.8's canary CAA
+```
+
+45. **DESIGN.md §14.6, the HELO names.** After the line that starts `o<k>.out.bringyour.com         A    <sending address>, whose PTR is this name`, add:
+
+```text
+o<k>.out.bringyour.com         TXT  "v=spf1 a -all"                     ; warpctl (§19 W11); HELO's SPF (RFC 7208 §2.3)
+```
+
+46. **DESIGN.md §14.6, Alignment.** Replace:
+
+```text
+- **Alignment (D-SMTP-5).** SPF never aligns (`-all` on the header domain `<net>.<root>`; the envelope domain `b.<net>.<root>` passes SPF), so on shared sending addresses only strict DKIM alignment stops network A passing DMARC as `From: x@B.<root>`. `_dmarc.<root>` is strict too, since burner domains have no `_dmarc` and receivers fall back to it (RFC 7489 §6.6.3).
+```
+
+with:
+
+```text
+- **Alignment (D-SMTP-5).** SPF never aligns (`-all` on the header domain `<net>.<root>` and, from §15.9.1, on `*` and so every burner name; the envelope domain `b.<net>.<root>` passes SPF, its record ending `~all`, so a forwarder's SPF failure softfails and DMARC still judges the aligned DKIM, RFC 9989 §7.1), so on shared sending addresses only strict DKIM alignment stops network A passing DMARC as `From: x@B.<root>`. `_dmarc.<root>` is strict too, since burner domains have no `_dmarc` and receivers that follow RFC 7489 fall back to it (RFC 7489 §6.6.3); a receiver that follows RFC 9989 walks up instead to `_dmarc.<net>.<root>`, whose `psd=n` makes the network its own organizational domain, so both hold burner mail to the same strict policy (§15.9.1).
+```
+
+47. **DESIGN.md §14.6, DKIM.** Replace:
+
+```text
+Signing is relaxed/relaxed, no `l=`, oversigned From, `x=` 7 days, plus a second signature over only `from:date:message-id:x-ur-ref:feedback-id`, which survives reports that mask recipients.
+```
+
+with:
+
+```text
+Signing is relaxed/relaxed, no `l=`, oversigned From, `x=` 7 days, plus a second signature over only `from:date:message-id:x-ur-ref:feedback-id`, which survives reports that mask recipients. Every sender signs only under a selector it has found served with its key: the network's and its burners' asked of the zone's name servers directly, never a public resolver, a custom domain's as below, before the selector's first use, at each `dns` or `mail` push for its zone and daily; one it doesn't find it posts again and holds its sends as deferred until it is served, so a selector lost to a Postgres restore never signs (§15.9.1). A selector's record is `v=DKIM1; k=rsa; p=<base64 SPKI>`, one record, with dns.yml's `dkim` TTL (§12.6).
+```
+
+48. **DESIGN.md §14.6, Team custom domains.** Replace:
+
+```text
+its `_domainkey` delegated to §12 or CNAMEd per selector to `<net>.<root>`, its `_dmarc` at `adkim=s` (§2.8 EX2). The sidecar signs only under a selector the domain answers:
+```
+
+with:
+
+```text
+its DKIM delegated to §12 as `ur._domainkey.<domain>`, under selectors `<sel>.ur` (RFC 6376 §3.1), so another sender's selectors at the domain stay the customer's, or CNAMEd per selector, `<sel>.ur._domainkey.<domain>` to `<sel>._domainkey.<net>.<root>`, a `_domainkey` delegation made before §15.9.1 still accepted, its `_dmarc` at `adkim=s` (§2.8 EX2), and the rest of its mail set §15.9.1's. The sidecar signs only under a selector the domain answers:
+```
+
+49. **DESIGN.md §14.6, a custom domain's selector lookup.** Replace:
+
+```text
+it takes a new selector into use only once its own DoH lookup of `<sel>._domainkey.<domain>` returns its key
+```
+
+with:
+
+```text
+it takes a new selector into use only once its own DoH lookup of `<sel>.ur._domainkey.<domain>`, or of `<sel>._domainkey.<domain>` under a delegation made before §15.9.1, returns its key
+```
+
+50. **DESIGN.md §14.8, burners' reports.** Replace:
+
+```text
+A burner's reports reach its network's own token once the PSL listing lands (14.6); before it, a network has its burners' counts and no sealed copy of their aggregates.
+```
+
+with:
+
+```text
+A burner's reports reach its network's own token once the PSL listing lands (14.6); before it, a network has its burners' counts and no sealed copy of their aggregates from a receiver that follows RFC 7489, while one that follows RFC 9989 sends them to the network's own token already, its tree walk ending at the network's `psd=n`, and they are sealed as the network's own are (§15.9.1).
+```
+
+51. **DESIGN.md §14.8, a managed domain's reports.** Replace:
+
+```text
+The row keeps §2.8 smtp-5's fields; the last-hop Received IP and time serve the join only.
+```
+
+with:
+
+```text
+The row keeps §2.8 smtp-5's fields; the last-hop Received IP and time serve the join only. For a Team domain under Manage for me, the intake also keeps each aggregate row's source as its /24 or /48, with its count, its DMARC, DKIM and SPF results and the reporter's override reason, in `smtp_dmarc_source` for 60 days, which the domain's ramp reads; it keeps them only for a domain that api's rows show managed by the network whose token the report reached (§15.9.1).
+```
+
+52. **DESIGN.md §14.11, D-SMTP-10.** Replace:
+
+```text
+and recipients, third-party IPs, subjects, bodies, report plaintext
+```
+
+with:
+
+```text
+and recipients, third-party IPs, a managed Team domain's report sources aside (§15.9.1), subjects, bodies, report plaintext
+```
+
+53. **DESIGN.md §14.14, the tables.** Replace:
+
+```text
+`smtp_dmarc_daily` (13 months; per network, day, reporter, header_from and `report_id`, so each report counts once);
+```
+
+with:
+
+```text
+`smtp_dmarc_daily` (13 months; per network, day, reporter, header_from and `report_id`, so each report counts once); `smtp_dmarc_source` (60 days; for a Team domain under Manage for me, per network, domain, day, reporter and source /24 or /48: its count, its DMARC, DKIM and SPF results and the reporter's override reason; §15.9.1);
+```
+
+#### §15
+
+54. **DESIGN.md §15.2, the requirements.** After the row that starts `| R-MAIL-18 | On Community, mail and its addresses live only in the network's current store,`, add:
+
+```text
+| R-MAILDNS-1 | Every mail domain a network's mail uses carries the email-security records it needs, set correctly: DMARC, DKIM, SPF and the others, MX, MTA-STS, TLS-RPT and DANE's TLSA | CO-86: "we need to make sure we set the dmarc, dkim, spf and other emails security fields correctly in the user network dns" |
+| R-MAILDNS-2 | It covers burners, every other address in the network's own zones, and Team custom domains | CO-86: "For emails set up with burner"; CO-87: "Also Team custom domains" |
+| R-MAILDNS-3 | A regular check reads those records | CO-86, UI-49: "There should be a regular check for these settings" |
+| R-MAILDNS-4 | When a record isn't set, the person sees a prompt in Burner's settings, which a tap fixes | UI-49: "if they are not set, we should show a prompt tot he user in their burner settings to tap to fix" |
+| R-MAILDNS-5 | A Team custom domain's prompt sits in the Team's domain settings, and its fix stays one tap after a one-time delegation | CO-87; derived: DNS hosted elsewhere |
+| R-MAILDNS-6 | The check prompts only on a real fault, never on a record still propagating | derived: a prompt that fires while records propagate is ignored later |
+| R-MAILDNS-7 | No check, fix or report reads mail; servers see only DNS, which is public, and counts they already keep | the directive; I-2 |
+| R-MAILDNS-8 | No fix points a name at another network, and none weakens a Team's own DMARC policy | derived: abuse; a Team's policy covers mail URnetwork doesn't send (CO-87) |
+| R-MAILDNS-9 | Mail keeps passing DMARC through a Postgres restore: keys posted after the dump are back before anything signs under them | derived: §19.10 |
+| R-MAILDNS-10 | Phones show the results; checks run, and keys are posted, where the resolvers and the keys are | derived: [owner decision 731](#od-731) |
+| R-MAILDNS-11 | A Team's DMARC can be left to URnetwork: "Manage for me" at the prompt, after which the right policy follows on a schedule, with no input | CO-88: "I want to make dmarc management have an option "manage for me" at the prompt, and then the right thing just happens automatically on schedule without any user input" |
+```
+
+55. **DESIGN.md §15.5, the MTA-STS policy.** Replace:
+
+```text
+- **MTA-STS** (M8; verified networks, [owner decision 96](#od-96)). Once every receiver holds a §13 certificate, receivers serve the `mode: enforce` policy at `mta-sts.<net>.<root>` as a system publish
+```
+
+with:
+
+```text
+- **MTA-STS** (M8; verified networks, [owner decision 96](#od-96)). Once every receiver holds a §13 certificate, receivers serve the policy at `mta-sts.<net>.<root>`, `version: STSv1`, `mode: enforce`, `mx: mx.<net>.<root>` (an alias zone's `mx.<alias>.<root>`) and `max_age: 1209600`, the `_mta-sts` record's `id` the policy's UTC change time, and a Team custom domain's at `mta-sts.<domain>` with its own MX hosts and `max_age: 86400` (§15.9.1), as a system publish
+```
+
+56. **DESIGN.md §15.9, Records.** Replace:
+
+```text
+**Records** are §12.7's rows marked §15, outside the user's quota: the wildcard MX `*.<net>.<root>` → `mx.<net>.<root>` covers every burner label, with 15.5's TLSA, and alias zones and Team scopes repeat both with their own `mx` host.
+```
+
+with:
+
+```text
+**Records** are §12.7's rows marked §15, outside the user's quota: the wildcard MX `*.<net>.<root>` → `mx.<net>.<root>` covers every burner label, with 15.5's TLSA and the wildcard's SPF `-all`, and alias zones and Team scopes repeat them with their own `mx` host; 15.9.1 gives each kind of domain's whole set and its check.
+```
+
+57. **DESIGN.md §15.9, App seams.** Replace:
+
+```text
+and `GetReceiverCoverage()` (§18.5).
+```
+
+with:
+
+```text
+and `GetReceiverCoverage()` (§18.5), and `GetMailRecords` and `FixMailRecords` (15.9.1).
+```
+
+58. **DESIGN.md §15.9, the new subsection.** After the paragraph that starts `**App seams (§18).**`, add the heading below, and under it the body of "To become DESIGN.md §15.9.1" above, from its paragraph that starts `**Scope (CO-86, CO-87; D-MAILDNS-1).**` to its end:
+
+```text
+
+#### 15.9.1 Mail records: set, checked, and fixed with a tap
+```
+
+59. **DESIGN.md §15.11, alternatives.** After the row that starts `| Mail only on the receiver, other devices reading none until a store indexer |`, add:
+
+```text
+| URnetwork's own records fixed on the person's tap | the person sees each change | a record stays broken, and spoofing protection with it, until someone taps | not taken (CO-87) |
+| The check on devices alone, by the zone watch | no server state | phones and phone-only networks unchecked; no state across checks | not taken (D-MAILDNS-6) |
+| Public resolvers asked from the server | a view from outside | a third party sees every network's mail names, burner labels included | not taken (Q-MAILDNS-5) |
+| A Team domain's whole `_domainkey` delegated | one NS record | takes over every other sender's selectors at the domain | not taken: `ur._domainkey` (Q-MAILDNS-9) |
+| A Team's `_dmarc` delegated to URnetwork by CNAME as the only way | URnetwork steps the policy up itself | URnetwork sets the policy for mail it doesn't send, for every Team | taken as the Team's choice, Manage for me, beside step up with approval (CO-87, CO-88) |
+| A managed ramp that steps back when a new source fails | a forgotten sender's mail flows again | reopens the domain to a forger; the ramp swings with each new source | not taken (Q-MAILDNS-20) |
+| URnetwork rewriting a managed Team's own TXT at its DNS host | no delegation | a stored credential that can rewrite the Team's zone | not taken (Q-MAILDNS-18) |
+| A managed ramp run on an admin's device from the sealed reports | URnetwork learns no sources | an admin's device must be online, against "without any user input" (CO-88) | not taken (Q-MAILDNS-22) |
+| Domain Connect's asynchronous flow, or a DNS host's API token | later fixes at the Team's own DNS too | a stored credential that can rewrite the Team's zone; a registration with each host | not taken (Q-MAILDNS-13) |
+| A commercial service that signs in to the DNS host | about 60 hosts | a third party acts with the Team's DNS login | rejected (Q-MAILDNS-13) |
+| BIMI | a logo in some inboxes | an Internet-Draft; needs a mark and a VMC or CMC; brands mail a burner shouldn't | not taken |
+| Ed25519 DKIM alone | small keys | Ed25519-only mail failed at Gmail and Microsoft (dns-fragility-email-auth-2026.md) | not taken |
+```
+
+60. **DESIGN.md §15.12, the decisions.** After the paragraph that starts `**D-MAIL-22 (proposed).** The receiver serves a paired device's mail as remote mail`, add:
+
+```text
+
+**D-MAILDNS-1 (decided; CO-87).** Burners and every other address in a network's own zones, on every tier, and Team custom domains get the full set of email-security records, checked and fixed with a tap; the root's and the platform's names are the operators' (15.9.1). *Why:* CO-86; the owner's answer, "Also Team custom domains" (CO-87).
+
+**D-MAILDNS-2 (proposed).** A network's zones hold 15.9.1's set, which §12.7's rows write: SPF `-all` at `*` and at `mx` beside `@`'s; `psd=n` in a label's and an alias's `_dmarc`; `~all` at `b`; `_smtp._tls` written by `POST /mail/enable` and gone with mail; a selector's record `v=DKIM1; k=rsa; p=…`, one record, with a 3600 s TTL and minimal answers; a replying burner's label copying `*`'s TXT; and the MTA-STS policy `mode: enforce`, `mx` from the live MX, `max_age: 1209600`, its `id` the policy's UTC change time. A batched one-time job adds the new rows to every zone. *Why:* a forged envelope from any burner name then fails SPF (weak-links-2021.md); RFC 9989's tree walk stops at the network; forwarded mail keeps its aligned DKIM pass (RFC 9989 §7.1); TLS-RPT had no writer; small answers avoid temporary errors (dns-fragility-email-auth-2026.md).
+
+**D-MAILDNS-3 (proposed).** Burner mail meets one strict policy under both kinds of receiver: one that follows RFC 7489 falls back to `_dmarc.<root>`, strict until the PSL listing, and one that follows RFC 9989 walks to `_dmarc.<net>.<root>` and stops at its `psd=n`. Alignment stays strict until §14.6's cut-over, and burners' aggregates reach `root@rpt.bringyour.com` or, after a tree walk, the network's own token, sealed to it (15.9.1). *Why:* until both kinds agree that `<net>.<root>` is an organizational domain, relaxed alignment would let one network align with another (§14.6).
+
+**D-MAILDNS-4 (proposed).** The root's and the platform's names are the operators': `_spf.<root>` lists the sending addresses alone; each HELO name gets `v=spf1 a -all` beside its A record (§19's W11); `_dmarc.<root>` holds `p=reject`, which burner mail falls back to until the PSL listing; and the monitor checks them every hour and pages, never prompting a person (15.9.1). *Why:* RFC 7208 §2.3; they serve every network, so only the rota can fix them.
+
+**D-MAILDNS-5 (proposed).** A Team custom domain's set is 15.9.1's. Delegated once: DKIM under `ur._domainkey.<domain>` by NS, else a CNAME per selector `<sel>.ur`; `_mta-sts` and `_smtp._tls` by CNAME to the network's; and `mta-sts.<domain>`, a custom host the receivers serve, weak in normal mode and strong in strict. Guided: its MX, its own `_dmarc` with `adkim=s`, and strict mode's names. Its policy's `max_age` is 86400. *Why:* RFC 6376 §3.1 lets a selector subtree be delegated, so another sender's selectors stay the Team's; most custom domains are unsigned, where DANE doesn't apply (RFC 7672 §2.2.1), so MTA-STS is their only TLS enforcement; a day bounds the harm of a departure.
+
+**D-MAILDNS-6 (proposed).** The check runs on URnetwork's servers for every mail domain. It reads each record at the source, at each authoritative name server, over UDP on IPv4 and IPv6 and over TCP for large answers, through two validating resolvers URnetwork runs with QNAME minimisation, and as a sender would, fetching the policy and making a STARTTLS handshake. Devices check their own keys at the name servers directly; the zone watch keeps its outside view every 6 h; phones only show; no burner label reaches a public resolver (15.9.1). *Why:* phones run nothing, and a network may have only phones ([owner decision 731](#od-731)); redundancy hides lame and stale servers (lame-delegations-2020.md); a public resolver asked for a burner's label would learn it.
+
+**D-MAILDNS-7 (proposed).** The check runs after each write once its grace window passes; daily; when the settings open, if the last is over 10 minutes old; at Check now; after a fix, every 30 s for 10 minutes at the authoritative servers; at the end of a failure's window, then 1 h, 6 h and daily; at an end-to-end signal; and the shared names every hour (15.9.1). *Why:* a fix should show within minutes, and a healthy domain costs one check a day.
+
+**D-MAILDNS-8 (proposed).** A prompt shows only after two failing checks at least an hour apart, both past the grace window, the longer of the replaced answer's TTL and the negative TTL, capped at 24 h. Name servers that disagree read `propagating`; one resolver alone is never a failure; transport errors read `unreachable` for 6 h; bogus DNSSEC in a URnetwork zone pages and never prompts; and there is one prompt per domain, updated in place (15.9.1). *Why:* about 2.25% of resolvers are sticky and about 10% follow the parent's TTL (dns-ttl-2019.md); a prompt during propagation teaches people to ignore it.
+
+**D-MAILDNS-9 (proposed).** DMARC aggregates, TLS reports, the bounce codes 5.7.26, 4.7.27, 5.7.27 and 5.7.515, and a daily canary from URnetwork's own test network to its own test mailboxes at three providers trigger a check of the domain they name, never a prompt by themselves; nothing reads mail (15.9.1). *Why:* they catch what DNS alone can't (dmarc-reporting-2023.md); the directive.
+
+**D-MAILDNS-10 (proposed).** The check keeps `mail_dns_check`, a row per record of a mail domain's set, public DNS facts (§2.8 dns-1). It raises the `SidecarEvent` `mail_records`, `MailHint{RECORDS}` and admin events, a Team domain's alarming its admins once per fault, and §19.8's alarms (15.9.1). *Why:* the persistence rule and a phone's view need state across checks.
+
+**D-MAILDNS-11 (proposed; its repair at once decided by the owner, CO-87).** URnetwork writes again, at once, a record of its own that a network's zone lacks or holds wrong, each repair an admin event, unless more than 50 networks, or 1% of them, need the same repair in one pass, when it makes none of that kind and pages the rota. A record present but unserved is the edges' fault, never rewritten. A device posts its own key again before it signs. The person approves, with a preview, only a key that replaces another at the device's own selector (15.9.1). *Why:* notified owners fixed 3.3% to 10% (lazy-gatekeepers-2502.08240.md, mta-sts-deployment-2025.md); the breaker keeps a fault in the writers from spreading; URnetwork holds no key (R-SMTP-10).
+
+**D-MAILDNS-12 (proposed).** After a Postgres restore, every sender signs only under a selector it has found served; api sends `MailHint{RECORDS}` to each network whose restore listing names a `_domainkey` or `_25._tcp` owner; and a refresh answering `restore_required` posts the DKIM selectors again with the mail host keys (15.9.1). *Why:* a selector posted after the dump is otherwise gone until its 90-day rotation, and every reply under it fails strict DMARC.
+
+**D-MAILDNS-13 (proposed; its DMARC proposal decided by the owner, CO-87).** A Team domain is fixed by a one-time delegation, then by URnetwork's own writes: through Domain Connect's synchronous flow, a signed template with the groups delegate, mx and dmarc, by `POST /network/dns/connect`, its variables from api's rows, verified at the authoritative servers and never by the redirect; else by records to copy and Check now. No DNS-host credential reaches URnetwork. By default a domain with no DMARC record gets `p=none` with reports, then steps to `quarantine` and `reject` that an admin approves, or the Team chooses Manage for me (D-MAILDNS-17); no fix weakens the Team's policy (15.9.1). *Why:* draft-ietf-dconn-domainconnect-04 §8.4, §9.4 and §11.3; a Team's DMARC covers mail URnetwork doesn't send.
+
+**D-MAILDNS-14 (proposed; its line on Burner's home decided by the owner, CO-87).** The prompt shows when a fix needs the person: in Burner settings (DESIGN-UI.md's B21) for a network's zones, with a line on Burner's home that opens it, and in the Team's domain settings (TM10) for a custom domain. Its states are hidden, fix, another device, ask an admin, checking and ours; Owners and Admins fix, and others see who can (Q-UI-8); each state is a headline, a few points and one action (15.9.1). *Why:* UI-49; UI-43's minimal messages; UI-36.
+
+**D-MAILDNS-15 (proposed).** `ur mail records` shows each domain's records and their states, and `ur mail records fix` gathers the fixes into one preview and one approval, as `ur doctor` does; `ur status` names a fix the person owes, and `ur doctor` names it as data; no MCP tool or agent fixes; phones and ur.io show results and start fixes, but post no key they don't hold (15.9.1). *Why:* a fix changes the network's mail for everyone, so it is the person's act; DESIGN-COMPUTE.md §38.16's pattern.
+
+**D-MAILDNS-16 (proposed).** No fix points a name at another network: a repair writes only the network's own zone, from its own state; a device posts only its own key; and a Team domain's targets come from api's rows for a domain verified to the caller's network. A domain that leaves keeps safe answers, its policy `mode: none` for a day, and is watched for 90 days; a name whose mail is another network's keeps mail off (15.9.1). *Why:* dangling records stay exploitable for years (dangling-dns-2016.md, lame-delegations-2020.md); DESIGN-NAMES.md's S6.
+
+**D-MAILDNS-17 (proposed; its option asked for by the owner, CO-88).** A Team domain's DMARC prompt offers Manage for me beside step up with approval, whether the domain has a record or not. `_dmarc.<domain>` is delegated once, by CNAME to `<acme_token>._dmarc.<net>.<root>`, through Domain Connect or copied. Then each day, from the last 30 days' reports, URnetwork steps the policy from the Team's own, or `p=none`, to quarantine and then reject, after 30 days at a step with enough reports and no failing source. It holds while a source fails, never steps back, never goes below the floor, and writes each step and hold to the history and an admin event, with no prompt (15.9.1). *Why:* CO-88: "the right thing just happens automatically on schedule without any user input"; RFC 9989 §7.4's month a step; a new failure is as likely a forger as a forgotten sender.
+
+**D-MAILDNS-18 (proposed).** An admin leaves Manage for me at any time: the step freezes, and the Team hosts its record again in the CNAME's place, the managed record answering, frozen, until the check finds it. A CNAME removed without leaving ends management where the Team's own record or another CNAME replaced it, and otherwise brings the prompt back while the managed record answers for 90 days. For a managed domain alone, §14.8's intake keeps each report row's source as a /24 or /48 with its counts and results, 60 days, and never content (15.9.1). *Why:* no domain is left without a policy, and the ramp needs its sources and nothing more.
+```
+
+61. **DESIGN.md §15.13, the questions.** After the paragraph that starts `**Q-MAIL-13.** Cross-cutting (§2.8 EX3, §21.9).`, add:
+
+```text
+
+**Q-MAILDNS-1.** Does 15.9.1 cover only burner addresses, or Team custom-domain mail too? *Options:* (a) burners only, every record in URnetwork's own zones; (b) Team custom domains too, whose DNS is usually hosted elsewhere. *Recommendation:* (a). **Decided by the owner 2026-12-08 (CO-87):** (b), "Also Team custom domains". *Residual:* none.
+
+**Q-MAILDNS-2.** When the check finds a record URnetwork writes missing or wrong in a network's zone, does URnetwork fix it at once, or wait for the person's tap? *Options:* (a) fix it at once, record the fix in the settings' history, and prompt only when a fix needs the person; (b) prompt, and fix on the person's tap; (c) fix it at once and notify the person each time. *Recommendation:* (a): the records are URnetwork's to write, so a tap adds no decision, and a broken record weakens spoofing protection while it waits; (b) leaves it broken until someone taps, and (c) notifies people about things they needn't act on. **Decided by the owner 2026-12-08 (CO-87, item 2):** (a), "Fix at once (Recommended)". *Residual:* none.
+
+**Q-MAILDNS-3.** Where does the prompt show? *Options:* (a) in Burner settings, with one line at the top of Burner's home that opens it, beside the indexer's status; (b) in Burner settings alone; (c) as (a), plus a phone notification when a fix first needs the person. *Recommendation:* (a): few people open settings, and the top of Burner's home is where UI-1 put the indexer's status; (c) adds a notification for something seldom needed. **Decided by the owner 2026-12-08 (CO-87, item 3):** (a), "Settings + home line (Recommended)". *Residual:* none.
+
+**Q-MAILDNS-4.** A Team's custom domain has no DMARC record: what does its fix propose? *Options:* (a) the Team's own record at `p=none`, with reports to the network's token, then after 30 days a suggested step to `quarantine` and after 30 more to `reject`, each only where the reports show only aligned mail and each approved by an admin; (b) `p=reject` at once; (c) a one-time CNAME of `_dmarc` to URnetwork, which steps the policy up itself as the reports allow; (d) only pointing out that it's missing. *Recommendation:* (a): RFC 9989 §7.4's ramp finds the Team's other senders before it rejects their mail; (b) may reject that mail; (c) gives URnetwork lasting control of a policy that covers mail it doesn't send; (d) leaves the domain open to spoofing. **Decided by the owner 2026-12-08 (CO-87, item 4):** (a), "Start gently, step up (Recommended)". The owner then added (c) as the Team's other choice at the prompt, "Manage for me" (CO-88; D-MAILDNS-17). *Residual:* none.
+
+**Q-MAILDNS-5.** Where does the check's view of the world come from? *Options:* (a) each authoritative server, two validating resolvers URnetwork runs with QNAME minimisation, and the devices' zone watch through public resolvers for the network's own names; (b) public resolvers asked from the server; (c) devices alone. *Answer:* (a): (b) shows a third party every network's mail names, burner labels included, and (c) leaves phone-only networks unchecked. *Decider:* peer review.
+
+**Q-MAILDNS-6.** Does the wildcard get an SPF record? *Options:* (a) `*` TXT `v=spf1 -all`, which burner names and every copy of `*` take; (b) none, DMARC covering the header From. *Answer:* (a): a forged envelope from a burner name otherwise finds no SPF at all, and some receivers judge the envelope alone (weak-links-2021.md); a lookup of `_dmarc`, `_mta-sts` or `_smtp._tls` under a burner name discards it as another protocol's record. *Decider:* peer review.
+
+**Q-MAILDNS-7.** How does `b`'s SPF record end? *Options:* (a) `~all`; (b) `-all`, as now. *Answer:* (a): with `-all` a receiver may reject a forwarder's SPF failure before DMARC sees the aligned DKIM pass (RFC 9989 §7.1), and DMARC still rejects a forged From. *Decider:* peer review.
+
+**Q-MAILDNS-8.** Does each network's `_dmarc` carry `psd=n` now, before the PSL listing? *Options:* (a) yes, at labels and aliases, and none at scopes; (b) not until the listing. *Answer:* (a): a receiver that follows RFC 9989 then ends its tree walk at the network, and one that follows RFC 7489 ignores the tag, so strict alignment holds in both. *Decider:* peer review.
+
+**Q-MAILDNS-9.** Where does a Team domain delegate its DKIM? *Options:* (a) `ur._domainkey.<domain>` by NS, with selectors `<sel>.ur`, else a CNAME per selector; (b) `_domainkey.<domain>` whole, as now; (c) a CNAME per selector alone. *Answer:* (a): (b) takes over every other sender's selectors at the domain, and (c) owes a new record at every rotation; RFC 6376 §3.1 allows a delegated selector subtree. A `_domainkey` delegation made before stays accepted. Its change to [owner decision 623](#od-623) was accepted by the owner 2026-12-08 (CO-87, item 5: "Accept both (Recommended)"). *Decider:* peer review.
+
+**Q-MAILDNS-10.** Do Team custom domains get MTA-STS? *Options:* (a) yes: `_mta-sts` CNAMEd to the network's, and `mta-sts.<domain>` a custom host the receivers serve, with a day's `max_age`; (b) no, as Team scopes have none ([owner decision 715](#od-715)). *Answer:* (a): a scope sits in URnetwork's signed zone, where DANE holds, but most custom domains are unsigned, so MTA-STS is their only TLS enforcement (RFC 7672 §2.2.1; extended-hello-2023.md). *Decider:* peer review.
+
+**Q-MAILDNS-11.** Does the server keep the check's results? *Options:* (a) yes, a row per record, public DNS facts; (b) no, a lookup at each read, as [owner decision 656](#od-656) has it for custom domains' selectors. *Answer:* (a): two failures an hour apart, and a phone's view, need state across checks. Its change to [owner decision 656](#od-656) was accepted by the owner 2026-12-08 (CO-87, item 5: "Accept both (Recommended)"). *Decider:* peer review.
+
+**Q-MAILDNS-12.** What stops a fault in the writers from repairing many zones wrongly? *Options:* (a) a breaker: when more than 50 networks, or 1% of them, need the same repair in one pass, none of that kind is made and the rota is paged; (b) nothing. *Answer:* (a). *Decider:* peer review.
+
+**Q-MAILDNS-13.** How does a fix reach DNS hosted elsewhere? *Options:* (a) Domain Connect's synchronous flow, else records to copy; (b) also its asynchronous flow, or a host's API token, kept by URnetwork; (c) a commercial service that signs in to the DNS host. *Answer:* (a): (b) keeps a stored credential that can rewrite the Team's zone, and (c) puts a third party inside the Team's DNS account. *Decider:* peer review.
+
+**Q-MAILDNS-14.** Is there a canary message? *Options:* (a) URnetwork's own test network sends one each day through every sending address to its own test mailboxes at Gmail, Outlook.com and Yahoo, reading only its own mail; (b) none. *Answer:* (a): it proves the shared path end to end and reads nothing of anyone's. *Decider:* peer review.
+
+**Q-MAILDNS-15.** Who may fix? *Options:* (a) on a Team, Owners and Admins, others seeing the state and who can fix it (Q-UI-8), and on a personal network its owner's devices; (b) any member. *Answer:* (a). *Decider:* peer review.
+
+**Q-MAILDNS-16.** What happens to a custom domain that leaves? *Options:* (a) safe answers at URnetwork's names, its policy `mode: none` for a day, and the check watching it 90 days, telling the admins what to remove; (b) the answers stop at once. *Answer:* (a). *Decider:* peer review.
+
+**Q-MAILDNS-17.** What are the check's numbers? *Options:* (a) a grace window of the longer of the old TTL and the negative TTL, capped at 24 h; two failures an hour apart; `unreachable` for 6 h; 10 minutes between checks on open; (b) a fixed hour after any change. *Answer:* (a): it follows each record's own TTL. *Decider:* peer review.
+
+**Q-MAILDNS-18.** How does Manage for me take a Team domain's DMARC policy? *Options:* (a) a one-time CNAME of `_dmarc.<domain>` to `<acme_token>._dmarc.<net>.<root>`, whose record URnetwork then writes; (b) an NS delegation of `_dmarc.<domain>`; (c) URnetwork rewriting the Team's own TXT at its DNS host at each step. *Answer:* (a), the designer's choice: every DNS host takes a CNAME, and Domain Connect requires it of every host, while NS is optional there (draft §6.2); (c) needs a stored credential for the Team's DNS (Q-MAILDNS-13). The target sits under the network's own label, keyed by the domain's token, so it is unique and never reused. *Decider:* peer review.
+
+**Q-MAILDNS-19.** When does a managed ramp step up? *Options:* (a) after 30 days at a step, with reports on at least 14 of them from at least 2 reporters covering at least 100 messages, and no failing source, a /24 or /48 whose DMARC failures number at least 10 and at least 0.5% of the domain's messages, those its reporter marks forwarded or mailing_list aside; (b) after 14 days at a step, on the same evidence; (c) once 99% of the domain's mail passes, whatever its sources. *Answer:* (a), the designer's choice: RFC 9989 §7.4 gives a month a step, the owner's own 30 days (CO-87, item 4); two reporters keep one receiver's gap from moving the policy; a rule per source finds a sender the Team forgot, which (c)'s overall rate hides when the Team's main mail is large; and RFC 9990's override reasons keep forwarded and list mail, which breaks on the way, from holding the ramp for good. *Decider:* peer review.
+
+**Q-MAILDNS-20.** What does a managed ramp do when a source starts failing after a step? *Options:* (a) hold the step, never stepping back; (b) step back, never below the policy the Team started from. *Answer:* (a), the designer's reading of CO-88: a new failing source is as likely a forger the stricter policy now stops as a sender the Team forgot; stepping back would reopen the domain to the forger, and a ramp that moves both ways swings with each new source. The history names the source, so the Team can sign its mail or leave Manage for me. *Decider:* peer review.
+
+**Q-MAILDNS-21.** What happens when the CNAME is removed without Stop managing? *Options:* (a) after the check's two failures, the Team's own record or another CNAME there ends Manage for me as leaving does, and no record there brings the prompt back while the managed record answers its last step for 90 days, a CNAME put back resuming the ramp; (b) the managed record stops at once. *Answer:* (a), the designer's choice: a removal by mistake loses nothing for 90 days, and (b) would leave resolvers that cached the CNAME with no policy. *Decider:* peer review.
+
+**Q-MAILDNS-22.** What does URnetwork keep from a managed domain's reports, and where does the ramp run? *Options:* (a) on URnetwork's servers, from each row's source as a /24 or /48 with its counts and results, kept 60 days; (b) the same, with full source addresses; (c) on an admin's device, from the sealed copies, URnetwork keeping only today's counts. *Answer:* (a), the designer's choice: the owner asked that "the right thing just happens automatically on schedule without any user input" (CO-88), which (c) can't promise, since it needs an admin's device online; a /24 or /48 is all the ramp needs, where (b) keeps more. Reports carry no content, and their raw bytes stay sealed to the network (§14.8). *Decider:* peer review.
+```
+
+62. **DESIGN.md §15.15, Provides.** Replace:
+
+```text
+- **Provides:** the `mail` component (15.5-15.10, with mail, burner, vault, coverage and one-time-code APIs for §16 and §18);
+```
+
+with:
+
+```text
+- **Provides:** the `mail` component (15.5-15.10, with mail, burner, vault, coverage and one-time-code APIs for §16 and §18); the mail records check, its repairs, prompts and fixes (15.9.1);
+```
+
+63. **DESIGN.md §15.15, `MailHint`.** Replace:
+
+```text
+`kind` is `MailHintKind` RECEIVER_NEEDED (2), `host` `mx` or `mx.<scope>`; DEPOSIT (1) stays reserved and is never sent,
+```
+
+with:
+
+```text
+`kind` is `MailHintKind` RECEIVER_NEEDED (2), `host` `mx` or `mx.<scope>`, or RECORDS (3), `host` empty, which has each sending and receiving sidecar check its own keys in DNS and post again any that is missing (15.9.1); DEPOSIT (1) stays reserved and is never sent,
+```
+
+64. **DESIGN.md §15.15, the routes.** Replace:
+
+```text
+`POST` and `DELETE /mail/direct-mx` (Network class, Admin role, Team only, an I-8 outward action; 15.4).
+```
+
+with:
+
+```text
+`POST` and `DELETE /mail/direct-mx` (Network class, Admin role, Team only, an I-8 outward action; 15.4). `GET /mail/records` (Client class) answers the mail records check's state for each of the network's mail domains, `?check=1` running a check first where the last is over 10 minutes old; `POST /mail/records/check` (Client class) runs one now, at most once a minute a network; `POST /mail/records/repair` (Client class, for those who may fix, 15.9.1) writes now what the set calls for and the zone lacks, never more than `POST /mail/enable` would write; `POST /network/dns/connect` is §12.8's (15.9.1).
+```
+
+65. **DESIGN.md §15.15, the tables.** After the line that starts `mail_direct_mx(network_id, receiver_sidecar_id, address, state, verify_time)`, add:
+
+```text
+mail_dns_check(network_id, domain, owner, rrtype, state, reason, first_fail_time, last_check_time, last_pass_time,
+  fail_count, fixed_time, fixed_by) -- the mail records check (15.9.1): a row per record of a mail domain's set, a
+--   URnetwork zone's or a Team custom domain's; state ok, propagating, missing, wrong, unreachable, bogus, by_design
+--   or note; fixed_by server, device or person; while the domain is the network's, a departed custom domain's 90 days
+```
+
+66. **DESIGN.md §15.15, §22's tests.** Replace:
+
+```text
+and burners' records and missing MTA-STS, an MTA-STS-only listed operator's burner mail labeled "validated" on a basis citing no MTA-STS (FS-13, FS-33, FS-39, FS-47),
+```
+
+with:
+
+```text
+and burners' records and missing MTA-STS, an MTA-STS-only listed operator's burner mail labeled "validated" on a basis citing no MTA-STS (FS-13, FS-33, FS-39, FS-47), and the mail records check, its repairs and the breaker and a restore's selectors (FS-151),
+```
+
+67. **DESIGN.md §15.16, the risks.** After the row that starts `| A LAN host attacks submission or IMAP (`, add:
+
+```text
+| The check prompts while records propagate, and people learn to ignore it | Medium | Medium | the grace window, two failures an hour apart, agreement between servers (D-MAILDNS-8); one prompt per domain |
+| A fault in the writers or the set repairs many zones wrongly | Low | High | the breaker pages and repairs none of that kind past 50 networks or 1% (D-MAILDNS-11); every repair an admin event |
+| A Team's delegation gives URnetwork lasting control of its DKIM keys at `ur._domainkey`, its MTA-STS and, in normal mode, its policy host | Medium | High | disclosed (§2.8 EX2); targets under the network's own label, never reused; the zone watch; the Team takes any name back by changing its record |
+| A custom domain's delegated names dangle after it leaves | Medium | Medium | safe answers, the policy at `mode: none` for a day, the check watching 90 days and telling the admins what to remove (D-MAILDNS-16) |
+| Domain Connect's onboarding stalls at the DNS hosts | High | Low | records to copy and Check now; the burner half never waits (K-113, K-114) |
+| A verifier mishandles a two-label selector, `<sel>.ur` | Low | Medium | RFC 6376 §3.1 allows it; MAILDNS-12's live leg at Gmail, Outlook.com and Yahoo; a CNAME per selector as the fallback |
+| A compelled operator fakes the check's result | Low | High | the devices' zone watch through public resolvers (D-TRUST-9); EX2 |
+| A day's `max_age` lets someone who blocks a Team domain's policy fetch for a day downgrade its mail | Low | Medium | DANE where the Team's zone is signed; TLS reports; the day bounds a departure's harm too |
+| Manage for me gives URnetwork a Team domain's DMARC policy, which covers mail URnetwork doesn't send | Medium | High | the Team's choice, which it can leave at any time; never below its floor; a hold on any failing source; the history and an admin event at every write; disclosed (§2.8 EX2) |
+| A forwarder, a mailing list or a forgotten sender holds a managed ramp for months | Medium | Low | the reporters' override reasons set forwarded and list mail aside; the history names the source; a hold weakens nothing |
+| A compelled operator sets a managed domain's policy to `none`, or to `reject` too early | Low | High | the devices' zone watch through public resolvers; EX2; every write in the history and the admin events |
+```
+
+68. **DESIGN.md §15.17, Phasing.** Before the line that starts `- **Ordering:** team B builds mail and burner after M2`, add:
+
+```text
+- **Second pass** (DESIGN-SECOND-PASS.md entry 11, after version 0; CO-86 to CO-88): 15.9.1 in four steps: the set's new rows, added to every zone by a batched one-time job; the check, its state, repairs, events and alarms, with B21, B22, `GET /mail/records` and `ur mail records`; the devices' key checks, `MailHint{RECORDS}` and the restore's recovery; then Team custom domains, by records to copy first, with Manage for me (CO-88), and Domain Connect once its template and the DNS hosts' onboarding clear (K-113, K-114), which the burner half never waits for.
+```
+
+#### §18, §19 and §22
+
+69. **DESIGN.md §18.5, `SidecarMail`.** After the line that starts `type SidecarMailPlaceCallback connect.ApiCallback[*SidecarMailPlace]`, add:
+
+```text
+func (self *SidecarMail) GetMailRecords(check bool, callback SidecarMailRecordsCallback) // the mail records
+	// check's state for each of the network's mail domains and the fixes this person may make here (§15.9.1);
+	// check asks for a new check where the last is over 10 minutes old
+func (self *SidecarMail) FixMailRecords(preview bool, callback SidecarMailRecordsCallback) // preview: the fixes
+	// and what each changes, nothing written; else, once the person approved on this device: URnetwork's repair
+	// (POST /mail/records/repair), this device's keys posted again, a key that replaces another only after its own
+	// approval; for a Team domain, the Domain Connect URL to open or the records to copy (§15.9.1)
+type SidecarMailRecords struct { // json in the C ABI and js
+	Domains []*SidecarMailDomain
+	Fixes   []string // FixMailRecords' preview: each fix in words, then the records before and after
+}
+type SidecarMailDomain struct {
+	Domain  string // the label's zone, an alias, a scope or a Team custom domain
+	Kind    string // label | alias | scope | custom
+	Prompt  string // hidden | fix | another_device | ask_admin | checking | ours (§15.9.1)
+	Device  string // for another_device, the device that holds the key; "" otherwise
+	Checked int64  // the last check, unix ms
+	Records []*SidecarMailRecord
+}
+type SidecarMailRecord struct {
+	Owner, Type string // `_dmarc`, TXT
+	State       string // ok | propagating | missing | wrong | unreachable | bogus | by_design | note
+	Reason      string // a code, with its words in the app's strings
+	Want, Have  string // the set's value and what the authoritative servers answer
+}
+type SidecarMailRecordsCallback connect.ApiCallback[*SidecarMailRecords]
+```
+
+70. **DESIGN.md §19.5, W11.** Replace:
+
+```text
+and from M9 the sending addresses' HELO names under bringyour.com (A; [owner decision 124](#od-124)) | report host, smtpedge |
+```
+
+with:
+
+```text
+and from M9 the sending addresses' HELO names under bringyour.com (A, and from the second pass TXT "v=spf1 a -all"; [owner decision 124](#od-124)), and from the second pass `_dck1.bringyour.com`, the public key of §15.9.1's Domain Connect template | report host, smtpedge, api |
+```
+
+71. **DESIGN.md §19.8, the page class.** Replace:
+
+```text
+both NS failing probes, or the canary            M5     30 min        §12.6's runbook
+  signature failing
+```
+
+with:
+
+```text
+both NS failing probes, or the canary            M5     30 min        §12.6's runbook
+  signature failing
+a shared mail name failing two checks an hour    M9     30 min        §15.9.1's shared names: the record
+  apart past its TTL (_spf.<root>, _dmarc.<root>,                     written again by the rota; the
+  the report authorization, a HELO name's A or                        breaker's fault found before its
+  SPF, a PTR), or the mail records breaker                            repairs resume
+  tripping
+```
+
+72. **DESIGN.md §19.8, warnings.** Replace:
+
+```text
+market gave no reason for in a day, read as a lapse (19.4; owner decision 816)
+```
+
+with:
+
+```text
+market gave no reason for in a day, read as a lapse (19.4; owner decision 816); the mail records
+           check's: one network's repair failing twice, or a day's canary failing at one mailbox provider
+           (§15.9.1)
+```
+
+73. **DESIGN.md §19.10, the daemons' row.** Replace:
+
+```text
+                          identity key), then its mail host keys, TLS endpoints, a certificate whose row the
+                          dump lost re-ordered first with replaces (§13.8), and push token
+```
+
+with:
+
+```text
+                          identity key), then its mail host keys, its DKIM selectors, TLS endpoints, a
+                          certificate whose row the dump lost re-ordered first with replaces (§13.8), and
+                          push token; and at the MailHint{RECORDS} api sends each network whose listing in
+                          §12.6's dns step names a _domainkey or _25._tcp owner, each sending and receiving
+                          sidecar posts again the selectors and TLSA that DNS lacks (§15.9.1)
+```
+
+74. **DESIGN.md §22.7, S10.** Replace:
+
+```text
+a replying burner's first selector keeps its `<blabel>` MX and A,
+```
+
+with:
+
+```text
+a replying burner's first selector keeps its `<blabel>` MX, TXT and A,
+```
+
+75. **DESIGN.md §22.8, FS-42.** Replace:
+
+```text
+              a sending sidecar revoked after the dump has no DKIM selector on either NS
+              once api's replay ends (M9)
+```
+
+with:
+
+```text
+              a sending sidecar revoked after the dump has no DKIM selector on either NS
+              once api's replay ends, and one whose selector was posted after the dump posts
+              it again before it signs, so no reply fails DMARC (M9; §15.9.1)
+```
+
+76. **DESIGN.md §22.8, FS-151.** After:
+
+```text
+              reaches the same state, and §2.6's Algorithms equals the inventory that a check
+              of the code finds, key by key
+```
+
+add:
+
+```text
+FS-151 §12,   the mail records check (§15.9.1; CO-86 to CO-88): a label zone's mail-off and    I-2,14,15   T2+T3  second
+       14,15  mail-on sets, a replying burner's label copy and selector, an alias's and a                         pass, on
+              scope's, each read at both NS over UDP and TCP on IPv4 and IPv6 and through two                     M9
+              validating resolvers, match the set, and a removed row is found missing; a
+              record changed with a 3600 s TTL, an NS a serial behind and a resolver that
+              keeps the old answer read propagating, and no prompt shows until two failures an
+              hour apart past the window; the same repair owed by 60 networks in one pass
+              trips the breaker, which repairs none of that kind and pages; after a Postgres
+              restore, a selector posted after the dump is posted again by its sender,
+              signalled by MailHint RECORDS, before the sender signs, and no DMARC failure is
+              counted; a Team domain delegated by copy and by a fake Domain Connect host
+              verifies only at its authoritative servers, a forged apply URL and one naming
+              another network's targets are refused, and the template's dmarc group never
+              applies over an existing _dmarc; a domain under Manage for me steps from its
+              floor to reject on 30-day windows of clean reports, holds on a source failing
+              with real volume, before a step and after it, never writes below its floor
+              whatever its reports, and keeps answering its last step when its CNAME goes;
+              twin: the same networks with no fault reach the same check state
+```
+
+77. **DESIGN.md §22.9, MTAs.** Replace:
+
+```text
+aggregate reports as FS-39, a one-connection, ten-recipient send raising no alarm.
+```
+
+with:
+
+```text
+aggregate reports as FS-39, a one-connection, ten-recipient send raising no alarm; from the second pass, a Team domain's reply signed under a two-label selector, `<sel>.ur`, passing DKIM at each (§15.9.1).
+```
+
+78. **DESIGN.md §22.9, DNS.** Replace:
+
+```text
+before the DS, Unbound validates against the KSK as a trust anchor; a broken canary signature pages.
+```
+
+with:
+
+```text
+before the DS, Unbound validates against the KSK as a trust anchor; a broken canary signature pages; from the second pass, the wildcard's TXT, and each `_dmarc`, `_mta-sts` and `_smtp._tls` lookup under it discarding it, an RFC 9989 tree walk from a burner name ending at the network's `psd=n`, and a selector's minimal answer within 512 bytes without EDNS (§15.9.1).
+```
+
+79. **DESIGN.md §22.12, D-TEST-10.** Replace:
+
+```text
+is tested by deterministic fault schedules (FS-1 to FS-150),
+```
+
+with:
+
+```text
+is tested by deterministic fault schedules (FS-1 to FS-151),
+```
+
+#### Appendices A, B and E
+
+80. **DESIGN.md Appendix A, the count.** Replace:
+
+```text
+Every D- item, in section order: 579 items, 17 of them withdrawn and 23 decided by the owner.
+```
+
+with:
+
+```text
+Every D- item, in section order: 597 items, 17 of them withdrawn and 24 decided by the owner.
+```
+
+81. **DESIGN.md Appendix A, D-TRUST-9.** Replace:
+
+```text
+| D-TRUST-9 | Sidecars with mail hosts or published names watch their zone's records via two public resolvers, alarming on unrequested records. | [§2](#214-decisions-proposed) |
+```
+
+with:
+
+```text
+| D-TRUST-9 | Sidecars with mail hosts or published names watch their zone's records via two public resolvers every 6 h, alarming on unrequested records and keys. | [§2](#214-decisions-proposed) |
+```
+
+82. **DESIGN.md Appendix A, D-DNS-11.** Replace:
+
+```text
+| D-DNS-11 | A `<blabel>` with a child owner carries an atomic copy of the wildcard's MX, A and AAAA, served from `*`. | [§12](#1211-decisions-proposed) |
+```
+
+with:
+
+```text
+| D-DNS-11 | A `<blabel>` with a child owner carries an atomic copy of the wildcard's MX, TXT, A and AAAA, served from `*`. | [§12](#1211-decisions-proposed) |
+```
+
+83. **DESIGN.md Appendix A, after D-MAIL-22.** After the row that starts `| D-MAIL-22 | Remote mail is the receiver's own mail service`, add:
+
+```text
+| D-MAILDNS-1 | Burners, a network's other addresses and Team custom domains get the full email-security set, checked and fixed with a tap. *(decided; CO-87)* | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-2 | Wildcard and `mx` SPF `-all`, `psd=n`, `b`'s `~all`, TLS-RPT on mail enable, DKIM's form and TTL, MTA-STS policy; backfilled once. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-3 | Burner mail meets one strict policy under RFC 7489's fallback and RFC 9989's tree walk; alignment stays strict. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-4 | The root's and platform's names are the operators': `_spf` addresses only, HELO SPF, the root's DMARC at reject; hourly, paged. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-5 | A Team domain delegates `ur._domainkey`, `_mta-sts`, `_smtp._tls` and its policy host once; its MX and DMARC stay guided. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-6 | The server checks every mail domain at the source, each name server and own validating resolvers; devices check their keys. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-7 | Checked after writes, daily, on open, at Check now, after fixes every 30 s, on failure backoff and signals. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-8 | Prompts need two failures an hour apart past the TTL or negative TTL; propagation and a lone resolver never prompt. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-9 | Reports, bounce codes and a canary on URnetwork's own test mail trigger checks, never prompts; nothing reads mail. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-10 | `mail_dns_check` keeps each record's state; `mail_records` events, `MailHint{RECORDS}`, admin events and alarms. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-11 | URnetwork repairs its own records at once behind a breaker; devices post their keys; replacing a key needs approval. *(repair at once decided, CO-87)* | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-12 | After a restore, senders sign only under served selectors, and a hint and the refresh post lost keys again. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-13 | A Team domain's fix: a one-time delegation by Domain Connect or copy, verified at its servers; no stored credential. *(DMARC proposal decided, CO-87)* | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-14 | The prompt in Burner settings and Team domain settings, six states, Owners and Admins fixing, one action. *(home line decided, CO-87)* | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-15 | `ur mail records` and its fix, one preview and approval; `ur status` and `ur doctor` point there; no agent fixes. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-16 | No fix points a name at another network; a departed domain keeps safe answers and is watched 90 days. | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-17 | Manage for me: `_dmarc` CNAMEd once; steps to reject on 30 clean days each; holds on failing sources; floor kept. *(option asked for, CO-88)* | [§15](#1512-decisions-proposed) |
+| D-MAILDNS-18 | Leaving freezes the step for the Team to host; a removed CNAME ends it or prompts; reports keep sources only. | [§15](#1512-decisions-proposed) |
+```
+
+84. **DESIGN.md Appendix A, D-TEST-10.** Replace:
+
+```text
+| D-TEST-10 | Deterministic fault schedules FS-1 to FS-150 test
+```
+
+with:
+
+```text
+| D-TEST-10 | Deterministic fault schedules FS-1 to FS-151 test
+```
+
+85. **DESIGN.md Appendix B, the count.** Replace:
+
+```text
+Every Q- item, in section order: 217 items. 189 were decided by the owner (32 of them by the 2026-11-04 entries), 11 were closed by peer review on 2026-11-04, 1 is open for the owner,
+```
+
+with:
+
+```text
+Every Q- item, in section order: 239 items. 193 were decided by the owner (32 of them by the 2026-11-04 entries, and 4 by CO-87), 11 were closed by peer review on 2026-11-04, 18 were answered by DESIGN-SECOND-PASS.md's entry 11, which peer review may reopen, 1 is open for the owner,
+```
+
+86. **DESIGN.md Appendix B, after Q-MAIL-13.** After:
+
+```text
+| [Q-MAIL-13](#1513-open-questions) | What makes received mail 'validated', given that few senders set REQUIRETLS? | decided ([owner decision 135](#od-135), 2026-11-04) | (b) REQUIRETLS, or TLSA in our zone plus a listed enforcing operator. | owner |
+```
+
+add:
+
+```text
+| [Q-MAILDNS-1](#1513-open-questions) | Does 15.9.1 cover only burner addresses, or Team custom-domain mail too? | decided (CO-87, 2026-12-08) | (b) Team custom domains too. | owner |
+| [Q-MAILDNS-2](#1513-open-questions) | Does URnetwork fix its own records at once when the check finds them wrong, or wait for the person's tap? | decided (CO-87, 2026-12-08) | (a) at once, recorded; the prompt only when a fix needs the person. | owner |
+| [Q-MAILDNS-3](#1513-open-questions) | Where does the prompt show? | decided (CO-87, 2026-12-08) | (a) Burner settings, and a line at the top of Burner's home. | owner |
+| [Q-MAILDNS-4](#1513-open-questions) | A Team domain has no DMARC record: what does its fix propose? | decided (CO-87, 2026-12-08) | (a) `p=none` with reports, then admin-approved steps; Manage for me beside it (CO-88). | owner |
+| [Q-MAILDNS-5](#1513-open-questions) | Where does the check's view of the world come from? | answered by entry 11's design | (a) name servers, own validating resolvers, devices' zone watch; no third party. | peer review |
+| [Q-MAILDNS-6](#1513-open-questions) | Does the wildcard get an SPF record? | answered by entry 11's design | (a) `*` TXT `v=spf1 -all`. | peer review |
+| [Q-MAILDNS-7](#1513-open-questions) | How does `b`'s SPF record end? | answered by entry 11's design | (a) `~all`. | peer review |
+| [Q-MAILDNS-8](#1513-open-questions) | Does each network's `_dmarc` carry `psd=n` before the PSL listing? | answered by entry 11's design | (a) yes, at labels and aliases. | peer review |
+| [Q-MAILDNS-9](#1513-open-questions) | Where does a Team domain delegate its DKIM? | answered by entry 11's design; its change to owner decision 623 accepted (CO-87) | (a) `ur._domainkey.<domain>` by NS, else a CNAME per selector. | peer review |
+| [Q-MAILDNS-10](#1513-open-questions) | Do Team custom domains get MTA-STS? | answered by entry 11's design | (a) yes, through a policy host the receivers serve. | peer review |
+| [Q-MAILDNS-11](#1513-open-questions) | Does the server keep the check's results? | answered by entry 11's design; its change to owner decision 656 accepted (CO-87) | (a) yes, public DNS facts, a row per record. | peer review |
+| [Q-MAILDNS-12](#1513-open-questions) | What stops a fault in the writers from repairing many zones wrongly? | answered by entry 11's design | (a) a breaker past 50 networks or 1%. | peer review |
+| [Q-MAILDNS-13](#1513-open-questions) | How does a fix reach DNS hosted elsewhere? | answered by entry 11's design | (a) Domain Connect's synchronous flow, else records to copy. | peer review |
+| [Q-MAILDNS-14](#1513-open-questions) | Is there a canary message? | answered by entry 11's design | (a) URnetwork's own test network, daily, reading only its own mail. | peer review |
+| [Q-MAILDNS-15](#1513-open-questions) | Who may fix? | answered by entry 11's design | (a) Owners and Admins on a Team; the owner on a personal network. | peer review |
+| [Q-MAILDNS-16](#1513-open-questions) | What happens to a custom domain that leaves? | answered by entry 11's design | (a) safe answers, `mode: none` a day, watched 90 days. | peer review |
+| [Q-MAILDNS-17](#1513-open-questions) | What are the check's numbers? | answered by entry 11's design | (a) TTL-aware window, two failures an hour apart, 6 h unreachable. | peer review |
+| [Q-MAILDNS-18](#1513-open-questions) | How does Manage for me take a Team domain's DMARC policy? | answered by entry 11's design | (a) a one-time CNAME to a record under the network's label. | peer review |
+| [Q-MAILDNS-19](#1513-open-questions) | When does a managed ramp step up? | answered by entry 11's design | (a) 30 days a step, enough reports, no failing source. | peer review |
+| [Q-MAILDNS-20](#1513-open-questions) | What does a managed ramp do when a source starts failing after a step? | answered by entry 11's design | (a) hold the step; never step back. | peer review |
+| [Q-MAILDNS-21](#1513-open-questions) | What happens when the CNAME is removed without Stop managing? | answered by entry 11's design | (a) ends as leaving, or prompts; the record answers 90 days. | peer review |
+| [Q-MAILDNS-22](#1513-open-questions) | What does URnetwork keep from a managed domain's reports, and where does the ramp run? | answered by entry 11's design | (a) servers, sources as /24 or /48 with counts, 60 days. | peer review |
+```
+
+87. **DESIGN.md Appendix E, `GET /network/dns`.** Replace:
+
+```text
+| `GET /network/dns` | Network, read roles | Label, alias, records, quota | §12.8 |
+```
+
+with:
+
+```text
+| `GET /network/dns` | Network, read roles | Label, alias, records, quota; each mail domain's records and their check's state | §12.8, §15.9.1 |
+```
+
+88. **DESIGN.md Appendix E, Domain Connect.** After the row that starts `` | `POST /network/dns/label-reclaim` | Network, DNS permission | After a Postgres restore only: ``, add:
+
+```text
+| `POST /network/dns/connect` | Network, DNS permission (Team only) | The signed Domain Connect apply URL for a verified domain's mail delegation | §12.8, §15.9.1 |
+| `POST /network/dns/dmarc-manage` | Network, DNS permission (Team only) | Manage for me on or off: the managed DMARC record, and the CNAME or plain record to host | §12.8, §15.9.1 |
+```
+
+89. **DESIGN.md Appendix E, mail routes.** After the row that starts `` | `POST /mail/enable`; `GET /mail/status` | Client | ``, add:
+
+```text
+| `GET /mail/records`; `POST /mail/records/check`, `/mail/records/repair` | Client (repair: those who may fix, §15.9.1) | The mail records check's state, a check now, and URnetwork's repair of its own records | §15.15, §15.9.1 |
+```
+
+90. **DESIGN.md Appendix E, taskworker.** Replace:
+
+```text
+certs; gkm reconciler; domain recheck, invite and SCIM expiry,
+```
+
+with:
+
+```text
+certs; gkm reconciler; domain recheck, the mail records check with its repairs and breaker (§15.9.1), invite and SCIM expiry,
+```
+
+91. **DESIGN.md Appendix E, monitor.** Replace:
+
+```text
+| monitor (existing) | — | The dns canary; 443 probes;
+```
+
+with:
+
+```text
+| monitor (existing) | — | The dns canary; the shared mail names every hour and a validating resolver for the mail records check (§15.9.1); 443 probes;
+```
+
+#### DESIGN-COMPUTE.md
+
+92. **DESIGN-COMPUTE.md owner statements, the lead-in** (entry 10's text). Replace:
+
+```text
+and for CO-72 to CO-85 2026-12-07, in the order given.
+```
+
+with:
+
+```text
+and for CO-72 to CO-85 2026-12-07, and for CO-86 to CO-88 2026-12-08, in the order given.
+```
+
+93. **DESIGN-COMPUTE.md owner statements, the table** (entry 10's text). After the row that starts `` | CO-85 | "we can pay chutes with usdc. unblock it" ``, add:
+
+```text
+| CO-86 | "In the sidecar DESIGN-SECOND-PASS.ms, For emails set up with burner, we need to make sure we set the dmarc, dkim, spf and other emails security fields correctly in the user network dns. There should be a regular check for these settings, and if they are not set, we should show a prompt tot he user in their burner settings to tap to fix." (2026-12-08; its last sentence is DESIGN-UI.md's UI-49) | DESIGN.md §15.9.1, §2.8, §2.14, §5.4, §12.5 to §12.8, §12.11, §12.14, §12.16, §13.8, §14.6, §14.8, §15.2, §15.5, §15.9, §15.11 to §15.17, §18.5, §19.5, §19.8, §19.10, §22 and Appendices A, B and E; DESIGN-UI.md B1, B21, B22, TM9 to TM11; Appendix K |
+| CO-87 | Asked entry 11's questions one at a time, the owner chose: on its scope, "Also Team custom domains", over the recommended "Burners only"; Q-MAILDNS-2, "Fix at once (Recommended)": "URnetwork rewrites it right away and notes it in Burner settings' history, e.g. "Fixed by URnetwork today: TLS reports record". The tap-to-fix prompt shows only when a fix needs you, such as a key on a device that's away. If many networks need the same fix at once (a bug), repairs stop and ops is paged."; Q-MAILDNS-3, "Settings + home line (Recommended)": "The prompt lives in Burner settings. While a fix needs you, one line at the top of Burner's home, beside the indexer's status, says "1 mail record needs a fix" and opens settings."; Q-MAILDNS-4, "Start gently, step up (Recommended)": "Propose a reporting-only record (p=none) with reports to URnetwork's report address. After 30 days, if reports show only properly signed mail, suggest quarantine; after 30 more, reject. An admin approves each step."; and, on the two changes to earlier positions, storing the check's results against owner decision 656 and delegating only `ur._domainkey` against owner decision 623, "Accept both (Recommended)" (2026-12-08) | DESIGN.md §15.9.1 (D-MAILDNS-1, D-MAILDNS-11, D-MAILDNS-13, D-MAILDNS-14; Q-MAILDNS-1 to Q-MAILDNS-4, Q-MAILDNS-9, Q-MAILDNS-11), §12.8, §14.6, §2.8; DESIGN-UI.md B1, B21, TM10, TM11; Appendix K |
+| CO-88 | "I want to make dmarc management have an option "manage for me" at the prompt, and then the right thing just happens automatically on schedule without any user input" (2026-12-08) | DESIGN.md §15.9.1 (D-MAILDNS-17, D-MAILDNS-18; Q-MAILDNS-18 to Q-MAILDNS-22), §2.8, §12.7, §12.8, §14.8, §14.11, §14.14, §15.2, §15.11 to §15.17, §22.8 and Appendices A, B and E; DESIGN-UI.md TM10, TM11 |
+```
+
+94. **DESIGN-COMPUTE.md Appendix D, owner/DECISIONS.md** (entry 10's text). Replace:
+
+```text
+CO-56 to CO-85 entered as numbered owner decisions
+```
+
+with:
+
+```text
+CO-56 to CO-88 entered as numbered owner decisions
+```
+
+95. **DESIGN-COMPUTE.md Appendix F** (entry 10's text). After the row that starts `| CO-85 | Chutes is paid in USDC, so gamma no longer blocks it;`, add:
+
+```text
+| CO-86 | the mail records of every burner and address a network holds set right, checked regularly, and fixed with a tap; e.g. a Postgres restore loses sam-laptop's DKIM selector, which sam-laptop posts again before its next reply, and a TLS reports record found missing is written again by URnetwork and shown in Burner settings' history | the set (DESIGN.md §15.9.1, §12.7) → the check (§15.9.1) → URnetwork's repair, the device's post, or the prompt in Burner settings (DESIGN-UI.md B21, B22); INTEGRATION.md's MAILDNS-1 to MAILDNS-11, MAILDNS-17 and MAILDNS-18 | supported |
+| CO-87 | the owner's answers on entry 11: Team custom domains too, URnetwork's own records fixed at once and noted in Burner settings' history, the prompt in Burner settings with a line on its home, a Team domain's DMARC stepped up from a reporting-only record with an admin's approval, and both changes to earlier positions accepted; e.g. acme's admin sets up acme.example's mail once, through its DNS host's Domain Connect screen or by records to copy, after which URnetwork keeps its DKIM, MTA-STS and TLS reports right while its MX stays the Team's | the domain's set and its delegation (DESIGN.md §15.9.1, §12.8) → Domain Connect or records to copy (DESIGN-UI.md TM10, TM11) → the check; INTEGRATION.md's MAILDNS-12 to MAILDNS-16 | supported by records to copy; through Domain Connect once K-113 and K-114 clear |
+| CO-88 | a Team's DMARC managed with no input; e.g. acme's admin picks Manage for me at acme.example's DMARC prompt, its `_dmarc` points at URnetwork once, and over the next two months its policy steps from none to quarantine to reject as the reports show only signed mail, holding while a newsletter service sends unsigned mail, each step a line in TM10's history | the delegation (DESIGN.md §15.9.1, §12.8's `POST /network/dns/dmarc-manage`) → the daily ramp over §14.8's reports → the history and admin events (DESIGN-UI.md TM10, TM11); INTEGRATION.md's MAILDNS-19 to MAILDNS-23 | supported by records to copy; through Domain Connect once K-113 and K-114 clear |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so every item here changes its text, as entries 3, 4, 6 and 8 to 10 left it. The items continue the numbering above. Its two new rows, K-113 and K-114, are of entry 10's cause `outside`: each holds part of the build, not a run, and waits on an outside party. They hold only Team domains' setup through Domain Connect, never the burner half or a fix by records to copy (CO-67).
+
+96. **After K-112** (entry 10's text). After the row that starts `| K-112 |`, add:
+
+```text
+| K-113 | Domain Connect's public templates repository merging URnetwork's template, provider bringyour.com and service mail, whose underscore hosts may route it to a maintainer's manual review | DESIGN §15.9.1 | Team custom domains' setup in one consent screen at their DNS host, Manage for me's `_dmarc` CNAME among it | Team domains set up by records to copy and Check now; burners and every other part of the build | the start of the Team half's last step (DESIGN §15.17) | Team domains keep records to copy, the template is submitted again, and the owner hears | outside | new: DESIGN D-MAILDNS-13 |
+| K-114 | Each DNS host that supports Domain Connect taking the template through its own onboarding, which checks URnetwork's identity, reviews the records and may first restrict the template to a test account | DESIGN §15.9.1 | that host's Team domains' setup in one consent screen | records to copy at that host, and Domain Connect at every host that has onboarded it | none: each host's own review, which publishes no timeline, one host aside, at 8 hours | that host's Team domains keep records to copy | outside | new: DESIGN D-MAILDNS-13 |
+```
+
+### Changes to the owner's earlier positions
+
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Both began as the designer's readings of CO-86 and CO-87, and the owner accepted both on 2026-12-08 (CO-87, item 5): "Accept both (Recommended)". DESIGN.md keeps no register of changed positions, and DESIGN-COMPUTE.md's Appendix H lists only that document's own, so the fold adds no row: each change is recorded here and in the item that makes it.
+
+1. **A custom domain's selectors are looked up at each read and never stored** ([owner decision 656](DESIGN.md#od-656), with the owner's answer QD-1128 that set §2.8's smtp-6: "at each GET /network/dns, by api's own lookup of <sel>._domainkey.<domain>, whether a Team custom domain answers each of its published selectors, which the read lists as owed CNAMEs until it does and never stores"). **What changes:** the mail records check keeps each record's state in `mail_dns_check`, public DNS facts, a custom domain's selectors among them, so it can wait for two failures an hour apart and show a phone the result. `GET /network/dns` still looks the selectors up at each read. **Moved by CO-86, as the designer reads it:** "There should be a regular check for these settings": a check that tells a real fault from a record still propagating has to remember its last result. **Accepted by the owner 2026-12-08 (CO-87, item 5):** "Accept both (Recommended)", the results being public DNS facts only.
+
+2. **A Team domain delegates its whole `_domainkey`** ([owner decision 623](DESIGN.md#od-623): "§2.8's dns-1 and dns-2 name a Team network's delegated `_domainkey.<domain>` apexes and selector names"). **What changes:** a new delegation is of `ur._domainkey.<domain>`, under two-label selectors (RFC 6376 §3.1), so another sender's selectors at the domain stay the Team's; a whole `_domainkey` delegated before stays accepted, and dns-1 names both. **Moved by CO-87, as the designer reads it:** "Also Team custom domains": such a domain often carries another service's DKIM, which a delegation of all of `_domainkey` would cut off. **Accepted by the owner 2026-12-08 (CO-87, item 5):** "Accept both (Recommended)".
+
+These hold as the owner took them:
+- [Owner decision 32](DESIGN.md#od-32): burners sit under the wildcard MX with no MTA-STS policy of their own.
+- [Owner decision 79](DESIGN.md#od-79): a replying burner keeps its own selector and records until the PSL listing.
+- [Owner decision 690](DESIGN.md#od-690): every label comes with its spoofing records; its set gains the wildcard's SPF and `psd=n`, and nothing is taken out.
+- Owner decisions [630](DESIGN.md#od-630) and [715](DESIGN.md#od-715): `_mta-sts` only for a verified network, and none for a Team scope; only a custom domain's policy is added.
+- [Owner decision 731](DESIGN.md#od-731): the zone watch stays off phones, and the new check runs on URnetwork's servers, phones only showing it.
+- [Owner decision 36](DESIGN.md#od-36) and R-SMTP-10: each sender holds its own key, and URnetwork holds none, so a missing key is posted again by its device.
+- The directive: nothing reads mail. Manage for me's reports are machine data that §14.8's intake already parses (§2.8's mx-4), of which URnetwork keeps a managed domain's sending sources and counts alone.
+- UI-1, Q-UI-8, UI-36 and UI-43: the records' line sits beside the indexer's status at Burner's top, Owners and Admins fix, a key does one thing, and each prompt is a headline, a few points and one action.
+
+### DESIGN-UI.md
+
+Burner gains a settings screen and a fix sheet, and Account › Team a mail screen for a custom domain and a sheet of records to copy. Each edit below cites DESIGN §15.9.1 and CO-86, UI-49, CO-87 or CO-88. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **Owner statements.** After entry 9's UI-48 statement (its DESIGN-UI.md item 1), the line that starts `> UI-48 (2026-12-07):`, add a blank line and:
+
+```text
+> UI-49 (2026-12-08): "There should be a regular check for these settings, and if they are not set, we should show a prompt tot he user in their burner settings to tap to fix." (DESIGN-SECOND-PASS.md, entry 11; DESIGN §15.9.1, CO-86)
+```
+
+2. **"### Burner", the lead.** After its last sentence, which ends "(Q-UI-82; D-UI-14).", add: "Burner settings, B21, opened from the gear at the top of B1, hold what the network's mail rests on: its records, checked regularly and fixed with a tap (UI-49; DESIGN §15.9.1)."
+3. **B1, Burner home.** Replace "The indexer's status at the top;" with "The indexer's status at the top, and beside it, while a fix to the mail records needs this person, one line, "1 mail record needs a fix", which opens B21 (UI-49; DESIGN §15.9.1; CO-87);", and add "§15.9.1" to its Follows column after "§15.9 (`GetVaultEntries`, `GetOneTimeCodes`, `GetReceiverCoverage`)".
+4. **B21 and B22.** After the row that starts `| B12 | A message |`, add:
+
+```text
+| B21 | Burner settings | From the gear at the top of B1. Mail, on or off, and the network's mail domains: its label's, its alias's and, on a Team, its scopes'. Receiving: the indexer or, on Community, the receiver, opening B10 and B11. Mail records: for each domain one line, "Your mail records are set · Checked 2 hours ago", with Check now, a text button; or the prompt in its state, a headline, a point or two and at most one action: "1 mail record needs a fix" with Fix, opening B22; "Open sidecar on sam-laptop: its signing key is missing, and only sam-laptop holds it. Your mail still arrives."; "Ana or Ben can fix this" for someone who may not; "Checking your mail records…"; "We're fixing a problem on our side. Nothing for you to do." Below, the records in plain words, each with its state, a tap showing the record, its value and why it matters: Delivery (the MX, and "Encrypted delivery", the receivers' keys), Sender checks (SPF), Signing (one row per device that sends, "sam-laptop's key"), Policy ("Mail that fakes your addresses is rejected", DMARC) and Secure delivery (MTA-STS, "for verified networks", with Verify while it isn't, and TLS reports). History: the last 30 days' fixes, "Fixed by URnetwork today: TLS reports record", "sam-laptop posted its key again". A network's domains are few, the small tier; a Team with many scopes groups them, those that need a fix first | UI-49; DESIGN §15.9.1 (D-MAILDNS-14), §15.4, §15.6; Q-UI-8, Q-UI-82; CO-87 |
+| B22 | Fix | From B21's or B1's Fix: "Fix 1 mail record"; each fix in a line of plain words, what it changes and that nothing else does, its records before and after behind a tap; Fix, the one primary button, approved on this device; then B21's checking state. A key that would replace another at this device's own selector says so first: "A key that isn't sam-laptop's is in your network's DNS. Fixing puts sam-laptop's back." | UI-49, UI-43; DESIGN §15.9.1 (D-MAILDNS-11) |
+```
+
+5. **TM9, Custom domain.** Replace "the DNS records to keep" with "the DNS records to keep, each with its state, and the domain's mail, which opens TM10 (DESIGN §15.9.1)".
+6. **TM10 and TM11.** After the row that starts `| TM9 | Custom domain |`, add:
+
+```text
+| TM10 | Custom domain mail | From TM9, for an Owner or Admin: the domain's mail records with their states, as B21 shows a network's. Before its first setup: "Set up mail for acme.example", "One step at your DNS host, Example DNS. After that we keep your DKIM, MTA-STS and TLS reports right. Your MX and DMARC stay yours.", and the one action, Set up with Example DNS, which opens the host's own consent screen in the browser where the host supports Domain Connect, else Copy records (TM11). After it, the prompt in B21's states, and each record the Team keeps, the MX and in strict mode its MX hosts, with its value, Copy and why. Its DMARC, as a card: "Protect acme.example from spoofing", with two choices, Step up with my approval, selected, and Manage for me, "We point your DMARC at URnetwork once, then step it up as your reports show only signed mail. It never goes below where it is now, and you can stop any time.", then Continue (CO-87, CO-88). Stepping up with approval: "We only add adkim=s. Your policy stays as it is.", or, with no record, the record to add and later a suggested step up, each the admin's to approve. Managed: "DMARC: managed by URnetwork, at quarantine since Jan 7", its history, "Stepped up to quarantine: 30 days of reports, all signed", "Holding at quarantine: 210 unsigned messages last month from 203.0.113.0/24", and Stop managing, a text button. A domain that leaves: "Remove these records from Example DNS", each listed, until they're gone or 90 days pass. Members see the states and who can change them | CO-87, CO-88, UI-49; DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13, D-MAILDNS-17, D-MAILDNS-18), §12.8; Q-UI-8 |
+| TM11 | Records to copy | From TM10: each record's name, type and value with Copy, Manage for me's `_dmarc` CNAME among them, or after Stop managing the record that takes its place, "Replace the CNAME at _dmarc with this record"; where the domain's DNS is, from its name servers, "Your DNS is at Example DNS"; one Check now, which asks the host's own servers every 30 s for up to 10 minutes and marks each record as it appears; "A record can take up to an hour to show everywhere." | CO-87, CO-88; DESIGN §15.9.1 (D-MAILDNS-13, D-MAILDNS-18) |
+```
+
+7. **The follow-on changes.** After entry 9's row that starts "| The apps and localizations | Files' words:", add the row: "| The apps and localizations | The mail records' words: B21's groups and states, the prompt's lines ("1 mail record needs a fix", "Open sidecar on sam-laptop", "Ana or Ben can fix this", "Checking your mail records…", "We're fixing a problem on our side. Nothing for you to do."), B22's "Nothing else changes", TM10's setup, its DMARC card and its two choices, Manage for me's status and history lines and Stop managing, TM11's "A record can take up to an hour to show everywhere." and "Replace the CNAME at _dmarc with this record", in all 30 locales | UI-49, CO-87, CO-88; DESIGN §15.9.1 |".
+
+**To mock in the second pass.** These continue the B and TM series, numbered as above:
+- B1 with the records' line;
+- B21 in each of the prompt's states, and with every record set;
+- B22, with a key posted again and with a key replaced;
+- TM10 before its setup, at a host with Domain Connect and at one without, and after a domain leaves;
+- TM10's DMARC card with its two choices, a managed domain's status and history, and Stop managing;
+- TM11 while Check now runs.
+
+### Tests
+
+*2026-12-08. MAILDNS-1 to MAILDNS-23: INTEGRATION.md section 10's tests for CO-86 and UI-49, with the owner's answers
+in CO-87 and "Manage for me" for a Team's DMARC (CO-88): burner mail's email-security records checked, with tap to fix,
+and Team custom domains' too (DESIGN §15.9.1), in section 10's format. Their gate is the second pass, after the tests of entries 1, 3, 4, 6, 8 and 9: none of
+them gates version 0 or a milestone's exit of the current design, and none waits for entry 10's TEEP tests, which gate
+version 0. A milestone that reads "second pass, on M9" names the part of the current design the test builds on, and
+wave 8 orders them last, after the FILE and OPEN tests. MAILDNS-19 to MAILDNS-23 test Manage for me. Links to the
+tests of entries 1 to 10 point to those entries' tests in this document, and links to other tests point to
+INTEGRATION.md.*
+
+Each block goes into section 10 when entry 11 is folded in, after entries 1 to 10:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4, after the TEEP area |
+| MAILDNS. Mail records | 10.10, a new area after TEEP |
+| The world they run in | 10.2: the fake DNS host among the outside parties |
+| The map | 10.5: CO-86's, CO-88's and UI-49's new rows, and the rows the MAILDNS tests join |
+| Coverage by surface | 10.6: the rows the MAILDNS tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the MAILDNS tests after FILE and OPEN, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1, 3, 4, 6 and 8 to 10, in the section-10 generator (e2e-plan), run
+`python3 patch21_maildns.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 311, 147 of them gating version 0, as before.
+patch21_maildns.py runs only after patch20_teep.py, whose words it anchors on. No test in INTEGRATION.md changes.
+
+#### The tests at a glance
+
+*Into 10.4: the MAILDNS area after the TEEP area.*
+
+**MAILDNS.** Mail records: set, checked, and fixed with a tap (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [MAILDNS-1](#maildns-1) | A new label's zone holds its mail-off set from its draw | P1 | second pass, on M5 | stack (hosted, store) |
+| [MAILDNS-2](#maildns-2) | Turning mail on writes the whole set, and the check reads it as a sender would | P0 | second pass, on M7; MTA-STS on M8 | stack (hosted, store) |
+| [MAILDNS-3](#maildns-3) | Burner names: the wildcard's records, a replying burner's own, and one strict policy | P0 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-4](#maildns-4) | Aliases, Team scopes and Community: each zone's own set | P1 | second pass, on M8; aliases and scopes on M6 | stack (hosted, store) |
+| [MAILDNS-5](#maildns-5) | The shared names are the operators', checked hourly, never a person's prompt | P1 | second pass, on M9 | stack (hosted) |
+| [MAILDNS-6](#maildns-6) | Drift is found, and nothing prompts while records propagate | P0 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-7](#maildns-7) | URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-8](#maildns-8) | The prompt's states in Burner settings | P0 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-9](#maildns-9) | Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | P0 | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-10](#maildns-10) | After a Postgres restore, selectors posted after the dump return before any mail fails | P0 | second pass, on M9 | stack (hosted) |
+| [MAILDNS-11](#maildns-11) | Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-12](#maildns-12) | A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | second pass, on M9 | stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after K-114) |
+| [MAILDNS-13](#maildns-13) | A Team domain set up by records to copy, at a host without Domain Connect | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-14](#maildns-14) | A Team's DMARC is never weakened | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-15](#maildns-15) | No fix points a name at another network | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-16](#maildns-16) | A custom domain leaves cleanly | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-17](#maildns-17) | `ur mail records` at a terminal, and phones that only show | P1 | second pass, on M8 | stack (hosted, store, a pseudo-terminal) |
+| [MAILDNS-18](#maildns-18) | Nothing reads mail, and no burner label reaches a third party | P0 | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-19](#maildns-19) | "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-20](#maildns-20) | Clean reports step a managed policy up on schedule, with no input | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-21](#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-22](#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-23](#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+
+#### MAILDNS. Mail records: set, checked, and fixed with a tap (second pass)
+
+<a id="maildns-1"></a>
+
+##### MAILDNS-1. A new label's zone holds its mail-off set from its draw
+
+*P1 · second pass, on M5 · stack (hosted, store) · from CO-86, PLAN-dns*
+
+A label's draw writes its zone's mail-off set in the draw's own transaction: null MX at `@` and `*`, `v=spf1 -all` at
+both, and the strict `_dmarc` with `psd=n`; a one-time job adds the new rows to zones drawn before; the check reads
+the set as complete, at both name servers and through the validating resolvers.
+
+**Who:** dana (laptop) on Pro, whose network's label `k7q2m9abcd` is drawn when her laptop first reads it; sam's
+Community network, drawn before the second pass without the new rows; a validating resolver.
+
+1. Dana's laptop reads `GET /sidecar/label`: in the draw's transaction the zone gains `MX 0 .` and TXT `v=spf1 -all`
+   at `@` and `*`, and `_dmarc`
+   `v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s; aspf=s; rua=mailto:<token>@rpt.bringyour.com`, one
+   string of 121 bytes.
+2. The check runs after the draw and again at its daily time: ns1 and ns2, over UDP on IPv4 and IPv6 and over TCP, and
+   both validating resolvers answer the set; `GET /mail/records` reads every record `ok` and the domain's prompt
+   hidden.
+3. The one-time job reaches sam's zone: it gains `*`'s TXT and `psd=n` in one journal write, batched with other zones,
+   and the check then reads them `ok`.
+4. A TXT query for `_dmarc.otter-4821.k7q2m9abcd.ur.network` answers the wildcard's `v=spf1 -all`; the test's RFC 7489
+   and RFC 9989 evaluators each discard it and find the root's or the network's strict policy.
+
+**Holds**
+
+- A draw that fails writes no row of the set, and a draw never takes two serials.
+- With mail off no DKIM key, `_mta-sts`, `_smtp._tls` or TLSA exists, and the check reads their absence as by design.
+
+**Also:** A user TXT write at `@` that would take its set past 1,000 bytes is refused with its reason.
+
+*Uses* sdk: `GetMail.GetMailRecords`; CLI: `ur mail records`; services: dns, dnsedge, api, taskworker; outside: a
+validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns1`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2, Q-MAILDNS-6,
+Q-MAILDNS-8), §12.5, §12.7.
+
+<a id="maildns-2"></a>
+
+##### MAILDNS-2. Turning mail on writes the whole set, and the check reads it as a sender would
+
+*P0 · second pass, on M7; MTA-STS on M8 · stack (hosted, store) · from CO-86, F6, PLAN-email*
+
+`POST /mail/enable` turns the zone's set to mail on: the MX, `mx`'s addresses and SPF, the receivers' TLSA, `b`'s MX
+and SPF ending `~all`, and `_smtp._tls`, and for a verified network `_mta-sts` and the policy its receivers serve; the
+check reads each record at both name servers and the resolvers, fetches the policy and makes a STARTTLS handshake to
+the MX, and finds the set complete.
+
+**Who:** dana (laptop as her mail indexer, phone), her network verified by a payment, the MX world, a validating
+resolver.
+
+1. Dana turns mail on in B21: her laptop becomes the receiver and posts its key's TLSA; `POST /mail/enable` writes MX
+   10 `mx.k7q2m9abcd.ur.network` at `@` and `*`, `mx` TXT `v=spf1 -all`, `b` MX and TXT
+   `v=spf1 include:_spf.ur.network ~all`, `_smtp._tls` TXT `v=TLSRPTv1; rua=mailto:<token>@rpt.bringyour.com`, and
+   `_mta-sts` TXT `v=STSv1; id=<UTC time>`.
+2. The check runs once the writes' grace window has passed: each record reads `ok`; the policy, fetched over HTTPS as
+   `text/plain`, is `version: STSv1`, `mode: enforce`, `mx: mx.k7q2m9abcd.ur.network`, `max_age: 1209600`; the
+   STARTTLS handshake through the router meets the key the TLSA names, and the session closes before MAIL.
+3. Dana's laptop rotates its receiver key: the new TLSA is published, the check reads it 2 TTLs later, before the
+   swap, and the old one is retired.
+4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
+   absence as by design.
+
+**Holds**
+
+- Every answer at a selector, `_dmarc` and an SPF name fits in 512 bytes without EDNS and carries no authority
+  section.
+- The check reads no message and writes nothing in the receiver's mailbox.
+
+**Also:** Dana's laptop is off: the handshake closes at the router, which the check reads as coverage, not a fault,
+and no prompt shows. Dana's network isn't verified: `_mta-sts` reads by design, and B21 offers Verify.
+
+*Uses* sdk: `GetMail.SetReceiverEnabled`, `GetMail.GetMailRecords`; CLI: `ur mail records`; services: dns, dnsedge,
+api, taskworker, mxedge, sockets, certs, tlsedge; outside: the MX world, a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns2`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2, D-MAILDNS-6,
+Q-MAILDNS-7), §12.7, §15.5.
+
+<a id="maildns-3"></a>
+
+##### MAILDNS-3. Burner names: the wildcard's records, a replying burner's own, and one strict policy
+
+*P0 · second pass, on M9 · stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) · from CO-86, S10, F10,
+PLAN-email*
+
+A receive-only burner owns no record and takes the wildcard's MX and SPF `-all`; a replying burner's first selector
+writes its label's copy of `*`'s MX, TXT, A and AAAA with the selector, and its last removes them; burner mail meets
+the same strict policy at a receiver that follows RFC 7489 and at one that follows RFC 9989; the check reads every one
+of these records.
+
+**Who:** sam (laptop as receiver and sender, phone) on Community, burners `otter-4821` and `heron-1207`, a forger
+sending from the internet, and the MX world with an RFC 7489 receiver and an RFC 9989 one.
+
+1. `otter-4821` takes mail: no record names it; a TXT query for `otter-4821.<net>` answers `v=spf1 -all` from the
+   wildcard; the forger's mail with envelope `x@otter-4821.<net>` fails SPF at both receivers.
+2. Sam replies from `heron-1207`: before its first send the laptop posts its selector under
+   `_domainkey.heron-1207.<net>`, and the label gains the copy of `*`'s MX, TXT, A and AAAA in the same journal write;
+   the check reads the selector, `v=DKIM1; k=rsa; p=…`, one record, and the copy.
+3. The reply reaches both receivers and passes DMARC under the burner's selector at each, the RFC 7489 receiver taking
+   `_dmarc.ur.network`'s strict policy and the RFC 9989 one walking to `_dmarc.<net>` and its `psd=n`; the forger's
+   mail From `heron-1207.<net>` is rejected at both.
+4. The day's aggregates arrive: the RFC 7489 receiver's at `root@rpt.bringyour.com`, counted for sam's network with no
+   sealed copy, and the RFC 9989 receiver's at the network's token, sealed to it.
+5. Sam burns `heron-1207`: its selector goes with the label's copy when the selector retires, and the check stops
+   expecting them.
+
+**Holds**
+
+- No receive-only burner's label is in any row, the check's included, and none reaches a public resolver.
+- Alignment stays strict at both receivers: another network's selector never aligns with sam's burner.
+
+**Also:** The live leg sends the reply to Gmail, Outlook.com and Yahoo test accounts, whose reports show DMARC passes
+for the burner's domain.
+
+*Uses* sdk: `GetMail.Send`, `GetMail` (burner, vault and one-time-code methods), `GetMail.GetMailRecords`; services:
+dns, dnsedge, smtpedge, mxedge, sockets, api, taskworker; outside: the MX world, a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns3`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2, D-MAILDNS-3), §12.7
+(D-DNS-11), §14.6, §14.8; S10.
+
+<a id="maildns-4"></a>
+
+##### MAILDNS-4. Aliases, Team scopes and Community: each zone's own set
+
+*P1 · second pass, on M8; aliases and scopes on M6 · stack (hosted, store) · from CO-86, UI-3, PLAN-dns*
+
+An alias zone repeats the label's set with its own `mx`, TLSA and policy and `psd=n`; a Team scope repeats it with its
+own `mx.<scope>`, TLSA and `_smtp._tls`, no `_mta-sts`, and a `_dmarc` with no `psd` tag; a Community network's zones
+hold the same set; the check reads each as a domain of its own.
+
+**Who:** sam's Community network with the alias `ravenwood`; acme, a Team, with a member scope for cleo; ana (Owner).
+
+1. Sam claims `ravenwood`: the alias zone takes the label's records, `_dmarc` with `psd=n` and the same token, and
+   `mx.ravenwood.ur.network` with its TLSA, and its receivers serve a policy whose `mx` names it.
+2. Ana gives cleo a scope: its zone holds `mx` under the scope with its TLSA, `_smtp._tls`, a `_dmarc` with no `psd`
+   tag, and no `_mta-sts`.
+3. `GET /mail/records` lists sam's two domains and acme's label and scope, each `ok`; an RFC 9989 walk from cleo's
+   scope ends at acme's `_dmarc`.
+4. Sam turns mail off on Community: both of sam's zones go to the mail-off set, read by design.
+
+**Holds**
+
+- Every domain of a network uses one report token.
+- On Community the routes take any client of the network, and no grant is read.
+
+**Also:** Cleo's scope is removed: its records leave, and the check stops checking it.
+
+*Uses* sdk: `GetMail.GetMailRecords`; CLI: `ur mail records`; services: dns, dnsedge, api, taskworker, mxedge;
+outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns4`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2), §12.5, §12.7.
+
+<a id="maildns-5"></a>
+
+##### MAILDNS-5. The shared names are the operators', checked hourly, never a person's prompt
+
+*P1 · second pass, on M9 · stack (hosted) · from CO-86, F5, PLAN-email*
+
+The monitor checks the root's and the platform's mail names every hour, `_spf.<root>`, `_dmarc.<root>`, the report
+authorization, each HELO name's A and its new SPF, each sending address's PTR and the DS, and pages the rota when one
+fails twice an hour apart; a person sees only "We're fixing a problem on our side."
+
+**Who:** the monitor at the site and on the outside host, the rota's pager, dana with mail on, and a validating
+resolver.
+
+1. The check reads every shared name `ok`: `_spf.ur.network` lists the sending addresses alone, each HELO name answers
+   its A and `v=spf1 a -all`, each PTR round-trips, and `*._report._dmarc.rpt.bringyour.com` answers `v=DMARC1`.
+2. The test removes one HELO name's SPF and sets `_dmarc.ur.network` to `p=none`: one check later nothing pages; an
+   hour later both fail again past their TTLs, and the rota is paged once.
+3. Dana opens B21: her domain reads "We're fixing a problem on our side. Nothing for you to do.", with no action.
+4. The rota writes both again: the next check passes, the page resolves, and Dana's prompt hides.
+
+**Holds**
+
+- No shared name's fault becomes a network's repair or a person's fix.
+- A bogus DNSSEC answer for the root pages at once, and no person's prompt shows it.
+
+**Also:** A sending address's PTR stops round-tripping: the rota is paged, and no network's prompt shows it.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker, smtpedge; outside: a validating
+resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns5`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-4), §14.6, §19.8.
+
+<a id="maildns-6"></a>
+
+##### MAILDNS-6. Drift is found, and nothing prompts while records propagate
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-86, UI-49*
+
+The check judges a record set at the authoritative servers and visible after the caches: a changed record reads
+propagating for the longer of its old TTL and the negative TTL; name servers that disagree, one lagging resolver and
+timeouts never prompt; a real fault prompts only after two failures at least an hour apart, both past the window, and
+one passing check clears it.
+
+**Who:** sam (laptop, phone) with mail on, a validating resolver that the test makes keep old answers, and the world's
+clock.
+
+1. The test changes `_smtp._tls`'s row outside the writers, giving it another rua: the next check reads it wrong at
+   both name servers, the resolvers' old answers read propagating for its 3600 s TTL, and no prompt shows.
+2. The test holds ns2 a serial behind: records it lacks read propagating until the window ends; ns2 then answers
+   SERVFAIL for 5 hours, which reads unreachable, and no prompt shows.
+3. Past the window, after two failing checks an hour apart, the domain's prompt shows; URnetwork's repair (MAILDNS-7)
+   clears it with one passing check.
+4. A sticky resolver keeps an old answer 6 hours past its TTL while both name servers and the other resolver agree: no
+   prompt.
+
+**Holds**
+
+- Every check's result is kept, so a record that fails and passes in turn shows in B21's history.
+- A prompt, once shown, is updated in place and never repeated as a reminder.
+
+**Also:** The world's clock moves a day with a resolver capping TTLs at 21,599 s: the 24-hour cap holds the window.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker; outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns6`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-7, D-MAILDNS-8,
+Q-MAILDNS-17).
+
+<a id="maildns-7"></a>
+
+##### MAILDNS-7. URnetwork repairs its own records, and the breaker stops a repair at scale
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-86, UI-49*
+
+A record URnetwork writes that a zone lacks or holds wrong is written again at once, an admin event shown in Burner
+settings' history; a record present but unserved is the edges' fault, never rewritten; when more than 50 networks need
+the same repair in one pass, the pass makes none of that kind and pages.
+
+**Who:** sam, dana and 60 test networks with mail on, and the rota's pager.
+
+1. The test deletes `*`'s TXT row in sam's zone: the next check writes it again in one journal write, and B21's
+   history reads "Fixed by URnetwork today: SPF for every burner name", with no prompt shown (CO-87).
+2. The test makes an edge drop `b`'s TXT while its row stays: the check reads it unserved at that edge, raises the
+   edges' alarm, and rewrites nothing.
+3. The test removes `_smtp._tls` from all 60 networks' rows: the pass repairs none of them and pages the rota with the
+   record and the count.
+4. The rota clears the breaker once the fault is found; the next pass repairs the 60 zones in batches.
+
+**Holds**
+
+- Every repair writes only the repaired network's zone, from its own state.
+- Every repair is an admin event with the record, its value before and after, and the time.
+
+**Also:** A repair that fails twice shows sam "We're fixing a problem on our side. Nothing for you to do.", and the
+rota gets a warning.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker; outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns7`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11, Q-MAILDNS-2,
+Q-MAILDNS-12), §19.8.
+
+<a id="maildns-8"></a>
+
+##### MAILDNS-8. The prompt's states in Burner settings
+
+*P0 · second pass, on M8 · stack (hosted, store) · from UI-49, CO-86, UI-1, UI-36, UI-3*
+
+B21 shows the network's mail records and, when a fix needs the person, its prompt in one of six states, hidden, fix,
+another device, ask an admin, checking and ours, each a headline, a few points and at most one action; Burner's home
+shows one line while a fix needs this person; a Team's members who may not fix see who can.
+
+**Who:** sam (laptop, phone) on a personal network; acme with ana (Owner), ben (Admin) and cleo (Member).
+
+1. With every record set, B21 reads "Your mail records are set · Checked 2 hours ago" with Check now, and B1's top
+   shows no line.
+2. The test removes sam-laptop's selector while it sleeps: on sam's phone B21 reads "Open sidecar on sam-laptop", that
+   only sam-laptop holds the key and that mail still arrives, with no action, and B1's top shows the line.
+3. Sam's laptop wakes and posts its key again by itself: B21 reads "Checking your mail records…", then hides the
+   prompt.
+4. The test plants another key at sam-laptop's selector: on the laptop B21 reads "1 mail record needs a fix" with Fix,
+   which opens B22.
+5. In acme's zone a fault shows cleo "Ana or Ben can fix this", with no action, and shows ana Fix.
+6. A shared name fails: every network's B21 reads "We're fixing a problem on our side. Nothing for you to do."
+
+**Holds**
+
+- Each state shows one primary action at most, and no key does two things.
+- Opening B21 runs a check if the last is over 10 minutes old, answering within 10 s or showing the last result while
+  it runs.
+
+**Also:** B1's line and B21's prompt are one: a fix made from either clears both, on every device of sam's.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: dns, dnsedge, api, taskworker, push;
+outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns8`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-14, Q-MAILDNS-3,
+Q-MAILDNS-15); DESIGN-UI.md B1, B21, B22.
+
+<a id="maildns-9"></a>
+
+##### MAILDNS-9. Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval
+
+*P0 · second pass, on M9 · stack (hosted, store) · from CO-86, UI-49, S10*
+
+A sending device whose selector DNS lacks posts it again before it signs and holds its sends as deferred until it is
+served; the server, holding no key, sends `MailHint{RECORDS}` to the network's devices; a key that isn't the device's
+at its own selector is replaced only after the person approves in B22, with a preview.
+
+**Who:** sam (laptop as sender and receiver, phone), a reply queued on the phone, and faults the test injects.
+
+1. The test deletes sam-laptop's selector row: the check finds it missing and sends `MailHint{RECORDS}`; sam-laptop
+   checks its selectors at ns1 and ns2 directly and posts it again, and no prompt shows.
+2. Sam's phone queues a reply from `otter-4821` while the laptop's selector for it is missing: the laptop posts it
+   before it signs and holds the send as deferred until both name servers serve it, then sends, and the reply passes
+   DMARC.
+3. The test writes another key at sam-laptop's network selector: the laptop raises `mail_records` and the zone watch's
+   alarm; B21 shows Fix, and B22 shows the record before and after and "A key that isn't sam-laptop's is in your
+   network's DNS. Fixing puts sam-laptop's back."; sam approves on the laptop, and the key is replaced.
+4. On sam's phone the same fault reads "Open sidecar on sam-laptop", and nothing the phone does posts a key.
+
+**Holds**
+
+- No send is signed under a selector the name servers don't answer with the device's key.
+- The server never posts a key; only the device that holds it does.
+
+**Also:** `ur mail records fix` at the laptop's terminal shows the same preview and asks "Apply this fix? [y/N]".
+
+*Uses* sdk: `GetMail.FixMailRecords`, `GetMail.Send`, `GetMail.GetSendResult`, `GetApprovals`; CLI:
+`ur mail records fix`; services: dns, dnsedge, smtpedge, api, push; outside: the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns9`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11), §14.6; DESIGN-UI.md
+B21, B22.
+
+<a id="maildns-10"></a>
+
+##### MAILDNS-10. After a Postgres restore, selectors posted after the dump return before any mail fails
+
+*P0 · second pass, on M9 · stack (hosted) · from CO-86, F5*
+
+Postgres comes back at the dump's age, losing a selector posted after the dump from `smtp_dkim_key` and the zone; the
+restore's listing names it, api sends `MailHint{RECORDS}`, and the sender posts it again before it signs, so no reply
+fails DMARC.
+
+**Who:** dana (laptop as sender), her burner `wren-3310`, the platform's restore, and the MX world.
+
+1. The dump is taken; then dana's laptop rotates its network selector and posts a new selector for `wren-3310`.
+2. Postgres is lost and restored from the dump: §12.6's restore step lists the two `_domainkey` owners in dana's
+   network's posted diff.
+3. Once the restore ends, api sends `MailHint{RECORDS}` to dana's network; her laptop checks its selectors at both
+   name servers, finds both missing, and posts them again.
+4. Dana replies from `wren-3310` and from her network's address: both pass DMARC at the MX world, and the day's
+   aggregates count no DKIM failure.
+
+**Holds**
+
+- Between the restore and the posts, no send from dana's laptop is signed under a missing selector.
+- A selector retired after the dump, back in the restored zone, is retired again within 7 days of its sender's next
+  post.
+
+**Also:** Dana's laptop is off through the restore: at its next start its refresh answers `restore_required`, and it
+posts its selectors with its mail host keys before it sends.
+
+*Uses* sdk: `GetMail.Send`, `GetMail.GetMailRecords`; services: dns, dnsedge, smtpedge, api, taskworker, push;
+outside: the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns10`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-12), §19.10, §22.8 (FS-42,
+FS-151).
+
+<a id="maildns-11"></a>
+
+##### MAILDNS-11. Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail
+
+*P1 · second pass, on M9 · stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) · from CO-86, F5, F6*
+
+A day's DMARC aggregates with DKIM failures for a network's own domain, TLS reports with failures, and the bounce
+codes 5.7.26, 4.7.27, 5.7.27 and 5.7.515 each trigger a check of the domain they name; URnetwork's own canary network
+sends daily through every sending address and reads Authentication-Results in its own test mailboxes; none of these
+prompts by itself or reads a person's mail.
+
+**Who:** sam with mail on; the MX world, sending aggregates and TLS reports and returning bounces; URnetwork's canary
+network with its test mailboxes; a validating resolver.
+
+1. An aggregate report for sam's domain counts DKIM failures from URnetwork's sending addresses: the network's records
+   are checked within a minute, every record reads `ok`, and no prompt shows.
+2. A TLS report names `sts-policy-fetch-error` for sam's domain: the policy host and its certificates are checked, and
+   they pass.
+3. A send from sam's laptop meets 5.7.26: the laptop checks its selectors at once and asks the server for a check.
+4. The canary network sends through each sending address: each message's Authentication-Results shows `spf=pass`,
+   `dkim=pass` with its own `header.d`, and `dmarc=pass`; when the test makes one provider show `dkim=fail`, the rota
+   gets a warning.
+
+**Holds**
+
+- The intake keeps only counts for URnetwork's sending addresses, and the privacy scan finds no message, subject or
+  body of sam's on any server.
+- The canary reads only messages its own network sent.
+
+**Also:** A flood of aggregate reports naming sam's domain stays within the intake's bounds, and the checks it
+triggers stay at one a minute.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: mxedge, smtpedge, dns, dnsedge, api, taskworker; outside: the MX
+world, a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns11`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-9, Q-MAILDNS-14), §14.8.
+
+<a id="maildns-12"></a>
+
+##### MAILDNS-12. A Team domain set up once through Domain Connect, then kept by URnetwork
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after
+K-114) · from CO-86, UI-49, UI-3, PLAN-dns*
+
+Ana sets up acme.example's mail in TM10: api signs a Domain Connect apply URL from its own rows; the DNS host's
+consent screen names every record, underscore names included; the check verifies at the domain's authoritative
+servers, never by the redirect; afterwards a new selector, a policy change and TLS reporting change in URnetwork's
+zone alone.
+
+**Who:** ana (Owner, phone and laptop), acme's receivers, acme.example verified at the fake DNS host with Domain
+Connect and NS at underscore names, another sender's selector `s1._domainkey.acme.example` already there, Pebble, and
+a validating resolver.
+
+1. Ana opens TM10, "Set up mail for acme.example", with Set up with Example DNS; `POST /network/dns/connect` answers a
+   URL signed with the template's key, its variables acme's label, token and acme token.
+2. Ana approves at the fake host's consent screen, which lists the `ur._domainkey` NS, the `_mta-sts`, `_smtp._tls`,
+   `mta-sts` and `_acme-challenge.mta-sts` CNAMEs and the MX; TM10 reads "Checking…" while the check asks the host's
+   servers every 30 s and marks each record as it appears, then asks the resolvers past the window.
+3. acme's receivers order `mta-sts.acme.example`'s certificate through its challenge CNAME on Pebble and serve its
+   policy, `mx` acme's own MX and `max_age: 86400`, which the check fetches.
+4. Ana's laptop rotates its selector: the new two-label selector is served at once by URnetwork's name servers under
+   `ur._domainkey.acme.example`, and the Team does nothing.
+5. Mail From acme.example passes DKIM and DMARC at the MX world, and `s1._domainkey.acme.example` still answers from
+   the host.
+
+**Holds**
+
+- No DNS-host credential, token or session reaches any URnetwork service.
+- The redirect's return marks nothing set; only the authoritative servers' answers do.
+
+**Also:** The host refuses NS at `ur._domainkey`: the template applies the rest, and each selector's CNAME is owed 7
+days before it signs, its own prompt in TM10. The live leg replies from the test domain to Gmail, Outlook.com and
+Yahoo under a two-label selector, and each passes DKIM.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge, certs, tlsedge, mxedge,
+smtpedge; outside: the fake DNS host, Pebble, a validating resolver, the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns12`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13,
+Q-MAILDNS-9, Q-MAILDNS-10, Q-MAILDNS-13), §12.8, §14.6; DESIGN-UI.md TM10.
+
+<a id="maildns-13"></a>
+
+##### MAILDNS-13. A Team domain set up by records to copy, at a host without Domain Connect
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86, UI-49, UI-3*
+
+Where the domain's DNS host offers no Domain Connect, TM11 lists the records to copy, and Check now asks the host's
+own servers; the records the Team keeps stay its own, each with its own prompt; in strict mode the policy host's
+addresses, `b.<domain>` and the MX hosts' TLSA are the Team's too.
+
+**Who:** ben (Admin, laptop), acme's second domain acme-labs.example at the fake DNS host with no Domain Connect, and
+a validating resolver.
+
+1. Ben opens TM10: with no `_domainconnect` record, its one action is Copy records; TM11 says "Your DNS is at
+   examplehost.example" and lists each record with Copy.
+2. Ben adds the records by hand, the MX last; Check now asks the host's servers every 30 s and marks each as it
+   appears; after 10 minutes the MX is still missing, and TM11 says a record can take up to an hour to show
+   everywhere.
+3. Two checks an hour apart past the window, the MX still missing: TM10 shows its prompt with the MX's value and Copy,
+   and acme's admins get one admin event.
+4. Ben adds the MX: the next check passes, and the prompt hides.
+5. Ana maps a strict-mode MX host: the policy host's A and AAAA, `b.acme-labs.example` and the MX host's TLSA become
+   the Team's rows, each receiver key's TLSA owed before that key serves.
+
+**Holds**
+
+- A copied record's value names only acme's own network.
+- Members who may not fix see the states and who can fix them.
+
+**Also:** Ben adds a second SPF record at the apex: TM10 notes it as advice, since URnetwork's mail doesn't use it,
+and never prompts.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge; outside: the fake DNS host, a validating
+resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns13`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13), §12.8;
+DESIGN-UI.md TM10, TM11.
+
+<a id="maildns-14"></a>
+
+##### MAILDNS-14. A Team's DMARC is never weakened
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86, UI-49*
+
+The Team's own `_dmarc` stays the Team's: a fix adds only `adkim=s`, keeps every tag and destination, and Domain
+Connect never applies over an existing record; a domain with none gets `p=none` with reports, then steps up only with
+an admin's approval; the check notes a policy later made weaker.
+
+**Who:** ana (Owner, laptop); acme.example with `_dmarc`
+`v=DMARC1; p=quarantine; rua=mailto:dmarc@acme.example; ruf=mailto:f@acme.example`; acme-labs.example with no
+`_dmarc`; the fake DNS host with Domain Connect.
+
+1. The check reads acme.example's `_dmarc` without `adkim=s`: TM10 proposes the same record with `adkim=s` added, "We
+   only add adkim=s. Your policy stays as it is.", as a record to copy, and the template's dmarc group isn't offered.
+2. For acme-labs.example the dmarc group applies `v=DMARC1; p=none; adkim=s; rua=mailto:<token>@rpt.bringyour.com`; 30
+   days on, ana's laptop reads the sealed aggregates, every source aligned, and suggests `p=quarantine`, which ana
+   approves; 30 days later it suggests `p=reject`, approved again.
+3. Someone at acme sets acme.example back to `p=none`: the check tells the admins "Your DMARC policy got weaker on Dec
+   9", and no fix writes it back.
+
+**Holds**
+
+- No proposal or template lowers `p`, `sp` or `np`, drops a tag or a destination the Team set, or adds URnetwork's
+  `rua` unless the admin chooses it.
+- A step up happens only after an admin approves it.
+
+**Also:** The same card offers Manage for me beside the steps an admin approves (MAILDNS-19).
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`, `GetApprovals`; services: api, dns, mxedge, smtpedge;
+outside: the fake DNS host, the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns14`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-13, Q-MAILDNS-4).
+
+<a id="maildns-15"></a>
+
+##### MAILDNS-15. No fix points a name at another network
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86, PLAN-dns*
+
+A repair writes only its network's own zone, from its own state; a device posts only its own key; Domain Connect's
+variables and the records to copy come from api's rows for a domain verified to the caller's network; a domain whose
+records name another network reads wrong; a name whose mail is another network's keeps mail off.
+
+**Who:** ana (acme's Owner); dee (Owner of rival, another team); acme.example verified to acme; a forged apply URL;
+and the alias `ravenwood` released to a claimant under DESIGN-NAMES.md's S6.
+
+1. Dee asks `POST /network/dns/connect` for acme.example: refused, since the domain isn't rival's, and no call of
+   rival's can set a variable.
+2. A URL signed for acme, its variables changed to rival's names, is refused by the fake host's signature check, and
+   no template with rival's names reaches a consent screen.
+3. acme.example moves to rival after acme drops it, its `_mta-sts` CNAME still naming acme's label: rival's check
+   reads it wrong, "points at another network", and offers rival's own names only once rival has verified the domain.
+4. The claimant of `ravenwood` turns mail on: refused; the alias zone keeps the mail-off set, read by design.
+
+**Holds**
+
+- No repair, post, apply URL or record to copy names a label other than the caller's own network's.
+- Every delegated target sits under a label never reassigned.
+
+**Also:** A sidecar of acme posts a DKIM key under rival's zone: refused.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge; outside: the fake DNS
+host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns15`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16), §12.5, §12.8;
+DESIGN-NAMES.md S6.
+
+<a id="maildns-16"></a>
+
+##### MAILDNS-16. A custom domain leaves cleanly
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86*
+
+A Team domain that is removed or dropped keeps safe answers at URnetwork's names, no selector under `ur._domainkey`
+and its policy at `mode: none` for a day, then nothing; the check watches the domain for 90 days and tells the admins
+which records to remove.
+
+**Who:** ana (Owner), acme-labs.example delegated by copy, a retrying MTA that cached its MTA-STS policy, and the fake
+DNS host.
+
+1. Ana removes acme-labs.example: `ur._domainkey.acme-labs.example` answers no selector, the policy host serves
+   `mode: none` with a new id, and TM10 lists "Remove these records from Example DNS".
+2. A day later the policy host stops serving, and the MTA that cached the old policy delivers to the domain's new MX.
+3. Ana removes two of the records: the check, still watching, lists the rest until they're gone, and stops at 90 days.
+
+**Holds**
+
+- No name of the departed domain answers for any network but acme until its records are gone.
+- After the 90 days no row of the domain's check is kept.
+
+**Also:** The domain is dropped by §7.6's daily recheck after 7 failed days instead: the same safe answers follow.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge, tlsedge; outside: the fake DNS host, a
+retrying MTA.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns16`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16, Q-MAILDNS-16).
+
+<a id="maildns-17"></a>
+
+##### MAILDNS-17. `ur mail records` at a terminal, and phones that only show
+
+*P1 · second pass, on M8 · stack (hosted, store, a pseudo-terminal) · from CO-86, UI-49, UI-36*
+
+`ur mail records` prints each domain's records and states; `ur mail records fix` gathers the fixes into one preview
+and one approval on /dev/tty, No by default; `--dry-run` changes nothing; without a terminal nothing changes unless
+`--yes`, which is refused to a caller with a harness process among its ancestors; `ur status` names a fix the person
+owes and `ur doctor` names it as data; a phone shows everything and posts no key it doesn't hold.
+
+**Who:** sam (laptop's terminal, phone), an agent in Claude Code on the laptop, and a fault the test injects.
+
+1. `ur mail records` lists sam's label and alias with each record's state, and `ur status` ends "Mail records: 1 fix ·
+   ur mail records fix" while the fault needs sam.
+2. `ur mail records fix` prints the preview, "sam-laptop's key posted again", and asks "Apply this fix? [y/N]": Enter
+   alone changes nothing, and `y` applies it.
+3. `ur mail records fix --dry-run` prints the same preview and changes nothing.
+4. The agent runs `ur mail records fix --yes`: refused, a harness among its ancestors.
+5. `ur doctor` lists the fault as "data, not doctor's: ur mail records fix".
+6. On sam's phone B21 shows the same states, and the phone runs no DNS query of its own.
+
+**Holds**
+
+- No MCP tool changes a mail record.
+- Every fix is approved on the device that applies it.
+
+**Also:** With no terminal and no `--yes`, `ur mail records fix` prints the preview and exits 1.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; CLI: `ur mail records`, `ur status`, `ur doctor`; MCP:
+`dns_records`; services: dns, api, taskworker; outside: a pseudo-terminal.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns17`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-15); DESIGN-COMPUTE §38.16.
+
+<a id="maildns-18"></a>
+
+##### MAILDNS-18. Nothing reads mail, and no burner label reaches a third party
+
+*P0 · second pass, on M9 · stack (hosted, store) · from CO-86, UI-49, CO-88*
+
+The check, its repairs, its signals and its fixes read DNS and the counts the servers already keep, never mail; no
+burner label reaches a public resolver or a DNS host; the stored state holds only public DNS facts; a Team domain's
+DNS host sees only its own names and the template.
+
+**Who:** sam (laptop, phone) with burners and mail flowing, acme.example at the fake DNS host under Manage for me, a
+public DoH resolver the devices use, and 10.3's privacy scan.
+
+1. A day of sam's mail and replies runs with every check, signal and the canary: the privacy scan finds none of the
+   canaries planted in sam's mail in any server's store, log or wire capture.
+2. The public DoH resolver's log holds sam's network's own mail names from the zone watch and no burner label; the
+   laptop's selector checks went to ns1 and ns2 directly.
+3. `mail_dns_check` holds only records the zone already publishes, a replying burner's label only where its copy is
+   public; for acme.example, under Manage for me, `smtp_dmarc_source` holds its senders' /24s with their counts and
+   results, and no recipient, subject or body.
+4. The fake DNS host's log for acme.example holds URnetwork's queries for its mail names and the template's apply, and
+   no credential of the Team's crossed to URnetwork.
+
+**Holds**
+
+- The metadata guard finds `mail_dns_check`, `smtp_dmarc_source` and ext-16 in the list (I-18).
+- No URnetwork component reads a message, a subject or a body for any check.
+
+**Also:** A compelled-operator fault fakes the check's result as `ok` while a forged record is served: sam's laptop's
+zone watch, through the public resolvers, raises the alarm.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker, mxedge, smtpedge; outside: a validating
+resolver, the fake DNS host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns18`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-6, Q-MAILDNS-5), §2.8 (EX2,
+dns-1, ext-3, ext-16), §2.14 (D-TRUST-9).
+
+<a id="maildns-19"></a>
+
+##### MAILDNS-19. "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88, CO-86, UI-49*
+
+At TM10's DMARC card an admin picks Manage for me over the default, step up with approval; api first writes the
+managed record under the network's label, starting at the Team's own policy or at `p=none`, and then the Team's
+`_dmarc` becomes a CNAME to it, through Domain Connect where the host offers it, else copied, the check confirming it
+at the domain's authoritative servers.
+
+**Who:** ana (Owner, laptop); ben (Admin); cleo (Member); acme.example with `_dmarc`
+`v=DMARC1; p=quarantine; rua=mailto:dmarc@acme.example` at the fake DNS host with Domain Connect; acme-labs.example
+with no `_dmarc` at a host without it; the MX world.
+
+1. Ana opens acme.example's DMARC card in TM10: two choices, Step up with my approval, selected, and Manage for me;
+   she picks Manage for me and Continue.
+2. `POST /network/dns/dmarc-manage` writes `<acme_token>._dmarc.<acme>.ur.network` TXT
+   `v=DMARC1; p=quarantine; sp=quarantine; adkim=s; rua=mailto:<token>@rpt.bringyour.com,mailto:dmarc@acme.example`,
+   its floor quarantine, before the host changes; the fake host's consent screen shows the `_dmarc` TXT replaced by
+   the CNAME; the check finds the CNAME at the host's servers and the managed record behind it.
+3. For acme-labs.example TM11 lists the CNAME to copy; Ben adds it, Check now finds it, and the managed record starts
+   at `p=none` with the network's token.
+4. A receiver's DMARC lookup for acme.example follows the CNAME and applies `p=quarantine`, and its aggregate report
+   reaches both the network's token and dmarc@acme.example.
+
+**Holds**
+
+- The domain is never without a DMARC record, and never under a weaker policy than before, between the tap and the
+  CNAME.
+- TM10's history reads "Managed by URnetwork from today, at quarantine", and an admin event records it.
+
+**Also:** Cleo opens the card: she sees the state and "Ana or Ben can change this", and no choice.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge, mxedge; outside: the fake
+DNS host, the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns19`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-18), §12.8;
+DESIGN-UI.md TM10, TM11.
+
+<a id="maildns-20"></a>
+
+##### MAILDNS-20. Clean reports step a managed policy up on schedule, with no input
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88*
+
+Each day the ramp reads the last 30 days of the domain's aggregate reports; with enough reports and no failing source
+it steps up after 30 days at a step, none to quarantine and then to reject, writing a history line and an admin event
+and asking no one.
+
+**Who:** ana (Owner); acme-labs.example managed from `p=none`; the MX world's reporters sending daily aggregates,
+every source aligned; the world's clock.
+
+1. 10 days pass with reports from 2 reporters: the ramp holds, "Waiting for enough reports".
+2. At 30 days, with reports on 30 days from 3 reporters covering 4,000 messages, all aligned: the managed record
+   becomes `p=quarantine`, `sp` with it; TM10's history reads "Stepped up to quarantine: 30 days of reports, all
+   signed", and an admin event records it; nothing asks, prompts or notifies.
+3. 30 clean days later: `p=reject`.
+4. Reports stop for 20 days: the policy stays at reject, and nothing steps it down.
+
+**Holds**
+
+- Each step is one write of the managed record, which the check reads at the authoritative servers.
+- No step asks anyone anything.
+
+**Also:** A domain that started at `p=reject` stays there, the ramp keeping its record and its reports right.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge, taskworker; outside: the MX world, the fake
+DNS host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns20`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19), §14.8.
+
+<a id="maildns-21"></a>
+
+##### MAILDNS-21. A failing source holds the ramp, and a managed policy never falls below where it started
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88*
+
+A source that fails DMARC with real volume holds the step, before a step and after one, and the ramp never steps back;
+forwarded or mailing-list failures its reporter marks don't hold it; no write ever sets the policy below the floor.
+
+**Who:** ana (Owner); acme.example managed from its own `p=quarantine`; a newsletter service sending as acme.example
+from 203.0.113.0/24 without DKIM; a mailing list; the MX world's reporters.
+
+1. The newsletter's 210 unsigned messages a month fail DMARC, 3% of the domain's mail: the ramp holds at quarantine,
+   and the history reads "Holding at quarantine: 210 unsigned messages last month from 203.0.113.0/24".
+2. The mailing list's 40 failures, which their reporter marks mailing_list, don't hold it; once the newsletter signs
+   its mail, 30 clean days step the policy to reject.
+3. A new source starts failing after the step: the ramp holds at reject, never stepping back, and the history names
+   the source.
+4. The test drives the ramp's inputs over every combination: no write ever sets `p`, `sp` or `np` below quarantine,
+   the floor.
+
+**Holds**
+
+- The floor is the Team's policy at the moment it chose Manage for me.
+- A hold asks nothing and raises no prompt; it is a history line and an admin event.
+
+**Also:** 8 failing messages, under 10, and failures at 0.4% of the domain's mail never hold the ramp.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, mxedge, taskworker; outside: the MX world, the fake DNS
+host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns21`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19,
+Q-MAILDNS-20).
+
+<a id="maildns-22"></a>
+
+##### MAILDNS-22. Leaving "Manage for me" keeps the policy the ramp reached
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88*
+
+An admin's Stop managing freezes the step and shows the policy as a plain record to host in the CNAME's place; the
+managed record keeps answering, frozen, until the check finds the Team's own record, then a day for caches.
+
+**Who:** ana (Owner); acme.example managed at reject; the fake DNS host.
+
+1. Ana taps Stop managing in TM10: the step freezes, and TM11 lists `_dmarc` TXT
+   `v=DMARC1; p=reject; sp=reject; adkim=s; rua=…`, "Replace the CNAME at _dmarc with this record", with Check now.
+2. For two days nothing changes at the host: the managed record keeps answering at reject, frozen, and no step
+   happens.
+3. Ana replaces the CNAME with the TXT: the check finds it at the host's servers, a day later the managed record goes,
+   and TM10 reads "DMARC: yours".
+
+**Holds**
+
+- The domain's policy never drops while it leaves.
+- After leaving, no step or write touches the Team's record.
+
+**Also:** Ana writes `p=none` instead: the check notes "Your DMARC policy got weaker", and nothing writes it back.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge; outside: the fake DNS
+host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns22`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18).
+
+<a id="maildns-23"></a>
+
+##### MAILDNS-23. A managed CNAME removed without leaving
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88, CO-86*
+
+When the managed CNAME goes without Stop managing, the check waits for two failures an hour apart past the TTL; the
+Team's own record or another CNAME there ends Manage for me as leaving does; no record at all brings TM10's DMARC card
+back, with both choices, while the managed record answers its last step for 90 days, and a CNAME put back resumes the
+ramp.
+
+**Who:** ben (Admin); acme.example and acme-labs.example, both managed; the fake DNS host.
+
+1. Someone deletes acme.example's `_dmarc` CNAME: one check later nothing changes; after two failures an hour apart
+   past the TTL, TM10 shows "Your DMARC record is gone" with both choices.
+2. Ben puts the CNAME back within the week: the check finds it, and the ramp resumes at its step, with its history.
+3. At acme-labs.example someone points `_dmarc` at another DMARC service: Manage for me ends as leaving does, the
+   history saying so, and the managed record goes a day later.
+4. acme.example's CNAME is removed again and stays gone: after 90 days the managed record is deleted.
+
+**Holds**
+
+- Between the removal and the card, no policy is written.
+- No managed record answers for a domain verified to another network.
+
+**Also:** The domain leaves acme altogether: the managed record answers its last step for 90 days, and TM10's list
+names the CNAME to remove.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, taskworker; outside: the fake DNS host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns23`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18, Q-MAILDNS-21).
+
+#### The world they run in
+
+*Into 10.2: a row of the outside parties' table.*
+
+**Outside parties.** Each stand-in fails a call it was not scripted for with a named error, and logs every call:
+
+| Stands in for | Stand-in | State |
+|---|---|---|
+| a DNS host, with and without Domain Connect, serving a Team's domain | the fake DNS host, which checks a Domain Connect template's signature against its public key, logs every query and apply, and can refuse NS at underscore names | to build (second pass) |
+
+#### The map
+
+*Into 10.5: CO-86's, CO-88's and UI-49's rows are new; the MAILDNS tests join the others. Rows read as they will once
+entries 1 to 11 are folded in.*
+
+**DESIGN §3.7, the end-to-end flows.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| F5 | Send mail | [MAIL-4](INTEGRATION.md#mail-4), [MAIL-7](INTEGRATION.md#mail-7), [LIFE-2](INTEGRATION.md#life-2), [DAY-1](INTEGRATION.md#day-1), [MAILDNS-5](#maildns-5), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11) |
+| F6 | Receive mail, online and offline | [HOME-9](INTEGRATION.md#home-9), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [LIFE-2](INTEGRATION.md#life-2), [LIFE-7](INTEGRATION.md#life-7), [DAY-4](INTEGRATION.md#day-4), [MAILDNS-2](#maildns-2), [MAILDNS-11](#maildns-11) |
+| F10 | Burner lifecycle | [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [MAILDNS-3](#maildns-3) |
+
+**DESIGN §22.7, the scenarios.** S3 and S4 are split by device and member.
+
+| Case | What it is | Tests |
+|---|---|---|
+| S10 | Burner lifecycle | [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9) |
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-86 | Burner mail's email-security records set right, checked regularly, and fixed with a tap | [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-23](#maildns-23) |
+| CO-88 | Manage for me: a Team's DMARC policy run by URnetwork on schedule, with no input | [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-1 | The app's tabs and ur.io's sections | [START-1](INTEGRATION.md#start-1), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-5](INTEGRATION.md#mail-5), [FIND-2](INTEGRATION.md#find-2), [MODEL-1](INTEGRATION.md#model-1), [BOT-1](INTEGRATION.md#bot-1), [ENC-4](INTEGRATION.md#enc-4), [HELP-1](INTEGRATION.md#help-1), [DAY-3](INTEGRATION.md#day-3), [MAILDNS-8](#maildns-8) |
+| UI-3 | Account: Team and Bridge | [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-7](INTEGRATION.md#team-7), [NET-1](INTEGRATION.md#net-1), [NET-2](INTEGRATION.md#net-2), [NET-6](INTEGRATION.md#net-6), [MAILDNS-4](#maildns-4), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](INTEGRATION.md#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
+| UI-49 | A regular check of the mail records, and a prompt in Burner settings to tap to fix | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19) |
+
+**PLAN.md's services.**
+
+| Service | What it is | Tests |
+|---|---|---|
+| dns | DNS | [TEAM-7](INTEGRATION.md#team-7), [WEB-6](INTEGRATION.md#web-6), [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-12](#maildns-12), [MAILDNS-15](#maildns-15) |
+| email | Email, local and through the edges | [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-5](#maildns-5) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the MAILDNS tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `GetApprovals` | 82 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14) |
+| `GetMail` | 45 | [START-1](INTEGRATION.md#start-1), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [ENC-4](INTEGRATION.md#enc-4), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+
+**The MCP tools.**
+
+| Tool | Tests | Which |
+|---|---|---|
+| `dns_records` | 3 | [TEAM-7](INTEGRATION.md#team-7), [WEB-6](INTEGRATION.md#web-6), [MAILDNS-17](#maildns-17) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur doctor` | 9 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
+| `ur mail` | 8 | [MAIL-4](INTEGRATION.md#mail-4), [MAIL-7](INTEGRATION.md#mail-7), [ENC-4](INTEGRATION.md#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17) |
+| `ur status` | 10 | [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-6](INTEGRATION.md#start-6), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [REC-6](INTEGRATION.md#rec-6), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 276 |
+| push | 36 |
+| dns | 34 |
+| sockets | 34 |
+| taskworker | 32 |
+| mxedge | 31 |
+| dnsedge | 26 |
+| tlsedge | 16 |
+| smtpedge | 15 |
+| certs | 5 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| Pebble | [TEAM-7](INTEGRATION.md#team-7), [WEB-1](INTEGRATION.md#web-1), [WEB-6](INTEGRATION.md#web-6), [MAILDNS-12](#maildns-12) |
+| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17) |
+| a retrying MTA | [HOME-9](INTEGRATION.md#home-9), [MAILDNS-16](#maildns-16) |
+| a validating resolver | [WEB-6](INTEGRATION.md#web-6), [MAIL-1](INTEGRATION.md#mail-1), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-18](#maildns-18) |
+| the MX world | [MAIL-1](INTEGRATION.md#mail-1), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-8](INTEGRATION.md#mail-8), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21) |
+| the fake DNS host | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Burner | B1 | [HOME-9](INTEGRATION.md#home-9), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAILDNS-8](#maildns-8) |
+| Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
+| Burner | B22 | [MAILDNS-9](#maildns-9) |
+| Team | TM9 | [TEAM-7](INTEGRATION.md#team-7), [MAILDNS-12](#maildns-12) |
+| Team | TM10 | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+| Team | TM11 | [MAILDNS-13](#maildns-13), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 111 |
+| P1 | every other use case, at its milestone | 185 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §39 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+
+All 481 `stack` leg-runs take at most 65 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 43 shards a night and 49 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11 and MAILDNS-1 to MAILDNS-23 gate the second pass alone, by the same rule:
+  neither version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it
+  builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **311 tests** in 31 areas: 111 P0, 185 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests.
