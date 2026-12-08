@@ -1,9 +1,9 @@
 // §22.7's actions row's fixtures (MCP-M3-26; D-MCP-17, I-7, X1) and the parts of CC4 that MCP work reaches, which
 // mcp's actions suite and S9 (scenario_s9_test.go) run on:
 //
-//   - a fixture ACME account key, as certs keeps one in a network's secret repo (§13.8): a fresh P-256 key whose
-//     PKCS#8 DER and PEM are reported to the privacy capture as secrets, so every scan looks for them, raw and in
-//     every encoding §22.7 names;
+//   - a fixture ACME account key, as certs keeps one in a network's secret repo (§13.8): a fresh P-384 key
+//     (D-TLS-17) whose PKCS#8 DER and PEM are reported to the privacy capture as secrets, so every scan looks for
+//     them, raw and in every encoding §22.7 names;
 //   - the statements §16.6 says no MCP path signs, whatever a tool claims of its own resources: BridgeBlock,
 //     BridgeEgress, Suspend, EvsShare, OwnerConfirm and the access log's, each repo statement §8.8 folds into a repo's
 //     access log;
@@ -34,7 +34,7 @@ type FixtureAcmeAccountKey struct {
 
 // A fresh fixture key, its DER and its PEM reported to capture as secrets.
 func NewFixtureAcmeAccountKey(capture *PrivacyCapture) (*FixtureAcmeAccountKey, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
