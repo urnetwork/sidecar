@@ -155,7 +155,7 @@ func (self *testNetworkDisclosureState) statement(t *testing.T, signerId Id, id 
 		t.Fatal(err)
 	}
 	signed.Body = body
-	signed.Signature = ed25519.Sign(device.key, bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, body))
+	signed.Signature = testRecordSigningKey(device.key).Sign(purpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, body)
 	if edit != nil {
 		edit(nil, signed)
 	}
@@ -230,7 +230,7 @@ func TestDisclosureAckStatementRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ed25519.Verify(keys.identityPublicKey(), bridge.SignedBytes(ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, body), signed.Signature) {
+	if !bridge.VerifySigningMessage(keys.identityPublicKey(), bridge.SignedBytes(ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, body), signed.Signature) {
 		t.Fatal("the statement does not verify under the identity key")
 	}
 	for _, purpose := range []string{"approval", "attach-origin", bridge.SignedPurposeAuthority} {
@@ -251,7 +251,7 @@ func TestDisclosureAckStatementRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed, err := hex.DecodeString(vector.SeedHex)
-	if err != nil || len(seed) != ed25519.SeedSize {
+	if err != nil || len(seed) != bridge.SigningSeedByteCount {
 		t.Fatalf("the seed: %v", err)
 	}
 	chain, err := hex.DecodeString(vector.PinChainHex)
@@ -277,7 +277,7 @@ func TestDisclosureAckStatementRoundTrip(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(seed)
 	signedBytes := bridge.SignedBytes(ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, made)
 	signedBytesSha256 := sha256.Sum256(signedBytes)
-	madeSigned := &bridge.Signed{Body: made, SignerId: ids["sidecar"].Bytes(), Signature: ed25519.Sign(key, signedBytes),
+	madeSigned := &bridge.Signed{Body: made, SignerId: ids["sidecar"].Bytes(), Signature: testRecordSigningKey(key).SignMessage(signedBytes),
 		Type: uint32(bridge.SignedType_SIGNED_DISCLOSURE_ACK)}
 	statement, err := encodeComputeDisclosureAckStatement(madeSigned)
 	if err != nil {
@@ -304,7 +304,7 @@ func TestDisclosureAckStatementRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = bridge.VerifySigned(parsed, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, bridge.SignedKeyAlgEd25519, key.Public().(ed25519.PublicKey))
+	err = bridge.VerifySigned(parsed, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, bridge.SignedKeyAlgSigning, key.Public().(ed25519.PublicKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,8 +313,8 @@ func TestDisclosureAckStatementRoundTrip(t *testing.T) {
 	}
 	// the same body signed under another purpose is no disclosure-ack
 	other := proto.Clone(madeSigned).(*bridge.Signed)
-	other.Signature = ed25519.Sign(key, bridge.SignedBytes("approval", bridge.SignedType_SIGNED_DISCLOSURE_ACK, made))
-	if err := bridge.VerifySigned(other, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, bridge.SignedKeyAlgEd25519, key.Public().(ed25519.PublicKey)); err == nil {
+	other.Signature = testRecordSigningKey(key).Sign("approval", bridge.SignedType_SIGNED_DISCLOSURE_ACK, made)
+	if err := bridge.VerifySigned(other, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, bridge.SignedKeyAlgSigning, key.Public().(ed25519.PublicKey)); err == nil {
 		t.Fatal("a statement signed as approval verified as a disclosure-ack")
 	}
 }
@@ -547,7 +547,7 @@ func TestNetworkDisclosureAckRefusals(t *testing.T) {
 				signs += 1
 				device := state.devices[sidecarId]
 				return &bridge.Signed{Body: body, SignerId: sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_DISCLOSURE_ACK),
-					Signature: ed25519.Sign(device.key, bridge.SignedBytes(ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, body))}, nil
+					Signature: testRecordSigningKey(device.key).Sign(ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, body)}, nil
 			},
 		}
 	}

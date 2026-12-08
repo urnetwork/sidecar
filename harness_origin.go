@@ -31,7 +31,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 
@@ -377,7 +376,7 @@ func HarnessAttachUnknownHeader(sidecarId Id) *HarnessAttachHeader {
 // config, as purpose attach-origin and type SIGNED_ATTACH_ORIGIN. Its body must name exactly the expected network,
 // caller, target and exchange hash, and its signer_id when present must name the caller. Its mode is carried with one
 // well-formed origin or stamped with none. Anything else is ErrHarnessAttachOriginRefused.
-func VerifyHarnessAttachOrigin(signed *bridge.Signed, publicKey ed25519.PublicKey, expect *HarnessAttachExpect) (*HarnessAttachHeader, error) {
+func VerifyHarnessAttachOrigin(signed *bridge.Signed, publicKey []byte, expect *HarnessAttachExpect) (*HarnessAttachHeader, error) {
 	if expect == nil || len(expect.ExchangeHash) == 0 {
 		return nil, fmt.Errorf("%w: no session to hold it to", ErrHarnessAttachOriginRefused)
 	}
@@ -388,7 +387,7 @@ func VerifyHarnessAttachOrigin(signed *bridge.Signed, publicKey ed25519.PublicKe
 		return nil, fmt.Errorf("%w: invalid expected target", ErrHarnessAttachOriginRefused)
 	}
 	if err := bridge.VerifySigned(signed, HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN,
-		bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+		bridge.SignedKeyAlgSigning, publicKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessAttachOriginRefused, err)
 	}
 	statement := &protocol.HarnessAttachOrigin{}

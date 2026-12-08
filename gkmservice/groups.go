@@ -110,7 +110,7 @@ func (self *GkmEngine) checkFormSigner(request *GkmRequest, form *gkmFormUpload)
 		request.Forbidden()
 		return false
 	}
-	err := bridge.VerifySigned(form.signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgEd25519, request.Sidecar.IdentityPublicKey)
+	err := bridge.VerifySigned(form.signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgSigning, request.Sidecar.IdentityPublicKey)
 	if err != nil {
 		request.Forbidden()
 		return false
