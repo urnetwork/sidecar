@@ -143,13 +143,17 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 		return nil, err
 	}
 	defer evs.Close()
+	logClient, err := running.storeLogClient()
+	if err != nil {
+		return nil, err
+	}
 	result, err := BootstrapNetwork(ctx, &ConfigBootstrapArgs{
 		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
 		OwnerMemberId: draft.OwnerMemberId, ConfigRepoId: draft.RepoId, GenesisTime: time.UnixMilli(draft.TimeMillis),
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return running.Sign(purpose, signedType, body, nil)
 		},
-		Publisher: running.sidecarApi, Projection: running.sidecarApi,
+		Publisher: logClient, Projection: logClient,
 		First: &ConfigFirstHead{
 			Initialize: func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error) {
 				if len(draft.SignedPush) != 0 {
