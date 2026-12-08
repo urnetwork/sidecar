@@ -13,7 +13,9 @@
 //
 // Locks: commitLock orders a file's swap against a rotation's re-seal of that file and against close,
 // and persistLock orders writes of keychain.ur, and both are held across I/O, so neither is stateLock
-// and neither is taken under it. Order: persistLock, then commitLock, then stateLock.
+// and neither is taken under it. Order: persistLock, then commitLock, then stateLock. persistLock is a
+// one-permit channel rather than a mutex, so a Team read's first capture (member_team_scope.go) can
+// wait for a write in flight and still end with its ctx.
 //
 // An unlock opens a new keychain over the same files, so nothing this one writes may land once it has
 // closed: close waits out a swap or a removal already holding commitLock, and every later one finds it

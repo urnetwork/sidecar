@@ -1,5 +1,20 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// The verified local member scope an app's Team read publishes under (the sdk's SidecarTeam.MembersForMemberWithApi;
+// AN-86 of the Android needs): CaptureMemberTeamScope pins this device's committed enrollment (its network row, the
+// opened keychain and the hash of its signed identity record, whose inner binding it verifies again), the standing
+// config client with its log and state, and the installed ConfigAuthority, and refuses unless the expected member is
+// the signed, consented member this device's admission names, an admission with no deadline and no revocation (a
+// Team member device's). Current checks every pin again
+// without waiting on a busy owner: a lock it cannot take at once, a later head, a fork, a new authority, a closed
+// replica, follower or client, an ended generation, a locked instance or a changed identity record each answer false,
+// and the caller publishes nothing.
+//
+// The one wait is the first capture's. A caller whose ctx has a deadline waits for the keychain's persistence gate
+// (keys_keychain.go's persistLock), so a write in flight on the same keychain delays the capture rather than refusing
+// it; ctx, the Sidecar, its instance, the replica, the follower and its client each end that wait, and Current then
+// checks the original pins. A caller with no deadline keeps the immediate refusal.
+
 package sidecar
 
 import (
@@ -11,10 +26,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// ErrMemberTeamScopeRefused means the device cannot establish a current verified member scope.
+// The device cannot establish a current verified member scope.
 var ErrMemberTeamScopeRefused = errors.New("the current member configuration is unavailable")
 
-// memberTeamIdentityRecord is the committed identity's name in the already open keychain.
+// The committed identity's name in the already open keychain.
 const memberTeamIdentityRecord = sidecarCoreSecretsNamespace + "/" + sidecarIdentityRecordName
 
 // The local enrollment and immutable verified config state pinned for a Team read.
