@@ -2,9 +2,16 @@
 // TLS to api, auth, evs, gkm, sockets, dns and the compute hosts offers TLS 1.3 and X25519MLKEM768 alone, and accepts
 // only a certificate chain whose every key is RSA of 2,048 bits or more, or ECDSA P-384 or P-521. A host or a
 // middlebox without the group, or a chain with a weaker key (a P-256 certificate authority's among them), gets no
-// connection, reported as UNAVAILABLE with the reason (ErrServiceTlsUnavailable). There is no off switch: the
-// settings name the groups, and validate refuses any but the post-quantum one. Hosts that are not URnetwork's keep
-// the platform's own rules, and never pass through here.
+// connection, reported as UNAVAILABLE with the reason (ErrServiceTlsUnavailable). There is no off switch for these
+// clients: the settings name the groups, and validate refuses any but the post-quantum one. Hosts that are not
+// URnetwork's keep the platform's own rules, and never pass through here.
+//
+// connect's platform transports, the TLS of each platform client's connections, have the one switch,
+// ServiceKeyExchangeSettings.PlatformTransports (question sig-plan-chrome-hello; the user's decision of 2026-12-08,
+// which builds both modes until the owner answers). ChromeHello, the default, leaves them as connect has them: Chrome's
+// hello, which offers the older groups beside X25519MLKEM768, so a censor sees a browser. PostQuantum gives them this
+// rule through the TLS settings they already have (service_tls_connect.go), and connect then sends Go's hello with
+// the groups alone. The owner's answer is the one line of DefaultServiceKeyExchangeSettings that names the mode.
 
 package sidecar
 
@@ -27,15 +34,39 @@ const serviceTlsMinRsaBitCount = 2048
 // What a connection to a URnetwork service that the rule refuses reports: UNAVAILABLE, with the reason wrapped.
 var ErrServiceTlsUnavailable = errors.New("UNAVAILABLE: the URnetwork service's TLS is not post-quantum with an RSA or P-384 chain")
 
-// The key-exchange groups a sidecar's TLS to URnetwork's services offers and accepts (§6.9). Each must be
-// X25519MLKEM768: the field names the group so a later one can join it, and offers no way to turn the rule off.
+// How connect's platform transports, the TLS of each platform client's connections, key their exchange: the switch of
+// question sig-plan-chrome-hello.
+type ServicePlatformTransports string
+
+const (
+	// Chrome's hello, exactly as connect sends it (connect/net_tls_hello.go): X25519MLKEM768 with the older groups
+	// beside it, and any certificate chain the platform's roots verify. The h3 carriers keep Go's own hello. The
+	// default until the owner answers question sig-plan-chrome-hello.
+	ServicePlatformTransportsChromeHello ServicePlatformTransports = "chrome_hello"
+	// §6.9's rule, Groups alone over TLS 1.3 and a chain of strong keys, through the TLS settings the transports
+	// already have, on which connect sends Go's hello in place of Chrome's. A platform host or a middlebox without
+	// the group, or with a weaker chain, gets no connection.
+	ServicePlatformTransportsPostQuantum ServicePlatformTransports = "post_quantum"
+)
+
+// The key-exchange groups a sidecar's TLS to URnetwork's services offers and accepts (§6.9), and the switch of
+// connect's platform transports. Each group must be X25519MLKEM768: the field names the group so a later one can join
+// it, and offers no way to turn the rule off for the service clients.
 type ServiceKeyExchangeSettings struct {
 	Groups []tls.CurveID
+	// How connect's platform transports hold the rule (service_tls_connect.go): a generation's client and an egress
+	// window's, an edge's clients, through the client strategy's dials and the platform's h3 carriers.
+	PlatformTransports ServicePlatformTransports
 }
 
-// X25519MLKEM768 alone. A fresh value each call.
+// X25519MLKEM768 alone, and connect's platform transports on Chrome's hello. A fresh value each call.
 func DefaultServiceKeyExchangeSettings() *ServiceKeyExchangeSettings {
-	return &ServiceKeyExchangeSettings{Groups: []tls.CurveID{tls.X25519MLKEM768}}
+	return &ServiceKeyExchangeSettings{
+		Groups: []tls.CurveID{tls.X25519MLKEM768},
+		// the owner's answer to question sig-plan-chrome-hello is this line: ServicePlatformTransportsPostQuantum
+		// turns the rule on for the platform transports of every sidecar and edge
+		PlatformTransports: ServicePlatformTransportsChromeHello,
+	}
 }
 
 // The groups §6.9 admits between URnetwork's own ends.
@@ -54,6 +85,11 @@ func (self *ServiceKeyExchangeSettings) validate() error {
 		if slices.Contains(self.Groups[:i], group) {
 			return fmt.Errorf("%w: ServiceKeyExchange names a group twice", errInvalidSettings)
 		}
+	}
+	switch self.PlatformTransports {
+	case ServicePlatformTransportsChromeHello, ServicePlatformTransportsPostQuantum:
+	default:
+		return fmt.Errorf("%w: ServiceKeyExchange names no mode for the platform transports", errInvalidSettings)
 	}
 	return nil
 }
