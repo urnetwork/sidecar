@@ -28,6 +28,7 @@ type cloudAwsTemplateTestDocument struct {
 type cloudAwsTemplateTestResource struct {
 	Type       string
 	Condition  json.RawMessage
+	DependsOn  json.RawMessage
 	Properties map[string]any
 }
 
@@ -90,9 +91,6 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 			"AWS::EC2::RouteTable", "AWS::EC2::Route", "AWS::EC2::SubnetRouteTableAssociation",
 			"AWS::EC2::SecurityGroup", "AWS::EC2::Instance", "AWS::EC2::LaunchTemplate", "AWS::EC2::Volume",
 			"AWS::EC2::VolumeAttachment":
-			if len(resource.Condition) != 0 {
-				return fmt.Errorf("the stack's %s must exist for every Kind", resource.Type)
-			}
 			if resourcesByType[resource.Type] != "" {
 				return fmt.Errorf("the stack declares more than one %s", resource.Type)
 			}
@@ -174,8 +172,11 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 		instance["SecurityGroups"] != nil {
 		return errors.New("the instance must use the stack's egress-only group and public subnet")
 	}
-	for _, indexer := range []bool{true, false} {
-		if err := checkCloudAwsTemplateTestLaunch(template, instance, name("LaunchTemplate"), properties("LaunchTemplate")["LaunchTemplateData"], indexer); err != nil {
+	for _, kind := range []string{"indexer", "indexer_enclave", "agents_enclave"} {
+		if err := checkCloudAwsTemplateTestDependencies(template, resourcesByType, kind); err != nil {
+			return err
+		}
+		if err := checkCloudAwsTemplateTestLaunch(template, instance, name("LaunchTemplate"), properties("LaunchTemplate")["LaunchTemplateData"], kind); err != nil {
 			return err
 		}
 	}
@@ -183,30 +184,31 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 }
 
 // SEV-SNP is a launch template CPU option. Check the exact selected version and any direct overrides.
-func checkCloudAwsTemplateTestLaunch(template *cloudAwsTemplateTestDocument, instance map[string]any, launchName string, launchData any, indexer bool) error {
-	value, known := cloudAwsTemplateTestKindValue(template, instance["LaunchTemplate"], indexer)
+func checkCloudAwsTemplateTestLaunch(template *cloudAwsTemplateTestDocument, instance map[string]any, launchName string, launchData any, kind string) error {
+	indexer := kind == "indexer"
+	value, known := cloudAwsTemplateTestKindValue(template, instance["LaunchTemplate"], kind)
 	selection, _ := value.(map[string]any)
 	version := map[string]any{"Fn::GetAtt": []any{launchName, "LatestVersionNumber"}}
 	if !known || len(selection) != 2 || !cloudAwsTemplateTestRef(selection["LaunchTemplateId"], launchName) ||
 		!reflect.DeepEqual(selection["Version"], version) {
 		return errors.New("the instance must use the stack's launch template and its latest version")
 	}
-	value, known = cloudAwsTemplateTestKindValue(template, launchData, indexer)
+	value, known = cloudAwsTemplateTestKindValue(template, launchData, kind)
 	launch, ok := value.(map[string]any)
 	if !known || !ok {
 		return errors.New("the stack's launch template data must resolve for every Kind")
 	}
 	for _, key := range []string{"NetworkInterfaces", "SecurityGroupIds", "SecurityGroups", "SubnetId"} {
-		value, known := cloudAwsTemplateTestKindValue(template, launch[key], indexer)
+		value, known := cloudAwsTemplateTestKindValue(template, launch[key], kind)
 		if !known || cloudAwsTemplateTestHasValue(value) {
 			return errors.New("the launch template must leave the checked network binding to its instance")
 		}
 	}
 
-	override, overrideKnown := cloudAwsTemplateTestKindValue(template, instance["CpuOptions"], indexer)
-	options, optionsKnown := cloudAwsTemplateTestKindValue(template, launch["CpuOptions"], indexer)
+	override, overrideKnown := cloudAwsTemplateTestKindValue(template, instance["CpuOptions"], kind)
+	options, optionsKnown := cloudAwsTemplateTestKindValue(template, launch["CpuOptions"], kind)
 	cpu, _ := options.(map[string]any)
-	snp, snpKnown := cloudAwsTemplateTestKindValue(template, cpu["AmdSevSnp"], indexer)
+	snp, snpKnown := cloudAwsTemplateTestKindValue(template, cpu["AmdSevSnp"], kind)
 	if !overrideKnown || !optionsKnown || !snpKnown {
 		return errors.New("CPU options must resolve for every Kind")
 	}
@@ -218,6 +220,12 @@ func checkCloudAwsTemplateTestLaunch(template *cloudAwsTemplateTestDocument, ins
 		for key := range direct {
 			if key != "CoreCount" && key != "ThreadsPerCore" {
 				return errors.New("the instance CPU override must use supported properties")
+			}
+		}
+		for _, key := range []string{"CoreCount", "ThreadsPerCore"} {
+			value, known := cloudAwsTemplateTestKindValue(template, direct[key], kind)
+			if !known || !cloudAwsTemplateTestHasValue(value) {
+				return errors.New("the instance CPU override requires CoreCount and ThreadsPerCore together")
 			}
 		}
 		if !indexer {
@@ -233,7 +241,7 @@ func checkCloudAwsTemplateTestLaunch(template *cloudAwsTemplateTestDocument, ins
 
 	metadataFound, userDataFound := false, false
 	for _, properties := range []map[string]any{instance, launch} {
-		value, known := cloudAwsTemplateTestKindValue(template, properties["MetadataOptions"], indexer)
+		value, known := cloudAwsTemplateTestKindValue(template, properties["MetadataOptions"], kind)
 		if !known {
 			return errors.New("instance metadata must resolve for every Kind")
 		}
@@ -245,13 +253,13 @@ func checkCloudAwsTemplateTestLaunch(template *cloudAwsTemplateTestDocument, ins
 			metadataFound = true
 		}
 		if indexer {
-			value, known := cloudAwsTemplateTestKindValue(template, properties["UserData"], indexer)
+			value, known := cloudAwsTemplateTestKindValue(template, properties["UserData"], kind)
 			if !known {
 				return errors.New("the plain indexer's user data must resolve")
 			}
 			if cloudAwsTemplateTestHasValue(value) {
 				userData, _ := value.(map[string]any)
-				plain, known := cloudAwsTemplateTestKindValue(template, userData["Fn::Base64"], indexer)
+				plain, known := cloudAwsTemplateTestKindValue(template, userData["Fn::Base64"], kind)
 				if !known || len(userData) != 1 || !cloudAwsTemplateTestRef(plain, "Invite") {
 					return errors.New("the plain indexer's user data must carry the raw invite")
 				}
@@ -272,9 +280,8 @@ func cloudAwsTemplateTestHasValue(value any) bool {
 	return value != nil && !cloudAwsTemplateTestRef(value, "AWS::NoValue")
 }
 
-// This source check resolves a direct Kind comparison, or its negation, on the selected Fn::If branch.
-func cloudAwsTemplateTestKindValue(template *cloudAwsTemplateTestDocument, value any, indexer bool) (any, bool) {
-	isIndexer := map[string]any{"Fn::Equals": []any{map[string]any{"Ref": "Kind"}, "indexer"}}
+// Resolves Fn::If for the selected Kind when its condition is supported by the source check.
+func cloudAwsTemplateTestKindValue(template *cloudAwsTemplateTestDocument, value any, kind string) (any, bool) {
 	for {
 		object, _ := value.(map[string]any)
 		conditional, found := object["Fn::If"]
@@ -286,12 +293,8 @@ func cloudAwsTemplateTestKindValue(template *cloudAwsTemplateTestDocument, value
 			return nil, false
 		}
 		name, _ := branches[0].(string)
-		takeFirst := indexer
-		switch {
-		case reflect.DeepEqual(template.Conditions[name], isIndexer):
-		case reflect.DeepEqual(template.Conditions[name], map[string]any{"Fn::Not": []any{isIndexer}}):
-			takeFirst = !takeFirst
-		default:
+		takeFirst, known := cloudAwsTemplateTestCondition(template.Conditions[name], kind)
+		if !known {
 			return nil, false
 		}
 		value = branches[2]
@@ -301,9 +304,190 @@ func cloudAwsTemplateTestKindValue(template *cloudAwsTemplateTestDocument, value
 	}
 }
 
+// Supports direct string equality on Kind or literals, and negation of such an expression.
+func cloudAwsTemplateTestCondition(value any, kind string) (bool, bool) {
+	object, _ := value.(map[string]any)
+	if len(object) != 1 {
+		return false, false
+	}
+	if equals, _ := object["Fn::Equals"].([]any); len(equals) == 2 {
+		operand := func(value any) (string, bool) {
+			if cloudAwsTemplateTestRef(value, "Kind") {
+				return kind, true
+			}
+			text, ok := value.(string)
+			return text, ok
+		}
+		left, leftKnown := operand(equals[0])
+		right, rightKnown := operand(equals[1])
+		return left == right, leftKnown && rightKnown
+	}
+	if not, _ := object["Fn::Not"].([]any); len(not) == 1 {
+		result, known := cloudAwsTemplateTestCondition(not[0], kind)
+		return !result, known
+	}
+	return false, false
+}
+
 func cloudAwsTemplateTestRef(value any, name string) bool {
 	object, _ := value.(map[string]any)
 	return len(object) == 1 && object["Ref"] == name
+}
+
+// CloudFormation omits a resource when a prerequisite is omitted. Check the graph for the selected Kind.
+func checkCloudAwsTemplateTestDependencies(template *cloudAwsTemplateTestDocument, roots map[string]string, kind string) error {
+	finished, visiting := map[string]bool{}, map[string]bool{}
+	var visit func(string) error
+	visit = func(name string) error {
+		if finished[name] {
+			return nil
+		}
+		if visiting[name] {
+			return fmt.Errorf("circular CloudFormation dependency at %s", name)
+		}
+		resource, found := template.Resources[name]
+		if !found {
+			return fmt.Errorf("unknown CloudFormation dependency %s", name)
+		}
+		if len(resource.Condition) != 0 {
+			var condition string
+			if err := json.Unmarshal(resource.Condition, &condition); err != nil || condition == "" {
+				return fmt.Errorf("%s has an invalid resource condition", name)
+			}
+			active, known := cloudAwsTemplateTestCondition(template.Conditions[condition], kind)
+			if !known || !active {
+				return fmt.Errorf("the stack's %s must exist for every Kind that requires %s, including %s", resource.Type, name, kind)
+			}
+		}
+		visiting[name] = true
+		if len(resource.DependsOn) != 0 {
+			var dependencies []string
+			var one string
+			if err := json.Unmarshal(resource.DependsOn, &one); err == nil && one != "" {
+				dependencies = []string{one}
+			} else if err := json.Unmarshal(resource.DependsOn, &dependencies); err != nil || dependencies == nil {
+				return fmt.Errorf("%s has an invalid DependsOn", name)
+			}
+			for _, dependency := range dependencies {
+				if err := visit(dependency); err != nil {
+					return err
+				}
+			}
+		}
+		if err := checkCloudAwsTemplateTestReferences(template, resource.Properties, kind, func(target string) error {
+			if _, found := template.Resources[target]; found {
+				return visit(target)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		visiting[name], finished[name] = false, true
+		return nil
+	}
+	for _, root := range roots {
+		if err := visit(root); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Ref, GetAtt and Sub establish implicit prerequisites. Walk the selected Fn::If branch.
+func checkCloudAwsTemplateTestReferences(template *cloudAwsTemplateTestDocument, value any, kind string, reference func(string) error) error {
+	selected, known := cloudAwsTemplateTestKindValue(template, value, kind)
+	if !known {
+		return fmt.Errorf("cannot resolve a required resource property for %s", kind)
+	}
+	walk := func(value any) error { return checkCloudAwsTemplateTestReferences(template, value, kind, reference) }
+	switch object := selected.(type) {
+	case []any:
+		for _, child := range object {
+			if err := walk(child); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for key, child := range object {
+			var dependency string
+			switch key {
+			case "Ref":
+				dependency, _ = child.(string)
+			case "Fn::GetAtt":
+				switch path := child.(type) {
+				case string:
+					if name, attribute, found := strings.Cut(path, "."); found && attribute != "" {
+						dependency = name
+					}
+				case []any:
+					if len(path) == 2 {
+						if attribute, _ := path[1].(string); attribute != "" {
+							dependency, _ = path[0].(string)
+						}
+					}
+				}
+			case "Fn::Sub":
+				if err := checkCloudAwsTemplateTestSubReferences(child, walk, reference); err != nil {
+					return err
+				}
+				continue
+			case "Fn::Transform":
+				return errors.New("a property transform obscures the stack's dependencies")
+			default:
+				if err := walk(child); err != nil {
+					return err
+				}
+				continue
+			}
+			if dependency == "" {
+				return fmt.Errorf("invalid CloudFormation %s dependency", key)
+			}
+			if err := reference(dependency); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Sub's explicit variables override its implicit references. Escaped substitutions are literal text.
+func checkCloudAwsTemplateTestSubReferences(value any, walk func(any) error, reference func(string) error) error {
+	text, isString := value.(string)
+	var variables map[string]any
+	if !isString {
+		parts, _ := value.([]any)
+		if len(parts) != 2 {
+			return errors.New("invalid CloudFormation Fn::Sub")
+		}
+		text, isString = parts[0].(string)
+		variables, _ = parts[1].(map[string]any)
+		if !isString || variables == nil {
+			return errors.New("invalid CloudFormation Fn::Sub variables")
+		}
+		for _, variable := range variables {
+			if err := walk(variable); err != nil {
+				return err
+			}
+		}
+	}
+	for {
+		_, tail, found := strings.Cut(text, "${")
+		if !found {
+			return nil
+		}
+		variable, remaining, ended := strings.Cut(tail, "}")
+		if !ended || variable == "" {
+			return errors.New("invalid CloudFormation Fn::Sub placeholder")
+		}
+		text = remaining
+		if _, explicit := variables[variable]; explicit || strings.HasPrefix(variable, "!") {
+			continue
+		}
+		resource, _, _ := strings.Cut(variable, ".")
+		if err := reference(resource); err != nil {
+			return err
+		}
+	}
 }
 
 // The JSON decoder normally accepts duplicate keys, which can conceal a contradictory resource or property.
@@ -349,7 +533,10 @@ const cloudAwsTemplateTestFixture = `{
     "InstanceType": {}, "DataDiskGiB": {},
     "Kind": {"AllowedValues": ["indexer", "indexer_enclave", "agents_enclave"]}
   },
-  "Conditions": {"Plain": {"Fn::Equals": [{"Ref": "Kind"}, "indexer"]}},
+  "Conditions": {
+    "Plain": {"Fn::Equals": [{"Ref": "Kind"}, "indexer"]},
+    "Agents": {"Fn::Equals": [{"Ref": "Kind"}, "agents_enclave"]}
+  },
   "Resources": {
     "Network": {"Type": "AWS::EC2::VPC"},
     "Subnet": {"Type": "AWS::EC2::Subnet", "Properties": {"VpcId": {"Ref": "Network"}, "MapPublicIpOnLaunch": true}},
@@ -359,6 +546,9 @@ const cloudAwsTemplateTestFixture = `{
     "Egress": {"Type": "AWS::EC2::Route", "Properties": {"RouteTableId": {"Ref": "Routes"}, "GatewayId": {"Ref": "Gateway"}, "DestinationCidrBlock": "0.0.0.0/0"}},
     "SubnetRoutes": {"Type": "AWS::EC2::SubnetRouteTableAssociation", "Properties": {"RouteTableId": {"Ref": "Routes"}, "SubnetId": {"Ref": "Subnet"}}},
     "EgressOnly": {"Type": "AWS::EC2::SecurityGroup", "Properties": {"VpcId": {"Ref": "Network"}, "SecurityGroupIngress": []}},
+    "PlainProfile": {"Type": "AWS::IAM::InstanceProfile", "Condition": "Plain"},
+    "AgentsProfile": {"Type": "AWS::IAM::InstanceProfile", "Condition": "Agents"},
+    "NeedsPlainProfile": {"Type": "AWS::IAM::Role", "DependsOn": ["PlainProfile"]},
     "Launch": {"Type": "AWS::EC2::LaunchTemplate", "Properties": {"LaunchTemplateData": {
       "CpuOptions": {"AmdSevSnp": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, "enabled"]}}
     }}},
@@ -396,7 +586,9 @@ func TestCloudAwsTemplateStructuralContractFixtures(t *testing.T) {
 	launch["UserData"] = vm["UserData"]
 	delete(vm, "MetadataOptions")
 	delete(vm, "UserData")
-	vm["CpuOptions"] = map[string]any{"Fn::If": []any{"Plain", map[string]any{"ThreadsPerCore": 1}, map[string]any{"Ref": "AWS::NoValue"}}}
+	vm["CpuOptions"] = map[string]any{"Fn::If": []any{"Plain", map[string]any{"CoreCount": 1, "ThreadsPerCore": 1}, map[string]any{"Ref": "AWS::NoValue"}}}
+	vm["IamInstanceProfile"] = map[string]any{"Fn::If": []any{"Plain", map[string]any{"Ref": "PlainProfile"},
+		map[string]any{"Fn::If": []any{"Agents", map[string]any{"Ref": "AgentsProfile"}, map[string]any{"Ref": "AWS::NoValue"}}}}}
 	encoded, err := json.Marshal(alternate)
 	if err != nil {
 		t.Fatal(err)
@@ -434,11 +626,19 @@ func TestCloudAwsTemplateStructuralContractFixtures(t *testing.T) {
 		{"SEV-SNP disabled on enclaves", `{"Ref": "AWS::NoValue"}, "enabled"`, `{"Ref": "AWS::NoValue"}, "disabled"`, "enclaves must enable SEV-SNP"},
 		{"SEV-SNP enabled on a plain indexer", `{"Ref": "AWS::NoValue"}, "enabled"`, `"enabled", "enabled"`, "ordinary EC2 CPU options"},
 		{"unsupported direct CPU option", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"AmdSevSnp":"enabled"},`, "instance CPU override must use supported properties"},
-		{"direct CPU override for enclaves", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1},`, "must preserve the launch template settings"},
+		{"missing direct CPU core count", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"ThreadsPerCore": 1},`, "requires CoreCount and ThreadsPerCore together"},
+		{"missing direct CPU thread count", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1},`, "requires CoreCount and ThreadsPerCore together"},
+		{"conditional omission of direct CPU thread count", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, 1]}},`, "requires CoreCount and ThreadsPerCore together"},
+		{"direct CPU override for enclaves", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 1},`, "must preserve the launch template settings"},
 		{"wrong plain user data", `["Plain", {"Ref": "Invite"}, "fixture enclave data"]`, `["Plain", {"Ref": "Nonce"}, "fixture enclave data"]`, "raw invite"},
 		{"conditional instance", `"Vm": {"Type": "AWS::EC2::Instance",`, `"Vm": {"Type": "AWS::EC2::Instance", "Condition": "Plain",`, "AWS::EC2::Instance must exist for every Kind"},
 		{"conditional launch template", `"Launch": {"Type": "AWS::EC2::LaunchTemplate",`, `"Launch": {"Type": "AWS::EC2::LaunchTemplate", "Condition": "Plain",`, "AWS::EC2::LaunchTemplate must exist for every Kind"},
 		{"conditional data attachment", `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment",`, `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment", "Condition": "Plain",`, "AWS::EC2::VolumeAttachment must exist for every Kind"},
+		{"transitive conditional prerequisite", `"Vm": {"Type": "AWS::EC2::Instance",`, `"Vm": {"Type": "AWS::EC2::Instance", "DependsOn": "NeedsPlainProfile",`, "every Kind that requires PlainProfile"},
+		{"conditional Ref prerequisite", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "IamInstanceProfile": {"Ref": "PlainProfile"},`, "every Kind that requires PlainProfile"},
+		{"conditional GetAtt prerequisite", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::GetAtt":["PlainProfile","Arn"]}},`, "every Kind that requires PlainProfile"},
+		{"conditional Sub prerequisite", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::Sub":"${PlainProfile.Arn}"}},`, "every Kind that requires PlainProfile"},
+		{"conditional Sub variable prerequisite", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::Sub":["${Profile}",{"Profile":{"Ref":"PlainProfile"}}]}},`, "every Kind that requires PlainProfile"},
 		{"VM and data disk wiring", `"VolumeId": {"Ref": "Data"}`, `"VolumeId": {"Ref": "SomeOtherVolume"}`, "VolumeAttachment must attach"},
 	} {
 		encoded := strings.Replace(cloudAwsTemplateTestFixture, test.before, test.after, 1)
