@@ -663,6 +663,95 @@ func TestCloudRevokeRejectsKeychainBindingAheadOfCachedEnrollment(t *testing.T) 
 	cloudRevokeTestPreview(t, world, true)
 }
 
+// A matching outer record still needs both signatures over the exact authorized binding.
+func TestCloudRevokeRequiresExactSignedKeychainBinding(t *testing.T) {
+	for _, scenario := range []string{"different network", "different sidecar", "different client", "different generation",
+		"different identity key", "different client key", "invalid identity signature", "invalid client signature"} {
+		t.Run(scenario, func(t *testing.T) {
+			world := newCloudRevokeTestWorld(t)
+			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = world.n })
+			var calls int
+			t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+				revokeTestEffects: newRevokeTestEffects(),
+				remove: func(attempt CloudRevokeAttempt) error {
+					calls++
+					return nil
+				},
+			}))
+			plan := cloudRevokeTestPreview(t, world, true)
+			core := world.sidecar
+			enrollment := core.cloudRevokeEnrollment()
+			secrets := core.instance.secrets(enrollment.identity.NetworkId, sidecarCoreSecretsNamespace)
+			record, err := loadSidecarIdentity(secrets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer record.keys.erase()
+			binding, err := VerifySidecarIdentityBinding(record.binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			invalidSignature := scenario == "invalid identity signature" || scenario == "invalid client signature"
+			if invalidSignature {
+				wrapper, _ := splitTestBinding(t, record.binding)
+				if scenario == "invalid identity signature" {
+					wrapper.IdentitySignature[0] ^= 1
+				} else {
+					wrapper.ClientSignature[0] ^= 1
+				}
+				record.binding, err = proto.MarshalOptions{Deterministic: true}.Marshal(wrapper)
+			} else {
+				identitySeed, clientSeed := record.keys.identitySeed, record.keys.clientKeySeed
+				switch scenario {
+				case "different network":
+					binding.NetworkId = NewId()
+				case "different sidecar":
+					binding.SidecarId = NewId()
+				case "different client":
+					binding.ClientId = NewId()
+				case "different generation":
+					binding.Generation++
+				case "different identity key":
+					identitySeed = bytes.Clone(identitySeed)
+					identitySeed[0] ^= 1
+					binding.IdentityPublicKey = nil
+					defer clear(identitySeed)
+				case "different client key":
+					clientSeed = bytes.Clone(clientSeed)
+					clientSeed[0] ^= 1
+					binding.ClientPublicKey = nil
+					defer clear(clientSeed)
+				}
+				record.binding, err = NewSidecarIdentityBinding(binding, identitySeed, clientSeed)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := VerifySidecarIdentityBinding(record.binding); invalidSignature != (err != nil) {
+				t.Fatalf("unexpected verification result for fixture: %v", err)
+			}
+			encoded := record.encode()
+			if err := secrets.Put(sidecarIdentityRecordName, encoded); err != nil {
+				clear(encoded)
+				t.Fatal(err)
+			}
+			clear(encoded)
+			outer, err := loadSidecarIdentity(secrets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer outer.keys.erase()
+			if !enrollment.matchesBinding(outer.identity) || !enrollment.matches(core.cloudRevokeEnrollment()) {
+				t.Fatalf("%s: fixture changed the outer record or enrolled scope", scenario)
+			}
+			if _, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil || calls != 0 {
+				t.Fatalf("%s: standing retry returned %v and made %d cloud calls", scenario, err, calls)
+			}
+			cloudRevokeTestPreview(t, world, true)
+		})
+	}
+}
+
 // A post's acknowledgement cannot authorize cloud cleanup without the original authority's matching standing row.
 func TestCloudRevokeRequiresVerifiedStandingTarget(t *testing.T) {
 	for _, scenario := range []string{"no authority", "no target", "different standing position", "unapplied acknowledgement", "different verified pin", "refused generation"} {

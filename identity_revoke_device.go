@@ -100,10 +100,16 @@ type sidecarRevokeWatch struct {
 	localDone    chan struct{}
 	cloud        *deviceCloudRevokeWatch
 	cloudReady   bool
-	cloudEntry   *bridge.AuthPin
 	cloudExpiry  func()
+	// An exact entry applied before the issuing call knew the post outcome. Only that call owns the receipt.
+	cloudLanding *sidecarCloudRevokeLanding
 	// A direct post's acknowledged pin, reached only after its synchronous local effects.
 	directPin *bridge.AuthPin
+}
+
+type sidecarCloudRevokeLanding struct {
+	cloud deviceCloudRevoke
+	pin   *bridge.AuthPin
 }
 
 // The watches a Sidecar holds, in memory, under the revoke plans' lock.
@@ -266,8 +272,9 @@ func (self *Sidecar) applyRevokeEntry(authority SidecarAuthority, entry *Sidecar
 					case watch.cloudReady:
 						ready.cloud = cloud
 						stopExpiries = append(stopExpiries, watch.retireCloudWithLock())
-					case watch.cloudEntry == nil:
-						watch.cloudEntry = proto.Clone(entry.Pin).(*bridge.AuthPin)
+					default:
+						watch.cloudLanding = &sidecarCloudRevokeLanding{cloud: cloud, pin: proto.Clone(entry.Pin).(*bridge.AuthPin)}
+						stopExpiries = append(stopExpiries, watch.retireCloudWithLock())
 					}
 				}
 				if ready.local || ready.cloud.scope.enrollment.identity != nil {
@@ -373,56 +380,42 @@ func (self *Sidecar) finishDirectCloudRevoke(ctx context.Context, watch *sidecar
 	if watch == nil {
 		return
 	}
-	cloud, stop := func() (deviceCloudRevoke, func()) {
+	cloud := func() deviceCloudRevoke {
 		self.revokePlans.stateLock.Lock()
 		defer self.revokePlans.stateLock.Unlock()
-		if watch.cloud == nil {
-			return deviceCloudRevoke{}, nil
-		}
-		if watch.cloudEntry != nil {
-			cloud := watch.cloud.cloud
-			stop := self.dropRevokeWatchWithLock(watch)
-			if proto.Equal(pin, watch.cloudEntry) {
-				return cloud, stop
+		if landed := watch.cloudLanding; landed != nil {
+			watch.cloudLanding = nil
+			if proto.Equal(pin, landed.pin) {
+				return landed.cloud
 			}
-			// A signed statement has one verified landing. A conflicting api pin cannot keep its watch alive.
-			return deviceCloudRevoke{}, stop
+		} else if watch.cloud != nil {
+			watch.directPin, watch.cloudReady = proto.Clone(pin).(*bridge.AuthPin), true
 		}
-		watch.directPin, watch.cloudReady = proto.Clone(pin).(*bridge.AuthPin), true
-		return deviceCloudRevoke{}, nil
+		return deviceCloudRevoke{}
 	}()
-	if stop != nil {
-		stop()
-	}
 	self.runCloudRevoke(ctx, cloud, pin)
 }
 
 // A lost reply or proposal normally waits for the follower. If its exact entry passed while the post was in
 // flight, it owns the local and cloud effects already.
 func (self *Sidecar) finishPendingRevokeWatch(watch *sidecarRevokeWatch) {
-	cloud, pin, stop := func() (deviceCloudRevoke, *bridge.AuthPin, func()) {
+	landed := func() *sidecarCloudRevokeLanding {
 		self.revokePlans.stateLock.Lock()
 		defer self.revokePlans.stateLock.Unlock()
-		if watch.cloudEntry != nil {
-			var cloud deviceCloudRevoke
-			if watch.cloud != nil {
-				cloud = watch.cloud.cloud
-			}
-			return cloud, watch.cloudEntry, self.dropRevokeWatchWithLock(watch)
+		if landed := watch.cloudLanding; landed != nil {
+			watch.cloudLanding = nil
+			return landed
 		}
 		watch.localPending, watch.cloudReady = true, true
 		if !slices.Contains(self.revokeWatches.watches, watch) {
 			self.revokeWatches.watches = append(self.revokeWatches.watches, watch)
 		}
-		return deviceCloudRevoke{}, nil, nil
+		return nil
 	}()
-	if stop != nil {
-		stop()
-	}
-	if pin != nil {
+	if landed != nil {
 		go func() {
-			self.runRevokeEffects(self.ctx, watch.sidecarId, proto.Clone(pin).(*bridge.AuthPin))
-			self.runCloudRevoke(self.ctx, cloud, pin)
+			self.runRevokeEffects(self.ctx, watch.sidecarId, proto.Clone(landed.pin).(*bridge.AuthPin))
+			self.runCloudRevoke(self.ctx, landed.cloud, landed.pin)
 		}()
 	}
 }

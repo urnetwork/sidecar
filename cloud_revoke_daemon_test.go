@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -156,7 +158,7 @@ func TestCloudRevokeNativeAuthorityRequiresLiveFollower(t *testing.T) {
 			state: NewMonitorValue(SidecarConfigFollowerStanding), log: world.sidecar.log,
 		}
 		world.sidecar.configFollower.Store(follower)
-		if !world.sidecar.cloudRevokeConfigLive(client, state, networkId) {
+		if !world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, true) {
 			t.Fatalf("%s: fixture did not start with live authority", scenario)
 		}
 		switch scenario {
@@ -172,7 +174,7 @@ func TestCloudRevokeNativeAuthorityRequiresLiveFollower(t *testing.T) {
 				if client.ctx.Err() != nil || follower.state.Value() != SidecarConfigFollowerStanding {
 					t.Fatal("alarm did not run in the pre-close refusal window")
 				}
-				if world.sidecar.cloudRevokeConfigLive(client, state, networkId) {
+				if world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, true) {
 					t.Fatal("refused genesis retained cloud authority during its alarm")
 				}
 			}))
@@ -184,14 +186,14 @@ func TestCloudRevokeNativeAuthorityRequiresLiveFollower(t *testing.T) {
 		if client.State() != state || client.Fork() != nil {
 			t.Fatalf("%s: fixture lost the retained state that requires a separate liveness check", scenario)
 		}
-		if world.sidecar.cloudRevokeConfigLive(client, state, networkId) {
+		if world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, true) {
 			t.Fatalf("%s: cloud authority outlived its follower", scenario)
 		}
 	}
 }
 
-// ConfigClient.Authority also supports direct installation, with no managed follower.
-func TestCloudRevokeLiveDirectlyInstalledAuthority(t *testing.T) {
+func newNativeCloudRevokeTestWorld(t *testing.T) (*revokeTestWorld, *ConfigClient, *bridge.AuthPin) {
+	t.Helper()
 	world := newCloudRevokeTestWorld(t)
 	net := newTestConfigNet(t)
 	target := net.device("cloud revocation target", net.ownerMemberId)
@@ -212,6 +214,13 @@ func TestCloudRevokeLiveDirectlyInstalledAuthority(t *testing.T) {
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, ctx: ctx, cancel: cancel}
 	client.configLog.Store(net.log)
 	t.Cleanup(core.InstallAuthority(client.Authority()))
+	return world, client, landed.Pin
+}
+
+// ConfigClient.Authority also supports direct installation, with no managed follower.
+func TestCloudRevokeLiveDirectlyInstalledAuthority(t *testing.T) {
+	world, client, pin := newNativeCloudRevokeTestWorld(t)
+	core := world.sidecar
 	var calls []CloudRevokeAttempt
 	t.Cleanup(core.InstallRevokeEffects(&cloudRevokeTestEffects{
 		revokeTestEffects: newRevokeTestEffects(),
@@ -224,13 +233,85 @@ func TestCloudRevokeLiveDirectlyInstalledAuthority(t *testing.T) {
 	if _, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 1 || calls[0].RevokedAt != landed.Pin.GetVersion() {
+	if len(calls) != 1 || calls[0].RevokedAt != pin.GetVersion() {
 		t.Fatalf("standalone authority did not authorize the verified retry: %+v", calls)
 	}
 	client.Close()
 	plan = cloudRevokeTestPreview(t, world, true)
 	if _, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil || len(calls) != 1 {
 		t.Fatalf("closed standalone authority: %v with %d cloud calls", err, len(calls))
+	}
+}
+
+// The signed deadline bounds acceptance of the entry. The issuing call can use a timely exact apply when
+// its synchronous local commit or its post reply takes longer.
+func TestCloudRevokeKeepsTimelyApplyAcrossDeadline(t *testing.T) {
+	for _, scenario := range []string{"acknowledged during local commit", "applied before lost reply"} {
+		t.Run(scenario, func(t *testing.T) {
+			world := newCloudRevokeTestWorld(t)
+			core := world.sidecar
+			clock := newPresenceActTestClock()
+			core.clock = clock
+			core.settings.StatementTimeout = 2 * time.Minute
+			advancePastDeadline := func() { clock.advance(core.settings.StatementTimeout + time.Second) }
+			attempts := make(chan CloudRevokeAttempt, 1)
+			local := newRevokeTestEffects()
+			effects := &cloudRevokeTestEffects{
+				revokeTestEffects: local,
+				remove: func(attempt CloudRevokeAttempt) error {
+					attempts <- attempt
+					return nil
+				},
+			}
+			var applied *bridge.AuthPin
+			if scenario == "acknowledged during local commit" {
+				effects.localCommit = func(sidecarId Id, pin *bridge.AuthPin) {
+					applied = pin
+					cloudRevokeTestApply(t, world, sidecarId, pin)
+					advancePastDeadline()
+				}
+			} else {
+				world.deltaApi.answers = []string{"lost"}
+				api, err := newSidecarApi(core.settings, &cloudRevokeTestTransport{
+					delta: world.deltaApi,
+					before: func() {
+						posts := world.posted(t)
+						entry := world.apply(func(entry *SidecarAuthorityEntry) {
+							world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
+							cloudRevokeTestEffect(entry, posts[0], world.selfId)
+						})
+						applied = entry.Pin
+						advancePastDeadline()
+					},
+				}, world.clock.Now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				api.SetByJwt("a-synthetic-token-for-the-timely-apply-fixture")
+				core.sidecarApi = api
+			}
+			t.Cleanup(core.InstallRevokeEffects(effects))
+			plan := cloudRevokeTestPreview(t, world, true)
+			_, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil)
+			if (scenario == "acknowledged during local commit" && err != nil) ||
+				(scenario == "applied before lost reply" && !errors.Is(err, ErrSidecarActPending)) {
+				t.Fatalf("unexpected post result: %v", err)
+			}
+			select {
+			case attempt := <-attempts:
+				if applied == nil || attempt.SidecarId != world.otherId || attempt.RevokedAt != applied.GetVersion() {
+					t.Fatalf("cleanup used the wrong entry: %+v", attempt)
+				}
+			case <-cloudRevokeTestWait(t).Done():
+				t.Fatal("the timely exact apply was lost at the deadline")
+			}
+			core.revokePlans.stateLock.Lock()
+			remaining := len(core.revokeWatches.watches)
+			core.revokePlans.stateLock.Unlock()
+			if calls, _ := local.snapshot(); remaining != 0 || !slices.Equal(calls, []string{"commit", "track"}) {
+				t.Fatalf("timely apply left %d subscriptions and local effects %v", remaining, calls)
+			}
+		})
 	}
 }
 

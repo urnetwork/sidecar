@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -26,7 +27,7 @@ func TestCloudRevokeNativeAuthorityRechecksAfterFollowerLockWait(t *testing.T) {
 		state: NewMonitorValue(SidecarConfigFollowerStanding), log: core.log,
 	}
 	core.configFollower.Store(follower)
-	if !core.cloudRevokeConfigLive(client, state, networkId) {
+	if !core.cloudRevokeConfigLive(client, state, networkId, follower, true) {
 		t.Fatal("the fixture did not start with a live client")
 	}
 	reached := make(chan struct{}, 1)
@@ -40,7 +41,7 @@ func TestCloudRevokeNativeAuthorityRechecksAfterFollowerLockWait(t *testing.T) {
 	var unlock sync.Once
 	defer unlock.Do(follower.stateLock.Unlock)
 	result := make(chan bool, 1)
-	go func() { result <- core.cloudRevokeConfigLive(client, state, networkId) }()
+	go func() { result <- core.cloudRevokeConfigLive(client, state, networkId, follower, true) }()
 	wait := cloudRevokeTestWait(t)
 	select {
 	case <-reached:
@@ -56,6 +57,153 @@ func TestCloudRevokeNativeAuthorityRechecksAfterFollowerLockWait(t *testing.T) {
 		}
 	case <-wait.Done():
 		t.Fatal("the liveness check did not finish after the lock was released")
+	}
+}
+
+func TestCloudRevokeRechecksOwnerAndEffectAfterNativeWait(t *testing.T) {
+	for _, scenario := range []string{"instance locks", "network row changes", "binding changes", "adapter changes during receipt"} {
+		t.Run(scenario, func(t *testing.T) {
+			world, client, pin := newNativeCloudRevokeTestWorld(t)
+			core := world.sidecar
+			original := core.cloudRevokeEnrollment()
+			networkId := client.NetworkId()
+			follower := &SidecarConfigFollower{
+				sidecar: core, client: client, networkId: &networkId, ctx: t.Context(),
+				state: NewMonitorValue(SidecarConfigFollowerStanding), log: core.log,
+			}
+			core.configFollower.Store(follower)
+			wait := cloudRevokeTestWait(t)
+			beforeFinal, advance, atFollower := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
+			var checking atomic.Bool
+			ready := func() {
+				select {
+				case beforeFinal <- struct{}{}:
+				case <-wait.Done():
+				}
+				select {
+				case <-advance:
+				case <-wait.Done():
+				}
+			}
+			var calls atomic.Int32
+			remove := func(CloudRevokeAttempt) error {
+				calls.Add(1)
+				return nil
+			}
+			effects := &cloudRevokeTestEffects{revokeTestEffects: newRevokeTestEffects(), remove: remove}
+			readingReceipt := scenario == "adapter changes during receipt"
+			if readingReceipt {
+				effects.confirmation = func(attempt CloudRevokeAttempt) (CloudRevokeAttempt, error) {
+					ready()
+					return attempt, nil
+				}
+			}
+			t.Cleanup(core.InstallRevokeEffects(effects))
+			var plan *DeviceRevokePlan
+			if !readingReceipt {
+				plan = cloudRevokeTestPreview(t, world, true)
+			}
+			SetTestHooks(&TestHooks{Barrier: func(name, key string) {
+				if !readingReceipt && name == "identity.revoke.cloud.before" && key == world.otherId.String() {
+					ready()
+				}
+				if checking.Load() && name == "identity.revoke.cloud.follower.before" && key == networkId.String() {
+					select {
+					case atFollower <- struct{}{}:
+					case <-wait.Done():
+					}
+				}
+			}})
+			t.Cleanup(func() { SetTestHooks(nil) })
+			type result struct {
+				plan       *DeviceRevokePlan
+				revocation *DeviceRevocation
+				err        error
+			}
+			done := make(chan result, 1)
+			go func() {
+				if readingReceipt {
+					preview, err := core.PreviewDeviceRevoke(wait, world.otherId, DeviceRevokeLost, time.Time{}, 0)
+					done <- result{plan: preview, err: err}
+				} else {
+					revocation, err := core.RevokeDevicePlan(wait, plan.PlanId, nil, SidecarActConfirmed, nil)
+					done <- result{revocation: revocation, err: err}
+				}
+			}()
+			select {
+			case <-beforeFinal:
+			case answer := <-done:
+				t.Fatalf("operation did not reach the final check: %+v", answer)
+			case <-wait.Done():
+				t.Fatal("operation did not reach the final check")
+			}
+			follower.stateLock.Lock()
+			var unlock sync.Once
+			defer unlock.Do(follower.stateLock.Unlock)
+			checking.Store(true)
+			close(advance)
+			select {
+			case <-atFollower:
+			case <-wait.Done():
+				t.Fatal("final check did not reach the held follower lock")
+			}
+			switch scenario {
+			case "instance locks":
+				core.instance.Lock()
+			case "network row changes":
+				next := original.record
+				next.ClientId = NewId()
+				next.Generation++
+				if err := core.instance.RecordNetwork(next); err != nil {
+					t.Fatal(err)
+				}
+			case "binding changes":
+				secrets := core.instance.secrets(networkId, sidecarCoreSecretsNamespace)
+				binding, err := loadSidecarIdentity(secrets)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer binding.keys.erase()
+				next := original.identity.clone()
+				next.ClientId = NewId()
+				next.Generation++
+				cloudRevokeTestWriteBinding(t, core, next, binding.keys)
+			case "adapter changes during receipt":
+				t.Cleanup(core.InstallRevokeEffects(&cloudRevokeTestEffects{revokeTestEffects: newRevokeTestEffects(), remove: remove}))
+			}
+			if !original.matchesBinding(core.currentIdentity()) {
+				t.Fatal("the host cache reconciled during the fixture")
+			}
+			unlock.Do(follower.stateLock.Unlock)
+			select {
+			case answer := <-done:
+				if answer.err != nil || calls.Load() != 0 {
+					t.Fatalf("operation returned %v with %d provider calls", answer.err, calls.Load())
+				}
+				checking.Store(false)
+				if readingReceipt {
+					open := false
+					if answer.plan == nil {
+						t.Fatal("receipt check returned no preview")
+					}
+					for _, item := range answer.plan.Items {
+						if item.Kind == DeviceRevokeKindCloudAccess && item.Position == pin.GetVersion() {
+							open = true
+						}
+					}
+					if !open {
+						t.Fatal("the retired adapter's receipt hid the open item")
+					}
+				} else {
+					if answer.revocation == nil || answer.revocation.Entry.GetVersion() != pin.GetVersion() {
+						t.Fatalf("the standing result changed: %+v", answer.revocation)
+					}
+					cloudRevokeTestPreview(t, world, true)
+				}
+			case <-wait.Done():
+				t.Fatal("operation did not finish after the mutation")
+			}
+		})
 	}
 }
 
