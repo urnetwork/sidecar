@@ -118,10 +118,10 @@ func verifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId 
 		return nil, ErrSmtpOutboxEntryRefused
 	}
 	key := memberDeviceKey(signerId)
-	if len(key) != ed25519.PublicKeySize {
+	if len(key) != bridge.SigningPublicKeyByteCount {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
-	if err := bridge.VerifySigned(signed, SmtpOutboxPurpose, bridge.SignedType_SIGNED_SMTP_OUTBOX, bridge.SignedKeyAlgEd25519, key); err != nil {
+	if err := bridge.VerifySigned(signed, SmtpOutboxPurpose, bridge.SignedType_SIGNED_SMTP_OUTBOX, bridge.SignedKeyAlgSigning, key); err != nil {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
 	entry := &protocol.SmtpOutboxEntry{}
@@ -265,7 +265,7 @@ func (self *SmtpOutboxRunner) memberRecords(ctx context.Context) (map[Id]*SmtpPr
 		return nil, err
 	}
 	for sidecarId := range records {
-		if len(self.args.MemberDeviceKey(sidecarId)) != ed25519.PublicKeySize {
+		if len(self.args.MemberDeviceKey(sidecarId)) != bridge.SigningPublicKeyByteCount {
 			delete(records, sidecarId)
 		}
 	}
