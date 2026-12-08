@@ -46,7 +46,7 @@ type s13Device struct {
 }
 
 func (self *s13Device) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
-	return &bridge.Signed{Body: bytes.Clone(body), SignerId: self.sidecarId.Bytes(), Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType)}, nil
+	return &bridge.Signed{Body: bytes.Clone(body), SignerId: self.sidecarId.Bytes(), Signature: SigningKeyOf(self.key).Sign(purpose, signedType, body), Type: uint32(signedType)}, nil
 }
 
 func (self *s13Device) RaiseAccessRequest(requestId sidecar.Id) error {
