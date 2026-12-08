@@ -65,8 +65,8 @@ type AdmissionSuiteSettings struct {
 	// The clock RowTimeout runs on: nil for real time, which nothing in a row moves; a FakeClock for a test of the bound.
 	RowClock Clock
 	// Whether api appends a tick that activates a recovery window its verifier holds due (§7.9's Recovery). T2's
-	// FakeApi appends every tick and leaves the judgment to readers; server's sequencer judges one as readers do
-	// (ConfigLog.CheckTick; TEAM-M2-14), appends it when due and refuses it before. Both are true; a tier whose api
+	// FakeApi and server's sequencer both judge one as readers do (ConfigLog.CheckTick; TEAM-M2-14), appending
+	// it when due and refusing it before. A tier whose api
 	// takes none sets this false, and a row's activation clauses are then skipped and logged there.
 	ApiTakesActivations bool
 	// Whether the tier's api can append what its own check refuses, as a malicious sequencer does (AdmissionApi's
@@ -2381,4 +2381,38 @@ func (self *AdmissionNet) Countersign(key *FixturePresenceKey, device *Admission
 // A Signed's bytes.
 func (self *AdmissionNet) Marshal(signed *bridge.Signed) []byte {
 	return self.marshal(signed)
+}
+
+// Adapts the holder's core to the same append and read operations used by
+// every admission row. Its tier runs with forged appends disabled.
+type ConfigSequencerAdmission struct {
+	Core *sidecar.ConfigSequencer
+}
+
+// The core's statement append, a refusal as a *ConfigLogRefusal, as FakeApi answers.
+func (self ConfigSequencerAdmission) AppendStatement(ctx context.Context, id sidecar.Id, signed []byte) (*bridge.AuthPin, error) {
+	return configLogSuiteAnswer(self.Core.AppendStatement(ctx, id, signed))
+}
+
+// The core's base append, genesis nil but for base 1, a refusal as a *ConfigLogRefusal.
+func (self ConfigSequencerAdmission) AppendBase(ctx context.Context, id sidecar.Id, header, rows, genesis []byte, pushes [][]byte) (*bridge.AuthPin, error) {
+	return configLogSuiteAnswer(self.Core.AppendBase(ctx, id, &sidecar.ConfigLogBase{
+		SignedHeader: header, Rows: rows, Genesis: genesis, ConfigPushes: pushes,
+	}))
+}
+
+// The core's tick append, a refusal as a *ConfigLogRefusal.
+func (self ConfigSequencerAdmission) AppendTick(ctx context.Context, id sidecar.Id, tick *bridge.ApiTick) (*bridge.AuthPin, error) {
+	return configLogSuiteAnswer(self.Core.AppendTick(ctx, id, tick))
+}
+
+// The core's page after a position, with the Genesis from 0 and every base's rows.
+func (self ConfigSequencerAdmission) ReadConfigProjection(ctx context.Context, id sidecar.Id, after uint64) (*sidecar.ConfigProjection, error) {
+	return self.Core.Read(ctx, id, after)
+}
+
+// Refused: a holder's sequencer verifies every append, so its tier sets ForgedAppends false and the forged clauses
+// run on FakeApi.
+func (self ConfigSequencerAdmission) SequenceAnyway(context.Context, sidecar.Id, uint32, []byte) (*bridge.AuthPin, error) {
+	return nil, errors.New("the holder's sequencer verifies every append")
 }

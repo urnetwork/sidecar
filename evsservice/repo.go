@@ -62,10 +62,11 @@ func (self *EvsEngine) serveGetRepo(request *EvsRequest) {
 		return
 	}
 	switch read.Object.GetState() {
-	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
+	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING:
+		// a moving repo's reads are served as before (§11.12's Migration)
 		request.Reply(read.Object)
 	default:
-		request.RefuseCode(repoStateRefusal(read.Object).Code)
+		request.RefuseRepo(repoStateRefusal(read.Object))
 	}
 }
 
@@ -150,9 +151,9 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		request.Reply(nil)
 		return
-	case protocol.EvsRepoState_EVS_REPO_KEYING:
+	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ARRIVING:
 	default:
-		request.RefuseCode(repoStateRefusal(read.Object).Code)
+		request.RefuseRepo(repoStateRefusal(read.Object))
 		return
 	}
 	objectBytes, err := sidecar.MarshalEvsRepoObject(read.Object)
@@ -263,7 +264,7 @@ func (self *EvsEngine) answerTransition(request *EvsRequest, err error) bool {
 	case err == nil:
 		return true
 	case errors.As(err, &refusal):
-		request.RefuseCode(refusal.Code)
+		request.RefuseRepo(refusal)
 	case errors.Is(err, sidecar.ErrEvsRepoNotFound):
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	case errors.Is(err, ErrEvsRepoBusy):
@@ -285,7 +286,9 @@ func (self *EvsEngine) answerTransition(request *EvsRequest, err error) bool {
 func (self *EvsEngine) queueShred(ctx context.Context, repoId sidecar.Id, object *protocol.EvsRepoObject) {
 	request, ok := evsShredRequest(repoId, object, self.clock.Now())
 	if !ok {
-		return
+		if request, ok = evsMovedFreeRequest(repoId, object, self.clock.Now()); !ok {
+			return
+		}
 	}
 	if self.host.Tasks == nil {
 		self.log.Warningf("[evs] repo %s: no task queue, so its shred waits for the reconciler", sidecar.EvsKeyId(repoId))
