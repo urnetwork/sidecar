@@ -200,6 +200,15 @@ const (
 	// The reseed mode's 5a for a format-2 push evs holds while seg/ holds kind-5 content of a version of it the
 	// re-seeded history replaces (reseed_format2.go): 409 VERSIONING, final, and recorded by no re-seed.
 	EvsCheckReasonReseedReplaced
+	// 5c's migration states (§11.12's Migration; storage-wire-readings, QD-1714): a repo at its cut-over answers a push
+	// 409 MOVING, which refuses nothing, so the device's write queue keeps the statement for the destination, or for
+	// the source again after an abort.
+	EvsCheckReasonRepoMoving
+	// A moved repo: 409 MOVED naming the destination's mode, final, the tombstone settling it for good.
+	EvsCheckReasonRepoMoved
+	// A repo arriving under a migration: every route but the migration's refused as keying's are, 409 REPO_KEYING,
+	// never recorded, since the arrival's activation ends it.
+	EvsCheckReasonRepoArriving
 )
 
 // One row of the table.
@@ -237,6 +246,9 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 	EvsCheckReasonCitation:          {name: "citation", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalRecorded},
 	EvsCheckReasonVersioningPayload: {name: "versioning_payload", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalFinal},
 	EvsCheckReasonReseedReplaced:    {name: "reseed_replaced", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalFinal},
+	EvsCheckReasonRepoMoving:        {name: "repo_moving", code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, fate: EvsRefusalNothing},
+	EvsCheckReasonRepoMoved:         {name: "repo_moved", code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, fate: EvsRefusalFinal},
+	EvsCheckReasonRepoArriving:      {name: "repo_arriving", code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, fate: EvsRefusalFinal},
 
 	EvsCheckReasonGateClosed:   {name: "gate_closed", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalRecorded},
 	EvsCheckReasonPinBelowHead: {name: "pin_below_head", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalFinal},
@@ -319,6 +331,8 @@ type EvsCheckRefusal struct {
 	Quota *sidecar.QuotaRefusal
 	// BASE_STALE on the caller's own deposit ref (plan-EVS1-deposit-head): the ref's head as the check read it.
 	DepositHead *protocol.EvsDepositHead
+	// MOVED's destination mode, as repo/ names it (§11.12's Migration).
+	MovedTo protocol.EvsStoreMode
 	// What failed, for evs-7's line and the tests: no token path, name or id beyond what Paths already holds.
 	Detail string
 }
@@ -352,6 +366,7 @@ func (self *EvsCheckRefusal) Reply(pushId sidecar.Id) *protocol.EvsRefusalReply 
 		Code:        self.Code,
 		NeedsFormat: self.NeedsFormat,
 		DepositHead: self.DepositHead,
+		MovedTo:     self.MovedTo,
 	}
 	if 0 < self.RetryAfter {
 		reply.RetryAfterMs = uint32(min(self.RetryAfter.Milliseconds(), int64(^uint32(0))))
