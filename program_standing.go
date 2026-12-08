@@ -30,6 +30,9 @@
 //	changes   a changed manifest pauses the next run at its start (ProgramStandingChanged), and Rereview builds the
 //	          new kind 29 naming the new hash; widening a schedule is a new kind 29 whose lines say what widens
 //	          (ProgramStandingWidens), and narrowing it needs none
+//	support   the support log (DESIGN-COMPUTE §28.7) takes the programs component's standing codes, each naming the
+//	          approval's request by token alone: a kind 29 waiting for a person, the schedule's version written or
+//	          found again, the effect held, a run's start that does not proceed, and a Lookup that cannot tell
 //
 // The schedule store, its triggers and the scheduler (PROG-M13-11) call Review, File and Check; the scheduled run's
 // start, channel 5's spend and the pause limit (PROG-M13-13) read the scope through its Covers methods. Until they
@@ -217,6 +220,8 @@ type ProgramStandingArgs struct {
 	// The gate: Sidecar.Authorize.
 	Authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	Models    ProgramStandingModels
+	// The process's support log (SidecarSettings.SupportLog), which takes the component's codes; nil writes nothing.
+	SupportLog SupportLogWriter
 	// Nil takes each one's defaults.
 	Settings *ProgramStandingSettings
 	Program  *ProgramSettings
@@ -229,10 +234,12 @@ type ProgramStanding struct {
 	record    func() (*SidecarRecord, error)
 	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	models    ProgramStandingModels
-	settings  ProgramStandingSettings
-	program   ProgramSettings
-	actions   ProgramActionSettings
-	budgets   BudgetSettings
+	// SupportLogOrNone's, never nil
+	supportLog SupportLogWriter
+	settings   ProgramStandingSettings
+	program    ProgramSettings
+	actions    ProgramActionSettings
+	budgets    BudgetSettings
 	// kind 29's Lookup's registration on its Sidecar, nil for none
 	unregister func()
 }
@@ -243,13 +250,14 @@ func NewProgramStanding(args *ProgramStandingArgs) (*ProgramStanding, error) {
 		return nil, fmt.Errorf("%w: a standing approval needs a record, a gate and the models", errInvalidSettings)
 	}
 	standing := &ProgramStanding{
-		record:    args.Record,
-		authorize: args.Authorize,
-		models:    args.Models,
-		settings:  *DefaultProgramStandingSettings(),
-		program:   *DefaultProgramSettings(),
-		actions:   *DefaultProgramActionSettings(),
-		budgets:   *DefaultBudgetSettings(),
+		record:     args.Record,
+		authorize:  args.Authorize,
+		models:     args.Models,
+		supportLog: SupportLogOrNone(args.SupportLog),
+		settings:   *DefaultProgramStandingSettings(),
+		program:    *DefaultProgramSettings(),
+		actions:    *DefaultProgramActionSettings(),
+		budgets:    *DefaultBudgetSettings(),
 	}
 	if args.Settings != nil {
 		standing.settings = *args.Settings
@@ -286,6 +294,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 		Models:    &programStandingRegistryModels{registry: sidecar.ComputeDisclosureRegistry, infer: DefaultInferSettings()},
 	}
 	if settings := sidecar.settings; settings != nil {
+		args.SupportLog = settings.SupportLog
 		args.Program = settings.Program
 		args.Budgets = settings.Budget
 		if settings.Infer != nil {
@@ -655,6 +664,9 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 	action.Summary = programStandingTitle(review.Approval)
 	action.Effect = &programStandingEffect{standing: self, canonical: bytes.Clone(review.Action.Bytes)}
 	if err := self.authorize(ctx, action, nil); err != nil {
+		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
+			self.supportLog.Event(SupportLogCodeProgramsStandingPending, SupportLogFieldRequest(pending.ApprovalId.Bytes()))
+		}
 		return nil, err
 	}
 	outcome := action.Outcome
@@ -713,6 +725,8 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			return nil, err
 		}
 		if found := programScheduleFind(versions, actionId); found != nil {
+			self.supportLog.Event(SupportLogCodeProgramsStandingScheduleFound, SupportLogFieldRequest(approvalId.Bytes()),
+				SupportLogFieldEntry(found.entryId.Bytes()))
 			return []*RecordEntryRef{{LogId: vaultId, EntryId: found.entryId}}, nil
 		}
 		start, err := self.check(ctx, store, approval)
@@ -720,6 +734,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			return nil, err
 		}
 		if start.Verdict != ProgramStandingProceed {
+			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
 			return nil, fmt.Errorf("%w: %s", ErrSidecarEffectNotDone, start.Reason)
 		}
 		schedule := &approval.Schedule
@@ -752,6 +767,8 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		if len(refs) != 1 || refs[0] == nil || refs[0].Spooled || refs[0].LogId != vaultId {
 			return nil, ErrProgramVaultUnavailable
 		}
+		self.supportLog.Event(SupportLogCodeProgramsStandingScheduleWritten, SupportLogFieldRequest(approvalId.Bytes()),
+			SupportLogFieldEntry(refs[0].EntryId.Bytes()))
 		return refs, nil
 	}()
 	if err != nil {
@@ -920,8 +937,22 @@ func programScheduleNewest(versions []*programScheduleVersion, scheduleId Id) *p
 // the version's entry id where the vault or this writer's journal holds a kind-59 version whose header names the use's
 // action_id, erased since or not; not_done where the vault's view is complete and neither holds one, or the key is not
 // the approval's own use, under which the effect writes nothing; and uncertain otherwise, a ctx with no spend
-// included, since no action id derives without the approval's id.
+// included, since no action id derives without the approval's id. An answer that cannot tell, uncertain or an error,
+// takes its support-log code.
 func (self *ProgramStanding) Lookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+	outcome, err := self.lookup(ctx, canonical, effectKey)
+	if err != nil || outcome.State == ApprovalOutcomeUncertain {
+		if spend, ok := ApprovalSpendFromContext(ctx); ok {
+			self.supportLog.Event(SupportLogCodeProgramsStandingLookupUncertain, SupportLogFieldRequest(spend.ApprovalId.Bytes()))
+		} else {
+			self.supportLog.Event(SupportLogCodeProgramsStandingLookupUncertain)
+		}
+	}
+	return outcome, err
+}
+
+// Lookup's answer, as its comment says.
+func (self *ProgramStanding) lookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
 	spend, ok := ApprovalSpendFromContext(ctx)
 	if !ok {
 		return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
@@ -954,8 +985,26 @@ func (self *ProgramStanding) Lookup(ctx context.Context, canonical []byte, effec
 // What a run's start decides for the schedule version schedule under the approval approvalId names, its action
 // canonical (§29.10): the version to run where the schedule is what the approval covers and the program's history
 // since the reviewed version lets it stand, else why the run pauses or does not run. The scheduler (PROG-M13-11) calls
-// this at each run's start, and PROG-M13-13's start before its first action.
+// this at each run's start, and PROG-M13-13's start before its first action. A start that does not proceed takes its
+// support-log code.
 func (self *ProgramStanding) Check(ctx context.Context, approvalId Id, canonical []byte, schedule *protocol.ProgramScheduleBody) (*ProgramStandingStart, error) {
+	start, err := self.checkStart(ctx, approvalId, canonical, schedule)
+	if err != nil {
+		return nil, err
+	}
+	switch start.Verdict {
+	case ProgramStandingChanged:
+		self.supportLog.Event(SupportLogCodeProgramsStandingStartChanged, SupportLogFieldRequest(approvalId.Bytes()))
+	case ProgramStandingUnproved:
+		self.supportLog.Event(SupportLogCodeProgramsStandingStartUnproved, SupportLogFieldRequest(approvalId.Bytes()))
+	case ProgramStandingNotCovered:
+		self.supportLog.Event(SupportLogCodeProgramsStandingStartNotCovered, SupportLogFieldRequest(approvalId.Bytes()))
+	}
+	return start, nil
+}
+
+// Check's verdict, as its comment says.
+func (self *ProgramStanding) checkStart(ctx context.Context, approvalId Id, canonical []byte, schedule *protocol.ProgramScheduleBody) (*ProgramStandingStart, error) {
 	approval, err := ParseProgramScheduleAction(canonical, &self.actions)
 	if err != nil {
 		return nil, err

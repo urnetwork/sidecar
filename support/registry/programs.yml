@@ -1,2 +1,18 @@
 # programs owns identifiers 31000–31999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  # standing approvals (program_standing.go): kind 29 filed and waiting for a person
+  - {code: standing_pending, number: 31000, severity: info, fields: [request]}
+  # the approval's effect wrote the schedule's kind-59 version, or found the one a use already wrote
+  - {code: standing_schedule_written, number: 31001, severity: info, fields: [request, entry]}
+  - {code: standing_schedule_found, number: 31002, severity: info, fields: [request, entry]}
+  # the effect wrote nothing: the approval no longer covers the program
+  - {code: standing_effect_held, number: 31003, severity: degraded, fields: [request]}
+  # a run's start that does not proceed: the program changed, its history is unproved, or the schedule's version is
+  # not what the approval covers
+  - {code: standing_start_changed, number: 31004, severity: degraded, fields: [request]}
+  - {code: standing_start_unproved, number: 31005, severity: degraded, fields: [request]}
+  - {code: standing_start_not_covered, number: 31006, severity: degraded, fields: [request]}
+  # kind 29's Lookup could not tell whether its effect happened
+  - {code: standing_lookup_uncertain, number: 31007, severity: degraded, fields: [request]}
