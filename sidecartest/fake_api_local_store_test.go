@@ -157,11 +157,7 @@ func TestFakeApiLocalStoreSignedRemovalIsCommunitys(t *testing.T) {
 	networkId := signer.NetworkId()
 	_, ownerToken := world.api.AddSidecarClient(networkId, signer.OwnerSidecarId(), signer.OwnerIdentityPublicKey())
 	r := sidecar.NewId()
-	rKey, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rClientId, rToken := world.api.AddSidecarClient(networkId, r, rKey)
+	rClientId, rToken := world.api.AddSidecarClient(networkId, r, TestSigningKey("local store r").PublicKey())
 	childId := sidecar.NewId()
 	childToken := world.api.ChildClientToken(networkId, childId, sidecar.Id{}, rClientId)
 	removal := signer.SignAsOwner(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{

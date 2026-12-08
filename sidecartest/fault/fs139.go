@@ -22,8 +22,6 @@ package fault
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -183,11 +181,7 @@ func (self *fs139World) setup(ctx context.Context, net *Net) error {
 
 	// X: a client of the network at api, which the store's policy never admitted
 	self.x = sidecar.NewId()
-	xKey, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	self.api.AddSidecarClient(networkId, self.x, xKey)
+	self.api.AddSidecarClient(networkId, self.x, sidecartest.TestSigningKey("fs139 x").PublicKey())
 	return nil
 }
 
@@ -294,11 +288,7 @@ func (self *fs139World) revoke(ctx context.Context, _ *Net) error {
 	networkId := self.signer.NetworkId()
 	_, ownerToken := self.api.AddSidecarClient(networkId, self.signer.OwnerSidecarId(), self.signer.OwnerIdentityPublicKey())
 	r := sidecar.NewId()
-	rKey, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	rClientId, rToken := self.api.AddSidecarClient(networkId, r, rKey)
+	rClientId, rToken := self.api.AddSidecarClient(networkId, r, sidecartest.TestSigningKey("fs139 r").PublicKey())
 	post := func(token string, body any) (int, map[string]any, error) {
 		bodyBytes, err := json.Marshal(body)
 		if err != nil {
