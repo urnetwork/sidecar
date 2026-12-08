@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -186,5 +187,84 @@ func TestCloudRevokeNativeAuthorityRequiresLiveFollower(t *testing.T) {
 		if world.sidecar.cloudRevokeConfigLive(client, state, networkId) {
 			t.Fatalf("%s: cloud authority outlived its follower", scenario)
 		}
+	}
+}
+
+// ConfigClient.Authority also supports direct installation, with no managed follower.
+func TestCloudRevokeLiveDirectlyInstalledAuthority(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	net := newTestConfigNet(t)
+	target := net.device("cloud revocation target", net.ownerMemberId)
+	net.admitDevice(net.owner, target, 0)
+	landed := net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(target, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	unusedSeed, clientSeed := testBindingSeeds()
+	clear(unusedSeed)
+	keys := &sidecarIdentityKeys{identitySeed: net.owner.key.Seed(), clientKeySeed: clientSeed}
+	defer keys.erase()
+	core := world.sidecar
+	identity := cloudRevokeTestWriteBinding(t, core, &SidecarIdentity{
+		NetworkId: net.networkId, SidecarId: net.owner.sidecarId, ClientId: NewId(), Generation: 1,
+	}, keys)
+	cloudRevokeTestEnroll(t, core, identity)
+	world.otherId = target.sidecarId
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, ctx: ctx, cancel: cancel}
+	client.configLog.Store(net.log)
+	t.Cleanup(core.InstallAuthority(client.Authority()))
+	var calls []CloudRevokeAttempt
+	t.Cleanup(core.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: newRevokeTestEffects(),
+		remove: func(attempt CloudRevokeAttempt) error {
+			calls = append(calls, attempt)
+			return nil
+		},
+	}))
+	plan := cloudRevokeTestPreview(t, world, true)
+	if _, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].RevokedAt != landed.Pin.GetVersion() {
+		t.Fatalf("standalone authority did not authorize the verified retry: %+v", calls)
+	}
+	client.Close()
+	plan = cloudRevokeTestPreview(t, world, true)
+	if _, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil || len(calls) != 1 {
+		t.Fatalf("closed standalone authority: %v with %d cloud calls", err, len(calls))
+	}
+}
+
+// An old direct watch can have no follower events after its authority is detached. Its signed deadline still
+// retires it in an idle instance.
+func TestCloudRevokeDetachedWatchExpiresWithoutAnApply(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	clock := newPresenceActTestClock()
+	world.sidecar.clock = clock
+	world.sidecar.settings.StatementTimeout = time.Minute
+	var calls int
+	t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: newRevokeTestEffects(),
+		remove: func(attempt CloudRevokeAttempt) error {
+			calls++
+			return nil
+		},
+	}))
+	plan := cloudRevokeTestPreview(t, world, true)
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(world.sidecar.InstallAuthority(nil))
+	watchCount := func() int {
+		world.sidecar.revokePlans.stateLock.Lock()
+		defer world.sidecar.revokePlans.stateLock.Unlock()
+		return len(world.sidecar.revokeWatches.watches)
+	}
+	clock.advance(time.Minute - time.Second)
+	if watchCount() != 1 {
+		t.Fatal("watch did not survive until its signed deadline")
+	}
+	clock.advance(time.Second)
+	if watchCount() != 0 || calls != 0 {
+		t.Fatalf("expired watch retained %d watches and made %d cloud calls", watchCount(), calls)
 	}
 }

@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"slices"
@@ -59,6 +60,25 @@ func cloudRevokeTestEnroll(t *testing.T, sidecar *Sidecar, identity *SidecarIden
 	sidecar.networkId = &networkId
 	sidecar.identity = identity
 	sidecar.lifecycle.generation = identity.Generation
+}
+
+func cloudRevokeTestWriteBinding(t *testing.T, sidecar *Sidecar, identity *SidecarIdentity, keys *sidecarIdentityKeys) *SidecarIdentity {
+	t.Helper()
+	if _, err := sidecar.instance.createKeychain(identity.NetworkId); err != nil {
+		t.Fatal(err)
+	}
+	signed, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, ClientId: identity.ClientId,
+		Generation: identity.Generation, IssuedAt: sidecar.clock.Now(),
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := persistSidecarIdentity(sidecar.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace), keys, signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bound
 }
 
 type cloudRevokeTestAuthority struct {
@@ -457,6 +477,54 @@ func TestCloudRevokeKeepsApplyBeforeLostReply(t *testing.T) {
 	}
 }
 
+// A verified landing at one pin outranks a different acknowledgement for watcher custody. The valid standing
+// revocation can still be acted on by a separately confirmed retry.
+func TestCloudRevokeRetiresConflictingAcknowledgement(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	var calls []CloudRevokeAttempt
+	t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: newRevokeTestEffects(),
+		remove: func(attempt CloudRevokeAttempt) error {
+			calls = append(calls, attempt)
+			return nil
+		},
+	}))
+	var applied *SidecarAuthorityEntry
+	api, err := newSidecarApi(world.sidecar.settings, &cloudRevokeTestTransport{
+		delta: world.deltaApi,
+		before: func() {
+			posts := world.posted(t)
+			applied = world.apply(func(entry *SidecarAuthorityEntry) {
+				world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
+				cloudRevokeTestEffect(entry, posts[0], world.selfId)
+			})
+		},
+	}, world.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt("a-synthetic-token-for-the-conflicting-acknowledgement-fixture")
+	world.sidecar.sidecarApi = api
+	plan := cloudRevokeTestPreview(t, world, true)
+	revocation, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil)
+	if err != nil || revocation == nil || revocation.Entry == nil || applied == nil || proto.Equal(revocation.Entry, applied.Pin) {
+		t.Fatalf("expected different applied and acknowledged pins: %+v, %+v, %v", applied, revocation, err)
+	}
+	if len(calls) != 0 || len(world.sidecar.revokeWatches.watches) != 0 {
+		t.Fatalf("conflict made %d cloud calls and retained %d watches", len(calls), len(world.sidecar.revokeWatches.watches))
+	}
+	if !proto.Equal(world.authority.Pin(), applied.Pin) {
+		t.Fatal("conflicting acknowledgement changed the verified pin")
+	}
+	plan = cloudRevokeTestPreview(t, world, true)
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].RevokedAt != applied.Pin.GetVersion() || len(world.deltaApi.postsSoFar()) != 1 {
+		t.Fatalf("verified standing retry: %+v after %d posts", calls, len(world.deltaApi.postsSoFar()))
+	}
+}
+
 func TestCloudRevokeKeepsExactWatchAfterDifferentStatement(t *testing.T) {
 	world := newCloudRevokeTestWorld(t)
 	standing := world.n
@@ -552,6 +620,49 @@ func TestCloudRevokeSurvivesReconcileIdentityRefresh(t *testing.T) {
 	cloudRevokeTestPreview(t, world, false)
 }
 
+// An interrupted binding update can leave the old in-memory identity and committed row together after the
+// enrollment writer has unlocked. The signed identity in the keychain already belongs to the next generation.
+func TestCloudRevokeRejectsKeychainBindingAheadOfCachedEnrollment(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = world.n })
+	var calls int
+	t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: newRevokeTestEffects(),
+		remove: func(attempt CloudRevokeAttempt) error {
+			calls++
+			return nil
+		},
+	}))
+	plan := cloudRevokeTestPreview(t, world, true)
+	core := world.sidecar
+	old := core.cloudRevokeEnrollment()
+	func() {
+		core.enrollLock.Lock()
+		defer core.enrollLock.Unlock()
+		secrets := core.instance.secrets(old.identity.NetworkId, sidecarCoreSecretsNamespace)
+		resident, err := loadSidecarIdentity(secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resident.keys.erase()
+		keys, err := resident.keys.withNewClientKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer keys.erase()
+		next := old.identity.clone()
+		next.ClientId, next.Generation = NewId(), next.Generation+1
+		cloudRevokeTestWriteBinding(t, core, next, keys)
+	}()
+	if !old.matches(core.cloudRevokeEnrollment()) {
+		t.Fatal("fixture changed the cached enrollment or the committed row")
+	}
+	if _, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil || calls != 0 {
+		t.Fatalf("interrupted binding update: %v with %d cloud calls", err, calls)
+	}
+	cloudRevokeTestPreview(t, world, true)
+}
+
 // A post's acknowledgement cannot authorize cloud cleanup without the original authority's matching standing row.
 func TestCloudRevokeRequiresVerifiedStandingTarget(t *testing.T) {
 	for _, scenario := range []string{"no authority", "no target", "different standing position", "unapplied acknowledgement", "different verified pin", "refused generation"} {
@@ -614,6 +725,12 @@ func TestCloudRevokeRePairKeepsOriginalScope(t *testing.T) {
 			identity := world.sidecar.currentIdentity()
 			identity.NetworkId, identity.ClientId = NewId(), NewId()
 			identity.Generation++
+			keys, err := newSidecarIdentityKeys(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer keys.erase()
+			identity = cloudRevokeTestWriteBinding(t, world.sidecar, identity, keys)
 			newNetworkId = identity.NetworkId
 			cloudRevokeTestEnroll(t, world.sidecar, identity)
 			world.authority = newRevokeTestAuthority(newTestActAuthority())
