@@ -190,7 +190,7 @@ func TestAReplayOfAFailingTraceFailsEveryTimeAndTheFixPassesIt(t *testing.T) {
 		t.Fatalf("trace %+v", trace)
 	}
 	for range 5 {
-		result := runBuilt(t.Context(), Replay(blind, trace), nil, nil)
+		result := runBuilt(t.Context(), Replay(blind, trace), toyNetSettings(), nil)
 		if result.Err == nil || !strings.Contains(result.Err.Error(), "an increment was lost") {
 			t.Fatalf("the replay did not fail as the seed did: %s", result)
 		}
@@ -201,7 +201,7 @@ func TestAReplayOfAFailingTraceFailsEveryTimeAndTheFixPassesIt(t *testing.T) {
 			t.Errorf("the replay ran another order:\n%s\n%s", strings.Join(result.Trace, "\n"), strings.Join(report.Failures[0].Trace, "\n"))
 		}
 	}
-	fixed := runBuilt(t.Context(), Replay(toyCounterBuilder(&toyCounter{}), trace), nil, nil)
+	fixed := runBuilt(t.Context(), Replay(toyCounterBuilder(&toyCounter{}), trace), toyNetSettings(), nil)
 	if fixed.Err != nil {
 		t.Fatalf("the fix failed the replay: %s", fixed)
 	}
