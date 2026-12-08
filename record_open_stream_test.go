@@ -46,7 +46,7 @@ func newTestOpenStreamWorld(store SidecarStore) *testOpenStreamWorld {
 		store:    store,
 		logId:    Id(bytes.Repeat([]byte{0x44}, 16)),
 		writerId: Id(bytes.Repeat([]byte{0x11}, 16)),
-		identity: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, ed25519.SeedSize)),
+		identity: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, bridge.SigningSeedByteCount)),
 		agentId:  Id(bytes.Repeat([]byte{0xa1}, 16)),
 		subkey:   ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5a}, ed25519.SeedSize)),
 		time:     time.UnixMilli(1762387200000),
@@ -78,7 +78,7 @@ func (self *testOpenStreamWorld) cert(t *testing.T) []byte {
 	cert, err := proto.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  self.writerId.Bytes(),
-		Signature: ed25519.Sign(self.identity, bridge.SignedBytes(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body)),
+		Signature: testRecordSigningKey(self.identity).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
 		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
@@ -155,7 +155,7 @@ func (self *testOpenStreamWorld) entry(t *testing.T, kind RecordKind, version ui
 	signedHeader, err := proto.Marshal(&bridge.Signed{
 		Body:      headerBytes,
 		SignerId:  self.writerId.Bytes(),
-		Signature: ed25519.Sign(self.identity, bridge.SignedBytes(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, headerBytes)),
+		Signature: testRecordSigningKey(self.identity).Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, headerBytes),
 		Type:      uint32(bridge.SignedType_SIGNED_RECORD_HEADER),
 	})
 	if err != nil {
@@ -452,7 +452,7 @@ func TestRecordPacketVerifiesAV3BodyStreaming(t *testing.T) {
 	}
 	opening := &protocol.Opening{Header: entry.signedHeader, Salt: read.Salt, Body: committed, Version: entry.version}
 	keys := []*protocol.DisclosedKey{{
-		SidecarId: world.writerId.Bytes(), Alg: uint32(bridge.SignedKeyAlgEd25519), PublicKey: world.identity.Public().(ed25519.PublicKey),
+		SidecarId: world.writerId.Bytes(), Alg: uint32(bridge.SignedKeyAlgSigning), PublicKey: world.identity.Public().(ed25519.PublicKey),
 	}}
 	var verified *recordVerifyBody
 	growth := evsHeapGrowthWhile(t, func() {

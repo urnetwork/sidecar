@@ -563,7 +563,7 @@ func TestRecordMdFormatOneFindingNamesWhatItRestsOn(t *testing.T) {
 			Body:      header,
 			SignerId:  id,
 			KeyId:     id,
-			Signature: make([]byte, 64),
+			Signature: make([]byte, bridge.SigningSignatureByteCount),
 			Type:      uint32(bridge.SignedType_SIGNED_RECORD_HEADER),
 		},
 		SealedBody: make([]byte, 24+len(body)+16),
