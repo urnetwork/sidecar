@@ -100,7 +100,7 @@ func NewForwardingSigner(args *ForwardingSignerArgs) (*ForwardingSigner, error) 
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &ForwardingSigner{args: args, settings: settings, clock: clock, keyId: sha256.Sum256(args.PublicKey)}, nil
+	return &ForwardingSigner{args: args, settings: settings, clock: clock, keyId: bridge.SigningPublicKeyHash(args.PublicKey)}, nil
 }
 
 // Signs a link's WindowDelegation with the forwarding key, or refuses it with ErrForwardingDelegationRefused (the

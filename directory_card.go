@@ -192,7 +192,8 @@ func directoryCardItemsByteCount(items []*protocol.Announcement) int {
 }
 
 // The Signed a card or repo file carries, from content within maxByteCount, of signedType, signed by an identity key:
-// a 16 B signer_id, a 64 B signature, and neither a key_id nor WebAuthn evidence.
+// a 16 B signer_id, a signature of the signing seam's bridge.SigningSignatureByteCount (64 B while it is Ed25519),
+// and neither a key_id nor WebAuthn evidence.
 func directoryDecodeSignedFile(name string, content []byte, maxByteCount int, signedType bridge.SignedType) (*bridge.Signed, error) {
 	if err := directoryBound(name, content, maxByteCount); err != nil {
 		return nil, err
@@ -208,7 +209,7 @@ func directoryDecodeSignedFile(name string, content []byte, maxByteCount int, si
 		return nil, directoryRefusal("%s with a signer_id of %d bytes", name, len(signed.GetSignerId()))
 	case len(signed.GetKeyId()) != 0, signed.GetWebauthn() != nil:
 		return nil, directoryRefusal("%s signed by another key than an identity key", name)
-	case len(signed.GetSignature()) != 64:
+	case len(signed.GetSignature()) != bridge.SigningSignatureByteCount:
 		return nil, directoryRefusal("%s with a signature of %d bytes", name, len(signed.GetSignature()))
 	}
 	return signed, nil

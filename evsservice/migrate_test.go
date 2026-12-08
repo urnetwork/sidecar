@@ -1,0 +1,232 @@
+package evsservice
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A push fixture as a migration's two stores see it: the fixture's other sidecar the repo's admin, which copies what
+// the writer signed, and sidecar.yml's reseed gate shut, since a migration never opens it.
+type migrateFixture struct {
+	*reseedFixture
+	migrationId sidecar.Id
+}
+
+func newMigrateFixture(t *testing.T) *migrateFixture {
+	reseed := newReseedFixture(t)
+	reseed.gate(false)
+	return &migrateFixture{reseedFixture: reseed, migrationId: testId("migration")}
+}
+
+// repo/ as given, replacing what is there.
+func (self *migrateFixture) putRepoObject(object *protocol.EvsRepoObject) {
+	self.t.Helper()
+	object.RepoId = self.check.repoId.Bytes()
+	object.Kind = protocol.RepoKind_REPO_KIND_GENERAL
+	object.Format = 1
+	object.NetworkId = self.check.networkId.Bytes()
+	repoBytes, err := proto.Marshal(object)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	info, err := self.cluster.Head(self.ctx, RepoKey(self.check.repoId))
+	if err == nil {
+		_, err = self.cluster.PutIfMatch(self.ctx, RepoKey(self.check.repoId), info.Etag, repoBytes, nil)
+	} else {
+		_, err = self.cluster.PutIfNoneMatch(self.ctx, RepoKey(self.check.repoId), repoBytes, nil)
+	}
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.engine.repos.Forget(self.check.repoId)
+}
+
+// The repo arriving under the fixture's migration, as the destination's place row leaves it.
+func (self *migrateFixture) arriving() {
+	self.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: self.migrationId.Bytes()})
+}
+
+// One POST .../migrate of body under the admin's token.
+func (self *migrateFixture) migrate(body *protocol.EvsReseedRequest) *httptest.ResponseRecorder {
+	self.t.Helper()
+	return self.call(self.token(self.adminId, "admin"), http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{
+		Statement: body.GetStatement(), Payload: body.GetPayload(), Parts: body.GetParts(), SlotId: body.GetSlotId(),
+		Slot: body.GetSlot(), PartNumber: body.GetPartNumber(), PartPlaces: body.GetPartPlaces(),
+	})
+}
+
+// repo/ as the cluster holds it.
+func (self *migrateFixture) repoObject() *protocol.EvsRepoObject {
+	self.t.Helper()
+	object, _, err := sidecar.ReadEvsRepoObject(self.ctx, self.cluster, self.check.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return object
+}
+
+// The take row: an arriving repo takes the source's kept history one push a call, never re-signed and outside its time
+// window, a retry answering the version it committed at, with the reseed gate shut; the writer's own push to the
+// arriving repo is refused as keying's are (every route but the migration's), and nothing it sent is recorded.
+func TestMigrateTakesAnArrivingReposHistoryWithTheReseedGateShut(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	fixture.arriving()
+	plan := fixture.kept()
+	fixture.create(plan, "a")
+	body := fixture.reseedBody(plan)
+	fixture.requireCommitted(fixture.migrate(body), 1)
+	fixture.requireCommitted(fixture.migrate(body), 1)
+	record := fixture.recordAt(fixture.check.refId, 1)
+	if record.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED || record.PushId != plan.PushId {
+		t.Fatalf("version 1's record is %s of %s", record.Type, record.PushId)
+	}
+	// the writer's push at the push route: arriving refuses it, final and never recorded
+	next := fixture.plan()
+	fixture.create(next, "b")
+	recorder := fixture.push(next)
+	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	if refusalOf(t, recorder).GetRecorded() {
+		t.Fatal("an arriving repo's refusal was recorded")
+	}
+	// reads too: every route but the migration's
+	requireRefusal(t, fixture.call(fixture.token(fixture.check.signerId), http.MethodGet, "/refs", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	requireRefusal(t, fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodGet, "", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	if fixture.head().Version() != 1 {
+		t.Fatalf("head at %d", fixture.head().Version())
+	}
+}
+
+// The take row keeps the quota gate (owner decision 816): at the storage limit a migration's push that adds payload is
+// refused as the push route refuses it, refusing nothing, while a recovery's re-seed of the same statement passes at
+// the limit (QD-084).
+func TestMigrateKeepsTheQuotaGate(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	fixture.arriving()
+	plan := fixture.kept()
+	fixture.create(plan, "a")
+	body := fixture.reseedBody(plan)
+	fixture.check.quota.atLimit(connect.Id(fixture.check.networkId))
+	recorder := fixture.migrate(body)
+	if recorder.Code == http.StatusOK {
+		t.Fatal("a migration at the limit committed")
+	}
+	if reply := refusalOf(t, recorder); reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT || reply.GetQuota().GetLimitKey() != "storage" || reply.GetRecorded() {
+		t.Fatalf("a migration at the limit answered %d %s %v recorded %v", recorder.Code, reply.GetCode(), reply.GetQuota(), reply.GetRecorded())
+	}
+
+	recovery := newReseedFixture(t)
+	recovery.check.quota.atLimit(connect.Id(recovery.check.networkId))
+	kept := recovery.kept()
+	recovery.create(kept, "a")
+	recovery.requireCommitted(recovery.reseed(recovery.reseedBody(kept)), 1)
+}
+
+// The same-id rule's server half (FS-132, FS-133): a destination takes a migration's history only into an arrival of
+// the repo. One that holds the repo active refuses the take 404 NOT_FOUND and leaves its history as it was; one that
+// never placed it answers 404 from the guard; a moved tombstone answers 409 MOVED naming its mode, to the take and to
+// a recovery's re-seed alike.
+func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	written := fixture.plan()
+	fixture.create(written, "held")
+	fixture.requireCommitted(fixture.push(written), 1)
+	plan := fixture.kept()
+	fixture.create(plan, "a")
+	body := fixture.reseedBody(plan)
+	requireRefusal(t, fixture.migrate(body), http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+	if fixture.head().Version() != 1 {
+		t.Fatalf("head at %d", fixture.head().Version())
+	}
+	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_MOVED, MigrationId: fixture.migrationId.Bytes(), MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND})
+	recorder := fixture.migrate(body)
+	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if refusalOf(t, recorder).GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND {
+		t.Fatalf("MOVED names %s", refusalOf(t, recorder).GetMovedTo())
+	}
+	// a recovery's re-seed of the tombstone, with sidecar.yml's reseed on, answers the same and takes nothing
+	fixture.gate(true)
+	recorder = fixture.reseed(body)
+	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if refusalOf(t, recorder).GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND || fixture.head().Version() != 1 {
+		t.Fatalf("a re-seed of a moved repo: MOVED names %s, head at %d", refusalOf(t, recorder).GetMovedTo(), fixture.head().Version())
+	}
+
+	unplaced := newEvsFixture(t)
+	repoId, admin := testId("unplaced"), testId("sidecar-a")
+	unplaced.projectRepo(repoId, admin)
+	recorder = unplaced.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/migrate", unplaced.token(admin, repoScope(repoId, "admin")), nil)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("an unplaced repo: %d", recorder.Code)
+	}
+}
+
+// A merge's EvsMoved is not built here: the call fails closed, 400 refusing nothing, and writes nothing.
+func TestMigrateRefusesAMergesEvsMovedClosed(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	fixture.arriving()
+	recorder := fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{Moved: []byte("a signed EvsMoved")})
+	requireRefusal(t, recorder, http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+}
+
+// The place row: PUT ?migration= places the repo arriving under the migration, its retry answering 200; a second
+// migration's place of an arriving repo is refused 409 REPO_PLACED; activation turns the arrival active once its group
+// stands, clearing the migration; a move back up turns a moved tombstone arriving again under a new migration
+// (QD-1559), never under the one that moved it; and a ?migration= that is no id is 400.
+func TestMigratePlacesTheRepoArrivingAndActivatesIt(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin := testId("repo"), testId("sidecar-a")
+	fixture.projectRepo(repoId, admin)
+	migrationId := testId("migration")
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId)
+	token := fixture.token(admin, repoScope(repoId, "admin"))
+	requireRefusal(t, fixture.serve(http.MethodPut, path+"?migration=nothex", token, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	for i := 0; i < 2; i += 1 {
+		if recorder := fixture.serve(http.MethodPut, path+"?migration="+sidecar.EvsKeyId(migrationId), token, nil); recorder.Code != http.StatusOK {
+			t.Fatalf("place %d: %d (%s)", i, recorder.Code, refusalOf(t, recorder).GetCode())
+		}
+	}
+	object := fixture.repoObject(repoId)
+	if object.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.Id(object.GetMigrationId()) != migrationId {
+		t.Fatalf("placed %s under %x", object.GetState(), object.GetMigrationId())
+	}
+	requireRefusal(t, fixture.serve(http.MethodPut, path+"?migration="+sidecar.EvsKeyId(testId("another")), token, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	requireRefusal(t, fixture.serve(http.MethodGet, path, token, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+
+	fixture.formGroup(repoId, testId("group"), true)
+	if status := fixture.lifecycle(http.MethodPost, repoId, "/activate", admin); status != http.StatusOK {
+		t.Fatalf("activate: %d", status)
+	}
+	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || len(object.GetMigrationId()) != 0 {
+		t.Fatalf("activated %s under %x", object.GetState(), object.GetMigrationId())
+	}
+	// an active repo is no arrival: the same-id rule moves into it only by the write queue
+	requireRefusal(t, fixture.serve(http.MethodPut, path+"?migration="+sidecar.EvsKeyId(migrationId), token, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+
+	// moved out, then back up
+	move := func(to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) int {
+		body, _ := proto.Marshal(&protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo})
+		return fixture.serve(http.MethodPost, path+"/move", token, body).Code
+	}
+	if status := move(protocol.EvsRepoState_EVS_REPO_MOVING, 0); status != http.StatusOK {
+		t.Fatalf("moving: %d", status)
+	}
+	if status := move(protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsStoreMode_EVS_STORE_NETWORK); status != http.StatusOK {
+		t.Fatalf("moved: %d", status)
+	}
+	requireRefusal(t, fixture.serve(http.MethodPut, path+"?migration="+sidecar.EvsKeyId(migrationId), token, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	backUp := testId("back up")
+	if recorder := fixture.serve(http.MethodPut, path+"?migration="+sidecar.EvsKeyId(backUp), token, nil); recorder.Code != http.StatusOK {
+		t.Fatalf("back up: %d (%s)", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.Id(object.GetMigrationId()) != backUp || object.GetMovedTo() != 0 {
+		t.Fatalf("back up left %s under %x to %s", object.GetState(), object.GetMigrationId(), object.GetMovedTo())
+	}
+}

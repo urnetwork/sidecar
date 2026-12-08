@@ -57,6 +57,13 @@ type SidecarSettings struct {
 	// and empty here reports none.
 	AppVersion string
 
+	// The key exchange a sidecar's TLS to URnetwork's own services offers and accepts (§6.9; D-PROTO-29):
+	// X25519MLKEM768 alone, and validate refuses any other group, so the rule has no off switch. connect's platform
+	// transports take it only in its PlatformTransports' post-quantum mode, and keep Chrome's hello by default
+	// (question sig-plan-chrome-hello). Read on the connect legs; the sidecar_http leg's fetch takes the browser's
+	// (§18.8).
+	ServiceKeyExchange *ServiceKeyExchangeSettings
+
 	// Client generations, empty on the sidecar_http leg.
 	Connect *SidecarConnectSettings
 	// §6.6's bounds.
@@ -95,6 +102,8 @@ type SidecarSettings struct {
 	Alarms *SidecarAlarmSettings
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
 	AclWriter *SidecarAclWriterSettings
+	// Community's storage service and cache (§5.4; owner decision 816; D-CORE-24): settings_storage.go.
+	Storage *SidecarStorageSettings
 
 	// The compute components' settings (DESIGN-COMPUTE §3.3; CARCH-M11-01, CONTRACTS C-38), one field a component, each
 	// its area's to fill in its own file, so this file is not edited for them again. Their names are the API apps and
@@ -1226,8 +1235,9 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Instance:         "default",
 		AppVersion:       Version,
 
-		Connect:          defaultSidecarConnectSettings(),
-		ProtocolSettings: DefaultSidecarProtocolSettings(),
+		Connect:            defaultSidecarConnectSettings(),
+		ServiceKeyExchange: DefaultServiceKeyExchangeSettings(),
+		ProtocolSettings:   DefaultSidecarProtocolSettings(),
 		TokenRefreshSettings: &SidecarTokenRefreshSettings{
 			RefreshWindowStart:         0.4,
 			RefreshWindowEnd:           0.5,
@@ -1362,6 +1372,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
 		},
+		Storage: DefaultSidecarStorageSettings(),
 
 		Harness:       DefaultHarnessSettings(),
 		Session:       DefaultSessionSettings(),

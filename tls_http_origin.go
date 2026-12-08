@@ -103,7 +103,8 @@ func newTlsHttpSessionView(r *http.Request, serverName string) *tlsHttpSessionVi
 	}
 	view.noticeAccepted = cookieValue(tlsNoticeCookieName) != ""
 	if view.counts {
-		view.session = cookieValue(tlsSessionCookieName)
+		// in its parts (tls_session.go)
+		view.session = tlsSessionCookieValue(r)
 		view.link = cookieValue(tlsLinkCookieName)
 		view.preLogin = cookieValue(tlsPreLoginCookieName)
 		view.devicePending = cookieValue(tlsDevicePendingCookieName)

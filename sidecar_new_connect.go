@@ -15,6 +15,10 @@
 // sdk device does across an app's restarts, so a restart under the kept generation is reached at once rather than
 // after each peer's AckTimeout. A generation's client, transport, dispatcher and components end with its ctx, and its
 // closeAndWait joins them.
+//
+// The client strategy every generation dials by and each generation's transport settings take the settings'
+// ServiceKeyExchange (service_tls_connect.go): the host's own while the platform transports keep Chrome's hello, or
+// copies held to §6.9's rule in post-quantum mode.
 
 package sidecar
 
@@ -33,6 +37,7 @@ import (
 	"maps"
 	"math/big"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -299,7 +304,9 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	}
 	self := newSidecarBase(host, settings)
 	cancelCtx, cancel := context.WithCancel(ctx)
-	strategy := connect.NewClientStrategy(cancelCtx, settings.Connect.ClientStrategySettings)
+	// the platform transports' TLS under ServiceKeyExchange (service_tls_connect.go): the generations' clients, the
+	// egress windows' and BringYourApi's
+	strategy := connect.NewClientStrategy(cancelCtx, ServicePlatformClientStrategySettings(settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
 	platform := settings.Connect.Platform
 	if platform == nil {
 		platform = connectSidecarPlatform{}
@@ -309,7 +316,7 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		apiTransport = apiPlatform.ApiTransport()
 	}
 	if apiTransport == nil {
-		apiTransport = newSidecarApiTransport(cancelCtx, strategy)
+		apiTransport = newSidecarApiTransport(cancelCtx, strategy, serviceKeyExchangeGroups(settings.ServiceKeyExchange))
 	}
 	sidecarApi, err := newSidecarApi(settings, apiTransport, self.clock.Now)
 	if err != nil {
@@ -324,6 +331,10 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		platform: platform,
 		budget:   NewSubprotocolBudget(settings.ProtocolSettings, settings.MemoryBudgetByteCount),
 		tls:      newTlsDeviceState(settings.Tls),
+	}
+	if storage := sidecarStorageComponentFor(self, settings); storage != nil {
+		// the store this device holds, where the host set StorageEngines (storage_component.go)
+		components = append(slices.Clone(components), storage)
 	}
 	for _, component := range components {
 		if err := leg.addComponent(component); err != nil {
@@ -390,7 +401,8 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		ClientInfo:         clientInfo,
 		StreamLeaseVersion: 1,
 	}
-	transportSettings := *settings.Connect.PlatformTransportSettings
+	// the h3 carriers' TLS under ServiceKeyExchange, as the strategy's is
+	transportSettings := *ServicePlatformTransportSettings(settings.Connect.PlatformTransportSettings, settings.ServiceKeyExchange)
 	transportSettings.Log = connectLogger(self.sidecar.log)
 	transportSettings.AuthorizationClosed = func(cause connect.AuthorizationCloseCause) {
 		// nonblocking, as connect requires of it
