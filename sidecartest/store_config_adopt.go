@@ -368,7 +368,7 @@ func configLogAdoptHistoricalDescent(ctx context.Context, cluster sidecar.BlobCl
 	if err := proto.Unmarshal(pushes[1], historical); err != nil {
 		return err
 	}
-	if err := bridge.VerifySigned(historical, "evs-push", bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgEd25519, writerKey); err != nil {
+	if err := bridge.VerifySigned(historical, "evs-push", bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgSigning, writerKey); err != nil {
 		return fmt.Errorf("the historical writer's push did not verify at its own state: %w", err)
 	}
 	postBase := func(rows *bridge.ProjectionRows, configPushes [][]byte) error {
@@ -551,7 +551,7 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 	}
 	recoveryKey := env.device(env.ownerMemberId).key
 	publicKey := recoveryKey.Public().(ed25519.PublicKey)
-	keyDigest := sha256.Sum256(publicKey)
+	keyDigest := bridge.SigningPublicKeyHash(publicKey)
 	bind := world.SignAsOwner(bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{
 		Header: env.header(), MemberId: env.ownerMemberId.Bytes(), Ed25519PublicKeySha256: keyDigest[:],
 		SealedBody: []byte("fixture recovery binding"),
@@ -581,7 +581,7 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 	kind := bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL
 	message, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body: body, SignerId: env.ownerMemberId.Bytes(), KeyId: publicKey, Type: uint32(kind),
-		Signature: ed25519.Sign(recoveryKey, bridge.SignedBytes(bridge.SignedPurposeAuthority, kind, body)),
+		Signature: SigningKeyOf(recoveryKey).Sign(bridge.SignedPurposeAuthority, kind, body),
 	})
 	if err != nil {
 		return err
