@@ -127,7 +127,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	// every socket connect makes carries the mark the firewall passes, the evidence route's among them
 	connect.SetEgressMark(enclaveSettings.Firewall.TransportMark)
 	strategy := connect.NewClientStrategy(ctx, connect.DefaultClientStrategySettings())
-	brokerClient := urEnclaveBootBrokerClient(strategy)
+	brokerClient := urEnclaveBootBrokerClient(ctx, strategy, settings.ServiceKeyExchange)
 	firewall := sidecar.NewEnclaveHostFirewall(&sidecar.EnclaveHostFirewallArgs{Settings: enclaveSettings.Firewall, Log: log})
 
 	// the enrollment's Sidecar, on an instance in memory alone, as an ephemeral daemon's
@@ -204,19 +204,11 @@ func urEnclaveBootLaunch(source string, settings *sidecar.EnclaveGuestSettings) 
 	return nil, fmt.Errorf("--launch takes %s<path> or %s", urEnclaveBootLaunchDirPrefix, urEnclaveBootLaunchEnv)
 }
 
-// The evidence route's client: connect's strategy's dial, so its sockets carry the transport mark and its names
-// resolve as the daemon's do, and the strategy's TLS roots and timeouts, never the environment's proxy.
-func urEnclaveBootBrokerClient(strategy *connect.ClientStrategy) *http.Client {
-	connectSettings := strategy.ConnectSettings()
-	transport := &http.Transport{
-		Proxy:               nil,
-		DialContext:         connectSettings.DialContext,
-		TLSHandshakeTimeout: connectSettings.TlsTimeout,
-		IdleConnTimeout:     connectSettings.IdleConnTimeout,
-		ForceAttemptHTTP2:   true,
-	}
-	if connectSettings.TlsConfig != nil {
-		transport.TLSClientConfig = connectSettings.TlsConfig.Clone()
-	}
-	return &http.Client{Transport: transport}
+// The evidence route's client until ctx ends: connect's strategy's dial, so its sockets carry the transport mark and
+// its names resolve as the daemon's do, and the strategy's TLS roots and timeouts, never the environment's proxy. The
+// broker is a compute host, URnetwork's, so its TLS is §6.9's under serviceKeyExchange (sidecar.NewServiceTransport):
+// TLS 1.3, X25519MLKEM768 alone and a chain of RSA or P-384 keys, a broker that falls short reported as UNAVAILABLE
+// with the reason (sidecar.ErrServiceTlsUnavailable) and sent nothing.
+func urEnclaveBootBrokerClient(ctx context.Context, strategy *connect.ClientStrategy, serviceKeyExchange *sidecar.ServiceKeyExchangeSettings) *http.Client {
+	return &http.Client{Transport: sidecar.NewServiceTransport(ctx, strategy, serviceKeyExchange)}
 }
