@@ -469,6 +469,8 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		// M2's admission check: a peer's identity key is its SidecarAdmit's, and until the installed
 		// state admits this sidecar it gets no peer (§5.6, §6.4)
 		Admissions: sidecarSubprotocolAdmissions{sidecar: self.sidecar},
+		// D-PROTO-25's restricted sessions, on for Community only (Sidecar.SetRestrictedSessions)
+		RestrictedSessions: self.sidecar.RestrictedSessions,
 	})
 	if err != nil {
 		api.Close()
