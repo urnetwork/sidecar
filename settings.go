@@ -58,8 +58,10 @@ type SidecarSettings struct {
 	AppVersion string
 
 	// The key exchange a sidecar's TLS to URnetwork's own services offers and accepts (§6.9; D-PROTO-29):
-	// X25519MLKEM768 alone, and validate refuses any other group, so the rule has no off switch. Read on the
-	// connect legs; the sidecar_http leg's fetch takes the browser's (§18.8).
+	// X25519MLKEM768 alone, and validate refuses any other group, so the rule has no off switch. connect's platform
+	// transports take it only in its PlatformTransports' post-quantum mode, and keep Chrome's hello by default
+	// (question sig-plan-chrome-hello). Read on the connect legs; the sidecar_http leg's fetch takes the browser's
+	// (§18.8).
 	ServiceKeyExchange *ServiceKeyExchangeSettings
 
 	// Client generations, empty on the sidecar_http leg.

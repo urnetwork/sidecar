@@ -15,6 +15,10 @@
 // sdk device does across an app's restarts, so a restart under the kept generation is reached at once rather than
 // after each peer's AckTimeout. A generation's client, transport, dispatcher and components end with its ctx, and its
 // closeAndWait joins them.
+//
+// The client strategy every generation dials by and each generation's transport settings take the settings'
+// ServiceKeyExchange (service_tls_connect.go): the host's own while the platform transports keep Chrome's hello, or
+// copies held to §6.9's rule in post-quantum mode.
 
 package sidecar
 
@@ -299,7 +303,9 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	}
 	self := newSidecarBase(host, settings)
 	cancelCtx, cancel := context.WithCancel(ctx)
-	strategy := connect.NewClientStrategy(cancelCtx, settings.Connect.ClientStrategySettings)
+	// the platform transports' TLS under ServiceKeyExchange (service_tls_connect.go): the generations' clients, the
+	// egress windows' and BringYourApi's
+	strategy := connect.NewClientStrategy(cancelCtx, ServicePlatformClientStrategySettings(settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
 	platform := settings.Connect.Platform
 	if platform == nil {
 		platform = connectSidecarPlatform{}
@@ -390,7 +396,8 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		ClientInfo:         clientInfo,
 		StreamLeaseVersion: 1,
 	}
-	transportSettings := *settings.Connect.PlatformTransportSettings
+	// the h3 carriers' TLS under ServiceKeyExchange, as the strategy's is
+	transportSettings := *ServicePlatformTransportSettings(settings.Connect.PlatformTransportSettings, settings.ServiceKeyExchange)
 	transportSettings.Log = connectLogger(self.sidecar.log)
 	transportSettings.AuthorizationClosed = func(cause connect.AuthorizationCloseCause) {
 		// nonblocking, as connect requires of it

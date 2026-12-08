@@ -92,7 +92,8 @@ func serviceTlsTestRsaKey(t *testing.T, bitCount int) *rsa.PrivateKey {
 }
 
 // Runs one TLS handshake of a client on clientConfig against a server on serverConfig over a pipe, and returns the
-// client's error. No sleeps: each end runs to its handshake's end.
+// client's error. No sleeps: each end runs to its handshake's end, and then closes its end of the pipe rather than its
+// TLS connection, whose close_notify would wait out crypto/tls's 5 s write deadline on a pipe no one reads.
 func serviceTlsTestHandshake(t *testing.T, clientConfig *tls.Config, serverConfig *tls.Config) error {
 	t.Helper()
 	clientConn, serverConn := net.Pipe()
@@ -101,13 +102,11 @@ func serviceTlsTestHandshake(t *testing.T, clientConfig *tls.Config, serverConfi
 	serverDone := make(chan struct{})
 	go func() {
 		defer close(serverDone)
-		server := tls.Server(serverConn, serverConfig)
-		server.HandshakeContext(ctx)
-		server.Close()
+		tls.Server(serverConn, serverConfig).HandshakeContext(ctx)
+		serverConn.Close()
 	}()
-	client := tls.Client(clientConn, clientConfig)
-	err := client.HandshakeContext(ctx)
-	client.Close()
+	err := tls.Client(clientConn, clientConfig).HandshakeContext(ctx)
+	clientConn.Close()
 	<-serverDone
 	return serviceTlsError(err)
 }
@@ -138,19 +137,17 @@ func TestServiceTlsRefusesWeakKeyExchangeAndChains(t *testing.T) {
 		{name: "rsa 1024 leaf", chain: newServiceTlsTestChain(t, rsaCa, serviceTlsTestRsaKey(t, 1024)), refused: true},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			serverConfig := &tls.Config{Certificates: []tls.Certificate{c.chain.leaf}, CurvePreferences: c.groups}
-			err := serviceTlsTestHandshake(t, serviceTlsTestClient(c.chain), serverConfig)
-			if !c.refused {
-				if err != nil {
-					t.Fatalf("refused: %v", err)
-				}
-				return
+		serverConfig := &tls.Config{Certificates: []tls.Certificate{c.chain.leaf}, CurvePreferences: c.groups}
+		err := serviceTlsTestHandshake(t, serviceTlsTestClient(c.chain), serverConfig)
+		if !c.refused {
+			if err != nil {
+				t.Errorf("%s: refused: %v", c.name, err)
 			}
-			if !errors.Is(err, ErrServiceTlsUnavailable) {
-				t.Fatalf("not UNAVAILABLE: %v", err)
-			}
-		})
+			continue
+		}
+		if !errors.Is(err, ErrServiceTlsUnavailable) {
+			t.Errorf("%s: not UNAVAILABLE: %v", c.name, err)
+		}
 	}
 }
 
@@ -191,7 +188,7 @@ func TestServiceHttpTransportReportsUnavailable(t *testing.T) {
 	}
 }
 
-// No off switch: validate refuses a list without X25519MLKEM768 alone.
+// No off switch: validate refuses a list without X25519MLKEM768 alone, whichever mode the platform transports are in.
 func TestServiceKeyExchangeSettingsHaveNoOffSwitch(t *testing.T) {
 	if err := DefaultServiceKeyExchangeSettings().validate(); err != nil {
 		t.Fatal(err)
@@ -202,12 +199,12 @@ func TestServiceKeyExchangeSettingsHaveNoOffSwitch(t *testing.T) {
 		{tls.X25519MLKEM768, tls.X25519},
 		{tls.X25519MLKEM768, tls.X25519MLKEM768},
 	} {
-		if err := (&ServiceKeyExchangeSettings{Groups: groups}).validate(); !errors.Is(err, errInvalidSettings) {
+		if err := (&ServiceKeyExchangeSettings{Groups: groups, PlatformTransports: ServicePlatformTransportsChromeHello}).validate(); !errors.Is(err, errInvalidSettings) {
 			t.Errorf("%v: %v", groups, err)
 		}
 	}
 	settings := validSidecarSettings()
-	settings.ServiceKeyExchange = &ServiceKeyExchangeSettings{Groups: []tls.CurveID{tls.X25519}}
+	settings.ServiceKeyExchange = &ServiceKeyExchangeSettings{Groups: []tls.CurveID{tls.X25519}, PlatformTransports: ServicePlatformTransportsPostQuantum}
 	if err := settings.validate(); !errors.Is(err, errInvalidSettings) {
 		t.Errorf("settings with X25519 alone: %v", err)
 	}
