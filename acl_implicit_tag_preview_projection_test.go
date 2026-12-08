@@ -393,16 +393,17 @@ func TestImplicitTagInventoryProjectionBoundsReservedAndCanonicalFiles(t *testin
 	if p := newAclImplicitTagProjection(networkId, true, noncanonical, decoded); p != nil {
 		t.Fatal("noncanonical file bytes were cached")
 	}
-	if p := newAclImplicitTagProjection(networkId, true, make([]byte, aclImplicitTagPreviewByteLimit+1), nil); p != nil {
+	settings := DefaultAclImplicitTagSettings()
+	if p := newAclImplicitTagProjection(networkId, true, make([]byte, settings.PreviewMaxByteCount+1), nil); p != nil {
 		t.Fatal("the byte limit did not cover the whole table")
 	}
 	table := &protocol.ConfigAtomTable{}
-	for index := range aclImplicitTagPreviewRowLimit + 1 {
+	for index := range settings.PreviewRowMaxCount + 1 {
 		name := fmt.Sprintf("enclave-%05d", index)
 		table.Atoms = append(table.Atoms, &protocol.ConfigAtomName{Name: name, AtomId: testConfigId(name).Bytes()})
 	}
 	raw := testConfigMarshal(t, table)
-	if len(raw) > aclImplicitTagPreviewByteLimit || newAclImplicitTagProjection(networkId, true, raw, table) != nil {
+	if len(raw) > settings.PreviewMaxByteCount || newAclImplicitTagProjection(networkId, true, raw, table) != nil {
 		t.Fatal("the reserved rows did not exercise the separate row limit")
 	}
 	world := newTestImplicitTagPreviewWorld(t, "oversized optional projection", nil)

@@ -490,21 +490,9 @@ func (self *aclImplicitTagProjection) review(state *ConfigState) (*aclImplicitTa
 	return self.inventory, nil
 }
 
+// Marks the rows the state's current enclave claims hold, reserved or foreign by their names.
 func aclMarkImplicitTagPreviewClaims(state *ConfigState, inventory *aclImplicitTagInventory, namespaces aclImplicitTagNamespaces) {
-	for _, tag := range inventory.table.GetAtoms() {
-		id := Id(tag.GetAtomId())
-		if state.tagClaims[id] == nil {
-			continue
-		}
-		name := tag.GetName()
-		// ConfigAtomName holds the bare name and ParseEnclaveTagName reads a selector.
-		enclaveId, enclave := ParseEnclaveTagName("tag:" + name)
-		if (name == "enclave" && id == EnclaveTagAtom()) || (enclave && id == EnclaveIdTagAtom(enclaveId)) {
-			namespaces.reservedTagNames[id] = name
-		} else {
-			namespaces.foreignIds[id] = struct{}{}
-		}
-	}
+	aclImplicitTagMarkClaims(inventory.table, func(tagId Id) bool { return state.tagClaims[tagId] != nil }, namespaces)
 }
 
 // Checks the inventory against the signed group table, materialized rows and current claims.

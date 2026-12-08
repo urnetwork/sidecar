@@ -630,7 +630,10 @@ func TestAclImplicitTagInventoryRefusesAliases(t *testing.T) {
 }
 
 func TestAclImplicitTagInventoryOrdinaryLimit(t *testing.T) {
-	const ordinaryTagCount = 4096
+	ordinaryTagCount := DefaultAclImplicitTagSettings().AdmissionTagMaxCount
+	if ordinaryTagCount != 4096 {
+		t.Fatalf("the format's ordinary bound is %d, not 4,096", ordinaryTagCount)
+	}
 	table := &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
 		{Name: aclMailIndexerTag, AtomId: Id{0x41, 1}.Bytes()},
 	}}
