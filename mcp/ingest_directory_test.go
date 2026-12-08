@@ -267,7 +267,7 @@ func TestLifecycleCarriesOnlyWhoWhatWhere(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	env.session(t, harness, "s1")
 	env.clock.Advance(directoryStartDelay())
 	if err := harness.SessionEnd("s1", "exit"); err != nil {
@@ -282,7 +282,7 @@ func TestLifecycleCarriesOnlyWhoWhatWhere(t *testing.T) {
 	if first.GetWhat().GetTitle() != "Fix the login flow" || sidecar.Id(first.GetWhat().GetRunId()) != runId {
 		t.Errorf("the item's what: %v", first.GetWhat())
 	}
-	if first.GetWho().GetHarness() != "claude-code" || first.GetWho().GetModel() != "test-model" {
+	if first.GetWho().GetHarness() != "claude" || first.GetWho().GetModel() != "test-model" {
 		t.Errorf("the item's who: %v", first.GetWho())
 	}
 	if first.GetWhere().GetProject() != "team-app" || first.GetWhere().GetPrivate() {
@@ -301,7 +301,7 @@ func TestLifecycleCarriesOnlyWhoWhatWhere(t *testing.T) {
 	// every start names only the run's who, what and where
 	for _, start := range env.runs.started() {
 		if start.RunId != runId || start.Claims != sidecar.DirectoryRunClaimsAuto || start.ProjectKey != "example.test/team/app" ||
-			start.Harness != "claude-code" || start.Project != "team-app" || start.AgentId != nil || start.RepoId != nil {
+			start.Harness != "claude" || start.Project != "team-app" || start.AgentId != nil || start.RepoId != nil {
 			t.Errorf("a start: %+v", *start)
 		}
 		if start.Title != "" && start.Title != "Fix the login flow" {
@@ -352,7 +352,7 @@ func TestClaimsOffAnnouncesNothing(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	env.session(t, harness, "s1")
 	env.clock.Advance(directoryStartDelay())
 	if err := harness.SessionEnd("s1", "exit"); err != nil {
@@ -397,7 +397,7 @@ func TestClaimsOffAnnouncesNothing(t *testing.T) {
 	}
 	// a start with no caller on its context, as no hook's is
 	auto := newDirectoryLifecycleEnv(t, sidecar.SidecarClaimsAuto)
-	auto.lifecycle.RunStarted(context.Background(), auto.networkId, &RunLifecycleStart{RunId: sidecar.NewId(), Harness: "claude-code", Title: "Fix the login flow"})
+	auto.lifecycle.RunStarted(context.Background(), auto.networkId, &RunLifecycleStart{RunId: sidecar.NewId(), Harness: "claude", Title: "Fix the login flow"})
 	if started, _, _ := auto.runs.counts(); started != 0 || auto.askedCount() != 0 {
 		t.Errorf("a start with no caller: %d starts, %d values read", started, auto.askedCount())
 	}
@@ -423,11 +423,11 @@ func TestStartedOncePerRun(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if started, _, _ := env.runs.counts(); started != 1 || env.askedCount() != 1 {
 		t.Fatalf("after the start: %d starts, %d values read", started, env.askedCount())
 	}
-	if asked := env.asked[0]; asked == nil || asked.Harness != "claude-code" {
+	if asked := env.asked[0]; asked == nil || asked.Harness != "claude" {
 		t.Fatalf("the value was read for %+v", asked)
 	}
 	// the setting changes under the open run, and the session resumes
@@ -507,7 +507,7 @@ func TestRunEndedByIdlingStartsAgainWhenItMoves(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "Fix the login flow"})); err != nil {
 		t.Fatal(err)
 	}

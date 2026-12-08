@@ -61,7 +61,7 @@ func TestPromptsWrittenAsTheyArrive(t *testing.T) {
 			t.Errorf("prompt %d's entry: %+v", i+1, body)
 		}
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if capture := env.ingest.Capture(env.networkId, runId); capture.Prompts != strings.Join(prompts, "\n") {
 		t.Errorf("the capture's prompts %q", capture.Prompts)
 	}
@@ -163,11 +163,11 @@ func TestPromptsNeverUnredacted(t *testing.T) {
 			t.Errorf("a %s entry holds the secret or its start", draft.Kind)
 		}
 	}
-	capture := env.ingest.Capture(env.networkId, env.runOf("claude-code", "s1"))
+	capture := env.ingest.Capture(env.networkId, env.runOf("claude", "s1"))
 	if strings.Contains(capture.Prompts, ingestTestSecret[:17]) || strings.Contains(capture.Title, ingestTestSecret[:17]) {
 		t.Errorf("the capture holds the secret: %q", capture.Title)
 	}
-	if !env.hasGap(env.runOf("claude-code", "s1"), sidecar.RecordCoverageGapRedaction) {
+	if !env.hasGap(env.runOf("claude", "s1"), sidecar.RecordCoverageGapRedaction) {
 		t.Error("no redaction gap")
 	}
 }
@@ -227,7 +227,7 @@ func TestPromptCutInsideARuneStillSeals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if env.hasGap(runId, sidecar.RecordCoverageGapMissedEvent) {
 		t.Fatal("an entry was refused")
 	}

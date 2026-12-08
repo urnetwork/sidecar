@@ -69,7 +69,7 @@ func TestStatusNamesTelemetryListener(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Ingest.ModelCalls = true
 	plan, err := mcp.PlanHarnessInstall(&mcp.HarnessInstallArgs{
-		Harness:        "claude-code",
+		Harness:        "claude",
 		Home:           t.TempDir(),
 		UrPath:         "/opt/ur/bin/ur",
 		StateDirectory: state,
