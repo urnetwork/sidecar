@@ -9,11 +9,12 @@
 //	holder     H is the world's one instance and every device's: each start of H's (Setup, a Restart) opens the store
 //	           from its directory alone as a process of H's actor, so a crash at the disk kills H, and a Kill drops
 //	           H's memory with the process that had the store. gkm's objects are on the same store, as a holder's are
-//	soft       H's Redis is the Net's, where a holder's is its StorageMemory, in process (§11.13.1's memory row): so each
-//	           restart of H loses every key a StorageMemory loses at one, its leases, hints' state, head cache, drop
-//	           hints, budgets and counts, and keeps what it keeps, the push sequence {evsq_}, which a StorageMemory
-//	           holds above a ceiling durable in the store (the root's StorageMemory tests hold that ceiling across a
-//	           restart and a clock set back); on the local tier the Net's Redis serves H alone
+//	soft       H's Redis is the Net's, where a holder's is its StorageMemory, in process (§11.13.1's memory row), whose
+//	           keys all go with its process: so each restart of H loses every key, its leases, hints' state, head
+//	           cache, drop hints, budgets, counts and push sequence {evsq_}. The sequence's next raise seeds from the
+//	           clock, above every value before while the world's clock only moves on; a StorageMemory seeds from its
+//	           ceiling durable in the store as well, which the root's StorageMemory tests hold across a restart and a
+//	           clock set back. On the local tier the Net's Redis serves H alone
 //	hints      every hint each start of H's hands the push service, as it hands it (HolderHints): the push fake keeps a
 //	           client's highest version, which would hide a lowered one, so FI-31's oracle reads these
 //	power      PowerLoss cuts the disk's power: every process on it dies and only what a sync covered stays; H then
@@ -30,7 +31,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path"
 	"slices"
 
 	"github.com/urnetwork/connect"
@@ -96,18 +96,10 @@ func (self *EvsWorld) openLocal(ctx context.Context, instance string) error {
 	return nil
 }
 
-// What a holder's restart loses (see the file header): every key of the Net's Redis but those a StorageMemory keeps.
+// What a holder's restart loses (see the file header): every key of the Net's Redis, the empty prefix's, with no
+// Resync, since H's new process subscribes after it.
 func (self *EvsWorld) dropHolderSoftState() {
-	kept := sidecar.DefaultStorageMemorySettings().KeptKeyPatterns
-	redis := self.net.Fakes().Redis
-	for key := range redis.Dump() {
-		if !slices.ContainsFunc(kept, func(pattern string) bool {
-			matched, err := path.Match(pattern, key)
-			return err == nil && matched
-		}) {
-			redis.LoseKeys(key)
-		}
-	}
+	self.net.Fakes().Redis.LoseKeys("")
 }
 
 // One hint the holder handed the push service.

@@ -13,9 +13,9 @@
 //   - a second process opening H's directory while H runs is refused (ErrStorageHeld);
 //   - the nightly pass, its orphan GC among it, killed mid-run after a LIST, deletes nothing a committed head names,
 //     and its rerun completes;
-//   - each restart opens the store again (FakeBlobs.LocalOpenCount) on an engine built again, and H's Redis loses what
-//     a holder's StorageMemory loses at a restart, its leases, hints' state and head cache among it, the push sequence
-//     kept above every value sent (evs_world_local.go);
+//   - each restart opens the store again (FakeBlobs.LocalOpenCount) on an engine built again, and H's Redis loses every
+//     key, as a holder's StorageMemory does at a restart, its leases, hints' state, head cache and push sequence among
+//     them, the sequence seeding again above every value sent (evs_world_local.go);
 //   - a subscriber across a restart of H's (fs127Subscriber): its lease goes with H, so the next commit is hinted to no
 //     one; its hourly resync reads main from its pin and raises that commit, it leases again, and the next hint exceeds
 //     every hint H sent before the restart, which FI-31's oracle judges, no client alarming.
