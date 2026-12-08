@@ -144,7 +144,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 func ingestToolInputOutput(event *HookEvent, payload []byte) ([]byte, []byte) {
 	raw := json.RawMessage(payload)
 	switch event.Harness {
-	case cursorHookHarness:
+	case grokHookHarness:
 		input := hookObjectRaw(raw, "tool_input")
 		if input == nil {
 			if command := hookObjectRaw(raw, "command"); command != nil {

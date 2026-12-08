@@ -1,6 +1,6 @@
 // `ur status`'s harness lines (D-MCP-5; MCP-M6-04; plan-MCP-record-required): each harness ur installed the
 // fail-closed form into, read from the instance's seals (mcp.ReadHarnessSeals), since a fail-closed hook stops a
-// person's work while the daemon is down, and what the form does there: Claude Code and Cursor stop, Codex only while
+// person's work while the daemon is down, and what the form does there: Claude Code and Grok Build stop, Codex only while
 // each hook runs. The warning names the harness and the project's directory. Separate skill lines describe the
 // files visible to each adapter and identify projects by their paths relative to home (QD-1643).
 

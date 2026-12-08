@@ -45,7 +45,7 @@ func TestDiffShownBeforeWrite(t *testing.T) {
 	home := t.TempDir()
 	state := t.TempDir()
 	cli, tty := newTestInstallHarnessCli(t, home, state, "n")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
 	log := tty.written.String()
@@ -62,20 +62,20 @@ func TestDiffShownBeforeWrite(t *testing.T) {
 	}
 
 	cli, _ = newTestInstallHarnessCli(t, home, state, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
 	hooks, err := os.ReadFile(filepath.Join(home, ".cursor", "hooks.json"))
-	if err != nil || !strings.Contains(string(hooks), "/opt/ur/bin/ur hook cursor") {
+	if err != nil || !strings.Contains(string(hooks), "/opt/ur/bin/ur hook grok") {
 		t.Fatalf("the hooks were not written: %v\n%s", err, hooks)
 	}
-	if _, err := os.Stat(filepath.Join(state, "harness", "cursor.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(state, "harness", "grok.json")); err != nil {
 		t.Errorf("no seal: %v", err)
 	}
 
 	// nothing left to change: nothing asked
 	cli, tty = newTestInstallHarnessCli(t, home, state)
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
 	if !strings.Contains(tty.written.String(), "nothing to change") || strings.Contains(tty.written.String(), "write these changes") {
@@ -241,15 +241,131 @@ func TestInstallHarnessClaudeIdentity(t *testing.T) {
 	}
 }
 
+// The ordinary Grok install previews its legacy-format files and the generated hook sends the current identity.
+func TestInstallHarnessGrokIdentity(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	newCli := func(answers ...string) (*urCli, *testTty) {
+		cli, tty := newTestInstallHarnessCli(t, home, state, answers...)
+		cli.ingest.ModelCalls = false
+		cli.cwd = func() (string, error) { return home, nil }
+		cli.spawnDaemon = func(args []string) error {
+			t.Errorf("the install asked to spawn a daemon: %v", args)
+			return nil
+		}
+		return cli, tty
+	}
+	args := []string{"ur", "install-harness", "grok", "--instance", "test"}
+	mcpPath := filepath.Join(home, ".cursor", "mcp.json")
+	hookPath := filepath.Join(home, ".cursor", "hooks.json")
+	skillPath := filepath.Join(home, ".agents", "skills", sidecar.SkillName, "SKILL.md")
+	sealPath := filepath.Join(state, "harness", "grok.json")
+	cli, tty := newCli("n")
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("declined Grok install exited %d", code)
+	}
+	log := tty.written.String()
+	disclosure := strings.Index(log, "Grok Build (formerly Cursor) reads the mail and calendar items")
+	preview := strings.Index(log, "/opt/ur/bin/ur hook grok --instance test")
+	question := strings.Index(log, "write these changes to grok's files")
+	if disclosure < 0 || preview < disclosure || question < preview || !strings.Contains(log, "nothing written") {
+		t.Fatalf("the preview and disclosure did not precede consent:\n%s", log)
+	}
+	for _, path := range []string{mcpPath, hookPath, skillPath, sealPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("declining left %s: %v", path, err)
+		}
+	}
+	cli, tty = newCli("y")
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("accepted Grok install exited %d: %s", code, tty.written.String())
+	}
+	for _, path := range []string{mcpPath, hookPath, skillPath, sealPath} {
+		if stat, err := os.Stat(path); err != nil || !stat.Mode().IsRegular() || stat.Size() == 0 {
+			t.Fatalf("the Grok install did not write %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".cursor", "skills")); !os.IsNotExist(err) {
+		t.Fatalf("the Grok install wrote skills under .cursor: %v", err)
+	}
+	raw, err := os.ReadFile(hookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Version int `json:"version"`
+		Hooks   map[string][]struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	prompts := document.Hooks["beforeSubmitPrompt"]
+	if document.Version != 1 || len(prompts) != 1 {
+		t.Fatalf("the installed prompt hooks: version %d, %+v", document.Version, prompts)
+	}
+	command := strings.Fields(prompts[0].Command)
+	if !slices.Equal(command, []string{"/opt/ur/bin/ur", "hook", "grok", "--instance", "test"}) {
+		t.Fatalf("the prompt hook command = %q", command)
+	}
+	cli, tty = newCli()
+	if code := cli.main(t.Context(), args); code != urExitOk || !strings.Contains(tty.written.String(), "nothing to change") {
+		t.Fatalf("repeat Grok install exited %d: %s", code, tty.written.String())
+	}
+
+	daemon := startTestHookDaemon(t, shortTestDirectory(t))
+	hook, stdout, stderr := newTestHookCli(t, daemon.socketPath)
+	hook.cwd = func() (string, error) { return home, nil }
+	hook.socketPath = func(instance string) (string, error) {
+		if instance != "test" {
+			t.Errorf("the generated hook chose instance %q", instance)
+		}
+		return daemon.socketPath, nil
+	}
+	hook.spawnDaemon = func(args []string) error {
+		t.Errorf("the generated hook asked to spawn a daemon: %v", args)
+		return nil
+	}
+	const payload = `{"conversation_id":"grok-fixture","generation_id":"grok-fixture-turn","hook_event_name":"beforeSubmitPrompt","prompt":"fixture prompt"}`
+	finished := runTestHook(t.Context(), hook, payload, command[2:]...)
+	call := daemon.next(t, finished)
+	close(call.release)
+	if code := awaitTestHook(t, finished); code != urExitOk || stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("generated Grok hook exited %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "grok" || call.hello.Cwd != home ||
+		call.params.ByteCount != int64(len(payload)) || call.params.Oversize || string(call.params.Payload) != payload {
+		t.Fatalf("the generated Grok hook sent hello %+v, event %+v", call.hello, call.params)
+	}
+}
+
 // A harness ur does not install into is refused, and nothing is asked or written.
 func TestInstallHarnessRefusesUnknown(t *testing.T) {
-	home := t.TempDir()
-	cli, tty := newTestInstallHarnessCli(t, home, t.TempDir())
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "notepad"}); code != urExitFailed {
-		t.Fatalf("exit %d", code)
-	}
-	if tty.written.Len() != 0 {
-		t.Errorf("asked or wrote: %s", tty.written.String())
+	for _, harness := range []string{"notepad", "cursor"} {
+		home, state := t.TempDir(), t.TempDir()
+		cli, tty := newTestInstallHarnessCli(t, home, state)
+		cli.openTty = func() (urTty, error) {
+			t.Fatalf("%q reached consent", harness)
+			return nil, nil
+		}
+		cli.socketPath = func(instance string) (string, error) {
+			t.Fatalf("%q resolved a daemon socket", harness)
+			return "", nil
+		}
+		stderr := &bytes.Buffer{}
+		cli.stderr = stderr
+		if code := cli.main(t.Context(), []string{"ur", "install-harness", harness}); code != urExitFailed ||
+			!strings.Contains(stderr.String(), "no such harness: "+strconv.Quote(harness)) {
+			t.Fatalf("%q exited %d: %s", harness, code, stderr.String())
+		}
+		if tty.written.Len() != 0 {
+			t.Errorf("%q asked or wrote: %s", harness, tty.written.String())
+		}
+		for _, directory := range []string{home, state} {
+			if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+				t.Errorf("%q touched %s: %v, %v", harness, directory, entries, err)
+			}
+		}
 	}
 }
 
@@ -388,7 +504,7 @@ func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 
 	home, state := t.TempDir(), t.TempDir()
 	cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
 		t.Fatalf("cursor: exit %d", code)
 	}
 	if !strings.Contains(tty.written.String(), "cursor documents no OpenTelemetry exporter setting") {
@@ -537,7 +653,7 @@ func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 	cli, tty := newTestInstallHarnessCli(t, home, state, "y")
 	socket := startTestSettingsDaemon(t, &urNetworkSettings{NetworkId: team, Team: true, RecordCost: true, RecordRequired: true}, &urNetworkSettings{NetworkId: other, Team: true, RecordCost: true})
 	cli.socketPath = func(instance string) (string, error) { return socket, nil }
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
 	if !testInstallHarnessFailClosed(t, home, state) {
@@ -552,7 +668,7 @@ func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 	cli, tty = newTestInstallHarnessCli(t, home, state, "y")
 	socket = startTestSettingsDaemon(t, &urNetworkSettings{NetworkId: other, Team: true, RecordCost: true}, &urNetworkSettings{NetworkId: team, Team: true, Unknown: true})
 	cli.socketPath = func(instance string) (string, error) { return socket, nil }
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
 	if testInstallHarnessFailClosed(t, home, state) {
@@ -568,7 +684,7 @@ func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 func TestInstallHarnessWithNoDaemonKeepsTheLocalFlag(t *testing.T) {
 	home, state := t.TempDir(), t.TempDir()
 	cli, tty := newTestInstallHarnessCli(t, home, state, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
 	if testInstallHarnessFailClosed(t, home, state) {
@@ -579,7 +695,7 @@ func TestInstallHarnessWithNoDaemonKeepsTheLocalFlag(t *testing.T) {
 	}
 	home, state = t.TempDir(), t.TempDir()
 	cli, tty = newTestInstallHarnessCli(t, home, state, "y")
-	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor", "--record-required"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "grok", "--record-required"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
 	if !testInstallHarnessFailClosed(t, home, state) {

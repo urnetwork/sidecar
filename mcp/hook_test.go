@@ -214,8 +214,8 @@ func TestCodexAdapterReadsEvents(t *testing.T) {
 
 func TestCursorAdapterReadsEvents(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
-	adapter, _ := HookAdapterFor("cursor")
-	before, err := adapter.Parse(harnessSeed(t, "cursor-before-mcp-execution.json"), ingest)
+	adapter, _ := HookAdapterFor("grok")
+	before, err := adapter.Parse(harnessSeed(t, "grok-before-mcp-execution.json"), ingest)
 	if err != nil || before.Kind != HookEventPreToolUse || before.ToolServer != "ur" || before.ToolName != "mail_send" ||
 		before.SessionId != "c0ffee-conversation" || before.Cwd != hookTestCwd || before.TranscriptPath != "" {
 		t.Fatalf("beforeMCPExecution: %+v %v", before, err)
@@ -224,13 +224,13 @@ func TestCursorAdapterReadsEvents(t *testing.T) {
 	if string(before.ToolInputSha256) != string(canonicalSha256(t, map[string]any{"subject": "hi", "to": []string{"someone@mail.example"}})) {
 		t.Error("a string of arguments hashed apart from its object")
 	}
-	if shell, err := adapter.Parse(harnessSeed(t, "cursor-after-shell-execution.json"), ingest); err != nil || !shell.WebTool {
+	if shell, err := adapter.Parse(harnessSeed(t, "grok-after-shell-execution.json"), ingest); err != nil || !shell.WebTool {
 		t.Errorf("afterShellExecution reaching curl: %+v %v", shell, err)
 	}
-	if edit, err := adapter.Parse(harnessSeed(t, "cursor-after-file-edit.json"), ingest); err != nil || !slices.Equal(edit.Paths, []string{hookTestCwd + "/main.go"}) {
+	if edit, err := adapter.Parse(harnessSeed(t, "grok-after-file-edit.json"), ingest); err != nil || !slices.Equal(edit.Paths, []string{hookTestCwd + "/main.go"}) {
 		t.Errorf("afterFileEdit: %+v %v", edit, err)
 	}
-	if after, err := adapter.Parse(harnessSeed(t, "cursor-after-mcp-execution.json"), ingest); err != nil || after.TranscriptPath == "" {
+	if after, err := adapter.Parse(harnessSeed(t, "grok-after-mcp-execution.json"), ingest); err != nil || after.TranscriptPath == "" {
 		t.Errorf("afterMCPExecution: %+v %v", after, err)
 	}
 }
@@ -239,30 +239,30 @@ func TestCursorAdapterReadsEvents(t *testing.T) {
 // catalog is set, and none of another server's.
 func TestCursorAsksForOutwardTools(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
-	adapter, _ := HookAdapterFor("cursor")
-	event, err := adapter.Parse(harnessSeed(t, "cursor-before-mcp-execution.json"), ingest)
+	adapter, _ := HookAdapterFor("grok")
+	event, err := adapter.Parse(harnessSeed(t, "grok-before-mcp-execution.json"), ingest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answer := string(CursorHookAnswer(event)); answer != `{"permission":"ask"}` {
+	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
 		t.Errorf("with no catalog: %q", answer)
 	}
 	defer hookToolTiers.Store(nil)
 	SetHookToolTiers(func(name string) (bool, bool) { return name == "mail_send", name == "mail_send" || name == "evs_read" })
-	if answer := string(CursorHookAnswer(event)); answer != `{"permission":"ask"}` {
+	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
 		t.Errorf("an outward tool: %q", answer)
 	}
 	event.ToolName = "evs_read"
-	if answer := CursorHookAnswer(event); answer != nil {
+	if answer := GrokHookAnswer(event); answer != nil {
 		t.Errorf("a read tool: %q", answer)
 	}
 	event.ToolName = "not_in_catalog"
-	if answer := string(CursorHookAnswer(event)); answer != `{"permission":"ask"}` {
+	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
 		t.Errorf("a tool the catalog does not name: %q", answer)
 	}
 	event.ToolName = "mail_send"
 	event.ToolServer = "another"
-	if answer := CursorHookAnswer(event); answer != nil {
+	if answer := GrokHookAnswer(event); answer != nil {
 		t.Errorf("another server's tool: %q", answer)
 	}
 }
@@ -357,6 +357,98 @@ func TestInstalledClaudeHookBindsRun(t *testing.T) {
 	if prior.Harness != historical.Harness || prior.ProcessId != historical.ProcessId || prior.ProcessStartMillis != historical.ProcessStartMillis ||
 		!slices.Equal(prior.SessionIds, historical.SessionIds) || prior.Tainted {
 		t.Fatalf("the obsolete run was modified: %+v", prior)
+	}
+}
+
+// The installed prompt hook binds a Grok run from the legacy wire payload and leaves the older session key distinct.
+func TestInstalledGrokHookBindsRun(t *testing.T) {
+	home, state, worktree := t.TempDir(), t.TempDir(), t.TempDir()
+	plan := testInstallHarness(t, testHarnessArgs("grok", home, state))
+	plan.Close()
+	version, hooks := readTestGrokHooks(t, filepath.Join(home, ".cursor", "hooks.json"))
+	entries := hooks["beforeSubmitPrompt"]
+	if version != 1 || len(entries) != 1 || entries[0] == nil {
+		t.Fatalf("the installed prompt hooks: version %d, %+v", version, entries)
+	}
+	command := harnessShellWords(entries[0].Command)
+	if !slices.Equal(command, []string{testHarnessUrPath, "hook", "grok"}) {
+		t.Fatalf("the installed prompt hook = %q", command)
+	}
+
+	env := newHookTestEnv(t)
+	check := testHarnessCheck(state)
+	configReads := 0
+	env.server.Binder().SetConfigCheck(func(ctx context.Context, harness string, cwd string) (bool, error) {
+		if harness != "grok" || cwd != worktree {
+			t.Errorf("the config check was for harness %q and worktree %q", harness, cwd)
+		}
+		configReads += 1
+		return check.Check(ctx, harness, cwd)
+	})
+	var observed *HookCaptured
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		observed = captured
+		return nil
+	})
+	const sessionId = "shared-grok-session"
+	historicalProcess := env.table.Spawn(env.terminal.Identity.Pid, "Cursor Helper")
+	oldRun := &sidecar.RunFile{
+		RunId:              sidecar.NewId(),
+		Harness:            "cursor",
+		SessionIds:         []string{sessionId},
+		Worktree:           worktree,
+		ProcessId:          historicalProcess.Identity.Pid,
+		ProcessStartMillis: historicalProcess.Identity.StartMillis,
+	}
+	if err := env.network.runs.Create(t.Context(), oldRun); err != nil {
+		t.Fatal(err)
+	}
+	grok := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, command[2], worktree, env.sink)
+	transcript := filepath.Join(worktree, "fixture-transcript.jsonl")
+	payload := grok.Payload(sessionId, "beforeSubmitPrompt", map[string]any{
+		"prompt": "fixture prompt", "cursor_version": "fixture-cursor-version", "transcript_path": transcript,
+	})
+	peer := grok.ShellChild("ur")
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: oldRun.Harness, Cwd: worktree, PeerPid: int64(peer.Identity.Pid)}
+	if err := env.sink(hello, payload); !errors.Is(err, ErrHookPayload) || err.Error() != "hook payload unreadable: harness" || observed != nil || configReads != 0 {
+		t.Fatalf("former Hook hello: %v, capture %+v, config reads %d", err, observed, configReads)
+	}
+	if err := grok.Hook(payload); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("grok", sessionId)
+	if runId == oldRun.RunId || configReads != 1 {
+		t.Fatalf("the current binding = %s, config reads %d", runId, configReads)
+	}
+	if observed == nil || observed.RunId != runId || observed.Event.Harness != "grok" || observed.Event.HarnessEvent != "beforeSubmitPrompt" ||
+		observed.Event.Kind != HookEventUserPrompt || observed.Event.Unknown || observed.Event.Drifted ||
+		observed.Event.TranscriptPath != transcript || !slices.Equal(observed.Payload, payload) {
+		t.Fatalf("the bound legacy-format event: %+v", observed)
+	}
+	call := env.call(env.server.newSession(grok.RelayHello("builder")))
+	if call.RunId != runId || call.Tainted() {
+		t.Fatalf("the child MCP session bound to %s, tainted %t", call.RunId, call.Tainted())
+	}
+	reopened, err := sidecar.NewRunStore(env.network.store.Root(), sidecar.DefaultSidecarSettings().Mcp, env.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := reopened.Get(runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := grok.Process().Identity
+	if run.Harness != "grok" || !slices.Equal(run.SessionIds, []string{sessionId}) || run.Worktree != worktree ||
+		run.ProcessId != identity.Pid || run.ProcessStartMillis != identity.StartMillis || run.Tainted {
+		t.Fatalf("the persisted Grok run: %+v", run)
+	}
+	prior, err := reopened.Get(oldRun.RunId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prior.Harness != oldRun.Harness || prior.ProcessId != oldRun.ProcessId || prior.ProcessStartMillis != oldRun.ProcessStartMillis ||
+		prior.Worktree != oldRun.Worktree || !slices.Equal(prior.SessionIds, oldRun.SessionIds) || prior.Tainted {
+		t.Fatalf("the historical Cursor run changed: %+v", prior)
 	}
 }
 
@@ -555,7 +647,7 @@ func TestUnboundIsTainted(t *testing.T) {
 
 // A hook reporting a web tool is acked only once the taint is fsynced: a store with nothing in memory reads it.
 func TestWebToolTaintedBeforeAck(t *testing.T) {
-	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessCursor} {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok} {
 		env := newHookTestEnv(t)
 		harness := env.harness(kind)
 		if kind == sidecartest.FakeHarnessClaudeCode {

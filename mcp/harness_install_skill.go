@@ -6,12 +6,9 @@
 //
 //	claude       ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
 //	             reads nothing under .agents/
-//	codex        ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md, the Agent
-//	             Skills directory Codex reads. Nothing goes under ~/.codex/skills, which Codex no longer reads: no
-//	             copy, no link, no fallback. A file an earlier development install left there stays as it is (none
-//	             has shipped)
-//	cursor       ~/.cursor/skills/<skill>/SKILL.md, a project's <project>/.cursor/skills/<skill>/SKILL.md, until the
-//	             harness is named grok (owner decision 818), whose skills §16.7 puts under ~/.agents/skills/ too
+//	codex, grok  ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md: the Agent
+//	             Skills directory Codex and Grok Build read. Earlier development installs' personal files are left
+//	             where they are.
 //
 //	shared     ~/.agents is other tools' too: an install makes only the directories its own skills' paths need, each
 //	           missing one with a new directory's mode (harnessWriteFile), and changes no existing directory's mode

@@ -95,7 +95,7 @@ func TestUrStatusNamesFailOpenHarnessesWhileATeamRequires(t *testing.T) {
 	}
 	install("claude", true)
 	writeTestFormerClaudeReceipt(t, state, false)
-	install("cursor", false)
+	install("grok", false)
 	team := sidecar.NewId()
 	printUrRequiredHarnesses(cli, &urStatusSettingsReply{Networks: []*urNetworkSettings{{NetworkId: team, Team: true, RecordRequired: false}}})
 	if stdout.Len() != 0 {
@@ -103,8 +103,8 @@ func TestUrStatusNamesFailOpenHarnessesWhileATeamRequires(t *testing.T) {
 	}
 	printUrRequiredHarnesses(cli, &urStatusSettingsReply{Networks: []*urNetworkSettings{{NetworkId: team, Team: true, RecordRequired: true}}})
 	text := stdout.String()
-	if !strings.Contains(text, "cursor in your own files: fail-open while network "+team.String()+" requires fail-closed hooks") ||
-		!strings.Contains(text, "until ur install-harness cursor runs again") || strings.Contains(text, "claude") {
+	if !strings.Contains(text, "grok in your own files: fail-open while network "+team.String()+" requires fail-closed hooks") ||
+		!strings.Contains(text, "until ur install-harness grok runs again") || strings.Contains(text, "claude") {
 		t.Errorf("the lines:\n%s", text)
 	}
 }

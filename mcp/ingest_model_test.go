@@ -25,6 +25,82 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
+// The vendor service identity joins only a run using the current adapter and a matching session.
+func TestGrokOtlpIdentity(t *testing.T) {
+	env := newIngestTestEnv(t)
+	env.server.settings.Ingest.ModelCalls = true
+	env.ingest.detach()
+	env.install()
+	const sessionId = "grok-session"
+	grok := env.harnessIn(sidecartest.FakeHarnessGrok)
+	if err := grok.Hook(grok.Payload(sessionId, "beforeSubmitPrompt", map[string]any{"prompt": "fixture prompt"})); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("grok", sessionId)
+	telemetry := NewIngestTelemetry(env.ingest, nil)
+	for _, fixture := range []struct {
+		label   string
+		value   string
+		harness string
+	}{
+		{label: "legacy vendor name", value: `{"stringValue":"vendor.Cursor.Editor"}`, harness: "grok"},
+		{label: "current vendor name", value: `{"stringValue":"vendor.Grok"}`, harness: "grok"},
+		{label: "Claude precedence", value: `{"stringValue":"claude-code.cursor"}`, harness: "claude"},
+		{label: "Codex precedence", value: `{"stringValue":"codex_cli_rs.grok"}`, harness: "codex"},
+		{label: "unrelated vendor", value: `{"stringValue":"vendor.editor"}`},
+		{label: "invalid old name type", value: `{"intValue":"cursor"}`},
+		{label: "invalid current name type", value: `{"intValue":"grok"}`},
+		{label: "ambiguous integer", value: `{"stringValue":"grok","intValue":"7"}`},
+		{label: "ambiguous double", value: `{"stringValue":"grok","doubleValue":0}`},
+		{label: "ambiguous boolean", value: `{"stringValue":"grok","boolValue":false}`},
+		{label: "ambiguous bytes", value: `{"stringValue":"grok","bytesValue":""}`},
+		{label: "ambiguous array", value: `{"stringValue":"grok","arrayValue":{"values":[]}}`},
+		{label: "ambiguous key-value list", value: `{"stringValue":"grok","kvlistValue":{"values":[]}}`},
+		{label: "ambiguous profile index", value: `{"stringValue":"grok","stringValueStrindex":0}`},
+		{label: "malformed competing arm", value: `{"stringValue":"vendor.Cursor.Editor","boolValue":"false"}`},
+	} {
+		var export otlpLogsExport
+		raw := testOtlpRecords("placeholder", map[string]string{
+			"event.name": "api_request", "session.id": sessionId, "request_id": strings.ReplaceAll(fixture.label, " ", "-"),
+			"model": "fixture-model", "input_tokens": "4",
+		})
+		placeholder := []byte(`{"stringValue":"placeholder"}`)
+		if bytes.Count(raw, placeholder) != 1 {
+			t.Fatalf("%s: service name placeholder is missing or ambiguous", fixture.label)
+		}
+		raw = bytes.Replace(raw, placeholder, []byte(fixture.value), 1)
+		if err := json.Unmarshal(raw, &export); err != nil {
+			t.Fatalf("%s: %v", fixture.label, err)
+		}
+		if got := otlpHarness(otlpAttributes(export.ResourceLogs[0].Resource.Attributes)); got != fixture.harness {
+			t.Fatalf("%s: service name mapped to %q, want %q", fixture.label, got, fixture.harness)
+		}
+		calls := otlpExportCalls(&export)
+		if fixture.harness == "codex" {
+			if len(calls) != 0 {
+				t.Fatal("Codex exported calls despite its hook-only ModelCalls path")
+			}
+			continue
+		}
+		if len(calls) != 1 || calls[0].harness != fixture.harness || calls[0].session != sessionId {
+			t.Fatalf("%s: export attribution = %+v", fixture.label, calls)
+		}
+		call := calls[0]
+		if captured := telemetry.capture(t.Context(), call.harness, call.session, call.call); captured != (fixture.harness == "grok") {
+			t.Fatalf("%s: capture = %t", fixture.label, captured)
+		}
+	}
+	calls := env.writer.of(sidecar.RecordKindModelCall)
+	if len(calls) != 2 {
+		t.Fatalf("expected the two Grok vendor exports, got %d records", len(calls))
+	}
+	for _, written := range calls {
+		if written.RunId == nil || *written.RunId != runId {
+			t.Fatalf("export recorded under another run: %+v", written)
+		}
+	}
+}
+
 // The hook env with model calls on and a telemetry receiver on a loopback listener, its token a fresh one.
 func newModelCallEnv(t *testing.T) (*ingestTestEnv, *IngestTelemetry, *httptest.Server, string) {
 	t.Helper()

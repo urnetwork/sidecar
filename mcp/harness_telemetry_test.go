@@ -241,7 +241,7 @@ func TestTelemetryRefusedOutsideUserInstalls(t *testing.T) {
 	if _, err := PlanHarnessInstall(project); err == nil {
 		t.Error("a project install took a token")
 	}
-	cursor := testTelemetryArgs(t, "cursor", pair)
+	cursor := testTelemetryArgs(t, "grok", pair)
 	if _, err := PlanHarnessInstall(cursor); err == nil {
 		t.Error("cursor's install took a token")
 	}
@@ -249,12 +249,12 @@ func TestTelemetryRefusedOutsideUserInstalls(t *testing.T) {
 	if _, err := PlanHarnessInstall(codex); err == nil || !strings.Contains(err.Error(), "PostModelRequest") {
 		t.Errorf("codex's install took a token, or its refusal does not say why: %v", err)
 	}
-	if HarnessExportsTelemetry("cursor") || HarnessExportsTelemetry("codex") || !HarnessExportsTelemetry("claude") {
+	if HarnessExportsTelemetry("grok") || HarnessExportsTelemetry("codex") || !HarnessExportsTelemetry("claude") {
 		t.Error("the harnesses with exporters are not Claude Code alone")
 	}
 	if HarnessTelemetryNone("claude") != "" || !strings.Contains(HarnessTelemetryNone("codex"), "PostModelRequest") ||
-		!strings.Contains(HarnessTelemetryNone("cursor"), "documents no OpenTelemetry exporter setting") {
-		t.Errorf("the reasons: %q %q %q", HarnessTelemetryNone("claude"), HarnessTelemetryNone("codex"), HarnessTelemetryNone("cursor"))
+		!strings.Contains(HarnessTelemetryNone("grok"), "documents no OpenTelemetry exporter setting") {
+		t.Errorf("the reasons: %q %q %q", HarnessTelemetryNone("claude"), HarnessTelemetryNone("codex"), HarnessTelemetryNone("grok"))
 	}
 	for _, args := range []*HarnessInstallArgs{project, cursor, codex} {
 		if _, err := os.Stat(HarnessTelemetryPath(args.StateDirectory)); !errors.Is(err, os.ErrNotExist) {
