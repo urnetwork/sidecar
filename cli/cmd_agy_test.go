@@ -146,7 +146,7 @@ func TestAgyHookCommandIsSilentOnDaemonRefusal(t *testing.T) {
 	}
 }
 
-// A copy of the Antigravity install fixture's home, in a fresh directory, and every regular file under it with its bytes.
+// A copy of the Antigravity install fixture's home, in a fresh directory.
 func newTestAgyHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
