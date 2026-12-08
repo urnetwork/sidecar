@@ -6,10 +6,11 @@
 // StoreOpen stream (storage_stream.go), in process to its own Sidecar and, from M5, over evs/store.
 //
 //	open      OpenStorageService runs after Unlock, before the first client generation attaches. The backend takes
-//	          the store's lock, checks its format and sweeps the temp files a crash left (storage_backend.go); the
-//	          in-process memory starts empty with its push sequence above the store's ceiling, so every soft state
-//	          rebuilds as hosted evs's does after a Redis loss (heads from head/, leases at their holders' renewal;
-//	          §11.10); then the host's hook resumes migrate/'s records (§11.12) before anything is served
+//	          the store's lock, checks its format and sweeps the temp files a crash left (storage_backend.go), writing
+//	          its support events to the process's support log with no field (QD-1693); the in-process memory starts
+//	          empty with its push sequence above the store's ceiling, so every soft state rebuilds as hosted evs's
+//	          does after a Redis loss (heads from head/, leases at their holders' renewal; §11.10); then the host's
+//	          hook resumes migrate/'s records (§11.12) before anything is served
 //	host      the ServiceHost is the backend's Blobs, the memory as Redis, the store's tasks, quota, hint router (its
 //	          Push), metrics, gates and clock check, and the store's authenticator, which judges each caller by the
 //	          StoragePeer its stream carries (storage_auth.go). The engines' hook may set Budget (the local write
@@ -156,6 +157,10 @@ type StorageServiceArgs struct {
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Where the tasks log a failed run; nil is the leg's default.
 	Log Logger
+	// The process's support log, SidecarSettings.SupportLog (DESIGN-COMPUTE §28.7, QD-1693), which the store's backend
+	// writes its field-free events to: an open that fails, a full recovery scan, a directory sync that fails. None names
+	// a path, a key or an error's text. It takes the place of Tuning.Backend's; nil leaves that, which is none by default.
+	SupportLog SupportLogWriter
 	// nil for the defaults.
 	Tuning *StorageServiceTuning
 }
@@ -295,8 +300,16 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 // Opens every part, in the order the file header gives.
 func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) error {
 	tuning := self.tuning
+	backendSettings := DefaultStorageBackendSettings()
+	if tuning.Backend != nil {
+		copied := *tuning.Backend
+		backendSettings = &copied
+	}
+	if args.SupportLog != nil {
+		backendSettings.SupportLog = args.SupportLog
+	}
 	var err error
-	self.backend, err = OpenStorageBackend(storageFs, self.directory, self.clock, tuning.Backend)
+	self.backend, err = OpenStorageBackend(storageFs, self.directory, self.clock, backendSettings)
 	if err != nil {
 		return err
 	}
