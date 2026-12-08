@@ -87,7 +87,10 @@ type socketTicketArgs struct {
 	policyVersion   uint64
 	grant           *socketTicketGrant
 	backup          bool
-	now             time.Time
+	// An evs/store ticket's alone: its paying network is spent, so its dialer takes a direct path to the holder and
+	// refuses a relayed one (§20.6; storage-plan-spent-direct-path, QD-1573).
+	directOnly bool
+	now        time.Time
 }
 
 // The signed ticket's bytes for StreamOpen.ticket, as SignSocketTicket made them.
@@ -120,6 +123,7 @@ func (self *SocketsService) signTicket(args *socketTicketArgs) ([]byte, error) {
 		Backup:                args.backup,
 		GrantExpireTimeMillis: args.grant.grantExpireMillis,
 		NameToken:             args.name.nameToken,
+		DirectOnly:            args.directOnly,
 	}
 	if args.dialerSidecarId != nil {
 		ticket.DialerSidecarId = args.dialerSidecarId.Bytes()
