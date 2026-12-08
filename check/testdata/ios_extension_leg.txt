@@ -312,6 +312,7 @@ record_log.go
 record_log_note.go
 record_log_tree.go
 record_log_witness.go
+record_open_stream.go
 record_pins.go
 record_presence.go
 record_reader.go
