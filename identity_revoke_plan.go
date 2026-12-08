@@ -180,9 +180,9 @@ type sidecarRevokePlans struct {
 	// what a landed revocation hands on (identity_revoke_device.go)
 	effects               SidecarRevokeEffects
 	effectsVersion        uint64
-	cloudEffectEnrollment *SidecarIdentity
+	cloudEffectEnrollment deviceCloudEnrollment
 	// Removing an effect leaves cloud access unconfirmed in the same enrollment.
-	cloudKnownEnrollment *SidecarIdentity
+	cloudKnownEnrollment deviceCloudEnrollment
 	cloudAttempts        map[CloudRevokeAttempt]struct{}
 }
 

@@ -95,7 +95,14 @@ type sidecarRevokeWatch struct {
 	// the proposal's id; nil for a revocation posted on its own
 	proposalId []byte
 	sidecarId  Id
-	cloud      *deviceCloudRevokeWatch
+	// Local effects keep their existing target-based watch. Cloud cleanup matches the exact confirmed statement.
+	localPending bool
+	localDone    chan struct{}
+	cloud        *deviceCloudRevokeWatch
+	cloudReady   bool
+	cloudEntry   *bridge.AuthPin
+	// A direct post's acknowledged pin, reached only after its synchronous local effects.
+	directPin *bridge.AuthPin
 }
 
 // The watches a Sidecar holds, in memory, under the revoke plans' lock.
@@ -106,7 +113,7 @@ type sidecarRevokeWatches struct {
 // Installs effects as what a landed revocation hands on, replacing any before; the answer removes them, if they are
 // still the installed ones.
 func (self *Sidecar) InstallRevokeEffects(effects SidecarRevokeEffects) func() {
-	var enrollment *SidecarIdentity
+	var enrollment deviceCloudEnrollment
 	if _, ok := effects.(SidecarCloudRevokeEffects); ok {
 		enrollment = self.cloudRevokeEnrollment()
 	}
@@ -116,7 +123,7 @@ func (self *Sidecar) InstallRevokeEffects(effects SidecarRevokeEffects) func() {
 		self.revokePlans.effects = effects
 		self.revokePlans.effectsVersion++
 		self.revokePlans.cloudEffectEnrollment = enrollment
-		if enrollment != nil {
+		if enrollment.identity != nil {
 			self.revokePlans.cloudKnownEnrollment = enrollment
 		}
 		return self.revokePlans.effectsVersion
@@ -129,7 +136,7 @@ func (self *Sidecar) InstallRevokeEffects(effects SidecarRevokeEffects) func() {
 			if self.revokePlans.effectsVersion == effectsVersion {
 				self.revokePlans.effects = nil
 				self.revokePlans.effectsVersion++
-				self.revokePlans.cloudEffectEnrollment = nil
+				self.revokePlans.cloudEffectEnrollment = deviceCloudEnrollment{}
 			}
 		})
 	}
@@ -137,11 +144,7 @@ func (self *Sidecar) InstallRevokeEffects(effects SidecarRevokeEffects) func() {
 
 // §5.6's effects row for a revocation of sidecarId that landed at entry: this device's Removes first, then the
 // revoker's tracking and the bridge block's head where it needs one, followed by cloud cleanup.
-func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *bridge.AuthPin, cloud deviceCloudRevoke) {
-	var cloudPin *bridge.AuthPin
-	if cloud.scope.enrollment != nil {
-		cloudPin = proto.Clone(entry).(*bridge.AuthPin)
-	}
+func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *bridge.AuthPin) {
 	effects := func() SidecarRevokeEffects {
 		self.revokePlans.stateLock.Lock()
 		defer self.revokePlans.stateLock.Unlock()
@@ -158,7 +161,6 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 	}
 	self.saveBridgeBlockAfter(ctx, entry)
 	testHookBarrier("identity.revoke.effects.after", sidecarId.String())
-	self.runCloudRevoke(ctx, cloud, cloudPin)
 }
 
 // A revocation's own save (the file's effects row; QD-1205): once this device's follower applied entry, the config
@@ -201,12 +203,14 @@ func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.Aut
 // The watcher's step for one applied entry: a SidecarRevoke of a watched target that took effect, its proposal's row
 // gone, runs the effects at this entry, the completing cosign's or the retried post's.
 func (self *Sidecar) applyRevokeEntry(authority SidecarAuthority, entry *SidecarAuthorityEntry) {
-	if entry == nil || entry.Pin == nil || len(entry.Effects) == 0 {
+	if entry == nil || entry.Pin == nil {
 		return
 	}
 	proposals, _ := authority.(SidecarAuthorityProposals)
 	type appliedRevoke struct {
 		sidecarId Id
+		local     bool
+		localDone chan struct{}
 		cloud     deviceCloudRevoke
 	}
 	completed := []appliedRevoke{}
@@ -215,6 +219,15 @@ func (self *Sidecar) applyRevokeEntry(authority SidecarAuthority, entry *Sidecar
 		defer self.revokePlans.stateLock.Unlock()
 		if len(self.revokeWatches.watches) == 0 {
 			return
+		}
+		if entry.Applied {
+			self.revokeWatches.watches = slices.DeleteFunc(self.revokeWatches.watches, func(watch *sidecarRevokeWatch) bool {
+				if watch.cloud != nil && watch.cloud.authority == authority && watch.cloudEntry == nil &&
+					watch.cloud.notAfterMs < entry.TimeMs {
+					watch.cloud = nil
+				}
+				return !watch.localPending && watch.cloud == nil
+			})
 		}
 		for _, effect := range entry.Effects {
 			if effect.Type != bridge.SignedType_SIGNED_SIDECAR_REVOKE {
@@ -232,17 +245,107 @@ func (self *Sidecar) applyRevokeEntry(authority SidecarAuthority, entry *Sidecar
 					// another revocation of the target landed; this proposal still pends
 					return false
 				}
-				completed = append(completed, appliedRevoke{
-					sidecarId: watch.sidecarId, cloud: watch.cloud.applied(authority, entry, effect),
-				})
-				return true
+				ready := appliedRevoke{sidecarId: watch.sidecarId, local: watch.localPending}
+				if watch.localPending && watch.cloud != nil {
+					watch.localDone = make(chan struct{})
+				}
+				watch.localPending = false
+				ready.localDone = watch.localDone
+				cloud := watch.cloud.applied(authority, entry, effect)
+				if cloud.scope.enrollment.identity != nil && (watch.directPin == nil || proto.Equal(watch.directPin, entry.Pin)) {
+					if watch.cloudReady {
+						ready.cloud = cloud
+						watch.cloud = nil
+					} else if watch.cloudEntry == nil {
+						watch.cloudEntry = proto.Clone(entry.Pin).(*bridge.AuthPin)
+					}
+				}
+				if ready.local || ready.cloud.scope.enrollment.identity != nil {
+					completed = append(completed, ready)
+				}
+				return watch.cloud == nil
 			})
 		}
 	}()
 	for _, revoke := range completed {
 		// the follower's goroutine must not block on a commit, which ends with the Sidecar's context
 		pin := proto.Clone(entry.Pin).(*bridge.AuthPin)
-		go self.runRevokeEffects(self.ctx, revoke.sidecarId, pin, revoke.cloud)
+		go func() {
+			if revoke.local {
+				self.runRevokeEffects(self.ctx, revoke.sidecarId, proto.Clone(pin).(*bridge.AuthPin))
+				if revoke.localDone != nil {
+					close(revoke.localDone)
+				}
+			} else if revoke.localDone != nil {
+				select {
+				case <-revoke.localDone:
+				case <-self.ctx.Done():
+					return
+				}
+			}
+			self.runCloudRevoke(self.ctx, revoke.cloud, pin)
+		}()
+	}
+}
+
+func (self *Sidecar) addRevokeWatch(watch *sidecarRevokeWatch) {
+	self.revokePlans.stateLock.Lock()
+	defer self.revokePlans.stateLock.Unlock()
+	self.revokeWatches.watches = append(self.revokeWatches.watches, watch)
+}
+
+func (self *Sidecar) dropRevokeWatch(watch *sidecarRevokeWatch) {
+	self.revokePlans.stateLock.Lock()
+	defer self.revokePlans.stateLock.Unlock()
+	self.dropRevokeWatchWithLock(watch)
+}
+
+func (self *Sidecar) dropRevokeWatchWithLock(watch *sidecarRevokeWatch) {
+	self.revokeWatches.watches = slices.DeleteFunc(self.revokeWatches.watches, func(each *sidecarRevokeWatch) bool { return each == watch })
+}
+
+// Releases a direct cloud watch only after its local effects. The apply can precede or follow the post's answer.
+func (self *Sidecar) finishDirectCloudRevoke(ctx context.Context, watch *sidecarRevokeWatch, pin *bridge.AuthPin) {
+	if watch == nil {
+		return
+	}
+	cloud := func() deviceCloudRevoke {
+		self.revokePlans.stateLock.Lock()
+		defer self.revokePlans.stateLock.Unlock()
+		if watch.cloud == nil {
+			return deviceCloudRevoke{}
+		}
+		if proto.Equal(pin, watch.cloudEntry) {
+			self.dropRevokeWatchWithLock(watch)
+			return watch.cloud.cloud
+		}
+		watch.directPin, watch.cloudReady = proto.Clone(pin).(*bridge.AuthPin), true
+		return deviceCloudRevoke{}
+	}()
+	self.runCloudRevoke(ctx, cloud, pin)
+}
+
+// A lost reply or proposal normally waits for the follower. If its exact entry passed while the post was in
+// flight, it owns the local and cloud effects already.
+func (self *Sidecar) finishPendingRevokeWatch(watch *sidecarRevokeWatch) {
+	cloud, pin := func() (deviceCloudRevoke, *bridge.AuthPin) {
+		self.revokePlans.stateLock.Lock()
+		defer self.revokePlans.stateLock.Unlock()
+		if watch.cloudEntry != nil {
+			self.dropRevokeWatchWithLock(watch)
+			return watch.cloud.cloud, watch.cloudEntry
+		}
+		watch.localPending, watch.cloudReady = true, true
+		if !slices.Contains(self.revokeWatches.watches, watch) {
+			self.revokeWatches.watches = append(self.revokeWatches.watches, watch)
+		}
+		return deviceCloudRevoke{}, nil
+	}()
+	if pin != nil {
+		go func() {
+			self.runRevokeEffects(self.ctx, watch.sidecarId, proto.Clone(pin).(*bridge.AuthPin))
+			self.runCloudRevoke(self.ctx, cloud, pin)
+		}()
 	}
 }
 
@@ -327,7 +430,7 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 		return nil, err
 	}
 	var cloud deviceCloudRevoke
-	if cloudScope == preview.cloudScope && self.cloudRevokeOwnsAct(cloudScope, act, authority) && derivation.targetMemberId == preview.targetMemberId {
+	if cloudScope.matches(preview.cloudScope) && self.cloudRevokeOwnsAct(cloudScope, act, authority) && derivation.targetMemberId == preview.targetMemberId {
 		cloud = deviceCloudRevoke{
 			scope: cloudScope, targetId: plan.SidecarId, memberId: derivation.targetMemberId, revokedAt: derivation.revokedAt,
 		}
@@ -389,6 +492,21 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	if proposal {
 		revocation.ProposalId = act.proposalId(0)
 	}
+	var watch *sidecarRevokeWatch
+	var keepWatch bool
+	if derivation.signsRevoke && cloud.scope.enrollment.identity != nil {
+		// Capture an exact applied entry even when it overtakes the post's answer.
+		watch = &sidecarRevokeWatch{
+			proposalId: revocation.ProposalId, sidecarId: plan.SidecarId,
+			cloud: &deviceCloudRevokeWatch{cloud: cloud, authority: authority, revoke: cloudRevokeBody, notAfterMs: act.statements[0].notAfterMs},
+		}
+		self.addRevokeWatch(watch)
+		defer func() {
+			if !keepWatch {
+				self.dropRevokeWatch(watch)
+			}
+		}()
+	}
 
 	testHookBarrier("identity.revoke.sign.before", plan.SidecarId.String())
 	pins, runErr := act.Run(ctx, check)
@@ -411,18 +529,18 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 		switch {
 		case !proposal && landed:
 			revocation.Entry = pins[0]
-			self.runRevokeEffects(ctx, plan.SidecarId, pins[0], cloud)
+			pin := proto.Clone(pins[0]).(*bridge.AuthPin)
+			self.runRevokeEffects(ctx, plan.SidecarId, pins[0])
+			self.finishDirectCloudRevoke(ctx, watch, pin)
+			keepWatch = true
 		case proposal && (landed || revocation.Pending), !proposal && revocation.Pending:
 			// the effects wait for the entry this device sees applied: the completing cosign's, or the retried post's
-			watch := &sidecarRevokeWatch{proposalId: revocation.ProposalId, sidecarId: plan.SidecarId}
-			if cloud.scope.enrollment != nil {
-				watch.cloud = &deviceCloudRevokeWatch{cloud: cloud, authority: authority, revoke: cloudRevokeBody}
+			if watch == nil {
+				self.addRevokeWatch(&sidecarRevokeWatch{proposalId: revocation.ProposalId, sidecarId: plan.SidecarId, localPending: true})
+			} else {
+				self.finishPendingRevokeWatch(watch)
+				keepWatch = true
 			}
-			func() {
-				self.revokePlans.stateLock.Lock()
-				defer self.revokePlans.stateLock.Unlock()
-				self.revokeWatches.watches = append(self.revokeWatches.watches, watch)
-			}()
 		}
 	} else if derivation.revokedAt != 0 {
 		revocation.Entry = &bridge.AuthPin{Version: derivation.revokedAt}

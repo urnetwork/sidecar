@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -31,11 +32,34 @@ type SidecarCloudRevokeEffects interface {
 	RevokeCloudAccess(ctx context.Context, attempt CloudRevokeAttempt) error
 }
 
-// The identity value is immutable, and its replacement ends this scope even if the ids were restored unchanged.
+// The network pointer lasts one selection of this enrollment. Reloading its immutable identity can make a copy
+// without changing the committed binding. A logout and new enrollment select a fresh pointer.
+type deviceCloudEnrollment struct {
+	network  *Id
+	identity *SidecarIdentity
+	record   SidecarNetworkRecord
+}
+
+func (self deviceCloudEnrollment) matchesBinding(identity *SidecarIdentity) bool {
+	own := self.identity
+	return own != nil && identity != nil && own.NetworkId == identity.NetworkId && own.SidecarId == identity.SidecarId &&
+		own.ClientId == identity.ClientId && own.Generation == identity.Generation &&
+		bytes.Equal(own.IdentityPublicKey, identity.IdentityPublicKey) && bytes.Equal(own.ClientPublicKey, identity.ClientPublicKey)
+}
+
+func (self deviceCloudEnrollment) matches(other deviceCloudEnrollment) bool {
+	return self.network == other.network && self.record == other.record && self.matchesBinding(other.identity)
+}
+
 type deviceCloudRevokeScope struct {
-	enrollment       *SidecarIdentity
+	enrollment       deviceCloudEnrollment
 	authorityVersion uint64
 	effectsVersion   uint64
+}
+
+func (self deviceCloudRevokeScope) matches(other deviceCloudRevokeScope) bool {
+	return self.authorityVersion == other.authorityVersion && self.effectsVersion == other.effectsVersion &&
+		self.enrollment.matches(other.enrollment)
 }
 
 // The target and standing revocation as they were confirmed. A first revocation gets its position from its own
@@ -45,34 +69,64 @@ type deviceCloudRevoke struct {
 	targetId  Id
 	memberId  Id
 	revokedAt uint64
+	// The retry has no signed statement to verify presence on.
+	standingRetry bool
 }
 
 func (self *Sidecar) cloudRevokeOwnsAct(scope deviceCloudRevokeScope, act *sidecarAct, authority SidecarAuthority) bool {
-	if scope.enrollment == nil {
+	if scope.enrollment.identity == nil {
 		return false
 	}
 	effects, version, _ := self.cloudRevokeEffects(scope.enrollment)
 	return effects != nil && version == scope.effectsVersion && act.authority == authority &&
-		act.identity.NetworkId == scope.enrollment.NetworkId && act.identity.SidecarId == scope.enrollment.SidecarId &&
-		act.identity.ClientId == scope.enrollment.ClientId && act.identity.Generation == scope.enrollment.Generation
+		scope.enrollment.matchesBinding(act.identity)
 }
 
-func (self *Sidecar) cloudRevokeEnrollmentWithLock() *SidecarIdentity {
+func (self *Sidecar) cloudRevokeEnrollmentWithLock() deviceCloudEnrollment {
 	switch self.lifecycle.state {
 	case SidecarStateLocked, SidecarStateUnenrolled, SidecarStateRevoked:
-		return nil
+		return deviceCloudEnrollment{}
 	}
 	if self.closed || self.ctx == nil || self.ctx.Err() != nil || self.identity == nil ||
-		self.networkId == nil || self.identity.NetworkId != *self.networkId {
-		return nil
+		self.networkId == nil || self.identity.NetworkId != *self.networkId ||
+		self.identity.Generation <= self.endedGeneration || self.identity.Generation != self.lifecycle.generation {
+		return deviceCloudEnrollment{}
 	}
-	return self.identity
+	return deviceCloudEnrollment{network: self.networkId, identity: self.identity}
 }
 
-func (self *Sidecar) cloudRevokeEnrollment() *SidecarIdentity {
+func (self *Sidecar) cloudRevokeEnrollmentSnapshot() deviceCloudEnrollment {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.cloudRevokeEnrollmentWithLock()
+}
+
+// A freshly loaded identity can precede its network record. A revocation uses the committed client only.
+func (self *Sidecar) committedCloudRevokeEnrollment(enrollment deviceCloudEnrollment) deviceCloudEnrollment {
+	if enrollment.identity == nil || self.instance == nil {
+		return deviceCloudEnrollment{}
+	}
+	state, changed := self.instance.State()
+	record, found := self.networkRecordOf(enrollment.identity.NetworkId)
+	if state != SidecarInstanceOpen || !found || record.ReplaceRequired || record.SidecarId != enrollment.identity.SidecarId ||
+		record.ClientId != enrollment.identity.ClientId || (record.Generation != 0 && record.Generation != enrollment.identity.Generation) {
+		return deviceCloudEnrollment{}
+	}
+	current := self.cloudRevokeEnrollmentSnapshot()
+	if current.network != enrollment.network || !enrollment.matchesBinding(current.identity) {
+		return deviceCloudEnrollment{}
+	}
+	select {
+	case <-changed:
+		return deviceCloudEnrollment{}
+	default:
+		enrollment.record = record
+		return enrollment
+	}
+}
+
+func (self *Sidecar) cloudRevokeEnrollment() deviceCloudEnrollment {
+	return self.committedCloudRevokeEnrollment(self.cloudRevokeEnrollmentSnapshot())
 }
 
 func (self *Sidecar) revokeAuthority() (SidecarAuthority, uint64) {
@@ -83,11 +137,11 @@ func (self *Sidecar) revokeAuthority() (SidecarAuthority, uint64) {
 
 // Samples the local device-revoke prerequisites and the stricter scope that may later authorize cloud cleanup.
 func (self *Sidecar) deviceRevokeState() (*SidecarIdentity, SidecarAuthority, deviceCloudRevokeScope, error) {
-	identity, enrollment := func() (*SidecarIdentity, *SidecarIdentity) {
+	identity, enrollment := func() (*SidecarIdentity, deviceCloudEnrollment) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.lifecycle.state == SidecarStateLocked || self.lifecycle.state == SidecarStateUnenrolled {
-			return nil, nil
+			return nil, deviceCloudEnrollment{}
 		}
 		return self.identity, self.cloudRevokeEnrollmentWithLock()
 	}()
@@ -98,34 +152,42 @@ func (self *Sidecar) deviceRevokeState() (*SidecarIdentity, SidecarAuthority, de
 	if authority == nil {
 		return nil, nil, deviceCloudRevokeScope{}, ErrSidecarActNoAuthority
 	}
+	enrollment = self.committedCloudRevokeEnrollment(enrollment)
 	_, effectsVersion, _ := self.cloudRevokeEffects(enrollment)
 	return identity, authority, deviceCloudRevokeScope{
 		enrollment: enrollment, authorityVersion: authorityVersion, effectsVersion: effectsVersion,
 	}, nil
 }
 
-func (self *Sidecar) cloudRevokeEffects(enrollment *SidecarIdentity) (SidecarCloudRevokeEffects, uint64, bool) {
+func (self *Sidecar) cloudRevokeEffects(enrollment deviceCloudEnrollment) (SidecarCloudRevokeEffects, uint64, bool) {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
 	var effects SidecarCloudRevokeEffects
-	if enrollment != nil && self.revokePlans.cloudEffectEnrollment == enrollment {
+	if enrollment.matches(self.revokePlans.cloudEffectEnrollment) {
 		effects, _ = self.revokePlans.effects.(SidecarCloudRevokeEffects)
 	}
-	known := enrollment != nil && self.revokePlans.cloudKnownEnrollment == enrollment
+	known := enrollment.matches(self.revokePlans.cloudKnownEnrollment)
 	return effects, self.revokePlans.effectsVersion, known
 }
 
 func (self deviceCloudRevoke) attempt() CloudRevokeAttempt {
-	return CloudRevokeAttempt{NetworkId: self.scope.enrollment.NetworkId, SidecarId: self.targetId, RevokedAt: self.revokedAt}
+	return CloudRevokeAttempt{NetworkId: self.scope.enrollment.identity.NetworkId, SidecarId: self.targetId, RevokedAt: self.revokedAt}
+}
+
+func (self deviceCloudRevoke) needsRetryPresence(authority interface{ PresenceRequired(*SidecarStatement) bool }) bool {
+	return self.standingRetry && authority.PresenceRequired(deviceRevokeStatement(
+		self.scope.enrollment.identity.SidecarId, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{},
+	))
 }
 
 // Checks that the same enrollment, authority, and exact standing target still authorize the attempt. A new landing
 // also has to be on the verified log's chain. An unverified api acknowledgement leaves access open.
 func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
 	enrollment := cloud.scope.enrollment
-	if enrollment == nil || enrollment != self.cloudRevokeEnrollment() || cloud.revokedAt == 0 {
+	if cloud.revokedAt == 0 || !enrollment.matches(self.cloudRevokeEnrollment()) {
 		return false
 	}
+	identity := enrollment.identity
 	authority, version := self.revokeAuthority()
 	if authority == nil || version != cloud.scope.authorityVersion {
 		return false
@@ -136,19 +198,19 @@ func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridg
 	config, native := authority.(*ConfigAuthority)
 	if native {
 		state = config.client.State()
-		if state == nil || state.NetworkId() != enrollment.NetworkId || (landing != nil && !state.OnChain(landing)) {
+		if state == nil || state.NetworkId() != identity.NetworkId || (landing != nil && !state.OnChain(landing)) {
 			return false
 		}
 		acl, err := state.Acl()
-		if err != nil || !acl.ApprovalCapable(enrollment.SidecarId) || state.Suspended(enrollment.SidecarId) {
+		if err != nil || !acl.ApprovalCapable(identity.SidecarId) || state.Suspended(identity.SidecarId) || cloud.needsRetryPresence(state) {
 			return false
 		}
 		pin, target = state.Pin(), state.Sidecar(cloud.targetId)
 	} else {
 		bound, ok := authority.(interface{ NetworkId() Id })
 		revokes, canRevoke := authority.(SidecarRevokeAuthority)
-		if !ok || bound.NetworkId() != enrollment.NetworkId || !canRevoke ||
-			!revokes.ApprovalCapable(enrollment.SidecarId) || revokes.Suspended(enrollment.SidecarId) {
+		if !ok || bound.NetworkId() != identity.NetworkId || !canRevoke ||
+			!revokes.ApprovalCapable(identity.SidecarId) || revokes.Suspended(identity.SidecarId) {
 			return false
 		}
 		pin, target = authority.Pin(), authority.Admission(cloud.targetId)
@@ -161,11 +223,25 @@ func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridg
 		target.Row.GetRevokedAt() != cloud.revokedAt || !bytes.Equal(target.Row.GetSidecarId(), cloud.targetId.Bytes()) {
 		return false
 	}
-	if native && (config.client.State() != state || config.client.Fork() != nil) {
+	if !enrollment.matches(self.cloudRevokeEnrollment()) {
 		return false
 	}
 	_, version = self.revokeAuthority()
-	return version == cloud.scope.authorityVersion && enrollment == self.cloudRevokeEnrollment()
+	if version != cloud.scope.authorityVersion {
+		return false
+	}
+	if native {
+		return self.cloudRevokeConfigLive(config.client, state, identity.NetworkId)
+	}
+	return !cloud.needsRetryPresence(authority)
+}
+
+func (self *Sidecar) cloudRevokeConfigLive(client *ConfigClient, state *ConfigState, networkId Id) bool {
+	follower, ok := self.configFollower.Load().(interface {
+		cloudRevokeStanding(*ConfigClient, Id) bool
+	})
+	return ok && client.ctx != nil && client.ctx.Err() == nil && client.State() == state && client.Fork() == nil &&
+		follower.cloudRevokeStanding(client, networkId)
 }
 
 func (self *Sidecar) cloudRevocationConfirmed(ctx context.Context, effects SidecarCloudRevokeEffects, cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
@@ -199,6 +275,7 @@ func (self *Sidecar) previewCloudRevoke(ctx context.Context, derivation *deviceR
 // A cloud-only retry has no statement to carry a presence check. Where no check is required, a remote retry must
 // still pass the existing hold before attempting any removal.
 func (self *Sidecar) retryCloudRevoke(ctx context.Context, cloud deviceCloudRevoke, presence bool) {
+	cloud.standingRetry = true
 	effects, version, _ := self.cloudRevokeEffects(cloud.scope.enrollment)
 	if presence || effects == nil || version != cloud.scope.effectsVersion || !self.cloudRevokeVerified(cloud, nil) {
 		return
@@ -213,7 +290,7 @@ func (self *Sidecar) retryCloudRevoke(ctx context.Context, cloud deviceCloudRevo
 
 // Runs cloud cleanup after the exact landing is verified, or on a confirmed retry of its standing entry.
 func (self *Sidecar) runCloudRevoke(ctx context.Context, cloud deviceCloudRevoke, landing *bridge.AuthPin) {
-	if cloud.scope.enrollment == nil {
+	if cloud.scope.enrollment.identity == nil {
 		return
 	}
 	if cloud.revokedAt == 0 && landing != nil {
@@ -251,8 +328,11 @@ func (self *Sidecar) runCloudRevoke(ctx context.Context, cloud deviceCloudRevoke
 		return
 	}
 	testHookBarrier("identity.revoke.cloud.before", cloud.targetId.String())
+	if !self.cloudRevokeVerified(cloud, landing) {
+		return
+	}
 	_, version, _ = self.cloudRevokeEffects(cloud.scope.enrollment)
-	if ctx.Err() != nil || version != cloud.scope.effectsVersion || !self.cloudRevokeVerified(cloud, landing) {
+	if ctx.Err() != nil || version != cloud.scope.effectsVersion {
 		return
 	}
 	defer testHookBarrier("identity.revoke.cloud.after", cloud.targetId.String())
@@ -264,17 +344,18 @@ func (self *Sidecar) runCloudRevoke(ctx context.Context, cloud deviceCloudRevoke
 
 // The exact statement this device approved, and its own cosign body when a cosign can complete it.
 type deviceCloudRevokeWatch struct {
-	cloud     deviceCloudRevoke
-	authority SidecarAuthority
-	revoke    []byte
-	cosign    []byte
+	cloud      deviceCloudRevoke
+	authority  SidecarAuthority
+	revoke     []byte
+	cosign     []byte
+	notAfterMs int64
 }
 
 func (self *deviceCloudRevokeWatch) applied(authority SidecarAuthority, entry *SidecarAuthorityEntry, effect *SidecarAuthorityEffect) deviceCloudRevoke {
-	if self == nil || self.cloud.scope.enrollment == nil || self.authority != authority || !entry.Applied || !bytes.Equal(effect.Body, self.revoke) {
+	if self == nil || self.cloud.scope.enrollment.identity == nil || self.authority != authority || !entry.Applied || !bytes.Equal(effect.Body, self.revoke) {
 		return deviceCloudRevoke{}
 	}
-	signer := self.cloud.scope.enrollment.SidecarId
+	signer := self.cloud.scope.enrollment.identity.SidecarId
 	if len(self.cosign) != 0 && (bridge.SignedType(entry.Signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_COSIGN ||
 		!bytes.Equal(entry.Signed.GetBody(), self.cosign) || !bytes.Equal(entry.Signed.GetSignerId(), signer.Bytes())) {
 		return deviceCloudRevoke{}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -42,6 +43,13 @@ func (self *cloudRevokeTestEffects) RevokeCloudAccess(ctx context.Context, attem
 }
 
 func cloudRevokeTestEnroll(t *testing.T, sidecar *Sidecar, identity *SidecarIdentity) {
+	t.Helper()
+	if err := sidecar.instance.RecordNetwork(SidecarNetworkRecord{
+		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, ClientId: identity.ClientId,
+		Generation: identity.Generation, ConnectInstanceId: NewId(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	sidecar.stateLock.Lock()
 	defer sidecar.stateLock.Unlock()
 	if sidecar.ctx == nil {
@@ -50,6 +58,7 @@ func cloudRevokeTestEnroll(t *testing.T, sidecar *Sidecar, identity *SidecarIden
 	networkId := identity.NetworkId
 	sidecar.networkId = &networkId
 	sidecar.identity = identity
+	sidecar.lifecycle.generation = identity.Generation
 }
 
 type cloudRevokeTestAuthority struct {
@@ -77,9 +86,35 @@ func newCloudRevokeTestWorld(t *testing.T) *revokeTestWorld {
 }
 
 // The fake post provides an acknowledgement. The fake follower separately applies its exact pin and target row.
-func cloudRevokeTestApply(world *revokeTestWorld, sidecarId Id, pin *bridge.AuthPin) {
+func cloudRevokeTestApply(t *testing.T, world *revokeTestWorld, sidecarId Id, pin *bridge.AuthPin) {
+	t.Helper()
+	posts := world.posted(t)
+	if len(posts) == 0 {
+		t.Fatal("fake follower has no posted statement to apply")
+	}
 	world.editRow(sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = pin.GetVersion() })
-	world.authority.apply(&SidecarAuthorityEntry{Pin: pin, Applied: true})
+	entry := &SidecarAuthorityEntry{Pin: pin, Applied: true, TimeMs: world.clock.Now().UnixMilli()}
+	cloudRevokeTestEffect(entry, posts[0], world.selfId)
+	world.authority.apply(entry)
+}
+
+func cloudRevokeTestEffect(entry *SidecarAuthorityEntry, signed *bridge.Signed, signerId Id) {
+	entry.Signed = signed
+	entry.Effects = []*SidecarAuthorityEffect{{
+		Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Body: signed.GetBody(),
+		Signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}},
+	}}
+}
+
+type cloudRevokeTestTransport struct {
+	delta  *testDeltaApi
+	before func()
+}
+
+func (self *cloudRevokeTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	reply, err := self.delta.RoundTrip(request)
+	self.before()
+	return reply, err
 }
 
 func cloudRevokeTestWait(t *testing.T) context.Context {
@@ -127,7 +162,7 @@ func TestCloudRevokeRemovesIdentityInSameAct(t *testing.T) {
 	var receipt CloudRevokeAttempt
 	effects := &cloudRevokeTestEffects{
 		revokeTestEffects: localEffects,
-		localCommit:       func(sidecarId Id, pin *bridge.AuthPin) { cloudRevokeTestApply(world, sidecarId, pin) },
+		localCommit:       func(sidecarId Id, pin *bridge.AuthPin) { cloudRevokeTestApply(t, world, sidecarId, pin) },
 		confirmation: func(attempt CloudRevokeAttempt) (CloudRevokeAttempt, error) {
 			return receipt, nil
 		},
@@ -185,7 +220,7 @@ func TestCloudRevokeCloudAccessOpenUntilConfirmed(t *testing.T) {
 	var receiptErr error
 	effects := &cloudRevokeTestEffects{
 		revokeTestEffects: newRevokeTestEffects(),
-		localCommit:       func(sidecarId Id, pin *bridge.AuthPin) { cloudRevokeTestApply(world, sidecarId, pin) },
+		localCommit:       func(sidecarId Id, pin *bridge.AuthPin) { cloudRevokeTestApply(t, world, sidecarId, pin) },
 		confirmation: func(attempt CloudRevokeAttempt) (CloudRevokeAttempt, error) {
 			return receipt, receiptErr
 		},
@@ -323,11 +358,7 @@ func TestCloudRevokeWaitsForAppliedRevocation(t *testing.T) {
 	}
 	applied := world.apply(func(entry *SidecarAuthorityEntry) {
 		world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
-		entry.Signed = posts[0]
-		entry.Effects = []*SidecarAuthorityEffect{{
-			Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Body: posts[0].GetBody(),
-			Signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: world.selfId}},
-		}}
+		cloudRevokeTestEffect(entry, posts[0], world.selfId)
 	})
 	select {
 	case attempt := <-attempts:
@@ -340,26 +371,210 @@ func TestCloudRevokeWaitsForAppliedRevocation(t *testing.T) {
 	cloudRevokeTestPreview(t, world, true)
 }
 
+func TestCloudRevokeContinuesAfterAcknowledgementBeforeApply(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	attempts := make(chan CloudRevokeAttempt, 1)
+	local := newRevokeTestEffects()
+	t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: local,
+		remove: func(attempt CloudRevokeAttempt) error {
+			attempts <- attempt
+			return nil
+		},
+	}))
+	plan := cloudRevokeTestPreview(t, world, true)
+	revocation, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil)
+	if err != nil || revocation == nil || revocation.Entry == nil {
+		t.Fatalf("revocation = %+v, %v", revocation, err)
+	}
+	if calls, _ := local.snapshot(); !slices.Equal(calls, []string{"commit", "track"}) {
+		t.Fatalf("local effects at acknowledgement: %v", calls)
+	}
+	select {
+	case attempt := <-attempts:
+		t.Fatalf("cloud effect ran on an unverified acknowledgement: %+v", attempt)
+	default:
+	}
+	cloudRevokeTestApply(t, world, world.otherId, revocation.Entry)
+	select {
+	case attempt := <-attempts:
+		if attempt.SidecarId != world.otherId || attempt.RevokedAt != revocation.Entry.GetVersion() {
+			t.Fatalf("cloud effect used the wrong entry: %+v", attempt)
+		}
+	case <-cloudRevokeTestWait(t).Done():
+		t.Fatal("the later verified apply did not continue the original act")
+	}
+	if calls, _ := local.snapshot(); !slices.Equal(calls, []string{"commit", "track"}) {
+		t.Fatalf("the later apply repeated local effects: %v", calls)
+	}
+}
+
+func TestCloudRevokeKeepsApplyBeforeLostReply(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	attempts := make(chan CloudRevokeAttempt, 1)
+	local := newRevokeTestEffects()
+	t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: local,
+		remove: func(attempt CloudRevokeAttempt) error {
+			attempts <- attempt
+			return nil
+		},
+	}))
+	var applied *SidecarAuthorityEntry
+	api, err := newSidecarApi(world.sidecar.settings, &cloudRevokeTestTransport{
+		delta: world.deltaApi,
+		before: func() {
+			posts := world.posted(t)
+			applied = world.apply(func(entry *SidecarAuthorityEntry) {
+				world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
+				cloudRevokeTestEffect(entry, posts[0], world.selfId)
+			})
+			if calls, _ := local.snapshot(); len(calls) != 0 {
+				t.Fatalf("local effects ran before the post's outcome: %v", calls)
+			}
+		},
+	}, world.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt("a-synthetic-token-for-the-lost-reply-fixture")
+	world.sidecar.sidecarApi = api
+	world.deltaApi.answers = []string{"lost"}
+	plan := cloudRevokeTestPreview(t, world, true)
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("the HTTP reply was scripted to be lost: %v", err)
+	}
+	select {
+	case attempt := <-attempts:
+		if applied == nil || attempt.RevokedAt != applied.Pin.GetVersion() || len(world.deltaApi.postsSoFar()) != 1 {
+			t.Fatalf("early applied attempt required another post or used a different entry: %+v", attempt)
+		}
+	case <-cloudRevokeTestWait(t).Done():
+		t.Fatal("the early apply was lost with the POST reply")
+	}
+	if calls, _ := local.snapshot(); !slices.Equal(calls, []string{"commit", "track"}) {
+		t.Fatalf("local effects did not finish before the cloud effect: %v", calls)
+	}
+}
+
+func TestCloudRevokeKeepsExactWatchAfterDifferentStatement(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	standing := world.n
+	world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = standing })
+	attempts := make(chan CloudRevokeAttempt, 1)
+	local := newRevokeTestEffects()
+	t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: local,
+		remove: func(attempt CloudRevokeAttempt) error {
+			attempts <- attempt
+			return nil
+		},
+	}))
+	plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeCompromise, time.Time{}, standing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.deltaApi.answers = []string{"lost"}
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("expected the exact act to be pending: %v", err)
+	}
+	exact := world.posted(t)[0]
+	statement := &bridge.SidecarRevoke{}
+	postedBody(t, exact, statement)
+	statement.Header.Nonce[0] ^= 0x80
+	otherBody, err := proto.MarshalOptions{Deterministic: true}.Marshal(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := world.sidecar.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, otherBody, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := world.apply(func(entry *SidecarAuthorityEntry) { cloudRevokeTestEffect(entry, other, world.selfId) })
+	select {
+	case <-local.done:
+	case <-cloudRevokeTestWait(t).Done():
+		t.Fatal("the same-target entry did not run the existing local effects")
+	}
+	select {
+	case attempt := <-attempts:
+		t.Fatalf("a different body ran the cloud effect: %+v", attempt)
+	default:
+	}
+	world.apply(func(entry *SidecarAuthorityEntry) { cloudRevokeTestEffect(entry, exact, world.selfId) })
+	select {
+	case attempt := <-attempts:
+		if attempt.RevokedAt != standing {
+			t.Fatalf("the exact effect moved the standing revocation: %+v", attempt)
+		}
+	case <-cloudRevokeTestWait(t).Done():
+		t.Fatal("the same-target entry consumed the exact cloud watch")
+	}
+	if calls, positions := local.snapshot(); !slices.Equal(calls, []string{"commit", "track"}) ||
+		!slices.Equal(positions, []uint64{earlier.Pin.GetVersion()}) {
+		t.Fatalf("the cloud continuation changed local effects: %v at %v", calls, positions)
+	}
+}
+
+func TestCloudRevokeSurvivesReconcileIdentityRefresh(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = world.n })
+	var calls int
+	t.Cleanup(world.sidecar.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: newRevokeTestEffects(),
+		remove: func(attempt CloudRevokeAttempt) error {
+			calls++
+			return nil
+		},
+	}))
+	plan := cloudRevokeTestPreview(t, world, true)
+	identity := func() *SidecarIdentity {
+		world.sidecar.stateLock.Lock()
+		defer world.sidecar.stateLock.Unlock()
+		identity := world.sidecar.identity
+		world.sidecar.generation = &sidecarGeneration{generation: identity.Generation}
+		return identity
+	}()
+	world.sidecar.reconcileOpen()
+	if current := world.sidecar.cloudRevokeEnrollmentSnapshot().identity; current == identity || current == nil {
+		t.Fatal("the stock reconciliation did not reload the committed identity")
+	}
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil || calls != 1 {
+		t.Fatalf("same-binding refresh invalidated the plan or effect: %v with %d calls", err, calls)
+	}
+	cloudRevokeTestPreview(t, world, true)
+	func() {
+		world.sidecar.stateLock.Lock()
+		defer world.sidecar.stateLock.Unlock()
+		network := *world.sidecar.networkId
+		world.sidecar.networkId = &network
+	}()
+	cloudRevokeTestPreview(t, world, false)
+}
+
 // A post's acknowledgement cannot authorize cloud cleanup without the original authority's matching standing row.
 func TestCloudRevokeRequiresVerifiedStandingTarget(t *testing.T) {
-	for _, scenario := range []string{"no authority", "no target", "different standing position", "unapplied acknowledgement", "different verified pin"} {
+	for _, scenario := range []string{"no authority", "no target", "different standing position", "unapplied acknowledgement", "different verified pin", "refused generation"} {
 		world := newCloudRevokeTestWorld(t)
 		var calls int
 		effects := &cloudRevokeTestEffects{
 			revokeTestEffects: newRevokeTestEffects(),
 			localCommit: func(sidecarId Id, pin *bridge.AuthPin) {
+				if scenario != "unapplied acknowledgement" {
+					cloudRevokeTestApply(t, world, sidecarId, pin)
+				}
 				switch scenario {
 				case "no authority":
 					t.Cleanup(world.sidecar.InstallAuthority(nil))
 				case "no target":
 					world.authority.edit(func() { delete(world.authority.sidecars, sidecarId) })
-					world.authority.apply(&SidecarAuthorityEntry{Pin: pin, Applied: true})
 				case "different standing position":
-					cloudRevokeTestApply(world, sidecarId, pin)
 					world.editRow(sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt-- })
 				case "different verified pin":
 					otherPin := &bridge.AuthPin{Version: pin.GetVersion(), Chain: countingBytes(0x50, 32)}
-					cloudRevokeTestApply(world, sidecarId, otherPin)
+					world.authority.apply(&SidecarAuthorityEntry{Pin: otherPin, Applied: true})
+				case "refused generation":
+					world.sidecar.generationRefused(world.sidecar.currentIdentity().Generation)
 				}
 			},
 			remove: func(attempt CloudRevokeAttempt) error {
@@ -395,6 +610,7 @@ func TestCloudRevokeRePairKeepsOriginalScope(t *testing.T) {
 	original := &cloudRevokeTestEffects{
 		revokeTestEffects: newRevokeTestEffects(),
 		localCommit: func(sidecarId Id, pin *bridge.AuthPin) {
+			cloudRevokeTestApply(t, world, sidecarId, pin)
 			identity := world.sidecar.currentIdentity()
 			identity.NetworkId, identity.ClientId = NewId(), NewId()
 			identity.Generation++
@@ -405,7 +621,8 @@ func TestCloudRevokeRePairKeepsOriginalScope(t *testing.T) {
 			world.admit(world.otherId, world.memberId, 7)
 			world.authority.edit(func() { world.authority.consents[[2]Id{world.selfId, world.memberId}] = true })
 			replacementPin := &bridge.AuthPin{Version: pin.GetVersion() + 1, Chain: countingBytes(0x70, 32)}
-			cloudRevokeTestApply(world, sidecarId, replacementPin)
+			world.editRow(sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = replacementPin.GetVersion() })
+			world.authority.apply(&SidecarAuthorityEntry{Pin: replacementPin, Applied: true})
 			cloudRevokeTestInstallAuthority(t, world)
 			cloudRevokeTestPreview(t, world, false)
 			t.Cleanup(world.sidecar.InstallRevokeEffects(replacement))
@@ -473,12 +690,12 @@ func TestCloudRevokeDelayedEffectKeepsOriginalScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	unrelated.Body = body
-	if got := watches[0].cloud.applied(authority, entry, &unrelated); got.scope.enrollment != nil {
+	if got := watches[0].cloud.applied(authority, entry, &unrelated); got.scope.enrollment.identity != nil {
 		t.Fatal("watch accepted a different statement")
 	}
 
 	cloud := watches[0].cloud.applied(authority, entry, effect)
-	if cloud.scope.enrollment == nil {
+	if cloud.scope.enrollment.identity == nil {
 		t.Fatal("watch lost the exact statement's original enrollment")
 	}
 	identity := world.sidecar.currentIdentity()
@@ -487,7 +704,7 @@ func TestCloudRevokeDelayedEffectKeepsOriginalScope(t *testing.T) {
 	cloudRevokeTestEnroll(t, world.sidecar, identity)
 	t.Cleanup(world.sidecar.InstallAuthority(nil))
 	t.Cleanup(world.sidecar.InstallRevokeEffects(effects))
-	world.sidecar.runRevokeEffects(t.Context(), world.otherId, entry.Pin, cloud)
+	world.sidecar.runCloudRevoke(t.Context(), cloud, entry.Pin)
 	if calls != 0 {
 		t.Fatal("a late callback dispatched to the replacement enrollment")
 	}
