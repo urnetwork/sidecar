@@ -175,7 +175,7 @@ func NewBridgeShareNet(t AdmissionT, net *Net, settings *BridgeShareNetSettings)
 		ShareId:            sidecar.NewId(),
 		readerClientIds:    map[sidecar.Id]connect.Id{},
 	}
-	shareSeed := make([]byte, ed25519.SeedSize)
+	shareSeed := make([]byte, bridge.SigningSeedByteCount)
 	rand.Read(shareSeed)
 	self.shareKey = ed25519.NewKeyFromSeed(shareSeed)
 	self.HostDevice = self.X.AddDevice("share host")
@@ -406,7 +406,7 @@ func (self *BridgeShareNet) activate() {
 	decision := &bridge.Signed{
 		Body:      decisionBody,
 		SignerId:  approver.SidecarId.Bytes(),
-		Signature: ed25519.Sign(approver.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decisionBody)),
+		Signature: SigningKeyOf(approver.Key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decisionBody),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}
 	grantId := sidecar.AclGrantId(requestId, payloadSha256)

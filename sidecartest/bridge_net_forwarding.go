@@ -97,7 +97,7 @@ func bridgeNetGkmSign(device *AdmissionDevice) sidecar.GkmSignFunction {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  device.SidecarId.Bytes(),
-			Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -196,7 +196,7 @@ func (self *bridgeNetForwarderKeys) Delegation() ([sha256.Size]byte, ed25519.Pub
 }
 
 func (self *bridgeNetForwarderKeys) Sign(message []byte) ([]byte, error) {
-	return ed25519.Sign(self.forwarding.Key, message), nil
+	return SigningKeyOf(self.forwarding.Key).SignMessage(message), nil
 }
 
 func (self *bridgeNetForwarderKeys) ReaderKeys() ([]sidecar.ForwarderReaderKey, error) {
