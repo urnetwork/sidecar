@@ -68,7 +68,7 @@ func BridgeFixtureMemberId(seed byte) []byte {
 
 // The synthetic identity key a seed stands for.
 func BridgeFixtureIdentityKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureKeyMark, seed, ed25519.SeedSize))
+	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureKeyMark, seed, bridge.SigningSeedByteCount))
 }
 
 // The synthetic route_id, map_id and grant_id a seed stands for, 32 bytes each.
@@ -96,7 +96,7 @@ func BridgeFixtureNetworkId(seed byte) []byte {
 
 // The synthetic ShareKey a seed stands for, which a share's pin names and its certs are signed by.
 func BridgeFixtureShareKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureShareKeyMark, seed, ed25519.SeedSize))
+	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureShareKeyMark, seed, bridge.SigningSeedByteCount))
 }
 
 // A device's rules as a literal. See the file's comment.

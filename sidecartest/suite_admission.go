@@ -245,7 +245,7 @@ type AdmissionRecoveryKey struct {
 
 // The key's hash, as rows and a RecoveryBind name it.
 func (self *AdmissionRecoveryKey) Sha256() []byte {
-	digest := sha256.Sum256(self.Key.Public().(ed25519.PublicKey))
+	digest := bridge.SigningPublicKeyHash(self.Key.Public().(ed25519.PublicKey))
 	return digest[:]
 }
 
@@ -520,7 +520,7 @@ func (self *AdmissionNet) signFunction(device *AdmissionDevice) sidecar.ConfigSi
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  device.SidecarId.Bytes(),
-			Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -710,7 +710,7 @@ func (self *AdmissionNet) SignedBy(device *AdmissionDevice, signedType bridge.Si
 	return &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
 }
@@ -730,7 +730,7 @@ func (self *AdmissionNet) SignByRecovery(key *AdmissionRecoveryKey, signedType b
 		Body:      bodyBytes,
 		SignerId:  key.MemberId.Bytes(),
 		KeyId:     bytes.Clone(key.Key.Public().(ed25519.PublicKey)),
-		Signature: ed25519.Sign(key.Key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(key.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }
@@ -741,12 +741,12 @@ func (self *AdmissionNet) SignByDelegation(delegation *AdmissionDelegation, sign
 	self.t.Helper()
 	bodyBytes := self.marshal(body)
 	purpose, _ := sidecar.ConfigStatementPurpose(signedType)
-	keySha256 := sha256.Sum256(delegation.Key.Public().(ed25519.PublicKey))
+	keySha256 := bridge.SigningPublicKeyHash(delegation.Key.Public().(ed25519.PublicKey))
 	return self.marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  bytes.Clone(delegation.Id),
 		KeyId:     keySha256[:],
-		Signature: ed25519.Sign(delegation.Key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(delegation.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }
@@ -2536,7 +2536,7 @@ func (self *AdmissionNet) RegisterPresenceKey(device *AdmissionDevice, key *Fixt
 	signed := &bridge.Signed{
 		Body:      body,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_KEY_REGISTER, body)),
+		Signature: SigningKeyOf(device.Key).Sign(purpose, bridge.SignedType_SIGNED_KEY_REGISTER, body),
 		Type:      uint32(bridge.SignedType_SIGNED_KEY_REGISTER),
 	}
 	if countersigner != nil {
