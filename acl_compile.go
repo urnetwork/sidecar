@@ -51,11 +51,13 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -188,6 +190,97 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	input.AuthFeatures = AuthFeature(settings.GetAuthFeatures())
 	input.head = head
 	return input, nil
+}
+
+// The independent bound on ordinary tag IDs in an implicit admission inventory.
+const aclImplicitAdmissionTagLimit = 4096
+
+// The reviewed table, its eligible ordinary IDs, and the commitment covering all its bytes.
+type aclImplicitTagInventory struct {
+	table           *protocol.ConfigAtomTable
+	admissionTagIds []Id
+	commitment      [sha256.Size]byte
+}
+
+// Existing namespaces verified by the caller before reading an implicit admission inventory.
+type aclImplicitTagNamespaces struct {
+	// Signed group IDs, unrelated selectors, and claims without a verified name binding.
+	foreignIds map[Id]struct{}
+	// Existing reserved names verified to denote the same selector. A claim proves an ID,
+	// so an enclave name must also derive that ID before this map can carry the name.
+	reservedTagNames map[Id]string
+}
+
+// Reads the exact tags file from a validated head for an implicit admission inventory.
+func aclReadImplicitTagInventory(networkId Id, present bool, raw []byte, namespaces aclImplicitTagNamespaces) (*aclImplicitTagInventory, error) {
+	if !present && len(raw) != 0 {
+		return nil, aclCompileRefusal("an absent tags file has bytes")
+	}
+	table := &protocol.ConfigAtomTable{}
+	if err := proto.Unmarshal(raw, table); err != nil {
+		return nil, aclCompileRefusal("the tags file is not a tag table")
+	}
+	if len(table.ProtoReflect().GetUnknown()) != 0 {
+		return nil, aclCompileRefusal("the tag table has an unknown field")
+	}
+	canonical, err := proto.MarshalOptions{Deterministic: true}.Marshal(table)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return nil, aclCompileRefusal("the tag table is not canonically encoded")
+	}
+
+	inventory := &aclImplicitTagInventory{table: table}
+	seenIds := map[Id]struct{}{}
+	wildcardAtom, enclaveAtom := aclNetworkWildcardAtom(), EnclaveTagAtom()
+	previousName := ""
+	for i, entry := range table.GetAtoms() {
+		if len(entry.ProtoReflect().GetUnknown()) != 0 {
+			return nil, aclCompileRefusal("tags[%d] has an unknown field", i)
+		}
+		name := entry.GetName()
+		if _, err := parseAclSelector("tag:"+name, aclPositionSrc); err != nil {
+			return nil, aclCompileRefusal("tags[%d] has a malformed tag name", i)
+		}
+		if i != 0 && name <= previousName {
+			return nil, aclCompileRefusal("tags[%d] repeats or is out of name order", i)
+		}
+		previousName = name
+		atomId, err := IdFromBytes(entry.GetAtomId())
+		if err != nil || aclAtomHasAutogroupForm(atomId) {
+			return nil, aclCompileRefusal("tags[%d] has an invalid atom id", i)
+		}
+		if _, seen := seenIds[atomId]; seen {
+			return nil, aclCompileRefusal("tags[%d] repeats an atom id", i)
+		}
+		seenIds[atomId] = struct{}{}
+		reserved := name == aclMailIndexerTag || name == "enclave" || strings.HasPrefix(name, "enclave-")
+		if _, foreign := namespaces.foreignIds[atomId]; foreign || atomId == wildcardAtom || (atomId == enclaveAtom && name != "enclave") {
+			return nil, aclCompileRefusal("tags[%d] conflicts with another selector's atom id", i)
+		}
+		if reservedName, occupied := namespaces.reservedTagNames[atomId]; occupied && (!reserved || name != reservedName) {
+			return nil, aclCompileRefusal("tags[%d] conflicts with a reserved tag's atom id", i)
+		}
+		if reserved {
+			continue
+		}
+		if len(inventory.admissionTagIds) == aclImplicitAdmissionTagLimit {
+			return nil, aclCompileRefusal("the tag table exceeds %d implicit admission IDs", aclImplicitAdmissionTagLimit)
+		}
+		inventory.admissionTagIds = append(inventory.admissionTagIds, atomId)
+	}
+	slices.SortFunc(inventory.admissionTagIds, Id.Cmp)
+
+	data := append([]byte("urnetwork-sidecar-v1/implicit-tag-inventory\x00"), networkId[:]...)
+	presence := byte(0)
+	if present {
+		presence = 1
+	}
+	data = append(data, presence)
+	data = binary.BigEndian.AppendUint64(data, uint64(len(raw)))
+	hash := sha256.New()
+	hash.Write(data)
+	hash.Write(raw)
+	inventory.commitment = [sha256.Size]byte(hash.Sum(nil))
+	return inventory, nil
 }
 
 // The newest ConfigRecord time in a head's folds, 0 for a head with none: from what the head keeps of each fold.
