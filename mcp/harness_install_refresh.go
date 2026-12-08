@@ -41,10 +41,10 @@ type HarnessSkillStatus struct {
 	Missing []string
 }
 
-// InspectHarnessSkills observes adapter-owned paths under home. Canonical seal files identify project scopes and can
-// supply a historical hash. Home locations can also be checked directly for recognized plain skill files. A harness
-// whose install writes the same skills into more than one directory (harnessSkillDirectories) has a row per copy, each
-// naming its directory, so a copy edited or removed apart from the other is reported as such.
+// Observes adapter-owned paths under home. Canonical seal files identify project scopes and can supply a historical
+// hash. Home locations can also be checked directly for recognized plain skill files. A harness whose install writes
+// the same skills into more than one directory (harnessSkillDirectories) has a row per copy, each naming its
+// directory, so a copy edited or removed apart from the other is reported as such.
 func InspectHarnessSkills(ctx context.Context, home string, executable string, stateDirectory string, ingest *sidecar.SidecarIngestSettings) []HarnessSkillStatus {
 	if ctx.Err() != nil || ingest == nil || ingest.HarnessConfigByteCount <= 0 || !filepath.IsAbs(home) {
 		return nil
