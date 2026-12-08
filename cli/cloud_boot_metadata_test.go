@@ -308,6 +308,12 @@ func TestCloudBootMetadataRefusesMalformedAnchors(t *testing.T) {
 		{"signing seed", func(bundle *protocol.AuthKeyBundle) { bundle.DelegationSigningSeed = bytes.Repeat([]byte{4}, 32) }},
 		{"reader seed", func(bundle *protocol.AuthKeyBundle) { bundle.DelegationReaderSeed = bytes.Repeat([]byte{5}, 32) }},
 		{"delegation tag", func(bundle *protocol.AuthKeyBundle) { bundle.TagIds = [][]byte{bytes.Repeat([]byte{6}, 16)} }},
+		{"conflicting head versions", func(bundle *protocol.AuthKeyBundle) {
+			bundle.Head.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 9))
+		}},
+		{"conflicting head chains", func(bundle *protocol.AuthKeyBundle) {
+			bundle.Head.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 2, protowire.BytesType), bytes.Repeat([]byte{9}, 32)))
+		}},
 		{"unknown head field", func(bundle *protocol.AuthKeyBundle) {
 			bundle.Head.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 9, protowire.VarintType), 1))
 		}},

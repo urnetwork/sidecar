@@ -180,14 +180,21 @@ func parseCloudBootMetadataInvite(content []byte, settings *sidecar.AuthKeySetti
 		default:
 			return nil, errCloudBootMetadataInvite
 		}
-		valueByteCount := protowire.ConsumeFieldValue(number, wireType, remaining[tagByteCount:])
+		value := remaining[tagByteCount:]
+		valueByteCount := protowire.ConsumeFieldValue(number, wireType, value)
 		field := uint16(1) << number
 		if valueByteCount < 0 || seen&field != 0 {
 			return nil, errCloudBootMetadataInvite
 		}
-		if number == 1 {
-			version, _ := protowire.ConsumeVarint(remaining[tagByteCount:])
+		switch number {
+		case 1:
+			version, _ := protowire.ConsumeVarint(value)
 			if version != cloudBootInviteBundleVersion {
+				return nil, errCloudBootMetadataInvite
+			}
+		case 3:
+			head, _ := protowire.ConsumeBytes(value)
+			if !validCloudBootMetadataHeadFields(head) {
 				return nil, errCloudBootMetadataInvite
 			}
 		}
@@ -227,6 +234,30 @@ func parseCloudBootMetadataInvite(content []byte, settings *sidecar.AuthKeySetti
 		},
 		holderSidecarId: holderSidecarId,
 	}, nil
+}
+
+// Checks the pin before protobuf decoding can collapse repeated versions or chains.
+func validCloudBootMetadataHeadFields(encoded []byte) bool {
+	var seen uint8
+	for len(encoded) > 0 {
+		number, wireType, tagByteCount := protowire.ConsumeTag(encoded)
+		switch {
+		case tagByteCount < 0:
+			return false
+		case number == 1 && wireType == protowire.VarintType:
+		case number == 2 && wireType == protowire.BytesType:
+		default:
+			return false
+		}
+		valueByteCount := protowire.ConsumeFieldValue(number, wireType, encoded[tagByteCount:])
+		field := uint8(1) << number
+		if valueByteCount < 0 || seen&field != 0 {
+			return false
+		}
+		seen |= field
+		encoded = encoded[tagByteCount+valueByteCount:]
+	}
+	return seen == (1<<1 | 1<<2)
 }
 
 // Reads a bounded response from one of the fixed metadata paths. Errors never retain headers or bodies.
