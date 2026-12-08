@@ -227,7 +227,8 @@ func (self *fs131World) intact() Invariant {
 	})
 }
 
-// api never hears of the held store: no stored bytes and no over-limit entry for its network.
+// api never hears of the held store: no stored bytes and no over-limit entry for its network, a downgrade's grace
+// (storage-tiers-server's GraceNetworks, §20.7) included.
 func (self *fs131World) apiNamesNothing(ctx context.Context, net *Net) error {
 	quota := net.Fakes().Quota
 	if delta := quota.StoredDelta(self.network()); delta != 0 {
@@ -237,7 +238,8 @@ func (self *fs131World) apiNamesNothing(ctx context.Context, net *Net) error {
 	if err != nil {
 		return err
 	}
-	if overLimit.StorageNetworkIdRefusals[self.network()] != nil || overLimit.SpentNetworkIdRefusals[self.network()] != nil {
+	if overLimit.StorageNetworkIdRefusals[self.network()] != nil || overLimit.SpentNetworkIdRefusals[self.network()] != nil ||
+		overLimit.GraceNetworks[self.network()] != nil {
 		return errors.New("api's over-limit list names the held store's network")
 	}
 	return nil
