@@ -80,12 +80,38 @@ func (self *harnessModeTestJournal) entries(runId Id, entryType HarnessPiEntryTy
 	return entries
 }
 
-// A Harness on the signed-policy fixture's router through a Sidecar, the session journal and a few file and plan tools.
+// The run's nodes in journal order, as a restart reads them back.
+func (self *harnessModeTestJournal) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	nodes := []*HarnessJournalNode{}
+	for _, node := range self.nodes {
+		if node.RunId == runId {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes, nil
+}
+
+// Gives a restart's nodes back to the session journal.
+func (self *harnessModeTestJournal) Reopened(ctx context.Context, runId Id, nodes []*HarnessJournalNode) error {
+	reopener, ok := self.HarnessContextJournal.(harnessJournalReopener)
+	if !ok {
+		return nil
+	}
+	return reopener.Reopened(ctx, runId, nodes)
+}
+
+// A Harness on the signed-policy fixture's router through a Sidecar, the session journal and a few file and plan
+// tools, with an open-run registry a restart reads.
 type harnessModeTestWorld struct {
 	check    *testInferCheckWorld
 	measured *ComputePolicy
 	router   *harnessModeTestRouter
 	journal  *harnessModeTestJournal
+	runs     HarnessRunStore
+	tools    map[string]*HarnessToolSpec
+	openRuns *harnessTestOpenRuns
 	harness  *Harness
 }
 
@@ -125,15 +151,18 @@ func newHarnessModeTestWorld(t *testing.T) *harnessModeTestWorld {
 		}
 		tools[name] = spec
 	}
+	openRuns := newHarnessTestOpenRuns()
 	harness, err := NewHarness(&HarnessArgs{
 		Router: router, Journal: journal, Runs: runs, Skill: &harnessTestSkill{text: harnessModeTestSkillText},
 		Clock: newHarnessTestClock(), Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
+		OpenRuns: openRuns, RunReader: journal,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(harness.Close)
-	return &harnessModeTestWorld{check: check, measured: measured, router: router, journal: journal, harness: harness}
+	return &harnessModeTestWorld{check: check, measured: measured, router: router, journal: journal, runs: runs, tools: tools,
+		openRuns: openRuns, harness: harness}
 }
 
 // An agent on model with a budget.
@@ -487,5 +516,51 @@ func TestHarnessModeThroughTheDaemonMethods(t *testing.T) {
 	}
 	if system, _ := harnessModeTestRequest(t, calls[1].Request); system != lean.saltLine+"\n"+harnessModeTestSkillText {
 		t.Fatalf("the retry's prompt:\n%s", system)
+	}
+}
+
+// A restarted Harness takes a lean run up in the mode its record names, though the signed policy measures no mode
+// for the model since: the reopened agent is lean with the lean tools, and its next call records the policy's change
+// to guided before it sends the guided prompt on the replacement's pin.
+func TestHarnessModeReopenTakesTheRecordedMode(t *testing.T) {
+	world := newHarnessModeTestWorld(t)
+	agent := world.agent(t, harnessModeTestLeanModel)
+	world.prompt(t, agent, "Name a color.")
+	if runs, _ := world.openRuns.List(); len(runs) != 1 {
+		t.Fatalf("the registry holds %d runs", len(runs))
+	}
+	replacement := testInferHarnessModeReplacement(t)
+	world.check.policy.setPolicy(replacement, nil)
+
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	again := reopened[0].(*harnessAgent)
+	if again.Run().Id() != agent.Run().Id() || !again.leanMode() || again.canRemindWorkPlan() {
+		t.Fatal("the reopened run did not take its recorded lean mode")
+	}
+	if want := []string{"read", "ls", "grep", AgentToolWorkPlan}; !slices.Equal(again.toolSet.names, want) {
+		t.Fatalf("the reopened lean tools: %v", again.toolSet.names)
+	}
+	world.prompt(t, again, "Name a shape.")
+	calls := world.check.direct.called()
+	if len(calls) != 2 || calls[1].Policy != replacement || calls[1].Entry.HarnessMode != HarnessModeGuided {
+		t.Fatalf("%d provider calls", len(calls))
+	}
+	if system, _ := harnessModeTestRequest(t, calls[1].Request); system != again.saltLine+"\n"+harnessModeTestSkillText {
+		t.Fatalf("the reopened run's guided prompt:\n%s", system)
+	}
+	changes := world.journal.entries(agent.Run().Id(), HarnessPiEntryModelChange)
+	if len(changes) != 2 || changes[1].object.str("changedBy") != HarnessModelChangedByPolicy ||
+		harnessModelChangeMode(changes[1]) != HarnessModeGuided || again.leanMode() {
+		t.Fatalf("%d model changes after the reopened call", len(changes))
 	}
 }
