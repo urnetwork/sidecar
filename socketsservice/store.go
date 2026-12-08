@@ -313,3 +313,15 @@ func SocketRemovalAllowed(cause SocketRemoveCause, position uint64) bool {
 func SocketPairNameKey(nameKey []byte) bool {
 	return bytes.HasPrefix(nameKey, []byte("tls/")) || bytes.HasPrefix(nameKey, []byte("smtp/"))
 }
+
+// What a store offers for POST /socket/listeners (§9.6's listeners list; D-SOCK-21, D-SOCK-22), beside SocketStore:
+// optional, so a store without it leaves the route answering unavailable, failing closed. server's model store
+// implements it on the group's hash (storage-sockets-server), and FakeSocketStore stands in for it, both held to one
+// answer by sidecartest.RunSocketStoreSuite's listeners cases.
+type SocketListenersStore interface {
+	// One page of a group's live leases, (networkId, nameKey), from cursor, "" first: the order a scan of the group's
+	// hash gives (HSCAN), each lease at most once a listing, an expired lease never, as ListListeners reads them. The
+	// next cursor comes back, "" once done; count bounds what one call examines, so a page may come back short or
+	// empty with a cursor. A cursor no page gave is ErrSocketStoreRequest.
+	ListListenerPage(ctx context.Context, networkId connect.Id, nameKey []byte, cursor string, count int) ([]*SocketStoreListener, string, error)
+}
