@@ -39,7 +39,7 @@ type bindingVector struct {
 
 // Fixed synthetic seeds: identity 0x11.., ClientKey 0x51...
 func testBindingSeeds() ([]byte, []byte) {
-	return countingBytes(0x11, ed25519.SeedSize), countingBytes(0x51, ed25519.SeedSize)
+	return countingBytes(0x11, bridge.SigningSeedByteCount), countingBytes(0x51, ed25519.SeedSize)
 }
 
 // A binding of generation 1 with fixed synthetic ids and time.
@@ -103,7 +103,7 @@ func TestBindingVerifiesBothSignatures(t *testing.T) {
 		binding.Generation != 1 || !binding.IssuedAt.Equal(want.IssuedAt) {
 		t.Errorf("fields differ: %+v", binding)
 	}
-	if !bytes.Equal(binding.IdentityPublicKey, ed25519.NewKeyFromSeed(identitySeed).Public().(ed25519.PublicKey)) ||
+	if !bytes.Equal(binding.IdentityPublicKey, testIdentitySigningKey(t, identitySeed).PublicKey()) ||
 		!bytes.Equal(binding.ClientPublicKey, ed25519.NewKeyFromSeed(clientKeySeed).Public().(ed25519.PublicKey)) {
 		t.Error("public keys differ")
 	}
@@ -114,7 +114,7 @@ func TestBindingVerifiesBothSignatures(t *testing.T) {
 func TestBindingRefusesEitherSignatureAlone(t *testing.T) {
 	signed, body := splitTestBinding(t, testSignedBinding(t))
 	identitySeed, clientKeySeed := testBindingSeeds()
-	otherKey := ed25519.NewKeyFromSeed(countingBytes(0x91, ed25519.SeedSize))
+	otherKey := testIdentitySigningKey(t, countingBytes(0x91, bridge.SigningSeedByteCount))
 	signWith := func(seed []byte, purpose string) []byte {
 		return ed25519.Sign(ed25519.NewKeyFromSeed(seed), bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body))
 	}
@@ -127,7 +127,7 @@ func TestBindingRefusesEitherSignatureAlone(t *testing.T) {
 		// the right keys under each other's purposes
 		{Body: signed.Body, ClientSignature: signWith(clientKeySeed, sidecarBindingIdentityPurpose), IdentitySignature: signWith(identitySeed, sidecarBindingClientPurpose)},
 		{Body: signed.Body, ClientSignature: signed.ClientSignature,
-			IdentitySignature: ed25519.Sign(otherKey, bridge.SignedBytes(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body))},
+			IdentitySignature: otherKey.Sign(sidecarBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.Body)},
 	}
 	for i, c := range cases {
 		if _, err := VerifySidecarIdentityBinding(marshalCanonical(t, c)); !errors.Is(err, ErrSidecarBindingInvalid) {
@@ -135,7 +135,7 @@ func TestBindingRefusesEitherSignatureAlone(t *testing.T) {
 		}
 	}
 	// a body naming another identity key than the one that signed it
-	body.IdentityPublicKey = otherKey.Public().(ed25519.PublicKey)
+	body.IdentityPublicKey = otherKey.PublicKey()
 	swapped := &bridge.SignedSidecarIdentityBinding{Body: marshalCanonical(t, body), ClientSignature: signed.ClientSignature, IdentitySignature: signed.IdentitySignature}
 	if _, err := VerifySidecarIdentityBinding(marshalCanonical(t, swapped)); !errors.Is(err, ErrSidecarBindingInvalid) {
 		t.Errorf("a body with another key: %v", err)

@@ -11,7 +11,6 @@ package device_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"net/netip"
 	"slices"
@@ -73,7 +72,7 @@ func newListenersEgressTest(t *testing.T, state device.PostureState, rulesBytes 
 	for _, seed := range []byte{egressTestUntagged, egressTestTagged} {
 		bridgeState.Identities = append(bridgeState.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(seed),
-			IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(seed).Public().(ed25519.PublicKey),
+			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey(),
 		})
 	}
 	self := &egressTest{
