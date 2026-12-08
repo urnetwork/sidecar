@@ -24,7 +24,6 @@ package device
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -74,7 +73,7 @@ type postureSidecarRow struct {
 
 // The row's facts, or false for a row with no usable id or identity key, which can sign nothing.
 func newPostureSidecarRow(row *bridge.SidecarRow) (*postureSidecarRow, bool) {
-	if len(row.GetSidecarId()) != postureIdByteCount || len(row.GetIdentityPublicKey()) != ed25519.PublicKeySize {
+	if len(row.GetSidecarId()) != postureIdByteCount || len(row.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount {
 		return nil, false
 	}
 	if alg := row.GetIdentityAlg(); alg != "" && alg != "ed25519" {
@@ -697,7 +696,7 @@ func (self *postureStatement) rowIds() [][postureIdByteCount]byte {
 // identityPublicKey: the sidecar's own sign-out, the one input that wipes a posture (plan-SDK-pending-sidecar-id).
 // Another sidecar's sign-out, or an admin's revocation of this one, is not.
 func (self *postureStatement) ownSignOut(networkId []byte, sidecarId []byte, identityPublicKey []byte) bool {
-	if self.sidecarRevoke == nil || len(sidecarId) != postureIdByteCount || len(identityPublicKey) != ed25519.PublicKeySize {
+	if self.sidecarRevoke == nil || len(sidecarId) != postureIdByteCount || len(identityPublicKey) != bridge.SigningPublicKeyByteCount {
 		return false
 	}
 	if !bytes.Equal(self.sidecarRevoke.GetSidecarId(), sidecarId) || !bytes.Equal(self.signerId[:], sidecarId) ||
@@ -705,7 +704,7 @@ func (self *postureStatement) ownSignOut(networkId []byte, sidecarId []byte, ide
 		return false
 	}
 	return bridge.VerifySigned(self.signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
-		bridge.SignedKeyAlgEd25519, identityPublicKey) == nil
+		bridge.SignedKeyAlgSigning, identityPublicKey) == nil
 }
 
 // A Suspend signer's class (§8.8): owner or sponsor below admin.
@@ -820,7 +819,7 @@ func verifyPostureStatement(statement *postureStatement, n uint64, timeMs int64,
 		return nil, refused("a statement by no standing sidecar")
 	}
 	purpose := postureStatementPurposes[statement.signedType]
-	if err := bridge.VerifySigned(statement.signed, purpose, statement.signedType, bridge.SignedKeyAlgEd25519, signer.identityPublicKey); err != nil {
+	if err := bridge.VerifySigned(statement.signed, purpose, statement.signedType, bridge.SignedKeyAlgSigning, signer.identityPublicKey); err != nil {
 		return nil, refused("a statement whose signature does not verify: %v", err)
 	}
 	isSigner := func(id []byte) bool {
