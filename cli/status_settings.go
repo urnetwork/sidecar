@@ -161,7 +161,7 @@ func printUrRequiredHarnesses(cli *urCli, reply *urStatusSettingsReply) {
 		ids = append(ids, networkId.String())
 	}
 	for _, seal := range seals {
-		if seal.RecordRequired {
+		if _, known := mcp.HookAdapterFor(seal.Harness); !known || seal.RecordRequired {
 			continue
 		}
 		where := "your own files"

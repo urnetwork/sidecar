@@ -41,27 +41,28 @@
      ]
    },
    "hooks": {
-@@ -13,8 +29,127 @@
+@@ -12,6 +28,118 @@
+         "matcher": "Edit|Write",
          "hooks": [
            { "type": "command", "command": "/opt/fmt/bin/format-on-save" }
-         ]
++        ]
 +      },
 +      {
 +        "matcher": "*",
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
-       }
++      }
 +    ],
 +    "SessionStart": [
 +      {
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -71,7 +72,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -81,7 +82,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -92,7 +93,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -103,7 +104,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code",
++            "command": "/opt/ur/bin/ur hook claude",
 +            "timeout": 75
 +          }
 +        ]
@@ -114,7 +115,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -124,7 +125,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -134,7 +135,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -144,7 +145,7 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }
@@ -154,22 +155,11 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
-+        ]
-+      }
+         ]
+       }
      ]
-   },
--  "model": "sonnet"
-+  "model": "sonnet",
-+  "env": {
-+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:41234",
-+    "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer <telemetry token>",
-+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
-+    "OTEL_LOGS_EXPORTER": "otlp"
-+  }
- }
 --- /dev/null
 +++ b/$HOME/.claude/skills/sidecar/SKILL.md
 @@ -0,0 +1,45 @@

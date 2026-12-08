@@ -1,0 +1,21 @@
+{
+  "harness": "gemini",
+  "version": "docs-2026-12-01",
+  "pinned": "no Gemini CLI release named: the names DESIGN.md §16.7 gives Gemini CLI's hooks and the lane's reading of them (QD-1592, QD-1784), until a live run at a pinned release",
+  "schema": "DESIGN.md §16.7, Gemini CLI's row and paragraph; DESIGN-COMPUTE.md §7.12",
+  "read": "2026-12-01",
+  "recorded": "design",
+  "cwd": "/work/project",
+  "files": {
+    "src/main.go": "package main\n\nfunc main() {\n\tprintln(\"before\")\n}\n"
+  },
+  "gaps": [
+    "no_tool_id"
+  ],
+  "coverage": true,
+  "home": "/work/home",
+  "transcript": {
+    "path": "/work/home/.gemini/tmp/conf-gemini-0001/transcript.jsonl",
+    "content": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"publish the build status\"}}\n"
+  }
+}

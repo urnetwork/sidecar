@@ -165,7 +165,7 @@ func (self *restoreTestEnv) parse(harness string, payload []byte) *HookEvent {
 // A PreToolUse's holds, as the hook path runs them.
 func (self *restoreTestEnv) preToolUse(toolName string, toolUseId string, toolInput map[string]any) {
 	self.t.Helper()
-	event := self.parse("claude-code", self.claudePayload("PreToolUse", toolName, toolUseId, toolInput))
+	event := self.parse("claude", self.claudePayload("PreToolUse", toolName, toolUseId, toolInput))
 	if err := self.points.HookHolds()(context.Background(), self.network, self.networkId, self.runId, event); err != nil {
 		self.t.Fatalf("holds: %s", err)
 	}
@@ -175,7 +175,7 @@ func (self *restoreTestEnv) preToolUse(toolName string, toolUseId string, toolIn
 func (self *restoreTestEnv) postToolUse(toolName string, toolUseId string, toolInput map[string]any) *RestoreScan {
 	self.t.Helper()
 	payload := self.claudePayload("PostToolUse", toolName, toolUseId, toolInput)
-	event := self.parse("claude-code", payload)
+	event := self.parse("claude", payload)
 	scan, err := self.points.NoteEvent(context.Background(), self.network, self.networkId, self.runId, event, payload)
 	if err != nil {
 		self.t.Fatalf("note: %s", err)
@@ -433,7 +433,7 @@ func TestCursorReverseEdits(t *testing.T) {
 			{"old_string": "gamma", "new_string": "GAMMA"},
 		},
 	})
-	event := env.parse("cursor", payload)
+	event := env.parse("grok", payload)
 	if _, err := env.points.NoteEvent(context.Background(), env.network, env.networkId, env.runId, event, payload); err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestAmbiguousReverseIsUnknown(t *testing.T) {
 			"file_path":       filepath.Join(env.dir, "committed.txt"),
 			"edits":           []map[string]any{{"old_string": "a", "new_string": "X"}},
 		})
-		event := env.parse("cursor", payload)
+		event := env.parse("grok", payload)
 		if _, err := env.points.NoteEvent(context.Background(), env.network, env.networkId, env.runId, event, payload); err != nil {
 			t.Fatal(err)
 		}

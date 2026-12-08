@@ -259,6 +259,12 @@ type otlpValue struct {
 	StringValue *string          `json:"stringValue"`
 	IntValue    *json.RawMessage `json:"intValue"`
 	DoubleValue *float64         `json:"doubleValue"`
+	// Keep the other arms for type attribution without interpreting their contents.
+	BoolValue          *json.RawMessage `json:"boolValue"`
+	BytesValue         *json.RawMessage `json:"bytesValue"`
+	ArrayValue         *json.RawMessage `json:"arrayValue"`
+	KvlistValue        *json.RawMessage `json:"kvlistValue"`
+	ProfileStringIndex *json.RawMessage `json:"stringValueStrindex"`
 }
 
 func (self *otlpValue) text() string {
@@ -307,16 +313,22 @@ func otlpFirst(values map[string]*otlpValue, keys ...string) *otlpValue {
 	return nil
 }
 
-// The harness a resource's service.name names, "" for none ur hooks.
+// The harness named by a resource's service.name when its only populated AnyValue arm is a string.
 func otlpHarness(resource map[string]*otlpValue) string {
-	name := strings.ToLower(otlpFirst(resource, "service.name").text())
+	service := resource["service.name"]
+	if service == nil || service.StringValue == nil || service.IntValue != nil || service.DoubleValue != nil ||
+		service.BoolValue != nil || service.BytesValue != nil || service.ArrayValue != nil || service.KvlistValue != nil ||
+		service.ProfileStringIndex != nil {
+		return ""
+	}
+	name := strings.ToLower(*service.StringValue)
 	switch {
 	case strings.Contains(name, "claude"):
 		return claudeHookHarness
 	case strings.Contains(name, "codex"):
 		return codexHookHarness
-	case strings.Contains(name, "cursor"):
-		return cursorHookHarness
+	case strings.Contains(name, "cursor") || strings.Contains(name, "grok"):
+		return grokHookHarness
 	}
 	return ""
 }

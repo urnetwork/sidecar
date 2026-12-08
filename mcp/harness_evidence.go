@@ -6,7 +6,7 @@
 // (record_harness.go), which app hosts link without this package.
 //
 //	note   every hook event passes the store once its capture has written it: a PermissionRequest of Claude Code
-//	       or Codex, or Cursor's beforeMCPExecution that `ur hook cursor` answered ask, of one of ur's tools, is kept
+//	       or Codex, or Grok Build's beforeMCPExecution that `ur hook grok` answered ask, of one of ur's tools, is kept
 //	       with its run, tool, the SHA-256 of its arguments' RFC 8785 form, its time and permission mode, and the leaf
 //	       of the hook_event entry the capture wrote for it (HookCaptured.EventLeaf); a later event of the same session
 //	       reporting a mode not among Ingest.HarnessPromptingModes voids the session's kept ones
@@ -55,7 +55,7 @@ const harnessTtyConfirmEvent = "ur-tty-confirm"
 var harnessEvidenceEvents = map[string]string{
 	claudeHookHarness: "PermissionRequest",
 	codexHookHarness:  "PermissionRequest",
-	cursorHookHarness: "beforeMCPExecution",
+	grokHookHarness:   "beforeMCPExecution",
 }
 
 // One kept event.
@@ -116,8 +116,8 @@ func harnessAskingEvent(event *HookEvent) bool {
 	if event.ToolServer != urMcpServerName || event.ToolName == "" || event.HarnessEvent != harnessEvidenceEvents[event.Harness] {
 		return false
 	}
-	if event.Harness == cursorHookHarness {
-		return CursorHookAnswer(event) != nil
+	if event.Harness == grokHookHarness {
+		return GrokHookAnswer(event) != nil
 	}
 	return event.Kind == HookEventPermissionRequest
 }
@@ -179,7 +179,7 @@ func (self *HarnessEvidenceStore) take(networkId sidecar.Id, runId sidecar.Id, t
 			event.time.After(now), !now.Before(event.time.Add(self.settings.HarnessEvidenceTimeout)):
 			continue
 		}
-		if event.harness != cursorHookHarness && !slices.Contains(self.settings.HarnessPromptingModes, event.permissionMode) {
+		if event.harness != grokHookHarness && !slices.Contains(self.settings.HarnessPromptingModes, event.permissionMode) {
 			continue
 		}
 		testHookBarrier("harness.evidence.before", runId.String())

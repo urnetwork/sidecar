@@ -1,12 +1,12 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// Cursor's install (§16.7's table; https://cursor.com/docs/agent/hooks and /docs/context/mcp, read for §16.7 on
+// Grok Build (formerly Cursor) uses Cursor's install files (§16.7's table; https://cursor.com/docs/agent/hooks and /docs/context/mcp, read for §16.7 on
 // 2026-11-03 and 2026-11-05):
 //
 //	MCP entry  mcpServers.ur in ~/.cursor/mcp.json, or .cursor/mcp.json with --project: {"command": <ur>, "args":
 //	           ["mcp", ...]}
 //	ask        no rule in a file: beforeMCPExecution answers ask for ur's outward tools, from the catalog built into
-//	           the ur binary (CursorHookAnswer), so the hook entry is the ask
+//	           the ur binary (GrokHookAnswer), so the hook entry is the ask
 //	hooks      ~/.cursor/hooks.json, version 1: beforeMCPExecution, with Ingest.PermissionHookTimeout since it may
 //	           wait on a presence prompt (plan-MCP-presence-hook-timing), afterShellExecution, afterMCPExecution and
 //	           afterFileEdit, each a list of {command} entries, no matcher
@@ -23,14 +23,14 @@ import (
 	"path/filepath"
 )
 
-// Cursor's install.
-type cursorInstallAdapter struct{}
+// Grok Build's install.
+type grokInstallAdapter struct{}
 
 // The events ur hooks in Cursor, in the order they are written. beforeSubmitPrompt opens a conversation's run before
 // its first edit, since Cursor reports no session's start and the run's restore point takes its base at the run's
 // first event: without it a conversation's first edit would be read into its base (MCP-M3-28's conformance replay);
 // stop ends each turn, where the transcript is tailed.
-var cursorHookEvents = []harnessHookEvent{
+var grokHookEvents = []harnessHookEvent{
 	{name: "beforeSubmitPrompt"},
 	{name: "beforeMCPExecution", permission: true},
 	{name: "afterShellExecution"},
@@ -40,48 +40,48 @@ var cursorHookEvents = []harnessHookEvent{
 }
 
 // The hooks.json version ur writes and reads.
-const cursorHooksVersion = 1
+const grokHooksVersion = 1
 
-func (self *cursorInstallAdapter) directory(home string, projectDirectory string) string {
+func (self *grokInstallAdapter) directory(home string, projectDirectory string) string {
 	if projectDirectory != "" {
 		return filepath.Join(projectDirectory, ".cursor")
 	}
 	return filepath.Join(home, ".cursor")
 }
 
-func (self *cursorInstallAdapter) files(home string, projectDirectory string) []*harnessFile {
+func (self *grokInstallAdapter) files(home string, projectDirectory string) []*harnessFile {
 	directory := self.directory(home, projectDirectory)
 	mode := harnessFileMode(projectDirectory)
 	return []*harnessFile{
 		{path: filepath.Join(directory, "mcp.json"), mode: mode, kind: &harnessMcpEntryFile{}},
-		{path: filepath.Join(directory, "hooks.json"), mode: mode, kind: &cursorHooksFile{}},
+		{path: filepath.Join(directory, "hooks.json"), mode: mode, kind: &grokHooksFile{}},
 	}
 }
 
-// ~/.cursor, or a project's .cursor: Cursor's skills are under its skills/.
-func (self *cursorInstallAdapter) skillDirectory(home string, projectDirectory string) string {
-	return self.directory(home, projectDirectory)
+// Grok Build reads Agent Skills under .agents beside the .cursor configuration directory.
+func (self *grokInstallAdapter) skillDirectory(home string, projectDirectory string) string {
+	return harnessAgentsSkillDirectory(home, projectDirectory)
 }
 
-func (self *cursorInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile {
+func (self *grokInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile {
 	return []*harnessFile{
-		{path: filepath.Join(cwd, ".cursor", "hooks.json"), kind: &cursorHooksFile{}},
+		{path: filepath.Join(cwd, ".cursor", "hooks.json"), kind: &grokHooksFile{}},
 	}
 }
 
 // Cursor's hooks.json.
-type cursorHooksFile struct{}
+type grokHooksFile struct{}
 
 // One entry, as written. FailClosed is the fail-closed form's (harness_install.go).
-type cursorHookEntry struct {
+type grokHookEntry struct {
 	Command    string `json:"command"`
 	Timeout    int    `json:"timeout,omitempty"`
 	FailClosed bool   `json:"failClosed,omitempty"`
 }
 
 // The template's entry for event.
-func (self *cursorHooksFile) entry(event harnessHookEvent, template *harnessTemplate) *cursorHookEntry {
-	entry := &cursorHookEntry{Command: template.hookCommand(), FailClosed: template.recordRequired}
+func (self *grokHooksFile) entry(event harnessHookEvent, template *harnessTemplate) *grokHookEntry {
+	entry := &grokHookEntry{Command: template.hookCommand(), FailClosed: template.recordRequired}
 	if event.permission {
 		entry.Timeout = template.permissionTimeoutSeconds
 	}
@@ -89,17 +89,17 @@ func (self *cursorHooksFile) entry(event harnessHookEvent, template *harnessTemp
 }
 
 // The template's hooks object.
-func (self *cursorHooksFile) hooks(template *harnessTemplate) map[string][]*cursorHookEntry {
-	hooks := map[string][]*cursorHookEntry{}
-	for _, event := range cursorHookEvents {
-		hooks[event.name] = []*cursorHookEntry{self.entry(event, template)}
+func (self *grokHooksFile) hooks(template *harnessTemplate) map[string][]*grokHookEntry {
+	hooks := map[string][]*grokHookEntry{}
+	for _, event := range grokHookEvents {
+		hooks[event.name] = []*grokHookEntry{self.entry(event, template)}
 	}
 	return hooks
 }
 
 // The event of a name, false for one ur does not hook.
-func (self *cursorHooksFile) event(name string) (harnessHookEvent, bool) {
-	for _, event := range cursorHookEvents {
+func (self *grokHooksFile) event(name string) (harnessHookEvent, bool) {
+	for _, event := range grokHookEvents {
 		if event.name == name {
 			return event, true
 		}
@@ -108,27 +108,27 @@ func (self *cursorHooksFile) event(name string) (harnessHookEvent, bool) {
 }
 
 // The sealed shape: {"version": 1, "hooks": {event: [entry, ...]}}.
-func (self *cursorHooksFile) template(template *harnessTemplate) (any, error) {
+func (self *grokHooksFile) template(template *harnessTemplate) (any, error) {
 	hooks := map[string]any{}
-	for _, event := range cursorHookEvents {
+	for _, event := range grokHookEvents {
 		hooks[event.name] = []any{self.entry(event, template)}
 	}
-	return map[string]any{"version": cursorHooksVersion, "hooks": hooks}, nil
+	return map[string]any{"version": grokHooksVersion, "hooks": hooks}, nil
 }
 
 // Whether an entry runs any ur's `ur hook`.
-func cursorUrishEntry(entry *harnessJsonNode) bool {
+func grokUrishEntry(entry *harnessJsonNode) bool {
 	command := entry.get("command")
 	return command != nil && command.kind == harnessJsonString && harnessUrishCommand(command.text)
 }
 
-func (self *cursorHooksFile) nextEdit(content []byte, template *harnessTemplate, maxDepth int) (*harnessEdit, error) {
+func (self *grokHooksFile) nextEdit(content []byte, template *harnessTemplate, maxDepth int) (*harnessEdit, error) {
 	root, err := harnessParseJson(content, maxDepth)
 	if err != nil {
 		return nil, err
 	}
 	if root == nil {
-		return harnessNewDocument(content, map[string]any{"version": cursorHooksVersion, "hooks": self.hooks(template)})
+		return harnessNewDocument(content, map[string]any{"version": grokHooksVersion, "hooks": self.hooks(template)})
 	}
 	if root.kind != harnessJsonObject {
 		return nil, harnessConfigError("the document is no object")
@@ -138,9 +138,9 @@ func (self *cursorHooksFile) nextEdit(content []byte, template *harnessTemplate,
 		return nil, err
 	}
 	if version == nil {
-		return harnessJsonAddMember(content, root, "version", cursorHooksVersion)
+		return harnessJsonAddMember(content, root, "version", grokHooksVersion)
 	}
-	if same, err := harnessJsonSame(content, version.value, cursorHooksVersion); err != nil || !same {
+	if same, err := harnessJsonSame(content, version.value, grokHooksVersion); err != nil || !same {
 		return nil, harnessConfigError("a hooks.json version ur does not write")
 	}
 	hooks, err := root.member("hooks")
@@ -159,26 +159,26 @@ func (self *cursorHooksFile) nextEdit(content []byte, template *harnessTemplate,
 			continue
 		}
 		for index, entry := range member.value.elements {
-			if cursorUrishEntry(entry) {
+			if grokUrishEntry(entry) {
 				return harnessJsonRemoveElement(content, member.value, index), nil
 			}
 		}
 	}
-	for _, event := range cursorHookEvents {
+	for _, event := range grokHookEvents {
 		member, err := hooks.value.member(event.name)
 		if err != nil {
 			return nil, err
 		}
 		entry := self.entry(event, template)
 		if member == nil {
-			return harnessJsonAddMember(content, hooks.value, event.name, []*cursorHookEntry{entry})
+			return harnessJsonAddMember(content, hooks.value, event.name, []*grokHookEntry{entry})
 		}
 		if member.value.kind != harnessJsonArray {
 			return nil, harnessConfigError("hooks.%s is no list", event.name)
 		}
 		urEntries := []int{}
 		for index, found := range member.value.elements {
-			if cursorUrishEntry(found) {
+			if grokUrishEntry(found) {
 				urEntries = append(urEntries, index)
 			}
 		}
@@ -198,7 +198,7 @@ func (self *cursorHooksFile) nextEdit(content []byte, template *harnessTemplate,
 	return nil, nil
 }
 
-func (self *cursorHooksFile) extract(content []byte, template *harnessTemplate, maxDepth int) (any, error) {
+func (self *grokHooksFile) extract(content []byte, template *harnessTemplate, maxDepth int) (any, error) {
 	root, err := harnessParseJson(content, maxDepth)
 	if err != nil {
 		return nil, err
@@ -238,7 +238,7 @@ func (self *cursorHooksFile) extract(content []byte, template *harnessTemplate, 
 }
 
 // Every beforeMCPExecution entry that is not this ur's: Cursor's hooks name no matcher, so each one covers ur's tools.
-func (self *cursorHooksFile) competing(content []byte, template *harnessTemplate, maxDepth int) (int, error) {
+func (self *grokHooksFile) competing(content []byte, template *harnessTemplate, maxDepth int) (int, error) {
 	root, err := harnessParseJson(content, maxDepth)
 	if err != nil {
 		return 0, err
