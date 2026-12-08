@@ -2,7 +2,7 @@
 
 [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) holds every design change made since 2026-12-06, and each entry's tests. This file gathers those tests for the integration test developer: what each entry adds or changes, when it is built, the order and gates it runs under, what the harness needs, and an index of every test. [INTEGRATION.md](INTEGRATION.md) stays as it is until the second pass folds each entry in; its tests then join section 10, and the entry's row here becomes one line naming that commit.
 
-As of 2026-12-07: 152 new tests in ten entries, 55 of them P0, 93 P1 and 4 P2. The 11 TEEP tests gate version 0 and are built now. The other 141 gate the second pass. Seven tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3 and SITE-7 when their entries fold in. Entry 10 also changes entry 1's PAR-14. Once all ten entries are folded, section 10 plans 288 tests, 147 of them gating version 0.
+As of 2026-12-08: 175 new tests in eleven entries, 66 of them P0, 105 P1 and 4 P2. The 11 TEEP tests gate version 0 and are built now. The other 164 gate the second pass. Seven tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3 and SITE-7 when their entries fold in. Entry 10 also changes entry 1's PAR-14. Once all eleven entries are folded, section 10 plans 311 tests, 147 of them gating version 0.
 
 ## Contents
 
@@ -35,16 +35,17 @@ As of 2026-12-07: 152 new tests in ten entries, 55 of them P0, 93 P1 and 4 P2. T
 | [8](DESIGN-SECOND-PASS.md#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | Getting started and `ur doctor` (CO-77, CO-81) | INST-1 to INST-27 (27) | 10 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources, second hold and surfaces, for `ur setup` | `patch18_inst.py` |
 | [9](DESIGN-SECOND-PASS.md#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | Files and `open` (CO-78, UI-48) | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 (22) | 11 | second pass, wave 8 | none | `patch19_file.py` |
 | [10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85) | TEE inference at launch (CO-82, CO-84, CO-85) | TEEP-1 to TEEP-11 (11) | 5 | version 0, M12b, wave 5 | [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2): TEE parts from M15 to M12b; PAR-14: its first hold skips Appendix K's `outside` rows | `patch20_teep.py` |
-| **All** | | **152** | **55** | | | |
+| [11](DESIGN-SECOND-PASS.md#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | Mail records checked, with tap to fix (CO-86, UI-49, CO-88) | MAILDNS-1 to MAILDNS-23 (23) | 11 | second pass, wave 8 | none | `patch21_maildns.py` |
+| **All** | | **175** | **66** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
 
 ## 3. Order, gates and priorities
 
-- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, and FILE and OPEN. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
+- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
 - **Wave 5, version 0.** TEEP, with the other models' tests.
-- **The current design they build on.** M3: 23; M5: 2; M11: 87; M12a: 5; M12b: 12; M13a: 11; M13b: 1; M14: 11. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; TEEP on M12b.
-- **Priorities.** 55 P0, 93 P1, 4 P2. The P0 tests are each entry's core promise; section 7 marks them.
+- **The current design they build on.** M3: 23; M5: 3; M7: 1; M8: 5; M9: 16; M11: 87; M12a: 5; M12b: 12; M13a: 11; M13b: 1; M14: 11. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; TEEP on M12b.
+- **Priorities.** 66 P0, 105 P1, 4 P2. The P0 tests are each entry's core promise; section 7 marks them.
 
 ## 4. What the harness needs
 
@@ -59,23 +60,24 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 | INST-1 to INST-27 | a pseudo-terminal; **fixture homes** (new), laid out as macOS's, Linux's and Windows' homes, whose stand-in programs leave a marker if anything runs them; recorded harnesses; **Linux containers** (new), one per install method, for uninstall.sh; a store and an island; Node and a headless browser for the docs page (INST-20) |
 | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 | ScriptedModel; a pseudo-terminal; recorded harnesses; FakeEnclaveProvider for remote attachments; **a scripted editor** (new), standing in for `$EDITOR`; the bench's runner |
 | TEEP-1 to TEEP-11 | FakeInferenceProvider's TEE half with FakeTeeEvidence; a fake provider account for Partner P's payment in US dollars; a fake Chutes account taking USDC on NewFakeBase; live legs on Partner P's staging endpoint once it answers, and after its gate |
+| MAILDNS-1 to MAILDNS-23 | **the fake DNS host** (new), with and without Domain Connect; a validating resolver; the MX world; Pebble; a pseudo-terminal |
 
 ## 5. Rules that bind these tests
 
 - **Go first.** Tests run from Go, entirely Go where possible, with a headless browser only where a page must be seen (the owner, 2026-12-03; SITE-2). Each drives the sdk and `ur` as a person would, as section 10.1 says.
 - **The partner's name stays out.** Entry 10 calls its partner Partner P until it agrees to be named. No test, fixture or log may carry another name for it, and TEEP checks that no codename reaches a person.
 - **Stand-ins never run for real.** INST's stand-in programs leave a marker if anything runs them, so a test can show that detection never ran a person's program.
-- **Live legs wait; the stack doesn't.** A live leg names its wait in Appendix K (K-104 to K-112 for TEEP). The stack run of the same test goes on without it.
+- **Live legs wait; the stack doesn't.** A live leg names its wait in Appendix K (K-104 to K-112 for TEEP). The stack run of the same test goes on without it. MAILDNS's Domain Connect legs wait on K-113 and K-114; its fake DNS host stands in until then.
 - **One entry's tests at a time.** Fold, render and check an entry's tests before the next entry's, in entry order.
 
 ## 6. Rendering section 10
 
 Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Each entry with tests has a patch that adds them:
 
-1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, in that order.
+1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, in that order.
 2. Run each, in order, with `--into DIR` on a copy of e2e-plan. Each refuses to run before the patch it follows, a second time, or without `--into`.
 3. Run `render.py`, then `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10 at the entry's fold.
-4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 288 once all ten entries are folded.
+4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 311 once all eleven entries are folded.
 5. Never run `insert.py`.
 
 ## 7. Every test
@@ -268,3 +270,31 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [TEEP-9](DESIGN-SECOND-PASS.md#teep-9) | A TEE request never reaches a route outside the TEE | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
 | [TEEP-10](DESIGN-SECOND-PASS.md#teep-10) | No codename reaches a person | **P0** | M12b | stack (FakeInferenceProvider's TEE half) |
 | [TEEP-11](DESIGN-SECOND-PASS.md#teep-11) | Chutes joins once its gate passes, paid in USDC, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, NewFakeBase, a fake provider account) |
+
+### Entry 11: Mail records checked, with tap to fix (CO-86, UI-49, CO-88)
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [MAILDNS-1](DESIGN-SECOND-PASS.md#maildns-1) | A new label's zone holds its mail-off set from its draw | P1 | second pass, on M5 | stack (hosted, store) |
+| [MAILDNS-2](DESIGN-SECOND-PASS.md#maildns-2) | Turning mail on writes the whole set, and the check reads it as a sender would | **P0** | second pass, on M7; MTA-STS on M8 | stack (hosted, store) |
+| [MAILDNS-3](DESIGN-SECOND-PASS.md#maildns-3) | Burner names: the wildcard's records, a replying burner's own, and one strict policy | **P0** | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-4](DESIGN-SECOND-PASS.md#maildns-4) | Aliases, Team scopes and Community: each zone's own set | P1 | second pass, on M8; aliases and scopes on M6 | stack (hosted, store) |
+| [MAILDNS-5](DESIGN-SECOND-PASS.md#maildns-5) | The shared names are the operators', checked hourly, never a person's prompt | P1 | second pass, on M9 | stack (hosted) |
+| [MAILDNS-6](DESIGN-SECOND-PASS.md#maildns-6) | Drift is found, and nothing prompts while records propagate | **P0** | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-7](DESIGN-SECOND-PASS.md#maildns-7) | URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-8](DESIGN-SECOND-PASS.md#maildns-8) | The prompt's states in Burner settings | **P0** | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-9](DESIGN-SECOND-PASS.md#maildns-9) | Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | **P0** | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-10](DESIGN-SECOND-PASS.md#maildns-10) | After a Postgres restore, selectors posted after the dump return before any mail fails | **P0** | second pass, on M9 | stack (hosted) |
+| [MAILDNS-11](DESIGN-SECOND-PASS.md#maildns-11) | Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-12](DESIGN-SECOND-PASS.md#maildns-12) | A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | second pass, on M9 | stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after K-114) |
+| [MAILDNS-13](DESIGN-SECOND-PASS.md#maildns-13) | A Team domain set up by records to copy, at a host without Domain Connect | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-14](DESIGN-SECOND-PASS.md#maildns-14) | A Team's DMARC is never weakened | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-15](DESIGN-SECOND-PASS.md#maildns-15) | No fix points a name at another network | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-16](DESIGN-SECOND-PASS.md#maildns-16) | A custom domain leaves cleanly | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-17](DESIGN-SECOND-PASS.md#maildns-17) | `ur mail records` at a terminal, and phones that only show | P1 | second pass, on M8 | stack (hosted, store, a pseudo-terminal) |
+| [MAILDNS-18](DESIGN-SECOND-PASS.md#maildns-18) | Nothing reads mail, and no burner label reaches a third party | **P0** | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-19](DESIGN-SECOND-PASS.md#maildns-19) | "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-20](DESIGN-SECOND-PASS.md#maildns-20) | Clean reports step a managed policy up on schedule, with no input | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-21](DESIGN-SECOND-PASS.md#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-22](DESIGN-SECOND-PASS.md#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-23](DESIGN-SECOND-PASS.md#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
