@@ -33,7 +33,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/hmac"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -57,7 +56,7 @@ const (
 	// The bearer's secret and the fragment's join secret: 32 random bytes each.
 	memberInviteSecretByteCount = 32
 	// The fragment's fixed-width bytes: version, genesis, pin, inviter, join secret.
-	memberInviteFragmentByteCount = 1 + sha256.Size + 8 + sha256.Size + 16 + ed25519.PublicKeySize + memberInviteSecretByteCount
+	memberInviteFragmentByteCount = 1 + sha256.Size + 8 + sha256.Size + 16 + bridge.SigningPublicKeyByteCount + memberInviteSecretByteCount
 	// The domain of a join's MAC.
 	memberInviteJoinDomain = "urnetwork-sidecar-v1/invite-join"
 	// What RedactMemberInvite shows in place of what it covers.
@@ -176,7 +175,7 @@ func (self *MemberInviteFragment) Pin() *bridge.AuthPin {
 // its identity key, and a fresh join secret, which reaches testHookSecret as it is drawn.
 func NewMemberInviteFragment(genesisSha256 []byte, pin *bridge.AuthPin, inviterSidecarId Id, inviterIdentityPublicKey []byte) (*MemberInviteFragment, error) {
 	if len(genesisSha256) != sha256.Size || pin == nil || pin.GetVersion() < 1 || len(pin.GetChain()) != sha256.Size ||
-		inviterSidecarId == (Id{}) || len(inviterIdentityPublicKey) != ed25519.PublicKeySize {
+		inviterSidecarId == (Id{}) || len(inviterIdentityPublicKey) != bridge.SigningPublicKeyByteCount {
 		return nil, fmt.Errorf("%w: a fragment needs a genesis, a pin past 0 and an inviter", ErrMemberInviteMalformed)
 	}
 	joinSecret := make([]byte, memberInviteSecretByteCount)
@@ -196,7 +195,7 @@ func NewMemberInviteFragment(genesisSha256 []byte, pin *bridge.AuthPin, inviterS
 // The fragment's version-1 bytes.
 func (self *MemberInviteFragment) encode() ([]byte, error) {
 	if len(self.GenesisSha256) != sha256.Size || self.PinVersion < 1 || len(self.PinChain) != sha256.Size ||
-		self.InviterSidecarId == (Id{}) || len(self.InviterIdentityPublicKey) != ed25519.PublicKeySize ||
+		self.InviterSidecarId == (Id{}) || len(self.InviterIdentityPublicKey) != bridge.SigningPublicKeyByteCount ||
 		len(self.JoinSecret) != memberInviteSecretByteCount {
 		return nil, fmt.Errorf("%w: a fragment of the wrong widths", ErrMemberInviteMalformed)
 	}
@@ -233,7 +232,7 @@ func decodeMemberInviteFragment(text string) (*MemberInviteFragment, error) {
 		return nil, ErrMemberInviteMalformed
 	}
 	fragment.InviterSidecarId = inviterSidecarId
-	fragment.InviterIdentityPublicKey = take(ed25519.PublicKeySize)
+	fragment.InviterIdentityPublicKey = take(bridge.SigningPublicKeyByteCount)
 	fragment.JoinSecret = take(memberInviteSecretByteCount)
 	testHookSecret("invite_join_secret", fragment.JoinSecret)
 	return fragment, nil
@@ -324,10 +323,10 @@ type MemberInviteJoin struct {
 // The bytes a join's MAC covers, false for a join that names no device or member.
 func memberInviteJoinBytes(join *MemberInviteJoin) ([]byte, bool) {
 	if join == nil || join.NetworkId == (Id{}) || join.InviteId == (Id{}) || join.SidecarId == (Id{}) || join.MemberId == (Id{}) ||
-		len(join.IdentityPublicKey) != ed25519.PublicKeySize {
+		len(join.IdentityPublicKey) != bridge.SigningPublicKeyByteCount {
 		return nil, false
 	}
-	message := make([]byte, 0, len(memberInviteJoinDomain)+1+16*4+ed25519.PublicKeySize)
+	message := make([]byte, 0, len(memberInviteJoinDomain)+1+16*4+bridge.SigningPublicKeyByteCount)
 	message = append(message, memberInviteJoinDomain...)
 	message = append(message, 0)
 	message = append(message, join.NetworkId.Bytes()...)
