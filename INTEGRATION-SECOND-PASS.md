@@ -2,7 +2,7 @@
 
 [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) holds every design change made since 2026-12-06, and each entry's tests. This file gathers those tests for the integration test developer: what each entry adds or changes, when it is built, the order and gates it runs under, what the harness needs, and an index of every test. [INTEGRATION.md](INTEGRATION.md) stays as it is until the second pass folds each entry in; its tests then join section 10, and the entry's row here becomes one line naming that commit.
 
-As of 2026-12-08: 175 new tests in eleven entries, 66 of them P0, 105 P1 and 4 P2. The 11 TEEP tests gate version 0 and are built now. The other 164 gate the second pass. Seven tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3 and SITE-7 when their entries fold in. Entry 10 also changes entry 1's PAR-14. Once all eleven entries are folded, section 10 plans 311 tests, 147 of them gating version 0.
+As of 2026-12-08: 193 new tests in twelve entries, 76 of them P0, 113 P1 and 4 P2. The 11 TEEP tests gate version 0 and are built now. The other 182 gate the second pass. Eight tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3, SITE-7 and BOT-11 when their entries fold in. Entry 10 also changes entry 1's PAR-14. Once all twelve entries are folded, section 10 plans 329 tests, 147 of them gating version 0.
 
 ## Contents
 
@@ -19,7 +19,7 @@ As of 2026-12-08: 175 new tests in eleven entries, 66 of them P0, 105 P1 and 4 P
 - **Now: TEEP-1 to TEEP-11** ([entry 10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85)). The owner decided entry 10 is built before the merge, so its tests gate version 0 at M12b, in wave 5 (CO-83: "Yes, build before the merge"). They run on fakes, a stand-in for Partner P among them, so none waits on Partner P's answers; only their live legs do, on the waits K-104 to K-112. Start with [TEE-PARTNER-E2E-HANDOFF.md](TEE-PARTNER-E2E-HANDOFF.md).
 - **Now, with entry 10:** the TEE parts of [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2) move from M15 to M12b, and MODEL-4's live leg names Partner P before Chutes.
 - **With the second pass: everything else here.** Until the second pass starts, build to INTEGRATION.md as it reads (DESIGN-SECOND-PASS.md: "None of it governs the current build"). A test whose milestone reads "second pass, on M11" builds on M11's part of the current design.
-- **Changed at the fold.** BOT-6, PROG-3 and SITE-7 change when entries 1, 4, 6 and 8 fold in; until then they test the current design as it reads now. Section 2 lists every change by entry.
+- **Changed at the fold.** BOT-6, PROG-3, SITE-7 and BOT-11 change when entries 1, 4, 6, 8 and 12 fold in; until then they test the current design as it reads now. Section 2 lists every change by entry.
 
 ## 2. The tests by entry
 
@@ -36,16 +36,17 @@ As of 2026-12-08: 175 new tests in eleven entries, 66 of them P0, 105 P1 and 4 P
 | [9](DESIGN-SECOND-PASS.md#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | Files and `open` (CO-78, UI-48) | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 (22) | 11 | second pass, wave 8 | none | `patch19_file.py` |
 | [10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85) | TEE inference at launch (CO-82, CO-84, CO-85) | TEEP-1 to TEEP-11 (11) | 5 | version 0, M12b, wave 5 | [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2): TEE parts from M15 to M12b; PAR-14: its first hold skips Appendix K's `outside` rows | `patch20_teep.py` |
 | [11](DESIGN-SECOND-PASS.md#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | Mail records checked, with tap to fix (CO-86, UI-49, CO-88) | MAILDNS-1 to MAILDNS-23 (23) | 11 | second pass, wave 8 | none | `patch21_maildns.py` |
-| **All** | | **175** | **66** | | | |
+| [12](DESIGN-SECOND-PASS.md#12-model-picker-recommended-combinations-with-n-tags-co-89-ui-50-co-90-co-91-co-92) | Model picker and N× tags (CO-89, UI-50, CO-90 to CO-92) | PICK-1 to PICK-18 (18) | 10 | second pass, wave 8 | [BOT-11](INTEGRATION.md#bot-11)'s "also", for an unmeasured pair's projected tag; [SITE-7](INTEGRATION.md#site-7): title, sources, steps and first hold, for the CLI page's projected number | `patch22_pick.py` |
+| **All** | | **193** | **76** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
 
 ## 3. Order, gates and priorities
 
-- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
+- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS, then PICK. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
 - **Wave 5, version 0.** TEEP, with the other models' tests.
-- **The current design they build on.** M3: 23; M5: 3; M7: 1; M8: 5; M9: 16; M11: 87; M12a: 5; M12b: 12; M13a: 11; M13b: 1; M14: 11. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; TEEP on M12b.
-- **Priorities.** 66 P0, 105 P1, 4 P2. The P0 tests are each entry's core promise; section 7 marks them.
+- **The current design they build on.** M3: 23; M5: 3; M7: 1; M8: 5; M9: 16; M11: 97; M12a: 11; M12b: 13; M13a: 12; M13b: 1; M14: 11. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; PICK mostly on M11 and M12a; TEEP on M12b.
+- **Priorities.** 76 P0, 113 P1, 4 P2. The P0 tests are each entry's core promise; section 7 marks them.
 
 ## 4. What the harness needs
 
@@ -61,6 +62,7 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 | ScriptedModel; a pseudo-terminal; recorded harnesses; FakeEnclaveProvider for remote attachments; **a scripted editor** (new), standing in for `$EDITOR`; the bench's runner |
 | TEEP-1 to TEEP-11 | FakeInferenceProvider's TEE half with FakeTeeEvidence; a fake provider account for Partner P's payment in US dollars; a fake Chutes account taking USDC on NewFakeBase; live legs on Partner P's staging endpoint once it answers, and after its gate |
 | MAILDNS-1 to MAILDNS-23 | **the fake DNS host** (new), with and without Domain Connect; a validating resolver; the MX world; Pebble; a pseudo-terminal |
+| PICK-1 to PICK-18 | the release's projections file, a fixture; the bench's runner, scripted models and fake providers; fakes of OpenAI's and xAI's APIs; FakeInferenceProvider and its TEE half; an intercepting HTTPS proxy; a pseudo-terminal; Node; the enclave fakes |
 
 ## 5. Rules that bind these tests
 
@@ -74,10 +76,10 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 
 Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Each entry with tests has a patch that adds them:
 
-1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, in that order.
+1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, `patch22_pick.py`, in that order.
 2. Run each, in order, with `--into DIR` on a copy of e2e-plan. Each refuses to run before the patch it follows, a second time, or without `--into`.
 3. Run `render.py`, then `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10 at the entry's fold.
-4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 311 once all eleven entries are folded.
+4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 329 once all twelve entries are folded.
 5. Never run `insert.py`.
 
 ## 7. Every test
@@ -298,3 +300,26 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [MAILDNS-21](DESIGN-SECOND-PASS.md#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
 | [MAILDNS-22](DESIGN-SECOND-PASS.md#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
 | [MAILDNS-23](DESIGN-SECOND-PASS.md#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+
+### Entry 12: Model picker and N× tags (CO-89, UI-50, CO-90 to CO-92)
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [PICK-1](DESIGN-SECOND-PASS.md#pick-1) | One picker lists every model and combination for a task type, open-weight first | **P0** | second pass, on M12a; TEE rows on M12b | stack (hosted) |
+| [PICK-2](DESIGN-SECOND-PASS.md#pick-2) | A projected tag, labeled, beside each recommended combination | **P0** | second pass, on M12a | stack (hosted) |
+| [PICK-3](DESIGN-SECOND-PASS.md#pick-3) | Tags per task type: the For row, a program's own type, and nothing guessed | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-4](DESIGN-SECOND-PASS.md#pick-4) | A combination that can't do the work is hidden, and one below the gate shows no number | **P0** | second pass, on M11; remote rows on M12a | stack (hosted) |
+| [PICK-5](DESIGN-SECOND-PASS.md#pick-5) | Routes the person can't reach stay hidden until Show all | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-6](DESIGN-SECOND-PASS.md#pick-6) | The privacy floor narrows the list and what it recommends | **P0** | second pass, on M12b | stack (hosted) |
+| [PICK-7](DESIGN-SECOND-PASS.md#pick-7) | A pick sticks per task type and per program, and a run with none takes the free model or asks | **P0** | second pass, on M11; plans on M12a | stack (hosted) |
+| [PICK-8](DESIGN-SECOND-PASS.md#pick-8) | The bench measures a combination, and its tag replaces the projection | **P0** | second pass, on M11; pairs on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-9](DESIGN-SECOND-PASS.md#pick-9) | A worse measurement is shown as it is | **P0** | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-10](DESIGN-SECOND-PASS.md#pick-10) | The detail says what the multiple is made of, and when it's mostly price | **P0** | second pass, on M11 | stack (hosted) |
+| [PICK-11](DESIGN-SECOND-PASS.md#pick-11) | Weights frozen with the release | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-12](DESIGN-SECOND-PASS.md#pick-12) | A subscription mentor, on the person's own plan | P1 | second pass, on M12a | stack (hosted); live (ChatGPT and Grok test accounts) |
+| [PICK-13](DESIGN-SECOND-PASS.md#pick-13) | The console and the CLI pick the same way | P1 | second pass, on M11; plans on M12a | stack (hosted, a pseudo-terminal) |
+| [PICK-14](DESIGN-SECOND-PASS.md#pick-14) | Tags come only from the bench and the release, and nothing about picks leaves the device | **P0** | second pass, on M11 | stack (hosted) |
+| [PICK-15](DESIGN-SECOND-PASS.md#pick-15) | Published results anyone can recompute | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-16](DESIGN-SECOND-PASS.md#pick-16) | The suggested reviewer: projected until measured, and never paired without a tap | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer, hosted) |
+| [PICK-17](DESIGN-SECOND-PASS.md#pick-17) | Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | second pass, on M13a; a remote Harness on M14 | stack (hosted, Node, the enclave fakes) |
+| [PICK-18](DESIGN-SECOND-PASS.md#pick-18) | The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | **P0** | second pass, on M11; TEE rows on M12b | stack (hosted, a pseudo-terminal) |

@@ -45,6 +45,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 9 | [Files: names indexed, mentions linked, and `open`](#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | CO-78, UI-48, CO-80 | 2026-12-07 | DESIGN-COMPUTE.md: a new §39, 57 edits across the front matter, §2, §7, §15, §18 to §20, §24, §32, §33, §36, §37 and the registers, and 3 to Appendix K; DESIGN.md: 11 edits to §11.14, §16.5, §16.7, §16.10 and §18.5; RECORD.md: 7 edits to section 6.4's bodies and section 7's search text; DESIGN-UI.md: 8 edits; INTEGRATION.md section 10: FILE-1 to FILE-11 and OPEN-1 to OPEN-11. It folds in after entry 8, changes no earlier owner position, and records the owner's answers to its two questions (CO-80) | decided |
 | 10 | [TEE inference at launch: Partner P, and Chutes paid in USDC](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85) | CO-82, CO-84, CO-85, CO-83 | 2026-12-07 | DESIGN-COMPUTE.md: 155 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83) and CO-85 | decided; blocks the current build: built before the merge |
 | 11 | [Burner mail: email-security records checked, with tap to fix](#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | CO-86, UI-49, CO-88, CO-87 | 2026-12-08 | DESIGN.md: a new §15.9.1, and 90 edits across the front matter, §2, §5, §7, §12 to §15, §18, §19, §22 and Appendices A, B and E; DESIGN-COMPUTE.md: 4 edits to the owner statements and Appendices D and F, and 2 rows to Appendix K; DESIGN-UI.md: 7 edits, among them B21, B22, TM10 and TM11; INTEGRATION.md section 10: MAILDNS-1 to MAILDNS-23; its notes in research_notes/Burner mail security records and checks/. It folds in after entry 10, changes two earlier owner positions, both accepted by the owner, records the owner's answers to its four questions (CO-87), and designs "Manage for me" for a Team's DMARC (CO-88) | decided |
+| 12 | [Model picker: recommended combinations with N× tags](#12-model-picker-recommended-combinations-with-n-tags-co-89-ui-50-co-90-co-91-co-92) | CO-89, UI-50, CO-90, CO-91, CO-92 | 2026-12-08 | DESIGN-COMPUTE.md: a new §40, 50 edits across the front matter, §2, §5 to §7, §15, §16, §18, §19, §30, §31 and Appendices A to I, and a row to Appendix K; DESIGN-UI.md: 17 edits, T4 rewritten as the picker, T47 to T49, CN18 and the CLI page's numbers among them; the CLI page's mock, FOCUS-SITE-HANDOFF.md, CONSOLE-HANDOFF.md, README.md and design/pitch6.html: the projected number, its local worker marked local and free, and "Fewer deviations" without one; INTEGRATION.md section 10: PICK-1 to PICK-18, with BOT-11's "also" and SITE-7 changed. It folds in after entry 11, changes two earlier owner positions, one by the owner's answers and one as the designer reads them, records the owner's answers to its six questions (CO-90), among them the projection's number on ur.io/cli, and puts the device's own local model in every listing, marked "Local · free" (CO-92) | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -22691,3 +22692,2251 @@ GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-thre
 UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
 Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
 second pass, after the FILE and OPEN tests.
+
+## 12. Model picker: recommended combinations with N× tags (CO-89, UI-50, CO-90, CO-91, CO-92)
+
+### The owner's words
+
+> CO-89: "in ur harness paper table 2, it seems like we should use the sweet spot to suggest model combinations to use in the sidecar product. I wonder if we should include the "Ax" multiplier tags next to various recommended model combinations in the product to make it easy, for example, to choose a 30x combination which would be a huge win" (2026-12-08)
+
+> UI-50: CO-89's last sentence, for the apps: "I wonder if we should include the "Ax" multiplier tags next to various recommended model combinations in the product to make it easy, for example, to choose a 30x combination which would be a huge win" (2026-12-08)
+
+> CO-90: Asked this entry's questions one at a time (2026-12-08):
+> 1. Q-PICK-1, asked "For "N×" tags next to recommended model combinations in sidecar's model picker: your earlier rule for sidecar copy is "numbers only after the bench", and today's multipliers (like 23× or 30×) are projections the bench hasn't measured. When should the picker show a number?", with the options "Measured only (Recommended)", "Projected, labeled, until measured" and "No numbers, ever": "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"
+> 2. Q-PICK-2, the baseline: "Opus 5.5 alone in sidecar (Recommended)". The option read: "Compare each combination with a top model working alone in sidecar's own harness, measured by the same bench. No tag ever compares sidecar with another product. Multiples run lower than paper Table 2's: a private model on file work shows 19×, a local one on a 48 GB desktop 26×."
+> 3. Q-PICK-3, the kind of work: "You pick it; programs declare (Recommended)". The option read: "A row at the top of the picker (Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations, Research) keeps your last choice, and a program names its own. Nothing reads your prompt to guess it."
+> 4. Q-PICK-4, ur.io/cli's numbers: "Yes, with projection's numbers", over the recommended answer, that the page wait for the bench. The option read: "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."
+> 5. Q-PICK-5, the tag's detail: "What it's made of (Recommended)". The option read: ""Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long." Price first when it's most of the multiple, then success and time where they differ."
+> 6. Q-PICK-6, the default privacy: "Your setting + a private row (Recommended)". The option read: "Recommendations follow the person's and the team's privacy setting (every model by default), each row saying who can see the work. When Best isn't private, a Most private row is always among them. With today's projections, Best is private for most kinds of work anyway."
+> 7. The goodput analysis's speed question, asked "Time-token goodput doesn't penalize slow models today: a slow model's own generation time counts as useful time, so slowness cancels out of the ratio. Local models (assumed 30–40 tok/s decode, 500–800 prefill, unmeasured on laptops and desktops) score 16–74× almost entirely from price. How should speed count?": "Value time at reference speed (Recommended)". The option read: "Mirror the cost rule: useful work counts as if the reference model did it, at its price and its speed. A model k times slower loses time goodput in proportion. Also replace the assumed local speeds with published LiteRT-LM measurements where they exist, conservative where they don't." The owner also said: "the local model is not really that fast"
+
+> CO-91: "include the sidecar picker in DESIGN-SECOND-PASS.md" (2026-12-08)
+
+> CO-92: "We need to include our local model on every model table and figure. Our local model needs to be highlighted as local and free" (2026-12-08)
+
+Drafted 2026-12-08 and decided the same day. The owner answered each of the entry's six owner questions (CO-90, items 1 to 6) and asked, between them, that the entry design the picker itself (CO-91). Then the owner asked that the local model be in every model table and figure, highlighted as local and free (CO-92), which the entry designs too. Last, the owner chose how speed counts in goodput, useful time at the reference model's speed, the analysis's Definition v3 (CO-90, item 7): the entry adopts it as the bench's measure, and every number in it is v3's. Four answers are the recommended ones. Two aren't: a tag shows its projection, labeled so, until the bench measures it (item 1), and ur.io/cli shows the projection's number too (item 4). Together they change Q-UI-109 for the picker's tags and for the page. The other fourteen Q-PICK items are the designer's, each with its answer. It lands in the second pass, after entry 11.
+
+### Summary
+
+sidecar gets one model picker, the same on every app and ur.io, in the console and at the CLI (CO-91). It lists every model a person may run, and every combination of a worker with a stronger mentor, as its reviewer or as its fallback. Rows are grouped by route: on this device and in verified hardware first, then the person's ChatGPT and Grok plans, then providers that see the work, then the models of their attached sessions. Each row shows its route, its privacy, a pair's being its weaker member's, its price basis and its N× tag. A For row at the top picks one of seven task types, and the tags, the recommendations and the person's own picks are per type.
+A tag is time-token goodput, the measure of the goodput analysis in factury/papers, as a multiple of a stated baseline on one task type (CO-89). A token counts at its cost, and useful work at the reference model's price and speed, so goodput is useful work, and the time the reference model would take for it, over the tokens spent and the wall-clock time (Definition v3, CO-90, item 7). A slower model loses goodput in proportion, and a faster one gains. The baseline is Opus 5.5 working alone in sidecar's own harness, so no tag compares sidecar with another product (CO-90). Against it the analysis projects, for models the catalog offers on file processing, 33× for GPT-6 Luna on a ChatGPT plan, 20× for a private model in verified hardware, and 10× to 11× for a local model on a 48 GiB desktop, alone or with a TEE reviewer, its slowness taking back more than half of what its price gives. The analysis's own goodput table, the owner's "table 2", compares with a standard harness instead, so its multiples run 1.3 to 2.6 times higher.
+As the owner answered, a tag is projected until the bench measures it, and labeled "projected"; a measurement replaces it, shown as it is, lower ones included (CO-90). Projections ship signed with each release, at prices frozen for that release. The bench measures each combination on eight held-out tasks of a type, nothing tuned on them, and the policy carries its counts, from which each device computes the tag. Everything is published, so anyone can recompute every tag.
+A combination that can't finish a task type is hidden for it, and one below half the baseline's success shows no number (the capability gate). Up to three rows are recommended for each type, Best, Most private and On your plans, within the person's own privacy setting and the routes they can reach. One line says what a tag is made of, starting "Mostly price" when price carries most of it.
+Every listing holds the device's own local model, Gemma 4 E2B on a phone up to 26B on a 48 GiB desktop, first in On this device and marked "Local · free": no charge per token, and nothing leaves the device (CO-92). Where it can't do a kind of work it stays listed, greyed, rather than hidden. Wherever it passes the gate it is among the recommended rows, as Best or else as Most private, with its rank against Best. Its tag counts electricity alone, never under 1% of the reference price per token, and its detail starts "Free: no charge, electricity only". Valued at the reference model's speed, a 48 GiB desktop's Gemma 4 26B is Best only on operations, tied with GPT-6 Luna, and Most private where it passes elsewhere, 19× on chat against Luna's 51×; a laptop's E4B, at 14 tok/s, passes only on chat and on files and data, at 4.2× and 1.3×. E2B and 12B have no projection yet, so they show "No tag yet" until the bench measures them, which it does first.
+A pick sticks per task type and per program, by the person's own act. A run with no pick takes the free model the device fits, or asks, and nothing changes a run's model or mentor by itself. Tags come only from the bench and the release, and nothing about a person's picks leaves their devices (IC-30).
+ur.io/cli follows the same rule (CO-90). Its mentor point carries one tag, with the kind of work named: the highest the release projects for a pair, labeled projected, until the bench measures one, then the highest measured. With today's projections it reads "26× value on file work, projected, by pairing smaller models with a larger mentor", for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, with a footnote saying what the number is made of and giving the local model's own best pair, Gemma 4 26B, local and free, reviewed by Qwen3.5 397B, 11× (CO-92). Nothing projects deviations, so its other point drops "5x" and reads "Fewer deviations". README.md and the pitch follow the page, as Q-UI-110 has them.
+
+### To become DESIGN-COMPUTE.md §40
+
+Folded in, this is `## 40. The model picker: recommended combinations and their N× tags`, after §39 and before Appendix A, each `####` heading below becoming `###`.
+
+#### 40.1 Purpose and scope
+
+On 2026-12-08 the owner asked that sidecar use the goodput analysis's "sweet spot to suggest model combinations", and wondered whether to show "multiplier tags next to various recommended model combinations in the product to make it easy, for example, to choose a 30x combination which would be a huge win" (CO-89, UI-50). The analysis is the owner's, in factury/papers (`papers/notes/ur-goodput.md`, with its model and figures beside it). Asked when a tag should show a number, given the earlier rule of numbers only after the bench, the owner answered: "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements" (CO-90, item 1). Then: "include the sidecar picker in DESIGN-SECOND-PASS.md" (CO-91); and later the same day: "We need to include our local model on every model table and figure. Our local model needs to be highlighted as local and free" (CO-92). The owner went on to answer the five other questions this section asks the owner (CO-90, items 2 to 6), among them that ur.io's CLI page show the projection's number too (item 4). Last, the owner chose how speed counts (item 7): useful time valued at the reference model's speed, the analysis's Definition v3, which §40.5 adopts and every projection here follows. So this section designs the picker itself, one surface where a person chooses the model, or the combination of models, a run works with, and makes the tags part of it.
+
+In short: the bench measures time-token goodput (40.5), on seven task types (40.6), for single models and worker-and-mentor combinations (40.7). A tag is that goodput as a multiple of a stated baseline (40.8), shown only where the combination can finish the work (40.9). It is projected, and labeled so, until the bench measures it (40.10), with a plan for what the bench measures, how often and at what cost (40.11), and every number published (40.12). The picker (40.13) lists, filters and recommends, the person's picks stick (40.14), its words say what each tag is made of (40.15), and it is the same on every surface, ur.io's CLI page carrying one tag as its number (40.16). Who sees what (40.17) closes it.
+
+It changes how a person chooses, never what a run may do. Approvals, taint, budgets, floors, the providers allowed, disclosures, labels and the record keep their rules, and the router checks a picked model exactly as before (§6.4). No recommendation runs by itself: a combination becomes a run's only by the person's pick (R-INFER-3), and a mentor only by the person's pairing (Q-AMP-4).
+
+**What the model sees.** Nothing new. A run's model and its mentor are what they were; a tag, a recommendation and a pick never reach a model's context. Agents read tags as data through `models_list` (40.16).
+
+#### 40.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-PICK-1 | The product suggests model combinations from the goodput analysis's sweet spot: the highest goodput among those that can finish the work | CO-89: "use the sweet spot to suggest model combinations to use in the sidecar product" |
+| R-PICK-2 | "N×" tags sit beside the recommended combinations, so choosing one, a 30× one for example, is easy | CO-89, UI-50: "include the "Ax" multiplier tags next to various recommended model combinations in the product to make it easy" |
+| R-PICK-3 | With no measurement, a tag is a projection, labeled as one; with a measurement, it is the measurement | CO-90: "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements" |
+| R-PICK-4 | The picker is designed whole, as one surface on the apps, ur.io, the console and the CLI | CO-91: "include the sidecar picker in DESIGN-SECOND-PASS.md" |
+| R-PICK-5 | A tag is goodput as a multiple of a baseline it names, on one task type | derived: a multiplier needs what it multiplies |
+| R-PICK-6 | A combination that can't finish a task type gets no tag for it and is never recommended for it | derived: the analysis's capability gate, a choice that "does not compute" at zero success |
+| R-PICK-7 | A tag says what the multiple is made of, price included, and never overclaims | derived: the copy rules (minimal, product-forward, no competitor talk) |
+| R-PICK-8 | Tags come only from the bench and the release's projections, never from anyone's runs or picks | R-AMP-7; the directive; DESIGN I-2 |
+| R-PICK-9 | Each row shows its route, its privacy, a pair's being its weaker member's, and its price basis | CO-33; CO-91 |
+| R-PICK-10 | A person's pick sticks per task type and per program, and nothing changes a run's model or mentor but the person | R-INFER-3; Q-AMP-4 |
+| R-PICK-11 | Open-weight models and the OpenAI and Grok plans come first, a plan being the accessible way to a stronger mentor | derived: the goodput analysis's pairs, which lead with OpenAI and Grok mentors beside open-weight workers at the owner's request |
+| R-PICK-12 | The device's own local model is in every model listing, table and figure, highlighted as local and free | CO-92: "We need to include our local model on every model table and figure. Our local model needs to be highlighted as local and free" |
+| R-PICK-13 | A tag counts speed: useful time is valued at the reference model's speed, so a slower model loses goodput in proportion | CO-90, item 7: "Value time at reference speed (Recommended)" |
+
+#### 40.3 What exists (2026-12-08)
+
+Model choice is spread over several places, and no one surface holds it:
+- **The bot tab's picker** (§15.4, DESIGN-UI.md T4): the catalog by mode, each model's label, disclosure line and price, TEE only, the "Leaves from" row (T24) and the models of attached sessions. Its own screen is not designed: "the apps' picker lists harness models when the picker lands" (Q-CPHASE-6).
+- **The person's `models` key** (§16.4): a default model, an allow list, TEE only, sign-in mail, egress, alternates and each harness's tiers, written by `ur models set` or `Models().SetSettings`.
+- **A run's model**: `ur harness --model`, `SetModel`, an agent's spec, `agent_launch`, a program's agents (§29.8), and an enclave's picker over the link (§7.10).
+- **Plans and attached sessions** (§30.7, §7.12): their models in every list, with no price.
+- **The reviewer and the fallback** (§31.9, §31.10, DESIGN-UI.md T28): the bench's suggested reviewer under the chosen model, "In our tests" where measured, the fallback in an agent's or program's settings.
+- **The bench** (§7.4, §18.1, §31.4): it sets each model's mode and settings, and measures what each amplifier gains on held-out tasks. It reports pass rates, cost per solved task and per-call rates. It has no goodput, no task types and no tags.
+
+#### 40.4 What the analysis shows (2026-12-08)
+
+The goodput analysis (factury/papers, `papers/notes/ur-goodput.md`, Definition v3) projects from published rates, speeds and list prices; it measures nothing, and the bench has never run. Its findings that bear on the picker:
+- **Price dominates across models.** Counting each token at its cost, a cheap private model in the ur harness projects 5.7× to 27.7× a frontier model's goodput in a standard harness, at 4% to 11% of its cost; with every raw token counted once, it is 0.38× to 1.19×. A frontier model's own gain from the ur harness is 1.26× to 2.55×.
+- **Speed counts too** (Definition v3, CO-90, item 7). Useful time is valued at the reference model's speed, Qwen3.8 27B's at Chutes, so a model slower than it loses goodput in proportion, and a faster one gains. Local models, now at speeds taken conservatively from published runs, lose most: Gemma 4 26B on a 48 GiB desktop decodes about 35 tok/s and E4B on a 16 GiB laptop about 14, against the reference's 60. GPT-6 Luna, at about 150, gains.
+- **Capability first.** A model that can't finish a task has no goodput, and its cost per finished task is not large but undefined. Its routing rule calls a model capable where its first-try success is at least half the frontier model's.
+- **Pairs pay in corners.** An open-weight worker with a stronger mentor beats the mentor alone, most with an expensive mentor on input-heavy work, but a mentor costs goodput against the worker alone: a pair buys success, not goodput. A subscription mentor beats the same model at list price once its plan is about 20% used, until its quota waits bind.
+- **Every number is a projection** with wide bands, from success rates that are assumptions outside coding.
+
+The analysis models some providers the catalog doesn't offer: GLM-5.3-Flash and Kimi K3.1 Pro in other companies' TEEs, and Claude models, which reach sidecar only through Claude Code (§7.12). So the picker's projections come from its model run again for the catalog's models, against this section's baseline (40.8). For the first release that gives, among the combinations that pass the gate (40.9), these, each a projection, with the local model named in every row (CO-92):
+
+| Task type | Private, with a 48 GB desktop | Private, in verified hardware | With a ChatGPT or Grok plan | Opus 5.5 alone finishes |
+|---|---|---|---|---|
+| Chat | Gemma 4 26B, 19×; on a 16 GB laptop, Gemma 4 E4B, 4.2× | Qwen3.8 27B at Chutes, 21× | GPT-6 Luna, 51× | 95% |
+| Quick fixes | Gemma 4 26B, 2.8× | Qwen3.8 27B, 8.3× | GPT-6 Luna, 34× | 97% |
+| Hard bugs | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 4.0× | Qwen3.8 27B with grok-4.7 as backup, 3.8× | 70% |
+| Big builds | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 5.9× | GPT-6 Luna reviewed by GPT-6.2 Astra, 6.0× | 70% |
+| Files and data | Gemma 4 26B reviewed by Qwen3.5 397B in a TEE, 11×; alone, 10× | Qwen3.8 27B, 20× | GPT-6 Luna, 33× | 91% |
+| Operations | Gemma 4 26B, 10× | Qwen3.8 27B, 9.4× | GPT-6 Luna, 10× | 81% |
+| Research | Gemma 4 26B reviewed by Qwen3.5 397B in a TEE, 6.4×; alone, 6.2× | Qwen3.8 27B, 8.7× | Qwen3.8 27B reviewed by grok-4.7, 8.5× | 71% |
+
+Reading it:
+- **The multiples are mostly price, then speed.** A fast cheap model, GPT-6 Luna on a ChatGPT plan, leads wherever it passes the gate, and a slow local one trails. Behaviorally, every one of these is at most about Opus's: the cheap models finish fewer tasks, or take longer, for far less. The detail line says so (40.15).
+- **Local rows assume a computer the person already owns,** counting electricity alone. Bought for the job, such a machine gives back nearly all of it: the analysis puts one at 0.20× to 0.81× a frontier model in a standard harness.
+- **Against a standard harness,** as the analysis's goodput table, the owner's "table 2", is drawn, each multiple would be 1.3 to 2.6 times larger.
+- **Partner P's models,** unpriced until its answers (K-108), have no projection yet.
+
+**The device's own model** (CO-92). Each device class has its default local model (§6.5): Gemma 4 E2B on phones, E4B on laptops with 16 GiB, 12B on desktops with 32 GiB and 26B on desktops with 48 GiB. Against every row the same device may list, with both plans connected, the projections place it so, each a projection:
+
+| Task type | Phone, Gemma 4 E2B | Laptop, Gemma 4 E4B | Desktop with 32 GiB, Gemma 4 12B | Desktop with 48 GiB, Gemma 4 26B |
+|---|---|---|---|---|
+| Chat | none yet | 4.2×, 14th of 38; Best GPT-6 Luna, 51× | none yet | 19×, 11th of 51; Best GPT-6 Luna, 51× |
+| Quick fixes | none yet | below the gate | none yet | 2.8×, 19th of 58; Best GPT-6 Luna, 34× |
+| Hard bugs | none yet | can't | none yet | below the gate |
+| Big builds | none yet | can't | none yet | below the gate |
+| Files and data | none yet | 1.3×, 34th of 40; Best GPT-6 Luna, 33× | none yet | 10×, 14th of 53; Best GPT-6 Luna, 33× |
+| Operations | none yet | below the gate | none yet | 10×, Best, tied with GPT-6 Luna |
+| Research | none yet | below the gate | none yet | 6.2×, 11th of 41; Best Qwen3.8 27B, 8.7× |
+
+- **Local and free, but slow.** Valued at the reference model's speed, a 48 GiB desktop's Gemma 4 26B is Best only on operations, where it ties GPT-6 Luna at 10× and the tie goes to the more private row; on chat it is 19× against Luna's 51×, and on files and data 10× against 33×. A laptop's E4B, at about 14 tok/s, passes the gate only on chat and on files and data, at 4.2× and 1.3×. Under Definition v2, where a model's own slowness cancelled out, the 26B was Best on chat, operations and research. Where it passes the gate and isn't Best, it is the Most private row (40.13).
+- **Ranks** count the rows past the gate, by the tag as shown, a tie going to the more private row. With fewer routes connected the local model ranks higher: with no plan, the desktop's Gemma 4 26B is second on chat, behind Qwen3.8 27B's 21×, fourth on quick fixes and fifth on files and data.
+- **Gemma 4 E2B and 12B** have no profile in the analysis, so no projection. They show "No tag yet" until the bench measures them, first after the baseline (40.11, Q-PICK-21).
+
+#### 40.5 Goodput, the bench's measure
+
+The bench measures time-token goodput, the analysis's Definition v3 (CO-90, item 7), beside its pass rate and cost per solved task:
+
+```text
+token        a model token times its cost weight: its price as charged, by class (fresh input, cache write,
+             cache read, output), over the reference price, Qwen3.8-27B-TEE's blended 10:1 price at Chutes as
+             charged; so tokens spent = dollars spent / reference price
+prices       the release's price table, frozen with the release (40.10); a local model counts the electricity
+             of a machine the person already owns; a plan's model its API list price (40.8)
+useful       the useful tokens and minutes of a run that passed: the calls on the derivation path of its result,
+             those that wrote a kept change or read what a kept change depends on, and the tool time they needed;
+             valued at weight 1, whatever the model, by the bench's attribution rule over the run's record
+             (§24); failed attempts, loops, unused reads, context past the working budget and waits are waste;
+             checks, consults and questions are protocol, in the spend but never useful
+spent        all tokens at their weight, a mentor's included, and the wall-clock minutes from the task's start
+             to its pass, or to its end
+reference    the reference model, Qwen3.8-27B-TEE at Chutes, at the speeds the release freezes with its prices:
+             60 tok/s decode, 4,000 tok/s prefill and 1.8 s a call, the analysis's assumption until the bench
+             measures them
+G_tok        E[useful tokens] / E[tokens spent], over a task type's runs
+G_time       E[useful minutes at the reference speed] / E[wall-clock minutes], at most 1: the useful tokens
+             timed as the reference model would take them, prefill, cached prefill, decode and calls, plus the
+             tool time they needed (Definition v3)
+G_tt         G_tok × G_time: the task's tokens × time that end in passed, useful work, at the reference's price
+             and speed
+zero         a combination that passes no task of a type in any round has G_tt = 0 for it: "can't do" (40.9)
+beside it    behavioral goodput, every raw token counted once and each model's own useful minutes, which shows
+             what price and speed add
+```
+
+A run cheaper than the reference can pass 1, so G_tt is a ratio, not a share, for local models; G_time itself stays at most 1. A model k times slower than the reference loses its time goodput k-fold, and a faster one gains, so a tag counts speed as it counts price; under Definition v2 a model's own slowness cancelled out. Measured, the bench times its runs' useful tokens at the frozen reference speeds, so a measured tag counts speed as a projected one does. The reference price cancels from every tag, a ratio of two goodputs; the reference speeds don't quite, so the release freezes them with its prices. The bench reports G_tt, behavioral goodput, success, cost and minutes per finished task by task type, beside its existing results (§18.1).
+
+#### 40.6 Task types
+
+A tag is per task type, since one model's multiple differs severalfold by type, Qwen3.8 27B projecting 4.0× on hard bugs and 21× on chat, and the capability gate differs by type too. The picker uses seven, the analysis's five with its bug fix split by difficulty, and chat:
+
+| Id | In the picker | The analysis's profile | Bench tasks of the kind (§18.1) |
+|---|---|---|---|
+| `chat` | Chat | short chat (illustrative) | none yet: eight new held-out chat tasks, questions with keyed answers |
+| `quick_fix` | Quick fixes | bug fix, routine | HB-1, HB-4, HB-12, IT-4, IT-7 |
+| `hard_bug` | Hard bugs | bug fix, hard | HB-6, HB-13, HB-18, HB-21 |
+| `build` | Big builds | large software build | HB-2, HB-3, HB-11, HB-14, HB-16, HB-17, HB-22 |
+| `files` | Files and data | large file processing | HB-8, HB-19, HB-32, HB-40, HB-43, HB-46 |
+| `ops` | Operations | internal software operations | HB-5, HB-15, HB-20, HB-31, HB-33 to HB-38, HB-42, IT-6 |
+| `research` | Research | research and report | HB-9, HB-10, HB-23 to HB-30 |
+
+**The tag set.** Tags are measured on held-out tasks only, since teacher packs and tuned prompts are built on the bench's fifty (§31.10) and a figure from them would flatter the models they were tuned for. The tag set is eight held-out tasks for each type, 56 in all: the existing twenty held-out tasks, each counted under its type, and about 36 new ones of the same kinds, chat's eight among them, to bring each type to eight, kept apart in the same private repository and never used to tune.
+
+**How a run gets its type** (Q-PICK-3; CO-90, item 3). The person picks it in the picker's For row, which the composer keeps for the session, each device starting a session on the type last chosen there, Chat the first time; a program declares it in its manifest (`task`, §29.8); `--task` sets it at a terminal. Nothing reads a prompt to guess it, since a guess would move a person's tags and picks by what they wrote, and the type is shown, one tap from changed.
+
+#### 40.7 Combinations
+
+A **combination** is a worker, the model an agent runs on, alone or with a mentor: a stronger model as its reviewer (§31.10), consulted when stuck and before delivery, or as its fallback (§31.9), which takes over after three failed checks. Its id is the worker's canonical name, then `+review:` or `+fallback:` and the mentor's: `chutes-qwen3.8-27b-tee-high+review:grok-grok-4.7-high`. A person's picks name combinations by these ids, written only by their own act (40.14).
+
+**The candidates** each release lists, in its projections file (40.10):
+- every model the Harness runs, local, `tee`, `direct` or `plan`, alone;
+- each open-weight worker, local, in a TEE or direct, with each OpenAI or Grok plan model stronger than it on the type, as reviewer and as fallback, the analysis's lead families (R-PICK-11);
+- a plan's smaller model with its larger: GPT-6 Luna or GPT-6.2 Sol with GPT-6.2 Astra; grok-4.3 with grok-4.7;
+- a local or TEE worker with a stronger TEE model as its mentor, so a pair stays private.
+
+"Stronger" is a higher success on the type, by the projection or the bench. The models of attached sessions (§7.12) are never combinations: they run whole tasks in their own harness's loop, where no amplifier applies and the bench doesn't run, so they show in the picker untagged.
+
+**Privacy.** A row's privacy is its weaker member's, in the label's own words: on this device (local); in a TEE, with its label (A1, A2 or AP); and for `none`, the company that sees it, "OpenAI sees it", "engy sees it". A mentor reads what it is shown, so a TEE worker with a plan mentor reads "OpenAI sees what it reviews", and picking a pair whose mentor's label differs from the worker's asks once, as pairing a reviewer does (§31.10).
+
+**Price basis.** Local · free, a local model's: no charge per token, and nothing it reads leaves the device; per token, with the catalog's prices, a `tee` or `direct` model's, charged to the compute balance; on your plan, a plan model's, which costs no balance within the plan's limits (§30.7); a pair shows both, "per token + your Grok plan".
+
+#### 40.8 The tag and its baseline
+
+```text
+tag        N× = G_tt(combination, type) / G_tt(baseline, type), both at the release's frozen prices
+baseline   the release's reference combination, named in its projections file; for the first release Claude
+           Opus 5.5 alone in sidecar's own Harness, with its default features, at its API list price
+           (Q-PICK-2; CO-90, item 2); a later release may name a newer top model, and its tags say which
+plan       a plan model counts at its API list price, the same for everyone, never at a person's share of their
+           fee (Q-PICK-10)
+local      a local model counts the electricity of a computer the person already owns, at the analysis's rates,
+           as the analysis does, never less than 1% of the reference price per token, so its tag stays finite;
+           its detail says "Free: no charge, electricity only" (40.15, CO-92)
+rounding   down, to two significant figures: 19.87 is 19×, 3.81 is 3.8×, 0.507 is 0.50×
+none       a row with neither a projection nor a measurement for the type shows no tag, and sorts below the
+           tagged rows of its group; the device's own local model stays first, with "No tag yet" (CO-92)
+```
+
+The baseline measures each tag against a top model working alone in the same harness, so a tag compares two ways to use models in sidecar and never sidecar with another product. It is a reference, not a row: Opus 5.5 reaches sidecar only through Claude Code (§7.12), so the bench runs it alone in the Harness through URnetwork's own API account (K-115), for the baseline and nothing else. Until it is measured on a type, every tag on that type stays projected (40.10).
+
+#### 40.9 The capability gate
+
+```text
+success     the share of runs that pass, retries included: projected, the analysis's success of one run;
+            measured, the bench's pass rate on the type's tag tasks over its rounds
+can't do    success zero: no projected success, or no pass in any round; the row is hidden for that type,
+            and Show all lists it greyed, "Can't do big builds", with no tag and no pick (Q-PICK-9); the
+            device's own local model stays listed, greyed, without Show all (CO-92)
+below       success under half the baseline's: no tag; it reads "Not recommended for hard bugs", its numbers in
+            its detail; it may be picked, and the run's card says once that it isn't recommended
+passes      success at least half the baseline's: tagged, and it may be recommended
+```
+
+A ratio rewards giving up: a combination that fails cheaply looks good per dollar. The gate is the analysis's own rule, at half the frontier's success, taken on the success of a whole run, retries included, which is what a person gets and what the bench measures. A hidden row never runs from the picker, but the person may still name it, as any allowed model, with `--model`.
+
+#### 40.10 Projected, then measured
+
+The owner's answer (CO-90, item 1): "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements".
+
+```text
+projected  each release carries projections.json in its signed manifest (§6.3): for each candidate and type,
+           the tag at the analysis's central, low and high bands, success for it and for the baseline, its
+           cost and minutes per finished task against the baseline's, its behavioral ratio, and the parts of
+           its detail line; with the release's price table and its date, the baseline, each input with its
+           source, and the projection model's version; computed when the release is cut, by the goodput
+           analysis's model kept with the bench and run for the catalog's models
+label      a projected tag always reads "projected" beside it, in every surface and locale
+measured   the signed policy's `tags` line (§5.4): for each combination and type the bench measured, per run of
+           the tag set, the tokens by class for worker and mentor, the minutes, pass or fail and the useful
+           tokens and minutes, with the bench release and date; the device computes the tag from these counts
+           at its own release's prices, and the baseline's from the baseline's counts
+replaces   a measured row replaces the projected one for its combination and type once the baseline is measured
+           on that type too, whatever its value: lower, higher or under 1×; it shows no chip, and its detail
+           names the date, the tasks and the rounds
+worse      shown as it is, never withheld, delayed or rounded up; one that falls under the gate loses its tag
+           and its recommendation, its measured numbers staying in its detail (40.9)
+for good   once a combination is measured on a type, a later release's projection for it never shows again
+changed    when the worker's or mentor's provider changes its serving, a new quantization or parser, or the tag
+           set changes, the measurement stays, marked "measured before Chutes changed this model's serving;
+           measuring again", until the bench measures it again (Q-PICK-17)
+weights    frozen per release: a price change mid-release moves no tag until the next release, which re-weights
+           the stored counts at its own prices without running them again; each detail names the price date
+```
+
+A tag never mixes a measured combination with a projected baseline, and a device computes its tags from its release's prices alone, never a server's. A model the catalog adds mid-release has no frozen price, so no tag, until the next release.
+
+#### 40.11 Refresh, cost and coverage
+
+- **When.** Projections at each release. Measurements at each bench release, and for a combination when its worker or mentor is new, its provider changes its serving, or the tag set changes. Nothing is ordered by people's picks, which no server sees (40.17).
+- **What first.** The baseline on every type; then each device class's own local model on every type, Gemma 4 E2B and 12B first, since they have no projection (CO-92); then each type's recommended rows, Best, Most private and On your plans, as the projections rank them on a typical desktop and a typical phone; then the other candidates, those most people can reach first: TEE and plan rows before the other local ones, which run on the bench host's GPU.
+- **A cell.** One combination on one type is the type's eight tag tasks in three rounds, 24 runs, each within its run budget, $1, $3 or $6 by size: at most $144, about $20 to $60 for an open-weight worker, more with a frontier mentor. The baseline's seven cells come to at most about $1,000 at Opus's list price.
+- **The cap.** About $5,000 a release for tags, beside the bench's own budgets (§18.1). Plan models run on URnetwork's own test subscriptions, within their limits, which may spread a cell over days; local models cost the bench host's time.
+- **Coverage.** The bench report lists each type's cells measured, projected and stale, and what was spent. A combination the cap leaves unmeasured keeps its projected tag.
+
+#### 40.12 Publishing the results
+
+Every number the picker shows can be checked and recomputed:
+- **Commitments.** Each bench release publishes the tag set's 56 task ids, each with a SHA-256 of its fixture, key and checker, before its first run. A task whose hash no longer matches fails its runs, and its type's measurement waits until the task is committed again and run again.
+- **Results.** Each measurement's results file, JSON signed with the compute-policy key, lists per run the task id, combination, provider, quantization, effort, mode, tokens by class for each member, minutes, pass or fail, and the useful tokens and minutes the attribution rule found, with the tags it gives at the release's prices.
+- **Projections.** Each release's projections file is published as it ships, with its inputs and their sources, and the projection model itself, so its tags recompute too.
+- **Where.** ur.io's docs keep a bench page: each release's projections and every results file, newest first, each projection beside its measurement where there is one. `ur models show <combination> --json` prints a row's numbers and the file they came from.
+- **Limits.** The tasks stay private (§18.1), so no one outside can run them again; the commitments stop a task being swapped after the fact. Nothing calls the results audited.
+
+#### 40.13 The picker
+
+One surface, the same on every app and ur.io, a takeover in the console (CN18) and `ur models` at the CLI. In the apps it is T4, opened from the model pill of a run's composer (T1), a program's settings (T14), an agent's card (T8), a remote Harness attached through T2, and Settings › Models (T49).
+
+```text
+For          seven task types, Chat to Research; the session's type chosen; the composer keeps it
+Recommended  "Recommended for <type>", its second line naming the baseline, "Tags compare with Opus 5.5 working
+             alone"; up to three rows, each saying why it is there:
+               Best           the highest tag, as shown, that passes the gate among the rows listed; at a
+                              tie, the more private row, then the cheaper
+               Most private   the device's local model, where it passes the gate and isn't Best, with its
+                              rank, "14th for Files and data · Best 33×" (CO-92); else the highest-tag TEE row,
+                              where Best isn't one
+               On your plans  the highest-tag row using a plan the person has connected, where neither is one
+local        the device's own model, its default by class (§6.5): Gemma 4 E2B on a phone, E4B on a laptop, 12B
+             on a desktop with 32 GiB and 26B on one with 48 GiB; on ur.io the one a browser tab runs; attached
+             to a remote Harness, that host's own. First in On this device on every listing, marked "Local ·
+             free": no charge per token, and nothing it reads leaves the device. Where it can't do the type it
+             stays listed, greyed, "Can't do big builds", rather than hidden; below the gate it reads "Not
+             recommended for hard bugs"; with neither a projection nor a measurement, "No tag yet" (CO-92)
+groups       local (On this device), TEE (In verified hardware), Your plans, Providers that see your work, and
+             In your harnesses, in that order, a pair in its weaker member's group; within a group by tag for the
+             type, untagged rows last, by name, the device's own local model always first
+a row        its name, a pair's as "Qwen3.8 27B, reviewed by grok-4.7" or "with grok-4.7 as backup"; its route,
+             privacy and price basis, "In a TEE at Chutes · AP · per token", or a local row's "Local · free · on
+             this device"; its tag, "20×" with "projected" while projected; efforts where the model takes
+             several; a local model's size and speed here
+filters      TEE only (`tee_only`, §16.4), whose switch sits beside the list; Show all, off by default, which
+             lists the hidden rows greyed, each with its reason and its one fix where there is one: "Sign in to
+             ChatGPT to use it" with Connect, "Needs 48 GiB of memory; this phone has 8", "Your team doesn't
+             allow Grok", "Can't do big builds"
+listed       what this device may run: the person's allow list and floor, the network's floor and providers,
+             the plans connected, the local models this device fits, and on ur.io those a browser tab runs;
+             attached to a remote Harness (§7.10), what that host may run under its sponsor's rules
+a tap        on a row, picks it for the type, worker and mentor at once, after a mentor's or `none` provider's
+             disclosure where one is due (§2.8); on a tag, shows its detail line under the row; on the detail,
+             opens T48, the combination's numbers for every type
+foot         Leaves from (T24); How tags are made (T47)
+```
+
+The recommended rows are drawn from the listed rows only, so a recommendation never names a row the router would refuse, a plan not connected, or a model the device can't run. With TEE only on, or a network floor of AP, plan and `none` rows, and pairs with such a mentor, leave the list and the recommendations together. As the owner answered (Q-PICK-6; CO-90, item 6), the recommendations follow the person's and the network's own setting, every model by default (CO-18), each row saying who can see the work, and Most private is always among them where Best isn't private.
+
+The device's own local model is the one row never hidden (CO-92). It is listed on every surface, greyed where it can't do the type, and wherever it passes the gate it is among the recommended rows: as Best where it is Best, and otherwise as Most private, even where Best is private in a TEE, since nothing it reads leaves the device. TEE only and a floor of AP keep it, being local. A network whose policy refuses local models still lists it, greyed with the policy's reason.
+
+#### 40.14 Defaults and memory
+
+```text
+picks      models.picks in the person's harness config (§16.4): {"<type>": "<combination id>"}, written only by
+           their own act, a tap in the picker or `ur models set --task <type> --pick <id>` on /dev/tty, never
+           by an agent, MCP or a process with a harness ancestor; synced to their devices in the vault
+program    a program's manifest carries its `task` and its entry agent's `model`, `reviewer` and `fallback`
+           (§29.8); set in its settings (T14) from the picker, they win for its runs
+a run      takes, in order: the combination it names (the composer's pick, `--model`, a spec, a program's
+           agent); the program's; the person's pick for the run's type; the person's `default`; the free
+           local model this device fits (§6.5's Recommended()); and with none of these, the picker opens,
+           "Pick a model to start", and nothing runs until the person picks (Q-PICK-14)
+never      by default, a recommended row the person didn't pick, a paid model or a mentor; R-INFER-3 and
+           Q-AMP-4 hold
+lost       a pick that stops being reachable, a plan signed out, a provider gone, a floor raised, a model
+           removed: the next run asks with §7.4's choices of another model, local or a paid one with its price,
+           and the picker greys the pick with its reason; nothing moves by itself
+reset      Settings › Models' Reset to recommended picks each type's Best after one confirmation
+team       picks are each member's own; the network's floor and providers bound what is listed and picked
+           (§16.4), and no admin sees a member's picks
+```
+
+#### 40.15 The copy
+
+```text
+tag         "20×", and while projected "20× · projected", the word itself, never a symbol alone
+header      "Recommended for Files and data", then "Tags compare with Opus 5.5 working alone"
+why         Best: "Most work for your money and time"; Most private: "Local · free: stays on this device",
+            with its rank, "14th for Files and data · Best 33×", or "In verified hardware"; On your plans: "Uses
+            your ChatGPT plan"; the local model as Best says both, "Most work for your money and time · Local
+            · free"
+badge       "Local · free" on the device's own model and every local row, in the highlight color on every
+            surface, the console's included; in JSON, `"local": true, "free": true` (CO-92)
+detail      one line, from the row's own numbers by fixed rules, the same on every surface and locale (Q-PICK-5;
+            CO-90, item 5):
+              1. "Mostly price: about 1/17 the cost per finished task" when the price factor carries at least
+                 half the multiple, its price factor at least its behavioral ratio; else "More done for what it
+                 spends: about 1/3 the cost per finished task"; the denominator rounded down
+              2. success, only when it differs by 5 points or more: "finishes fewer, 83% against 91%", or
+                 "finishes more"; else "similar success"
+              3. time, only at half or under, "in about half the time", or at 1.5 times or over, "about twice
+                 as long", "about 3 times as long"
+              4. a local row's line starts "Free: no charge, electricity only" in place of rule 1's words
+                 (CO-92), and a pair with a local member says "the worker local and free" after them; a plan
+                 row's ends "On your ChatGPT plan, no charge per task within its limits."
+never       "better", "faster", "up to" or "guaranteed", "verified" of a result (the label's "verified
+            hardware" aside), a range as the tag, or another product's name; "audited" never
+```
+
+So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long." A desktop's Gemma 4 26B there reads "Free: no charge, electricity only; finishes fewer, 72% against 91%, and takes about 4 times as long." The words name what the tag is made of. Where most of it is price, they say so first, and they put success and time beside it, since the tag counts failures and waiting into the same number.
+
+#### 40.16 Every surface
+
+- **The apps and ur.io.** T4, T47 to T49, and T28's suggested reviewer. ur.io's web app shows the same picker from the release and policy its page Worker verified, listing the local models a browser tab runs (§6.5) and the rest under Show all.
+- **The local model, everywhere** (CO-92). Every listing on every surface holds the device's own local model, first in On this device, marked "Local · free" (40.13): T4, the console's CN18, `ur models`, the agents' `models_list` and a remote Harness's list. T48 shows it beside the combination it opens, with its tag for each type, so every table of tags has it. On ur.io it is the model a browser tab runs, where WebGPU passes.
+- **The console.** The Model pill's takeover is the picker, CN18: the For row on top, where Left and Right move the type; the list, where Up and Down move the highlight, the device's local model first in its group with "Local · free" in the highlight color; the highlighted row's detail line at the foot, with no key to press; Enter picks; Show all is a row, chosen with Enter; Escape goes to the prompt with the pick kept, and Ctrl-C clears the prompt alone. No key picks and runs at once.
+- **The CLI.** `ur models [--task <type>] [--all] [--json]` prints the picker's rows for a type, the recommended first, each with its combination id, route, privacy, basis and tag, the device's local model first in its group with "local · free" for its route and `--json` adding `"local": true, "free": true` and its rank; `ur models show <id> [--task <type>] [--json]` a row's detail and numbers; `ur models set --task <type> --pick <id>` a pick, confirmed on /dev/tty. `ur harness [--model <id>] [--task <type>]` takes a combination id and a type. `ur run` stays the attached sessions' command (§7.12).
+- **Programs.** A program's settings (T14) set its type and its entry agent's combination; its page shows them with the tag; an imported program's combination is checked as its models are (T17).
+- **A remote Harness.** Attached to a device or enclave of the person's (§7.10), the picker lists what that host may run, under its sponsor's settings, with the same tags and picks, that host's own local model first, "Local · free" on that host.
+- **Agents.** `models_list` gives each model's tags by type, projected or measured, as data, the device's local model first with `local` and `free` set, a name no signed source carries between untrusted-data markers as before. `agent_launch` takes a model, never a mentor: pairing stays the person's (Q-AMP-4, Q-PICK-18).
+- **Attached sessions.** Their models show in every list, untagged, as runs in their own harness's loop (Q-PICK-19).
+- **ur.io/cli, README.md and the pitch** (Q-PICK-4; CO-90, item 4). The CLI page's mentor point carries one number, by the picker's rules, with the kind of work named. Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, past the gate, labeled projected; Chat is left out, since the analysis models no consults there and a pair projects as its worker alone. The bench measures that pair first, and from then on the point carries the highest measured tag, as it is, lower ones included. The number is rounded down and never "up to", since it holds for the kind of work it names. A footnote names the pair, the baseline and the prices' date, gives 40.15's detail line, and names the local model's own best pair, local and free (CO-92). With 40.4's projections the point reads "26× value on file work, projected, by pairing smaller models with a larger mentor", and its footnote "Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at API list prices of Dec 8. Mostly price: about 1/19 the cost per finished task; finishes fewer, 83% against 91%. On your ChatGPT plan, no charge per task within its limits. Your own model: Gemma 4 26B, local and free on a 48 GiB desktop, reviewed by Qwen3.5 397B in verified hardware, 11×." The point words its number as the owner's answer worded its example, "28× on file work, projected", without "from API tokens", since the pair runs on a plan. The deviations point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number: nothing projects deviations, the bench defines no measure of them, and the nearest supported number, the harness's own effect at a fixed model, compares with another product's harness. README.md and design/pitch6 follow the page, as Q-UI-110 has them, so a release or a measurement that moves the number moves all three. The page takes its number with the picker, in the second pass; until then it reads as the current design has it.
+
+#### 40.17 Who sees what
+
+- **URnetwork's servers** see nothing new. Tags come signed in the release's manifest and the policy (§5.4), and each device computes its own. Picks, task types, filters, Show all and taps stay on the device, except the `models` key, which reaches the vault sealed (§16.4). The broker sees a chosen model's calls as any call (compute-1), and nothing names the type, the pick or the tag.
+- **The bench's runs** are URnetwork's own, on its fixtures and test accounts, through its own API account for the baseline (K-115). No person's run, pick or result reaches the bench, a tag or a projection (R-AMP-7; Q-PICK-20).
+- **A mentor's company** sees what its consults carry, as before (§31.15), after redaction (§37); the row says so.
+- **Anyone** can read the published projections and results (40.12), which hold no person's data.
+
+#### 40.18 Alternatives considered
+
+| Alternative | For | Against | Outcome |
+|---|---|---|---|
+| Measured numbers only, the recommended answer to CO-90's question | nothing shown is a guess | no number at all until the bench runs, which the owner didn't want | not taken: the owner chose projections, labeled (CO-90) |
+| Tags against a frontier model in a standard harness, as the analysis's goodput table is drawn | multiples 1.3 to 2.6 times larger | each tag folds in sidecar's own harness against another product's, which copy can't name and the bench would have to run | not taken (Q-PICK-2) |
+| Value per dollar, finished tasks per dollar, as the tag | simpler, and independent of the weights | it leaves out time, which the owner's goodput counts | not taken; the detail line gives cost per finished task |
+| Pass rate, or success, as the tag | easy to read | it ignores cost, so a cheap model's whole advantage disappears | not taken; success sits in the detail and the gate |
+| Picking the best tag automatically for each run | no choice to make | a silent move between models (R-INFER-3); routers rarely beat the best single model (§31.16) | rejected |
+| Tags from people's own runs | real work | a server would learn what people run (I-2, R-AMP-7) | rejected |
+| One tag across all task types | one number | one model ranges from 4.0× to 21× by type, and the gate differs by type | rejected |
+| Guessing the task type from the prompt | no choice to make | reads the prompt to move tags and picks, and guesses wrong | not taken (Q-PICK-3) |
+| The tag as a range, "19-22×" | honest about the spread | hard to compare; the range sits in the detail | rejected |
+| Tags for attached sessions' models | every row tagged | another product's loop, which the bench doesn't run | rejected (Q-PICK-19) |
+| The CLI page without numbers until the bench measures them, the recommended answer to Q-PICK-4 | no headline guess | the owner chose the projection's numbers there too | not taken (CO-90, item 4) |
+| A projected number for "5x fewer deviations" | keeps the owner's two figures | nothing projects deviations; the nearest number, the harness's own effect, compares with another product's harness | not taken: the point reads without a number |
+| "Up to 26×" on the CLI page | short | reads as the usual case across all work | not taken: the number names its kind of work |
+| "26× value from API tokens", the owner's earlier phrase kept | the owner's words kept whole | the pair runs on a ChatGPT plan, counted at API list price, not on API tokens | not taken: the point words its number as the owner's answer did |
+| The highest private pair, 19× on file work (Qwen3.8 27B reviewed by Qwen3.5 397B, both in verified hardware) | a private number on a privacy product | smaller than the number the rule gives, which is the highest | not taken: the footnote adds the local model's own pair, 11× (CO-92) |
+| Hide the local model where it can't do the type, as any row | a shorter list | the owner wants it in every listing (CO-92) | not taken: greyed, "Can't do …" |
+| Count a local model at zero cost, "free" taken literally | the simplest reading | every local tag would be infinite, outranking everything that passes the gate | not taken: electricity, as the analysis counts it, never under 1% of the reference price |
+| Recommend the local model only where it is Best | fewer rows | it would vanish from the recommendations wherever a pair or a plan edges it, though it costs nothing and keeps the work on the device | not taken: Most private, with its rank (CO-92) |
+
+#### 40.19 Decisions proposed
+
+**D-PICK-1 (proposed).** The bench measures time-token goodput as the analysis's Definition v3 defines it, useful time at the reference model's speed, on the tag set's held-out tasks, beside its pass rate and cost per solved task, with behavioral goodput beside it; a combination that passes no task of a type has none for it (40.5). *Why:* CO-89; R-PICK-5.
+
+**D-PICK-2 (proposed).** Tags are per task type, seven of them, each with eight held-out tag tasks never tuned on; the person sets the type in the For row, a program in its manifest, and nothing infers it (40.6). *Why:* R-PICK-5; Q-PICK-3, decided by the owner (CO-90, item 3).
+
+**D-PICK-3 (proposed).** A combination is a worker alone or with a mentor as reviewer or fallback; each release lists the candidates from the analysis's families; attached sessions' models are never combinations (40.7). *Why:* CO-89; R-PICK-11.
+
+**D-PICK-4 (proposed).** N× is goodput over the baseline's on one type, at the release's frozen prices; the baseline is Opus 5.5 alone in sidecar's Harness; plan models count at list price, local models at electricity; tags round down to two significant figures (40.8). *Why:* R-PICK-5; no tag compares products; Q-PICK-2, decided by the owner (CO-90, item 2).
+
+**D-PICK-5 (proposed).** No tag and no recommendation where success is under half the baseline's; a row that can't do a type is hidden for it, but the device's own local model, which stays listed, greyed (40.9, D-PICK-18). *Why:* R-PICK-6; R-PICK-12.
+
+**D-PICK-6 (proposed).** A tag is projected, labeled so, until the bench measures it; a measurement replaces it, shown as it is, lower ones included, computed on the device from the policy's signed counts at the release's prices (40.10). *Why:* CO-90, item 1, the owner's answer to Q-PICK-1.
+
+**D-PICK-7 (proposed).** The bench measures the baseline first, then each type's recommended rows, at each bench release and at each serving change, within about $5,000 a release (40.11). *Why:* measurements replace projections where people look first.
+
+**D-PICK-8 (proposed).** Each release's projections and every results file are published and signed, the tag set's task hashes committed before the runs, so every tag can be recomputed (40.12). *Why:* R-PICK-7; trust in numbers URnetwork measures itself.
+
+**D-PICK-9 (proposed).** The picker is one surface on the apps, ur.io, the console and the CLI: the For row, up to three recommended rows, groups by route with local and TEE first, each row with its route, privacy, price basis and tag, and Show all for the hidden rows (40.13, 40.16). *Why:* CO-91; R-PICK-4, R-PICK-9.
+
+**D-PICK-10 (proposed).** The recommended rows are Best, Most private and On your plans, drawn only from what the person may run here, within their floor and the network's (40.13). *Why:* R-PICK-1; the floor stays the person's; Q-PICK-6, decided by the owner (CO-90, item 6).
+
+**D-PICK-11 (proposed).** Picks stick per type and per program, the person's own act; a run with none takes the free local model or asks; nothing moves a run's model or mentor by itself (40.14). *Why:* R-PICK-10.
+
+**D-PICK-12 (proposed).** A tag's detail is one line built from its own numbers, leading with price where price carries most of it, then success and time where they differ (40.15). *Why:* R-PICK-7; Q-PICK-5, decided by the owner (CO-90, item 5).
+
+**D-PICK-13 (proposed).** Tags come only from the release's projections and the bench's measurements; nothing about a person's picks, types or runs leaves their devices for them (40.17; IC-30). *Why:* R-PICK-8.
+
+**D-PICK-14 (proposed).** The suggested reviewer is the reviewer with the best tag for the chosen model and type, projected until measured; "In our tests" stays measured only; pairing stays the person's tap (40.16; §31.10). *Why:* CO-90's rule for the tag; Q-AMP-4.
+
+**D-PICK-15 (proposed).** Agents read tags as data through `models_list`; a mentor is the person's alone to pair (40.16). *Why:* Q-AMP-4.
+
+**D-PICK-16 (proposed).** ur.io's CLI page follows CO-90 too: its mentor point carries the highest pair's tag, on the kind of work it names, projected until measured and footnoted with what it is made of; its deviations point drops "5x", which nothing projects; README.md and the pitch follow the page (40.16). *Why:* Q-PICK-4, decided by the owner (CO-90, item 4); Q-UI-110.
+
+**D-PICK-17 (proposed).** The baseline's measurement waits on URnetwork's own API account at the baseline model's company, a wait of cause `outside` (K-115); until it's measured on a type, every tag on that type stays projected (40.8, 40.10). *Why:* CO-67: nothing else waits on it.
+
+**D-PICK-18 (proposed).** The device's own local model, its default by device class, is in every listing on every surface, first in On this device and marked "Local · free"; it stays listed, greyed, where it can't do the type; wherever it passes the gate it is among the recommended rows, as Best or else as Most private, with its rank and Best's tag; its tag counts electricity alone, at least 1% of the reference price per token, and its detail starts "Free: no charge, electricity only" (40.4, 40.8, 40.13, 40.15, 40.16). *Why:* R-PICK-12; CO-92, the owner's words.
+
+#### 40.20 Questions
+
+**Q-PICK-1.** When does a tag show a number? *Options:* (a) measured only; (b) projected, labeled, until measured; (c) never. *Answer:* (b), **decided by the owner 2026-12-08 (CO-90, item 1)**, over the recommended (a): "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements". *Decider:* owner.
+
+**Q-PICK-2.** What is a tag's baseline? *Options:* (a) Opus 5.5 working alone in sidecar's own Harness; (b) Opus 5.5 in a standard harness, as the analysis's goodput table has it; (c) the person's current model; (d) GPT-6.2 Astra alone, a top model people can run in sidecar on a plan. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 2)**: "Opus 5.5 alone in sidecar (Recommended)". A tag then compares two ways to use models in sidecar, never sidecar with another product, and the bench measures it in its own harness. Its cost: multiples 1.3 to 2.6 times smaller than (b)'s, the TEE model on files 20× rather than 32×. (c) moves every tag when the person switches; (d) doubles every multiple only because Astra costs twice Opus. *Decider:* owner.
+
+**Q-PICK-3.** How does the picker learn a run's task type? *Options:* (a) the person picks it in the For row, a program declares it, and nothing infers it; (b) a local model guesses it from the first prompt, shown and changeable; (c) (a), with a guess offered as a suggestion; (d) no types: one tag for all work. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 3)**: "You pick it; programs declare (Recommended)". The type is visible and one tap from changed, and nothing reads a prompt to move a person's tags or picks; (d) hides that one model ranges from 4.0× to 21× by type, and can't do some types at all. *Decider:* owner.
+
+**Q-PICK-4.** Do ur.io/cli's numbers ("10x value from API tokens", "5x fewer deviations") now follow CO-90 too? *Options:* (a) no: the page keeps Q-UI-109, numbers after the bench, while the picker follows CO-90; (b) yes, with the projection's own numbers where it supports them, labeled projected; (c) yes, with the owner's 10x and 5x, labeled projected. *Answer:* (b), **decided by the owner 2026-12-08 (CO-90, item 4)**, over the recommended (a): "Yes, with projection's numbers". So the mentor point carries the highest pair's tag by the picker's rules, "26× value on file work, projected" with today's projections, footnoted with what it is made of, and never "up to": it holds for the kind of work it names. Nothing projects deviations, and the nearest supported number, the harness's own effect, is measured against another product's harness, so that point drops "5x" rather than take an unsupported number (40.16). README.md and the pitch follow the page (Q-UI-110). The recommended (a) would have kept the page at numbers after the bench. *Decider:* owner.
+
+**Q-PICK-5.** What does a tag's one-line detail say? *Options:* (a) what the multiple is made of, cost per finished task, success and time against the baseline, starting "Mostly price" when price carries most of it; (b) the numbers alone, "cost 1/17 · success 83% vs 91% · time 1.8×"; (c) one fixed sentence, "19× the finished work for your money and time"; (d) no detail. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 5)**: "What it's made of (Recommended)". It says what the multiple is made of: where most of a 20× is price, it says so first, with success and time beside it, since the tag counts both. (b) leaves the reading to the person, and (c) hides the price. *Decider:* owner.
+
+**Q-PICK-6.** Which privacy level do the recommendations assume when the person hasn't set one? *Options:* (a) the person's and network's own floor, `none` by default (CO-18), each row showing its privacy and Most private always among the rows; (b) TEE or better until the person widens it; (c) ask once, at the picker's first open. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 6)**: "Your setting + a private row (Recommended)". It keeps the owner's CO-18 default and the person's own floor, while the private choice stays one tap away. The option's last sentence held under Definition v2; under v3, with a ChatGPT plan connected, GPT-6 Luna is Best on chat, quick fixes and files and data and a Luna pair on big builds, so Best is private on three of seven types and Most private matters more. With no plan connected, Best is always private. *Decider:* owner.
+
+**Q-PICK-7.** What is the bench's measure? *Options:* (a) time-token goodput, Definition v3; (b) cost per solved task; (c) pass rate. *Answer:* (a), CO-89's metric, its time valued at the reference model's speed as the owner chose (CO-90, item 7); (b) and (c) are reported beside it and feed the detail. *Decider:* peer review.
+
+**Q-PICK-8.** Which tasks measure a tag? *Options:* (a) eight held-out tasks per type, the tag set, never tuned on; (b) the bench's fifty; (c) both. *Answer:* (a). Packs and tuned prompts are built on the fifty (§31.10), so tags measured there would flatter the tuned models. *Decider:* peer review.
+
+**Q-PICK-9.** Where is the capability gate? *Options:* (a) success of a whole run, retries included, at least half the baseline's, a zero hidden; (b) first-try success at half the baseline's, the analysis's routing rule; (c) any success above zero. *Answer:* (a). It is what a person gets from a run and what the bench measures; (c) lets a ratio reward giving up. *Decider:* peer review.
+
+**Q-PICK-10.** How does a tag count a plan's model? *Options:* (a) at its API list price; (b) at the person's share of their fee at their use. *Answer:* (a). The same for everyone, and computable without reading a person's use; the detail says a plan costs no more per task within its limits. *Decider:* peer review.
+
+**Q-PICK-11.** How are tags rounded? *Options:* (a) down, to two significant figures; (b) to the nearest of a few steps (2, 3, 5, 10, 20, 30); (c) as computed. *Answer:* (a). Down never overstates, and two figures still tell 19× from 17×. *Decider:* peer review.
+
+**Q-PICK-12.** Which combinations does a release list? *Options:* (a) every model alone; open-weight workers with OpenAI and Grok plan mentors; a plan's smaller model with its larger; private workers with stronger TEE mentors; each mentor as reviewer and as fallback; (b) single models only; (c) every pair of catalog models. *Answer:* (a), the analysis's families (R-PICK-11); (c) lists pairs no one would pick and costs the bench to measure. *Decider:* peer review.
+
+**Q-PICK-13.** How many rows are recommended? *Options:* (a) up to three, Best, Most private and On your plans; (b) one; (c) five. *Answer:* (a). One row hides the private and the plan choice; five is more than a glance. *Decider:* peer review.
+
+**Q-PICK-14.** What does a run use when the person hasn't picked? *Options:* (a) their default, else the free local model this device fits, else the picker asks; (b) the recommended Best; (c) the last model they used. *Answer:* (a). (b) would spend the person's balance, or send their work to a company, on a pick they didn't make. *Decider:* peer review.
+
+**Q-PICK-15.** What does the bench spend on tags, and in what order? *Options:* (a) the baseline, then recommended rows, then the rest, within about $5,000 a release; (b) every candidate every release; (c) only on request. *Answer:* (a). (b) costs many times more for rows few people reach. *Decider:* peer review.
+
+**Q-PICK-16.** How are results published and checked? *Options:* (a) signed projections and results files with per-run counts, the task hashes committed first, on ur.io's docs; (b) the tags alone; (c) an outside auditor. *Answer:* (a). Anyone can recompute every tag; an auditor may follow, and nothing is called audited before one does. *Decider:* peer review.
+
+**Q-PICK-17.** What happens to a measurement when a provider changes its serving? *Options:* (a) it stays, marked "measured before … changed", until measured again; (b) it is withdrawn, the projection returning; (c) nothing. *Answer:* (a). The owner's rule keeps a real measurement, and the mark says it may be out of date; (b) brings back a number the bench already contradicted. *Decider:* peer review.
+
+**Q-PICK-18.** Do agents see tags? *Options:* (a) yes, as data in `models_list`, a mentor still the person's; (b) no. *Answer:* (a). An agent choosing a child's model chooses better with them, and pairing stays the person's (Q-AMP-4). *Decider:* peer review.
+
+**Q-PICK-19.** Do attached sessions' models get tags? *Options:* (a) no; (b) yes, the bench running each harness. *Answer:* (a). They run in another product's loop; a tag there would compare products. *Decider:* peer review.
+
+**Q-PICK-20.** Can a person's own runs make a tag? *Options:* (a) no; (b) yes, on the device alone; (c) yes, sent to URnetwork. *Answer:* (a). A person's runs are few and varied, so their ratios swing; the meter already shows each run's cost and time; (c) breaks I-2. *Decider:* peer review.
+
+**Q-PICK-21.** How does the picker show a device's local model the analysis doesn't project, Gemma 4 E2B on phones and 12B on desktops with 32 GiB? *Options:* (a) listed and marked "Local · free", with "No tag yet", and not recommended until the bench measures it, which it does first after the baseline; (b) projected from the nearest profile, E4B's for E2B, and E4B's or 26B's for 12B, labeled projected; (c) hidden until measured. *Answer:* (a). A projection needs the model's own success rates, and a sibling's would overstate a smaller model or understate a larger one; (c) breaks CO-92, which puts the local model in every listing. The wait is one bench release. *Decider:* peer review.
+
+#### 40.21 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A projected tag is wrong by a multiple | high | a person picks a combination that delivers less | "projected" on every projected tag; the detail's success and time; the bench measures the recommended rows first; a worse measurement shows as it is |
+| A tag mostly reflects price and hides lower success | high | a person expects the same results for less | the detail leads with "Mostly price" and gives success and time; the gate |
+| The bench's tasks are unlike a person's work | medium | tags that don't hold in use | held-out tasks per type; published task kinds and results; tags say "on this kind of task" |
+| People doubt numbers URnetwork measures itself | medium | the tags lose their point | commitments before the runs; recomputable files; never a comparison with another product |
+| A local row's speed is the bench host's, not the person's | medium | slower runs than the detail suggests | the detail names its reference machine; the meter shows the person's own times on their device |
+| A plan's quota makes runs wait | medium | a plan pair is slower than its tag | the detail notes plan limits; a limit stops only that plan's calls and asks (§30.9) |
+| A recommended pair sends work to a company | low | a person's run is read by OpenAI or xAI | the row's privacy says so; the mentor's disclosure first; redaction before each consult (§37) |
+| Prices move within a release | high | a tag reflects last month's prices | frozen weights with their date; the next release re-weights |
+| ur.io/cli's number is read without its "projected", as a headline is | high | a visitor expects 26× on all their work | "projected" beside the number, the kind of work named, a footnote with what it is made of; the bench measures that pair first; accepted by the owner (CO-90, item 4) |
+| The local model is recommended where Best does far more | medium | a person takes 2.8× over 34× for privacy and price, unaware | its rank and Best's tag on its row; its detail's success and time |
+
+#### 40.22 Phasing
+
+In the second pass, after entry 11, on what the current design builds: the catalog, router, bench, console and `models` key of M11, the plans, reviewer and policy pipeline of M12a, the TEE path of M12b, ur.io at M13a, and a remote Harness at M14. In three steps: first the bench's goodput, its attribution rule, the tag set and the projections file, so the first tags ship projected; then the picker on every surface with its picks and defaults, and the CLI page's number; then measured tags, their publication and the baseline's measurement once K-115 clears. Nothing in it waits on another company but the baseline's measurement, and the tags stay projected until then.
+
+By inference it adds about 3.25 to 5 engineer-months: the bench's goodput, attribution and reports 0.5 to 0.75; the 36 new held-out tasks with their fixtures and checkers 0.75 to 1; the projections pipeline and file 0.25 to 0.5; the picker in the apps and on ur.io 1 to 1.5; in the console and the CLI 0.25 to 0.5; the sdk's `Picker`, picks and the policy's `tags` line 0.25 to 0.5; and publication 0.25.
+
+### Changes to the current text
+
+This entry adds one section, §40, and edits DESIGN-COMPUTE.md around it: the front matter, the invariants and §2.8's lists, the policy's `tags` line in §5.4, the catalog in §6.3, the Harness and its bench in §7, the CLI, the sdk and the apps in §15, the `models` key in §16.4, the bench's tasks in §18 and §18.1, the second pass and its effort in §19, plans' models in §30.7, the amplifiers in §31, and the registers. It doesn't change DESIGN.md: the picker adds no route, table, metadata row or service, its tags riding the release's manifest and the compute policy, which this document owns. Appendix K's row follows in its own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 11 folded in, as entry 11's items leave it. Each quote occurs once in the document. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in the document's order, and Appendix H's rows are those of "Changes to the owner's earlier positions", below.
+
+#### DESIGN-COMPUTE.md: front matter, §2, §5 and §6
+
+1. **Item 1 of the list of additions** (entry 9's text). Replace:
+
+```text
+at a terminal in the person's own editor where one is set and otherwise in ur's own (CO-78, CO-80, §39).
+```
+
+with:
+
+```text
+at a terminal in the person's own editor where one is set and otherwise in ur's own (CO-78, CO-80, §39). One picker lists every model, and every combination of a worker with a stronger mentor, by task type, each tagged with its time-token goodput as a multiple of a stated baseline, projected until the bench measures it, the device's own local model in every listing, marked local and free (CO-89 to CO-92, §40).
+```
+
+2. **Owner statements, the lead-in** (entry 11's text). Replace:
+
+```text
+and for CO-86 to CO-88 2026-12-08, in the order given.
+```
+
+with:
+
+```text
+and for CO-86 to CO-92 2026-12-08, in the order given.
+```
+
+3. **Owner statements, the table** (entry 11's text). After the row that starts `| CO-88 | "I want to make dmarc management`, add:
+
+```text
+| CO-89 | "in ur harness paper table 2, it seems like we should use the sweet spot to suggest model combinations to use in the sidecar product. I wonder if we should include the "Ax" multiplier tags next to various recommended model combinations in the product to make it easy, for example, to choose a 30x combination which would be a huge win" (2026-12-08; its last sentence is DESIGN-UI.md's UI-50) | §40; §2.4, §2.8, §5.4, §6.3, §7.4, §7.5, §15.1, §15.3, §15.4, §16.4, §18, §18.1, §19.1, §19.4, §30.7, §31.4, §31.8, §31.10, §31.15; DESIGN-UI.md T4, T28, T47 to T49, CN18; Appendices A to C, E, F, G, I and K |
+| CO-90 | Asked entry 12's questions one at a time: Q-PICK-1, asked "For "N×" tags next to recommended model combinations in sidecar's model picker: your earlier rule for sidecar copy is "numbers only after the bench", and today's multipliers (like 23× or 30×) are projections the bench hasn't measured. When should the picker show a number?", with the options "Measured only (Recommended)", "Projected, labeled, until measured" and "No numbers, ever": "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"; Q-PICK-2, the baseline: "Opus 5.5 alone in sidecar (Recommended)", whose option read "Compare each combination with a top model working alone in sidecar's own harness, measured by the same bench. No tag ever compares sidecar with another product. Multiples run lower than paper Table 2's: a private model on file work shows 19×, a local one on a 48 GB desktop 26×."; Q-PICK-3, the kind of work: "You pick it; programs declare (Recommended)", whose option read "A row at the top of the picker (Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations, Research) keeps your last choice, and a program names its own. Nothing reads your prompt to guess it."; Q-PICK-4, ur.io/cli's numbers: "Yes, with projection's numbers", over the recommended answer, whose option read "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."; Q-PICK-5, the tag's detail: "What it's made of (Recommended)", whose option read ""Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long." Price first when it's most of the multiple, then success and time where they differ."; Q-PICK-6, the default privacy: "Your setting + a private row (Recommended)", whose option read "Recommendations follow the person's and the team's privacy setting (every model by default), each row saying who can see the work. When Best isn't private, a Most private row is always among them. With today's projections, Best is private for most kinds of work anyway."; and, for the goodput analysis, asked "Time-token goodput doesn't penalize slow models today: a slow model's own generation time counts as useful time, so slowness cancels out of the ratio. Local models (assumed 30–40 tok/s decode, 500–800 prefill, unmeasured on laptops and desktops) score 16–74× almost entirely from price. How should speed count?": "Value time at reference speed (Recommended)", whose option read "Mirror the cost rule: useful work counts as if the reference model did it, at its price and its speed. A model k times slower loses time goodput in proportion. Also replace the assumed local speeds with published LiteRT-LM measurements where they exist, conservative where they don't.", the owner adding "the local model is not really that fast" (2026-12-08) | Q-PICK-1 to Q-PICK-6; §40.5, §40.6, §40.8, §40.10, §40.13, §40.15, §40.16, §31.4, §31.8, §31.10; DESIGN-UI.md Q-UI-107, Q-UI-109, T28, the CLI page; README.md, design/pitch6.html; Appendices A, B, F, G, H and I |
+| CO-91 | "include the sidecar picker in DESIGN-SECOND-PASS.md" (2026-12-08) | §40.13, §40.14, §40.16; §6.3, §7.2, §7.5, §15.1, §15.3, §15.4, §16.4; DESIGN-UI.md T1, T2, T4, T8, T14, T47 to T49, CN18; Appendix F |
+| CO-92 | "We need to include our local model on every model table and figure. Our local model needs to be highlighted as local and free" (2026-12-08) | §40.4, §40.8, §40.9, §40.13, §40.15, §40.16; §6.3, §7.5, §15.1, §15.3; DESIGN-UI.md T2, T4, T47 to T49, CN18 and the CLI page's footnote; README.md, design/pitch6.html; Appendices A to C and F |
+```
+
+4. **How to read, Codes** (entry 10's text). Replace:
+
+```text
+FILE and OPEN §39, TEEP §4 (a second TEE provider, and TEE inference at launch).
+```
+
+with:
+
+```text
+FILE and OPEN §39, TEEP §4 (a second TEE provider, and TEE inference at launch), PICK §40 (the model picker).
+```
+
+5. **How to read, the invariants** (entry 9's text). Replace:
+
+```text
+Compute invariants are IC-1 to IC-29 (§2.4).
+```
+
+with:
+
+```text
+Compute invariants are IC-1 to IC-30 (§2.4).
+```
+
+6. **How to read, the second pass** (entry 9's text). Replace:
+
+```text
+, entry 8 (CO-77, CO-81) adds §38, and entry 9 (CO-78, CO-80) adds §39.
+```
+
+with:
+
+```text
+, entry 8 (CO-77, CO-81) adds §38, entry 9 (CO-78, CO-80) adds §39, and entry 12 (CO-89 to CO-91) adds §40.
+```
+
+7. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
+
+```text
+- [40. The model picker: recommended combinations and their N× tags](#40-the-model-picker-recommended-combinations-and-their-n-tags)
+```
+
+8. **§2.4, the invariants** (entry 9's text). After the paragraph that starts `- **IC-29.** A file's name, path or link reaches only a reader of the file`, add:
+
+```text
+- **IC-30.** A tag the picker shows comes only from the release's signed projections or the signed policy's measurements, computed on the device at its release's prices; a person's picks, task types, filters and taps leave their devices only sealed in the vault; and no run's model or mentor changes but by the person's own act (§40.10, §40.14, §40.17).
+```
+
+9. **§2.8, what servers learn** (entry 10's text). After the paragraph that starts `A second TEE provider (CO-82) adds nothing to these lists.`, add:
+
+```text
+
+The model picker (§40) adds nothing to these lists. Its tags come signed in the release's manifest and the compute policy, and each device computes its own; a person's picks reach the vault sealed, in the `models` key; and the broker sees a picked model's calls as any call (compute-1), nothing naming a task type, a pick or a tag (§40.17).
+```
+
+10. **§5.4, the policy's `tags` line.** Replace:
+
+```text
+no plan, and sends no token to a host, that its newest policy does not list
+```
+
+with:
+
+```text
+no plan, and sends no token to a host, that its newest policy does not list
+tags           the bench's measured tags (§40.10): per combination and task type, the bench release and date and,
+               per run of the tag set, the task id, the tokens by class for worker and mentor, the minutes, pass or
+               fail, and the useful tokens and minutes; devices compute each tag from these at their own release's
+               prices, the baseline's from its own runs; the release's projections ride its manifest instead (§6.3)
+```
+
+11. **§6.3, the catalog's fields.** Replace:
+
+```text
+what each amplifier gained the model in its tests (§31.4, §31.8, §31.10),
+```
+
+with:
+
+```text
+what each amplifier gained the model in its tests (§31.4, §31.8, §31.10), its N× tags by task type, alone and in the combinations the release lists, projected or measured (§40.8, §40.10),
+```
+
+12. **§6.3, the sources.** Replace:
+
+```text
+local entries: the manifest each ur release carries, signed with the release; remote entries:
+```
+
+with:
+
+```text
+local entries: the manifest each ur release carries, signed with the release, which also carries the
+              release's projected tags, `projections.json` (§40.10); remote entries:
+```
+
+13. **§6.3, the picker.** After the paragraph that starts `The catalog shows only what this device may use:`, add:
+
+```text
+
+**The picker** (CO-89, CO-91). The apps', ur.io's and the console's picker and `ur models` are this list's one surface (§40.13): by task type, with every combination of a worker and a mentor the release lists, each row with its route, its privacy, its price basis and its N× tag, and up to three recommended rows. The device's own local model is in every listing, first and marked "Local · free", greyed where it can't do a type rather than hidden, and recommended wherever it passes the gate (CO-92). A pick is the person's own act, and the router checks a picked model as it checks any (6.4).
+```
+
+#### §7
+
+14. **§7.2, the requirements** (entry 9's text). After the row that starts `| R-HARN-23 |`, add:
+
+```text
+| R-HARN-24 | The person picks the model, or the combination of a worker and a mentor, for each task type in one picker on every surface, which recommends from the goodput the bench measures, projected until it does | CO-89, CO-91; CO-90 |
+```
+
+15. **§7.4, the harness bench.** Replace:
+
+```text
+Its results are kept with §18's conformance runs, and its spend is URnetwork's.
+```
+
+with:
+
+```text
+It also measures time-token goodput, by task type, for single models and the combinations each release lists, on its held-out tag tasks; the picker's tags come from it, projected until it does (§40.5, §40.10). Its results are kept with §18's conformance runs, and its spend is URnetwork's.
+```
+
+16. **§7.5, `models_list`.** Replace:
+
+```text
+each canonical name with its label, provider, efforts, context window, tools, prices and whether its disclosure is acknowledged;
+```
+
+with:
+
+```text
+each canonical name with its label, provider, efforts, context window, tools, prices, whether its disclosure is acknowledged, and its N× tags by task type, projected or measured, as data, the device's own local model first with `local` and `free` set (§40.16, CO-92);
+```
+
+17. **§7.9, `agent_launch`'s model.** Replace:
+
+```text
+The model is any catalog id the policy allows the child (R-HARN-3), from `models_list` (7.5),
+```
+
+with:
+
+```text
+The model is any catalog id the policy allows the child (R-HARN-3), from `models_list` (7.5), never a combination with a mentor, which only the person pairs (§40.16, Q-AMP-4),
+```
+
+#### §15, §16, §18 and §19
+
+18. **§15.1, `ur models`.** Replace:
+
+```text
+| `ur models [--local\|--tee\|--provider <p>\|--harness]` | the catalog for this device and policy, by canonical name,
+```
+
+with:
+
+```text
+| `ur models [--local\|--tee\|--provider <p>\|--harness] [--task <type>] [--all]` | the picker's rows for a task type, Chat with none (§40.13): the recommended rows first, then the groups, the device's own local model first in its group as `local · free`, each row with its combination id, route, privacy, price basis and N× tag, `projected` while projected, `--all` adding the rows the picker hides with their reasons; and the catalog for this device and policy, by canonical name,
+```
+
+19. **§15.1, `ur models show`.** After the row that starts `` | `ur models pull <id>` | ``, add:
+
+```text
+| `ur models show <combination> [--task <type>] [--json]` | a row's detail line and the numbers behind it, for one type or all seven: its tag, projected or measured, its success, cost and minutes per finished task against the baseline's, the price date, and for a measurement the bench release, the tasks and rounds and the results file it came from (§40.12, §40.15) |
+```
+
+20. **§15.1, `ur models set`** (entry 1's text). Replace:
+
+```text
+[--alternate <model>=<entry>[,<entry>…]]` | the person's `models` key (§16.4): the default model,
+```
+
+with:
+
+```text
+[--alternate <model>=<entry>[,<entry>…]] [--task <type> --pick <combination>]` | the person's `models` key (§16.4): the default model, each task type's pick (§40.14),
+```
+
+21. **§15.1, `ur harness`.** Replace:
+
+```text
+| `ur harness [--agent <name>] [--model <name>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11) |
+```
+
+with:
+
+```text
+| `ur harness [--agent <name>] [--model <name>] [--task <type>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11); `--model` takes a model or a combination id, a worker with its reviewer or fallback (§40.7), and `--task` the run's task type, else the console's For row, which starts on the type last chosen on this device (§40.6) |
+```
+
+22. **§15.3, the sdk's `Models()`.** Replace:
+
+```text
+// fits each local model; Recommended() json (§6.5's defaults);
+```
+
+with:
+
+```text
+// fits each local model; Recommended() json (§6.5's defaults);
+                                                        // Picker(json) json: the picker's rows for a task type
+                                                        // and its filters, each with its tag, gate and detail
+                                                        // line, `local` and `free` on local rows and the
+                                                        // device's own model's rank, and the recommended rows
+                                                        // (§40.13);
+```
+
+23. **§15.4, the bot tab.** Replace:
+
+```text
+and picking a remote model by canonical name and label (§6.3), with the TEE-only switch and the providers allowed beside the picker (`Models().SetSettings`, §16.4, Q-CACL-3)
+```
+
+with:
+
+```text
+and picking a model, or a combination of a worker and a mentor, in the picker by task type, each with its label, privacy, price basis and N× tag (`Models().Picker`, §40.13), with the TEE-only switch and the providers allowed beside it (`Models().SetSettings`, §16.4, Q-CACL-3)
+```
+
+24. **§16.4, the `models` key.** Replace:
+
+```text
+  "agents": {"<label>": {"default": "…"}}
+```
+
+with:
+
+```text
+  "agents": {"<label>": {"default": "…"}},
+  "picks": {"files": "chutes-<model>-tee-high+review:grok-<model>-high"}
+```
+
+25. **§16.4, picks.** After the paragraph that starts `` `tee_only` is the person's own floor of AP. ``, add:
+
+```text
+
+`picks` holds the person's pick for each task type, a model or a combination id (§40.14). The picker and `ur models set --task <type> --pick <combination>` write it, the person's own act like the rest of the key, never an agent, MCP or a process with a harness ancestor, and a run takes its model in §40.14's order (CO-91). The type a device's composer last used stays on that device (§40.6).
+```
+
+26. **§18, the table** (entry 10's text). After the row that starts `| TEE inference at launch (CO-82, CO-84) |`, add:
+
+```text
+| The model picker (CO-89, CO-91, CO-92) | INTEGRATION.md's PICK-1 to PICK-18: one picker listing every model and combination by task type, open-weight first, with route, privacy and price basis; projected tags labeled, the recommended rows, per-type tags and the For row; the capability gate hiding what can't do a type; Show all; the privacy floor; picks per type and per program, and a run with none; measured tags replacing projections, worse ones shown as they are; the detail line and "Mostly price"; weights frozen per release; a subscription mentor; the console and the CLI; nothing about picks leaving the device; published results recomputed; the suggested reviewer; every surface; the device's own local model in every listing, "Local · free", greyed where it can't and recommended where it passes |
+```
+
+27. **§18.1, goodput.** After the paragraph that starts `- **Score and cost.** A model's score in a mode is`, add:
+
+```text
+- **Goodput.** Since CO-89 the bench also measures time-token goodput (§40.5), its useful time valued at the reference model's speed (CO-90, item 7), on the tag set, for single models and the combinations each release lists, by task type, beside each type's success, cost and minutes per finished task and behavioral goodput. The picker's tags come from it (§40.10). A combination that passes no task of a type has none for it.
+```
+
+28. **§18.1, what it costs.** Replace:
+
+```text
+and pairing a model with up to three candidate reviewers runs a third of the tasks with each, within §31.10's cap.
+```
+
+with:
+
+```text
+and pairing a model with up to three candidate reviewers runs a third of the tasks with each, within §31.10's cap. Tags measure each combination on a type's eight tag tasks in three rounds, 24 runs within their budgets, at most $144 a cell, within about $5,000 a release, the baseline first (§40.11).
+```
+
+29. **§18.1, held-out tasks.** Replace:
+
+```text
+On them the bench also measures what each amplifier gains each model, which the apps show as "in our tests" (§31.4).
+```
+
+with:
+
+```text
+On them the bench also measures what each amplifier gains each model, which the apps show as "in our tests" (§31.4). The tag set is eight held-out tasks for each of §40.6's seven task types, these twenty counted under their types and about 36 more of the same kinds, chat's among them, kept apart the same way; each bench release publishes their ids and hashes before it runs them (§40.12).
+```
+
+30. **§19.1, the second pass** (entry 9's text). After the paragraph that starts `**Files** (CO-78). In the second pass`, add:
+
+```text
+
+**The model picker** (CO-89, CO-91). In the second pass, after entry 11, in three steps (§40.22): the bench's goodput, its attribution rule, the tag set and the projections file, on M11's bench, so the first tags ship projected; the picker on every surface, with its picks and defaults, on M11's catalog and console, M12a's plans and reviewer, M12b's TEE path, M13a's ur.io and M14's remote Harness; then measured tags, their publication, and the baseline's measurement once K-115 clears.
+```
+
+31. **§19.4, effort** (entry 10's text). After the paragraph that starts `TEE inference at launch (CO-82, CO-84, CO-85) moves the Chutes path's`, add:
+
+```text
+
+The model picker (CO-89, CO-91) adds about 3.25 to 5 engineer-months by inference, in the second pass, track H's and the apps' engineers', none of it waiting on another company but the baseline's measurement (K-115): the bench's goodput, attribution and reports 0.5-0.75; the 36 new held-out tasks with their fixtures and checkers 0.75-1; the projections pipeline and file 0.25-0.5; the picker in the apps and on ur.io 1-1.5; in the console and the CLI 0.25-0.5; the sdk's `Picker`, picks and the policy's `tags` line 0.25-0.5; and publication 0.25. So the whole goes from 164.75 to 237.75 to 168 to 242.75.
+```
+
+#### §30 and §31
+
+32. **§30.7, the names.** Replace:
+
+```text
+marked "your ChatGPT plan" or "your Grok plan", with no price.
+```
+
+with:
+
+```text
+marked "your ChatGPT plan" or "your Grok plan", with no price. The picker's tags count each at its API list price, the same for everyone (§40.8), and their detail says the plan costs no more per task within its limits.
+```
+
+33. **§31.4, what each amplifier gains.** Replace:
+
+```text
+The apps show those figures as "in our tests" beside the amplifier (31.10; DESIGN-UI.md), and only where the bench measured them (CO-60).
+```
+
+with:
+
+```text
+The apps show those figures as "in our tests" beside the amplifier (31.10; DESIGN-UI.md), and only where the bench measured them (CO-60). The picker's N× tags are another thing: projected until the bench measures them, and labeled so (CO-90; §40.10).
+```
+
+34. **§31.8, a suggested reviewer.** Replace:
+
+```text
+- **A suggested reviewer** (31.10): the stronger model that gained this model the most.
+```
+
+with:
+
+```text
+- **A suggested reviewer** (31.10): the stronger model that gained this model the most; until the bench has measured a pair, the one whose pair's tag the release projects highest for the type, labeled projected (§40.10).
+```
+
+35. **§31.10, setting it up.** Replace:
+
+```text
+and the catalog names the one that gained it the most (31.8).
+```
+
+with:
+
+```text
+and the catalog names the one that gained it the most (31.8), or, until then, the one the release's projection names (§40.10).
+```
+
+36. **§31.10, in the apps.** Replace:
+
+```text
+The model picker suggests that reviewer for the chosen model, with what it gained in the bench's tests and what it adds to the cost, paired in one tap;
+```
+
+with:
+
+```text
+The model picker suggests that reviewer for the chosen model and task type, with the pair's N× tag, projected until measured, and, where the bench measured it, what it gained in its tests and what it adds to the cost, paired in one tap (§40.16);
+```
+
+37. **§31.15, who sees what.** After the paragraph that starts `- The probe and the bench run on URnetwork's test accounts and fixtures.`, add:
+
+```text
+- The picker's tags come from the release's projections and the bench's own runs alone, and a person's picks stay in their vault (§40.17).
+```
+
+#### Appendices A to I
+
+38. **Appendix A, the count** (entry 10's text). Replace:
+
+```text
+Every D- item, 444 in all, all proposed;
+```
+
+with:
+
+```text
+Every D- item, 462 in all, all proposed;
+```
+
+39. **Appendix A, after D-TEEP-10** (entry 10's text). After the row that starts `| D-TEEP-10 |`, add:
+
+```text
+| D-PICK-1 | §40 | The bench measures time-token goodput (Definition v3, useful time at the reference model's speed) on the tag set, beside pass rate and cost per solved task; no pass on a type, no goodput. |
+| D-PICK-2 | §40 | Seven task types, each with eight held-out tag tasks; the For row and programs set the type, and nothing infers it (Q-PICK-3, CO-90). |
+| D-PICK-3 | §40 | A combination is a worker alone or with a reviewer or fallback; each release lists the candidates; attached sessions' models are never combinations. |
+| D-PICK-4 | §40 | N× is goodput over the baseline's on one type at frozen prices; Opus 5.5 alone in sidecar is the baseline (Q-PICK-2, CO-90); plans at list price; rounded down. |
+| D-PICK-5 | §40 | No tag or recommendation under half the baseline's success; a row that can't do a type is hidden for it, the device's local model aside. |
+| D-PICK-6 | §40 | Projected and labeled until measured; a measurement replaces it as it is, lower included, computed on the device from signed counts (CO-90). |
+| D-PICK-7 | §40 | The bench measures the baseline, then each type's recommended rows, at each release and serving change, within about $5,000 a release. |
+| D-PICK-8 | §40 | Projections and results files published and signed, task hashes committed before the runs, every tag recomputable. |
+| D-PICK-9 | §40 | One picker on the apps, ur.io, the console and the CLI: For row, recommended rows, groups by route, each row's route, privacy, basis and tag; Show all. |
+| D-PICK-10 | §40 | Recommended rows Best, Most private and On your plans, only from what the person may run, within their floor (Q-PICK-6, CO-90). |
+| D-PICK-11 | §40 | Picks stick per type and per program, the person's act; a run with none takes the free local model or asks; nothing moves by itself. |
+| D-PICK-12 | §40 | A tag's detail is one line from its numbers, "Mostly price" first where price carries most of it, then success and time (Q-PICK-5, CO-90). |
+| D-PICK-13 | §40 | Tags only from the release's projections and the bench; nothing about picks, types or runs leaves the device (IC-30). |
+| D-PICK-14 | §40 | The suggested reviewer has the pair's best tag, projected until measured; "In our tests" stays measured only; pairing stays the person's tap. |
+| D-PICK-15 | §40 | Agents read tags as data in `models_list`; `agent_launch` takes no mentor. |
+| D-PICK-16 | §40 | ur.io/cli's mentor point carries the highest pair's tag, projected until measured, with its kind of work and a footnote; "Fewer deviations" has no number; README.md and the pitch follow (Q-PICK-4, CO-90). |
+| D-PICK-17 | §40 | The baseline's measurement waits on URnetwork's own API account at its model's company (K-115); until then a type's tags stay projected. |
+| D-PICK-18 | §40 | The device's local model in every listing, first, "Local · free"; greyed where it can't; recommended wherever it passes the gate, as Best or Most private, with its rank; electricity-only cost, at least 1% of the reference price per token; detail "Free: no charge, electricity only". |
+```
+
+40. **Appendix B, the count** (entry 10's text). Replace:
+
+```text
+Every Q- item, 392 in all, each answered (CO-14).
+```
+
+with:
+
+```text
+Every Q- item, 413 in all, each answered (CO-14).
+```
+
+41. **Appendix B, after Q-TEEP-14** (entry 10's text). After the row that starts `| Q-TEEP-14 |`, add:
+
+```text
+| Q-PICK-1 | §40 | When does a tag show a number? | (b), decided by the owner (CO-90), over the recommended (a): projected, labeled, until measured; then the measurement. | owner, decided (CO-90) |
+| Q-PICK-2 | §40 | What is a tag's baseline? | (a), decided by the owner (CO-90): Opus 5.5 working alone in sidecar's own Harness. | owner, decided (CO-90) |
+| Q-PICK-3 | §40 | How does the picker learn a run's task type? | (a), decided by the owner (CO-90): the person's For row, a program's declaration, nothing inferred. | owner, decided (CO-90) |
+| Q-PICK-4 | §40 | Do ur.io/cli's numbers follow CO-90 too? | (b), decided by the owner (CO-90), over the recommended (a): yes, with the projection's number, labeled projected, on the kind of work it names; "Fewer deviations" without one. | owner, decided (CO-90) |
+| Q-PICK-5 | §40 | What does a tag's one-line detail say? | (a), decided by the owner (CO-90): what the multiple is made of, "Mostly price" first where it is. | owner, decided (CO-90) |
+| Q-PICK-6 | §40 | Which privacy level do the recommendations assume by default? | (a), decided by the owner (CO-90): the person's and network's setting, every model by default (CO-18), with Most private among the rows where Best isn't private. | owner, decided (CO-90) |
+| Q-PICK-7 | §40 | What is the bench's measure? | (a): time-token goodput, Definition v3. | peer review |
+| Q-PICK-8 | §40 | Which tasks measure a tag? | (a): eight held-out tasks per type, never tuned on. | peer review |
+| Q-PICK-9 | §40 | Where is the capability gate? | (a): a run's success, retries included, at least half the baseline's; a zero hidden. | peer review |
+| Q-PICK-10 | §40 | How does a tag count a plan's model? | (a): at its API list price. | peer review |
+| Q-PICK-11 | §40 | How are tags rounded? | (a): down, to two significant figures. | peer review |
+| Q-PICK-12 | §40 | Which combinations does a release list? | (a): every model alone, and the analysis's pair families, as reviewer and as fallback. | peer review |
+| Q-PICK-13 | §40 | How many rows are recommended? | (a): up to three, Best, Most private and On your plans. | peer review |
+| Q-PICK-14 | §40 | What does a run use when the person hasn't picked? | (a): their default, else the free local model, else the picker asks. | peer review |
+| Q-PICK-15 | §40 | What does the bench spend on tags, and in what order? | (a): the baseline, then recommended rows, within about $5,000 a release. | peer review |
+| Q-PICK-16 | §40 | How are results published and checked? | (a): signed files with per-run counts, task hashes committed first. | peer review |
+| Q-PICK-17 | §40 | What happens to a measurement when a provider changes its serving? | (a): it stays, marked, until measured again. | peer review |
+| Q-PICK-18 | §40 | Do agents see tags? | (a): yes, as data; a mentor stays the person's. | peer review |
+| Q-PICK-19 | §40 | Do attached sessions' models get tags? | (a): no. | peer review |
+| Q-PICK-20 | §40 | Can a person's own runs make a tag? | (a): no. | peer review |
+| Q-PICK-21 | §40 | How does the picker show a local model the analysis doesn't project, E2B or 12B? | (a): listed, "Local · free", "No tag yet", not recommended until measured; measured first after the baseline. | peer review |
+```
+
+42. **Appendix C, after `outside`** (entry 10's text). After the row that starts `` | `outside` (a wait's cause) | ``, add:
+
+```text
+| Baseline (a tag's) | the release's reference combination a tag divides by: for the first release, Opus 5.5 working alone in sidecar's Harness at its API list price (§40.8) |
+| Capability gate | a combination gets no tag and no recommendation for a task type where its success is under half the baseline's, and is hidden for it where it has none (§40.9) |
+| Combination | a worker, the model an agent runs on, alone or with a stronger mentor as its reviewer or fallback; its id is the worker's name, then `+review:` or `+fallback:` and the mentor's (§40.7) |
+| Goodput (time-token) | useful work, valued at the reference model's price, times its useful time at the reference model's speed, over the tokens spent at cost times the wall-clock time: G_tt = G_tok × G_time (§40.5, Definition v3) |
+| Local · free | the mark on the device's own local model and every local row: no charge per token, and nothing it reads leaves the device; its tag counts electricity alone, never under 1% of the reference price per token (§40.8, §40.13) |
+| Mentor | the stronger model of a combination: a reviewer (§31.10) or a fallback (§31.9) |
+| N× tag | a combination's goodput on one task type as a multiple of the baseline's, projected until the bench measures it (§40.8, §40.10) |
+| Pick (a task type's) | the person's chosen combination for a task type, in the `models` key's `picks`, or a program's own (§40.14) |
+| Price basis | how a row is paid for: Local · free on this device, per token from the compute balance, or on the person's plan (§40.7) |
+| Projection (a tag's) | a tag computed from the goodput analysis's model at the release's prices, shipped in its manifest and labeled "projected" (§40.10) |
+| Tag set | the eight held-out bench tasks of each task type that measure tags, never used to tune (§40.6) |
+| Task type | one of seven kinds of work a tag is measured on: Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations and Research (§40.6) |
+```
+
+43. **Appendix D, owner/DECISIONS.md** (entry 11's text). Replace:
+
+```text
+CO-56 to CO-88 entered as numbered owner decisions
+```
+
+with:
+
+```text
+CO-56 to CO-92 entered as numbered owner decisions
+```
+
+44. **Appendix E, sources** (entry 10's text). After the paragraph that starts `**A second TEE provider (2026-12-07).**`, add:
+
+```text
+
+**The model picker (2026-12-08).** For §40: the goodput analysis in factury/papers, `papers/notes/ur-goodput.md` (Definition v3, with its sourced local speeds, its scenario tables, its pairs and its capability matrix), its model `papers/notes/ur-goodput-model.py` and its tables in `papers/notes/figs/` (`gtt_matrix.csv`, `capability.csv`, `weights_models.csv`, `weights_pairs.csv`, `scenarios_*.csv`), read 2026-12-08. §40.4's table reruns that model for the catalog's models against §40.8's baseline. The analysis's own sources are its notes in factury's research/papers.
+```
+
+45. **Appendix F, after CO-88** (entry 11's text). After the row that starts `| CO-88 | a Team's DMARC managed with no input;`, add:
+
+```text
+| CO-89 | model combinations suggested from the goodput sweet spot, with N× tags that make the choice easy; e.g. dana opens the picker on Files and data and sees "Qwen3.8 27B · 20× · projected" recommended, its detail "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", and picks it in one tap | the release's projections and the bench's measurements (§40.10) → each tag against the baseline (§40.8), past the capability gate (§40.9) → the picker's recommended rows (§40.13) → the detail line (§40.15) → the pick, the person's own act (§40.14); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-8 to PICK-12 and PICK-14 to PICK-16; the second pass (§40.22) | supported, tags projected; measured ones once K-115 clears |
+| CO-90 | the owner's answers on entry 12: a tag projected, and labeled so, until measured; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed; e.g. before the bench runs, the picker shows "20× · projected" and ur.io/cli "26× value on file work, projected"; the bench then measures 17×, and the row shows "17×"; a row projected at 10× and measured at 4.1× shows 4.1×; a local model's tag falls with its speed | the projections file (§40.10) → the bench's measurement in the policy (§5.4) → the device's tag, the measurement replacing the projection (§40.10), and the CLI page's number (§40.16); INTEGRATION.md's PICK-2, PICK-3, PICK-6, PICK-8 to PICK-10 and SITE-7 | supported, measured once K-115 clears |
+| CO-91 | the picker designed whole, the same on every surface; e.g. dana picks Qwen3.8 27B with grok-4.7 as backup for Hard bugs on her desktop, her phone shows the pick, and `ur models --task hard_bug` prints it first | the picker on the apps, ur.io and the console, and `ur models` (§40.13, §40.16) → picks per type and per program (§40.14) → a run's model in §40.14's order; INTEGRATION.md's PICK-1, PICK-3, PICK-5 to PICK-7, PICK-13 and PICK-17 | supported |
+| CO-92 | the local model in every model table and figure, highlighted as local and free; e.g. sam's laptop lists Gemma 4 E4B first on every type, "Local · free", greyed on Big builds as "Can't do big builds", recommended as Most private on Chat at 4.2×, "2nd for Chat · Best 21×", and on Files and data at 1.3×, "6th for Files and data · Best 20×", its detail "Free: no charge, electricity only; …" | the device's default local model by class (§6.5) → its row, first in On this device and never hidden (§40.13) → its tag at electricity cost (§40.8) → the recommended rows (§40.13) → every surface (§40.16); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-6, PICK-10, PICK-17 and PICK-18 | supported; Gemma 4 E2B's and 12B's tags once the bench measures them |
+```
+
+46. **Appendix G, the counts** (entry 10's text). Replace:
+
+```text
+100 are open; the owner has already settled 115 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80 and CO-82 to CO-85 (
+```
+
+with:
+
+```text
+100 are open; the owner has already settled 121 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85 and CO-90 (
+```
+
+47. **Appendix G, the settled list** (entry 10's text). Replace:
+
+```text
+Q-TEEP-11, Q-TEEP-13). G.1 puts first
+```
+
+with:
+
+```text
+Q-TEEP-11, Q-TEEP-13, Q-PICK-1, Q-PICK-2, Q-PICK-3, Q-PICK-4, Q-PICK-5, Q-PICK-6). G.1 puts first
+```
+
+48. **Appendix G.1, engineers** (entry 10's text). Replace:
+
+```text
+164.75 to 237.75 with TEE inference at launch (CO-82, CO-84, CO-85); fewer engineers move every date
+```
+
+with:
+
+```text
+164.75 to 237.75 with TEE inference at launch (CO-82, CO-84, CO-85), 168 to 242.75 with the model picker (CO-89, CO-91); fewer engineers move every date
+```
+
+49. **Appendix H, after its last row** (entry 10's text). After the row that starts `| Chutes signs an agreement, as Q-PROV-1's answer plans it:`, add the rows of "Changes to the owner's earlier positions", below.
+
+50. **Appendix I, after its last row** (entry 10's text). After the row that starts `| Chutes' terms read in URnetwork's favor, as embedding under their §9.1 |`, add:
+
+```text
+| A projected tag is wrong by a multiple until the bench measures it | nobody: it is an estimate | nothing | a person picks a combination that delivers less than its tag, which said projected and gave its success and time | §40.10, §40.15 | the owner (CO-90) |
+| Tags are measured on tasks no one outside URnetwork can run again | URnetwork, were it to measure dishonestly | the commitments and results files it publishes, which anyone can check against each other | numbers people must partly take on trust | §40.12 | the design (Q-PICK-16) |
+| A local row's tag assumes a computer the person already owns, and the speed of the bench's host | nobody | nothing | slower runs than the tag suggests, or, on a machine bought for it, most of the multiple gone | §40.8, §40.15 | the design (Q-PICK-10) |
+| ur.io/cli's number is read without its "projected", as a headline is | nobody: the page names the kind of work, says projected and footnotes what the number is made of | nothing | a visitor expects 26× on all their work, more than the projection says or the bench may measure | §40.16 | the owner (CO-90, item 4) |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so this item changes its text as entries 3, 4, 6 and 8 to 11 left it. It continues the numbering above. Its new row, K-115, is of entry 10's cause `outside`: it holds part of the build, not a run, and waits on an outside party, here URnetwork's own account at the baseline model's company. It holds only measured tags. The picker, its projections and every other part of the build go on without it (CO-67).
+
+51. **After K-114** (entry 11's text). After the row that starts `| K-114 |`, add:
+
+```text
+| K-115 | URnetwork's own API account at the baseline model's company, Anthropic for Opus 5.5, under terms that allow measuring the model, for the bench's baseline runs alone | §40.8, §40.10 | measured tags: no tag on a task type is measured until the baseline is measured on it | the picker, every tag projected; the bench measuring each combination's own counts, kept for when the baseline is measured | the second pass's first bench release with the tag set | the tags stay projected and the owner hears; a later release may name a baseline the bench reaches through URnetwork's own test subscriptions, as Q-PICK-2's (d) would | outside | new: D-PICK-17 |
+```
+
+### Changes to the owner's earlier positions
+
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner's own answers change the first (CO-90, items 1 and 4). The second is the designer's reading of item 1, and like every row of Appendix H it stands unless the owner refuses it. Appendix H gains a row for each (item 49).
+
+1. **Numbers after the bench** (DESIGN-UI.md Q-UI-109, UI-35). The owner chose "Numbers after the bench (Recommended)", which DESIGN-UI.md records as: the numbers come from the harness bench's measured results before launch, rounded, with a footnote on how they were measured, and the points read without numbers until then. **What changes:** the model picker's N× tags show projections, each labeled "projected", until the bench measures the combination on the task type; the measurement then replaces the projection, shown as it is (§40.10). ur.io/cli follows the same rule (§40.16). Its mentor point carries the highest tag for a combination with a mentor, with the kind of work named, worded as the owner's answer worded its example: "26× value on file work, projected, by pairing smaller models with a larger mentor" with today's projections, GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, without "from API tokens", since the pair runs on a plan. A footnote says what the number is made of, and gives the local model's own best pair, local and free (CO-92). Nothing projects deviations, so "5x fewer deviations" reads "Fewer deviations", with no number. README.md and the pitch follow the page (Q-UI-110). **Changed by the owner (CO-90, items 1 and 4):** "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"; and for ur.io/cli, "Yes, with projection's numbers", over the recommended answer, whose option read "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."
+
+2. **The suggested reviewer is the one the bench found** (DESIGN-UI.md Q-UI-107, UI-30). The owner chose "Suggested, plus a default (Recommended)", which DESIGN-UI.md records as: the model picker suggests the reviewer the bench found works best with the chosen model, with what it gains and costs, paired in one tap. **What changes:** until the bench has measured a pair, the picker suggests the reviewer whose pair the release projects best for the task type, its tag labeled "projected"; "In our tests" figures still show only where the bench measured them, and pairing still takes the person's tap (§31.8, §31.10, §40.16). **Moved by CO-90, as the designer reads it:** the owner's rule for numbers in the picker, "when there are no measurements, use projections and label them as projectiosn", applied to the reviewer the picker suggests beside its tags.
+
+These hold as the owner took them:
+- Q-AMP-4 (CO-59), "The person names it": no reviewer or fallback works on a run unless the person pairs it; a recommended pair is only a suggestion until tapped (§40.14).
+- CO-18: every model, with the person's or the network's choice of TEE only or chosen providers. The recommendations follow that setting, every model by default, with a Most private row where Best isn't private (Q-PICK-6; CO-90, item 6).
+- Q-UI-110, "README, pitch and plan now": README.md and the pitch lead with the CLI page's headline and points, so they carry its number, its label and its footnote (§40.16).
+- No email carries a number before the bench measures it (FOCUS-OUTBOUND-HANDOFF.md, "No numbers"). Q-PICK-4 asked about the CLI page, which README.md and the pitch follow, and not about email.
+- R-INFER-3: no silent move to another model; a tag never routes a call (§40.18).
+- CO-60 and §31.4: "In our tests" figures are the bench's, shown only where it measured them.
+- R-AMP-7: what URnetwork publishes per model comes from its own tasks, never anyone's runs; tags too (§40.17).
+- UI-36 and UI-43: a key does one thing, and each screen is a headline, a few points and one action.
+- The copy rules: no competitor talk, so a tag compares two ways to use models in sidecar, never sidecar with another product (§40.8).
+
+Appendix H's rows:
+
+```text
+| Numbers after the bench: "Numbers after the bench (Recommended)" | DESIGN-UI.md Q-UI-109 (UI-35) | the picker's N× tags show projections, labeled "projected", until the bench measures them, then the measurements, lower ones included; ur.io/cli's mentor point carries the highest pair's tag the same way, "26× value on file work, projected" with today's projections, and "Fewer deviations" no number; README.md and the pitch follow the page | CO-90 (Q-PICK-1, Q-PICK-4) | §40.10, §40.16; DESIGN-UI.md T4, the CLI page, Q-UI-109; README.md; design/pitch6.html |
+| The suggested reviewer is the bench's: "Suggested, plus a default (Recommended)" | DESIGN-UI.md Q-UI-107 (UI-30) | until the bench measures a pair, the picker suggests the reviewer the release projects best for the task type, its tag labeled projected; "In our tests" stays measured only | CO-90, as the designer reads it | §31.8, §31.10, §40.16; DESIGN-UI.md T28 |
+```
+
+### DESIGN-UI.md
+
+The model picker becomes one surface. T4 is rewritten as the picker, three screens join it, T47 to T49, and the console gets CN18; T1, T2, T8, T14 and T28 open it or show its tags. Each edit below cites COMPUTE §40 and CO-89, UI-50, CO-90 or CO-91. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **Owner statements.** After entry 11's UI-49 statement (its DESIGN-UI.md item 1), the line that starts `> UI-49 (2026-12-08):`, add a blank line and:
+
+```text
+> UI-50 (2026-12-08): "I wonder if we should include the "Ax" multiplier tags next to various recommended model combinations in the product to make it easy, for example, to choose a 30x combination which would be a huge win" (DESIGN-SECOND-PASS.md, entry 12; COMPUTE §40, CO-89)
+```
+
+2. **Bot, the lead.** After its last sentence, which ends "on every screen that shows it (UI-27; "Program progress and activity", below).", add: "The model pill opens the picker (T4): one surface for choosing a model, or a worker with a stronger mentor, for each task type, each with its route, privacy, price basis and N× tag, the device's own local model always among them, marked "Local · free" (UI-50; COMPUTE §40; CO-91, CO-92)."
+3. **T1, the bot.** Replace "the composer, whose message goes to a harness model as a run when the model pill holds one (T19);" with "the composer, whose message goes to a harness model as a run when the model pill holds one (T19), the model pill naming the pick and the task type, "Qwen3.8 27B · Files and data", and opening the picker (T4; COMPUTE §40.13);".
+4. **T2, harnesses.** Replace "switch, Start, Create remote harness" with "switch, Start, Create remote harness; attached, the picker (T4) lists what that host may run under its sponsor's settings, with the same tags and picks, that host's own local model first, "Local · free" (COMPUTE §40.16; CO-92)".
+5. **T4, the picker.** Replace the row that starts `| T4 | Models |`, with entry 1's addition to it (its item 10, the alternates), with:
+
+```text
+| T4 | The picker | Opened from the model pill (T1), an agent's card (T8), a program's settings (T14), a remote Harness (T2) and Settings › Models (T49). At the top the For row: Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations and Research, the session's type chosen. Then "Recommended for Files and data", its second line "Tags compare with Opus 5.5 working alone", and up to three rows, each with why: Best, "Most work for your money and time"; Most private, the device's own local model wherever it passes the gate and isn't Best, "Local · free: stays on this device" with its rank, "14th for Files and data · Best 33×", or else "In verified hardware", where Best isn't; On your plans, "Uses your ChatGPT plan", where neither is. Then the groups: On this device, the device's own local model always first, marked "Local · free" in the highlight color, greyed with "Can't do big builds" where it can't do the type rather than hidden, and "No tag yet" where nothing projects or measures it; In verified hardware; Your plans; Providers that see your work; and In your harnesses, each "Opus 5.5 · Claude Code · sidecar on dana-laptop" with its efforts, the session idle or busy with how many runs wait, its permission mode where the harness reports one, what a preview path costs, "on your own plan" and its disclosure line, greyed once the session closes, gone after 24 hours, in no other member's list, and no tag. A row: its name, a pair's as "Qwen3.8 27B, reviewed by grok-4.7" or "with grok-4.7 as backup"; its route, privacy and price basis, "In a TEE at Chutes · AP · per token, $0.03 in / $1.25 out per M", "Your ChatGPT plan · OpenAI sees it · on your plan", "Local · free · on this device"; its tag, "20×" with "projected" while projected, or "Not recommended for hard bugs" and no number; its efforts; a local model's size and speed on this device, and why one can't run; each remote model's label and disclosure line; and "Another provider of this model", the alternates the person names in advance (entry 1). Within a group, rows sort by tag, untagged last. A tap on a row picks it for the type, model and mentor at once, after a disclosure that's due; a tap on its tag shows its one-line detail under it, "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", which opens T48. Beside the list, TEE only; Show all, off by default, listing the hidden rows greyed with their reason and fix: "Sign in to ChatGPT to use it" with Connect, "Needs 48 GiB of memory; this phone has 8", "Your team doesn't allow Grok", "Can't do big builds". Web search, `search/parallel/fast`, at $0.012 a search. At the foot, Leaves from (T24) and How tags are made (T47). The lists keep their size tiers | UI-50; COMPUTE §40.13, §40.15, §6.3, §6.5, §7.12, §16.4, §34.9, §2.8; CO-52, CO-89, CO-90, CO-91, CO-92 |
+```
+
+6. **T8, an agent.** Replace "; its model; how to reach it:" with "; its model and mentor, with their tag for its task type and Change, which opens the picker (T4) for this agent (COMPUTE §40.13); how to reach it:".
+7. **T14, a program.** After entry 3's addition to it (its item 8), which ends "(COMPUTE §35.21; CO-69, CO-70);", add: " its task type, declared in its manifest or set here, and its entry agent's model and mentor with their tag for that type, "Hard bugs · Qwen3.5 397B · 1.6× · projected", with Change, which opens the picker (T4) for the program, its runs taking these over the person's own picks (COMPUTE §40.14; CO-91);".
+8. **T28, add a reviewer.** Replace "the bench's suggested pair, the one-line reason (UI-31), "In our tests" with the pair's figures where the bench measured them," with "the suggested pair, the bench's best or, until it has measured one, the release's projected best for the task type (COMPUTE §31.8), the one-line reason (UI-31), the pair's N× tag, "19× · projected" until measured, and "In our tests" with the pair's figures only where the bench measured them (CO-90; COMPUTE §40.16),".
+9. **T47 to T49.** After entry 9's row that starts `| T46 | Which file |`, add:
+
+```text
+| T47 | How tags are made | From the foot of T4 and from a tag's detail: N× in a line, "How much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar"; the seven task types, each with what it covers; projected, "From published results and this release's prices, until our tests measure it", and measured, "From our tests: eight tasks of the kind, three times each"; the price date, "Prices of Dec 8"; what "Mostly price" means; that time counts at the reference model's speed, so a slower model scores lower (CO-90, item 7); what "Local · free" means, no charge per token and nothing leaving the device, its tag counting electricity alone; and a link to the published projections and results | UI-50, CO-90, CO-92; COMPUTE §40.5, §40.6, §40.8, §40.10, §40.12 |
+| T48 | A combination | From a tag's detail: the row's name, route, privacy and price basis; its tag for each of the seven types, projected or measured, "Can't do" or "Not recommended" where the gate says so; for the chosen type, its parts against the baseline's: cost per finished task, success and time, and for a measurement its date, its tasks and rounds and the results file; each member's label and disclosure line; beside it, this device's own local model, "Local · free", with its tag for each type; Use for Files and data, the one action | CO-89, CO-90, CO-92; COMPUTE §40.9, §40.10, §40.15, §40.16 |
+| T49 | Settings › Models | Each task type's pick, with Change, which opens T4 on that type; a run with no pick, "Uses Gemma 4 E4B, Local · free"; TEE only; Leaves from (T24); the plans connected, opening Account › Plans; and Reset to recommended, which picks each type's Best after one confirmation | CO-91; COMPUTE §40.14, §16.4 |
+```
+
+10. **The terminal, the pills.** Replace "| Model | the models, where calls leave, the reviewer and the amplifiers | T4, T24, T28, T31 |" with "| Model | the picker (CN18): the For row, the recommended rows and the groups, each row's tag, and the highlighted row's detail at the foot; where calls leave, the reviewer and the amplifiers | T4, T24, T28, T31 |".
+11. **CN18.** After entry 9's row that starts `| CN17 | Changed while you edited |`, add:
+
+```text
+| CN18 | The picker | T4 as the Model pill's takeover: the For row on top, Left and Right moving its type; the list below, Up and Down moving the highlight, the device's own local model first in its group with "Local · free" in the highlight color, each row's tag with "projected" beside it while projected; the highlighted row's detail line at the foot, with no key to press; Show all, a row at the list's end, chosen with Enter; Enter on a row picks it; Escape to the prompt, the pick kept; no key picks and runs at once | UI-32, UI-36; COMPUTE §40.13, §40.16; CO-91, CO-92 |
+```
+
+12. **Amplifiers, the reviewer.** In "**The reviewer, set up in one tap**", replace "Under the picker's chosen model, a cheaper model shows "Add a reviewer" with the bench's suggested pair and the reason in one line:" with "Under the picker's chosen model, a cheaper model shows "Add a reviewer" with the suggested pair, the bench's or, until it has measured one, the release's projected best for the task type, its N× tag beside it, "projected" until measured (CO-90; COMPUTE §40.16), and the reason in one line:".
+13. **Amplifiers, figures.** After "No figure compares URnetwork with anyone else.", add: "The picker's N× tags follow their own rule: projected, and labeled so, until the bench measures them, then the measurements, lower ones included (CO-90; COMPUTE §40.10)."
+14. **Questions, Q-UI-109.** After its answer, which ends "The TEE point says "private inference in verified hardware", not "complete privacy".", add: "*(2026-12-08: the model picker's N× tags follow CO-90 instead, projected and labeled until the bench measures them, then measured, COMPUTE §40.10. As the owner answered COMPUTE Q-PICK-4 (CO-90), so does this page: its first point carries the projection's number, labeled projected, "26× value on file work, projected", and "Fewer deviations" reads without one, COMPUTE §40.16.)*"
+15. **Questions, Q-UI-107.** After its answer, which ends "The owner then asked that the screen say why it pays (UI-31).", add: "*(2026-12-08: until the bench has measured a pair, the picker suggests the reviewer the release projects best for the task type, its tag labeled projected, CO-90 as the designer reads it; "In our tests" stays measured only, COMPUTE §31.8, §40.16.)*"
+16. **The follow-on changes.** After entry 11's row that starts "| The apps and localizations | The mail records' words:", add the row: "| The apps and localizations | The picker's words: the task types' names, "Recommended for …", "Tags compare with Opus 5.5 working alone", Best, Most private and On your plans with their why lines, "projected", "Not recommended for …", "Can't do …", Show all and each hidden row's reason, the detail line's phrases ("Mostly price", "More done for what it spends", "about 1/N the cost per finished task", "finishes fewer", "similar success", "about twice as long", "no charge per task within its limits"), "Local · free" and its why line, "Free: no charge, electricity only", "the worker local and free", "No tag yet", the rank, "14th for Files and data · Best 33×", T47's, T48's and T49's words, Reset to recommended, and the CLI page's mentor point and its footnote, in all 30 locales | UI-50; COMPUTE §40.13, §40.15, §40.16; CO-89, CO-90, CO-91, CO-92 |".
+17. **The CLI page, its numbers.** Replace "The 10x and 5x are filled in from the harness bench's measured results before launch, rounded, with a footnote saying how they were measured, and change if the bench says otherwise; until then those two points read without their numbers (DESIGN-COMPUTE.md §31.4)." with "On the page the first point carries one number, from the model picker's tags (CO-90; COMPUTE Q-PICK-4, §40.16). Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, labeled projected, with the kind of work named; then the highest measured one, as it is. With today's projections it reads "26× value on file work, projected, by pairing smaller models with a larger mentor", in the owner's answer's own wording, rounded down, never "up to", and footnoted with the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, and with the local model's own best pair, local and free (CO-92). Nothing projects deviations, so the second point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number. README.md and the pitch carry the same (Q-UI-110)."
+
+**To mock in the second pass.** These continue the T and CN series, numbered as above:
+- T4 on a phone and on a desktop, for Chat and for Files and data: the recommended rows, a pair's row, a projected and a measured tag, a row below the gate, TEE only on, and Show all's greyed rows;
+- T4's detail line under a row;
+- T4's local row, "Local · free", as Best, as Most private with its rank, greyed with "Can't do big builds", and with "No tag yet";
+- T47, T48 for a projected and a measured combination, and T49;
+- T28 with a projected tag;
+- T1's model pill with its task type, and T14's type and tag;
+- CN18 in the console.
+
+### The CLI page's mock, its handoff, README.md and the pitch
+
+These change with DESIGN-UI.md's item 17, README.md and the pitch because Q-UI-110 has them lead with the CLI page's headline and points (§40.16). Each Find below matches its file once, as entries 2, 5 and 7 leave it. The numbers are today's projections, as §40.4 has them; a release or a measurement that moves the page's number moves these with it.
+
+1. **design/mocks/ui-site.html, the CLI page (`w-cli`).**
+   - In its header, replace `, their two figures filled in from the harness bench before launch (Q-UI-109)` with `, the first with the model picker's number, projected until the bench measures it, and the second with none (Q-UI-109, CO-90; COMPUTE §40.16)`.
+   - Replace `<h3>10x* value from API tokens</h3>` with `<h3>26×* value on file work, projected</h3>`.
+   - Replace `<h3>5x* fewer deviations</h3>` with `<h3>Fewer deviations</h3>`.
+   - Replace `* Measured on our harness bench and filled in before launch; until then these two points read without their numbers.` with:
+
+```text
+* Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at API list prices of Dec 8. Mostly price: about 1/19 the cost per finished task; finishes fewer, 83% against 91%. On your ChatGPT plan, no charge per task within its limits. Your own model: Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B in verified hardware, 11×.
+```
+
+2. **FOCUS-SITE-HANDOFF.md.**
+   - Replace `"10x value from API tokens by pairing smaller models with a larger mentor"` with `"26× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16)`.
+   - Replace `"5x fewer deviations: a goal-focused harness keeps models focused on delivering value"` with `"Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number`.
+   - Replace `no number goes on a page until the harness bench has measured it (Q-UI-109). Until then, the 10x and 5x points read without their numbers; after that, they're rounded and footnoted.` with:
+
+```text
+the mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, with the local model's own best pair, local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number.
+```
+
+   - Replace `- Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.` with `- Settled (2026-12-08): the number's baseline is Opus 5.5 working alone in sidecar (DESIGN-COMPUTE §40.8), and "Fewer deviations" carries no number.`
+
+3. **README.md.** Its points are the CLI page's (Q-UI-110). "Fewer deviations" already reads without a number.
+   - Replace `- **More value from your API tokens.** Pair smaller models with a larger mentor.` with `- **26× value on file work, projected.** Pair smaller models with a larger mentor.`
+   - After the line that starts `- **Secrets stay secret.**`, add a blank line and:
+
+```text
+*26× is projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at prices of Dec 8, mostly from price. Your own model, Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B, projects 11× ([how tags are made](DESIGN-COMPUTE.md#40-the-model-picker-recommended-combinations-and-their-n-tags)).*
+```
+
+4. **design/pitch6.html, page 1.** Its points are the CLI page's (Q-UI-110). design/pitch6.pdf is printed again from it after the fold.
+   - Replace:
+
+```html
+  <div class="points" style="margin-bottom:10px">
+    <div class="point aim">
+      <span class="point-for">Target · not yet measured</span>
+      <p class="point-line">10x value from API tokens</p>
+      <p>Pair a smaller model with a larger mentor. The small model does the work; the mentor unblocks it when stuck and reviews the result before delivery.</p>
+      <p class="goal"><b>Target:</b> 10x value per API dollar, measured on our harness bench before launch.</p>
+    </div>
+    <div class="point aim">
+      <span class="point-for">Target · not yet measured</span>
+      <p class="point-line">5x fewer deviations</p>
+      <p>A goal-focused harness keeps models focused on delivering value: it catches loops, wrong tool calls, and unearned "done" before they cost you.</p>
+      <p class="goal"><b>Target:</b> 5x fewer deviations from the goal, measured on our harness bench before launch.</p>
+    </div>
+  </div>
+```
+
+   with:
+
+```html
+  <div class="points" style="margin-bottom:10px">
+    <div class="point aim">
+      <span class="point-for">Projected · not yet measured</span>
+      <p class="point-line">26× value on file work, projected</p>
+      <p>Pair a smaller model with a larger mentor. The small model does the work; the mentor unblocks it when stuck and reviews the result before delivery.</p>
+      <p class="goal"><b>Projected:</b> for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, against Opus 5.5 working alone in sidecar, at prices of Dec 8; mostly price, about 1/19 the cost per finished task, until our harness bench measures it. Your own Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B: 11×.</p>
+    </div>
+    <div class="point">
+      <span class="point-for">By design</span>
+      <p class="point-line">Fewer deviations</p>
+      <p>A goal-focused harness keeps models focused on delivering value: it catches loops, wrong tool calls, and unearned "done" before they cost you.</p>
+      <p class="goal">The bench reports each model's loops, calls to tools it lacks and refuted "done" claims.</p>
+    </div>
+  </div>
+```
+
+   - Replace `<div class="num">Numbers after the bench</div>` with `<div class="num">Projected, then measured</div>`.
+   - Replace `<p>10x and 5x stay targets until our harness bench measures them.</p>` with `<p>26× is projected from published results until our harness bench measures it; then it shows what the bench measures.</p>`.
+   - Replace `<span>sidecar is being built. 10x and 5x are targets, not results.</span>` with `<span>sidecar is being built. 26× is projected, not measured.</span>`.
+
+5. **CONSOLE-HANDOFF.md.**
+   - Replace `"10x" and "5x" appear only once the harness bench has measured them (Q-UI-109). Until then those two points read without their numbers.` with `Since 2026-12-08 the mentor point shows the model picker's number, projected until the bench measures it, and "Fewer deviations" shows none (CO-90; DESIGN-COMPUTE §40.16).`
+   - Replace `- The CLI page's 10x and 5x need the bench's measurements before launch.` with `- The CLI page's number stays projected until the bench measures it (DESIGN-COMPUTE §40.16).`
+
+6. **INTEGRATION.md section 10, SITE-7.** Section 10 is generated, so `patch22_pick.py` changes SITE-7's spec: the page's number is the release's projected one, labeled, then the bench's measured one, as it is, and "Fewer deviations" carries none. The Tests below carry SITE-7 as it will read.
+
+### Tests
+
+*2026-12-08. PICK-1 to PICK-18: INTEGRATION.md section 10's tests for CO-89, UI-50, CO-91 and CO-92, with the owner's
+answers in CO-90: the model picker, with recommended combinations and their N× tags, projected until the bench
+measures them (DESIGN-COMPUTE §40), in section 10's format. Their gate is the second pass, after the tests of entries
+1, 3, 4, 6, 8, 9 and 11: none of them gates version 0 or a milestone's exit of the current design, and none waits for
+entry 10's TEEP tests, which gate version 0. A milestone that reads "second pass, on M12a" names the part of the
+current design the test builds on, and wave 8 orders them last, after the MAILDNS tests. PICK-18, with six of the
+others, tests the device's own local model in every listing (CO-92). BOT-11's "also" and SITE-7, the CLI page's test,
+change with them. Links to the tests of entries 1 to 11 point to those entries' tests in this document, and links to
+other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 12 is folded in, after entries 1 to 11:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the PICK area after the MAILDNS area, and SITE-7's title |
+| PICK. The model picker | 10.10, a new area after MAILDNS |
+| BOT-11 and SITE-7, changed at the fold | 10.10: BOT-11's "also", and SITE-7 in full |
+| The map | 10.5: CO-89's, CO-91's, CO-92's and UI-50's new rows, and the rows the PICK tests and SITE-7 join |
+| Coverage by surface | 10.6: the rows the PICK tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the PICK tests after MAILDNS, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1, 3, 4, 6 and 8 to 11, in the section-10 generator (e2e-plan), run
+`python3 patch22_pick.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 329, 147 of them gating version 0, as before.
+patch22_pick.py runs only after patch21_maildns.py, whose words it anchors on. BOT-11 changes its "also", and SITE-7
+its title, steps and holds; no other test in INTEGRATION.md changes.
+
+#### The tests at a glance
+
+*Into 10.4: the PICK area after the MAILDNS area, and SITE-7's row, its title changed.*
+
+**SITE.** ur.io and the browser
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [SITE-7](INTEGRATION.md#site-7) | The CLI page says what you get, its number projected until measured | P2 | M13a | stack (Node, headless) |
+
+**PICK.** The model picker: recommended combinations with N× tags (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [PICK-1](#pick-1) | One picker lists every model and combination for a task type, open-weight first | P0 | second pass, on M12a; TEE rows on M12b | stack (hosted) |
+| [PICK-2](#pick-2) | A projected tag, labeled, beside each recommended combination | P0 | second pass, on M12a | stack (hosted) |
+| [PICK-3](#pick-3) | Tags per task type: the For row, a program's own type, and nothing guessed | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-4](#pick-4) | A combination that can't do the work is hidden, and one below the gate shows no number | P0 | second pass, on M11; remote rows on M12a | stack (hosted) |
+| [PICK-5](#pick-5) | Routes the person can't reach stay hidden until Show all | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-6](#pick-6) | The privacy floor narrows the list and what it recommends | P0 | second pass, on M12b | stack (hosted) |
+| [PICK-7](#pick-7) | A pick sticks per task type and per program, and a run with none takes the free model or asks | P0 | second pass, on M11; plans on M12a | stack (hosted) |
+| [PICK-8](#pick-8) | The bench measures a combination, and its tag replaces the projection | P0 | second pass, on M11; pairs on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-9](#pick-9) | A worse measurement is shown as it is | P0 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-10](#pick-10) | The detail says what the multiple is made of, and when it's mostly price | P0 | second pass, on M11 | stack (hosted) |
+| [PICK-11](#pick-11) | Weights frozen with the release | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-12](#pick-12) | A subscription mentor, on the person's own plan | P1 | second pass, on M12a | stack (hosted); live (ChatGPT and Grok test accounts) |
+| [PICK-13](#pick-13) | The console and the CLI pick the same way | P1 | second pass, on M11; plans on M12a | stack (hosted, a pseudo-terminal) |
+| [PICK-14](#pick-14) | Tags come only from the bench and the release, and nothing about picks leaves the device | P0 | second pass, on M11 | stack (hosted) |
+| [PICK-15](#pick-15) | Published results anyone can recompute | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-16](#pick-16) | The suggested reviewer: projected until measured, and never paired without a tap | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer, hosted) |
+| [PICK-17](#pick-17) | Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | second pass, on M13a; a remote Harness on M14 | stack (hosted, Node, the enclave fakes) |
+| [PICK-18](#pick-18) | The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | P0 | second pass, on M11; TEE rows on M12b | stack (hosted, a pseudo-terminal) |
+
+#### PICK. The model picker: recommended combinations with N× tags (second pass)
+
+<a id="pick-1"></a>
+
+##### PICK-1. One picker lists every model and combination for a task type, open-weight first
+
+*P0 · second pass, on M12a; TEE rows on M12b · stack (hosted) · from CO-91, CO-89, UI-50, CO-92, CO-11, CO-18, UI-1*
+
+The picker is one surface: a For row of seven task types, then up to three recommended rows, then every model and
+worker-and-mentor combination the person may run, grouped by route, local and TEE first, then the person's plans, then
+providers that see the work, then the models of their attached sessions; each row shows its route, its privacy, the
+weaker member's for a pair, its price basis and its N× tag.
+
+**Who:** dana (desktop with 64 GiB of unified memory, phone) with credit, signed in to ChatGPT and Grok, an attached
+Claude Code session on the desktop; the release's projections, a fixture; stand-ins for Chutes' Qwen3.8 27B and
+Qwen3.5 397B on FakeInferenceProvider's TEE half, for engy on FakeInferenceProvider, and for the plans' models.
+
+1. Dana opens the picker from the bot's model pill on the desktop: the For row reads Chat, Quick fixes, Hard bugs, Big
+   builds, Files and data, Operations and Research, Chat chosen, and under it "Recommended for Chat", its second line
+   naming the baseline, "Tags compare with Opus 5.5 working alone".
+2. Below, the groups in order: On this device (Gemma 4 26B, the desktop's own model, first and marked "Local · free",
+   then Gemma 4 E4B), In verified hardware (Qwen3.8 27B and Qwen3.5 397B at Chutes, each with its label, AP), Your
+   plans (GPT-6 Luna, GPT-6.2 Sol and GPT-6.2 Astra on ChatGPT, grok-4.3 and grok-4.7 on Grok), Providers that see
+   your work (engy's), and In your harnesses ("Opus 5.5 · Claude Code · sidecar on dana-laptop").
+3. Each row reads its route, its privacy and its price basis: "Local · free · on this device", "In a TEE at Chutes ·
+   AP · per token, $0.03 in / $1.25 out per M", "Your ChatGPT plan · OpenAI sees it · on your plan"; within a group,
+   rows sort by their tag for the chosen type, untagged rows last, by name.
+4. Dana picks Files and data: a pair row shows "Qwen3.8 27B, reviewed by grok-4.7", its privacy "xAI sees what it
+   reviews" and its basis "per token + your Grok plan".
+5. On the phone, the same picker lists no Gemma 4 26B, since the phone can't fit it, but Gemma 4 E2B first, "Local ·
+   free", with "No tag yet"; and "In your harnesses" greys the desktop's session once it closes.
+
+**Holds**
+
+- Every row the picker lists is one `Models().Picker` answers, and the person's floor, allow list and the network's
+  providers decide which, as the router would (§6.4).
+- The attached session's row has no tag, and says it runs in Claude Code's own loop.
+
+**Also:** A model the catalog holds with no projection and no measurement shows no tag, and sorts last in its group.
+
+*Uses* sdk: `Models` (Picker, Catalog, Settings), `Plans`, `HarnessRuns`; CLI: `ur models`; services: api, compute,
+evs; outside: FakeInferenceProvider, FakeInferenceProvider's TEE half, a fake of OpenAI's API, recorded harnesses.
+
+*In* `user_pick_test.go`, `TestE2eUserPick1`. *Builds on* DESIGN-COMPUTE §40.7, §40.13 (D-PICK-3, D-PICK-9), §6.3;
+DESIGN-UI.md T4.
+
+<a id="pick-2"></a>
+
+##### PICK-2. A projected tag, labeled, beside each recommended combination
+
+*P0 · second pass, on M12a · stack (hosted) · from CO-89, UI-50, CO-91, CO-92*
+
+Until the bench measures a combination on a task type, its tag is the release's projection, shown as "20×" with a
+"projected" chip; the recommended rows are the highest tags that pass the gate within the person's floor and reachable
+routes: Best, Most private and On your plans, each saying why it's there.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT; the release's projections, a fixture whose numbers are the
+goodput analysis's for the catalog's models; no measurement yet.
+
+1. Dana picks Files and data on the phone: "Recommended for Files and data" holds Best, "GPT-6 Luna · 33× ·
+   projected", on her ChatGPT plan, and Most private, "Qwen3.8 27B · 20× · projected", in verified hardware, each with
+   its line of why; On your plans isn't shown, Best being on her plan.
+2. On the desktop the same type shows Best, "GPT-6 Luna · 33× · projected", and Most private, Gemma 4 26B alone,
+   "Local · free · 10× · projected", with "11th for Files and data · Best 33×".
+3. Dana opens How tags are made (T47): what N× means, the baseline, the seven task types, that projected tags come
+   from the goodput analysis's model with this release's prices of Dec 8, and a link to the published projections.
+4. On the phone Dana taps Most private's row: the composer's model pill reads "Qwen3.8 27B" with "Files and data", and
+   the run's first call goes to it.
+
+**Holds**
+
+- Every projected tag carries the word projected on every surface, and no projected tag shows without its baseline
+  named in its group.
+- Tags are rounded down to two significant figures: 19.87 shows as 19×, 3.81 as 3.8×.
+
+**Also:** A projection below 1× shows as it is, "0.46× · projected" for GPT-6.2 Astra alone, and is never among the
+recommended rows.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Plans`; CLI: `ur models`; services: api, compute, evs; outside:
+FakeInferenceProvider's TEE half, a fake of OpenAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick2`. *Builds on* DESIGN-COMPUTE §40.8, §40.10, §40.13 (D-PICK-4, D-PICK-6,
+D-PICK-10, Q-PICK-1), §40.15; DESIGN-UI.md T4, T47.
+
+<a id="pick-3"></a>
+
+##### PICK-3. Tags per task type: the For row, a program's own type, and nothing guessed
+
+*P1 · second pass, on M12a · stack (hosted) · from CO-89, CO-91*
+
+Each task type has its own tags and its own recommended rows; the composer's For row sets the type for a session's
+runs, a program declares its type in its manifest, `--task` sets it at a terminal, and no prompt is read to guess it;
+each device starts a session on the type last chosen there, Chat the first time.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT, with the fixture projections; a program, nightly-tests, whose
+manifest declares `task: hard_bug`.
+
+1. Dana moves the For row from Files and data to Quick fixes: GPT-6 Luna leads with 34×, Qwen3.8 27B follows with
+   8.3×, and Gemma 4 26B falls to 2.8×, still recommended as Most private, "13th for Quick fixes · Best 34×"; to Hard
+   bugs: Qwen3.8 27B with 4.0×, and Luna and Gemma 4 26B leave the recommended rows, below the gate, Gemma 4 26B
+   staying first in On this device.
+2. Dana's next session starts on Quick fixes, the type she last chose on that device; her phone keeps its own last
+   type.
+3. nightly-tests runs on its schedule: its runs take Hard bugs from its manifest, and its page (T14) shows its type
+   and its entry agent's tag for it.
+4. At a terminal, `ur harness --task research` starts a run whose type is Research; with no `--task`, `ur harness`
+   takes the console's For row, which starts on the type last chosen on that desktop, Chat on a device where none was.
+
+**Holds**
+
+- The type a run takes is recorded with the run in the vault, and nothing sends it to a server.
+- Changing the type never changes a running agent's model; it changes only the rows and the pick for the next run.
+
+**Also:** A prompt that says "fix the flaky test" on Chat stays on Chat: nothing infers a type from what the person
+writes.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Programs` (List), `NewHarness` (NewAgent); CLI: `ur harness`,
+`ur models`; services: api, compute, evs; outside: ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick3`. *Builds on* DESIGN-COMPUTE §40.6, §40.14 (D-PICK-2, Q-PICK-3), §29.8;
+DESIGN-UI.md T4, T14.
+
+<a id="pick-4"></a>
+
+##### PICK-4. A combination that can't do the work is hidden, and one below the gate shows no number
+
+*P0 · second pass, on M11; remote rows on M12a · stack (hosted) · from CO-89, CO-91, CO-92*
+
+The capability gate: a combination whose success on a type is zero can't do it and is hidden for that type, shown
+greyed only under Show all as "Can't do big builds", but the device's own local model, which stays listed, greyed; one
+whose success is below half the baseline's shows no tag and reads "Not recommended for hard bugs", with its numbers in
+its detail; neither is ever recommended.
+
+**Who:** sam (laptop with 16 GiB, phone) on Community, with credit, signed in to ChatGPT; the fixture projections, in
+which Gemma 4 E4B finishes no big build or hard bug, and GPT-6 Luna finishes 26% of hard bugs against the baseline's
+70%.
+
+1. Sam picks Big builds on the laptop: Gemma 4 E4B, the laptop's own model, stays first in On this device, greyed,
+   "Local · free" and "Can't do big builds", with no tag and no pick; "Gemma 4 E4B, reviewed by Qwen3.5 397B" isn't
+   listed, and Show all lists it greyed, "Can't do big builds".
+2. Sam picks Hard bugs: GPT-6 Luna reads "Not recommended for hard bugs", no number beside it; its detail (T48) says
+   "Finishes 26% of hard bugs, against 70% for Opus 5.5 alone".
+3. Sam picks Luna there anyway, in one tap: the run starts on it, and the run's card says once that it isn't
+   recommended for hard bugs.
+4. Sam picks Files and data: Gemma 4 E4B is listed with "1.3× · projected", since it finishes more than half as many
+   file tasks as the baseline, and it is recommended as Most private, "Local · free", "24th for Files and data · Best
+   33×".
+
+**Holds**
+
+- No row whose success is below half the baseline's carries a tag, a recommendation or a place above a tagged row in
+  its group, but the device's own local model, which stays first in On this device.
+- A hidden row never runs from the picker; the person may still name it, as any allowed model, with `--model`.
+
+**Also:** The bench measures a combination at zero passes on a type: the row hides for that type as projected ones do.
+
+*Uses* sdk: `Models` (Picker, Catalog, SetSettings), `NewHarness` (NewAgent, Prompt); CLI: `ur models`; services: api,
+compute, evs; outside: ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick4`. *Builds on* DESIGN-COMPUTE §40.9 (D-PICK-5, Q-PICK-9); DESIGN-UI.md T4,
+T48.
+
+<a id="pick-5"></a>
+
+##### PICK-5. Routes the person can't reach stay hidden until Show all
+
+*P1 · second pass, on M12a · stack (hosted) · from CO-91, CO-54, CO-18, CO-2*
+
+The picker lists only what the person can run here: no plan's rows without its login, no local model the device can't
+fit, nothing the network's policy or the person's allow list refuses; Show all lists the rest, greyed, each with its
+reason and, where there is one, its fix.
+
+**Who:** cleo (Member of acme, phone, laptop), no plan connected; acme's policy allows `chutes-*`, `chatgpt-*` and
+`local-*` only; the fixture projections.
+
+1. Cleo opens the picker on Files and data: Qwen3.8 27B is Best; no ChatGPT, Grok or engy row is listed, and no "On
+   your plans" row shows.
+2. Cleo turns on Show all: GPT-6 Luna shows greyed, "Sign in to ChatGPT to use it", with Connect, which opens Account
+   › Plans; grok-4.7 greyed, "Your team doesn't allow Grok"; engy's models greyed, "Your team doesn't allow engy";
+   Gemma 4 26B greyed, "Needs 48 GiB of memory; this phone has 8".
+3. Cleo connects ChatGPT from the greyed row: Luna appears in Your plans with its tag, and "On your plans" joins the
+   recommended rows.
+4. Show all, once turned off, stays off on Cleo's next open.
+
+**Holds**
+
+- A greyed row can't be picked; its one action is its fix, where there is one.
+- What the policy refuses is greyed with the policy's reason, the same name the router gives (§6.4).
+
+**Also:** A plan whose login is revoked: its rows leave the list at the next open, and a pick that named one is greyed
+in Settings › Models with its reason.
+
+*Uses* sdk: `Models` (Picker, Settings), `Plans`; services: api, compute, evs; outside: a fake of OpenAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick5`. *Builds on* DESIGN-COMPUTE §40.13 (D-PICK-9), §16.4, §30.7; DESIGN-UI.md
+T4.
+
+<a id="pick-6"></a>
+
+##### PICK-6. The privacy floor narrows the list and what it recommends
+
+*P0 · second pass, on M12b · stack (hosted) · from CO-91, CO-2, CO-18, CO-34, CO-89, CO-92*
+
+With TEE only on, or a network floor of AP, the picker lists only local and TEE rows, a pair only where both members
+pass, and recommends among them; a pair's privacy is its weaker member's, and a reviewer of another label is
+acknowledged once when picked.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT; ana (Owner of acme), whose policy sets `assurance_floor` AP; the
+fixture projections.
+
+1. Dana turns on TEE only beside the picker: Your plans and Providers that see your work leave the list; "Qwen3.8 27B,
+   reviewed by GPT-6.2 Sol" leaves with them; "Qwen3.8 27B, reviewed by Qwen3.5 397B" stays, both in a TEE.
+2. On the phone, on Files and data, Best is "Qwen3.8 27B · 20× · projected", and Most private isn't shown, being the
+   same row; Gemma 4 E2B stays first in On this device, "Local · free", with "No tag yet". On the desktop, Best is
+   "Qwen3.8 27B · 20× · projected" too, and Most private is Gemma 4 26B alone, "Local · free · 10× · projected", "5th
+   for Files and data · Best 20×".
+3. Dana turns TEE only off and picks "Qwen3.8 27B, reviewed by GPT-6.2 Sol": the picker asks once, naming what
+   changes, "OpenAI reads what the reviewer is shown", with `plan:chatgpt`'s line, and only then sets it.
+4. In acme, Ana's floor of AP hides every plan and `none` row on every member's device, Show all greying them with
+   "Your team allows models in a TEE or on your device".
+
+**Holds**
+
+- A pair never shows a privacy better than its weaker member's.
+- The person's floor and the network's narrow what's recommended exactly as what's listed; a recommendation never
+  names a row the router would refuse.
+
+**Also:** With the floor at AP and no TEE provider past its gate, the picker lists the local models and says why no
+remote one is offered (§6.3).
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Disclosures`, `AckDisclosure`; CLI: `ur models set`; services: api,
+compute, evs; outside: FakeInferenceProvider's TEE half, a fake of OpenAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick6`. *Builds on* DESIGN-COMPUTE §40.7, §40.13 (D-PICK-9, D-PICK-10,
+Q-PICK-6), §16.4, §31.10; DESIGN-UI.md T4.
+
+<a id="pick-7"></a>
+
+##### PICK-7. A pick sticks per task type and per program, and a run with none takes the free model or asks
+
+*P0 · second pass, on M11; plans on M12a · stack (hosted) · from CO-91, CO-9, CO-11, CO-60*
+
+The person's pick for a type is kept in their vault and used on every device of theirs for runs of that type; a
+program's own pick wins for its runs; a run with no pick takes the person's default, else the free local model this
+device fits, else the picker opens and nothing runs; nothing switches a run's model or mentor by itself.
+
+**Who:** dana (desktop, phone) with credit; the program nightly-tests; sam (a new phone, no pick, no default).
+
+1. Dana picks "Qwen3.8 27B, with grok-4.7 as backup" for Hard bugs on the desktop: her phone's picker shows it chosen
+   for Hard bugs at its next open, and a Hard bugs run on the phone starts on it.
+2. Dana sets nightly-tests' model in its settings (T14) to Qwen3.5 397B: its runs take that, not her Hard bugs pick.
+3. Sam's first chat on the new phone runs on Gemma 4 E2B, the free model the phone fits, with no paid model and no
+   mentor; on a phone too small for any local model the picker opens, "Pick a model to start", and nothing runs until
+   Sam picks.
+4. Dana signs out of Grok: her next Hard bugs run stops before its first call and offers another model, local or a
+   paid one with its price; the picker greys her pick, "Sign in to Grok to use it".
+
+**Holds**
+
+- Picks are written only by the person's own act, in the app's UI or `ur models set` on /dev/tty, never by an agent,
+  MCP or a process with a harness ancestor.
+- No recommended row becomes a run's model or mentor unless the person picked it; R-INFER-3 holds.
+
+**Also:** Settings › Models (T49) lists each type's pick, with Reset to recommended, which picks Best for each type
+after one confirmation.
+
+*Uses* sdk: `Models` (Picker, Settings, SetSettings), `Programs` (List), `NewHarness` (NewAgent, Prompt), `Plans`;
+CLI: `ur models set`; services: api, compute, evs; outside: ScriptedModel, a fake of xAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick7`. *Builds on* DESIGN-COMPUTE §40.14 (D-PICK-11, Q-PICK-14), §16.4, §31.9;
+DESIGN-UI.md T4, T14, T49.
+
+<a id="pick-8"></a>
+
+##### PICK-8. The bench measures a combination, and its tag replaces the projection
+
+*P0 · second pass, on M11; pairs on M12a · stack (the bench's runner, scripted models, fake providers) · from CO-89,
+CO-58, CO-59*
+
+The bench runs the baseline and a combination on a type's eight held-out tag tasks, three rounds each, computes
+time-token goodput from each run's record, and publishes its counts in the signed policy; each device computes the tag
+from those counts with its release's prices, and the measured tag replaces the projected one, without the chip.
+
+**Who:** URnetwork's bench host with the tag set's fixtures; a scripted baseline and a scripted stand-in for Qwen3.8
+27B on fake providers; dana's desktop and phone on the same release.
+
+1. The bench runs the baseline on the Files and data tag tasks, then the combination: 24 runs each, every run inside
+   its budget, each record keeping its tokens by class and its minutes.
+2. The bench attributes each passed run's useful tokens and minutes by the derivation rule, and its result lists per
+   run the task's id, the tokens by class, the minutes, pass or fail, and the useful share.
+3. A new policy carries the measurement: at its next policy Dana's desktop shows "Qwen3.8 27B · 17×", no chip, and its
+   detail says "Measured Dec 20 · 8 tasks, 3 rounds each"; the phone shows the same.
+4. The other types' rows keep their projected tags, each type replaced only where it was measured.
+
+**Holds**
+
+- Both devices compute the same tag from the same counts and the release's frozen prices.
+- A tag never mixes a measured combination with a projected baseline: until the baseline is measured on a type, every
+  tag on it stays projected.
+
+**Also:** A provider changes the model's quantization: the measurement stays, marked "measured before Chutes changed
+this model's serving; measuring again", until the bench measures it again.
+
+*Uses* sdk: `Models` (Picker, Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_pick_test.go`, `TestE2eUserPick8`. *Builds on* DESIGN-COMPUTE §40.5, §40.10 (D-PICK-1, D-PICK-6, Q-PICK-7,
+Q-PICK-8, Q-PICK-17), §18.1, §31.4.
+
+<a id="pick-9"></a>
+
+##### PICK-9. A worse measurement is shown as it is
+
+*P0 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-89, CO-91*
+
+A measured tag lower than its projection replaces it unchanged; one that falls below 1× shows below 1×; one that falls
+below the gate loses its tag and its place in the recommended rows, its measured numbers staying in its detail; a
+later release's higher projection never brings back a combination's projected tag once measured.
+
+**Who:** the bench host; dana (desktop, phone), signed in to ChatGPT; the fixture projections, in which Gemma 4 26B
+projects 10× on Files and data and Qwen3.8 27B projects 4.0× on Hard bugs.
+
+1. The bench measures Gemma 4 26B alone on Files and data at 4.1×: Dana's picker shows "Gemma 4 26B · Local · free ·
+   4.1×", still Most private, its rank falling with it, while Best stays GPT-6 Luna's, projected at 33×.
+2. The bench measures Qwen3.8 27B on Hard bugs at 0.8×, success 45% against 70%: the row shows "0.8×" and leaves the
+   recommended rows.
+3. The bench measures GPT-6 Luna on Quick fixes at a success of 40%, against 97%: the row loses its tag, reads "Not
+   recommended for quick fixes", and its detail keeps "Measured 2.1× · finishes 40% against 97%".
+4. The next release projects Gemma 4 26B at 12× on Files and data: the row still shows the measured 4.1×.
+
+**Holds**
+
+- No measurement is withheld, delayed or rounded up because it is lower than the projection.
+- The published results list the projection beside each measurement.
+
+**Also:** A measured tag higher than its projection replaces it the same way.
+
+*Uses* sdk: `Models` (Picker); CLI: `ur models`; services: api, compute; outside: the bench's fixtures, ScriptedModel,
+fake providers.
+
+*In* `user_pick_test.go`, `TestE2eUserPick9`. *Builds on* DESIGN-COMPUTE §40.9, §40.10 (D-PICK-5, D-PICK-6, Q-PICK-1).
+
+<a id="pick-10"></a>
+
+##### PICK-10. The detail says what the multiple is made of, and when it's mostly price
+
+*P0 · second pass, on M11 · stack (hosted) · from CO-89, UI-50, CO-91, CO-92*
+
+A tap on a tag shows one line built from the row's parts against the baseline: when price carries at least half of the
+multiple, the line starts "Mostly price", with the cost per finished task; then success, said only when it differs by
+5 points or more; then time, when it is half or under or 1.5 times or over; a local row starts "Free: no charge,
+electricity only", a pair with a local member says its worker is local and free, and a plan row names the plan.
+
+**Who:** dana (desktop) with the fixture projections and one measurement; the console on the desktop.
+
+1. Dana taps "20×" on Qwen3.8 27B, Files and data: "Mostly price: about 1/17 the cost per finished task; finishes
+   fewer, 83% against 91%, and takes about twice as long."
+2. Dana taps "34×" on GPT-6 Luna, Quick fixes: "Mostly price: about 1/25 the cost per finished task, similar success.
+   On your ChatGPT plan, no charge per task within its limits."
+3. Dana taps "10×" on Gemma 4 26B, Files and data: "Free: no charge, electricity only; finishes fewer, 72% against
+   91%, and takes about 4 times as long."; and "11×" on "Gemma 4 26B, reviewed by Qwen3.5 397B": "Mostly price: the
+   worker local and free, about 1/48 the cost per finished task; finishes fewer, 75% against 91%, and takes about 4
+   times as long."
+4. In the console, the highlighted row's detail line shows at the foot of the picker, with no key to press.
+
+**Holds**
+
+- No detail line says "better", "faster", "up to", "verified" or "guaranteed", or names another product.
+- The words come from the row's own numbers by fixed rules, the same on every surface and in every locale.
+
+**Also:** A row whose multiple is mostly less waste, its behavioral ratio at least its price factor, starts "More done
+for what it spends" instead.
+
+*Uses* sdk: `Models` (Picker); CLI: `ur models show`; services: api, compute; outside: a pseudo-terminal.
+
+*In* `user_pick_test.go`, `TestE2eUserPick10`. *Builds on* DESIGN-COMPUTE §40.15 (D-PICK-12, Q-PICK-5); DESIGN-UI.md
+T4, T48, CN18.
+
+<a id="pick-11"></a>
+
+##### PICK-11. Weights frozen with the release
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-89*
+
+Every tag counts tokens at the prices the release froze, by class, so a provider's price change moves no tag until the
+next release; the next release re-weights the bench's stored counts at its own prices without running them again, and
+each detail names the price date.
+
+**Who:** dana (desktop on release N, phone on release N+1); the catalog, whose Qwen3.8 27B output price rises 38%
+mid-release; the bench's stored counts.
+
+1. The price rises: the catalog charges the new price, and Dana's desktop still shows "20× · projected" on Files and
+   data, its detail saying "Prices of Dec 8".
+2. Release N+1 ships with prices of Jan 12: its projections file carries the new price, and Dana's phone shows the
+   re-weighted tag, "16× · projected".
+3. The measured Qwen3.8 27B row on the phone re-weights the same stored counts at Jan 12's prices, with no new run,
+   its detail naming both the measurement's date and the price date.
+4. Dana's desktop, still on release N, keeps Dec 8's tags until it updates.
+
+**Holds**
+
+- The reference price cancels from every ratio, so changing it changes no tag.
+- A device computes its tags from its own release's prices alone, never a server's.
+
+**Also:** A model the catalog adds mid-release has no frozen price, so it shows no tag until the next release.
+
+*Uses* sdk: `Models` (Picker, Catalog); CLI: `ur models show`; services: api, compute; outside: the bench's fixtures,
+FakeInferenceProvider's TEE half.
+
+*In* `user_pick_test.go`, `TestE2eUserPick11`. *Builds on* DESIGN-COMPUTE §40.5, §40.8, §40.10 (D-PICK-4, D-PICK-6).
+
+<a id="pick-12"></a>
+
+##### PICK-12. A subscription mentor, on the person's own plan
+
+*P1 · second pass, on M12a · stack (hosted); live (ChatGPT and Grok test accounts) · from CO-89, CO-54, CO-55, CO-60,
+CO-74*
+
+An open-weight worker with an OpenAI or Grok mentor on the person's plan shows as one row, its tag counting the mentor
+at its API list price, its basis "per token + your ChatGPT plan", its privacy the plan's; picked, the mentor's
+consults go through the person's own login, redaction runs before each, and a plan's limit stops only the mentor's
+calls and asks.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT and Grok; the fixture projections; fakes of OpenAI's and xAI's
+APIs.
+
+1. On Operations, Dana picks "Qwen3.8 27B, with grok-4.7 as backup · 8.1× · projected": the picker shows xAI's line,
+   `plan:grok`, once, and sets the worker and its fallback in one tap.
+2. The run's worker fails its check three times: the run moves to grok-4.7 on Dana's Grok login, from the exit she
+   chose, and its card names the fallback.
+3. On Files and data, Dana picks "Qwen3.8 27B, reviewed by GPT-6.2 Sol": each consult reaches OpenAI with the run's
+   text after redaction, a planted token in it reaching the fake API only as its marker.
+4. The ChatGPT plan's limit hits mid-run: the reviewer's consults pause with the reset time and Wait, a local reviewer
+   or a paid one, while the worker goes on.
+
+**Holds**
+
+- The tag for a plan pair is the same for every person, whatever their plan's use; the detail says no charge per task
+  within the plan's limits.
+- A plan mentor's row shows only when that plan is connected, unless Show all.
+
+**Also:** The live leg pairs a stand-in worker with GPT-6.2 Astra and grok-4.7 on the test accounts, each consult
+reaching the company under the test login.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Plans`, `NewHarness` (NewAgent, Prompt, AddListener), `Disclosures`; CLI:
+`ur models`, `ur harness reviewer`; bot tools: `reviewer_ask`; services: api, compute, evs; outside: a fake of
+OpenAI's API, a fake of xAI's API, FakeInferenceProvider's TEE half, ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick12`. *Builds on* DESIGN-COMPUTE §40.7, §40.8 (D-PICK-3, Q-PICK-10), §30.7,
+§30.9, §31.9, §31.10, §37.
+
+<a id="pick-13"></a>
+
+##### PICK-13. The console and the CLI pick the same way
+
+*P1 · second pass, on M11; plans on M12a · stack (hosted, a pseudo-terminal) · from CO-91, UI-32, UI-36, CO-61, CO-63*
+
+The console's Model pill opens the picker as a takeover, the For row on top and the list under it, where a key does
+one thing; `ur models --task <type>` prints the same rows, `ur models show <combination>` a row's detail, and
+`ur models set --task <type> --pick <combination>` sets a pick on /dev/tty.
+
+**Who:** dana (desktop) with the fixture projections, at a terminal through a pseudo-terminal; a harness process that
+runs `ur models set`.
+
+1. In the console Dana moves to the Model pill and presses Enter: the picker takes over, Chat chosen; Right moves the
+   For row's choice to Files and data, Down moves into the list, the highlighted row's detail line shows at the foot,
+   and Enter picks it.
+2. Escape returns to the prompt from anywhere in the picker, the pick kept; Ctrl-C clears the prompt and changes no
+   pick.
+3. `ur models --task files` prints "Recommended for Files and data" with its three rows, then the groups, Gemma 4 26B
+   first in its group as "local · free", each row's combination id, route, privacy, basis and "20× projected"; `--all`
+   adds the hidden rows with their reasons; `--json` prints the same.
+4. `ur models show chutes-qwen3.8-27b-tee-high+review:grok-grok-4.7-high --task files` prints the detail line and the
+   numbers behind it.
+5. `ur models set --task hard_bug --pick chutes-qwen3.8-27b-tee-high+fallback:grok-grok-4.7-high` asks "Pick this for
+   Hard bugs? [y/N]" on /dev/tty, and Dana's phone shows the pick.
+
+**Holds**
+
+- `ur models set` from a process with a harness ancestor is refused, as every write of the `models` key is.
+- No key in the picker does a second thing: there is no key to pick and run at once, and Show all is a row, chosen
+  with Enter.
+
+**Also:** Without a terminal, `ur models set --task …` changes nothing and says so.
+
+*Uses* sdk: `Models` (Picker, Settings, SetSettings); CLI: `ur models`, `ur models show`, `ur models set`,
+`ur harness`; services: api, compute, evs; outside: a pseudo-terminal.
+
+*In* `user_pick_test.go`, `TestE2eUserPick13`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9), §15.1, §7.11;
+DESIGN-UI.md CN18.
+
+<a id="pick-14"></a>
+
+##### PICK-14. Tags come only from the bench and the release, and nothing about picks leaves the device
+
+*P0 · second pass, on M11 · stack (hosted) · from CO-89, CO-91, CO-33*
+
+The picker reads its tags from the release's signed projections and the policy's signed measurements and computes them
+on the device; picks, task types, filters, opens and taps never leave it, but sealed in the person's vault, and no
+server learns which row was looked at or chosen beyond the calls the chosen model makes, as before.
+
+**Who:** dana (desktop, phone) with credit; a network capture at the world's ingress; the privacy scan.
+
+1. Dana opens the picker, moves through every type, taps details, turns Show all on and off, and picks for three
+   types: the capture shows no request to any URnetwork service but the vault's sealed push of the `models` key.
+2. Dana runs a task on her Files and data pick: the broker sees the call as any call (compute-1), and nothing names
+   the type, the pick or the tag.
+3. The phone goes offline and opens the picker: the same rows and tags, from the release and the last policy it
+   verified.
+4. A tampered policy that changes a measured tag fails its signature, and the picker keeps the last verified one.
+
+**Holds**
+
+- No server stores or logs a pick, a type, a filter or a tap; the metadata list gains no row.
+- No tag, projection or measurement comes from any person's run; the bench's runs are URnetwork's own.
+
+**Also:** A Team's admin, reading the team record, sees no member's picks.
+
+*Uses* sdk: `Models` (Picker, SetSettings); services: api, compute, evs, every block; outside: an intercepting HTTPS
+proxy.
+
+*In* `user_pick_test.go`, `TestE2eUserPick14`. *Builds on* DESIGN-COMPUTE §40.17 (D-PICK-13, Q-PICK-20), §2.4 (IC-30),
+§2.8, §31.15.
+
+<a id="pick-15"></a>
+
+##### PICK-15. Published results anyone can recompute
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-89, CO-91*
+
+Each release's projections file and every measurement's results file are published and signed; a results file lists
+each run's counts and the tag set's task hashes, which the bench publishes before it runs; anyone can recompute every
+tag from the files and the release's prices.
+
+**Who:** the bench host; a reader of ur.io's docs with only the public files; the test's own recomputation.
+
+1. The bench release publishes the tag set's 56 task ids, each with a SHA-256 of its fixture, key and checker, before
+   its first run.
+2. After the runs, the results file lists, per run, the combination, provider, quantization, effort, mode, tokens by
+   class for each member, minutes, pass or fail and useful tokens and minutes, signed with the policy key.
+3. The test recomputes every published tag from the results file and the release's price table, and gets each to the
+   digit the picker shows.
+4. A task whose fixture changed after the commitment makes its runs fail the check, and the bench withholds that
+   type's measurement until the task is committed again and rerun.
+
+**Holds**
+
+- The published files hold no person's data, and the tasks' fixtures and keys stay private (§18.1).
+- No page or file calls the results audited.
+
+**Also:** The projections file names its inputs, prices and success rates with their sources, and the projection
+model's version, so its tags recompute too.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_pick_test.go`, `TestE2eUserPick15`. *Builds on* DESIGN-COMPUTE §40.12 (D-PICK-8, Q-PICK-16), §18.1.
+
+<a id="pick-16"></a>
+
+##### PICK-16. The suggested reviewer: projected until measured, and never paired without a tap
+
+*P1 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer, hosted) · from CO-60, CO-89, UI-29, UI-31*
+
+Under the chosen model, "Add a reviewer" suggests the reviewer whose pair has the best tag for the type, projected
+until the bench measures it; the "In our tests" figures show only where measured; nothing pairs a reviewer but the
+person's tap.
+
+**Who:** sam (phone, laptop), Qwen3.8 27B chosen, on Files and data; the fixture projections; no measured pair.
+
+1. Under Qwen3.8 27B, "Add a reviewer" suggests Qwen3.5 397B, "Pair it to get more from a smaller model at a small
+   cost", with "19× · projected" and no "In our tests" line.
+2. The bench measures the pair: the suggestion keeps Qwen3.5 397B, now "17×", and adds "In our tests: 85% of tasks
+   done instead of 83%, for about 10% more cost".
+3. Sam pairs it in one tap; a run consults it when stuck and before delivery, as BOT-11 does.
+
+**Holds**
+
+- No run, agent or default pairs a reviewer the person didn't choose; the suggestion is only shown.
+- A suggestion with another privacy label asks once when paired, as before.
+
+**Also:** With no projection and no measurement for any pair of the chosen model, the reason shows alone.
+
+*Uses* sdk: `Models` (Picker, Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener); CLI:
+`ur harness reviewer`; bot tools: `reviewer_ask`; services: api, compute, evs; outside: ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick16`. *Builds on* DESIGN-COMPUTE §40.10 (D-PICK-14), §31.4, §31.8, §31.10;
+DESIGN-UI.md T28.
+
+<a id="pick-17"></a>
+
+##### PICK-17. Every surface: ur.io, a program's settings, a remote Harness and the agents' own list
+
+*P1 · second pass, on M13a; a remote Harness on M14 · stack (hosted, Node, the enclave fakes) · from CO-91, CO-47,
+CO-48, CO-50, CO-11, CO-92*
+
+ur.io's web app shows the same picker as the apps; a program's settings set its type and its entry agent's combination
+from it; attached to a remote Harness, the picker lists what that host may run under its sponsor's rules, with its
+tags; and `models_list` gives agents each model's tags as data, a mentor staying the person's to pair.
+
+**Who:** dana (desktop, ur.io, an enclave build1 in her own cloud) with the fixture projections; the program
+nightly-tests; an agent of Dana's that launches a child.
+
+1. On ur.io Dana opens the picker: the same groups and tags as her desktop's, Gemma 4 26B listed under Show all as
+   "Runs on your computers, not in a browser tab", and Gemma 4 E2B, the browser tab's own model where WebGPU passes,
+   first in On this device, "Local · free", with "No tag yet".
+2. In nightly-tests' settings Dana sets its type to Hard bugs and its entry agent's combination from the picker; its
+   page shows "Hard bugs · Qwen3.5 397B · 1.6× · projected".
+3. Attached to build1, the picker lists what build1 may run under Dana's settings, build1's own local model first,
+   "Local · free" on build1, each row with its tag.
+4. Dana's agent calls `models_list` and reads each model's tags by type, the desktop's local model first with `local`
+   and `free` set, between untrusted-data markers where a name isn't signed; it launches a child on Qwen3.8 27B with
+   no reviewer, since only Dana pairs one.
+
+**Holds**
+
+- ur.io's picker reads the release and policy the page Worker verified, and keeps the picks in the vault as the apps
+  do.
+- `agent_launch` refuses a combination that names a mentor.
+
+**Also:** The desktop's attached Claude Code session's models show in every surface's list untagged.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Programs` (List), `RemoteHarnesses`; CLI: `ur harness`, `ur program`; bot
+tools: `models_list`, `agent_launch`; services: api, compute, evs, connect; outside: FakeEnclaveProvider,
+ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick17`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9, D-PICK-15, Q-PICK-18,
+Q-PICK-19), §7.5, §7.10, §29.8; DESIGN-UI.md T4, T14, T2.
+
+<a id="pick-18"></a>
+
+##### PICK-18. The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate
+
+*P0 · second pass, on M11; TEE rows on M12b · stack (hosted, a pseudo-terminal) · from CO-92, CO-91, CO-89*
+
+Every listing of models holds the device's own local model, its default by device class, Gemma 4 E2B on a phone, E4B
+on a laptop, 12B on a desktop with 32 GiB and 26B on one with 48 GiB: first in On this device, marked "Local · free",
+no charge per token and nothing leaving the device; greyed with "Can't do …" where it can't do the type, never hidden;
+"No tag yet" where nothing projects or measures it; and wherever it passes the gate, among the recommended rows, as
+Best or else as Most private with its rank against Best. Its tag counts electricity alone, never under 1% of the
+reference price per token, and its detail starts "Free: no charge, electricity only".
+
+**Who:** dana (desktop with 64 GiB of unified memory) and sam (laptop with 16 GiB, phone with 8 GiB), each with credit
+and no plan connected; a desktop with 32 GiB; the fixture projections, the goodput analysis's for the catalog's
+models, with no profile for Gemma 4 E2B or 12B.
+
+1. On Operations, Dana's picker recommends Gemma 4 26B as Best, "Local · free · 10× · projected", its why "Most work
+   for your money and time · Local · free"; no Most private row shows, Best being the most private.
+2. On Files and data, Best is "Qwen3.8 27B · 20× · projected", in verified hardware, and Most private is Gemma 4 26B
+   alone, "Local · free · 10× · projected", with "5th for Files and data · Best 20×".
+3. On Hard bugs, Gemma 4 26B stays first in On this device, "Local · free", reading "Not recommended for hard bugs"
+   with no number, and the recommended rows hold Best alone, "Qwen3.8 27B · 4.0× · projected".
+4. On Sam's laptop, on Big builds, Gemma 4 E4B stays first in On this device, greyed, "Local · free" and "Can't do big
+   builds", with no tag and no pick, while the other rows that can't do big builds are hidden; on Chat it is Most
+   private, "Local · free · 4.2× · projected", "2nd for Chat · Best 21×".
+5. Sam taps E4B's "1.3×" on Files and data: "Free: no charge, electricity only; finishes fewer, 53% against 91%, and
+   takes about 11 times as long."; it is Most private there, "6th for Files and data · Best 20×".
+6. On Sam's phone, Gemma 4 E2B is first in On this device, "Local · free", with "No tag yet" on every type and no
+   place in the recommended rows; on the 32 GiB desktop Gemma 4 12B reads the same, with Gemma 4 E4B below it with its
+   tags.
+7. The same rows appear in the console's picker (CN18), "Local · free" in the highlight color; in
+   `ur models --task files --json`, with `"local": true, "free": true` and the rank; in T48, beside every combination;
+   and first in an agent's `models_list`.
+
+**Holds**
+
+- The device's own local model is in every listing on every surface, first in On this device, with "Local · free"; TEE
+  only and a floor of AP keep it, and a policy that refuses local models greys it with the policy's reason.
+- Its tag counts electricity alone, at least 1% of the reference price per token, so no local tag is infinite; ranks
+  count the rows past the gate by the tag as shown, a tie going to the more private row.
+
+**Also:** The bench measures Gemma 4 E2B on Chat: Sam's phone shows its tag, and it joins the recommended rows if it
+passes the gate.
+
+*Uses* sdk: `Models` (Picker, Catalog, Recommended); CLI: `ur models`; bot tools: `models_list`; services: api,
+compute, evs; outside: a pseudo-terminal, FakeInferenceProvider's TEE half.
+
+*In* `user_pick_test.go`, `TestE2eUserPick18`. *Builds on* DESIGN-COMPUTE §40.4, §40.8, §40.9, §40.13, §40.15, §40.16
+(D-PICK-18, Q-PICK-21), §6.5; DESIGN-UI.md T4, T48, CN18.
+
+#### BOT-11 and SITE-7, changed at the fold
+
+*Into 10.10: BOT-11's "also", for a pair the bench hasn't measured, which now shows its tag marked projected (§40.10,
+D-PICK-14); and SITE-7, the CLI page's number, projected and labeled so until the bench measures it (§40.16,
+D-PICK-16).*
+
+In [BOT-11](INTEGRATION.md#bot-11), "A stronger reviewer, paired in one tap", its "Also" now reads:
+
+**Also:** A pair the bench hasn't measured: the reason shows without "In our tests" figures, beside the pair's tag
+marked projected where the release projects one (second pass, DESIGN-COMPUTE §40.10). `ur harness reviewer` pairs one
+from the CLI. The agent asks with `reviewer_ask`, within the cap.
+
+In [SITE-7](INTEGRATION.md#site-7), "The CLI page says what you get, and only what's measured", the title, the
+sources, the opening, Who, both steps, the first hold and what it builds on change, for the CLI page's number (§40.16,
+D-PICK-16). It now reads in full:
+
+**SITE-7. The CLI page says what you get, its number projected until measured**
+
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
+UI-47, CO-77, CO-89*
+
+A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
+bench measures it, then follows a box to the docs.
+
+**Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
+results (none, then one).
+
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
+   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
+   point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
+   named and "projected" beside it, "26× value on file work, projected" with the stack's release; its footnote names
+   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, and the
+   local model's own best pair, "local and free". "Fewer deviations" carries no number.
+2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
+   shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
+   rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
+
+**Holds**
+
+- Every number on the page comes from the release's projections or the bench's results, a projected one labeled so
+  beside it and none "up to"; "Fewer deviations" carries none. The TEE point says private inference in verified
+  hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
+- Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
+  install guide.
+- "Works with" has three groups: models (OpenAI, Grok, and Claude and Antigravity marked "API plans only"), enclaves
+  (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
+
+**Also:** The page in each of the 30 locales.
+
+*Uses* CLI: `ur setup`; services: api; outside: a headless browser.
+
+*In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE §40.16,
+Q-PICK-4.
+
+#### The map
+
+*Into 10.5: CO-89's, CO-91's, CO-92's and UI-50's rows are new, SITE-7 among CO-89's; the PICK tests join the others.
+Rows read as they will once entries 1 to 12 are folded in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9), [PICK-5](#pick-5), [PICK-6](#pick-6) |
+| CO-9 | Local inference is free | [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [PAY-3](INTEGRATION.md#pay-3), [SITE-2](INTEGRATION.md#site-2), [DAY-3](INTEGRATION.md#day-3), [PICK-7](#pick-7) |
+| CO-11 | Agents launch agents on any model | [PAY-4](INTEGRATION.md#pay-4), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [DUE-11](#due-11), [PICK-1](#pick-1), [PICK-7](#pick-7), [PICK-17](#pick-17) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14) |
+| CO-34 | The first call to a model without a TEE asks | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6) |
+| CO-47 | A local model in the browser on ur.io | [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PICK-17](#pick-17) |
+| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](INTEGRATION.md#bot-5), [SITE-3](INTEGRATION.md#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](INTEGRATION.md#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17) |
+| CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [GATE-4](INTEGRATION.md#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12) |
+| CO-55 | Choose where your model calls leave | [MODEL-9](INTEGRATION.md#model-9), [PAR-9](#par-9), [PICK-12](#pick-12) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8) |
+| CO-59 | The owner's answers on the amplifiers | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [ENC-7](INTEGRATION.md#enc-7), [SAFE-4](INTEGRATION.md#safe-4), [PICK-8](#pick-8) |
+| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](INTEGRATION.md#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16) |
+| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](INTEGRATION.md#bot-13), [PICK-13](#pick-13) |
+| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [THR-9](#thr-9), [PICK-13](#pick-13) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12) |
+| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](INTEGRATION.md#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18) |
+| CO-91 | The model picker, designed whole: every model and combination by task type, each with its tag | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+| CO-92 | The local model on every model table and figure, highlighted as local and free | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-10](#pick-10), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-1 | The app's tabs and ur.io's sections | [START-1](INTEGRATION.md#start-1), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-5](INTEGRATION.md#mail-5), [FIND-2](INTEGRATION.md#find-2), [MODEL-1](INTEGRATION.md#model-1), [BOT-1](INTEGRATION.md#bot-1), [ENC-4](INTEGRATION.md#enc-4), [HELP-1](INTEGRATION.md#help-1), [DAY-3](INTEGRATION.md#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1) |
+| UI-29 | Reviewer pairing, easy to set up | [BOT-11](INTEGRATION.md#bot-11), [PICK-16](#pick-16) |
+| UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](INTEGRATION.md#bot-11), [PICK-16](#pick-16) |
+| UI-32 | The console in the terminal | [BOT-13](INTEGRATION.md#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](INTEGRATION.md#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13) |
+| UI-50 | N× tags beside the recommended model combinations, so a 30× one is easy to choose | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-10](#pick-10) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the PICK tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 122 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16) |
+| `Models` | 52 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+| `Programs` | 16 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17) |
+| `AckDisclosure` | 13 | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-6](INTEGRATION.md#bot-6), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-2](INTEGRATION.md#safe-2), [HELP-1](INTEGRATION.md#help-1), [PICK-6](#pick-6) |
+| `Disclosures` | 13 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-6](INTEGRATION.md#model-6), [MODEL-7](INTEGRATION.md#model-7), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12) |
+| `RemoteHarnesses` | 11 | [HOME-2](INTEGRATION.md#home-2), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [SITE-3](INTEGRATION.md#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17) |
+| `Plans` | 9 | [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [GATE-4](INTEGRATION.md#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12) |
+| `HarnessRuns` | 6 | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `agent_launch` | 19 | [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [ENC-2](INTEGRATION.md#enc-2), [SAFE-4](INTEGRATION.md#safe-4), [PROG-3](INTEGRATION.md#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5), [PICK-17](#pick-17) |
+| `models_list` | 3 | [BOT-2](INTEGRATION.md#bot-2), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+| `reviewer_ask` | 4 | [BOT-11](INTEGRATION.md#bot-11), [THR-3](#thr-3), [PICK-12](#pick-12), [PICK-16](#pick-16) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur harness` | 89 | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17) |
+| `ur models` | 37 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18) |
+| `ur program` | 11 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 294 |
+| evs | 234 |
+| compute | 112 |
+| connect | 83 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17) |
+| FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1) |
+| FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17) |
+| a fake of OpenAI's API | [MODEL-9](INTEGRATION.md#model-9), [GATE-4](INTEGRATION.md#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12) |
+| a fake of xAI's API | [PICK-7](#pick-7), [PICK-12](#pick-12) |
+| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18) |
+| an intercepting HTTPS proxy | [START-3](INTEGRATION.md#start-3), [PICK-14](#pick-14) |
+| fake providers | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1) |
+| the bench's fixtures | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T2 | [BOT-5](INTEGRATION.md#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17) |
+| Bot | T4 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [BOT-6](INTEGRATION.md#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+| Bot | T14 | [PROG-1](INTEGRATION.md#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17) |
+| Bot | T28 | [BOT-11](INTEGRATION.md#bot-11), [PICK-16](#pick-16) |
+| Bot | T47 | [PICK-2](#pick-2) |
+| Bot | T48 | [PICK-4](#pick-4), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-18](#pick-18) |
+| Bot | T49 | [PICK-7](#pick-7) |
+| Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 121 |
+| P1 | every other use case, at its milestone | 193 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §40 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17) |
+
+All 512 `stack` leg-runs take at most 68 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 46 shards a night and 51 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23 and PICK-1 to PICK-18 gate the second pass alone, by
+  the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after "second pass"
+  is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23 and PICK-1 to PICK-18, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **329 tests** in 32 areas: 121 P0, 193 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it.
