@@ -241,6 +241,8 @@ type ComputePolicyBuilderArgs struct {
 	Settings *ComputePolicyBuildSettings
 	// The staging policy's pipeline: the staging namespace, compute-policy-staging.json and its 7 days (D-ATTEST-8).
 	Staging bool
+	// The operator's staging-only identifiers. Nil keeps the existing policy pipeline; staging ignores the list.
+	ProductionDenyIdentifiers []string
 	// The release keys what comes back from signing is verified under. Nil takes this build's pins, ComputeReleaseKeys,
 	// as a device of this tree verifies: none until the key ceremony, so every check refuses. A test stands in its own.
 	ReleaseKeys []ssh.PublicKey
@@ -254,6 +256,8 @@ type ComputePolicyBuilder struct {
 	staging  bool
 	verifier *ComputePolicyVerifier
 	clock    Clock
+
+	productionDeny computePolicyProductionDeny
 }
 
 // A builder over args.
@@ -275,6 +279,8 @@ func NewComputePolicyBuilder(args *ComputePolicyBuilderArgs) *ComputePolicyBuild
 		staging:  args.Staging,
 		verifier: newComputePolicyVerifier(settings.Attest, releaseKeys, namespace, args.Staging),
 		clock:    clockOrReal(args.Clock),
+
+		productionDeny: newComputePolicyProductionDeny(args.ProductionDenyIdentifiers),
 	}
 }
 
@@ -913,6 +919,9 @@ func computePolicyFillLists(value reflect.Value) {
 // document parsed as every device parses it, once it is one the pipeline signs now: not past its not_after, nor past
 // the builder's lifetime from now, so no signature carries a policy further than §5.4 lets one go.
 func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy, error) {
+	if err := self.CheckProductionPolicyText(document); err != nil {
+		return nil, err
+	}
 	policy, err := parseComputePolicy(document, self.settings.Attest)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
