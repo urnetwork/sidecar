@@ -98,7 +98,7 @@ func TestDnsFeedAnswerGoldens(t *testing.T) {
 			Root:      testRoot,
 			NotBefore: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
 			NotAfter:  time.Date(2026, time.January, 15, 0, 0, 0, 0, time.UTC),
-			Dnskeys:   []string{"257 3 13 c3ludGhldGljLWtzay1ieXRlcw=="},
+			Dnskeys:   []string{"257 3 14 c3ludGhldGljLWtzay1ieXRlcw=="},
 			Rrsigs:    []string{"DNSKEY 13 2 3600 20260115000000 20260101000000 12345 zone.example. c3ludGhldGljLXNpZ25hdHVyZQ=="},
 		},
 	}
@@ -240,7 +240,7 @@ func TestDnsRowsMalformed(t *testing.T) {
 		{name: "a meta-type", row: withSet(func(set *DnsRecordSet) { set.Type = dns.TypeAXFR })},
 		{name: "a signer's type", row: withSet(func(set *DnsRecordSet) {
 			set.Type = dns.TypeDNSKEY
-			set.Rdata = []string{"256 3 13 c3ludGhldGlj"}
+			set.Rdata = []string{"256 3 14 c3ludGhldGlj"}
 		})},
 		{name: "a copy with rdata", row: withSet(func(set *DnsRecordSet) {
 			set.Kind = DnsRecordKindCopy
@@ -473,7 +473,7 @@ func TestDnsSnapshotReaderClosesItsSourceOnce(t *testing.T) {
 
 // A set bound for the wire keeps its key behind: only the window is ever marshalled.
 func TestDnsKeySetDoesNotMarshalItsKey(t *testing.T) {
-	zsk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	zsk, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

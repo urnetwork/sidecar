@@ -515,10 +515,11 @@ func (self *ConfigState) anyMemberDevice(signers []ConfigSigner, timeMs int64, a
 }
 
 // DESIGN-COMPUTE §16.6's config_signer, the half §7.9's rows show: a member device (untagged, not ephemeral), not
-// read_only, and no agents' enclave's incarnation (bit 3). Consent, which these rows do not carry, the AclState's checks
+// read_only, no agents' enclave's incarnation (bit 3), and no paired device (bit 5), which signs and counts toward k of
+// n for nothing (§7.9's pair row). Consent, which these rows do not carry, the AclState's checks
 // read where they read it (acl_compute_predicates.go).
 func configRowSigner(row *bridge.SidecarRow) bool {
-	return configRowMemberDevice(row) && !configRowReadOnly(row) && !configRowEnclave(row)
+	return configRowMemberDevice(row) && !configRowReadOnly(row) && !configRowEnclave(row) && !configRowPaired(row)
 }
 
 // Whether a role may admit and revoke devices with one signature: an Owner's, Admin's or IT admin's (§7.5).

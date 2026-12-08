@@ -172,6 +172,8 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 	}()
 	switch instanceState {
 	case SidecarInstanceOpen:
+		// a store component serves before the first generation, so an island serves its Sidecar offline
+		self.reconcileStoreOpen()
 		self.reconcileOpen()
 	case SidecarInstanceLost:
 		// D-CORE-15: only the pass, a recovery code or the person's confirmation goes on from here
@@ -187,6 +189,47 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 	default:
 		self.stopGeneration()
 		self.enterLocked()
+	}
+	if instanceState != SidecarInstanceOpen {
+		self.reconcileStoreLocked()
+	}
+}
+
+// A leg whose components may serve from the instance's store with no generation (SidecarStoreComponent).
+type sidecarStoreLeg interface {
+	storeOpened(networkId Id)
+	storeLocked()
+}
+
+// The open instance's network, to the store components, once per Open transition and network: a network that changed
+// meanwhile, as at a logout and a new enrollment, locks the old one's first. Runs on the run loop only.
+func (self *Sidecar) reconcileStoreOpen() {
+	leg, ok := self.leg.(sidecarStoreLeg)
+	if !ok {
+		return
+	}
+	networkId := self.enrolledNetworkId()
+	opened := self.storage.openedFor
+	if opened != nil && (networkId == nil || *opened != *networkId) {
+		self.reconcileStoreLocked()
+	}
+	if networkId == nil || self.storage.openedFor != nil {
+		return
+	}
+	self.storage.openedFor = networkId
+	leg.storeOpened(*networkId)
+}
+
+// The instance left Open: the store components close what they serve, after the generation ended. Runs on the run loop
+// only.
+func (self *Sidecar) reconcileStoreLocked() {
+	if self.storage.openedFor == nil {
+		return
+	}
+	self.storage.openedFor = nil
+	self.forgetStorageStateRecord()
+	if leg, ok := self.leg.(sidecarStoreLeg); ok {
+		leg.storeLocked()
 	}
 }
 

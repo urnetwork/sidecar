@@ -11,6 +11,8 @@ import (
 	"crypto/hpke"
 	"errors"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -105,7 +107,7 @@ func (self *SidecarAttestedKeys) check() error {
 	switch {
 	case self.SidecarId == (Id{}):
 		return fmt.Errorf("%w: no sidecar id", ErrSidecarEnrollAttested)
-	case len(self.IdentitySeed) != ed25519.SeedSize || len(self.ClientKeySeed) != ed25519.SeedSize:
+	case len(self.IdentitySeed) != bridge.SigningSeedByteCount || len(self.ClientKeySeed) != ed25519.SeedSize:
 		return fmt.Errorf("%w: an Ed25519 seed of another size", ErrSidecarEnrollAttested)
 	}
 	if _, err := hpke.MLKEM768X25519().NewPrivateKey(self.ReaderKeySeed); err != nil {

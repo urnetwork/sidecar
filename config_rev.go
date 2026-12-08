@@ -7,7 +7,8 @@
 // last write, since a service token lives 15.
 //
 // The object is a compact JWS (RFC 7515) under api's svc- key set, which evs and gkm already hold to
-// verify service tokens: header {alg ES256, kid svc-..., typ ur-rev+jwt}, and as its payload this JSON,
+// verify service tokens: header {alg PS256+ML-DSA-65, kid svc-..., typ ur-rev+jwt}, its signature the
+// pair's two, both of which must verify (token_pair.go; D-TEAM-43), and as its payload this JSON,
 // its keys in this order and nothing else:
 //
 //	{"subject":"<network_id>/<kind>/<subject_id>","not_before":<unix s>,"reason":"<reason>","time":<unix s>}
@@ -47,9 +48,11 @@ const (
 	revocationKeySuffix = "/_"
 	// The JWS header's typ. A verifier refuses any other.
 	RevocationJwsType = "ur-rev+jwt"
-	// The most bytes an object may hold: its header, payload and an ES256 signature fit in under 512, so
-	// anything near this is not one of api's.
-	RevocationObjectMaxByteCount = 2 * 1024
+	// The most bytes an object may hold: its header, a payload of at most revocationPayloadMaxByteCount
+	// and the pair's 3,693-byte signature come to under 5.7 KB in base64url, so anything near this is not
+	// one of api's. A format value: server's rev/ writer reads it as its own bound
+	// (SidecarRevSettings.ObjectMaxByteCount).
+	RevocationObjectMaxByteCount = 8 * 1024
 	// The most bytes a payload may hold.
 	revocationPayloadMaxByteCount = 512
 	// The longest reason, which is lowercase letters and underscores.

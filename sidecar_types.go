@@ -78,6 +78,9 @@ type Sidecar struct {
 	headCheckStatuses sidecarHeadCheckStatuses
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
+	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
+	// (storage_status.go, storage_limits.go, storage_state.go).
+	storage sidecarStorageDevice
 	// §16's ledger and spend check behind Authorize (sidecar_gate.go).
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
@@ -388,6 +391,10 @@ const (
 	// The bridge found what it alarms on, named by BridgeAlarm (plan-BRIDGE-small-readings #17, DESIGN-DETAILS
 	// 12.2.2): the sidecar it concerns in SidecarId where one is named, never a prefix, an address or a name (I-13).
 	SidecarEventBridgeAlarm SidecarEventKind = "bridge_alarm"
+	// Where the network's content lives, as this device sees it, changed (§5.4's Storage; owner decision 816): Storage
+	// carries the new SidecarStorageState. Coalesced, and a change of Queued alone at most once a
+	// Storage.Device.StatusEventInterval (storage_status.go).
+	SidecarEventStorage SidecarEventKind = "storage"
 )
 
 // The zone watch's alarm (D-TRUST-9; DNS-M5-22): a record the device did not request, or resolvers that disagree.
@@ -716,6 +723,8 @@ type SidecarEvent struct {
 	// disclosure_changed (DESIGN-COMPUTE §2.8's new version row; disclosure_network.go): the disclosure whose network
 	// acknowledgment names an older version than the newest verified policy's, its current version in Version.
 	DisclosureId string
+	// storage: the network's storage as this device now sees it, which StorageStatus also answers (owner decision 816).
+	Storage *SidecarStorageState
 }
 
 // Called for each event, on whatever goroutine raised it. It must not block or call CloseAndWait
