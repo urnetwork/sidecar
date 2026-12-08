@@ -236,7 +236,11 @@ type ComputePolicyProvider struct {
 	Models []*ComputePolicyModel `json:"models"`
 	// The measurement profiles its evidence must match one of.
 	Profiles []*ComputePolicyProfile `json:"profiles"`
-	// The signed transport for remote TEE inference (§6.6).
+	// The signed transport for remote TEE inference (§6.6): the endpoints, binding scheme, envelope, invoke headers and
+	// invoke route the TEE path (infer_tee_path.go) takes for the provider's models, from here alone. Optional: a line
+	// without it leaves the provider's TEE models refused tee_unverified. A build before the one that reads it refuses a
+	// policy carrying it whole (the strict rule in the file header), so a policy carries it only once the builds that
+	// read it have shipped: readers first.
 	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 
