@@ -1,7 +1,8 @@
 // Antigravity through the command parser: `ur install agy` refused while the release does not hold it, naming why, and
 // on a list that holds it the diff of its two files under ~/.gemini/config, then, confirmed, exactly its planned files
-// and their seal; `ur hook agy` passing each recorded event to the daemon whole, force-asking for ur's outward tools
-// with no daemon, and saying nothing of a payload it cannot read.
+// and their seal; `ur status` describing each of its two skills copies on its own line; `ur hook agy` passing each
+// recorded event to the daemon whole, force-asking for ur's outward tools with no daemon, and saying nothing of a
+// payload it cannot read.
 
 package main
 
@@ -10,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -277,6 +279,71 @@ func TestAgyInstallWritesExactlyItsFiles(t *testing.T) {
 	if exit := cli.main(t.Context(), args); exit != urExitOk || !strings.Contains(tty.written.String(), "nothing to change") {
 		t.Errorf("the second run returned %d: %s", exit, tty.written.String())
 	}
+}
+
+// After `ur install agy`, `ur status` has a skills line for each of the two copies, naming its directory under ~/, so
+// the IDE's copy edited, then removed, reads there alone while ~/.agents/skills still reads installed; no line prints
+// the home's own path.
+func TestAgyStatusNamesEachSkillCopy(t *testing.T) {
+	home, state := newTestAgyHome(t), t.TempDir()
+	install, _ := newTestCodexInstallCli(t, home, state, "yes")
+	install.ingest.InstallHarnesses = append(slices.Clone(install.ingest.InstallHarnesses), "agy")
+	if exit := install.main(t.Context(), []string{"ur", "--instance", "test", "install", "agy"}); exit != urExitOk {
+		t.Fatalf("install returned %d: %s", exit, install.stderr)
+	}
+	entries, err := os.ReadDir(filepath.Join(home, ".agents", "skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if len(names) == 0 || names[0] != sidecar.SkillName {
+		t.Fatalf("the install wrote the skills %v", names)
+	}
+
+	daemon := startTestControlDaemon(t, &testUrDaemonTarget{}, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	// the line `ur status` prints for a copy with these skills installed, and what follows them
+	line := func(copyDirectory string, installed []string, rest string) string {
+		text := fmt.Sprintf("skills:     agy in your own files at %s, %d installed", copyDirectory, len(installed))
+		if len(installed) != 0 {
+			text += " (" + strings.Join(installed, ", ") + ")"
+		}
+		return text + rest + "\n"
+	}
+	status := func(stage string, lines ...string) {
+		t.Helper()
+		stdout.Reset()
+		if code := cli.main(t.Context(), []string{"ur", "status"}); code != urExitOk {
+			t.Fatalf("%s: status exited %d: %s", stage, code, stderr.String())
+		}
+		out := stdout.String()
+		for _, want := range lines {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: status lacks %q:\n%s", stage, want, out)
+			}
+		}
+		if strings.Count(out, "skills:     ") != len(lines) || strings.Contains(out, home) {
+			t.Errorf("%s: unexpected status:\n%s", stage, out)
+		}
+	}
+	status("fresh", line("~/.agents/skills", names, ""), line("~/.gemini/config/skills", names, ""))
+
+	ideSkill := filepath.Join(home, ".gemini", "config", "skills", sidecar.SkillName, "SKILL.md")
+	if err := os.WriteFile(ideSkill, []byte("a person's note\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status("the IDE's copy edited", line("~/.agents/skills", names, ""),
+		line("~/.gemini/config/skills", names[1:], ", differs from this release ("+sidecar.SkillName+")"))
+
+	if err := os.Remove(ideSkill); err != nil {
+		t.Fatal(err)
+	}
+	status("the IDE's copy removed", line("~/.agents/skills", names, ""),
+		line("~/.gemini/config/skills", names[1:], ", missing ("+sidecar.SkillName+")"))
 }
 
 // The normal entry of the hooks: each of the design recording's six payloads, fed to `ur hook agy`, reaches the daemon

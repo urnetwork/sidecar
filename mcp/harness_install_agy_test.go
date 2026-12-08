@@ -345,6 +345,79 @@ func TestAgyInstallWritesTheSecondSkillsDirectory(t *testing.T) {
 	}
 }
 
+// `ur status`'s reading of the two skills directories: a row per copy, each naming its directory, so an edit to or a
+// removal from the IDE's copy reads there alone while ~/.agents/skills reads installed; status changes no file and no
+// seal. With no seal, ~/.agents/skills, which other harnesses read too, reads as shared, while ~/.gemini/config/skills,
+// which Antigravity alone reads, still names it and its copy. A project has no IDE copy (D-SKILL-16).
+func TestAgySkillStatusDescribesEachCopy(t *testing.T) {
+	home := t.TempDir()
+	state := t.TempDir()
+	args := testAgyArgs(home, state)
+	args.SupportSkill = true
+	plan := testInstallHarness(t, args)
+	both := []string{sidecar.SkillName, sidecar.SupportSkillName}
+	agents := filepath.Join(".agents", "skills")
+	ide := filepath.Join(".gemini", "config", "skills")
+	type want struct {
+		harness   string
+		copy      string
+		installed []string
+		different []string
+		missing   []string
+	}
+	check := func(stage string, wants []want) {
+		t.Helper()
+		rows := InspectHarnessSkills(t.Context(), home, args.UrPath, state, args.Ingest)
+		if len(rows) != len(wants) {
+			t.Fatalf("%s: %d rows, want %d: %+v", stage, len(rows), len(wants), rows)
+		}
+		for i, row := range rows {
+			w := wants[i]
+			if row.Harness != w.harness || row.Copy != w.copy || row.Project != "" || len(row.Changed) != 0 ||
+				!slices.Equal(row.Installed, w.installed) || !slices.Equal(row.Different, w.different) ||
+				!slices.Equal(row.Missing, w.missing) {
+				t.Errorf("%s: row %d is %+v, want %+v", stage, i, row, w)
+			}
+		}
+	}
+	check("fresh", []want{
+		{harness: agyHookHarness, copy: agents, installed: both},
+		{harness: agyHookHarness, copy: ide, installed: both},
+	})
+
+	ideSkill := testAgySkills(home, sidecar.SkillName)[1]
+	if err := os.WriteFile(ideSkill, []byte("a person's note\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(testAgySkills(home, sidecar.SupportSkillName)[1]); err != nil {
+		t.Fatal(err)
+	}
+	before := testAgyTree(t, home)
+	check("the IDE's copy edited and its support removed", []want{
+		{harness: agyHookHarness, copy: agents, installed: both},
+		{harness: agyHookHarness, copy: ide, different: []string{sidecar.SkillName}, missing: []string{sidecar.SupportSkillName}},
+	})
+	if changed := testAgyChangedPaths(before, testAgyTree(t, home)); len(changed) != 0 {
+		t.Errorf("status changed %v", changed)
+	}
+	if seal := testHarnessSkillStatusSeal(t, args); seal.ConfigSha256 != plan.Seal.ConfigSha256 {
+		t.Errorf("status changed the seal: %s -> %s", plan.Seal.ConfigSha256, seal.ConfigSha256)
+	}
+
+	if err := os.Remove(plan.Seal.path(state)); err != nil {
+		t.Fatal(err)
+	}
+	check("no seal", []want{
+		{harness: "", copy: "", installed: both},
+		{harness: agyHookHarness, copy: ide, different: []string{sidecar.SkillName}},
+	})
+
+	project := filepath.Join(home, "project")
+	if directories := harnessSkillDirectories(harnessInstallAdapters[agyHookHarness], home, project); !slices.Equal(directories, []string{filepath.Join(project, ".agents")}) {
+		t.Errorf("a project's skills directories: %v", directories)
+	}
+}
+
 // An install into a home with no ~/.gemini makes Antigravity's two files of ur's entries alone, each the person's own
 // mode, which read back unchanged.
 func TestAgyInstallIntoEmptyHome(t *testing.T) {

@@ -27,6 +27,10 @@ type HarnessSkillStatus struct {
 	Harness string
 	// The project's path relative to home. Empty for a user installation.
 	Project string
+	// For a harness that keeps a copy of its skills in more than one directory (D-SKILL-16: Antigravity's
+	// ~/.agents/skills, and ~/.gemini/config/skills for its IDE), the skills directory this row describes, relative to
+	// home, or to the project for a project's row. Empty for a harness with one copy and for a shared row.
+	Copy string
 	// Readable skills that match the release rendering or have a historical install entry.
 	Installed []string
 	// Historical entries whose files are unavailable or differ from the former seal or current rendering.
@@ -38,7 +42,9 @@ type HarnessSkillStatus struct {
 }
 
 // InspectHarnessSkills observes adapter-owned paths under home. Canonical seal files identify project scopes and can
-// supply a historical hash. Home locations can also be checked directly for recognized plain skill files.
+// supply a historical hash. Home locations can also be checked directly for recognized plain skill files. A harness
+// whose install writes the same skills into more than one directory (harnessSkillDirectories) has a row per copy, each
+// naming its directory, so a copy edited or removed apart from the other is reported as such.
 func InspectHarnessSkills(ctx context.Context, home string, executable string, stateDirectory string, ingest *sidecar.SidecarIngestSettings) []HarnessSkillStatus {
 	if ctx.Err() != nil || ingest == nil || ingest.HarnessConfigByteCount <= 0 || !filepath.IsAbs(home) {
 		return nil
@@ -49,6 +55,12 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 		return nil
 	}
 	defer root.Close()
+
+	// A copy's skills directory relative to base, the row's home or project, where it lies under base.
+	copyIn := func(base string, directory string) (string, bool) {
+		relative, err := filepath.Rel(base, filepath.Join(directory, harnessSkillsDirectoryName))
+		return relative, err == nil && filepath.IsLocal(relative)
+	}
 
 	var result []HarnessSkillStatus
 	knownHome := map[string]bool{}
@@ -81,24 +93,37 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			}
 			status.Project = relative
 		}
-		directory := adapter.skillDirectory(home, seal.ProjectDirectory)
-		if status.Project == "" {
-			knownHome[directory] = true
+		directories := harnessSkillDirectories(adapter, home, seal.ProjectDirectory)
+		for _, directory := range directories {
+			row := status
+			if 1 < len(directories) {
+				copyDirectory, local := copyIn(filepath.Join(home, status.Project), directory)
+				if !local {
+					// a copy outside the row's home or project is not the row's to read
+					continue
+				}
+				row.Copy = copyDirectory
+			}
+			if status.Project == "" {
+				knownHome[directory] = true
+			}
+			result = append(result, inspectHarnessSkillDirectory(root, home, directory, row, seal, ingest.HarnessConfigByteCount))
 		}
-		result = append(result, inspectHarnessSkillDirectory(root, home, directory, status, seal, ingest.HarnessConfigByteCount))
 	}
 
-	// Two adapters can share a skill directory. With no existing install metadata, list the shared files once.
+	// Two adapters can share a skill directory. With no existing install metadata, list the shared files once. A
+	// directory one harness alone reads names that harness, and its copy where the harness keeps several.
 	plain := map[string]string{}
 	for harness, adapter := range harnessInstallAdapters {
-		directory := adapter.skillDirectory(home, "")
-		if knownHome[directory] {
-			continue
-		}
-		if _, shared := plain[directory]; shared {
-			plain[directory] = ""
-		} else {
-			plain[directory] = harness
+		for _, directory := range harnessSkillDirectories(adapter, home, "") {
+			if knownHome[directory] {
+				continue
+			}
+			if _, shared := plain[directory]; shared {
+				plain[directory] = ""
+			} else {
+				plain[directory] = harness
+			}
 		}
 	}
 	for _, directory := range slices.Sorted(maps.Keys(plain)) {
@@ -106,6 +131,13 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			return result
 		}
 		status := HarnessSkillStatus{Harness: plain[directory]}
+		if adapter, ok := harnessInstallAdapters[status.Harness]; ok && 1 < len(harnessSkillDirectories(adapter, home, "")) {
+			copyDirectory, local := copyIn(home, directory)
+			if !local {
+				continue
+			}
+			status.Copy = copyDirectory
+		}
 		status = inspectHarnessSkillDirectory(root, home, directory, status, nil, ingest.HarnessConfigByteCount)
 		if len(status.Installed)+len(status.Different) != 0 {
 			result = append(result, status)

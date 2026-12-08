@@ -62,13 +62,21 @@ type harnessSkillMirror interface {
 	mirrorSkillDirectories(home string, projectDirectory string) []string
 }
 
+// The directories whose skills/ an install of the harness writes, each one copy of the same files: its skillDirectory,
+// then each mirror's. `ur status` describes each copy apart (InspectHarnessSkills).
+func harnessSkillDirectories(adapter harnessInstallAdapter, home string, projectDirectory string) []string {
+	directories := []string{adapter.skillDirectory(home, projectDirectory)}
+	if mirror, ok := adapter.(harnessSkillMirror); ok {
+		directories = append(directories, mirror.mirrorSkillDirectories(home, projectDirectory)...)
+	}
+	return directories
+}
+
 // The skill files an install writes: those of the harness's skills directory, then each mirror's.
 func harnessInstallSkillFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
-	files := harnessSkillFiles(adapter.skillDirectory(home, projectDirectory), projectDirectory, template)
-	if mirror, ok := adapter.(harnessSkillMirror); ok {
-		for _, directory := range mirror.mirrorSkillDirectories(home, projectDirectory) {
-			files = append(files, harnessSkillFiles(directory, projectDirectory, template)...)
-		}
+	files := []*harnessFile{}
+	for _, directory := range harnessSkillDirectories(adapter, home, projectDirectory) {
+		files = append(files, harnessSkillFiles(directory, projectDirectory, template)...)
 	}
 	return files
 }

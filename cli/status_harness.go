@@ -2,13 +2,16 @@
 // form into, read from the instance's seals (mcp.ReadHarnessSeals), since a fail-closed hook stops a person's work
 // while the daemon is down, and what the form does there: Claude Code and Grok Build stop, Codex, Gemini CLI and
 // Antigravity only while each hook runs. The warning names the harness and the project's directory. Separate skill
-// lines describe the files visible to each adapter and identify projects by their paths relative to home (QD-1643).
+// lines describe the files visible to each adapter and identify projects by their paths relative to home (QD-1643);
+// a harness keeping a copy of its skills in more than one directory, Antigravity's ~/.agents/skills and its IDE's
+// ~/.gemini/config/skills (D-SKILL-16), has a line per copy, naming its directory.
 
 package main
 
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -39,6 +42,15 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		where := "your own files"
 		if status.Project != "" {
 			where = "project " + strconv.QuoteToASCII(status.Project)
+		}
+		if status.Copy != "" {
+			// which of the harness's copies, as Antigravity's IDE's beside ~/.agents/skills: a path ur names, under home
+			// or the project
+			copyDirectory := filepath.ToSlash(status.Copy)
+			if status.Project == "" {
+				copyDirectory = "~/" + copyDirectory
+			}
+			where += " at " + copyDirectory
 		}
 		harness := status.Harness
 		if harness == "" {

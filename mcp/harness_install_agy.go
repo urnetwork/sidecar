@@ -19,7 +19,8 @@
 //	           form, blocking a PreToolUse only while the hook runs, as Codex's (§16.7); `ur status` says so
 //	skills     the plain skill files under ~/.agents/skills, which Antigravity's CLI and App read, and the same files
 //	           under ~/.gemini/config/skills, for its IDE, which may not read ~/.agents (D-SKILL-16; Q-SKILL-8;
-//	           harness_install_skill.go)
+//	           harness_install_skill.go); `ur status` describes each copy on its own line, naming its directory
+//	           (InspectHarnessSkills)
 //	--project  refused, naming the user form, until §16.7 names Antigravity's project files (QD-1594)
 //	exporter   none: §16.7 names no exporter of Antigravity's, so no telemetry pair is drawn for it and its model
 //	           calls are not recorded (harness_telemetry.go)
@@ -74,8 +75,13 @@ func (self *agyInstallAdapter) skillDirectory(home string, projectDirectory stri
 	return harnessAgentsSkillDirectory(home, projectDirectory)
 }
 
-// Its IDE may not read ~/.agents/skills, so the same files go under ~/.gemini/config/skills too (D-SKILL-16).
+// Its IDE may not read ~/.agents/skills, so a user install's files go under ~/.gemini/config/skills too (D-SKILL-16).
+// D-SKILL-16 names that copy for the person's own files alone, so a project has none; its install is refused besides
+// (projectRefusal).
 func (self *agyInstallAdapter) mirrorSkillDirectories(home string, projectDirectory string) []string {
+	if projectDirectory != "" {
+		return nil
+	}
 	return []string{agyConfigDirectory(home)}
 }
 
