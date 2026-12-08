@@ -233,6 +233,11 @@ type SidecarIngestSettings struct {
 	// evidence until hook conformance (MCP-M3-28) names them. Cursor reports none: its beforeMCPExecution counts only
 	// where `ur hook cursor` answered ask, which makes Cursor prompt.
 	HarnessPromptingModes []string
+	// The harnesses `ur install` offers in this release, by the ids `ur hook` takes (QD-1589): claude, codex and grok.
+	// `ur hook` and the daemon read every registered harness; one whose install is built but whose conformance run
+	// against a pinned release has not passed, Gemini CLI's at this release, is refused as not in this release, and
+	// joins this list in the change that records its passing live run.
+	InstallHarnesses []string
 	// §16.18's filesystem capture (MCP-M6-03): file events narrow a run's scan intervals. Off by default, M6's.
 	FileEvents bool
 	// The most directories one worktree's watch holds: 4096. A worktree past it is not watched, a missed_event gap.
@@ -409,6 +414,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HarnessEvidenceTimeout:      10 * time.Minute,
 		HarnessEvidenceEventCount:   1024,
 		HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
+		InstallHarnesses:            []string{"claude", "codex", "grok"},
 		// §16.18's v1 capture (MCP-M6-03), off until M6's rollout turns it on
 		FileEvents:              false,
 		FileEventDirectoryCount: 4096,

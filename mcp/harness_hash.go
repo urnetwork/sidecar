@@ -468,8 +468,11 @@ func HarnessFailClosedNote(seal *HarnessSeal) string {
 	if _, known := harnessInstallAdapters[seal.Harness]; !known || !seal.RecordRequired {
 		return ""
 	}
-	if seal.Harness == codexHookHarness {
+	switch seal.Harness {
+	case codexHookHarness:
 		return "fail-closed only while each hook runs: Codex documents no fail-closed setting"
+	case geminiHookHarness:
+		return "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting"
 	}
 	return "fail-closed: the harness stops while the daemon cannot take its events"
 }

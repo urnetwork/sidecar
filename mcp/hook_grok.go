@@ -34,9 +34,15 @@ const (
 	urBinaryName    = "ur"
 )
 
-// Registers Grok Build's hook parser and its local permission answer.
+// Registers Grok Build: its hook parser, its local permission answer and its install.
 func init() {
-	registerMcpHarness(mcpHarness{hook: &grokHookAdapter{}, hookAnswer: GrokHookAnswer})
+	registerMcpHarness(mcpHarness{
+		name:       "Grok Build (formerly Cursor)",
+		hook:       &grokHookAdapter{},
+		hookAnswer: GrokHookAnswer,
+		install:    &grokInstallAdapter{},
+		ownModels:  "the models of its cloud",
+	})
 }
 
 // Grok Build's adapter for version 1 of the hook protocol.

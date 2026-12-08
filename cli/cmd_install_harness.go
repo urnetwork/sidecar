@@ -5,6 +5,9 @@
 //
 //	ur install-harness <claude|codex|grok> [--agent=<name>] [--project]
 //
+// A harness whose install is built but whose conformance run has not passed, Gemini CLI at this release, is refused as
+// not in this release (mcp's Ingest.InstallHarnesses; QD-1589), saying when it comes, before anything is read or asked.
+//
 // Every command it writes names ur by this binary's absolute path (§4.10), and --instance, which ur takes anywhere,
 // the daemon it reaches. --project writes the files a cloud session loads into the working directory, to be committed,
 // and §5.8's `.ur` where the project has none. A file already holding ur's entries is left as it is, so running it
@@ -158,7 +161,7 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	// a Team's record_required, from a running daemon's config head (owner decision 305): asked only for a harness ur
 	// installs into, and said once the plan stands
 	requiredNote := ""
-	if slices.Contains(mcp.HarnessNames(), harness) {
+	if slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
 		teamRequired, note := urInstallHarnessTeamRequired(ctx, cli)
 		args.RecordRequired = args.RecordRequired || teamRequired
 		requiredNote = note
@@ -175,7 +178,7 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	// the exporter's settings (QD-822): a user install's, of a harness that exports, while model calls are captured
 	exporterNote := ""
-	if cli.ingest.ModelCalls && !project && slices.Contains(mcp.HarnessNames(), harness) {
+	if cli.ingest.ModelCalls && !project && slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
 		if mcp.HarnessExportsTelemetry(harness) {
 			args.Telemetry, err = urHarnessTelemetry(cli.ingest, stateDirectory)
 			if err != nil {
@@ -201,6 +204,7 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	defer plan.Close()
 	cli.printf("%s", requiredNote)
 	cli.printf("%s", urInstallHarnessMailLine(harness))
+	cli.printf("%s", mcp.HarnessInstallNote(harness))
 	changed, err := plan.Changed()
 	if err != nil {
 		return err
@@ -294,21 +298,25 @@ func urInstallHarnessReload(ctx context.Context, cli *urCli, telemetry *mcp.Harn
 	}
 }
 
-// Each harness's name as a person reads it, and the models it calls by itself.
-var urInstallHarnessOwnModels = map[string]struct{ name, provider string }{
-	"claude": {name: "Claude Code", provider: "Anthropic's models"},
-	"codex":  {name: "Codex", provider: "OpenAI's models, or the provider its own settings name,"},
-	"grok":   {name: "Grok Build (formerly Cursor)", provider: "the models of its cloud"},
-}
+// Each harness's name as a person reads it, and the models it calls by itself, of the harnesses this release's install
+// offers, as mcp's registry holds them (mcp.HarnessOwnModels).
+var urInstallHarnessOwnModels = func() map[string]struct{ name, provider string } {
+	models := map[string]struct{ name, provider string }{}
+	for _, harness := range mcp.HarnessNames() {
+		name, provider := mcp.HarnessOwnModels(harness)
+		models[harness] = struct{ name, provider string }{name: name, provider: provider}
+	}
+	return models
+}()
 
 // The line ur install-harness shows of mail and calendars (the file header's mcp_mail paragraph), "" for a harness it
-// names no model of.
+// names no model of: the registry's row, so a harness a live conformance run installs before its release says it too.
 func urInstallHarnessMailLine(harness string) string {
-	model, ok := urInstallHarnessOwnModels[harness]
-	if !ok {
+	name, provider := mcp.HarnessOwnModels(harness)
+	if provider == "" {
 		return ""
 	}
 	return fmt.Sprintf("%s reads the mail and calendar items ur's tools return; where it calls %s outside the ur gateway, they "+
 		"reach that provider in plaintext. To keep mail and calendars from every MCP harness, run ur models set --mcp-mail=off "+
-		"in your own terminal\n", model.name, model.provider)
+		"in your own terminal\n", name, provider)
 }

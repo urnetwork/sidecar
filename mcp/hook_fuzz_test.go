@@ -52,7 +52,7 @@ func FuzzHookPayload(f *testing.F) {
 			if event.Harness != harness || event.SessionId == "" || event.AdapterVersion != adapter.Version() {
 				t.Fatalf("%s read %+v", harness, event)
 			}
-			GrokHookAnswer(event)
+			HookAnswerFor(event)
 		}
 	})
 }

@@ -1,0 +1,1 @@
+{"session_id":"conf-gemini-0001","transcript_path":"/work/home/.gemini/tmp/conf-gemini-0001/transcript.jsonl","cwd":"/work/project","hook_event_name":"BeforeTool","tool_name":"mcp__ur__dns_set","tool_input":{"name":"build.example.test","type":"TXT","value":"the build passed"}}

@@ -20,9 +20,14 @@ import (
 // `ur hook`'s argument for Claude Code.
 const claudeHookHarness = "claude"
 
-// Registers Claude Code's hook parser.
+// Registers Claude Code: its hook parser and its install.
 func init() {
-	registerMcpHarness(mcpHarness{hook: &claudeHookAdapter{}})
+	registerMcpHarness(mcpHarness{
+		name:      "Claude Code",
+		hook:      &claudeHookAdapter{},
+		install:   &claudeInstallAdapter{},
+		ownModels: "Anthropic's models",
+	})
 }
 
 // Claude Code's adapter, version 1.

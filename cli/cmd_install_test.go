@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -498,4 +499,64 @@ func readTestCodexInstallFile(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return content
+}
+
+// Gemini CLI is registered but not in this release (QD-1589): `ur install gemini`, `ur install-harness gemini` and
+// `ur install gemini --project` are refused, naming why, before a daemon or the terminal is asked and with nothing
+// written. On a list that holds gemini, as a live conformance run's build does, `ur install gemini` shows the diff of
+// ~/.gemini/settings.json with the trust line and the mail line naming Google's models, a no writes nothing, and
+// --project is refused, naming the user form (QD-1594).
+func TestGeminiUnreleased(t *testing.T) {
+	for _, args := range [][]string{{"install", "gemini"}, {"install-harness", "gemini"}, {"install", "gemini", "--project"}} {
+		home, state := t.TempDir(), t.TempDir()
+		cli, tty := newTestCodexInstallCli(t, home, state)
+		stderr := &bytes.Buffer{}
+		cli.stderr = stderr
+		cli.cwd = func() (string, error) { return home, nil }
+		cli.openTty = func() (urTty, error) {
+			t.Errorf("%v asked the terminal", args)
+			return nil, errors.New("unexpected confirmation")
+		}
+		if exit := cli.main(t.Context(), append([]string{"ur", "--instance=test"}, args...)); exit != urExitFailed {
+			t.Errorf("%v exited %d: %s%s", args, exit, tty.written.String(), stderr)
+		}
+		if !strings.Contains(stderr.String(), "not in this release") || !strings.Contains(stderr.String(), "Gemini CLI") {
+			t.Errorf("%v said %q", args, stderr.String())
+		}
+		for _, directory := range []string{home, state} {
+			if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+				t.Errorf("%v left %v %v", args, entries, err)
+			}
+		}
+	}
+
+	home, state := t.TempDir(), t.TempDir()
+	cli, tty := newTestCodexInstallCli(t, home, state, "n")
+	cli.ingest.InstallHarnesses = append(slices.Clone(cli.ingest.InstallHarnesses), "gemini")
+	if exit := cli.main(t.Context(), []string{"ur", "--instance=test", "install", "gemini"}); exit != urExitOk {
+		t.Fatalf("on the list, the install exited %d: %s", exit, tty.written.String())
+	}
+	log := tty.written.String()
+	diffAt := strings.Index(log, "+++ b"+filepath.ToSlash(filepath.Join(home, ".gemini", "settings.json")))
+	if diffAt < 0 || !strings.Contains(log, "folder you trust") || !strings.Contains(log, "Gemini CLI reads the mail") ||
+		!strings.Contains(log, "Google's models") || !strings.Contains(log, `"BeforeTool"`) {
+		t.Errorf("on the list, the install's log:\n%s", log)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini")); !os.IsNotExist(err) {
+		t.Errorf("a no wrote the settings: %v", err)
+	}
+
+	project := t.TempDir()
+	cli, _ = newTestCodexInstallCli(t, home, state)
+	stderr := &bytes.Buffer{}
+	cli.stderr = stderr
+	cli.cwd = func() (string, error) { return project, nil }
+	cli.ingest.InstallHarnesses = append(slices.Clone(cli.ingest.InstallHarnesses), "gemini")
+	if exit := cli.main(t.Context(), []string{"ur", "--instance=test", "install", "gemini", "--project"}); exit != urExitFailed ||
+		!strings.Contains(stderr.String(), "ur install gemini` without --project") {
+		t.Errorf("on the list, --project exited %d: %s", exit, stderr)
+	}
+	if entries, err := os.ReadDir(project); err != nil || len(entries) != 0 {
+		t.Errorf("the refused project install left %v %v", entries, err)
+	}
 }

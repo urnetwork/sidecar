@@ -437,3 +437,29 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 		t.Errorf("a daemon that did not answer in time, required: exit %d; stderr %q", code, stderr.String())
 	}
 }
+
+// Gemini CLI's BeforeTool answers ask for ur's outward tools from the binary's own catalog with no daemon, the
+// fail-closed form exiting 2 besides, and prints nothing for any other event.
+func TestHookGeminiAsksWithoutDaemon(t *testing.T) {
+	directory := shortTestDirectory(t)
+	const before = `{"session_id":"g1","transcript_path":"/tmp/sidecartest/g1.jsonl","cwd":"/tmp/sidecartest/project","hook_event_name":"BeforeTool","tool_name":"mcp__ur__dns_set","tool_input":{}}`
+	const after = `{"session_id":"g1","transcript_path":"/tmp/sidecartest/g1.jsonl","cwd":"/tmp/sidecartest/project","hook_event_name":"AfterTool","tool_name":"mcp__ur__dns_set","tool_input":{},"tool_response":{}}`
+	for _, fixture := range []struct {
+		payload string
+		args    []string
+		exit    int
+		stdout  string
+	}{
+		{payload: before, args: []string{"gemini"}, exit: urExitOk, stdout: "{\"decision\":\"ask\"}\n"},
+		{payload: before, args: []string{"gemini", "--required"}, exit: urExitHookRequired, stdout: "{\"decision\":\"ask\"}\n"},
+		{payload: after, args: []string{"gemini"}, exit: urExitOk},
+	} {
+		cli, stdout, _ := newTestHookCli(t, filepath.Join(directory, "s"))
+		if code := awaitTestHook(t, runTestHook(t.Context(), cli, fixture.payload, fixture.args...)); code != fixture.exit {
+			t.Fatalf("%v exited %d, want %d", fixture.args, code, fixture.exit)
+		}
+		if stdout.String() != fixture.stdout {
+			t.Errorf("%v wrote stdout %q, want %q", fixture.args, stdout.String(), fixture.stdout)
+		}
+	}
+}

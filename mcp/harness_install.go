@@ -66,14 +66,11 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The harnesses ur installs into, as `ur install-harness` and `ur hook` name them.
+// The harnesses this release's ur install offers, as `ur install-harness` and `ur hook` name them: the default
+// Ingest.InstallHarnesses, each a registered install (harnesses.go). A registered install the list does not hold is
+// refused as not in this release.
 func HarnessNames() []string {
-	names := []string{}
-	for name := range harnessInstallAdapters {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	return HarnessNamesReleased(sidecar.DefaultSidecarSettings().Ingest)
 }
 
 // A harness name ur does not install into.
@@ -356,12 +353,17 @@ type harnessInstallAdapter interface {
 	projectSettingsFiles(cwd string) []*harnessFile
 }
 
-// The adapters, by harness.
-var harnessInstallAdapters = map[string]harnessInstallAdapter{
-	claudeHookHarness: &claudeInstallAdapter{},
-	codexHookHarness:  &codexInstallAdapter{},
-	grokHookHarness:   &grokInstallAdapter{},
+// The installs, by harness, each registered from its harness's own file (registerMcpHarness).
+var harnessInstallAdapters = map[string]harnessInstallAdapter{}
+
+// An install whose harness's project files §16.7 does not name refuses --project (QD-1594).
+type harnessProjectRefuser interface {
+	// Why a project install is refused, naming the user form.
+	projectRefusal() error
 }
+
+// A project install of a harness whose project files the design does not name.
+var ErrHarnessProjectUnsupported = errors.New("no project install")
 
 // The adapter's files and then the gateway's own. An install preview includes the plain skill files between them.
 func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate, skills ...*harnessFile) []*harnessFile {
@@ -492,6 +494,10 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrHarnessUnknown, args.Harness)
 	}
+	// dark until its conformance passes: refused before anything is read (QD-1589)
+	if err := HarnessReleased(args.Harness, args.Ingest); err != nil {
+		return nil, err
+	}
 	if !filepath.IsAbs(args.UrPath) {
 		return nil, errors.New("ur's path is not absolute: every command names it whole (§4.10)")
 	}
@@ -499,6 +505,9 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		if _, err := sidecar.ParseSidecarAgent(args.Agent); err != nil {
 			return nil, err
 		}
+	}
+	if refuser, ok := adapter.(harnessProjectRefuser); ok && args.ProjectDirectory != "" {
+		return nil, refuser.projectRefusal()
 	}
 	if args.ProjectDirectory != "" && !filepath.IsAbs(args.ProjectDirectory) {
 		return nil, errors.New("the project's directory is not absolute")

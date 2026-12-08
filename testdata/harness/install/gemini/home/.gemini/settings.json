@@ -1,9 +1,14 @@
 {
-  // User settings remain in place during the preview.
+  // A person's own settings, which the install keeps byte for byte.
   "mcpServers": {
     "user-server": {"command": "/fixture/user-server", "args": ["--fixture"]},
   },
   "hooksConfig": {"enabled": false},
-  "hooks": {},
+  "hooks": {
+    // the person's own hook on an event ur hooks too
+    "AfterAgent": [
+      {"hooks": [{"type": "command", "command": "/fixture/notify-done"}]},
+    ],
+  },
   "fixturePersonalSettings": {"keep": true},
 }

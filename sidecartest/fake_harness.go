@@ -121,6 +121,7 @@ func NewFakeHarness(table *FakeProcessTable, parentPid int, harness string, cwd 
 		FakeHarnessClaudeCode: "claude",
 		FakeHarnessCodex:      "codex",
 		FakeHarnessGrok:       "grok",
+		FakeHarnessGemini:     "gemini",
 	}[harness]
 	return &FakeHarness{harness: harness, table: table, cwd: cwd, sink: sink, process: table.Spawn(parentPid, name)}
 }
@@ -194,6 +195,8 @@ func (self *FakeHarness) Payload(sessionId string, event string, fields map[stri
 		payload["generation_id"] = "generation-" + sessionId
 		payload["workspace_roots"] = []string{self.cwd}
 		payload["transcript_path"] = nil
+	case FakeHarnessGemini:
+		fakeGeminiPayload(payload, sessionId, self.cwd)
 	default:
 		payload["session_id"] = sessionId
 		payload["cwd"] = self.cwd
@@ -211,8 +214,12 @@ func (self *FakeHarness) Payload(sessionId string, event string, fields map[stri
 	return encoded
 }
 
-// A SessionStart of source: startup, resume, clear or compact. Claude Code's alone; the others report none.
+// A SessionStart of source: startup, resume, clear or compact. Claude Code's, and Gemini CLI's, which names no model;
+// the others report none.
 func (self *FakeHarness) SessionStart(sessionId string, source string) error {
+	if self.harness == FakeHarnessGemini {
+		return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source}))
+	}
 	return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source, "model": "test-model"}))
 }
 
@@ -232,6 +239,10 @@ func (self *FakeHarness) ToolCall(sessionId string, pre bool, toolName string, t
 
 // ToolCall's payload.
 func (self *FakeHarness) ToolPayload(sessionId string, pre bool, toolName string, toolInput map[string]any) []byte {
+	if self.harness == FakeHarnessGemini {
+		event, fields := fakeGeminiToolPayload(pre, toolName, toolInput)
+		return self.Payload(sessionId, event, fields)
+	}
 	if self.harness != FakeHarnessGrok {
 		event := "PostToolUse"
 		if pre {
