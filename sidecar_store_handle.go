@@ -61,7 +61,7 @@ func (self StorageStoreRef) Equal(other StorageStoreRef) bool {
 	return self.HolderId == nil || *self.HolderId == *other.HolderId
 }
 
-// A copy that shares no bytes with the ref: its own holder id and genesis.
+// A copy that shares nothing with self.
 func (self StorageStoreRef) clone() StorageStoreRef {
 	cloned := self
 	if self.HolderId != nil {
@@ -112,24 +112,22 @@ type StorageStoreHandle struct {
 	err error
 }
 
-// Which store the handle reaches, as a copy.
+// The store the handle reaches.
 func (self *StorageStoreHandle) Ref() StorageStoreRef {
 	return self.ref.clone()
 }
 
-// The endpoint evs clients take: today's url, transport and tokens on hosted, the device's own service on a store it
-// holds.
+// Where the store's evs routes are reached.
 func (self *StorageStoreHandle) Evs() StorageEndpoint {
 	return self.evs
 }
 
-// The endpoint gkm clients take, on the same rule as Evs's.
+// Where the store's gkm routes are reached.
 func (self *StorageStoreHandle) Gkm() StorageEndpoint {
 	return self.gkm
 }
 
-// The endpoint of the network's authorization log: api's on hosted, where SidecarApi sends its own bearer and DPoP
-// proof, and the device's own service on a store it holds. LogClient answers its client.
+// Where the store's authorization log is reached.
 func (self *StorageStoreHandle) Log() StorageEndpoint {
 	return self.log
 }
@@ -284,7 +282,7 @@ func (self *Sidecar) AddStoreListener(listener func(*StorageStoreHandle)) func()
 	}
 }
 
-// A listener AddStoreListener took, with the id its remove names.
+// One listener of InUse's changes, by the id its removal names.
 type storeListenerEntry struct {
 	id       uint64
 	listener func(*StorageStoreHandle)

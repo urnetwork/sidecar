@@ -30,7 +30,7 @@ type StorageLogClientSettings struct {
 	Clock Clock
 }
 
-// The defaults: an answer read up to 16 MiB, on real time.
+// The defaults: answers up to 16 MiB, on real time.
 func DefaultStorageLogClientSettings() *StorageLogClientSettings {
 	return &StorageLogClientSettings{ReplyMaxByteCount: 16 * 1024 * 1024}
 }
@@ -93,7 +93,7 @@ func (self *StorageLogClient) send(ctx context.Context, route string, method str
 	return nil
 }
 
-// The pin a route answered, or ErrSidecarApiReply for an answer that is no pin.
+// The pin an answer carries, refused where it is no version and chain value.
 func storageLogPin(route string, reply *sidecarConfigPinReply) (*bridge.AuthPin, error) {
 	if reply == nil || reply.N == 0 || len(reply.Chain) != sha256.Size {
 		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiReply)
