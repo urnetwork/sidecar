@@ -180,3 +180,22 @@ func TestMayCommitFollowsTheCommitRow(t *testing.T) {
 		t.Errorf("an agent's admission: %+v", commits)
 	}
 }
+
+// §7.9's leaves row and FS-148's config clause: a paired device (bit 5) is no live member device, so it takes no rank,
+// promotes no one, and its admission and revocation take no Add, wrap, Remove or rotation.
+func TestPairedDeviceHoldsNoLeaves(t *testing.T) {
+	net := newTestConfigNet(t)
+	full := net.device("full device", net.ownerMemberId)
+	net.admitDevice(net.owner, full, 0)
+	paired := net.admitPaired("paired device")
+	state := net.log.State()
+	if _, live := state.LeafRank(paired.sidecarId); live || len(state.WrappedMembers()) != 0 {
+		t.Errorf("the paired device ranks, wrapped %v", state.WrappedMembers())
+	}
+	if rank, live := state.LeafRank(full.sidecarId); !live || rank != 1 {
+		t.Errorf("the full device ranks %d, %v", rank, live)
+	}
+	if commits := state.MayCommit(paired.sidecarId, full.sidecarId); commits != (ConfigCommits{}) {
+		t.Errorf("a paired signer commits %+v", commits)
+	}
+}
