@@ -86,7 +86,7 @@ func testDirectoryIndexSigned(t testing.TB, signer Id, signedType bridge.SignedT
 		t.Fatal(err)
 	}
 	content, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
-		Body: encoded, SignerId: signer.Bytes(), Signature: bytes.Repeat([]byte{0x11}, 64), Type: uint32(signedType),
+		Body: encoded, SignerId: signer.Bytes(), Signature: bytes.Repeat([]byte{0x11}, bridge.SigningSignatureByteCount), Type: uint32(signedType),
 	})
 	if err != nil {
 		t.Fatal(err)
