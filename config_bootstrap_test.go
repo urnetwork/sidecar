@@ -10,7 +10,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -52,7 +51,7 @@ func (self *testBootstrapSeams) args(device testWriterDevice, publisher sidecar.
 		NetworkId:         world.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: device.publicKey(),
 		Sign:              device.sign(),
 		ConfigRepoId:      world.repoId,
 		First: &sidecar.ConfigFirstHead{

@@ -68,6 +68,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The launch input's names: identifiers of the image's and the providers' adapters'.
@@ -435,10 +436,18 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 		keys.erase()
 		return nil, err
 	}
+	// The identity key is a signing key of decision 821 and goes through the seam; the ssh host key and the ClientKey
+	// stay Ed25519.
+	identityKey, err := bridge.SigningKeyFromSeed(keys.identitySeed)
+	if err != nil {
+		keys.erase()
+		return nil, err
+	}
+	identityPublic := identityKey.PublicKey()
 	keys.public = &protocol.EnclavePublicKeys{
 		ProvisioningPublicKey: provisioningPublic,
 		SshHostPublicKey:      ed25519Public(keys.sshHostSeed),
-		IdentityPublicKey:     ed25519Public(keys.identitySeed),
+		IdentityPublicKey:     identityPublic,
 		ClientPublicKey:       ed25519Public(keys.clientKeySeed),
 		ReaderPublicKey:       readerPublic,
 	}

@@ -427,7 +427,7 @@ func TestEnclaveSetupStatementRefusals(t *testing.T) {
 		name      string
 		signed    *bridge.Signed
 		signerId  Id
-		publicKey ed25519.PublicKey
+		publicKey []byte
 		mutate    func(binding *EnclaveSetupBinding)
 	}{
 		{name: "another signer's key", signed: otherSigned, signerId: signerId, publicKey: keys.identityPublicKey()},
