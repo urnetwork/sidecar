@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// ComputePolicyTeeTransport holds the signed endpoint and format declarations
-// for remote TEE inference (§5.4, §6.6). Evidence and InstanceList use GET.
-// Invoke uses POST. InvokeHeaders lists protocol field names.
+// The signed endpoint and format declarations for remote TEE inference
+// (§5.4, §6.6). Evidence and InstanceList use GET. Invoke uses POST.
+// InvokeHeaders lists protocol field names.
 type ComputePolicyTeeTransport struct {
 	Evidence      ComputePolicyTeeEndpoint `json:"evidence"`
 	InstanceList  ComputePolicyTeeEndpoint `json:"instance_list"`
@@ -20,8 +20,8 @@ type ComputePolicyTeeTransport struct {
 	InvokeHeaders []string                 `json:"invoke_headers"`
 }
 
-// ComputePolicyTeeEndpoint names an HTTPS authority on port 443 and an
-// absolute path. A whole {model} segment stands for the signed provider model id.
+// An HTTPS authority on port 443 and an absolute path. A whole {model}
+// segment stands for the signed provider model id.
 type ComputePolicyTeeEndpoint struct {
 	Host string `json:"host"`
 	Path string `json:"path"`
@@ -32,6 +32,9 @@ var (
 	computePolicyTeeModelIdPattern  = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 )
 
+// Holds the transport to the one remote binding this build reads, to the
+// provider's own schemes, to path-safe provider model ids and to that
+// binding's invoke header names; any other is a format refusal of the policy.
 func (self *ComputePolicyTeeTransport) check(provider *ComputePolicyProvider, settings *AttestSettings) error {
 	if self.BindingScheme != ComputePolicySchemeChutesE2e || !slices.Contains(provider.Schemes, self.BindingScheme) {
 		return computePolicyFormatError("providers.transport.binding_scheme names no supported remote binding for the provider")
@@ -73,6 +76,9 @@ func (self *ComputePolicyTeeTransport) check(provider *ComputePolicyProvider, se
 	return nil
 }
 
+// Holds the endpoint to an HTTPS host name and an absolute route path whose
+// one {model} segment, present exactly where withModel says, is the only
+// substitution.
 func (self ComputePolicyTeeEndpoint) check(field string, withModel bool, settings *AttestSettings) error {
 	// A DNS name uses at most 255 wire octets, including its label lengths
 	// and the root. The corresponding name without a trailing dot fits 253.
