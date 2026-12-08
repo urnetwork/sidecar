@@ -8,7 +8,6 @@
 package device_test
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -1005,7 +1004,7 @@ func (self *egressGen) state() *egressGenState {
 		}
 		state.Identities = append(state.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(subject.Sidecar).Public().(ed25519.PublicKey),
+			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
 			Revoked:           self.oneIn(12),
 			Suspended:         self.oneIn(12),
 		})

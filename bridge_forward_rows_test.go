@@ -65,7 +65,7 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 		sidecarId := testRowsFixtureId("device", i)
 		memberIndex := i % memberCount
 		memberDevices[memberIndex] = append(memberDevices[memberIndex], sidecarId)
-		identityKey := ed25519.NewKeyFromSeed(testRowsFixtureDigest("identity", i)).Public().(ed25519.PublicKey)
+		identityKey := bridgeTestSeamKey(testRowsFixtureDigest("identity", i)).PublicKey()
 		at := uint64(2 + i)
 		row := &bridge.SidecarRow{
 			SidecarId:         sidecarId,
@@ -90,7 +90,7 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 			continue
 		}
 		// a forwarding Delegation's row in 4.2.2's form: the reader key a digest, the key gkm's object
-		forwardKey := ed25519.NewKeyFromSeed(testRowsFixtureDigest("forward", i)).Public().(ed25519.PublicKey)
+		forwardKey := bridgeTestSeamKey(testRowsFixtureDigest("forward", i)).PublicKey()
 		hostKey := ed25519.NewKeyFromSeed(testRowsFixtureDigest("host client", i)).Public().(ed25519.PublicKey)
 		rows.Delegations = append(rows.Delegations, &bridge.DelegationRow{
 			DelegationId:        testRowsFixtureDigest("delegation", i),

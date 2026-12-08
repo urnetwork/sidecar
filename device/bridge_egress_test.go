@@ -6,7 +6,6 @@
 package device_test
 
 import (
-	"crypto/ed25519"
 	"net/netip"
 	"testing"
 	"time"
@@ -99,7 +98,7 @@ func newEgressTest(t *testing.T, profile device.BridgePolicyProfile, state devic
 	for _, subject := range fixture.Subjects {
 		bridgeState.Identities = append(bridgeState.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(subject.Sidecar).Public().(ed25519.PublicKey),
+			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
 		})
 	}
 	self := &egressTest{
@@ -791,7 +790,7 @@ func BenchmarkBridgeEgressPolicy(b *testing.B) {
 	for _, subject := range fixture.Subjects {
 		bridgeState.Identities = append(bridgeState.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(subject.Sidecar).Public().(ed25519.PublicKey),
+			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
 		})
 	}
 	policy := device.NewBridgeEgressPolicy(device.BridgePolicyProfileHost, settings)
