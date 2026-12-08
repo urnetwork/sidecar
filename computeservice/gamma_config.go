@@ -13,7 +13,7 @@
 //	                  names the balance check's page and the top-up's target (GammaTreasurySettings.Bounds, QD-1776): by
 //	                  default under 3 days of the provider's forecast and up to 7 for gamma, under 5 and up to 14 for
 //	                  manual
-//	  netuid         the provider's subnet; for manual, optional, kept for the day its subnet takes gamma
+//	  netuid          the provider's subnet; for manual, optional, kept for the day its subnet takes gamma
 //	  service_hotkey  gamma's S_P, from the provider's published service document
 //	  api_key_hotkey  gamma's K_P, URnetwork's API-key hotkey at the provider, one per provider and environment
 //	                  (D-GAMMA-1)
