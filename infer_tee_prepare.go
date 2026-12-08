@@ -24,7 +24,7 @@ type inferTeePreparedInstance struct {
 // rounded up. The returned records are candidates for evidence verification, in the device's list order.
 func inferTeePrepareCandidates(listedIds []string, prepared []inferTeePreparedInstance) ([]inferTeePreparedInstance, error) {
 	if len(listedIds) == 0 {
-		return nil, newInferError(InferErrorTeeUnverified, "the device's evidence lists no instances")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceInvalid, newInferError(InferErrorTeeUnverified, "the device's evidence lists no instances"))
 	}
 
 	usableToken := func(value string) bool {
@@ -33,10 +33,10 @@ func inferTeePrepareCandidates(listedIds []string, prepared []inferTeePreparedIn
 	listed := make(map[string]struct{}, len(listedIds))
 	for _, id := range listedIds {
 		if !usableToken(id) {
-			return nil, newInferError(InferErrorTeeUnverified, "the device's evidence lists an invalid instance id")
+			return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceInvalid, newInferError(InferErrorTeeUnverified, "the device's evidence lists an invalid instance id"))
 		}
 		if _, exists := listed[id]; exists {
-			return nil, newInferError(InferErrorTeeUnverified, "the device's evidence repeats an instance id")
+			return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceInvalid, newInferError(InferErrorTeeUnverified, "the device's evidence repeats an instance id"))
 		}
 		listed[id] = struct{}{}
 	}
@@ -44,22 +44,22 @@ func inferTeePrepareCandidates(listedIds []string, prepared []inferTeePreparedIn
 	byId := make(map[string]inferTeePreparedInstance, len(prepared))
 	for _, instance := range prepared {
 		if !usableToken(instance.InstanceId) || len(instance.E2ePublicKey) == 0 || len(instance.Nonces) == 0 {
-			return nil, newInferError(InferErrorTeeUnverified, "prepare supplied an incomplete or invalid instance record")
+			return nil, inferTeeRefuse(SupportLogTeeRefusalPrepare, newInferError(InferErrorTeeUnverified, "prepare supplied an incomplete or invalid instance record"))
 		}
 		if _, exists := byId[instance.InstanceId]; exists {
-			return nil, newInferError(InferErrorTeeUnverified, "prepare repeats an instance id")
+			return nil, inferTeeRefuse(SupportLogTeeRefusalPrepare, newInferError(InferErrorTeeUnverified, "prepare repeats an instance id"))
 		}
 		if math.IsNaN(instance.LoadHint) || math.IsInf(instance.LoadHint, 0) || instance.LoadHint < 0 {
-			return nil, newInferError(InferErrorTeeUnverified, "prepare supplied an invalid load hint")
+			return nil, inferTeeRefuse(SupportLogTeeRefusalPrepare, newInferError(InferErrorTeeUnverified, "prepare supplied an invalid load hint"))
 		}
 
 		nonces := make(map[string]struct{}, len(instance.Nonces))
 		for _, nonce := range instance.Nonces {
 			if !usableToken(nonce) {
-				return nil, newInferError(InferErrorTeeUnverified, "prepare supplied an invalid instance nonce")
+				return nil, inferTeeRefuse(SupportLogTeeRefusalPrepare, newInferError(InferErrorTeeUnverified, "prepare supplied an invalid instance nonce"))
 			}
 			if _, exists := nonces[nonce]; exists {
-				return nil, newInferError(InferErrorTeeUnverified, "prepare repeats a nonce for one instance")
+				return nil, inferTeeRefuse(SupportLogTeeRefusalPrepare, newInferError(InferErrorTeeUnverified, "prepare repeats a nonce for one instance"))
 			}
 			nonces[nonce] = struct{}{}
 		}
@@ -74,8 +74,8 @@ func inferTeePrepareCandidates(listedIds []string, prepared []inferTeePreparedIn
 	}
 	required := len(listedIds)/2 + len(listedIds)%2
 	if len(candidates) < required {
-		return nil, newInferError(InferErrorTeeUnverified, "prepare covers %d of %d instances, fewer than the required %d",
-			len(candidates), len(listedIds), required)
+		return nil, inferTeeRefuse(SupportLogTeeRefusalCoverage, newInferError(InferErrorTeeUnverified,
+			"prepare covers %d of %d instances, fewer than the required %d", len(candidates), len(listedIds), required))
 	}
 
 	for i := range candidates {

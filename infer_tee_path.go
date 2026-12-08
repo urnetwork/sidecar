@@ -41,6 +41,11 @@
 // and then the call ends capacity (§6.6). No failure moves the call to an instance the selection did not verify,
 // another route, model or provider, or another path (R-INFER-3, D-TEEP-4).
 //
+// The path writes its codes to the support log (DESIGN-COMPUTE §28.7; support/registry/infer.yml): each refusal as
+// tee_refused with the class of the step that refused it, each move at capacity, a call that ended at capacity, an answer
+// that sealed no usage and a charge it could not check. A code and its enumerated fields are all it writes: never a
+// name, a host, an id or a refusal's text.
+//
 // The broker's TEE routes, POST compute/v1/infer/prepare and POST compute/v1/infer (teep-m12b-broker-relay's), reach
 // the path through inferTeeBroker, which the device client of those routes registers with registerInferTeeBroker. Until
 // one does, the path does not construct on a Sidecar, and the router refuses every TEE model before any evidence read or
@@ -201,6 +206,8 @@ type inferTeePathArgs struct {
 	Halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
 	// Nil logs nothing.
 	Log Logger
+	// The process's support log; nil writes nothing.
+	SupportLog SupportLogWriter
 	// Nil draws from crypto/rand.
 	Random io.Reader
 }
@@ -216,6 +223,7 @@ type inferTeePath struct {
 	charges     inferTeeChargeCheck
 	halves      func(provider string, settings *InferSettings) (InferProviderHalf, error)
 	log         Logger
+	supportLog  SupportLogWriter
 	random      io.Reader
 }
 
@@ -252,6 +260,7 @@ func newInferTeePath(args *inferTeePathArgs) (*inferTeePath, error) {
 		charges:     args.Charges,
 		halves:      halves,
 		log:         log,
+		supportLog:  SupportLogOrNone(args.SupportLog),
 		random:      random,
 	}, nil
 }
@@ -265,8 +274,20 @@ type inferTeePlan struct {
 	requestId Id
 }
 
-// See InferRemotePath: §6.6's TEE path, the file header's steps.
+// See InferRemotePath: §6.6's TEE path, the file header's steps. A refusal writes its class to the support log before
+// the call answers it.
 func (self *inferTeePath) Infer(ctx context.Context, call *InferCall, emit InferEmit) error {
+	err := self.infer(ctx, call, emit)
+	var refusal *inferTeeRefusal
+	if errors.As(err, &refusal) {
+		self.supportLog.Event(SupportLogCodeInferTeeRefused, SupportLogFieldTeeRefusal(refusal.class))
+		return refusal.err
+	}
+	return err
+}
+
+// The file header's steps, a refusal classed for the support log.
+func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit InferEmit) error {
 	plan, err := self.plan(ctx, call)
 	if err != nil {
 		return err
@@ -278,14 +299,53 @@ func (self *inferTeePath) Infer(ctx context.Context, call *InferCall, emit Infer
 	attempts, err := inferTeeWeightedOrder(append([]*inferTeeVerifiedInvocation{invocation}, invocation.alternates...),
 		self.teeSettings.LoadWeightMaxRatio, self.random)
 	if err != nil {
-		return newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance")
+		return inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance"))
 	}
-	for _, attempt := range attempts[:min(len(attempts), 1+max(self.teeSettings.CapacityMoveCount, 0))] {
+	attempts = attempts[:min(len(attempts), 1+max(self.teeSettings.CapacityMoveCount, 0))]
+	for i, attempt := range attempts {
 		if err := self.send(ctx, call, plan, attempt, emit); !errors.Is(err, errInferTeeInstanceBusy) {
 			return err
 		}
+		if i+1 < len(attempts) {
+			self.supportLog.Event(SupportLogCodeInferTeeInstanceBusy)
+		}
 	}
+	self.supportLog.Event(SupportLogCodeInferTeeCapacity, SupportLogFieldCount(int64(len(attempts))))
 	return newInferError(InferErrorCapacity, "every verified instance the call was sent to answered at capacity")
+}
+
+// A refusal of the path's, with its class for the support log (support/registry/infer.yml's tee_refusal), which Infer
+// writes before it answers the error the refusal holds.
+type inferTeeRefusal struct {
+	class SupportLogTeeRefusal
+	err   error
+}
+
+// See error.
+func (self *inferTeeRefusal) Error() string {
+	return self.err.Error()
+}
+
+// The refusal's own error.
+func (self *inferTeeRefusal) Unwrap() error {
+	return self.err
+}
+
+// err as a refusal of class; one that is classed already keeps its class, which its own step gave it. Nil for nil.
+func inferTeeRefuse(class SupportLogTeeRefusal, err error) error {
+	if refusal := (*inferTeeRefusal)(nil); err == nil || errors.As(err, &refusal) {
+		return err
+	}
+	return &inferTeeRefusal{class: class, err: err}
+}
+
+// The broker's refusal of a prepare or an invoke as the call's error (§6.6's errors), classed: a call its caller ended
+// is no refusal.
+func inferTeeBrokerRefusal(ctx context.Context, call *InferCall, class SupportLogTeeRefusal, err error, now time.Time) error {
+	if ctx.Err() != nil {
+		return inferErrorOf(ctx.Err())
+	}
+	return inferTeeRefuse(class, inferTeeBrokerError(call, err, now))
 }
 
 // Orders a selection's verified instances for one call, by draws without replacement weighted by their load hints
@@ -351,14 +411,14 @@ var errInferTeeInstanceBusy = errors.New("the TEE instance answered at capacity"
 // Steps 1 and 2: nothing has left the device when it returns, and an error refuses the call.
 func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeePlan, error) {
 	if call == nil || call.Entry == nil || call.Entry.Kind != InferCatalogKindTee || call.Request == nil {
-		return nil, newInferError(InferErrorModelRefused, "the TEE path runs only a TEE catalog entry")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorModelRefused, "the TEE path runs only a TEE catalog entry"))
 	}
 	if err := self.gate.RemoteWork(ctx, ComputeRemoteModelCallTee); err != nil {
-		return nil, inferRefused(call, InferRefusedRulePolicy, "%s", err)
+		return nil, inferTeeRefuse(SupportLogTeeRefusalTicket, inferRefused(call, InferRefusedRulePolicy, "%s", err))
 	}
 	verifier, err := self.verifier()
 	if err != nil || verifier == nil || verifier.settings == nil || verifier.clock == nil {
-		return nil, newInferError(InferErrorTeeUnverified, "this device has no TEE evidence verifier")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalVerifier, newInferError(InferErrorTeeUnverified, "this device has no TEE evidence verifier"))
 	}
 	scope, err := inferTeeScopeOf(call, verifier.settings)
 	if err != nil {
@@ -366,30 +426,31 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 	}
 	half, err := self.halves(call.Entry.Provider, self.settings)
 	if err != nil {
-		return nil, err
+		return nil, inferTeeRefuse(SupportLogTeeRefusalProvider, err)
 	}
 	envelope := half.Envelope()
 	if envelope == nil || envelope.Id() != scope.envelope {
-		return nil, newInferError(InferErrorTeeUnverified, "the provider's half has no envelope of the format the signed TEE transport pins")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalProvider,
+			newInferError(InferErrorTeeUnverified, "the provider's half has no envelope of the format the signed TEE transport pins"))
 	}
 	effortParameter, err := inferProviderEffort(half, call)
 	if err != nil {
-		return nil, err
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, err)
 	}
 	saltLine, saltedRequest, err := self.salts.SaltRequest(call.Request)
 	if err != nil {
-		return nil, newInferError(InferErrorCapacity, "no cache salt for the call: %s", err)
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorCapacity, "no cache salt for the call: %s", err))
 	}
 	// the call as the half writes it: the salt, which it writes first, apart from the system text
 	saltedCall := *call
 	saltedCall.Request = saltedRequest
 	requestIdBytes := make([]byte, inferDirectRandomByteCount)
 	if _, err := io.ReadFull(self.random, requestIdBytes); err != nil {
-		return nil, newInferError(InferErrorEngineFailed, "no random request id: %s", err)
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "no random request id: %s", err))
 	}
 	requestId, err := IdFromBytes(requestIdBytes)
 	if err != nil {
-		return nil, newInferError(InferErrorEngineFailed, "no request id: %s", err)
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "no request id: %s", err))
 	}
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
 		Call:            &saltedCall,
@@ -398,17 +459,18 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 		CacheSaltLine:   saltLine,
 	})
 	if err != nil {
-		return nil, err
+		return nil, inferTeeRefuse(SupportLogTeeRefusalRequest, err)
 	}
 	if request == nil || request.Method != http.MethodPost || request.Path != scope.invoke.Path {
-		return nil, newInferError(InferErrorTeeUnverified, "the provider's request goes to a route the signed TEE transport does not pin")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalProvider,
+			newInferError(InferErrorTeeUnverified, "the provider's request goes to a route the signed TEE transport does not pin"))
 	}
 	if self.teeSettings.BodyMaxByteCount < len(request.Body) {
-		return nil, &InferError{
+		return nil, inferTeeRefuse(SupportLogTeeRefusalTooLong, &InferError{
 			Code:    InferErrorContextLength,
 			Model:   call.Name,
 			Message: fmt.Sprintf("a request of %d bytes is past the TEE path's %d", len(request.Body), self.teeSettings.BodyMaxByteCount),
-		}
+		})
 	}
 	return &inferTeePlan{
 		verifier:  verifier,
@@ -436,7 +498,7 @@ func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *infe
 		InstanceList:    scope.instanceList,
 	})
 	if err != nil {
-		return nil, inferTeeBrokerError(call, err, plan.verifier.clock.Now())
+		return nil, inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalPrepare, err, plan.verifier.clock.Now())
 	}
 	route := ComputePolicyTeeEndpoint{Host: scope.invoke.Host, Path: plan.request.Path}
 	return admission.takeInvocation(ctx, prepared, plan.request.Method, route, plan.envelope.Id())
@@ -447,18 +509,19 @@ func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *infe
 func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *inferTeePlan, invocation *inferTeeVerifiedInvocation, emit InferEmit) error {
 	scope := invocation.scope
 	if err := self.gate.RemoteWork(ctx, ComputeRemoteModelCallTee); err != nil {
-		return inferRefused(call, InferRefusedRulePolicy, "%s", err)
+		return inferTeeRefuse(SupportLogTeeRefusalTicket, inferRefused(call, InferRefusedRulePolicy, "%s", err))
 	}
 	if err := scope.checkPolicy(plan.verifier); err != nil {
 		return err
 	}
 	now := plan.verifier.clock.Now()
 	if !now.Before(invocation.expires) || invocation.selection == nil || !invocation.selection.covered(now) {
-		return newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing")
+		return inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing"))
 	}
 	sealed, opener, err := plan.envelope.Seal(invocation.publicKey, invocation.nonce, plan.request.Body)
 	if err != nil || len(sealed) == 0 || opener == nil {
-		return newInferError(InferErrorTeeUnverified, "the request could not be sealed to the verified instance's key")
+		return inferTeeRefuse(SupportLogTeeRefusalSealing,
+			newInferError(InferErrorTeeUnverified, "the request could not be sealed to the verified instance's key"))
 	}
 	invoke := &inferTeeInvokeRequest{
 		Name:            call.Name,
@@ -482,10 +545,10 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	}
 	relayed, err := self.broker.Invoke(ctx, invoke)
 	if err != nil {
-		return inferTeeBrokerError(call, err, plan.verifier.clock.Now())
+		return inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalInvoke, err, plan.verifier.clock.Now())
 	}
 	if relayed == nil || relayed.Body == nil {
-		return newInferError(InferErrorCapacity, "the broker relayed no answer")
+		return inferTeeRefuse(SupportLogTeeRefusalInvoke, newInferError(InferErrorCapacity, "the broker relayed no answer"))
 	}
 	defer relayed.Body.Close()
 	// a read the provider leaves hanging ends with the call
@@ -494,21 +557,22 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	})
 	defer stopClose()
 	if relayed.Method != http.MethodPost || relayed.Route != scope.invoke {
-		return newInferError(InferErrorTeeUnverified, "the answer came from a route the signed TEE transport does not pin")
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerRoute,
+			newInferError(InferErrorTeeUnverified, "the answer came from a route the signed TEE transport does not pin"))
 	}
 	switch relayed.StatusCode {
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
 		return errInferTeeInstanceBusy
 	default:
-		return inferDirectStatusError(call, relayed.StatusCode)
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerStatus, inferDirectStatusError(call, relayed.StatusCode))
 	}
 	opened, err := opener.Open(relayed.Body)
 	if ctx.Err() != nil {
 		return inferErrorOf(ctx.Err())
 	}
 	if err != nil || opened == nil {
-		return newInferError(InferErrorTeeUnverified, "the answer does not open under the call's envelope")
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerSealing, newInferError(InferErrorTeeUnverified, "the answer does not open under the call's envelope"))
 	}
 	emit(&InferEvent{Kind: InferEventAttestation, Attest: invocation.attestation})
 	reader := &inferTeeOpenedReader{opened: opened}
@@ -517,16 +581,17 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		return inferErrorOf(ctx.Err())
 	}
 	if reader.failed() {
-		return newInferError(InferErrorTeeUnverified, "the answer stopped opening under the call's envelope")
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerSealing,
+			newInferError(InferErrorTeeUnverified, "the answer stopped opening under the call's envelope"))
 	}
 	if err != nil {
 		if InferErrorCodeOf(err) == "" {
-			return newInferError(InferErrorEngineFailed, "the provider's opened answer did not parse")
+			return inferTeeRefuse(SupportLogTeeRefusalAnswerParse, newInferError(InferErrorEngineFailed, "the provider's opened answer did not parse"))
 		}
-		return err
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerError, err)
 	}
 	if end == nil {
-		return newInferError(InferErrorEngineFailed, "the provider's opened answer did not parse")
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerParse, newInferError(InferErrorEngineFailed, "the provider's opened answer did not parse"))
 	}
 	// the rest of the answer, to the envelope's authenticated end
 	trail, err := io.Copy(io.Discard, io.LimitReader(reader, self.teeSettings.AnswerTrailMaxByteCount+1))
@@ -534,14 +599,15 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		return inferErrorOf(ctx.Err())
 	}
 	if err != nil || reader.failed() {
-		return newInferError(InferErrorTeeUnverified, "the answer did not reach its authenticated end")
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerSealing, newInferError(InferErrorTeeUnverified, "the answer did not reach its authenticated end"))
 	}
 	if self.teeSettings.AnswerTrailMaxByteCount < trail {
-		return newInferError(InferErrorEngineFailed, "the answer went on more than %d bytes past its end", self.teeSettings.AnswerTrailMaxByteCount)
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerParse,
+			newInferError(InferErrorEngineFailed, "the answer went on more than %d bytes past its end", self.teeSettings.AnswerTrailMaxByteCount))
 	}
 	self.finish(call, plan, relayed, end, emit)
 	if !end.Complete {
-		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end")
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerParse, newInferError(InferErrorEngineFailed, "the provider's stream closed before its end"))
 	}
 	return nil
 }
@@ -558,8 +624,12 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 		charge = nil
 	}
 	sealed := end.Usage
+	if sealed == nil {
+		self.supportLog.Event(SupportLogCodeInferTeeUsageUnsealed)
+	}
 	if sealed == nil && charge == nil {
 		self.log.Infof("[infer]%s sealed no usage and the broker gave no charge", call.Name)
+		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoCharge))
 		return
 	}
 	shown := InferUsage{}
@@ -580,12 +650,14 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 	switch {
 	case charge == nil:
 		self.log.Infof("[infer]the broker gave no charge for %s to check against the usage inside its ciphertext", call.Name)
+		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoCharge))
 		return
 	case sealed == nil:
 		self.log.Infof("[infer]%s sealed no usage, so its charge is checked against none", call.Name)
 	}
 	if self.charges == nil {
 		self.log.Infof("[infer]no charge check on this device, so the charge for %s goes unchecked", call.Name)
+		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoWatch))
 		return
 	}
 	device := shown
@@ -652,8 +724,8 @@ func init() {
 }
 
 // The TEE path over sidecar's registered broker client, policy gate, run salts, verifier and charge watch, each looked
-// up at use. With no broker client registered it does not construct, so the router refuses every TEE model before any
-// evidence read or prompt leaves.
+// up at use, its limits settings' Tee, writing to the process's support log. With no broker client registered it does
+// not construct, so the router refuses every TEE model before any evidence read or prompt leaves.
 func newSidecarInferTeePath(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	if inferTeeBrokerRegistration == nil {
 		return nil, errInferTeeNoBroker
@@ -662,20 +734,23 @@ func newSidecarInferTeePath(sidecar *Sidecar, settings *InferSettings) (InferRem
 	if broker == nil {
 		return nil, errInferTeeNoBroker
 	}
+	supportLog := SupportLogOrNone(sidecar.settings.SupportLog)
 	return newInferTeePath(&inferTeePathArgs{
-		Settings: settings,
-		Broker:   broker,
-		Gate:     &inferSidecarDirectGate{sidecar: sidecar},
-		Salts:    &inferSidecarDirectSalts{sidecar: sidecar},
-		Verifier: sidecar.AttestVerifier,
-		Charges:  &inferSidecarTeeCharges{sidecar: sidecar},
-		Log:      sidecar.log,
+		Settings:   settings,
+		Broker:     broker,
+		Gate:       &inferSidecarDirectGate{sidecar: sidecar},
+		Salts:      &inferSidecarDirectSalts{sidecar: sidecar},
+		Verifier:   sidecar.AttestVerifier,
+		Charges:    &inferSidecarTeeCharges{sidecar: sidecar, supportLog: supportLog},
+		Log:        sidecar.log,
+		SupportLog: supportLog,
 	})
 }
 
 // The charge check over a Sidecar's InferChargeWatch, looked up at each check.
 type inferSidecarTeeCharges struct {
-	sidecar *Sidecar
+	sidecar    *Sidecar
+	supportLog SupportLogWriter
 }
 
 // See inferTeeChargeCheck: false where the Sidecar has no watch, which logs.
@@ -683,6 +758,7 @@ func (self *inferSidecarTeeCharges) CheckCharge(requestId Id, name string, provi
 	watch, err := self.sidecar.InferChargeWatch()
 	if err != nil {
 		self.sidecar.log.Infof("[infer]no charge watch, so the charge for %s goes unchecked: %s", name, err)
+		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoWatch))
 		return false
 	}
 	return watch.CheckCharge(requestId, name, provider, chargeId, device, charged)

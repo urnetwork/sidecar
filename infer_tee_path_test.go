@@ -363,6 +363,8 @@ type testTeeProvider struct {
 	truncate bool
 	// the instances that answer at capacity
 	busy map[string]bool
+	// where set, the status its TEE route answers in place of its answer
+	status int
 	// where set, its answer stops after the first token until the request ends, which closes it
 	stall chan struct{}
 
@@ -446,16 +448,22 @@ type testTeeBroker struct {
 	// run once prepare is asked, and as each invoke is asked, before it is relayed
 	onPrepare func()
 	onInvoke  func()
+	// where set, prepare and invoke fail with these, after their hooks and before any provider is asked
+	prepareErr error
+	invokeErr  error
 }
 
 // See inferTeeBroker.
 func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepareRequest) ([]inferTeePreparedInstance, error) {
 	self.stateLock.Lock()
 	self.prepares = append(self.prepares, request)
-	keep, swapKeys, onPrepare := self.keep, self.swapKeys, self.onPrepare
+	keep, swapKeys, onPrepare, prepareErr := self.keep, self.swapKeys, self.onPrepare, self.prepareErr
 	self.stateLock.Unlock()
 	if onPrepare != nil {
 		onPrepare()
+	}
+	if prepareErr != nil {
+		return nil, prepareErr
 	}
 	answer, err := self.world.brokerRequest(ctx, http.MethodGet, request.InstanceList.Host, request.InstanceList.Path, nil, nil)
 	if err != nil {
@@ -498,10 +506,13 @@ func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepare
 func (self *testTeeBroker) Invoke(ctx context.Context, request *inferTeeInvokeRequest) (*inferTeeRelayedAnswer, error) {
 	self.stateLock.Lock()
 	self.invokes = append(self.invokes, request)
-	offRoute, reportSigned, onInvoke := self.offRoute, self.reportSigned, self.onInvoke
+	offRoute, reportSigned, onInvoke, invokeErr := self.offRoute, self.reportSigned, self.onInvoke, self.invokeErr
 	self.stateLock.Unlock()
 	if onInvoke != nil {
 		onInvoke()
+	}
+	if invokeErr != nil {
+		return nil, invokeErr
 	}
 	route := request.Route
 	if offRoute {
@@ -630,6 +641,10 @@ type testTeePathWorld struct {
 	direct     *testInferPath
 	engine     *testInferEngine
 	router     *inferRouter
+	// the support log the path writes to, none where nil
+	supportLog *SupportLog
+	// the path is built with no charge check
+	noChargeCheck bool
 
 	stateLock sync.Mutex
 	received  []*testTeeReceived
@@ -706,14 +721,19 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	var charges inferTeeChargeCheck = world.watch
+	if world.noChargeCheck {
+		charges = nil
+	}
 	path, err := newInferTeePath(&inferTeePathArgs{
-		Settings: world.settings,
-		Broker:   world.broker,
-		Gate:     world.pathGate,
-		Salts:    salts,
-		Verifier: func() (*AttestVerifier, error) { return world.verifier, nil },
-		Charges:  world.watch,
-		Halves:   world.half,
+		Settings:   world.settings,
+		Broker:     world.broker,
+		Gate:       world.pathGate,
+		Salts:      salts,
+		Verifier:   func() (*AttestVerifier, error) { return world.verifier, nil },
+		Charges:    charges,
+		Halves:     world.half,
+		SupportLog: world.supportLog,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -886,6 +906,10 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 	}
 	if provider.busy[instance.id] {
 		writer.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	if provider.status != 0 {
+		writer.WriteHeader(provider.status)
 		return
 	}
 	responseKey, plain, err := instance.open(nonce, envelope)
@@ -1444,10 +1468,12 @@ func TestTeePathChecksAChargeAgainstAnAnswerThatSealedNoUsage(t *testing.T) {
 }
 
 // A caller that cancels mid-answer ends the call canceled, and the path lets go of the provider's answer: the TEE
-// route's request ends with the call, and nothing moves elsewhere.
+// route's request ends with the call, nothing moves elsewhere, and the support log holds no refusal.
 func TestTeePathLetsGoOfTheAnswerWhenTheCallerCancels(t *testing.T) {
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
 	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
 		world.provider("teeone").stall = make(chan struct{})
+		world.supportLog = log
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1482,6 +1508,9 @@ func TestTeePathLetsGoOfTheAnswerWhenTheCallerCancels(t *testing.T) {
 	world.requireNoOtherPath(t)
 	if 0 < len(world.endpointsOf("teetwo")) {
 		t.Fatal("the call reached the other provider")
+	}
+	if codes := testTeeSupportLogCodes(t, log); len(codes) != 0 {
+		t.Fatalf("a call its caller ended wrote %q to the support log", codes)
 	}
 }
 
@@ -1558,4 +1587,155 @@ func TestTeePathReadsItsLimitsFromTheInferenceSettings(t *testing.T) {
 		t.Fatal("a body past the settings' bound left the device")
 	}
 	world.requireNothingSent(t, events)
+}
+
+// The infer component's codes, by code and their one field where they have one, in the order the path wrote them.
+func testTeeSupportLogCodes(t *testing.T, log *SupportLog) []string {
+	t.Helper()
+	codes := []string{}
+	for _, event := range testSupportLogBundle(t, log, nil).Document.Events {
+		if event.Component != "infer" {
+			continue
+		}
+		code := event.Code
+		for _, name := range []string{"tee_refusal", "tee_charge", "count"} {
+			if value, ok := event.Fields[name]; ok {
+				code += " " + fmt.Sprint(value)
+			}
+		}
+		codes = append(codes, code)
+	}
+	return codes
+}
+
+// Each refusal writes tee_refused with the class of the step that refused it, and nothing of the call; a move at
+// capacity, a call that ends at capacity, an answer that seals no usage and a charge with no watch to check it write their
+// own codes; a call served whole writes none. A refused field is a code the registry does not declare for it.
+func TestTeePathWritesItsCodesToTheSupportLog(t *testing.T) {
+	newerPolicy := func(world *testTeePathWorld) {
+		newer := world.newerPolicy(t)
+		world.broker.onPrepare = func() {
+			world.gate.setPolicy(newer, nil)
+		}
+	}
+	for _, test := range []struct {
+		why    string
+		change func(world *testTeePathWorld)
+		// run once the world is built, before the call
+		before func(world *testTeePathWorld)
+		want   []string
+	}{
+		{why: "a call served whole", want: []string{}},
+		{why: "no signed transport", change: func(world *testTeePathWorld) { world.provider("teeone").unsigned = true },
+			want: []string{"tee_refused transport"}},
+		{why: "another envelope", change: func(world *testTeePathWorld) { world.envelopeId = "other-envelope-v1" },
+			want: []string{"tee_refused provider"}},
+		{why: "no ticket", change: func(world *testTeePathWorld) { world.pathGate.err = errors.New("lapsed") },
+			want: []string{"tee_refused ticket"}},
+		{why: "a body past the bound", change: func(world *testTeePathWorld) { world.settings.Tee.BodyMaxByteCount = 64 },
+			want: []string{"tee_refused too_long"}},
+		{why: "prepare below half", before: func(world *testTeePathWorld) { world.broker.keep = 1 },
+			want: []string{"tee_refused coverage"}},
+		{why: "keys no evidence binds", before: func(world *testTeePathWorld) { world.broker.swapKeys = true },
+			want: []string{"tee_refused evidence_invalid"}},
+		{why: "invalid evidence", change: func(world *testTeePathWorld) { world.provider("teeone").breakEvidence = true },
+			want: []string{"tee_refused evidence_invalid"}},
+		{why: "a policy replaced", before: newerPolicy, want: []string{"tee_refused selection"}},
+		{why: "evidence lapsed by the selection", before: func(world *testTeePathWorld) {
+			world.broker.onPrepare = func() { world.chutes.tdx.clock.Set(testAttestNow.Add(world.chutes.tdx.settings.PassLifetime)) }
+		}, want: []string{"tee_refused expired"}},
+		{why: "prepare refused", before: func(world *testTeePathWorld) { world.broker.prepareErr = errors.New("refused") },
+			want: []string{"tee_refused prepare"}},
+		{why: "invoke refused", before: func(world *testTeePathWorld) { world.broker.invokeErr = errors.New("refused") },
+			want: []string{"tee_refused invoke"}},
+		{why: "an answer of another status", change: func(world *testTeePathWorld) { world.provider("teeone").status = http.StatusBadGateway },
+			want: []string{"tee_refused answer_status"}},
+		{why: "a ticket lapsed at the send", before: func(world *testTeePathWorld) {
+			world.broker.onPrepare = func() { world.pathGate.lapse(errors.New("lapsed")) }
+		}, want: []string{"tee_refused ticket"}},
+		{why: "an answer from another route", before: func(world *testTeePathWorld) { world.broker.offRoute = true },
+			want: []string{"tee_refused answer_route"}},
+		{why: "an answer that does not open", before: func(world *testTeePathWorld) {
+			world.broker.offRoute = true
+			world.broker.reportSigned = true
+		}, want: []string{"tee_refused answer_sealing"}},
+		{why: "an answer cut before its end", change: func(world *testTeePathWorld) { world.provider("teeone").truncate = true },
+			want: []string{"tee_refused answer_sealing"}},
+		{why: "every instance busy", change: func(world *testTeePathWorld) {
+			world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
+		}, want: []string{"tee_instance_busy", "tee_instance_busy", "tee_capacity 2-9"}},
+		{why: "no sealed usage", change: func(world *testTeePathWorld) { world.provider("teeone").sealedUsage = nil },
+			want: []string{"tee_usage_unsealed"}},
+	} {
+		log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+		world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+			world.supportLog = log
+			if test.change != nil {
+				test.change(world)
+			}
+		})
+		if test.before != nil {
+			test.before(world)
+		}
+		world.infer(t, "teeone")
+		world.watch.Wait()
+		if codes := testTeeSupportLogCodes(t, log); !slices.Equal(codes, test.want) {
+			t.Fatalf("%s: the support log holds %q, want %q", test.why, codes, test.want)
+		}
+		if refused := testSupportLogEvents(testSupportLogBundle(t, log, nil).Document, "support_log.field_refused"); 0 < len(refused) {
+			t.Fatalf("%s: the path wrote a field its code does not declare", test.why)
+		}
+	}
+
+	// a path with no charge check writes that the charge went unchecked
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.supportLog = log
+		world.noChargeCheck = true
+	})
+	if _, err := world.infer(t, "teeone"); err != nil {
+		t.Fatal(err)
+	}
+	if codes := testTeeSupportLogCodes(t, log); !slices.Equal(codes, []string{"tee_charge_unchecked no_watch"}) {
+		t.Fatalf("with no charge check the support log holds %q", codes)
+	}
+}
+
+func init() {
+	registerSupportLogCanaryDriver("infer", testTeePathSupportLogCanary)
+}
+
+// The TEE path's inputs, with the canary corpus in them: a prompt and an agent of the corpus's, through a call served
+// whole, a call whose evidence fails, a call every instance answers busy and an answer that seals no usage, each writing
+// its codes to log.
+func testTeePathSupportLogCanary(t *testing.T, log *SupportLog) {
+	t.Helper()
+	agentId, err := IdFromBytes(testSupportLogCanaryIds[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(world *testTeePathWorld){
+		nil,
+		func(world *testTeePathWorld) { world.provider("teeone").breakEvidence = true },
+		func(world *testTeePathWorld) {
+			world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
+		},
+		func(world *testTeePathWorld) { world.provider("teeone").sealedUsage = nil },
+	} {
+		world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+			world.supportLog = log
+			if change != nil {
+				change(world)
+			}
+		})
+		request := world.request("teeone")
+		request.AgentId = &agentId
+		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: strings.Join(testSupportLogCanaryStrings, "\n")}}})
+		events, err := world.router.Infer(context.Background(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testInferDrain(t, events)
+		world.watch.Wait()
+	}
 }

@@ -47,29 +47,32 @@ type inferTeeScope struct {
 // Resolves a router selection before any evidence or broker access.
 func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope, error) {
 	if call == nil || call.Request == nil || call.Entry == nil || call.Entry.Kind != InferCatalogKindTee || settings == nil {
-		return nil, newInferError(InferErrorTeeUnverified, "TEE admission requires a TEE catalog call")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "TEE admission requires a TEE catalog call"))
 	}
 	entry := call.Entry
 	policy := call.Policy
 	if policy == nil || len(policy.signature) == 0 || len(policy.document) == 0 || entry.Unavailable != "" ||
 		!entry.matchesPolicyModel() || entry.policyChanged(policy) {
-		return nil, newInferError(InferErrorTeeUnverified, "the call has no matching signed TEE selection")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the call has no matching signed TEE selection"))
 	}
 	if call.Name != entry.Name(call.Effort) || !slices.Contains(entry.Efforts, call.Effort) ||
 		!entry.Label.Tee() || !entry.Label.Meets(call.Floor) {
-		return nil, newInferError(InferErrorTeeUnverified, "the call changes its TEE model or assurance floor")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the call changes its TEE model or assurance floor"))
 	}
 	provider := policy.Provider(entry.Provider)
-	if provider == nil || provider.Label != entry.Label || provider.Transport == nil || policy.DirectProvider(entry.Provider) != nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the policy pins no TEE transport for the selected provider")
+	if provider == nil || provider.Label != entry.Label {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the policy pins no TEE transport for the selected provider"))
+	}
+	if provider.Transport == nil || policy.DirectProvider(entry.Provider) != nil {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalTransport, newInferError(InferErrorTeeUnverified, "the policy pins no TEE transport for the selected provider"))
 	}
 	modelId := provider.ProviderModelId(entry.Model)
 	if modelId == "" || modelId != entry.Remote.ProviderModelId {
-		return nil, newInferError(InferErrorTeeUnverified, "the selected provider model differs from its policy pin")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the selected provider model differs from its policy pin"))
 	}
 	transport := provider.Transport
 	if err := transport.check(provider, settings); err != nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the signed TEE transport cannot be used by this device")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalTransport, newInferError(InferErrorTeeUnverified, "the signed TEE transport cannot be used by this device"))
 	}
 	resolve := func(endpoint ComputePolicyTeeEndpoint) ComputePolicyTeeEndpoint {
 		endpoint.Path = strings.Replace(endpoint.Path, "{model}", modelId, 1)
@@ -92,12 +95,16 @@ func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope,
 	}, nil
 }
 
-// Requires the exact signed policy that admitted the call to remain current.
+// Requires the exact signed policy that admitted the call to remain current: another in its place refuses the selection,
+// and its own not_after passed refuses it as expired.
 func (self *inferTeeScope) checkPolicy(verifier *AttestVerifier) error {
 	current, err := verifier.policy()
 	if err != nil || current == nil || len(current.signature) == 0 || current.Version != self.policy.Version ||
-		!bytes.Equal(current.document, self.policy.document) || current.NotAfterMs <= verifier.clock.Now().UnixMilli() {
-		return newInferError(InferErrorTeeUnverified, "the signed TEE selection is no longer current")
+		!bytes.Equal(current.document, self.policy.document) {
+		return inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the signed TEE selection is no longer current"))
+	}
+	if current.NotAfterMs <= verifier.clock.Now().UnixMilli() {
+		return inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the signed TEE selection is no longer current"))
 	}
 	return nil
 }
@@ -124,7 +131,7 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *Atte
 		return nil, inferErrorOf(ctx.Err())
 	}
 	if verifier == nil || verifier.dialer == nil || verifier.policy == nil || verifier.clock == nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the TEE admission has no device evidence tunnel")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalVerifier, newInferError(InferErrorTeeUnverified, "the TEE admission has no device evidence tunnel"))
 	}
 	scope, err := inferTeeScopeOf(call, verifier.settings)
 	if err != nil {
@@ -134,12 +141,12 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *Atte
 		return nil, err
 	}
 	if verifier.settings.PassLifetime <= 0 {
-		return nil, newInferError(InferErrorTeeUnverified, "the device has no TEE evidence lifetime")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalVerifier, newInferError(InferErrorTeeUnverified, "the device has no TEE evidence lifetime"))
 	}
 	evidenceExpires := verifier.clock.Now().Add(verifier.settings.PassLifetime)
 	nonce, err := verifier.Nonce()
 	if err != nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the device could not create an evidence nonce")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the device could not create an evidence nonce"))
 	}
 	target := url.URL{Scheme: "https", Host: scope.evidence.Host, Path: scope.evidence.Path}
 	target.RawQuery = url.Values{"nonce": []string{hex.EncodeToString(nonce)}}.Encode()
@@ -148,17 +155,17 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *Atte
 		return nil, inferErrorOf(ctx.Err())
 	}
 	if err != nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the device could not read its pinned TEE evidence")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceUnreachable, newInferError(InferErrorTeeUnverified, "the device could not read its pinned TEE evidence"))
 	}
 	evidence, err := ParseAttestChutesEvidence(document, scope.providerModelId, verifier.settings)
 	if err != nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence did not decode")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceInvalid, newInferError(InferErrorTeeUnverified, "the device's TEE evidence did not decode"))
 	}
 	if err := scope.checkPolicy(verifier); err != nil {
 		return nil, err
 	}
 	if !verifier.clock.Now().Before(evidenceExpires) {
-		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired"))
 	}
 	state := new(atomic.Pointer[inferTeeAdmissionState])
 	state.Store(&inferTeeAdmissionState{verifier: verifier, evidence: evidence, nonce: nonce, evidenceExpires: evidenceExpires})
@@ -214,24 +221,24 @@ func (self *inferTeeSelection) covered(now time.Time) bool {
 // with independent model evidence can supply the key used for this invoke.
 func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string) (*inferTeeVerifiedInvocation, error) {
 	if self == nil || self.state == nil || self.scope == nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the invoke has no device TEE admission")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the invoke has no device TEE admission"))
 	}
 	state := self.state.Swap(nil)
 	if state == nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the TEE admission has already been used")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the TEE admission has already been used"))
 	}
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
 	scope := self.scope
 	if method != http.MethodPost || endpoint != scope.invoke || envelope != scope.envelope {
-		return nil, newInferError(InferErrorTeeUnverified, "the invoke differs from the signed TEE transport")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalProvider, newInferError(InferErrorTeeUnverified, "the invoke differs from the signed TEE transport"))
 	}
 	if err := scope.checkPolicy(state.verifier); err != nil {
 		return nil, err
 	}
 	if !state.verifier.clock.Now().Before(state.evidenceExpires) {
-		return nil, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired"))
 	}
 	listed := state.evidence.InstanceIds()
 	// A failed evidence fetch leaves the instance in the provider's list and
@@ -280,15 +287,15 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 	passing = inferTeeCurrentCandidates(passing, state.verifier.clock.Now())
 	if len(passing) < required {
 		if len(failedChecks) > 0 {
-			return nil, newInferError(InferErrorTeeUnverified, "verified %d of %d independently listed TEE instances, need %d (%s)",
-				len(passing), len(listed), required, strings.Join(failedChecks, ", "))
+			return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceInvalid, newInferError(InferErrorTeeUnverified,
+				"verified %d of %d independently listed TEE instances, need %d (%s)", len(passing), len(listed), required, strings.Join(failedChecks, ", ")))
 		}
-		return nil, newInferError(InferErrorTeeUnverified, "verified %d of %d independently listed TEE instances, need %d",
-			len(passing), len(listed), required)
+		return nil, inferTeeRefuse(SupportLogTeeRefusalCoverage, newInferError(InferErrorTeeUnverified,
+			"verified %d of %d independently listed TEE instances, need %d", len(passing), len(listed), required))
 	}
 	order, err := inferTeeOrderCandidates(passing)
 	if err != nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance"))
 	}
 	selected := order[0]
 	selection := &inferTeeSelection{required: required}
@@ -313,7 +320,7 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 	}
 	now := state.verifier.clock.Now()
 	if !now.Before(selected.expires) || len(inferTeeCurrentCandidates(passing, now)) < required {
-		return nil, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing"))
 	}
 	return invocation, nil
 }
