@@ -29,8 +29,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 
@@ -80,11 +78,11 @@ func (self *ConfigState) verifyDelegationSigner(signed *bridge.Signed, purpose s
 		return ConfigSigner{}, fmt.Errorf("%w: a forwarding Delegation's key signs no %s: it admits nothing", ErrConfigSigner, signedType)
 	}
 	pubkey := delegation.GetPubkey()
-	pubkeySha256 := sha256.Sum256(pubkey)
-	if len(pubkey) != ed25519.PublicKeySize || !bytes.Equal(pubkeySha256[:], signed.GetKeyId()) {
+	pubkeySha256 := bridge.SigningPublicKeyHash(pubkey)
+	if len(pubkey) != bridge.SigningPublicKeyByteCount || !bytes.Equal(pubkeySha256[:], signed.GetKeyId()) {
 		return ConfigSigner{}, fmt.Errorf("%w: key_id is not the Delegation's key", ErrConfigSigner)
 	}
-	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, pubkey); err != nil {
+	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, pubkey); err != nil {
 		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSigner, err)
 	}
 	return ConfigSigner{Kind: ConfigSignerDelegation, DelegationId: bytes.Clone(signed.GetSignerId())}, nil
@@ -122,7 +120,7 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 	switch {
 	case len(tagIds) == 0:
 		return fmt.Errorf("%w: a Delegation names no tag", ErrConfigRule)
-	case len(delegation.GetPubkey()) != ed25519.PublicKeySize:
+	case len(delegation.GetPubkey()) != bridge.SigningPublicKeyByteCount:
 		return fmt.Errorf("%w: a signing key of %d bytes", ErrConfigRule, len(delegation.GetPubkey()))
 	case len(delegation.GetReaderXwingPublicKey()) != configXwingPublicKeyByteCount:
 		return fmt.Errorf("%w: a reader key of %d bytes", ErrConfigRule, len(delegation.GetReaderXwingPublicKey()))

@@ -349,7 +349,7 @@ func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state Sp
 		if identityKey == nil {
 			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s has no identity key at P", signerId))
 		}
-		if err := decision.Verify(bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+		if err := decision.Verify(bridge.SignedKeyAlgSigning, identityKey); err != nil {
 			return spendRefuse(SpendRefusalSignature, err)
 		}
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
@@ -500,7 +500,7 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 	if identityKey == nil {
 		return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s has no identity key at P", signerId))
 	}
-	if err := bridge.VerifySigned(cancel, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(cancel, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return spendRefuse(SpendRefusalSignature, err)
 	}
 	return nil
@@ -521,7 +521,7 @@ func spendVerifyDecision(decision *StoredApprovalDecision, state SpendState) *Sp
 		if identityKey == nil {
 			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s has no identity key at P", signerId))
 		}
-		if err := decision.Verify(bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+		if err := decision.Verify(bridge.SignedKeyAlgSigning, identityKey); err != nil {
 			return spendRefuse(SpendRefusalSignature, err)
 		}
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:

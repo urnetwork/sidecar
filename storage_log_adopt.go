@@ -193,7 +193,7 @@ func (self *ConfigSequencer) followStatementPin(ctx context.Context, network *co
 	entry, err := self.entry(ctx, network.id, tip.GetVersion()+1)
 	if err == nil {
 		if err := self.apply(ctx, network, entry); err != nil {
-			network.clearVerifier()
+			network.clearVerifierAfter(err)
 			return false, configSequencerUnavailable(tip, err)
 		}
 		return true, nil

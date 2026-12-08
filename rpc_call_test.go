@@ -419,7 +419,9 @@ func TestCallTooLargeForThePeer(t *testing.T) {
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)
 	b := pair.add(nil, func(settings *SidecarProtocolSettings) {
+		// a Hello's bound stays within reassembly's, and above the double-signed binding's ~5.6 KB Hello (§6.5)
 		settings.ReassemblyMaxBodyByteCount = 8 * 1024
+		settings.HelloMaxBodyByteCount = 8 * 1024
 	})
 	testEchoHandler(t, b, nil)
 	_, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, 8*1024+1), nil)

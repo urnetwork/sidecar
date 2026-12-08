@@ -114,7 +114,7 @@ func TestDelegationKeepsOnlyReaderSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(args.bundle.DelegationSigningSeed, make([]byte, 32)) {
+	if !bytes.Equal(args.bundle.DelegationSigningSeed, make([]byte, bridge.SigningSeedByteCount)) {
 		t.Error("the signing seed was not erased")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedKeyAlgSigning, delegationKey); err != nil {

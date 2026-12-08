@@ -76,7 +76,8 @@ func checkFormat2Gate(view *PushView) *EvsCheckRefusal {
 
 // repo/ active and of a format the instance writes: a repo/ past instanceFormat, a format-2 repo on a format-1
 // instance, answers 503 and writes nothing (plan-EVS1-format-unsupported#4). A repo/ step 4 did not read, or an
-// instance format the view does not give, refuses 503.
+// instance format the view does not give, refuses 503. A store migration's states answer checkMigrationState's
+// refusals (§11.12's Migration), which a push's 5c reads first and the path-epoch routes read here.
 func checkRepoState(repo *protocol.EvsRepoObject, instanceFormat uint32) *EvsCheckRefusal {
 	if repo == nil {
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, "no repo/ read")
@@ -93,6 +94,9 @@ func checkRepoState(repo *protocol.EvsRepoObject, instanceFormat uint32) *EvsChe
 	case protocol.EvsRepoState_EVS_REPO_SHREDDING, protocol.EvsRepoState_EVS_REPO_SHREDDED:
 		return newEvsCheckRefusal(EvsCheckReasonRepoShredding, "repo/ shredding or shredded")
 	default:
+		if refusal := checkMigrationState(repo); refusal != nil {
+			return refusal
+		}
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, fmt.Sprintf("repo/ state %d", repo.GetState()))
 	}
 	if instanceFormat < repo.GetFormat() {
