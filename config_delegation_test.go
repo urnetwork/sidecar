@@ -9,7 +9,6 @@ package sidecar
 import (
 	"bytes"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -32,7 +31,7 @@ func (self *testConfigNet) delegationStatement(label string, tagIds []Id, maxAdm
 	key := testConfigDeviceKey("delegation " + label)
 	delegation := &protocol.Delegation{
 		Header:               self.header(),
-		Pubkey:               key.Public().(ed25519.PublicKey),
+		Pubkey:               testConfigSigningKeyOf(key).PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat([]byte{0x5a}, configXwingPublicKeyByteCount),
 		MaxAdmits:            maxAdmits,
 		NotAfter:             notAfter,
@@ -55,12 +54,12 @@ func (self *testConfigNet) delegate(signer testConfigDevice, label string, tagId
 func (self *testConfigNet) signByDelegation(delegation *testConfigDelegation, signedType bridge.SignedType, body proto.Message) []byte {
 	bodyBytes := testConfigMarshal(self.t, body)
 	purpose, _ := ConfigStatementPurpose(signedType)
-	pubkeySha256 := sha256.Sum256(delegation.key.Public().(ed25519.PublicKey))
+	pubkeySha256 := bridge.SigningPublicKeyHash(testConfigSigningKeyOf(delegation.key).PublicKey())
 	return testConfigMarshal(self.t, &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  bytes.Clone(delegation.id),
 		KeyId:     pubkeySha256[:],
-		Signature: ed25519.Sign(delegation.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: testConfigSigningKeyOf(delegation.key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }

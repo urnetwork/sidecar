@@ -209,7 +209,7 @@ func TestFirstKeyOnTtyOnly(t *testing.T) {
 			t.Errorf("%s: the key's own proof: %v", alg, err)
 		}
 		identity := world.sidecar.currentIdentity()
-		if err := bridge.VerifySigned(posted[0], bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REGISTER, bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+		if err := bridge.VerifySigned(posted[0], bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REGISTER, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey); err != nil {
 			t.Errorf("%s: the identity signature: %v", alg, err)
 		}
 		if posted[0].GetWebauthn() != nil || !bytes.Equal(register.GetMemberId(), world.memberId.Bytes()) ||
