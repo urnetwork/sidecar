@@ -112,6 +112,10 @@ type AclCompileInput struct {
 
 // The input a head and the log's rows at its folded_through give.
 func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileInput, error) {
+	return newAclCompileInput(head, rows, nil)
+}
+
+func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags func(Id, bool, []byte, *protocol.ConfigAtomTable)) (*AclCompileInput, error) {
 	if head == nil || rows == nil {
 		return nil, fmt.Errorf("%w: no head or rows", ErrAclCompile)
 	}
@@ -153,10 +157,16 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 			return false, err
 		}
 		if data == nil {
+			if observeTags != nil && path == ConfigHeadTagsPath {
+				observeTags(networkId, true, nil, input.Tags)
+			}
 			return false, nil
 		}
 		if err := proto.Unmarshal(data, message); err != nil {
 			return false, fmt.Errorf("%w: the head's %s file", ErrAclCompile, path)
+		}
+		if observeTags != nil && path == ConfigHeadTagsPath {
+			observeTags(networkId, true, data, input.Tags)
 		}
 		return true, nil
 	}
@@ -173,6 +183,9 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	}
 	for _, table := range tables {
 		if !head.HasFile(table.path) {
+			if observeTags != nil && table.path == ConfigHeadTagsPath {
+				observeTags(networkId, false, nil, nil)
+			}
 			continue
 		}
 		if _, err := decode(table.path, table.target()); err != nil {
@@ -450,7 +463,11 @@ func (self *aclCompileView) CascadeVoids(signer []byte, at uint64) bool {
 // What rows drop on purpose, from the same input as CompileAcl (plan-ACL-small-readings #12). It never leaves the
 // device.
 func CompileAclLocal(input *AclCompileInput) (*AclLocalPolicy, error) {
-	compiler, err := newAclCompiler(input)
+	return compileAclLocal(input, nil)
+}
+
+func compileAclLocal(input *AclCompileInput, projection *aclImplicitTagProjection) (*AclLocalPolicy, error) {
+	compiler, err := newAclCompilerWithProjection(input, projection)
 	if err != nil {
 		return nil, err
 	}
@@ -605,6 +622,10 @@ type aclCompiler struct {
 	socketKeys []*SocketKeys
 	// the atoms compiled so far, by id
 	atoms map[Id]*protocol.AclAtom
+	// The derived ids requested by a private inventory review. Nil during ordinary compilation.
+	observedDerivedAtoms map[Id]struct{}
+	// The optional release view records selector provenance without changing any atom.
+	tagProjection *aclImplicitTagProjection
 	// a network with no document's block-alone compute record, nil for none (acl_compute_block_compile.go)
 	computeRecord *AclComputeBlock
 	// the outputs
@@ -619,12 +640,20 @@ func aclCompileRefusal(format string, a ...any) error {
 
 // Compiles both outputs.
 func newAclCompiler(input *AclCompileInput) (*aclCompiler, error) {
+	return newAclCompilerWithProjection(input, nil)
+}
+
+func newAclCompilerWithProjection(input *AclCompileInput, projection *aclImplicitTagProjection) (*aclCompiler, error) {
 	self, err := newAclCompilerTables(input)
 	if err != nil {
 		return nil, err
 	}
+	self.tagProjection = projection
 	if err := self.compile(); err != nil {
 		return nil, err
+	}
+	if projection != nil {
+		projection.finish(self)
 	}
 	return self, nil
 }
@@ -972,7 +1001,11 @@ func (self *aclCompiler) compile() error {
 	}
 	rows.Bridge = bytes.Clone(self.input.Bridge)
 	// owner decision 63's reader, under the opt-in record the log's rows hold (acl_audit.go)
-	if rows.Audit, err = self.compileAudit(); err != nil {
+	projection := self.tagProjection
+	self.tagProjection = nil
+	rows.Audit, err = self.compileAudit()
+	self.tagProjection = projection
+	if err != nil {
 		return err
 	}
 	// DESIGN-COMPUTE §16.4's compute block, under its feature, its budget subjects' atoms among the rows' atoms
