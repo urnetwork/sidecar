@@ -158,6 +158,62 @@ func TestStoreHandleGkmIslandMintsNoToken(t *testing.T) {
 	}
 }
 
+// The island's url as the storage service names it, which the tests on the sidecar_http leg cannot name.
+const storeHandleTestIslandUrl = "http://evs-store.invalid"
+
+// How many tokens tokens has minted.
+func storeHandleTestMinted(tokens *evsTestTokens) int {
+	tokens.stateLock.Lock()
+	defer tokens.stateLock.Unlock()
+	return len(tokens.scopes)
+}
+
+// A member app's replica follows the store this Sidecar's clients use, as the daemon's clients do: a move to an island
+// points its evs and gkm clients at the island's own service, which they reach with no token, and a store this device
+// cannot reach leaves them where they are.
+func TestStoreHandleMemberReplicaFollowsTheStore(t *testing.T) {
+	test := newEvsTestClient(t, storeHandleTestStatus(http.StatusOK), newEvsTestStore(t))
+	hostedGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
+	api := storeHandleTestGkm(t, StorageEndpoint{Url: "https://gkm.example", Transport: hostedGkm, Token: test.tokens.token})
+	replica := &MemberReplica{running: &Sidecar{log: NewNoopLogger()}}
+	replica.storeEvs.Store(test.client)
+	replica.storeGkm.Store(api)
+
+	islandEvs := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusOK)}
+	islandGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
+	holder := evsTestId("holder")
+	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &holder}
+	replica.storeMoved(&StorageStoreHandle{
+		ref: island,
+		evs: StorageEndpoint{Url: storeHandleTestIslandUrl, Transport: islandEvs, PeerAuthenticated: true},
+		gkm: StorageEndpoint{Url: storeHandleTestIslandUrl, Transport: islandGkm, PeerAuthenticated: true},
+	})
+	// a store this device cannot reach moves neither client
+	replica.storeMoved(unreachableStoreHandle(StorageStoreRef{Mode: StorageModeNetwork}, nil))
+
+	minted := storeHandleTestMinted(test.tokens)
+	if err := test.client.http.callMessage(context.Background(), storeHandleTestReadCall(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := api.ReaderKey(context.Background(), evsTestId("sidecar")); err != nil || key != nil {
+		t.Fatalf("island gkm read: %v, %v", key, err)
+	}
+	for name, transport := range map[string]*storeHandleTestTransport{"evs": islandEvs, "gkm": islandGkm} {
+		if auth, urls := transport.seen(); len(auth) != 1 || auth[0] != "" || urls[0] != storeHandleTestIslandUrl {
+			t.Fatalf("the island's %s was sent %q to %q", name, auth, urls)
+		}
+	}
+	if auth, _ := hostedGkm.seen(); len(auth) != 0 {
+		t.Fatalf("hosted gkm was sent %q after the move", auth)
+	}
+	if storeHandleTestMinted(test.tokens) != minted {
+		t.Fatal("a token was minted for the island")
+	}
+	if moves := replica.storeMoves.Load(); moves != 2 {
+		t.Fatalf("%d moves heard, not 2", moves)
+	}
+}
+
 func TestStoreHandleRefsCompareByStore(t *testing.T) {
 	a, b := evsTestId("a"), evsTestId("a")
 	left := StorageStoreRef{Mode: StorageModeIsland, HolderId: &a, GenesisSha256: []byte{1}, Name: "laptop"}

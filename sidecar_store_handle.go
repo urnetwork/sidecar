@@ -61,6 +61,7 @@ func (self StorageStoreRef) Equal(other StorageStoreRef) bool {
 	return self.HolderId == nil || *self.HolderId == *other.HolderId
 }
 
+// A copy that shares nothing with self.
 func (self StorageStoreRef) clone() StorageStoreRef {
 	cloned := self
 	if self.HolderId != nil {
@@ -111,18 +112,22 @@ type StorageStoreHandle struct {
 	err error
 }
 
+// The store the handle reaches.
 func (self *StorageStoreHandle) Ref() StorageStoreRef {
 	return self.ref.clone()
 }
 
+// Where the store's evs routes are reached.
 func (self *StorageStoreHandle) Evs() StorageEndpoint {
 	return self.evs
 }
 
+// Where the store's gkm routes are reached.
 func (self *StorageStoreHandle) Gkm() StorageEndpoint {
 	return self.gkm
 }
 
+// Where the store's authorization log is reached.
 func (self *StorageStoreHandle) Log() StorageEndpoint {
 	return self.log
 }
@@ -277,11 +282,14 @@ func (self *Sidecar) AddStoreListener(listener func(*StorageStoreHandle)) func()
 	}
 }
 
+// One listener of InUse's changes, by the id its removal names.
 type storeListenerEntry struct {
 	id       uint64
 	listener func(*StorageStoreHandle)
 }
 
+// A Sidecar's Current and InUse (D-EVS-80), the genesis read for the store in use, and the listeners of InUse's
+// changes.
 type storageStoreTracker struct {
 	sidecar weak.Pointer[Sidecar]
 	// serializes the listeners' calls, outside stateLock

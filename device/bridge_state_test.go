@@ -7,7 +7,6 @@ package device_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"io"
 	"slices"
@@ -71,7 +70,7 @@ func stateTestIdentities(fixture *sidecartest.BridgeRulesFixture) []*bridge.Brid
 	for _, subject := range fixture.Subjects {
 		identities = append(identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(subject.Sidecar).Public().(ed25519.PublicKey),
+			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
 		})
 	}
 	return identities

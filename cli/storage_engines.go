@@ -4,6 +4,9 @@
 // rule names): evsservice's NewLocalEvs, with gkmservice.ShredGroup as its group shredding and dropverify.Verify as
 // its format 2 drop verifier, as taskworker injects them for the hosted store, and gkmservice's NewLocalGkm over evs's
 // verified gate cache. Each engine's revocation reader is the store's authenticator, which reads the store's log alone.
+// Evs takes a local store's own routes, GET /evs/v1/store/objects and /evs/v1/store/object/<key> (§11.12's store row;
+// EvsSettings.LocalStoreRoutes), which it refuses 403 SCOPE, failing closed, until a store reader for the config log's
+// Owner and consent rows is supplied (cacl-m14-01; evsservice/store_objects.go).
 
 package main
 
@@ -40,7 +43,7 @@ func urStorageEngines(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.Ht
 		host.Budget = budget
 	}
 	ctx := context.Background()
-	evs, err := evsservice.NewLocalEvs(ctx, host, nil, evsservice.LocalEvsDeps{
+	evs, err := evsservice.NewLocalEvs(ctx, host, urStorageEvsSettings(), evsservice.LocalEvsDeps{
 		Revocations: revocations,
 		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
 			return gkmservice.ShredGroup(ctx, host, cluster, repoId, final, nil)
@@ -58,6 +61,14 @@ func urStorageEngines(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.Ht
 		return nil, nil, err
 	}
 	return evs, gkm, nil
+}
+
+// A held store's evs settings: the local defaults for the store's in-process state, NewLocalEvs's own, with a local
+// store's own routes taken (see the file header).
+func urStorageEvsSettings() *evsservice.LocalEvsHostSettings {
+	settings := evsservice.LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	settings.Engine.LocalStoreRoutes = true
+	return settings
 }
 
 // dropverify.Verify behind evsservice.DropVerifier, as taskworker injects it.

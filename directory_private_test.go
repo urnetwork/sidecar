@@ -340,7 +340,7 @@ func TestSidecarPrivateCreateRefusedUntilBound(t *testing.T) {
 	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings()}
 	networkId := testNetworkId
 	sidecar.networkId = &networkId
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, 32)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeyByteCount)}
 	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		t.Errorf("a refused create sent %s %s", request.Method, request.URL.Path)
 	}), newEvsTestStore(t))

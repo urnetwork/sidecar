@@ -23,6 +23,11 @@
 // (D-TRUST-3's enrollment gate). Tokens are JWT-shaped, with server's claim names, HMAC-signed by a key of this api's
 // alone, so a sidecar reads their claims as it reads server's and none could be a real one (CODESTYLE's test data
 // rule).
+//
+// SetLocalStore makes a network Community's, its log in a local store (D-ACL-26, D-TEAM-38, owner decision 816), as
+// server's model.NetworkLogLocal answers it: the log's routes answer 409 local_store (fake_api_config.go), the
+// exchange checks no admission (fake_api_exchange.go), enrollment answers no no_genesis, and remove-client takes a
+// Signed SidecarRevoke under the caller's identity key, which removes the subject's clients at once (§7.10).
 
 package sidecartest
 
@@ -41,7 +46,10 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The codes the core routes answer, as server's routes and SidecarApi name them.
@@ -141,6 +149,8 @@ type fakeApiCoreState struct {
 	clientTokens map[sidecar.Id][]string
 	// enrollment answers admin_refused false whatever the request sent, as an api without the mark would
 	dropEnrollMarks bool
+	// networks whose log is in a local store (SetLocalStore)
+	localStoreNetworkIds map[sidecar.Id]bool
 }
 
 // A forwarding client's source client and key.
@@ -175,7 +185,73 @@ func newFakeApiCoreState() fakeApiCoreState {
 		teamMemberIds:           map[sidecar.Id]sidecar.Id{},
 		pageSigners:             map[sidecar.Id]sidecar.Id{},
 		clientTokens:            map[sidecar.Id][]string{},
+		localStoreNetworkIds:    map[sidecar.Id]bool{},
 	}
+}
+
+// api's code for a network whose log is in a local store.
+const fakeApiCodeLocalStore = "local_store"
+
+// Makes the network one whose log is in a local store, Community's (the file header), or with local false one whose
+// log is api's again, as an upgrade's adoption makes it.
+func (self *FakeApi) SetLocalStore(networkId sidecar.Id, local bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if local {
+		self.core.localStoreNetworkIds[networkId] = true
+	} else {
+		delete(self.core.localStoreNetworkIds, networkId)
+	}
+}
+
+// Whether the network's log is in a local store (SetLocalStore).
+func (self *FakeApi) LocalStore(networkId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.core.localStoreNetworkIds[networkId]
+}
+
+// A fixture: a client of networkId bound to sidecarId at generation 1 under identityPublicKey, a signing seam public key
+// (bridge.SigningSeamKey's), as an enrollment and a bind leave it, without their wire: its id and token. What a schedule
+// uses to give a store's devices clients at api with no Sidecar running (fs139.go).
+func (self *FakeApi) AddSidecarClient(networkId sidecar.Id, sidecarId sidecar.Id, identityPublicKey []byte) (sidecar.Id, string) {
+	clientId := sidecar.NewId()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		identity := self.core.identities[sidecarId]
+		if identity == nil {
+			identity = &fakeApiIdentity{
+				networkId:         networkId,
+				identityPublicKey: slices.Clone(identityPublicKey),
+				status:            fakeApiIdentityActive,
+				bindings:          map[int64][]byte{},
+			}
+			self.core.identities[sidecarId] = identity
+		}
+		identity.newest += 1
+		identity.bindings[identity.newest] = []byte{}
+		self.core.clientBindings[clientId] = &fakeApiClientBinding{sidecarId: sidecarId, generation: identity.newest}
+	}()
+	token := self.mintClientToken(&fakeApiClient{
+		networkId:  networkId,
+		clientId:   clientId,
+		sidecarId:  sidecarId,
+		deviceId:   sidecar.NewId(),
+		sessionId:  sidecar.NewId(),
+		createTime: self.clock.Now(),
+	})
+	return clientId, token
+}
+
+// Answers 409 local_store, true, for a network whose log is in a local store: api holds no log of it to read or append
+// to (storage_log.go's refusal).
+func (self *FakeApi) refuseLocalStore(writer http.ResponseWriter, networkId sidecar.Id) bool {
+	if !self.LocalStore(networkId) {
+		return false
+	}
+	fakeApiRefuse(writer, http.StatusConflict, fakeApiCodeLocalStore, "The log is held in a local store.", nil)
+	return true
 }
 
 // The routes, on the api's mux.
@@ -510,7 +586,7 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		fakeApiRefuse(writer, http.StatusForbidden, fakeApiCodeNotPreview, "Sidecars are in preview for some networks only.", nil)
 		return
 	}
-	if (authKey.tagged || authKey.ephemeral) && !self.hasBaseOne(request, authKey.networkId) {
+	if (authKey.tagged || authKey.ephemeral) && !self.LocalStore(authKey.networkId) && !self.hasBaseOne(request, authKey.networkId) {
 		fakeApiRefuse(writer, http.StatusForbidden, fakeApiCodeNoGenesis, "The network has no genesis yet.", nil)
 		return
 	}
@@ -725,9 +801,10 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 	}
 }
 
-// POST /network/remove-client's body.
+// POST /network/remove-client's body: a client_id, or on a local store's network a Signed SidecarRevoke.
 type fakeApiRemoveClientArgs struct {
 	ClientId sidecar.Id `json:"client_id"`
+	Signed   []byte     `json:"signed,omitempty"`
 }
 
 // POST /network/remove-client (§7.4's OwnClient): the bearer's own client or a child of it. Any other is refused in
@@ -739,6 +816,14 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 	}
 	args := &fakeApiRemoveClientArgs{}
 	if !self.readJson(writer, request, args) {
+		return
+	}
+	if args.Signed != nil {
+		if message := self.removeSigned(client, args.Signed); message != "" {
+			fakeApiWriteJson(writer, http.StatusOK, map[string]any{"error": map[string]string{"message": message}})
+			return
+		}
+		fakeApiWriteJson(writer, http.StatusOK, map[string]any{})
 		return
 	}
 	own := args.ClientId == client.clientId || func() bool {
@@ -757,6 +842,99 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 	}
 	self.RemoveClient(args.ClientId)
 	fakeApiWriteJson(writer, http.StatusOK, map[string]any{})
+}
+
+// remove-client's signed path (§7.10, D-TEAM-38; storage-community-api's): on a network whose log is in a local store,
+// a Signed SidecarRevoke verified under the caller's bound identity key, its signer the caller's sidecar, its header
+// naming the caller's network and its subject a sidecar of that network, and never reason unpaired, which leaves the
+// device a client (D-ACL-29). It turns the subject's identity revoked and removes every client bound to it, and their
+// children, at once. Server's rule that the subject is of the caller's member or the caller an Owner, Admin or IT admin
+// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. Answers the
+// refusal's message, "" when it removed.
+func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) string {
+	if !self.LocalStore(client.networkId) {
+		return "A signed removal is taken only for a network whose log is in a local store."
+	}
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(signedBytes, signed) != nil {
+		return "The removal is not a signed statement."
+	}
+	signerId, err := sidecar.IdFromBytes(signed.GetSignerId())
+	if err != nil || client.sidecarId == (sidecar.Id{}) || signerId != client.sidecarId {
+		return "A signed removal is signed by the caller's own sidecar."
+	}
+	identityPublicKey := func() []byte {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		identity := self.core.identities[signerId]
+		if identity == nil || identity.networkId != client.networkId || identity.status != fakeApiIdentityActive {
+			return nil
+		}
+		return slices.Clone(identity.identityPublicKey)
+	}()
+	if identityPublicKey == nil {
+		return "The signer holds no active identity in the network."
+	}
+	if bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgSigning, identityPublicKey) != nil {
+		return "The removal does not verify."
+	}
+	revoke := &bridge.SidecarRevoke{}
+	if proto.Unmarshal(signed.GetBody(), revoke) != nil {
+		return "The removal is not a SidecarRevoke."
+	}
+	networkId, err := sidecar.IdFromBytes(revoke.GetHeader().GetNetworkId())
+	if err != nil || networkId != client.networkId {
+		return "The removal names another network."
+	}
+	if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED {
+		return "An unpairing leaves the device a client of the network."
+	}
+	subjectId, err := sidecar.IdFromBytes(revoke.GetSidecarId())
+	if err != nil {
+		return "The removal names no sidecar."
+	}
+	removed := func() []sidecar.Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		identity := self.core.identities[subjectId]
+		if identity == nil || identity.networkId != client.networkId {
+			return nil
+		}
+		identity.status = fakeApiIdentityRevoked
+		clientIds := map[sidecar.Id]bool{}
+		for clientId, binding := range self.core.clientBindings {
+			if binding.sidecarId == subjectId {
+				clientIds[clientId] = true
+			}
+		}
+		for _, other := range self.bearerClients {
+			if other.networkId == client.networkId && other.sidecarId == subjectId {
+				clientIds[other.clientId] = true
+			}
+		}
+		// children, and theirs: a forwarding client's window clients among them
+		for grown := true; grown; {
+			grown = false
+			for _, other := range self.bearerClients {
+				if clientIds[other.sourceClientId] && !clientIds[other.clientId] {
+					clientIds[other.clientId] = true
+					grown = true
+				}
+			}
+		}
+		removed := make([]sidecar.Id, 0, len(clientIds))
+		for clientId := range clientIds {
+			removed = append(removed, clientId)
+		}
+		return removed
+	}()
+	if removed == nil {
+		return "The removal names no sidecar of the network."
+	}
+	for _, clientId := range removed {
+		self.RemoveClient(clientId)
+	}
+	return ""
 }
 
 // POST /sidecar/bind's body and answer (plan-CORE-binding-wire #6).
