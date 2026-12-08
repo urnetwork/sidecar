@@ -2,7 +2,8 @@
 
 package sidecar
 
-// McpSkillScope is the daemon's local home, state directory and instance for skill instructions.
+// The daemon's local home, state directory and instance, the scope whose seals the MCP server's skill instructions
+// read.
 func (self *Daemon) McpSkillScope() (home string, stateDirectory string, instance string) {
 	return self.home(), self.settings.StateDirectory, self.settings.Instance
 }

@@ -10,9 +10,11 @@ import (
 
 // §16.4's bounds on one MCP session.
 type SidecarMcpSettings struct {
-	// The standalone installed-skill paragraph and the full instructions with claims (§16.4).
+	// Characters of the installed-skill paragraph that opens the instructions and stands alone, whole sentences
+	// within it (§16.4; DESIGN-COMPUTE §20.9): 512.
 	InstructionsHeadCharCount int
-	InstructionsCharCount     int
+	// Characters of the whole instructions, that paragraph and the claims text after it (§16.4): 2,048.
+	InstructionsCharCount int
 	// Calls in flight a session: 8.
 	SessionCallCount int
 	// W calls a session may start: 20 a second, and burst 20, a reading, since §16.4 states none.
