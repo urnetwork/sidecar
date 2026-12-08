@@ -36,8 +36,33 @@ func testCatalogCheckedRead(t *testing.T, provider ComputeProviderId, models ...
 	return read
 }
 
+// Every TEE provider's production gate passing for a year past the clock's start, as a deployment's verified gates
+// answer once the provider's gate passes.
+func testCatalogTeeGatesPass(context.Context, *sidecar.ComputePolicy, *sidecar.ComputePolicyProvider) time.Time {
+	return sidecartest.DefaultClockStart().Add(365 * 24 * time.Hour)
+}
+
+// A catalog job over policy whose TEE providers' production gates pass (testCatalogTeeGatesPass).
+func newTestCatalogTeeJob(t testing.TB, policy *sidecar.ComputePolicy, sections []*computeCatalogSection) *testCatalogJob {
+	job := newTestCatalogJob(t, policy, sections)
+	job.job.args.TeeEligibility = testCatalogTeeGatesPass
+	return job
+}
+
+// The synthetic TEE policy, its provider renamed to testCatalogTeeProvider and pinning one model, changed by change and
+// signed under the production namespace with a synthetic release key, verified at at.
 func testCatalogVerifiedTeePolicy(t *testing.T, at time.Time, change func(*sidecar.ComputePolicy, *sidecar.ComputePolicyProvider)) *sidecar.ComputePolicy {
 	t.Helper()
+	return testCatalogSignedTeePolicy(t, at, false, change)
+}
+
+// testCatalogVerifiedTeePolicy's policy, signed under the staging namespace where staging is set.
+func testCatalogSignedTeePolicy(t *testing.T, at time.Time, staging bool, change func(*sidecar.ComputePolicy, *sidecar.ComputePolicyProvider)) *sidecar.ComputePolicy {
+	t.Helper()
+	namespace := sidecar.ComputePolicyNamespace
+	if staging {
+		namespace = sidecar.ComputePolicyStagingNamespace
+	}
 	fixture, err := os.ReadFile("../testdata/attest/policy/policy.json")
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +113,7 @@ func testCatalogVerifiedTeePolicy(t *testing.T, at time.Time, change func(*sidec
 		Key:             key.PublicKey(),
 		CertType:        ssh.UserCert,
 		KeyId:           "broker-catalog-test",
-		ValidPrincipals: []string{sidecar.ComputePolicyNamespace},
+		ValidPrincipals: []string{namespace},
 		ValidAfter:      uint64(at.Add(-time.Hour).Unix()),
 		ValidBefore:     uint64(at.Add(24 * time.Hour).Unix()),
 	}
@@ -99,11 +124,12 @@ func testCatalogVerifiedTeePolicy(t *testing.T, at time.Time, change func(*sidec
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := sidecar.ComputeSshsigSign(rand.Reader, signer, sidecar.ComputePolicyNamespace, document)
+	signature, err := sidecar.ComputeSshsigSign(rand.Reader, signer, namespace, document)
 	if err != nil {
 		t.Fatal(err)
 	}
 	verifier := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{
+		Staging:     staging,
 		ReleaseKeys: []ssh.PublicKey{release.PublicKey()},
 		Clock:       sidecartest.NewFakeClock(at),
 	})
@@ -116,17 +142,25 @@ func testCatalogVerifiedTeePolicy(t *testing.T, at time.Time, change func(*sidec
 
 func TestCatalogTeeBuildRequiresVerifiedCoverage(t *testing.T) {
 	at := sidecartest.DefaultClockStart()
+	promiseA1 := func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
+		p.Label = sidecar.ComputeLabelA1
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(*sidecar.ComputePolicy, *sidecar.ComputePolicyProvider)
 		input  sidecar.ComputeLabel
 		id     string
 		want   sidecar.ComputeLabel
+		// the adapter reports its serving code unmeasured whatever its label
+		unmeasured bool
+		// the fixed reason a refused row is logged under, computeCatalogTeePolicyReason where empty
+		reason string
 	}{
 		{name: "AP disclosure from policy", input: sidecar.ComputeLabelA1, want: sidecar.ComputeLabelAp},
-		{name: "A1 from policy", input: sidecar.ComputeLabelAp, want: sidecar.ComputeLabelA1, change: func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
-			p.Label = sidecar.ComputeLabelA1
-		}},
+		{name: "A1 from policy", input: sidecar.ComputeLabelA1, want: sidecar.ComputeLabelA1, change: promiseA1},
+		{name: "A1 promised over an AP offer", input: sidecar.ComputeLabelAp, change: promiseA1, reason: computeCatalogTeeIsolationReason},
+		{name: "A1 promised over unmeasured serving code", input: sidecar.ComputeLabelA1, unmeasured: true, change: promiseA1,
+			reason: computeCatalogTeeIsolationReason},
 		{name: "exact upstream id", id: "PINNED_MODEL"},
 		{name: "exact model part", change: func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
 			p.Models[0].Model = "different-model"
@@ -155,13 +189,13 @@ func TestCatalogTeeBuildRequiresVerifiedCoverage(t *testing.T) {
 		{name: "unsigned fields"},
 		{name: "no policy"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func() {
 			policy := testCatalogVerifiedTeePolicy(t, at, tc.change)
 			switch tc.name {
 			case "unsigned fields":
 				var unsigned sidecar.ComputePolicy
 				if err := json.Unmarshal(policy.Document(), &unsigned); err != nil {
-					t.Fatal(err)
+					t.Fatalf("%s: %v", tc.name, err)
 				}
 				policy = &unsigned
 			case "no policy":
@@ -176,32 +210,36 @@ func TestCatalogTeeBuildRequiresVerifiedCoverage(t *testing.T) {
 				input = sidecar.ComputeLabelAp
 			}
 			model := testCatalogProviderModel(id, input, 1, 2, 1)
-			model.ServingCodeUnmeasured = input == sidecar.ComputeLabelAp
-			job := newTestCatalogJob(t, policy, nil)
+			model.ServingCodeUnmeasured = input == sidecar.ComputeLabelAp || tc.unmeasured
+			job := newTestCatalogTeeJob(t, policy, nil)
 			job.run(testCatalogCheckedRead(t, testCatalogTeeProvider, model),
 				testCatalogCheckedRead(t, ComputeProviderIdSaygm, testCatalogProviderModel("plain-model", sidecar.ComputeLabelNone, 1, 2, 1)))
 			answer := job.store.newest(t).Answer
 			if direct := testCatalogModel(answer, string(ComputeProviderIdSaygm), "plain-model"); direct == nil ||
 				direct.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT {
-				t.Fatal("the direct control disappeared")
+				t.Fatalf("%s: the direct control disappeared", tc.name)
 			}
 			row := testCatalogModel(answer, string(testCatalogTeeProvider), testCatalogTeePart)
 			if tc.want == "" {
 				if row != nil || len(answer.GetModels()) != 1 {
-					t.Fatal("published a model without current verified coverage")
+					t.Fatalf("%s: published a model without current verified coverage", tc.name)
+				}
+				reason := tc.reason
+				if reason == "" {
+					reason = computeCatalogTeePolicyReason
 				}
 				log := job.log.text()
-				if !strings.Contains(log, computeCatalogTeePolicyReason) || strings.Contains(log, id) {
-					t.Fatal("the refusal did not use the fixed reason")
+				if !strings.Contains(log, reason) || strings.Contains(log, id) {
+					t.Fatalf("%s: the refusal did not use the fixed reason", tc.name)
 				}
 				return
 			}
 			if row == nil || row.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE ||
 				row.GetProviderModelId() != id || row.GetLabel() != string(tc.want) ||
 				row.GetServingCodeUnmeasured() != (tc.want == sidecar.ComputeLabelAp) {
-				t.Fatal("published TEE metadata differs from the signed policy")
+				t.Fatalf("%s: published TEE metadata differs from the signed policy", tc.name)
 			}
-		})
+		}()
 	}
 }
 
@@ -228,7 +266,7 @@ func TestCatalogTeeSuppressesContradictoryDirectRows(t *testing.T) {
 		// The stored rows of the newly verified TEE provider are ineligible even when its adapter cannot read.
 		job.run(&computeProviderCatalogRead{Provider: testCatalogTeeProvider, Err: errors.New("synthetic read failed")}, direct)
 		// A fresh build reaches the same decision for an adapter's false direct labels.
-		fresh := newTestCatalogJob(t, policy, nil)
+		fresh := newTestCatalogTeeJob(t, policy, nil)
 		fresh.run(read, direct)
 		for _, checked := range []*testCatalogJob{job, fresh} {
 			answer := checked.store.newest(t).Answer
@@ -258,13 +296,13 @@ func TestCatalogTeePrunesFailedReadsAgainstCurrentPolicy(t *testing.T) {
 		}},
 		{name: "policy unavailable"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func() {
 			at := sidecartest.DefaultClockStart()
 			policy := testCatalogVerifiedTeePolicy(t, at, nil)
 			sections := []*computeCatalogSection{{name: "search", build: func(context.Context, *ComputeCatalogSectionArgs) ([]byte, error) {
 				return []byte("synthetic search section"), nil
 			}}}
-			job := newTestCatalogJob(t, policy, sections)
+			job := newTestCatalogTeeJob(t, policy, sections)
 			calls := 0
 			job.job.args.Policy = func() *sidecar.ComputePolicy {
 				calls++
@@ -277,12 +315,12 @@ func TestCatalogTeePrunesFailedReadsAgainstCurrentPolicy(t *testing.T) {
 			job.run(testCatalogCheckedRead(t, testCatalogTeeProvider, tee), direct)
 			first := job.store.newest(t)
 			if len(first.Answer.GetModels()) != 2 || len(first.Answer.GetSections()) != 1 {
-				t.Fatal("missing starting TEE, direct or Search coverage")
+				t.Fatalf("%s: missing starting TEE, direct or Search coverage", tc.name)
 			}
 			job.clock.Advance(time.Hour)
 			job.run(failed, direct)
 			if same := job.store.newest(t); same.Version != first.Version || !proto.Equal(same.Answer, first.Answer) {
-				t.Fatal("a failed read discarded covered prices")
+				t.Fatalf("%s: a failed read discarded covered prices", tc.name)
 			}
 			job.clock.Advance(time.Hour)
 			policy = nil
@@ -295,7 +333,7 @@ func TestCatalogTeePrunesFailedReadsAgainstCurrentPolicy(t *testing.T) {
 			job.run(failed, direct)
 			versions, err := job.store.Newest(context.Background(), 2)
 			if err != nil || len(versions) != 2 {
-				t.Fatalf("missing previous and current versions: %v", err)
+				t.Fatalf("%s: missing previous and current versions: %v", tc.name, err)
 			}
 			newest := versions[0]
 			if newest.Version != first.Version+1 || !newest.PublishedTime.Equal(job.clock.Now()) ||
@@ -303,12 +341,12 @@ func TestCatalogTeePrunesFailedReadsAgainstCurrentPolicy(t *testing.T) {
 				!proto.Equal(testCatalogModel(newest.Answer, string(ComputeProviderIdSaygm), "plain-model"), testCatalogModel(first.Answer, string(ComputeProviderIdSaygm), "plain-model")) ||
 				len(newest.Answer.GetSections()) != 1 || !proto.Equal(newest.Answer.GetSections()[0], first.Answer.GetSections()[0]) ||
 				versions[1].Version != first.Version || !proto.Equal(versions[1].Answer, first.Answer) {
-				t.Fatal("the prune changed unrelated prices, Search or the previous version")
+				t.Fatalf("%s: the prune changed unrelated prices, Search or the previous version", tc.name)
 			}
 			if calls != 5 {
-				t.Fatalf("policy callback ran %d times for three runs and two publications", calls)
+				t.Fatalf("%s: policy callback ran %d times for three runs and two publications", tc.name, calls)
 			}
-		})
+		}()
 	}
 }
 
@@ -323,7 +361,7 @@ func TestCatalogTeeUsesPolicyTimeAfterReads(t *testing.T) {
 		sectionTime = args.Now
 		return []byte("synthetic search section"), nil
 	}}}
-	job := newTestCatalogJob(t, policy, sections)
+	job := newTestCatalogTeeJob(t, policy, sections)
 	readPrices := job.job.readPrices
 	job.job.readPrices = func(ctx context.Context, now time.Time) ([]*computeProviderCatalogRead, error) {
 		if !now.Equal(at) {
@@ -347,7 +385,7 @@ func TestCatalogTeePruneDropsAdapterKindChanges(t *testing.T) {
 	policy := testCatalogVerifiedTeePolicy(t, sidecartest.DefaultClockStart(), func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
 		p.Models = append(p.Models, &sidecar.ComputePolicyModel{Model: "steady-model", ProviderModelId: steadyTeeId})
 	})
-	job := newTestCatalogJob(t, policy, nil)
+	job := newTestCatalogTeeJob(t, policy, nil)
 	steadyDirect := testCatalogProviderModel("steady-direct", sidecar.ComputeLabelNone, 1, 2, 1)
 	job.run(testCatalogCheckedRead(t, testCatalogTeeProvider,
 		testCatalogProviderModel(testCatalogTeeId, sidecar.ComputeLabelAp, 1, 2, 1),
@@ -388,7 +426,7 @@ func TestCatalogTeeBuildRedactsWithheldModelNames(t *testing.T) {
 	const malformedId = "%^&()"
 	const directId = "Direct_Debug"
 	policy := testCatalogVerifiedTeePolicy(t, sidecartest.DefaultClockStart(), nil)
-	job := newTestCatalogJob(t, policy, nil)
+	job := newTestCatalogTeeJob(t, policy, nil)
 	known := testCatalogCheckedRead(t, testCatalogTeeProvider,
 		testCatalogProviderModel(knownId, sidecar.ComputeLabelNone, 1, 2, 1),
 		testCatalogProviderModel("known-private", sidecar.ComputeLabelNone, 1, 2, 1))
@@ -410,7 +448,7 @@ func TestCatalogTeeBuildRedactsWithheldModelNames(t *testing.T) {
 	}
 
 	// A provider-wide normalization refusal also withholds its slug.
-	bounded := newTestCatalogJob(t, policy, nil)
+	bounded := newTestCatalogTeeJob(t, policy, nil)
 	settings := *bounded.job.inferSettings
 	settings.ProviderModelIdMaxCount = 1
 	bounded.job.inferSettings = &settings
@@ -428,7 +466,7 @@ func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 		{name: "revocation after build"},
 		{name: "expiry after build", expiry: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func() {
 			at := sidecartest.DefaultClockStart()
 			expires := at.Add(time.Minute)
 			policy := testCatalogVerifiedTeePolicy(t, at, func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
@@ -451,14 +489,14 @@ func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 			const section = "synthetic search section"
 			sections := []*computeCatalogSection{{name: "search", build: func(_ context.Context, args *ComputeCatalogSectionArgs) ([]byte, error) {
 				if !args.Now.Equal(at) {
-					t.Fatal("section time differs from the price read")
+					t.Fatalf("%s: section time differs from the price read", tc.name)
 				}
 				if !sidecartest.HooksLinked {
 					change()
 				}
 				return []byte(section), nil
 			}}}
-			job = newTestCatalogJob(t, policy, sections)
+			job = newTestCatalogTeeJob(t, policy, sections)
 			calls := 0
 			job.job.args.Policy = func() *sidecar.ComputePolicy {
 				calls++
@@ -471,7 +509,7 @@ func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 					}
 				})
 				if err != nil {
-					t.Fatal(err)
+					t.Fatalf("%s: %v", tc.name, err)
 				}
 				defer remove()
 			}
@@ -480,13 +518,13 @@ func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 			version := job.store.newest(t)
 			answer := version.Answer
 			if !changed || calls != 2 || len(answer.GetModels()) != 1 || testCatalogModel(answer, string(ComputeProviderIdSaygm), "plain-model") == nil {
-				t.Fatal("publication missed the final policy or clock sample")
+				t.Fatalf("%s: publication missed the final policy or clock sample", tc.name)
 			}
 			if !version.PublishedTime.Equal(at) || !version.ExposureTime.Equal(at) || answer.GetPublishedMs() != at.UnixMilli() ||
 				len(answer.GetSections()) != 1 || string(answer.GetSections()[0].GetBody()) != section {
-				t.Fatal("publication changed the original price times or Search section")
+				t.Fatalf("%s: publication changed the original price times or Search section", tc.name)
 			}
-		})
+		}()
 	}
 }
 
@@ -506,7 +544,7 @@ func TestCatalogTeeFailedRebuildPublishesOnlySafeRemovals(t *testing.T) {
 		policy = revoked
 		return []byte("replacement search prices"), nil
 	}}}
-	job := newTestCatalogJob(t, policy, sections)
+	job := newTestCatalogTeeJob(t, policy, sections)
 	job.job.args.Policy = func() *sidecar.ComputePolicy { return policy }
 	settings := *job.job.settings
 	settings.CatalogRebuildInterval = time.Minute
@@ -554,7 +592,7 @@ func TestCatalogTeeRouteFiltersCachedAndStoredReplies(t *testing.T) {
 		{name: "profile expires during policy callback", expiry: true},
 		{name: "no current policy", missing: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func() {
 			at := sidecartest.DefaultClockStart()
 			expires := at.Add(5 * time.Second)
 			policy := testCatalogVerifiedTeePolicy(t, at, func(_ *sidecar.ComputePolicy, p *sidecar.ComputePolicyProvider) {
@@ -567,7 +605,7 @@ func TestCatalogTeeRouteFiltersCachedAndStoredReplies(t *testing.T) {
 			sections := []*computeCatalogSection{{name: "search", build: func(context.Context, *ComputeCatalogSectionArgs) ([]byte, error) {
 				return []byte("synthetic search prices"), nil
 			}}}
-			job := newTestCatalogJob(t, policy, sections)
+			job := newTestCatalogTeeJob(t, policy, sections)
 			job.run(testCatalogCheckedRead(t, testCatalogTeeProvider, testCatalogProviderModel(testCatalogTeeId, sidecar.ComputeLabelAp, 1, 2, 1)),
 				testCatalogCheckedRead(t, ComputeProviderIdSaygm, testCatalogProviderModel("plain-model", sidecar.ComputeLabelNone, 1, 2, 1)))
 			stored := job.store.newest(t)
@@ -584,21 +622,22 @@ func TestCatalogTeeRouteFiltersCachedAndStoredReplies(t *testing.T) {
 					}
 				},
 			})
+			fixture.engine.SetCatalogTeeEligibility(testCatalogTeeGatesPass)
 			get := func() *protocol.InferCatalogAnswer {
 				t.Helper()
 				response := fixture.serve(http.MethodGet, "/v1/catalog", fixture.token(), "", nil)
 				if response.Code != http.StatusOK {
-					t.Fatalf("catalog answered %d", response.Code)
+					t.Fatalf("%s: catalog answered %d", tc.name, response.Code)
 				}
 				answer := &protocol.InferCatalogAnswer{}
 				if err := proto.Unmarshal(response.Body.Bytes(), answer); err != nil {
-					t.Fatal(err)
+					t.Fatalf("%s: %v", tc.name, err)
 				}
 				return answer
 			}
 			warm := get()
 			if len(warm.GetModels()) != 2 || testCatalogModel(warm, string(testCatalogTeeProvider), testCatalogTeePart) == nil || len(warm.GetSections()) != 1 {
-				t.Fatal("the initial GET did not include covered TEE, Direct and Search")
+				t.Fatalf("%s: the initial GET did not include covered TEE, Direct and Search", tc.name)
 			}
 			readCount := func() int {
 				job.store.stateLock.Lock()
@@ -612,11 +651,11 @@ func TestCatalogTeeRouteFiltersCachedAndStoredReplies(t *testing.T) {
 					answer.GetBrokerTimeMs() != fixture.clock.Now().UnixMilli() || direct == nil ||
 					len(answer.GetModels()) != 1 || !proto.Equal(answer.GetModels()[0], direct) ||
 					len(answer.GetSections()) != 1 || !proto.Equal(answer.GetSections()[0], warm.GetSections()[0]) {
-					t.Fatal("the GET must only omit the uncovered TEE row and set the current reply time")
+					t.Fatalf("%s: the GET must only omit the uncovered TEE row and set the current reply time", tc.name)
 				}
 				raw, refusal := fixture.engine.computeCatalogAt(context.Background(), stored.Version)
 				if refusal != nil || !proto.Equal(raw.Answer, stored.Answer) {
-					t.Fatal("filtering a GET changed the immutable cached pricing version")
+					t.Fatalf("%s: filtering a GET changed the immutable cached pricing version", tc.name)
 				}
 			}
 			before := readCount()
@@ -631,13 +670,13 @@ func TestCatalogTeeRouteFiltersCachedAndStoredReplies(t *testing.T) {
 			checkFiltered(get())
 			duringRead = nil
 			if readCount() != before {
-				t.Fatal("the warm-cache control unexpectedly read the store")
+				t.Fatalf("%s: the warm-cache control unexpectedly read the store", tc.name)
 			}
 			fixture.clock.Advance(DefaultComputeBrokerSettings().CatalogCacheMaxAge)
 			checkFiltered(get())
 			if readCount() != before+1 || !proto.Equal(job.store.newest(t).Answer, stored.Answer) {
-				t.Fatal("the reloaded answer did not preserve the stored pricing version")
+				t.Fatalf("%s: the reloaded answer did not preserve the stored pricing version", tc.name)
 			}
-		})
+		}()
 	}
 }
