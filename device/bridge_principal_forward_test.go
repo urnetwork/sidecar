@@ -28,15 +28,15 @@ func forwardTestDelegationId(seed byte) []byte {
 	return bytes.Repeat([]byte{0xFD, seed}, sha256.Size/2)
 }
 
-func forwardTestKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xFE, seed}, ed25519.SeedSize/2))
+func forwardTestKey(seed byte) *bridge.SigningSeamKey {
+	return principalSeamKey(bytes.Repeat([]byte{0xFE, seed}, bridge.SigningSeedByteCount/2))
 }
 
 // Lists each of the state's identities' forwarding Delegation live, as the compiler fills them.
 func forwardTestIdentities(identities []*bridge.BridgeIdentity, fixture *sidecartest.BridgeRulesFixture) {
 	for i, subject := range fixture.Subjects {
 		identities[i].ForwardDelegationId = forwardTestDelegationId(subject.Sidecar)
-		identities[i].ForwardPublicKey = forwardTestKey(subject.Sidecar).Public().(ed25519.PublicKey)
+		identities[i].ForwardPublicKey = forwardTestKey(subject.Sidecar).PublicKey()
 	}
 }
 
@@ -53,9 +53,9 @@ func newForwardEgressTest(t *testing.T) *egressTest {
 func forwardTestSign(
 	t *testing.T,
 	delegation *bridge.WindowDelegation,
-	key ed25519.PrivateKey,
+	key *bridge.SigningSeamKey,
 	delegationId []byte,
-	keyIdOf ed25519.PublicKey,
+	keyIdOf []byte,
 	signedType bridge.SignedType,
 ) []byte {
 	t.Helper()
@@ -63,12 +63,12 @@ func forwardTestSign(
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyId := sha256.Sum256(keyIdOf)
+	keyId := bridge.SigningPublicKeyHash(keyIdOf)
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  delegationId,
 		KeyId:     keyId[:],
-		Signature: ed25519.Sign(key, bridge.SignedBytes(bridge.SignedPurposeWindowDelegation, signedType, body)),
+		Signature: key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
 	})
 	if err != nil {
@@ -81,7 +81,7 @@ func forwardTestSign(
 func forwardTestSigned(t *testing.T, delegation *bridge.WindowDelegation) []byte {
 	t.Helper()
 	key := forwardTestKey(egressTestUntagged)
-	return forwardTestSign(t, delegation, key, forwardTestDelegationId(egressTestUntagged), key.Public().(ed25519.PublicKey),
+	return forwardTestSign(t, delegation, key, forwardTestDelegationId(egressTestUntagged), key.PublicKey(),
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION)
 }
 
@@ -133,7 +133,7 @@ func TestVerifyPrincipalAdmitsAForwardingKeyDelegation(t *testing.T) {
 // the twin that passes.
 func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 	subjectKey := forwardTestKey(egressTestUntagged)
-	subjectPublicKey := subjectKey.Public().(ed25519.PublicKey)
+	subjectPublicKey := subjectKey.PublicKey()
 	subjectDelegationId := forwardTestDelegationId(egressTestUntagged)
 	otherKey := forwardTestKey(egressTestTagged)
 	otherDelegationId := forwardTestDelegationId(egressTestTagged)
@@ -153,7 +153,7 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 	}{
 		{name: "another sidecar's forwarding key", mutate: func(contract *principalTestContract, test *egressTest) {
 			contract.delegation = forwardTestSign(t, principalTestDelegation(), otherKey, otherDelegationId,
-				otherKey.Public().(ed25519.PublicKey), bridge.SignedType_SIGNED_WINDOW_DELEGATION)
+				otherKey.PublicKey(), bridge.SignedType_SIGNED_WINDOW_DELEGATION)
 		}},
 		{name: "another sidecar's forwarding key under the subject's Delegation", mutate: func(contract *principalTestContract, test *egressTest) {
 			contract.delegation = forwardTestSign(t, principalTestDelegation(), otherKey, subjectDelegationId, subjectPublicKey,
@@ -161,7 +161,7 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 		}},
 		{name: "a superseded one: the state lists a newer Delegation", mutate: func(contract *principalTestContract, test *egressTest) {
 			test.input.BridgeState.Identities[0].ForwardDelegationId = newerDelegationId
-			test.input.BridgeState.Identities[0].ForwardPublicKey = forwardTestKey(0x55).Public().(ed25519.PublicKey)
+			test.input.BridgeState.Identities[0].ForwardPublicKey = forwardTestKey(0x55).PublicKey()
 			test.republish()
 		}},
 		{name: "a superseded one: the overlay holds the supersession", mutate: func(contract *principalTestContract, test *egressTest) {
@@ -191,7 +191,7 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 		}},
 		{name: "a key id of another key", mutate: func(contract *principalTestContract, test *egressTest) {
 			contract.delegation = forwardTestSign(t, principalTestDelegation(), subjectKey, subjectDelegationId,
-				otherKey.Public().(ed25519.PublicKey), bridge.SignedType_SIGNED_WINDOW_DELEGATION)
+				otherKey.PublicKey(), bridge.SignedType_SIGNED_WINDOW_DELEGATION)
 		}},
 		{name: "a forwarding key of the wrong length in the state", mutate: func(contract *principalTestContract, test *egressTest) {
 			test.input.BridgeState.Identities[0].ForwardPublicKey = subjectPublicKey[:16]
@@ -212,7 +212,7 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 			test.republish()
 		}},
 		{name: "another session key", mutate: func(contract *principalTestContract, test *egressTest) {
-			contract.sessionKey = principalTestOtherKey.Public().(ed25519.PublicKey)
+			contract.sessionKey = principalTestOtherClientKey.Public().(ed25519.PublicKey)
 		}},
 		{name: "a sealed subject the delegation's subject does not bind", mutate: func(contract *principalTestContract, test *egressTest) {
 			contract.sealedSubject = sidecartest.BridgeFixtureClientId(egressTestTagged)
@@ -443,8 +443,8 @@ func TestFs38ForgedForwardingDelegationOpensNoSockets(t *testing.T) {
 	test := newForwardEgressTest(t)
 	nat := newPrincipalTestNat(test.policy)
 	operatorKey := principalTestOtherKey
-	operatorPublicKey := operatorKey.Public().(ed25519.PublicKey)
-	subjectPublicKey := forwardTestKey(egressTestUntagged).Public().(ed25519.PublicKey)
+	operatorPublicKey := operatorKey.PublicKey()
+	subjectPublicKey := forwardTestKey(egressTestUntagged).PublicKey()
 	subjectDelegationId := forwardTestDelegationId(egressTestUntagged)
 	madeUpDelegationId := bytes.Repeat([]byte{0xAB}, sha256.Size)
 	supersededKey := forwardTestKey(0x66)
@@ -456,7 +456,7 @@ func TestFs38ForgedForwardingDelegationOpensNoSockets(t *testing.T) {
 		principalTestContractOf(3, forwardTestSign(t, principalTestDelegation(), operatorKey, madeUpDelegationId, operatorPublicKey,
 			bridge.SignedType_SIGNED_WINDOW_DELEGATION)),
 		principalTestContractOf(4, forwardTestSign(t, principalTestDelegation(), supersededKey, madeUpDelegationId,
-			supersededKey.Public().(ed25519.PublicKey), bridge.SignedType_SIGNED_WINDOW_DELEGATION)),
+			supersededKey.PublicKey(), bridge.SignedType_SIGNED_WINDOW_DELEGATION)),
 		// the operator's key under the subject's sidecar_id, as an identity key would sign
 		principalTestContractOf(5, principalTestSign(t, principalTestDelegation(), operatorKey, bridge.SignedType_SIGNED_WINDOW_DELEGATION)),
 	}

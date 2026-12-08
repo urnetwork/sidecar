@@ -21,7 +21,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"slices"
 
@@ -140,7 +139,7 @@ func (self *bridgeCompiler) shareEntries(find func(prefix bridgePrefix) *bridgeC
 		hostId, hostErr := IdFromBytes(body.GetHost())
 		sharingNetworkId, networkErr := IdFromBytes(body.GetSharingNetworkId())
 		hostKey := body.GetHostIdentityPublicKey()
-		if shareErr != nil || hostErr != nil || networkErr != nil || sharingNetworkId == networkId || len(hostKey) != ed25519.PublicKeySize {
+		if shareErr != nil || hostErr != nil || networkErr != nil || sharingNetworkId == networkId || len(hostKey) != bridge.SigningPublicKeyByteCount {
 			// an alias that names no host of another network under a key a link can check routes nothing
 			continue
 		}
