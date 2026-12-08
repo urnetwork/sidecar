@@ -664,7 +664,7 @@ func TestWitnessBoundSpoolsCapture(t *testing.T) {
 				return &bridge.Signed{
 					Body:      bytes.Clone(body),
 					SignerId:  agentId.Bytes(),
-					Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+					Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body),
 					Type:      uint32(signedType),
 				}, nil
 			},

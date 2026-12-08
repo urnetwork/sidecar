@@ -71,7 +71,15 @@ func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
 	if repo == nil {
 		return false, fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
 	}
-	return aclRepoKindOwnerBound(repo.GetKind()) && !slices.Contains(state.RepoWriters(repoId), self.args.Identity().SidecarId), nil
+	if !aclRepoKindOwnerBound(repo.GetKind()) {
+		return false, nil
+	}
+	writers := state.RepoWriters(repoId)
+	identity := self.args.Identity()
+	if identity == nil {
+		return false, ErrEvsNoConfig
+	}
+	return !slices.Contains(writers, identity.SidecarId), nil
 }
 
 // What a read's receipt says of it beside its objects: §16.8's ReadBody purpose, and the run whose taint the receipt

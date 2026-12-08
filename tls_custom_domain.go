@@ -233,7 +233,7 @@ func TlsCustomKeyFilePath(domain string) string {
 	return tlsCustomKeyFilePathPrefix + domain + tlsCustomKeyFilePathSuffix
 }
 
-// Reads a key file, refusing one of another format or domain, or whose keys are not P-256 PKCS #8.
+// Reads a key file, refusing one of another format or domain, or whose keys are not P-384 PKCS #8.
 func ParseTlsCustomKeyFile(data []byte, domain string) (*TlsCustomKeyFile, error) {
 	file := &TlsCustomKeyFile{}
 	if err := json.Unmarshal(data, file); err != nil {
@@ -261,23 +261,23 @@ func (self *TlsCustomKeyFile) Marshal() ([]byte, error) {
 	return json.Marshal(self)
 }
 
-// A P-256 key from PKCS #8 DER.
+// A P-384 key from PKCS #8 DER (D-TLS-17).
 func tlsCustomParseKey(der []byte) (*ecdsa.PrivateKey, error) {
 	parsed, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
 		return nil, errors.New("an account key that is not PKCS #8")
 	}
 	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || key.Curve != elliptic.P256() {
-		return nil, errors.New("an account key that is not P-256")
+	if !ok || key.Curve != elliptic.P384() {
+		return nil, errors.New("an account key that is not P-384")
 	}
 	testHookSecret("tls_custom_account_key", der)
 	return key, nil
 }
 
-// A new P-256 account key in PKCS #8 DER.
+// A new P-384 account key in PKCS #8 DER (D-TLS-17).
 func NewTlsCustomAccountKey() ([]byte, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,8 @@ func NewTlsCustomAccountKey() ([]byte, error) {
 	return der, nil
 }
 
-// RFC 7638's SHA-256 thumbprint of a P-256 key's public JWK: a public value.
+// RFC 7638's SHA-256 thumbprint of an EC key's public JWK, its crv the curve's name (P-384 for an account key): a
+// public value.
 func TlsCustomKeyThumbprint(publicKey *ecdsa.PublicKey) []byte {
 	pad := func(value *big.Int) string {
 		bytes := make([]byte, (publicKey.Curve.Params().BitSize+7)/8)
@@ -297,7 +298,7 @@ func TlsCustomKeyThumbprint(publicKey *ecdsa.PublicKey) []byte {
 		return base64.RawURLEncoding.EncodeToString(bytes)
 	}
 	// the required members in lexicographic order, no whitespace (RFC 7638 §3.2)
-	jwk := `{"crv":"P-256","kty":"EC","x":"` + pad(publicKey.X) + `","y":"` + pad(publicKey.Y) + `"}`
+	jwk := `{"crv":"` + publicKey.Curve.Params().Name + `","kty":"EC","x":"` + pad(publicKey.X) + `","y":"` + pad(publicKey.Y) + `"}`
 	thumbprint := sha256.Sum256([]byte(jwk))
 	return thumbprint[:]
 }
@@ -388,7 +389,7 @@ type TlsCustomSettings struct {
 	AriRefreshInterval time.Duration
 	// A kill deactivates and reads the order again at most this many times.
 	DeactivateTryCount int
-	// The longest key file a read takes from a secret repo: 16 KiB, far past a file's two P-256 keys in base64. A
+	// The longest key file a read takes from a secret repo: 16 KiB, far past a file's two P-384 keys in base64. A
 	// longer one is a key file this desktop cannot read.
 	KeyFileMaxByteCount int
 	// The ACME profile every order names: tlsserver's 45 days and 7 h authorization reuse (A1, A2).
@@ -559,15 +560,14 @@ func (self *TlsCustomDomainOrderer) challengePath(ctx context.Context, account *
 
 // 17.2.7's step 3: the row checked against this desktop's own verified config, trusting nothing the server said:
 // the attestation verifies for a device holding a publish grant on the host's owner; the CSR is self-signed by the
-// attested P-256 key and names exactly one dNSName, a canonical name under the account's domain and under no root.
+// attested P-384 key and names exactly one dNSName, a canonical name under the account's domain and under no root.
 // The failure's custom reason, "" when the row checks.
 func (self *TlsCustomDomainOrderer) checkRow(account *TlsCustomAccount, row *TlsCertRecord) string {
 	csr, err := x509.ParseCertificateRequest(row.Csr)
 	if err != nil || csr.CheckSignature() != nil || len(csr.DNSNames) != 1 || 0 < len(csr.IPAddresses) || 0 < len(csr.EmailAddresses) || 0 < len(csr.URIs) {
 		return TlsCustomReasonCsr
 	}
-	publicKey, ok := csr.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
+	if !TlsKeyIsP384(csr.PublicKey) {
 		return TlsCustomReasonCsr
 	}
 	host := csr.DNSNames[0]
@@ -1339,7 +1339,7 @@ func (self *TlsCustomDomainOrderer) download(ctx context.Context, report *TlsCus
 }
 
 // The chain's check (17.2.7 step 6): the leaf's key is the CSR's, its names exactly the row's one name, not_after
-// ahead, each certificate signed by the next.
+// ahead, each certificate signed by the next, and every key and signature P-384, P-521 or RSA (TlsChainKeysAccepted).
 func (self *TlsCustomDomainOrderer) checkChain(row *TlsCertRecord, chainDer [][]byte) (*x509.Certificate, bool) {
 	if len(chainDer) == 0 {
 		return nil, false
@@ -1356,6 +1356,9 @@ func (self *TlsCustomDomainOrderer) checkChain(row *TlsCertRecord, chainDer [][]
 		if certificates[index].CheckSignatureFrom(certificates[index+1]) != nil {
 			return nil, false
 		}
+	}
+	if !TlsChainKeysAccepted(certificates) {
+		return nil, false
 	}
 	leaf := certificates[0]
 	csr, err := x509.ParseCertificateRequest(row.Csr)

@@ -239,7 +239,7 @@ func TestCertsAriRenewalSkipsTheNameBackoff(t *testing.T) {
 	}
 	rekeyed := *device
 	var err error
-	rekeyed.tlsKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rekeyed.tlsKey, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
