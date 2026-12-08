@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The app's account of whether a person can write to support, read from the release's switch and the support
-// client's sources. It reports contact with the service from the ordinary conversation read. Safe for concurrent use.
+// client's sources. It reports contact with the service from the ordinary conversation read. The state watch
+// (support_state_watch.go) reads it again at each change and tells an app's listeners. Safe for concurrent use.
 
 package sidecar
 
@@ -68,6 +69,7 @@ func (self *SupportClient) recordSupportReach(generation uint64, host string, re
 	if reach != self.reach {
 		self.reach = reach
 		self.stateObservationRevision += 1
+		self.markState()
 	}
 }
 
