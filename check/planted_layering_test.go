@@ -102,6 +102,32 @@ func TestLayeringFailsOnCliImportingAnEngine(t *testing.T) {
 	wantFindings(t, fixture.open().clientEngineImportFindings(t), "the client package cli imports @module@/gkmservice")
 }
 
+// D-REPO-10: cli's storage engines file links evs, its drop verifier and gkm, and nothing else does.
+func TestLayeringAllowsCliStorageEnginesAlone(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("evsservice/engine.go", "package evsservice\n")
+	fixture.write("evsservice/dropverify/verify.go", "package dropverify\n")
+	fixture.write("gkmservice/engine.go", "package gkmservice\n")
+	fixture.write("mailservice/engine.go", "package mailservice\n")
+	fixture.write("cli/storage_engines.go", "package main\n\nimport (\n\t_ \"@module@/evsservice\"\n\t_ \"@module@/evsservice/dropverify\"\n\t_ \"@module@/gkmservice\"\n\t_ \"@module@/mailservice\"\n)\n")
+	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/evsservice\"\n")
+	wantFindings(t, fixture.open().clientEngineImportFindings(t),
+		"cli/planted.go:3: the client package cli imports @module@/evsservice",
+		"cli/storage_engines.go:7: the client package cli imports @module@/mailservice")
+}
+
+// A cli leg links the storage engines through cli alone: one reached through another package is still a finding.
+func TestLayeringFailsOnACliLegLinkingAStorageEngineThroughAnotherPackage(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs("cli linux/amd64")
+	fixture.write("gkmservice/engine.go", "package gkmservice\n")
+	fixture.write("evsservice/engine.go", "package evsservice\n\nimport _ \"@module@/gkmservice\"\n")
+	fixture.write("mcp/mcp.go", "package mcp\n\nimport _ \"@module@/gkmservice\"\n")
+	fixture.write("cli/storage_engines.go", "package main\n\nimport _ \"@module@/evsservice\"\n")
+	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/mcp\"\n")
+	wantFindings(t, fixture.open().legEngineFindings(t), "cli linux/amd64 links @module@/gkmservice")
+}
+
 // §22.4's T2 hosts engines in sidecartest, and §4.4 lets a service reach a peer.
 func TestLayeringAllowsEnginesAndSidecartestToImportEngines(t *testing.T) {
 	fixture := newFixture(t)
