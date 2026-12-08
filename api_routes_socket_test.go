@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -154,5 +155,52 @@ func TestSocketRoutesSendNothingWithoutASocketsToken(t *testing.T) {
 	}
 	if presented := service.presented(); len(presented) != 0 {
 		t.Fatalf("sockets was called with %q", presented)
+	}
+}
+
+// A sockets service answering POST /socket/listeners with body, recording each request's path, body and bearer.
+type testSocketsListenersService struct {
+	body     string
+	requests []string
+	bearers  []string
+}
+
+func (self *testSocketsListenersService) RoundTrip(request *http.Request) (*http.Response, error) {
+	bodyBytes, _ := io.ReadAll(request.Body)
+	self.requests = append(self.requests, request.Method+" "+request.URL.Path+" "+string(bodyBytes))
+	self.bearers = append(self.bearers, request.Header.Get("Authorization"))
+	return syntheticResponse(request, 200, self.body, nil), nil
+}
+
+// POST /socket/listeners presents the sockets token with the name or token path and cursor as its body, hands back a
+// page's refusal as it came, refuses an answer with no list, and refuses args naming both or neither name form before
+// any call.
+func TestSocketListenersRouteSendsItsBody(t *testing.T) {
+	service := &testSocketsListenersService{body: `{"listeners":[],"cursor":"next"}`}
+	api, _ := newTestSocketsApi(t, service)
+	ctx := context.Background()
+	result, err := api.SocketListeners(ctx, &SocketListenersArgs{Name: SocketStoreName, Cursor: "c1"})
+	if err != nil || result.Cursor != "next" || result.Listeners == nil {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if len(service.requests) != 1 || service.requests[0] != `POST /socket/listeners {"name":"evs/store","cursor":"c1"}` ||
+		service.bearers[0] == "" || strings.Contains(service.bearers[0], "client") {
+		t.Fatalf("requests %q, bearers %q", service.requests, service.bearers)
+	}
+	service.body = `{"listeners":[],"error":{"code":"unavailable","retry_after_ms":20}}`
+	if result, err := api.SocketListeners(ctx, &SocketListenersArgs{NameToken: []byte{1}}); err != nil || result.Error == nil || result.Error.RetryAfterMs != 20 {
+		t.Fatalf("a refused page: %+v, %v", result, err)
+	}
+	service.body = `{}`
+	if _, err := api.SocketListeners(ctx, &SocketListenersArgs{Name: SocketStoreName}); !errors.Is(err, ErrSidecarApiReply) {
+		t.Fatalf("no list: %v", err)
+	}
+	for _, args := range []*SocketListenersArgs{nil, {}, {Name: SocketStoreName, NameToken: []byte{1}}} {
+		if _, err := api.SocketListeners(ctx, args); !errors.Is(err, ErrSidecarApiArgs) {
+			t.Fatalf("%+v: %v", args, err)
+		}
+	}
+	if len(service.requests) != 3 {
+		t.Fatalf("%d calls", len(service.requests))
 	}
 }
