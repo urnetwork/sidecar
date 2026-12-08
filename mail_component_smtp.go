@@ -26,6 +26,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Registers the desktop sender factory with the mail component.
@@ -105,7 +106,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 			return nil
 		}
 		key := device.facts.Row.GetIdentityPublicKey()
-		if len(key) != ed25519.PublicKeySize {
+		if len(key) != bridge.SigningPublicKeyByteCount {
 			return nil
 		}
 		return ed25519.PublicKey(bytes.Clone(key))

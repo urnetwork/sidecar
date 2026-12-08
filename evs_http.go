@@ -49,6 +49,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -321,6 +322,41 @@ type evsHttp struct {
 	forgetServiceToken EvsForgetServiceTokenFunction
 	settings           *EvsSettings
 	clock              Clock
+	// the store handle's endpoint where one was set (SetStoreEndpoint), which replaces the four fields above whole;
+	// nil sends as the fields say, as every hosted client did before the handle
+	endpoint atomic.Pointer[evsHttpEndpoint]
+}
+
+// One endpoint as a call takes it, read once per attempt so a swap is atomic.
+type evsHttpEndpoint struct {
+	baseUrl            string
+	transport          http.RoundTripper
+	serviceToken       EvsServiceTokenFunction
+	forgetServiceToken EvsForgetServiceTokenFunction
+	// no token is minted or sent and a 401 re-mints nothing (sidecar_store_handle.go)
+	peerAuthenticated bool
+}
+
+// Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
+func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
+	transport := endpoint.Transport
+	if !endpoint.PeerAuthenticated {
+		transport = wrapSidecarApiTransport(transport)
+	}
+	self.endpoint.Store(&evsHttpEndpoint{
+		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
+		peerAuthenticated: endpoint.PeerAuthenticated,
+	})
+}
+
+// The endpoint an attempt takes now.
+func (self *evsHttp) currentEndpoint() *evsHttpEndpoint {
+	if endpoint := self.endpoint.Load(); endpoint != nil {
+		return endpoint
+	}
+	return &evsHttpEndpoint{
+		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
+	}
 }
 
 // An id as a route's path and query name it: 32 lowercase hex characters with no dashes, as evs parses them and as
@@ -383,7 +419,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt += 1 {
 		response, err := self.sendOnce(ctx, call)
-		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed {
+		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed && !self.currentEndpoint().peerAuthenticated {
 			tokenRenewed = true
 			response, err = self.sendWithNewToken(ctx, call)
 		}
@@ -416,8 +452,8 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 // cannot be minted, as for a client, sidecar or member a rev/ object voids, whose exchange api refuses, ends the call
 // as the 401 did: ErrEvsUnauthorized, with the reason.
 func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*http.Response, error) {
-	if self.forgetServiceToken != nil {
-		self.forgetServiceToken(self.baseUrl, evsCallScopes(call))
+	if endpoint := self.currentEndpoint(); endpoint.forgetServiceToken != nil {
+		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
 	}
 	response, err := self.sendOnce(ctx, call)
 	if errors.Is(err, errEvsNoServiceToken) {
@@ -438,13 +474,18 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 			return nil, fmt.Errorf("evs %s: a body that does not marshal: %w", call.route, err)
 		}
 	}
-	token, err := self.serviceToken(ctx, self.baseUrl, evsCallScopes(call))
-	if err != nil {
-		return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
+	endpoint := self.currentEndpoint()
+	token := ""
+	if !endpoint.peerAuthenticated {
+		var err error
+		token, err = endpoint.serviceToken(ctx, endpoint.baseUrl, evsCallScopes(call))
+		if err != nil {
+			return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
+		}
 	}
 	callCtx, cancel := context.WithCancel(ctx)
 	stop := self.clock.AfterFunc(self.settings.RequestTimeout, cancel)
-	request, err := http.NewRequestWithContext(callCtx, call.method, self.baseUrl+call.path, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(callCtx, call.method, endpoint.baseUrl+call.path, bytes.NewReader(body))
 	if err != nil {
 		stop()
 		cancel()
@@ -471,7 +512,9 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 	case body != nil:
 		request.Header.Set("Content-Type", evsHttpContentType)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	if !endpoint.peerAuthenticated {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
 	if call.beforeSend != nil {
 		if err := call.beforeSend(); err != nil {
 			if raw != nil {
@@ -482,7 +525,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 			return nil, err
 		}
 	}
-	response, err := self.transport.RoundTrip(request)
+	response, err := endpoint.transport.RoundTrip(request)
 	if err != nil {
 		stop()
 		cancel()

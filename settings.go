@@ -1077,6 +1077,8 @@ type SidecarSocketSettings struct {
 	Forward *SidecarSocketForwardSettings
 	// ur share (§9.9, D-SOCK-16; socket_share.go).
 	Share *SidecarShareSettings
+	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
+	Listeners *SidecarSocketListenersSettings
 }
 
 // The daemon's socket forwards (§9.9; daemon_socket.go): a listen forward's local target, which sets serving, and the
@@ -1093,6 +1095,29 @@ type SidecarSocketForwardSettings struct {
 	ListPageMaxCount int
 	// The bytes one splice copies at a time in each direction: 32 KiB, io.Copy's own buffer.
 	SpliceBufferByteCount int
+}
+
+// The client's listeners list (§9.6, D-SOCK-22): its bounds and how long a sidecar's identity is kept. Every value is a
+// reading: §9 names the behavior and no number.
+type SidecarSocketListenersSettings struct {
+	// The most pages one listing reads: 64, so 65,536 listeners of one name at the service's 1,024 a page, each page
+	// one token of the caller's bucket, after which the listing says it stopped short.
+	PageMaxCount int
+	// The most sidecars one listing fetches an identity for: 1,024; an entry past it is dropped, since it cannot be
+	// checked.
+	IdentityMaxCount int
+	// How long a fetched identity serves later listings: 10 min, a service token's cache time, so a holder's
+	// rebinding or revocation is seen within it.
+	IdentityKeepTimeout time.Duration
+}
+
+// The defaults, a fresh value each call.
+func DefaultSidecarSocketListenersSettings() *SidecarSocketListenersSettings {
+	return &SidecarSocketListenersSettings{
+		PageMaxCount:        64,
+		IdentityMaxCount:    1024,
+		IdentityKeepTimeout: 10 * time.Minute,
+	}
 }
 
 // ur share (§9.9, D-SOCK-16; socket_share.go): what a share may be asked for, and the sharer's waits on a getter.
@@ -1150,6 +1175,7 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 			ChunkByteCount: 64 * 1024,
 			ResumeInterval: 30 * time.Second,
 		},
+		Listeners: DefaultSidecarSocketListenersSettings(),
 	}
 }
 
