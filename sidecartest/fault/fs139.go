@@ -202,12 +202,13 @@ func fs139Cache(net *Net, source sidecar.AclGateSource) (*sidecar.AclGateCache, 
 	return sidecar.NewAclGateCache(net.Context(), source, nil, settings), loads
 }
 
-// The next load's error, failing after a real-time bound only a broken cache reaches.
+// The next load's error, failing after a real-time bound only a broken cache reaches, lengthened by the process's time
+// factor so a loaded machine does not fail it (QD-1673).
 func fs139Wait(loads chan error) error {
 	select {
 	case err := <-loads:
 		return err
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		return errors.New("no load finished")
 	}
 }
