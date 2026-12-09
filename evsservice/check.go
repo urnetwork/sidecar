@@ -6,7 +6,8 @@
 //	b  here: the statement's repo, its signature by the token's sidecar and client under the identity
 //	   key the newest state admits, time_ms within 10 min (parts and seals 30), further ahead 429 TIME_AHEAD
 //	c  check_refs.go: repo/ active, the refs table (scope, ref kind, mode, owner, IMMUTABLE, creates-only refs, the
-//	   flags each ref kind takes), and the storage limit through QuotaGate
+//	   flags each ref kind takes), and the storage limit through QuotaGate, a downgrade's grace with it (a push to a
+//	   DEPOSIT ref in a repo the newest state projects as a mail repo is a mail deposit, D-MAIL-21)
 //	d  check_gate.go: §10.6's predicate against the newest state, and no pin below the head's
 //	e  check_cas.go: the path epoch, and creation while a mapper's block holds the ref
 //	f  check_cas.go: git mode b = v with no other live lease; file mode b >= v - 63 with C_b the history's
@@ -120,7 +121,8 @@ type PushView struct {
 	// built without one, takes the protocol's.
 	Now       time.Time
 	TimeBound time.Duration
-	// The newest verified authorization state evs holds for the repo's network; nil while it is not loaded.
+	// The newest verified authorization state evs holds for the repo's network; nil while it is not loaded. 5c
+	// classes a mail deposit (QuotaPush.MailDeposit) by the repo's kind and inbox projected here, none while nil.
 	Auth sidecar.GkmAuthView
 	// gen/<g>'s GenRotate for the push's group and generation, from evs's caches (§10); nil when evs holds none.
 	Generation *protocol.GenRotate
@@ -140,8 +142,8 @@ type PushView struct {
 	// Each reuse item's source as step 4 read it, in the payload's order.
 	Reuses []*ReuseRead
 
-	// The repo's network, whose storage limit and spent state count: what EvsAuthState.Repo gives, as the segment
-	// route reads it.
+	// The repo's network, whose storage limit, downgrade grace and spent state count: what EvsAuthState.Repo gives,
+	// as the segment route reads it.
 	NetworkId sidecar.Id
 	// The storage limit: QuotaGate. nil refuses 503, since no push may go unclassified.
 	Quota EvsQuotaChecker

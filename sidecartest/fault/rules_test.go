@@ -1050,7 +1050,7 @@ func TestTheRulesItemNamesTheCasesTheExplorerRunsOneSeedFor(t *testing.T) {
 			t.Errorf("%s has no T2 builder registered, so no schedule of it takes the short form", name)
 		}
 	}
-	if names := gateOneOrderCases(catalog, gateM2OutGate); !slices.Equal(names, []string{"FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118"}) {
+	if names := gateOneOrderCases(catalog, gateM2OutGate); !slices.Equal(names, []string{"FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118", "FS-136"}) {
 		t.Errorf("M2's exit names %v", names)
 	}
 	if names := gateOneOrderCases(catalog, gateM3OutGate); !slices.Equal(names, []string{"FS-27"}) {
