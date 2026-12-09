@@ -477,8 +477,9 @@ var gateM2Sweep = RegisterGateSweep(&GateSweep{
 
 // FS-136's evs legs (§20.7's downgrade row, §11.13.1's, D-QUOTA-19, D-MAIL-20, D-MAIL-21, D-EVS-80; owner decision
 // 816) on T2, registered here as the one grace track that edits this sweep (storage-grace-evs): its M2-out case's
-// builder is the read-only leg, and the lapse's mail a clause of it. Each runs evs's QuotaGate over the Net's fake Quota, whose over-limit list carries the grace
-// whatever enforce_sidecar_limits says, as api's does:
+// builder is the read-only leg, and the lapse's mail a clause of it. Each runs evs's QuotaGate over the Net's fake
+// Quota, whose over-limit list carries the grace whatever enforce_sidecar_limits says, as api's does, and checks after
+// every step that evs answers as that list stands (answersAsListed):
 //
 //   - "evs read-only": a lapse's, an unknown kind's and a chosen downgrade's grace each refuse a payload push, an
 //     ingest push, an outbox or sent copy and a segment upload with the grace's refusal, the switch off, while
@@ -583,6 +584,96 @@ func (self *fs136World) expectReadOnly(want *sidecar.QuotaRefusal) func(context.
 	}
 }
 
+// FS-136's evs invariant, checked after every step (the contract's rule 4): evs answers as api's over-limit list
+// stands at that moment, whatever enforce_sidecar_limits says, in the order storage, grace, spent. In a grace a payload
+// push and an ordinary segment upload are refused, the storage list's refusal first and the grace's after it, a row
+// with none still refusing (fails closed); a mail deposit and a mail repo's upload are the grace's mail rule's, a
+// lapse's (kind lapse or not yet known) taking them while MailRefusal is nil and a chosen downgrade's refusing them
+// with Refusal; and a DELETE and a re-seed upload pass. With the network on no list, each passes; a storage or spent
+// entry outside a grace is FS-47's to judge.
+func (self *fs136World) answersAsListed() Invariant {
+	return NewInvariant("FS-136 evs answers as api lists the grace", func(ctx context.Context, oracle *Oracle) error {
+		if self.gate == nil {
+			// evs has not started, so it has answered nothing
+			return nil
+		}
+		overLimit, err := oracle.Net.Fakes().Quota.OverLimit(ctx)
+		if err != nil {
+			return err
+		}
+		network := fs136NetworkId
+		var storage, spent *sidecar.QuotaRefusal
+		var grace *sidecar.QuotaGrace
+		if overLimit != nil {
+			storage = overLimit.StorageNetworkIdRefusals[network]
+			grace = overLimit.GraceNetworks[network]
+			spent = overLimit.SpentNetworkIdRefusals[network]
+		}
+		maintenance := &evsservice.QuotaPush{NetworkId: network, Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE)}
+		if err := fs136Check("a DELETE", self.gate.CheckPush(maintenance), nil); err != nil {
+			return err
+		}
+		if err := fs136Check("a re-seed upload", self.gate.CheckUpload(network, true, false), nil); err != nil {
+			return err
+		}
+		payload := &evsservice.QuotaPush{NetworkId: network, NewSegmentCount: 1}
+		deposit := &evsservice.QuotaPush{NetworkId: network, NewSegmentCount: 1, InlineRecordCount: 1, MailDeposit: true}
+		switch {
+		case grace == nil && storage == nil && spent == nil:
+			for name, got := range map[string]*sidecar.QuotaRefusal{
+				"a payload push":       self.gate.CheckPush(payload),
+				"a segment upload":     self.gate.CheckUpload(network, false, false),
+				"a mail deposit":       self.gate.CheckPush(deposit),
+				"a mail repo's upload": self.gate.CheckUpload(network, false, true),
+			} {
+				if err := fs136Check(name+" on no list", got, nil); err != nil {
+					return err
+				}
+			}
+			return nil
+		case grace == nil:
+			return nil
+		}
+		// a refusal the list names exactly, or, for a grace whose row carries none, any refusal
+		refusedWith := func(name string, got *sidecar.QuotaRefusal, want *sidecar.QuotaRefusal) error {
+			if want == nil {
+				if got == nil {
+					return fmt.Errorf("%s passed in a grace whose row names no refusal", name)
+				}
+				return nil
+			}
+			return fs136Check(name, got, want)
+		}
+		payloadWant := grace.Refusal
+		if storage != nil {
+			payloadWant = storage
+		}
+		if err := refusedWith("a payload push in a grace", self.gate.CheckPush(payload), payloadWant); err != nil {
+			return err
+		}
+		if err := refusedWith("a segment upload in a grace", self.gate.CheckUpload(network, false, false), payloadWant); err != nil {
+			return err
+		}
+		mailChecks := map[string]*sidecar.QuotaRefusal{
+			"a mail deposit in a grace":       self.gate.CheckPush(deposit),
+			"a mail repo's upload in a grace": self.gate.CheckUpload(network, false, true),
+		}
+		for name, got := range mailChecks {
+			var err error
+			switch grace.Kind {
+			case sidecar.QuotaGraceKindLapse, "":
+				err = fs136Check(name+" (a lapse's)", got, grace.MailRefusal)
+			default:
+				err = refusedWith(name+" (a chosen downgrade's)", got, grace.Refusal)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // A mail deposit and its upload answered want (nil: taken).
 func (self *fs136World) expectMail(want *sidecar.QuotaRefusal) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
@@ -615,7 +706,7 @@ func Fs136EvsReadOnly(net *Net) *Schedule {
 		&Step{Actor: "api", Action: world.paid},
 		&Step{Actor: "evs", Action: world.expectReadOnly(nil)},
 	)
-	return &Schedule{Id: "FS-136", Steps: steps, Tiers: []Tier{TierT2}}
+	return &Schedule{Id: "FS-136", Steps: steps, Check: []Invariant{world.answersAsListed()}, Tiers: []Tier{TierT2}}
 }
 
 // See registeredFs136EvsClauses.
@@ -633,5 +724,5 @@ func Fs136EvsLapseMail(net *Net) *Schedule {
 		{Actor: "api", Action: world.grace(sidecar.QuotaGraceKindChosen, nil)},
 		{Actor: "evs", Action: world.expectMail(fs136Refusal())},
 	}
-	return &Schedule{Id: "FS-136", Steps: steps, Tiers: []Tier{TierT2}}
+	return &Schedule{Id: "FS-136", Steps: steps, Check: []Invariant{world.answersAsListed()}, Tiers: []Tier{TierT2}}
 }
