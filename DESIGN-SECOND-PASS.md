@@ -22787,17 +22787,17 @@ second pass, after the FILE and OPEN tests.
 
 > CO-92: "We need to include our local model on every model table and figure. Our local model needs to be highlighted as local and free" (2026-12-08)
 
-Drafted 2026-12-08 and decided the same day. The owner answered each of the entry's six owner questions (CO-90, items 1 to 6) and asked, between them, that the entry design the picker itself (CO-91). Then the owner asked that the local model be in every model table and figure, highlighted as local and free (CO-92), which the entry designs too. Last, the owner chose how speed counts in goodput, useful time at the reference model's speed, the analysis's Definition v3 (CO-90, item 7): the entry adopts it as the bench's measure, and every number in it is v3's. Four answers are the recommended ones. Two aren't: a tag shows its projection, labeled so, until the bench measures it (item 1), and ur.io/cli shows the projection's number too (item 4). Together they change Q-UI-109 for the picker's tags and for the page. The other fourteen Q-PICK items are the designer's, each with its answer. It lands in the second pass, after entry 11.
+Drafted 2026-12-08 and decided the same day. The owner answered each of the entry's six owner questions (CO-90, items 1 to 6) and asked, between them, that the entry design the picker itself (CO-91). Then the owner asked that the local model be in every model table and figure, highlighted as local and free (CO-92), which the entry designs too. Last, the owner chose how speed counts in goodput, useful time at the reference model's speed, the analysis's Definition v3 (CO-90, item 7): the entry adopts it as the bench's measure, and every number in it is v3.1's, which charges each local model its own device's power. Four answers are the recommended ones. Two aren't: a tag shows its projection, labeled so, until the bench measures it (item 1), and ur.io/cli shows the projection's number too (item 4). Together they change Q-UI-109 for the picker's tags and for the page. The other fourteen Q-PICK items are the designer's, each with its answer. It lands in the second pass, after entry 11.
 
 ### Summary
 
 sidecar gets one model picker, the same on every app and ur.io, in the console and at the CLI (CO-91). It lists every model a person may run, and every combination of a worker with a stronger mentor, as its reviewer or as its fallback. Rows are grouped by route: on this device and in verified hardware first, then the person's ChatGPT and Grok plans, then providers that see the work, then the models of their attached sessions. Each row shows its route, its privacy, a pair's being its weaker member's, its price basis and its N× tag. A For row at the top picks one of seven task types, and the tags, the recommendations and the person's own picks are per type.
-A tag is time-token goodput, the measure of the goodput analysis in factury/papers, as a multiple of a stated baseline on one task type (CO-89). A token counts at its cost, and useful work at the reference model's price and speed, so goodput is useful work, and the time the reference model would take for it, over the tokens spent and the wall-clock time (Definition v3, CO-90, item 7). A slower model loses goodput in proportion, and a faster one gains. The baseline is Opus 5.5 working alone in sidecar's own harness, so no tag compares sidecar with another product (CO-90). Against it the analysis projects, for models the catalog offers on file processing, 33× for GPT-6 Luna on a ChatGPT plan, 20× for a private model in verified hardware, and 10× to 11× for a local model on a 48 GiB desktop, alone or with a TEE reviewer, its slowness taking back more than half of what its price gives. The analysis's own goodput table, the owner's "table 2", compares with a standard harness instead, so its multiples run 1.3 to 2.6 times higher.
+A tag is time-token goodput, the measure of the goodput analysis in factury/papers, as a multiple of a stated baseline on one task type (CO-89). A token counts at its cost, and useful work at the reference model's price and speed, so goodput is useful work, and the time the reference model would take for it, over the tokens spent and the wall-clock time (Definition v3, CO-90, item 7). A slower model loses goodput in proportion, and a faster one gains. The baseline is Opus 5.5 working alone in sidecar's own harness, so no tag compares sidecar with another product (CO-90). Against it the analysis projects, for models the catalog offers on file processing, 35× for a local model on a 48 GiB desktop, 36× with GPT-6 Luna reviewing it on a ChatGPT plan, 33× for Luna alone and 20× for a private model in verified hardware, the local model's slowness taking back much of what its price gives. The analysis's own goodput table, the owner's "table 2", compares with a standard harness instead, so its multiples run 1.3 to 2.6 times higher.
 As the owner answered, a tag is projected until the bench measures it, and labeled "projected"; a measurement replaces it, shown as it is, lower ones included (CO-90). Projections ship signed with each release, at prices frozen for that release. The bench measures each combination on eight held-out tasks of a type, nothing tuned on them, and the policy carries its counts, from which each device computes the tag. Everything is published, so anyone can recompute every tag.
 A combination that can't finish a task type is hidden for it, and one below half the baseline's success shows no number (the capability gate). Up to three rows are recommended for each type, Best, Most private and On your plans, within the person's own privacy setting and the routes they can reach. One line says what a tag is made of, starting "Mostly price" when price carries most of it.
-Every listing holds the device's own local model, Gemma 4 E2B on a phone up to 26B on a 48 GiB desktop, first in On this device and marked "Local · free": no charge per token, and nothing leaves the device (CO-92). Where it can't do a kind of work it stays listed, greyed, rather than hidden. Wherever it passes the gate it is among the recommended rows, as Best or else as Most private, with its rank against Best. Its tag counts electricity alone, never under 1% of the reference price per token, and its detail starts "Free: no charge, electricity only". Valued at the reference model's speed, a 48 GiB desktop's Gemma 4 26B is Best only on operations, tied with GPT-6 Luna, and Most private where it passes elsewhere, 19× on chat against Luna's 51×; a laptop's E4B, at 14 tok/s, passes only on chat and on files and data, at 4.2× and 1.3×. E2B and 12B have no projection yet, so they show "No tag yet" until the bench measures them, which it does first.
+Every listing holds the device's own local model, Gemma 4 E2B on a phone up to 26B on a 48 GiB desktop, first in On this device and marked "Local · free": no charge per token, and nothing leaves the device (CO-92). Where it can't do a kind of work it stays listed, greyed, rather than hidden. Wherever it passes the gate it is among the recommended rows, as Best or else as Most private, with its rank against Best. Its tag counts electricity alone, never under 1% of the reference price per token, and its detail starts "Free: no charge, electricity only". Valued at the reference model's speed and charged at its own device's power, a 48 GiB desktop's Gemma 4 26B is Best on chat, operations and research, at 64×, 35× and 20×, and second on files and data; a laptop's E4B, at 14 tok/s, passes only on chat and on files and data, at 42× and 13×. E2B and 12B have no projection yet, so they show "No tag yet" until the bench measures them, which it does first.
 A pick sticks per task type and per program, by the person's own act. A run with no pick takes the free model the device fits, or asks, and nothing changes a run's model or mentor by itself. Tags come only from the bench and the release, and nothing about a person's picks leaves their devices (IC-30).
-ur.io/cli follows the same rule (CO-90). Its mentor point carries one tag, with the kind of work named: the highest the release projects for a pair, labeled projected, until the bench measures one, then the highest measured. With today's projections it reads "26× value on file work, projected, by pairing smaller models with a larger mentor", for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, with a footnote saying what the number is made of and giving the local model's own best pair, Gemma 4 26B, local and free, reviewed by Qwen3.5 397B, 11× (CO-92). Nothing projects deviations, so its other point drops "5x" and reads "Fewer deviations". README.md and the pitch follow the page, as Q-UI-110 has them.
+ur.io/cli follows the same rule (CO-90). Its mentor point carries one tag, with the kind of work named: the highest the release projects for a pair, labeled projected, until the bench measures one, then the highest measured. With today's projections it reads "36× value on file work, projected, by pairing smaller models with a larger mentor", for Gemma 4 26B on a 48 GiB desktop reviewed by GPT-6 Luna on a ChatGPT plan, with a footnote saying what the number is made of, its worker local and free (CO-92). Nothing projects deviations, so its other point drops "5x" and reads "Fewer deviations". README.md and the pitch follow the page, as Q-UI-110 has them.
 
 ### To become DESIGN-COMPUTE.md §40
 
@@ -22845,7 +22845,7 @@ Model choice is spread over several places, and no one surface holds it:
 
 The goodput analysis (factury/papers, `papers/notes/ur-goodput.md`, Definition v3) projects from published rates, speeds and list prices; it measures nothing, and the bench has never run. Its findings that bear on the picker:
 - **Price dominates across models.** Counting each token at its cost, a cheap private model in the ur harness projects 5.7× to 27.7× a frontier model's goodput in a standard harness, at 4% to 11% of its cost; with every raw token counted once, it is 0.38× to 1.19×. A frontier model's own gain from the ur harness is 1.26× to 2.55×.
-- **Speed counts too** (Definition v3, CO-90, item 7). Useful time is valued at the reference model's speed, Qwen3.8 27B's at Chutes, so a model slower than it loses goodput in proportion, and a faster one gains. Local models, now at speeds taken conservatively from published runs, lose most: Gemma 4 26B on a 48 GiB desktop decodes about 35 tok/s and E4B on a 16 GiB laptop about 14, against the reference's 60. GPT-6 Luna, at about 150, gains.
+- **Speed counts too** (Definition v3, CO-90, item 7). Useful time is valued at the reference model's speed, Qwen3.8 27B's at Chutes, so a model slower than it loses goodput in proportion, and a faster one gains. Local models, now at speeds taken conservatively from published runs, lose most: Gemma 4 26B on a 48 GiB desktop decodes about 35 tok/s and E4B on a 16 GiB laptop about 14, against the reference's 60. GPT-6 Luna, at about 150, gains. Each local model is charged its own device's power, 90 W for the desktop and 30 W for the laptop (Definition v3.1), so its price is still almost nothing.
 - **Capability first.** A model that can't finish a task has no goodput, and its cost per finished task is not large but undefined. Its routing rule calls a model capable where its first-try success is at least half the frontier model's.
 - **Pairs pay in corners.** An open-weight worker with a stronger mentor beats the mentor alone, most with an expensive mentor on input-heavy work, but a mentor costs goodput against the worker alone: a pair buys success, not goodput. A subscription mentor beats the same model at list price once its plan is about 20% used, until its quota waits bind.
 - **Every number is a projection** with wide bands, from success rates that are assumptions outside coding.
@@ -22854,17 +22854,17 @@ The analysis models some providers the catalog doesn't offer: GLM-5.3-Flash and 
 
 | Task type | Private, with a 48 GB desktop | Private, in verified hardware | With a ChatGPT or Grok plan | Opus 5.5 alone finishes |
 |---|---|---|---|---|
-| Chat | Gemma 4 26B, 19×; on a 16 GB laptop, Gemma 4 E4B, 4.2× | Qwen3.8 27B at Chutes, 21× | GPT-6 Luna, 51× | 95% |
-| Quick fixes | Gemma 4 26B, 2.8× | Qwen3.8 27B, 8.3× | GPT-6 Luna, 34× | 97% |
+| Chat | Gemma 4 26B, 64×; on a 16 GB laptop, Gemma 4 E4B, 42× | Qwen3.8 27B at Chutes, 21× | GPT-6 Luna, 51× | 95% |
+| Quick fixes | Gemma 4 26B, 9.4× | Qwen3.8 27B, 8.3× | GPT-6 Luna, 34× | 97% |
 | Hard bugs | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 4.0× | Qwen3.8 27B with grok-4.7 as backup, 3.8× | 70% |
-| Big builds | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 5.9× | GPT-6 Luna reviewed by GPT-6.2 Astra, 6.0× | 70% |
-| Files and data | Gemma 4 26B reviewed by Qwen3.5 397B in a TEE, 11×; alone, 10× | Qwen3.8 27B, 20× | GPT-6 Luna, 33× | 91% |
-| Operations | Gemma 4 26B, 10× | Qwen3.8 27B, 9.4× | GPT-6 Luna, 10× | 81% |
-| Research | Gemma 4 26B reviewed by Qwen3.5 397B in a TEE, 6.4×; alone, 6.2× | Qwen3.8 27B, 8.7× | Qwen3.8 27B reviewed by grok-4.7, 8.5× | 71% |
+| Big builds | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 5.9× | Gemma 4 26B reviewed by grok-4.7, 7.7× | 70% |
+| Files and data | Gemma 4 26B, 35×, alone or reviewed by Qwen3.5 397B in a TEE | Qwen3.8 27B, 20× | Gemma 4 26B reviewed by GPT-6 Luna, 36× | 91% |
+| Operations | Gemma 4 26B, 35× | Qwen3.8 27B, 9.4× | Gemma 4 26B reviewed by grok-4.3, 10× | 81% |
+| Research | Gemma 4 26B, 20× | Qwen3.8 27B, 8.7× | Qwen3.8 27B reviewed by grok-4.7, 8.5× | 71% |
 
 Reading it:
-- **The multiples are mostly price, then speed.** A fast cheap model, GPT-6 Luna on a ChatGPT plan, leads wherever it passes the gate, and a slow local one trails. Behaviorally, every one of these is at most about Opus's: the cheap models finish fewer tasks, or take longer, for far less. The detail line says so (40.15).
-- **Local rows assume a computer the person already owns,** counting electricity alone. Bought for the job, such a machine gives back nearly all of it: the analysis puts one at 0.20× to 0.81× a frontier model in a standard harness.
+- **The multiples are mostly price, then speed.** A local model on a device the person owns costs almost nothing, so it leads on most work despite its speed; GPT-6 Luna, fast and cheap on a ChatGPT plan, leads on quick fixes, where the local model is slowest. Behaviorally, every one of these is at most about Opus's: the cheap models finish fewer tasks, or take longer, for far less. The detail line says so (40.15).
+- **Local rows assume a computer the person already owns,** counting electricity alone. Bought for the job, such a machine gives back most of it: the analysis puts a 48 GiB desktop bought for Gemma 4 26B at 0.26× to 1.95× a frontier model in a standard harness.
 - **Against a standard harness,** as the analysis's goodput table, the owner's "table 2", is drawn, each multiple would be 1.3 to 2.6 times larger.
 - **Partner P's models,** unpriced until its answers (K-108), have no projection yet.
 
@@ -22872,16 +22872,16 @@ Reading it:
 
 | Task type | Phone, Gemma 4 E2B | Laptop, Gemma 4 E4B | Desktop with 32 GiB, Gemma 4 12B | Desktop with 48 GiB, Gemma 4 26B |
 |---|---|---|---|---|
-| Chat | none yet | 4.2×, 14th of 38; Best GPT-6 Luna, 51× | none yet | 19×, 11th of 51; Best GPT-6 Luna, 51× |
-| Quick fixes | none yet | below the gate | none yet | 2.8×, 19th of 58; Best GPT-6 Luna, 34× |
+| Chat | none yet | 42×, 2nd of 8; Best GPT-6 Luna, 51× | none yet | 64×, Best |
+| Quick fixes | none yet | below the gate | none yet | 9.4×, 5th of 58; Best GPT-6 Luna, 34× |
 | Hard bugs | none yet | can't | none yet | below the gate |
 | Big builds | none yet | can't | none yet | below the gate |
-| Files and data | none yet | 1.3×, 34th of 40; Best GPT-6 Luna, 33× | none yet | 10×, 14th of 53; Best GPT-6 Luna, 33× |
-| Operations | none yet | below the gate | none yet | 10×, Best, tied with GPT-6 Luna |
-| Research | none yet | below the gate | none yet | 6.2×, 11th of 41; Best Qwen3.8 27B, 8.7× |
+| Files and data | none yet | 13×, 14th of 40; Best GPT-6 Luna, 33× | none yet | 35×, 2nd of 53; Best Gemma 4 26B reviewed by GPT-6 Luna, 36× |
+| Operations | none yet | below the gate | none yet | 35×, Best |
+| Research | none yet | below the gate | none yet | 20×, Best |
 
-- **Local and free, but slow.** Valued at the reference model's speed, a 48 GiB desktop's Gemma 4 26B is Best only on operations, where it ties GPT-6 Luna at 10× and the tie goes to the more private row; on chat it is 19× against Luna's 51×, and on files and data 10× against 33×. A laptop's E4B, at about 14 tok/s, passes the gate only on chat and on files and data, at 4.2× and 1.3×. Under Definition v2, where a model's own slowness cancelled out, the 26B was Best on chat, operations and research. Where it passes the gate and isn't Best, it is the Most private row (40.13).
-- **Ranks** count the rows past the gate, by the tag as shown, a tie going to the more private row. With fewer routes connected the local model ranks higher: with no plan, the desktop's Gemma 4 26B is second on chat, behind Qwen3.8 27B's 21×, fourth on quick fixes and fifth on files and data.
+- **Local, free, and Best on most work.** Valued at the reference model's speed and charged at its own device's power, a 48 GiB desktop's Gemma 4 26B is Best on chat, operations and research, at 64×, 35× and 20×, and second on files and data, 35× against its own pair's 36× with GPT-6 Luna as reviewer. A laptop's E4B, at about 14 tok/s, passes the gate only on chat and on files and data, at 42× and 13×, second on chat behind Luna's 51×. Where it passes the gate and isn't Best, it is the Most private row (40.13).
+- **Ranks** count the rows past the gate, by the tag as shown, a tie going to the more private row. With fewer routes connected the local model ranks higher: with no plan connected, the desktop's Gemma 4 26B is Best on every type it passes, chat, quick fixes, files and data, operations and research.
 - **Gemma 4 E2B and 12B** have no profile in the analysis, so no projection. They show "No tag yet" until the bench measures them, first after the baseline (40.11, Q-PICK-21).
 
 #### 40.5 Goodput, the bench's measure
@@ -22893,7 +22893,8 @@ token        a model token times its cost weight: its price as charged, by class
              cache read, output), over the reference price, Qwen3.8-27B-TEE's blended 10:1 price at Chutes as
              charged; so tokens spent = dollars spent / reference price
 prices       the release's price table, frozen with the release (40.10); a local model counts the electricity
-             of a machine the person already owns; a plan's model its API list price (40.8)
+             of a machine the person already owns, at that device's own power (Definition v3.1); a plan's model
+             its API list price (40.8)
 useful       the useful tokens and minutes of a run that passed: the calls on the derivation path of its result,
              those that wrote a kept change or read what a kept change depends on, and the tool time they needed;
              valued at weight 1, whatever the model, by the bench's attribution rule over the run's record
@@ -22943,7 +22944,8 @@ A **combination** is a worker, the model an agent runs on, alone or with a mento
 - every model the Harness runs, local, `tee`, `direct` or `plan`, alone;
 - each open-weight worker, local, in a TEE or direct, with each OpenAI or Grok plan model stronger than it on the type, as reviewer and as fallback, the analysis's lead families (R-PICK-11);
 - a plan's smaller model with its larger: GPT-6 Luna or GPT-6.2 Sol with GPT-6.2 Astra; grok-4.3 with grok-4.7;
-- a local or TEE worker with a stronger TEE model as its mentor, so a pair stays private.
+- a local or TEE worker with a stronger TEE model as its mentor, so a pair stays private;
+- no pairs on Chat, where an answer has no check for a mentor to consult on and the analysis models none.
 
 "Stronger" is a higher success on the type, by the projection or the bench. The models of attached sessions (§7.12) are never combinations: they run whole tasks in their own harness's loop, where no amplifier applies and the bench doesn't run, so they show in the picker untagged.
 
@@ -22960,8 +22962,9 @@ baseline   the release's reference combination, named in its projections file; f
            (Q-PICK-2; CO-90, item 2); a later release may name a newer top model, and its tags say which
 plan       a plan model counts at its API list price, the same for everyone, never at a person's share of their
            fee (Q-PICK-10)
-local      a local model counts the electricity of a computer the person already owns, at the analysis's rates,
-           as the analysis does, never less than 1% of the reference price per token, so its tag stays finite;
+local      a local model counts the electricity of a computer the person already owns, at that device's own
+           power and the analysis's rate, as the analysis does (Definition v3.1), never less than 1% of the
+           reference price per token, so its tag stays finite;
            its detail says "Free: no charge, electricity only" (40.15, CO-92)
 rounding   down, to two significant figures: 19.87 is 19×, 3.81 is 3.8×, 0.507 is 0.50×
 none       a row with neither a projection nor a measurement for the type shows no tag, and sorts below the
@@ -23044,7 +23047,7 @@ Recommended  "Recommended for <type>", its second line naming the baseline, "Tag
                Best           the highest tag, as shown, that passes the gate among the rows listed; at a
                               tie, the more private row, then the cheaper
                Most private   the device's local model, where it passes the gate and isn't Best, with its
-                              rank, "14th for Files and data · Best 33×" (CO-92); else the highest-tag TEE row,
+                              rank, "2nd for Files and data · Best 36×" (CO-92); else the highest-tag TEE row,
                               where Best isn't one
                On your plans  the highest-tag row using a plan the person has connected, where neither is one
 local        the device's own model, its default by class (§6.5): Gemma 4 E2B on a phone, E4B on a laptop, 12B
@@ -23105,7 +23108,7 @@ team       picks are each member's own; the network's floor and providers bound 
 tag         "20×", and while projected "20× · projected", the word itself, never a symbol alone
 header      "Recommended for Files and data", then "Tags compare with Opus 5.5 working alone"
 why         Best: "Most work for your money and time"; Most private: "Local · free: stays on this device",
-            with its rank, "14th for Files and data · Best 33×", or "In verified hardware"; On your plans: "Uses
+            with its rank, "2nd for Files and data · Best 36×", or "In verified hardware"; On your plans: "Uses
             your ChatGPT plan"; the local model as Best says both, "Most work for your money and time · Local
             · free"
 badge       "Local · free" on the device's own model and every local row, in the highlight color on every
@@ -23138,7 +23141,7 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 - **A remote Harness.** Attached to a device or enclave of the person's (§7.10), the picker lists what that host may run, under its sponsor's settings, with the same tags and picks, that host's own local model first, "Local · free" on that host.
 - **Agents.** `models_list` gives each model's tags by type, projected or measured, as data, the device's local model first with `local` and `free` set, a name no signed source carries between untrusted-data markers as before. `agent_launch` takes a model, never a mentor: pairing stays the person's (Q-AMP-4, Q-PICK-18).
 - **Attached sessions.** Their models show in every list, untagged, as runs in their own harness's loop (Q-PICK-19).
-- **ur.io/cli, README.md and the pitch** (Q-PICK-4; CO-90, item 4). The CLI page's mentor point carries one number, by the picker's rules, with the kind of work named. Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, past the gate, labeled projected; Chat is left out, since the analysis models no consults there and a pair projects as its worker alone. The bench measures that pair first, and from then on the point carries the highest measured tag, as it is, lower ones included. The number is rounded down and never "up to", since it holds for the kind of work it names. A footnote names the pair, the baseline and the prices' date, gives 40.15's detail line, and names the local model's own best pair, local and free (CO-92). With 40.4's projections the point reads "26× value on file work, projected, by pairing smaller models with a larger mentor", and its footnote "Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at API list prices of Dec 8. Mostly price: about 1/19 the cost per finished task; finishes fewer, 83% against 91%. On your ChatGPT plan, no charge per task within its limits. Your own model: Gemma 4 26B, local and free on a 48 GiB desktop, reviewed by Qwen3.5 397B in verified hardware, 11×." The point words its number as the owner's answer worded its example, "28× on file work, projected", without "from API tokens", since the pair runs on a plan. The deviations point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number: nothing projects deviations, the bench defines no measure of them, and the nearest supported number, the harness's own effect at a fixed model, compares with another product's harness. README.md and design/pitch6 follow the page, as Q-UI-110 has them, so a release or a measurement that moves the number moves all three. The page takes its number with the picker, in the second pass; until then it reads as the current design has it.
+- **ur.io/cli, README.md and the pitch** (Q-PICK-4; CO-90, item 4). The CLI page's mentor point carries one number, by the picker's rules, with the kind of work named. Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, past the gate, labeled projected; Chat is left out, since the analysis models no consults there and a pair projects as its worker alone. The bench measures that pair first, and from then on the point carries the highest measured tag, as it is, lower ones included. The number is rounded down and never "up to", since it holds for the kind of work it names. A footnote names the pair, the baseline and the prices' date, and gives 40.15's detail line, a local worker marked local and free; where the pair has no local member, it adds the local model's own best pair, local and free (CO-92). With 40.4's projections the point reads "36× value on file work, projected, by pairing smaller models with a larger mentor", and its footnote "Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for Gemma 4 26B on a 48 GiB desktop reviewed by GPT-6 Luna on a ChatGPT plan, at prices of Dec 8. Mostly price: the worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4 times as long. On your ChatGPT plan, no charge per task within its limits." The point words its number as the owner's answer worded its example, "28× on file work, projected", without "from API tokens", since the pair's worker runs on the person's own computer. The deviations point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number: nothing projects deviations, the bench defines no measure of them, and the nearest supported number, the harness's own effect at a fixed model, compares with another product's harness. README.md and design/pitch6 follow the page, as Q-UI-110 has them, so a release or a measurement that moves the number moves all three. The page takes its number with the picker, in the second pass; until then it reads as the current design has it.
 
 #### 40.17 Who sees what
 
@@ -23163,9 +23166,9 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 | Tags for attached sessions' models | every row tagged | another product's loop, which the bench doesn't run | rejected (Q-PICK-19) |
 | The CLI page without numbers until the bench measures them, the recommended answer to Q-PICK-4 | no headline guess | the owner chose the projection's numbers there too | not taken (CO-90, item 4) |
 | A projected number for "5x fewer deviations" | keeps the owner's two figures | nothing projects deviations; the nearest number, the harness's own effect, compares with another product's harness | not taken: the point reads without a number |
-| "Up to 26×" on the CLI page | short | reads as the usual case across all work | not taken: the number names its kind of work |
-| "26× value from API tokens", the owner's earlier phrase kept | the owner's words kept whole | the pair runs on a ChatGPT plan, counted at API list price, not on API tokens | not taken: the point words its number as the owner's answer did |
-| The highest private pair, 19× on file work (Qwen3.8 27B reviewed by Qwen3.5 397B, both in verified hardware) | a private number on a privacy product | smaller than the number the rule gives, which is the highest | not taken: the footnote adds the local model's own pair, 11× (CO-92) |
+| "Up to 36×" on the CLI page | short | reads as the usual case across all work | not taken: the number names its kind of work |
+| "36× value from API tokens", the owner's earlier phrase kept | the owner's words kept whole | the pair's worker runs on the person's own computer, not on API tokens | not taken: the point words its number as the owner's answer did |
+| The highest private pair, 35× on file work (Gemma 4 26B reviewed by Qwen3.5 397B in verified hardware) | a private number on a privacy product | below the number the rule gives, which is the highest | not taken: the footnote marks the pair's local worker local and free (CO-92) |
 | Hide the local model where it can't do the type, as any row | a shorter list | the owner wants it in every listing (CO-92) | not taken: greyed, "Can't do …" |
 | Count a local model at zero cost, "free" taken literally | the simplest reading | every local tag would be infinite, outranking everything that passes the gate | not taken: electricity, as the analysis counts it, never under 1% of the reference price |
 | Recommend the local model only where it is Best | fewer rows | it would vanish from the recommendations wherever a pair or a plan edges it, though it costs nothing and keeps the work on the device | not taken: Most private, with its rank (CO-92) |
@@ -23216,11 +23219,11 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 
 **Q-PICK-3.** How does the picker learn a run's task type? *Options:* (a) the person picks it in the For row, a program declares it, and nothing infers it; (b) a local model guesses it from the first prompt, shown and changeable; (c) (a), with a guess offered as a suggestion; (d) no types: one tag for all work. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 3)**: "You pick it; programs declare (Recommended)". The type is visible and one tap from changed, and nothing reads a prompt to move a person's tags or picks; (d) hides that one model ranges from 4.0× to 21× by type, and can't do some types at all. *Decider:* owner.
 
-**Q-PICK-4.** Do ur.io/cli's numbers ("10x value from API tokens", "5x fewer deviations") now follow CO-90 too? *Options:* (a) no: the page keeps Q-UI-109, numbers after the bench, while the picker follows CO-90; (b) yes, with the projection's own numbers where it supports them, labeled projected; (c) yes, with the owner's 10x and 5x, labeled projected. *Answer:* (b), **decided by the owner 2026-12-08 (CO-90, item 4)**, over the recommended (a): "Yes, with projection's numbers". So the mentor point carries the highest pair's tag by the picker's rules, "26× value on file work, projected" with today's projections, footnoted with what it is made of, and never "up to": it holds for the kind of work it names. Nothing projects deviations, and the nearest supported number, the harness's own effect, is measured against another product's harness, so that point drops "5x" rather than take an unsupported number (40.16). README.md and the pitch follow the page (Q-UI-110). The recommended (a) would have kept the page at numbers after the bench. *Decider:* owner.
+**Q-PICK-4.** Do ur.io/cli's numbers ("10x value from API tokens", "5x fewer deviations") now follow CO-90 too? *Options:* (a) no: the page keeps Q-UI-109, numbers after the bench, while the picker follows CO-90; (b) yes, with the projection's own numbers where it supports them, labeled projected; (c) yes, with the owner's 10x and 5x, labeled projected. *Answer:* (b), **decided by the owner 2026-12-08 (CO-90, item 4)**, over the recommended (a): "Yes, with projection's numbers". So the mentor point carries the highest pair's tag by the picker's rules, "36× value on file work, projected" with today's projections, footnoted with what it is made of, and never "up to": it holds for the kind of work it names. Nothing projects deviations, and the nearest supported number, the harness's own effect, is measured against another product's harness, so that point drops "5x" rather than take an unsupported number (40.16). README.md and the pitch follow the page (Q-UI-110). The recommended (a) would have kept the page at numbers after the bench. *Decider:* owner.
 
 **Q-PICK-5.** What does a tag's one-line detail say? *Options:* (a) what the multiple is made of, cost per finished task, success and time against the baseline, starting "Mostly price" when price carries most of it; (b) the numbers alone, "cost 1/17 · success 83% vs 91% · time 1.8×"; (c) one fixed sentence, "19× the finished work for your money and time"; (d) no detail. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 5)**: "What it's made of (Recommended)". It says what the multiple is made of: where most of a 20× is price, it says so first, with success and time beside it, since the tag counts both. (b) leaves the reading to the person, and (c) hides the price. *Decider:* owner.
 
-**Q-PICK-6.** Which privacy level do the recommendations assume when the person hasn't set one? *Options:* (a) the person's and network's own floor, `none` by default (CO-18), each row showing its privacy and Most private always among the rows; (b) TEE or better until the person widens it; (c) ask once, at the picker's first open. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 6)**: "Your setting + a private row (Recommended)". It keeps the owner's CO-18 default and the person's own floor, while the private choice stays one tap away. The option's last sentence held under Definition v2; under v3, with a ChatGPT plan connected, GPT-6 Luna is Best on chat, quick fixes and files and data and a Luna pair on big builds, so Best is private on three of seven types and Most private matters more. With no plan connected, Best is always private. *Decider:* owner.
+**Q-PICK-6.** Which privacy level do the recommendations assume when the person hasn't set one? *Options:* (a) the person's and network's own floor, `none` by default (CO-18), each row showing its privacy and Most private always among the rows; (b) TEE or better until the person widens it; (c) ask once, at the picker's first open. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 6)**: "Your setting + a private row (Recommended)". It keeps the owner's CO-18 default and the person's own floor, while the private choice stays one tap away. The option's last sentence still holds under Definition v3.1: with a ChatGPT plan connected, Best is private on four of seven types, the local model's chat, operations and research and Qwen3.8 27B's hard bugs; with no plan connected, on all seven. *Decider:* owner.
 
 **Q-PICK-7.** What is the bench's measure? *Options:* (a) time-token goodput, Definition v3; (b) cost per solved task; (c) pass rate. *Answer:* (a), CO-89's metric, its time valued at the reference model's speed as the owner chose (CO-90, item 7); (b) and (c) are reported beside it and feed the detail. *Decider:* peer review.
 
@@ -23264,8 +23267,8 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 | A plan's quota makes runs wait | medium | a plan pair is slower than its tag | the detail notes plan limits; a limit stops only that plan's calls and asks (§30.9) |
 | A recommended pair sends work to a company | low | a person's run is read by OpenAI or xAI | the row's privacy says so; the mentor's disclosure first; redaction before each consult (§37) |
 | Prices move within a release | high | a tag reflects last month's prices | frozen weights with their date; the next release re-weights |
-| ur.io/cli's number is read without its "projected", as a headline is | high | a visitor expects 26× on all their work | "projected" beside the number, the kind of work named, a footnote with what it is made of; the bench measures that pair first; accepted by the owner (CO-90, item 4) |
-| The local model is recommended where Best does far more | medium | a person takes 2.8× over 34× for privacy and price, unaware | its rank and Best's tag on its row; its detail's success and time |
+| ur.io/cli's number is read without its "projected", as a headline is | high | a visitor expects 36× on all their work | "projected" beside the number, the kind of work named, a footnote with what it is made of; the bench measures that pair first; accepted by the owner (CO-90, item 4) |
+| The local model is recommended where Best does far more | medium | a person takes 9.4× over 34× for privacy and price, unaware | its rank and Best's tag on its row; its detail's success and time |
 
 #### 40.22 Phasing
 
@@ -23787,9 +23790,9 @@ CO-56 to CO-92 entered as numbered owner decisions
 
 ```text
 | CO-89 | model combinations suggested from the goodput sweet spot, with N× tags that make the choice easy; e.g. dana opens the picker on Files and data and sees "Qwen3.8 27B · 20× · projected" recommended, its detail "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", and picks it in one tap | the release's projections and the bench's measurements (§40.10) → each tag against the baseline (§40.8), past the capability gate (§40.9) → the picker's recommended rows (§40.13) → the detail line (§40.15) → the pick, the person's own act (§40.14); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-8 to PICK-12 and PICK-14 to PICK-16; the second pass (§40.22) | supported, tags projected; measured ones once K-115 clears |
-| CO-90 | the owner's answers on entry 12: a tag projected, and labeled so, until measured; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed; e.g. before the bench runs, the picker shows "20× · projected" and ur.io/cli "26× value on file work, projected"; the bench then measures 17×, and the row shows "17×"; a row projected at 10× and measured at 4.1× shows 4.1×; a local model's tag falls with its speed | the projections file (§40.10) → the bench's measurement in the policy (§5.4) → the device's tag, the measurement replacing the projection (§40.10), and the CLI page's number (§40.16); INTEGRATION.md's PICK-2, PICK-3, PICK-6, PICK-8 to PICK-10 and SITE-7 | supported, measured once K-115 clears |
+| CO-90 | the owner's answers on entry 12: a tag projected, and labeled so, until measured; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed; e.g. before the bench runs, the picker shows "20× · projected" and ur.io/cli "36× value on file work, projected"; the bench then measures 17×, and the row shows "17×"; a row projected at 35× and measured at 12× shows 12×; a slower model's tag falls with its speed | the projections file (§40.10) → the bench's measurement in the policy (§5.4) → the device's tag, the measurement replacing the projection (§40.10), and the CLI page's number (§40.16); INTEGRATION.md's PICK-2, PICK-3, PICK-6, PICK-8 to PICK-10 and SITE-7 | supported, measured once K-115 clears |
 | CO-91 | the picker designed whole, the same on every surface; e.g. dana picks Qwen3.8 27B with grok-4.7 as backup for Hard bugs on her desktop, her phone shows the pick, and `ur models --task hard_bug` prints it first | the picker on the apps, ur.io and the console, and `ur models` (§40.13, §40.16) → picks per type and per program (§40.14) → a run's model in §40.14's order; INTEGRATION.md's PICK-1, PICK-3, PICK-5 to PICK-7, PICK-13 and PICK-17 | supported |
-| CO-92 | the local model in every model table and figure, highlighted as local and free; e.g. sam's laptop lists Gemma 4 E4B first on every type, "Local · free", greyed on Big builds as "Can't do big builds", recommended as Most private on Chat at 4.2×, "2nd for Chat · Best 21×", and on Files and data at 1.3×, "6th for Files and data · Best 20×", its detail "Free: no charge, electricity only; …" | the device's default local model by class (§6.5) → its row, first in On this device and never hidden (§40.13) → its tag at electricity cost (§40.8) → the recommended rows (§40.13) → every surface (§40.16); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-6, PICK-10, PICK-17 and PICK-18 | supported; Gemma 4 E2B's and 12B's tags once the bench measures them |
+| CO-92 | the local model in every model table and figure, highlighted as local and free; e.g. sam's laptop lists Gemma 4 E4B first on every type, "Local · free", greyed on Big builds as "Can't do big builds", recommended as Best on Chat at 42×, and as Most private on Files and data at 13×, "5th for Files and data · Best 20×", its detail "Free: no charge, electricity only; …" | the device's default local model by class (§6.5) → its row, first in On this device and never hidden (§40.13) → its tag at electricity cost (§40.8) → the recommended rows (§40.13) → every surface (§40.16); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-6, PICK-10, PICK-17 and PICK-18 | supported; Gemma 4 E2B's and 12B's tags once the bench measures them |
 ```
 
 46. **Appendix G, the counts** (entry 10's text). Replace:
@@ -23836,7 +23839,7 @@ with:
 | A projected tag is wrong by a multiple until the bench measures it | nobody: it is an estimate | nothing | a person picks a combination that delivers less than its tag, which said projected and gave its success and time | §40.10, §40.15 | the owner (CO-90) |
 | Tags are measured on tasks no one outside URnetwork can run again | URnetwork, were it to measure dishonestly | the commitments and results files it publishes, which anyone can check against each other | numbers people must partly take on trust | §40.12 | the design (Q-PICK-16) |
 | A local row's tag assumes a computer the person already owns, and the speed of the bench's host | nobody | nothing | slower runs than the tag suggests, or, on a machine bought for it, most of the multiple gone | §40.8, §40.15 | the design (Q-PICK-10) |
-| ur.io/cli's number is read without its "projected", as a headline is | nobody: the page names the kind of work, says projected and footnotes what the number is made of | nothing | a visitor expects 26× on all their work, more than the projection says or the bench may measure | §40.16 | the owner (CO-90, item 4) |
+| ur.io/cli's number is read without its "projected", as a headline is | nobody: the page names the kind of work, says projected and footnotes what the number is made of | nothing | a visitor expects 36× on all their work, more than the projection says or the bench may measure | §40.16 | the owner (CO-90, item 4) |
 ```
 
 ### Changes to Appendix K
@@ -23853,7 +23856,7 @@ Appendix K is entry 1's, so this item changes its text as entries 3, 4, 6 and 8 
 
 Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner's own answers change the first (CO-90, items 1 and 4). The second is the designer's reading of item 1, and like every row of Appendix H it stands unless the owner refuses it. Appendix H gains a row for each (item 49).
 
-1. **Numbers after the bench** (DESIGN-UI.md Q-UI-109, UI-35). The owner chose "Numbers after the bench (Recommended)", which DESIGN-UI.md records as: the numbers come from the harness bench's measured results before launch, rounded, with a footnote on how they were measured, and the points read without numbers until then. **What changes:** the model picker's N× tags show projections, each labeled "projected", until the bench measures the combination on the task type; the measurement then replaces the projection, shown as it is (§40.10). ur.io/cli follows the same rule (§40.16). Its mentor point carries the highest tag for a combination with a mentor, with the kind of work named, worded as the owner's answer worded its example: "26× value on file work, projected, by pairing smaller models with a larger mentor" with today's projections, GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, without "from API tokens", since the pair runs on a plan. A footnote says what the number is made of, and gives the local model's own best pair, local and free (CO-92). Nothing projects deviations, so "5x fewer deviations" reads "Fewer deviations", with no number. README.md and the pitch follow the page (Q-UI-110). **Changed by the owner (CO-90, items 1 and 4):** "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"; and for ur.io/cli, "Yes, with projection's numbers", over the recommended answer, whose option read "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."
+1. **Numbers after the bench** (DESIGN-UI.md Q-UI-109, UI-35). The owner chose "Numbers after the bench (Recommended)", which DESIGN-UI.md records as: the numbers come from the harness bench's measured results before launch, rounded, with a footnote on how they were measured, and the points read without numbers until then. **What changes:** the model picker's N× tags show projections, each labeled "projected", until the bench measures the combination on the task type; the measurement then replaces the projection, shown as it is (§40.10). ur.io/cli follows the same rule (§40.16). Its mentor point carries the highest tag for a combination with a mentor, with the kind of work named, worded as the owner's answer worded its example: "36× value on file work, projected, by pairing smaller models with a larger mentor" with today's projections, Gemma 4 26B on a 48 GiB desktop reviewed by GPT-6 Luna on a ChatGPT plan, without "from API tokens", since the pair's worker runs on the person's own computer. A footnote says what the number is made of, its local worker marked local and free (CO-92). Nothing projects deviations, so "5x fewer deviations" reads "Fewer deviations", with no number. README.md and the pitch follow the page (Q-UI-110). **Changed by the owner (CO-90, items 1 and 4):** "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"; and for ur.io/cli, "Yes, with projection's numbers", over the recommended answer, whose option read "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."
 
 2. **The suggested reviewer is the one the bench found** (DESIGN-UI.md Q-UI-107, UI-30). The owner chose "Suggested, plus a default (Recommended)", which DESIGN-UI.md records as: the model picker suggests the reviewer the bench found works best with the chosen model, with what it gains and costs, paired in one tap. **What changes:** until the bench has measured a pair, the picker suggests the reviewer whose pair the release projects best for the task type, its tag labeled "projected"; "In our tests" figures still show only where the bench measured them, and pairing still takes the person's tap (§31.8, §31.10, §40.16). **Moved by CO-90, as the designer reads it:** the owner's rule for numbers in the picker, "when there are no measurements, use projections and label them as projectiosn", applied to the reviewer the picker suggests beside its tags.
 
@@ -23871,7 +23874,7 @@ These hold as the owner took them:
 Appendix H's rows:
 
 ```text
-| Numbers after the bench: "Numbers after the bench (Recommended)" | DESIGN-UI.md Q-UI-109 (UI-35) | the picker's N× tags show projections, labeled "projected", until the bench measures them, then the measurements, lower ones included; ur.io/cli's mentor point carries the highest pair's tag the same way, "26× value on file work, projected" with today's projections, and "Fewer deviations" no number; README.md and the pitch follow the page | CO-90 (Q-PICK-1, Q-PICK-4) | §40.10, §40.16; DESIGN-UI.md T4, the CLI page, Q-UI-109; README.md; design/pitch6.html |
+| Numbers after the bench: "Numbers after the bench (Recommended)" | DESIGN-UI.md Q-UI-109 (UI-35) | the picker's N× tags show projections, labeled "projected", until the bench measures them, then the measurements, lower ones included; ur.io/cli's mentor point carries the highest pair's tag the same way, "36× value on file work, projected" with today's projections, and "Fewer deviations" no number; README.md and the pitch follow the page | CO-90 (Q-PICK-1, Q-PICK-4) | §40.10, §40.16; DESIGN-UI.md T4, the CLI page, Q-UI-109; README.md; design/pitch6.html |
 | The suggested reviewer is the bench's: "Suggested, plus a default (Recommended)" | DESIGN-UI.md Q-UI-107 (UI-30) | until the bench measures a pair, the picker suggests the reviewer the release projects best for the task type, its tag labeled projected; "In our tests" stays measured only | CO-90, as the designer reads it | §31.8, §31.10, §40.16; DESIGN-UI.md T28 |
 ```
 
@@ -23891,7 +23894,7 @@ The model picker becomes one surface. T4 is rewritten as the picker, three scree
 5. **T4, the picker.** Replace the row that starts `| T4 | Models |`, with entry 1's addition to it (its item 10, the alternates), with:
 
 ```text
-| T4 | The picker | Opened from the model pill (T1), an agent's card (T8), a program's settings (T14), a remote Harness (T2) and Settings › Models (T49). At the top the For row: Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations and Research, the session's type chosen. Then "Recommended for Files and data", its second line "Tags compare with Opus 5.5 working alone", and up to three rows, each with why: Best, "Most work for your money and time"; Most private, the device's own local model wherever it passes the gate and isn't Best, "Local · free: stays on this device" with its rank, "14th for Files and data · Best 33×", or else "In verified hardware", where Best isn't; On your plans, "Uses your ChatGPT plan", where neither is. Then the groups: On this device, the device's own local model always first, marked "Local · free" in the highlight color, greyed with "Can't do big builds" where it can't do the type rather than hidden, and "No tag yet" where nothing projects or measures it; In verified hardware; Your plans; Providers that see your work; and In your harnesses, each "Opus 5.5 · Claude Code · sidecar on dana-laptop" with its efforts, the session idle or busy with how many runs wait, its permission mode where the harness reports one, what a preview path costs, "on your own plan" and its disclosure line, greyed once the session closes, gone after 24 hours, in no other member's list, and no tag. A row: its name, a pair's as "Qwen3.8 27B, reviewed by grok-4.7" or "with grok-4.7 as backup"; its route, privacy and price basis, "In a TEE at Chutes · AP · per token, $0.03 in / $1.25 out per M", "Your ChatGPT plan · OpenAI sees it · on your plan", "Local · free · on this device"; its tag, "20×" with "projected" while projected, or "Not recommended for hard bugs" and no number; its efforts; a local model's size and speed on this device, and why one can't run; each remote model's label and disclosure line; and "Another provider of this model", the alternates the person names in advance (entry 1). Within a group, rows sort by tag, untagged last. A tap on a row picks it for the type, model and mentor at once, after a disclosure that's due; a tap on its tag shows its one-line detail under it, "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", which opens T48. Beside the list, TEE only; Show all, off by default, listing the hidden rows greyed with their reason and fix: "Sign in to ChatGPT to use it" with Connect, "Needs 48 GiB of memory; this phone has 8", "Your team doesn't allow Grok", "Can't do big builds". Web search, `search/parallel/fast`, at $0.012 a search. At the foot, Leaves from (T24) and How tags are made (T47). The lists keep their size tiers | UI-50; COMPUTE §40.13, §40.15, §6.3, §6.5, §7.12, §16.4, §34.9, §2.8; CO-52, CO-89, CO-90, CO-91, CO-92 |
+| T4 | The picker | Opened from the model pill (T1), an agent's card (T8), a program's settings (T14), a remote Harness (T2) and Settings › Models (T49). At the top the For row: Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations and Research, the session's type chosen. Then "Recommended for Files and data", its second line "Tags compare with Opus 5.5 working alone", and up to three rows, each with why: Best, "Most work for your money and time"; Most private, the device's own local model wherever it passes the gate and isn't Best, "Local · free: stays on this device" with its rank, "2nd for Files and data · Best 36×", or else "In verified hardware", where Best isn't; On your plans, "Uses your ChatGPT plan", where neither is. Then the groups: On this device, the device's own local model always first, marked "Local · free" in the highlight color, greyed with "Can't do big builds" where it can't do the type rather than hidden, and "No tag yet" where nothing projects or measures it; In verified hardware; Your plans; Providers that see your work; and In your harnesses, each "Opus 5.5 · Claude Code · sidecar on dana-laptop" with its efforts, the session idle or busy with how many runs wait, its permission mode where the harness reports one, what a preview path costs, "on your own plan" and its disclosure line, greyed once the session closes, gone after 24 hours, in no other member's list, and no tag. A row: its name, a pair's as "Qwen3.8 27B, reviewed by grok-4.7" or "with grok-4.7 as backup"; its route, privacy and price basis, "In a TEE at Chutes · AP · per token, $0.03 in / $1.25 out per M", "Your ChatGPT plan · OpenAI sees it · on your plan", "Local · free · on this device"; its tag, "20×" with "projected" while projected, or "Not recommended for hard bugs" and no number; its efforts; a local model's size and speed on this device, and why one can't run; each remote model's label and disclosure line; and "Another provider of this model", the alternates the person names in advance (entry 1). Within a group, rows sort by tag, untagged last. A tap on a row picks it for the type, model and mentor at once, after a disclosure that's due; a tap on its tag shows its one-line detail under it, "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", which opens T48. Beside the list, TEE only; Show all, off by default, listing the hidden rows greyed with their reason and fix: "Sign in to ChatGPT to use it" with Connect, "Needs 48 GiB of memory; this phone has 8", "Your team doesn't allow Grok", "Can't do big builds". Web search, `search/parallel/fast`, at $0.012 a search. At the foot, Leaves from (T24) and How tags are made (T47). The lists keep their size tiers | UI-50; COMPUTE §40.13, §40.15, §6.3, §6.5, §7.12, §16.4, §34.9, §2.8; CO-52, CO-89, CO-90, CO-91, CO-92 |
 ```
 
 6. **T8, an agent.** Replace "; its model; how to reach it:" with "; its model and mentor, with their tag for its task type and Change, which opens the picker (T4) for this agent (COMPUTE §40.13); how to reach it:".
@@ -23914,10 +23917,10 @@ The model picker becomes one surface. T4 is rewritten as the picker, three scree
 
 12. **Amplifiers, the reviewer.** In "**The reviewer, set up in one tap**", replace "Under the picker's chosen model, a cheaper model shows "Add a reviewer" with the bench's suggested pair and the reason in one line:" with "Under the picker's chosen model, a cheaper model shows "Add a reviewer" with the suggested pair, the bench's or, until it has measured one, the release's projected best for the task type, its N× tag beside it, "projected" until measured (CO-90; COMPUTE §40.16), and the reason in one line:".
 13. **Amplifiers, figures.** After "No figure compares URnetwork with anyone else.", add: "The picker's N× tags follow their own rule: projected, and labeled so, until the bench measures them, then the measurements, lower ones included (CO-90; COMPUTE §40.10)."
-14. **Questions, Q-UI-109.** After its answer, which ends "The TEE point says "private inference in verified hardware", not "complete privacy".", add: "*(2026-12-08: the model picker's N× tags follow CO-90 instead, projected and labeled until the bench measures them, then measured, COMPUTE §40.10. As the owner answered COMPUTE Q-PICK-4 (CO-90), so does this page: its first point carries the projection's number, labeled projected, "26× value on file work, projected", and "Fewer deviations" reads without one, COMPUTE §40.16.)*"
+14. **Questions, Q-UI-109.** After its answer, which ends "The TEE point says "private inference in verified hardware", not "complete privacy".", add: "*(2026-12-08: the model picker's N× tags follow CO-90 instead, projected and labeled until the bench measures them, then measured, COMPUTE §40.10. As the owner answered COMPUTE Q-PICK-4 (CO-90), so does this page: its first point carries the projection's number, labeled projected, "36× value on file work, projected", and "Fewer deviations" reads without one, COMPUTE §40.16.)*"
 15. **Questions, Q-UI-107.** After its answer, which ends "The owner then asked that the screen say why it pays (UI-31).", add: "*(2026-12-08: until the bench has measured a pair, the picker suggests the reviewer the release projects best for the task type, its tag labeled projected, CO-90 as the designer reads it; "In our tests" stays measured only, COMPUTE §31.8, §40.16.)*"
-16. **The follow-on changes.** After entry 11's row that starts "| The apps and localizations | The mail records' words:", add the row: "| The apps and localizations | The picker's words: the task types' names, "Recommended for …", "Tags compare with Opus 5.5 working alone", Best, Most private and On your plans with their why lines, "projected", "Not recommended for …", "Can't do …", Show all and each hidden row's reason, the detail line's phrases ("Mostly price", "More done for what it spends", "about 1/N the cost per finished task", "finishes fewer", "similar success", "about twice as long", "no charge per task within its limits"), "Local · free" and its why line, "Free: no charge, electricity only", "the worker local and free", "No tag yet", the rank, "14th for Files and data · Best 33×", T47's, T48's and T49's words, Reset to recommended, and the CLI page's mentor point and its footnote, in all 30 locales | UI-50; COMPUTE §40.13, §40.15, §40.16; CO-89, CO-90, CO-91, CO-92 |".
-17. **The CLI page, its numbers.** Replace "The 10x and 5x are filled in from the harness bench's measured results before launch, rounded, with a footnote saying how they were measured, and change if the bench says otherwise; until then those two points read without their numbers (DESIGN-COMPUTE.md §31.4)." with "On the page the first point carries one number, from the model picker's tags (CO-90; COMPUTE Q-PICK-4, §40.16). Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, labeled projected, with the kind of work named; then the highest measured one, as it is. With today's projections it reads "26× value on file work, projected, by pairing smaller models with a larger mentor", in the owner's answer's own wording, rounded down, never "up to", and footnoted with the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, and with the local model's own best pair, local and free (CO-92). Nothing projects deviations, so the second point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number. README.md and the pitch carry the same (Q-UI-110)."
+16. **The follow-on changes.** After entry 11's row that starts "| The apps and localizations | The mail records' words:", add the row: "| The apps and localizations | The picker's words: the task types' names, "Recommended for …", "Tags compare with Opus 5.5 working alone", Best, Most private and On your plans with their why lines, "projected", "Not recommended for …", "Can't do …", Show all and each hidden row's reason, the detail line's phrases ("Mostly price", "More done for what it spends", "about 1/N the cost per finished task", "finishes fewer", "similar success", "about twice as long", "no charge per task within its limits"), "Local · free" and its why line, "Free: no charge, electricity only", "the worker local and free", "No tag yet", the rank, "2nd for Files and data · Best 36×", T47's, T48's and T49's words, Reset to recommended, and the CLI page's mentor point and its footnote, in all 30 locales | UI-50; COMPUTE §40.13, §40.15, §40.16; CO-89, CO-90, CO-91, CO-92 |".
+17. **The CLI page, its numbers.** Replace "The 10x and 5x are filled in from the harness bench's measured results before launch, rounded, with a footnote saying how they were measured, and change if the bench says otherwise; until then those two points read without their numbers (DESIGN-COMPUTE.md §31.4)." with "On the page the first point carries one number, from the model picker's tags (CO-90; COMPUTE Q-PICK-4, §40.16). Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, labeled projected, with the kind of work named; then the highest measured one, as it is. With today's projections it reads "36× value on file work, projected, by pairing smaller models with a larger mentor", in the owner's answer's own wording, rounded down, never "up to", and footnoted with the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its local worker marked local and free (CO-92). Nothing projects deviations, so the second point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number. README.md and the pitch carry the same (Q-UI-110)."
 
 **To mock in the second pass.** These continue the T and CN series, numbered as above:
 - T4 on a phone and on a desktop, for Chat and for Files and data: the recommended rows, a pair's row, a projected and a measured tag, a row below the gate, TEE only on, and Show all's greyed rows;
@@ -23934,31 +23937,31 @@ These change with DESIGN-UI.md's item 17, README.md and the pitch because Q-UI-1
 
 1. **design/mocks/ui-site.html, the CLI page (`w-cli`).**
    - In its header, replace `, their two figures filled in from the harness bench before launch (Q-UI-109)` with `, the first with the model picker's number, projected until the bench measures it, and the second with none (Q-UI-109, CO-90; COMPUTE §40.16)`.
-   - Replace `<h3>10x* value from API tokens</h3>` with `<h3>26×* value on file work, projected</h3>`.
+   - Replace `<h3>10x* value from API tokens</h3>` with `<h3>36×* value on file work, projected</h3>`.
    - Replace `<h3>5x* fewer deviations</h3>` with `<h3>Fewer deviations</h3>`.
    - Replace `* Measured on our harness bench and filled in before launch; until then these two points read without their numbers.` with:
 
 ```text
-* Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at API list prices of Dec 8. Mostly price: about 1/19 the cost per finished task; finishes fewer, 83% against 91%. On your ChatGPT plan, no charge per task within its limits. Your own model: Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B in verified hardware, 11×.
+* Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for Gemma 4 26B on a 48 GB desktop reviewed by GPT-6 Luna on a ChatGPT plan, at prices of Dec 8. Mostly price: the worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4 times as long. On your ChatGPT plan, no charge per task within its limits.
 ```
 
 2. **FOCUS-SITE-HANDOFF.md.**
-   - Replace `"10x value from API tokens by pairing smaller models with a larger mentor"` with `"26× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16)`.
+   - Replace `"10x value from API tokens by pairing smaller models with a larger mentor"` with `"36× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16)`.
    - Replace `"5x fewer deviations: a goal-focused harness keeps models focused on delivering value"` with `"Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number`.
    - Replace `no number goes on a page until the harness bench has measured it (Q-UI-109). Until then, the 10x and 5x points read without their numbers; after that, they're rounded and footnoted.` with:
 
 ```text
-the mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, with the local model's own best pair, local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number.
+the mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, a local worker marked local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number.
 ```
 
    - Replace `- Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.` with `- Settled (2026-12-08): the number's baseline is Opus 5.5 working alone in sidecar (DESIGN-COMPUTE §40.8), and "Fewer deviations" carries no number.`
 
 3. **README.md.** Its points are the CLI page's (Q-UI-110). "Fewer deviations" already reads without a number.
-   - Replace `- **More value from your API tokens.** Pair smaller models with a larger mentor.` with `- **26× value on file work, projected.** Pair smaller models with a larger mentor.`
+   - Replace `- **More value from your API tokens.** Pair smaller models with a larger mentor.` with `- **36× value on file work, projected.** Pair smaller models with a larger mentor.`
    - After the line that starts `- **Secrets stay secret.**`, add a blank line and:
 
 ```text
-*26× is projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at prices of Dec 8, mostly from price. Your own model, Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B, projects 11× ([how tags are made](DESIGN-COMPUTE.md#40-the-model-picker-recommended-combinations-and-their-n-tags)).*
+*36× is projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for Gemma 4 26B, local and free on a 48 GB desktop, reviewed by GPT-6 Luna on a ChatGPT plan, at prices of Dec 8, mostly from price ([how tags are made](DESIGN-COMPUTE.md#40-the-model-picker-recommended-combinations-and-their-n-tags)).*
 ```
 
 4. **design/pitch6.html, page 1.** Its points are the CLI page's (Q-UI-110). design/pitch6.pdf is printed again from it after the fold.
@@ -23987,9 +23990,9 @@ the mentor point's number is the model picker's highest tag for a combination wi
   <div class="points" style="margin-bottom:10px">
     <div class="point aim">
       <span class="point-for">Projected · not yet measured</span>
-      <p class="point-line">26× value on file work, projected</p>
+      <p class="point-line">36× value on file work, projected</p>
       <p>Pair a smaller model with a larger mentor. The small model does the work; the mentor unblocks it when stuck and reviews the result before delivery.</p>
-      <p class="goal"><b>Projected:</b> for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, against Opus 5.5 working alone in sidecar, at prices of Dec 8; mostly price, about 1/19 the cost per finished task, until our harness bench measures it. Your own Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B: 11×.</p>
+      <p class="goal"><b>Projected:</b> for Gemma 4 26B, local and free on a 48 GB desktop, reviewed by GPT-6 Luna on a ChatGPT plan, against Opus 5.5 working alone in sidecar, at prices of Dec 8; mostly price, about 1/158 the cost per finished task, until our harness bench measures it.</p>
     </div>
     <div class="point">
       <span class="point-for">By design</span>
@@ -24001,8 +24004,8 @@ the mentor point's number is the model picker's highest tag for a combination wi
 ```
 
    - Replace `<div class="num">Numbers after the bench</div>` with `<div class="num">Projected, then measured</div>`.
-   - Replace `<p>10x and 5x stay targets until our harness bench measures them.</p>` with `<p>26× is projected from published results until our harness bench measures it; then it shows what the bench measures.</p>`.
-   - Replace `<span>sidecar is being built. 10x and 5x are targets, not results.</span>` with `<span>sidecar is being built. 26× is projected, not measured.</span>`.
+   - Replace `<p>10x and 5x stay targets until our harness bench measures them.</p>` with `<p>36× is projected from published results until our harness bench measures it; then it shows what the bench measures.</p>`.
+   - Replace `<span>sidecar is being built. 10x and 5x are targets, not results.</span>` with `<span>sidecar is being built. 36× is projected, not measured.</span>`.
 
 5. **CONSOLE-HANDOFF.md.**
    - Replace `"10x" and "5x" appear only once the harness bench has measured them (Q-UI-109). Until then those two points read without their numbers.` with `Since 2026-12-08 the mentor point shows the model picker's number, projected until the bench measures it, and "Fewer deviations" shows none (CO-90; DESIGN-COMPUTE §40.16).`
@@ -24136,8 +24139,8 @@ goodput analysis's for the catalog's models; no measurement yet.
 1. Dana picks Files and data on the phone: "Recommended for Files and data" holds Best, "GPT-6 Luna · 33× ·
    projected", on her ChatGPT plan, and Most private, "Qwen3.8 27B · 20× · projected", in verified hardware, each with
    its line of why; On your plans isn't shown, Best being on her plan.
-2. On the desktop the same type shows Best, "GPT-6 Luna · 33× · projected", and Most private, Gemma 4 26B alone,
-   "Local · free · 10× · projected", with "11th for Files and data · Best 33×".
+2. On the desktop the same type shows Best, "Gemma 4 26B, reviewed by GPT-6 Luna · 36× · projected", and Most private,
+   Gemma 4 26B alone, "Local · free · 35× · projected", with "2nd for Files and data · Best 36×".
 3. Dana opens How tags are made (T47): what N× means, the baseline, the seven task types, that projected tags come
    from the goodput analysis's model with this release's prices of Dec 8, and a link to the published projections.
 4. On the phone Dana taps Most private's row: the composer's model pill reads "Qwen3.8 27B" with "Files and data", and
@@ -24171,10 +24174,10 @@ each device starts a session on the type last chosen there, Chat the first time.
 **Who:** dana (desktop, phone), signed in to ChatGPT, with the fixture projections; a program, nightly-tests, whose
 manifest declares `task: hard_bug`.
 
-1. Dana moves the For row from Files and data to Quick fixes: GPT-6 Luna leads with 34×, Qwen3.8 27B follows with
-   8.3×, and Gemma 4 26B falls to 2.8×, still recommended as Most private, "13th for Quick fixes · Best 34×"; to Hard
-   bugs: Qwen3.8 27B with 4.0×, and Luna and Gemma 4 26B leave the recommended rows, below the gate, Gemma 4 26B
-   staying first in On this device.
+1. Dana moves the For row from Files and data to Quick fixes: GPT-6 Luna leads with 34×, and Gemma 4 26B falls to
+   9.4×, recommended as Most private, "5th for Quick fixes · Best 34×", with Qwen3.8 27B at 8.3×; to Hard bugs:
+   Qwen3.8 27B with 4.0×, and Luna and Gemma 4 26B leave the recommended rows, below the gate, Gemma 4 26B staying
+   first in On this device.
 2. Dana's next session starts on Quick fixes, the type she last chose on that device; her phone keeps its own last
    type.
 3. nightly-tests runs on its schedule: its runs take Hard bugs from its manifest, and its page (T14) shows its type
@@ -24218,8 +24221,8 @@ which Gemma 4 E4B finishes no big build or hard bug, and GPT-6 Luna finishes 26%
    "Finishes 26% of hard bugs, against 70% for Opus 5.5 alone".
 3. Sam picks Luna there anyway, in one tap: the run starts on it, and the run's card says once that it isn't
    recommended for hard bugs.
-4. Sam picks Files and data: Gemma 4 E4B is listed with "1.3× · projected", since it finishes more than half as many
-   file tasks as the baseline, and it is recommended as Most private, "Local · free", "24th for Files and data · Best
+4. Sam picks Files and data: Gemma 4 E4B is listed with "13× · projected", since it finishes more than half as many
+   file tasks as the baseline, and it is recommended as Most private, "Local · free", "11th for Files and data · Best
    33×".
 
 **Holds**
@@ -24288,8 +24291,7 @@ fixture projections.
    reviewed by GPT-6.2 Sol" leaves with them; "Qwen3.8 27B, reviewed by Qwen3.5 397B" stays, both in a TEE.
 2. On the phone, on Files and data, Best is "Qwen3.8 27B · 20× · projected", and Most private isn't shown, being the
    same row; Gemma 4 E2B stays first in On this device, "Local · free", with "No tag yet". On the desktop, Best is
-   "Qwen3.8 27B · 20× · projected" too, and Most private is Gemma 4 26B alone, "Local · free · 10× · projected", "5th
-   for Files and data · Best 20×".
+   Gemma 4 26B, "Local · free · 35× · projected", and no Most private row shows, Best being the most private.
 3. Dana turns TEE only off and picks "Qwen3.8 27B, reviewed by GPT-6.2 Sol": the picker asks once, naming what
    changes, "OpenAI reads what the reviewer is shown", with `plan:chatgpt`'s line, and only then sets it.
 4. In acme, Ana's floor of AP hides every plan and `none` row on every member's device, Show all greying them with
@@ -24394,15 +24396,16 @@ below the gate loses its tag and its place in the recommended rows, its measured
 later release's higher projection never brings back a combination's projected tag once measured.
 
 **Who:** the bench host; dana (desktop, phone), signed in to ChatGPT; the fixture projections, in which Gemma 4 26B
-projects 10× on Files and data and Qwen3.8 27B projects 4.0× on Hard bugs.
+projects 35× on Files and data and Qwen3.8 27B projects 4.0× on Hard bugs.
 
-1. The bench measures Gemma 4 26B alone on Files and data at 4.1×: Dana's picker shows "Gemma 4 26B · Local · free ·
-   4.1×", still Most private, its rank falling with it, while Best stays GPT-6 Luna's, projected at 33×.
+1. The bench measures Gemma 4 26B alone on Files and data at 12×: Dana's picker shows "Gemma 4 26B · Local · free ·
+   12×", still Most private, its rank falling with it, while Best stays "Gemma 4 26B, reviewed by GPT-6 Luna",
+   projected at 36×.
 2. The bench measures Qwen3.8 27B on Hard bugs at 0.8×, success 45% against 70%: the row shows "0.8×" and leaves the
    recommended rows.
 3. The bench measures GPT-6 Luna on Quick fixes at a success of 40%, against 97%: the row loses its tag, reads "Not
    recommended for quick fixes", and its detail keeps "Measured 2.1× · finishes 40% against 97%".
-4. The next release projects Gemma 4 26B at 12× on Files and data: the row still shows the measured 4.1×.
+4. The next release projects Gemma 4 26B at 38× on Files and data: the row still shows the measured 12×.
 
 **Holds**
 
@@ -24433,10 +24436,10 @@ electricity only", a pair with a local member says its worker is local and free,
    fewer, 83% against 91%, and takes about twice as long."
 2. Dana taps "34×" on GPT-6 Luna, Quick fixes: "Mostly price: about 1/25 the cost per finished task, similar success.
    On your ChatGPT plan, no charge per task within its limits."
-3. Dana taps "10×" on Gemma 4 26B, Files and data: "Free: no charge, electricity only; finishes fewer, 72% against
-   91%, and takes about 4 times as long."; and "11×" on "Gemma 4 26B, reviewed by Qwen3.5 397B": "Mostly price: the
-   worker local and free, about 1/48 the cost per finished task; finishes fewer, 75% against 91%, and takes about 4
-   times as long."
+3. Dana taps "35×" on Gemma 4 26B, Files and data: "Free: no charge, electricity only; finishes fewer, 72% against
+   91%, and takes about 4 times as long."; and "36×" on "Gemma 4 26B, reviewed by GPT-6 Luna": "Mostly price: the
+   worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4
+   times as long. On your ChatGPT plan, no charge per task within its limits."
 4. In the console, the highlighted row's detail line shows at the foot of the picker, with no key to press.
 
 **Holds**
@@ -24720,17 +24723,17 @@ reference price per token, and its detail starts "Free: no charge, electricity o
 and no plan connected; a desktop with 32 GiB; the fixture projections, the goodput analysis's for the catalog's
 models, with no profile for Gemma 4 E2B or 12B.
 
-1. On Operations, Dana's picker recommends Gemma 4 26B as Best, "Local · free · 10× · projected", its why "Most work
+1. On Operations, Dana's picker recommends Gemma 4 26B as Best, "Local · free · 35× · projected", its why "Most work
    for your money and time · Local · free"; no Most private row shows, Best being the most private.
-2. On Files and data, Best is "Qwen3.8 27B · 20× · projected", in verified hardware, and Most private is Gemma 4 26B
-   alone, "Local · free · 10× · projected", with "5th for Files and data · Best 20×".
+2. On Files and data, Gemma 4 26B is Best too, "Local · free · 35× · projected", ahead of "Qwen3.8 27B · 20× ·
+   projected" in verified hardware.
 3. On Hard bugs, Gemma 4 26B stays first in On this device, "Local · free", reading "Not recommended for hard bugs"
    with no number, and the recommended rows hold Best alone, "Qwen3.8 27B · 4.0× · projected".
 4. On Sam's laptop, on Big builds, Gemma 4 E4B stays first in On this device, greyed, "Local · free" and "Can't do big
-   builds", with no tag and no pick, while the other rows that can't do big builds are hidden; on Chat it is Most
-   private, "Local · free · 4.2× · projected", "2nd for Chat · Best 21×".
-5. Sam taps E4B's "1.3×" on Files and data: "Free: no charge, electricity only; finishes fewer, 53% against 91%, and
-   takes about 11 times as long."; it is Most private there, "6th for Files and data · Best 20×".
+   builds", with no tag and no pick, while the other rows that can't do big builds are hidden; on Chat it is Best,
+   "Local · free · 42× · projected".
+5. Sam taps E4B's "13×" on Files and data: "Free: no charge, electricity only; finishes fewer, 53% against 91%, and
+   takes about 11 times as long."; it is Most private there, "5th for Files and data · Best 20×".
 6. On Sam's phone, Gemma 4 E2B is first in On this device, "Local · free", with "No tag yet" on every type and no
    place in the recommended rows; on the 32 GiB desktop Gemma 4 12B reads the same, with Gemma 4 E4B below it with its
    tags.
@@ -24784,9 +24787,9 @@ results (none, then one).
 1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
    results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
    point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
-   named and "projected" beside it, "26× value on file work, projected" with the stack's release; its footnote names
-   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, and the
-   local model's own best pair, "local and free". "Fewer deviations" carries no number.
+   named and "projected" beside it, "36× value on file work, projected" with the stack's release; its footnote names
+   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its
+   local worker marked "local and free". "Fewer deviations" carries no number.
 2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
    shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
    rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
@@ -25013,3 +25016,4 @@ answered in CO-90, and the device's own local model in every listing, marked loc
 gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
 its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
 bench measures it.
+
