@@ -47,6 +47,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 11 | [Burner mail: email-security records checked, with tap to fix](#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | CO-86, UI-49, CO-88, CO-87 | 2026-12-08 | DESIGN.md: a new §15.9.1, and 90 edits across the front matter, §2, §5, §7, §12 to §15, §18, §19, §22 and Appendices A, B and E; DESIGN-COMPUTE.md: 4 edits to the owner statements and Appendices D and F, and 2 rows to Appendix K; DESIGN-UI.md: 7 edits, among them B21, B22, TM10 and TM11; INTEGRATION.md section 10: MAILDNS-1 to MAILDNS-23; its notes in research_notes/Burner mail security records and checks/. It folds in after entry 10, changes two earlier owner positions, both accepted by the owner, records the owner's answers to its four questions (CO-87), and designs "Manage for me" for a Team's DMARC (CO-88) | decided |
 | 12 | [Model picker: recommended combinations with N× tags](#12-model-picker-recommended-combinations-with-n-tags-co-89-ui-50-co-90-co-91-co-92) | CO-89, UI-50, CO-90, CO-91, CO-92 | 2026-12-08 | DESIGN-COMPUTE.md: a new §40, 50 edits across the front matter, §2, §5 to §7, §15, §16, §18, §19, §30, §31 and Appendices A to I, and a row to Appendix K; DESIGN-UI.md: 17 edits, T4 rewritten as the picker, T47 to T49, CN18 and the CLI page's numbers among them; the CLI page's mock, FOCUS-SITE-HANDOFF.md, CONSOLE-HANDOFF.md, README.md and design/pitch6.html: the projected number, its local worker marked local and free, and "Fewer deviations" without one; INTEGRATION.md section 10: PICK-1 to PICK-18, with BOT-11's "also" and SITE-7 changed. It folds in after entry 11, changes two earlier owner positions, one by the owner's answers and one as the designer reads them, records the owner's answers to its six questions (CO-90), among them the projection's number on ur.io/cli, and puts the device's own local model in every listing, marked "Local · free" (CO-92) | decided |
 | 13 | [Program templates: checks that carry the judgment](#13-program-templates-checks-that-carry-the-judgment-co-93) | CO-93, CO-94 | 2026-12-08 | DESIGN-COMPUTE.md: a new §41, 47 edits across the front matter, §2, §7, §15, §16, §18, §19, §29, §31, §33, §36 and Appendices A to G and I, and 2 to Appendix K; DESIGN-UI.md: 9 edits, T50 to T53 and CN19 among them; INTEGRATION.md section 10: TMPL-1 to TMPL-19, with no existing test changed; its notes in research_notes/Program templates that push judgment into checks/. It folds in after entry 12, changes no earlier owner position, and records the owner's choice of the first six templates and answers to its four other questions, each the recommended option (CO-94) | decided |
+| 14 | [Strong and weak harnesses: structure set per model by measurement](#14-strong-and-weak-harnesses-structure-set-per-model-by-measurement-co-95) | CO-95, CO-96 | 2026-12-08 | DESIGN-COMPUTE.md: a new §42, 292 edits across the front matter, §2, §6, §7, §15, §18 to §20, §29, §31, §33 to §37, §39 to §41 and Appendices A to I, 164 of them renaming the Harness's two modes the strong and the weak harness, and 2 to Appendix K; DESIGN-UI.md: 12 edits, T1, T8, T14, T33, T35, T48 and CN18 among them; INTEGRATION.md section 10: HSTR-1 to HSTR-19, with BOT-7, BOT-8, PAR-17 and DUE-3 changed and 23 tests renamed. It folds in after entry 13, changes five earlier owner positions, each by the owner's own answer (CO-96), and gives a weak harness a few general primitives, `bash` in an enclave and `ur` on devices, never a shell | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -27242,3 +27243,5457 @@ its projected tag, and SITE-7 its steps and holds, the CLI page's number now pro
 bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
 first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
 test already in INTEGRATION.md changed with them.
+
+## 14. Strong and weak harnesses: structure set per model by measurement (CO-95)
+
+### The owner's words
+
+> CO-95: "Can you please read this and see if we need to update our sidecar strong model approach? https://claude.dev/blog/unhobbling-agent-harnesses/ Did we learn anything we can include in our design?"; then: "i feel like we need to include the concepts of strong harness and weak harness in ur harness paper, and wait for the latest research to land before updating it"; then, sharing a practitioner's summary of that post and of the Freehand paper, whose thesis reads "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model": "Can you read these research and see how this affects our strong and weak harness designs" (2026-12-08)
+
+> CO-96: Answered this entry's five owner questions one at a time (2026-12-08):
+> 1. Q-HSTR-1, the models the bench hasn't measured: "Weak for frontier, strong for rest (Recommended)". The option read: "Frontier-class models (Opus, Fable, the GPT and Grok flagships) start lean, a weak harness; smaller and open models start guided, a strong harness. The bench replaces either default once it measures the model."
+> 2. Q-HSTR-2, paired reviews: "Final check; steps if bench pays (Recommended)". The option read: "By default the reviewer checks the finished work once, against the completion criteria. Step reviews turn on per model only where the bench shows they raise goodput (likely for weak workers)."
+> 3. Q-HSTR-3, who orders the work: "Model in weak harness (Recommended)". The option read: "With a weak harness, the strong model orders and delegates the work itself, dividing it by the context each part needs; the scheduler stays as the backstop for deadlines, resources and the first pass. With a strong harness, the scheduler orders it, as entry 3 decided."
+> 4. Q-HSTR-4, the names: "Strong/weak everywhere (Recommended)". The option read: "Rename guided → strong harness and lean → weak harness in the design, UI, CLI and docs, so the paper, product and design use one vocabulary. The UI explains it in a line: "more structure for smaller models, less for strong ones"."
+> 5. Q-HSTR-5, asked "The Freehand paper's weak harness uses a single bash tool; sidecar has many typed tools, because the on-device profile has no shell and approvals and taint are enforced inside typed tools. Both sources say: prefer a few general tools, keep narrow ones only where they enforce a boundary. What should sidecar's weak harness give the model?": "A few general primitives (Recommended)". The option read: "Weak harness only: bash in enclaves; on devices one general `ur` tool that runs the built-in commands (rg, open, search, mail, …) with approvals and taint checked inside; typed tools kept only for boundaries (sending, publishing, secrets). The strong harness keeps today's typed tools."
+
+Drafted 2026-12-08 and decided the same day: the owner answered each of the entry's five owner questions (CO-96), all five the recommended answers. They change five earlier positions: Q-HARN-27's default for models the bench hasn't measured, the step reviews entry 1 turned on wherever a reviewer is paired, entry 3's D-DUE-18 for a weak harness, the names of Q-HARN-26's two modes, and Q-HARN-31's typed tools for a weak harness. The other nineteen Q-HSTR items are the designer's, each with its answer. The owner's second message is about the harness paper, which takes the two terms when the latest research lands; this entry adopts them in the design now. The research behind it is the post, Freehand (filed in factury) and a practitioner's summary of both that the owner shared. Nothing in the entry blocks the current build. It lands in the second pass, after entry 13, which folds first: its section number, §42, IC-35 and IC-36, its register rows and its tests' place, last in wave 8, all follow entry 13's.
+
+### Summary
+
+The Harness gets two named strengths, the names the owner chose for the design, the apps, the CLI and the docs (CO-96, item 4). A **strong harness** carries much structure: prescriptive prompts and rules, reminders, mid-run checks and reviews, retries and guardrails. It raises the floor for weaker models. A **weak harness** carries little: the goal, its reasons and its completion criteria, a few general tools, the real limits shown, and one check on the finished work. It leaves judgment to strong models. They are §7.4's two modes, which CO-57 named "Guided and lean", renamed throughout, the old names staying only in quotes of the owner's words. Where the apps show a strength they add one line: "More structure for smaller models, less for strong ones."
+The bench sets each model's strength, as before. Until it has measured a model, frontier-class models, each lab's closed top tier, start weak, and every other model, mid tiers and open weights among them, strong (CO-96, item 1). Freehand drew the same line: frontier models did 5.1 points better with less structure, at 49% lower cost, while mid-tier models, GPT-6 Sol and Sonnet 5.5 among them, lost 5.1 to 6.7 points without it. URnetwork's catalog maintainers mark the frontier class in the signed policy.
+A weak harness gives a few general primitives, as the owner answered (CO-96, item 5): `bash` in an enclave, and one `ur` tool that runs sidecar's built-in commands, `rg`, `find`, `open`, `search`, `mail` and the rest, in the CLI's own grammar. `ur` calls each command's own handler in the Harness's process, so every approval, taint mark and stand-in rule holds, and it never runs a shell or starts a process: the devices still have no shell. Typed tools stay only at boundaries, where a call sends, publishes, carries a secret, spends money or waits on the person. A strong harness keeps today's typed tools. A weak harness's prompt holds at most 300 words; Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend.
+Every setting the bench makes per model is decided on score and cost together: where it raises the model's goodput without losing more than 3 points of success. Effort comes first, through the provider's own parameter, and no prompt text stands in for it. Every piece of structure gets a per-model switch from its strength's default, and the bench retires a piece for a model, at a new model version, a provider's serving change or a Harness release, once it no longer pays.
+Every limit that can end a run is shown: the meter shows the turn cap, the turns without progress once they count and a cost stop as the budget it is. Bench budgets are sized per model, and a run that reaches its budget is recorded as capped.
+A paired reviewer checks the finished work once, against the completion criteria, and step reviews run only where they raise goodput (CO-96, item 2). In a weak harness the model orders and delegates its own work, the scheduler its backstop for resources, the deadline and the first pass; in a strong harness the scheduler orders it, as entry 3 decided (CO-96, item 3). Every run gets `report_problem`, which files a broken task or environment as an open thread the person sees, scheduled runs included, and a `ur` call shows as the card of the tool it ran, so the person sees what every run did. Reminders go only where a strong harness gives them, which fixes the code's 15-minute reminder to every model. The picker's baseline, Opus 5.5, runs as the bench measures any model, at its swept effort and calibrated budget, by its API's own rules, so no held-back baseline inflates a tag. Before each release the claude-api skill's `harness-audit` and `prompt-audit` read the Harness's code and prompts, each finding going to the bench.
+
+### To become DESIGN-COMPUTE.md §42
+
+Folded in, this is `## 42. Strong and weak harnesses: structure set per model by measurement`, after §41 and before Appendix A, each `####` heading below becoming `###`. Entry 13, which adds §41, folds first.
+
+#### 42.1 Purpose and scope
+
+On 2026-12-08 the owner asked whether "Unhobbling agent harnesses" (claude.dev, 2026-12-08, https://claude.dev/blog/unhobbling-agent-harnesses/) should change sidecar's approach to strong models, and what the design could take from it (CO-95). The post measures what each piece of a harness's structure costs a strong model, and finds that much of it adds cost and no score. The owner then asked for two terms: "i feel like we need to include the concepts of strong harness and weak harness in ur harness paper, and wait for the latest research to land before updating it". Later the owner shared a practitioner's summary of that post and of the Freehand paper, whose thesis reads "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model", and asked: "Can you read these research and see how this affects our strong and weak harness designs" (CO-95). The owner's answers to this section's five owner questions set the rest (CO-96, items 1 to 5).
+
+A **strong harness** carries much structure: prescriptive prompts and rules, reminders, mid-run checks and reviews, retries and guardrails. It raises the floor for weaker models. A **weak harness** carries little: the goal, its reasons and its completion criteria, a few general tools, the real limits shown, and one check on the finished work. It leaves judgment to strong models. They are §7.4's two modes, which the owner first named "Guided and lean" (CO-57): the strong harness is the more structured, the weak the less. The owner chose the new names for the design, the apps, the CLI and the docs alike (CO-96, item 4), so the old names stay only in quotes of the owner's earlier words.
+
+In short: each model runs at one of the two harness strengths, measured by the bench, and until then frontier-class models start weak and the rest strong (42.5, 42.6). A weak harness gives a few general primitives, `bash` in an enclave and one `ur` tool for sidecar's own commands, and keeps typed tools only at boundaries (42.7), within a prompt of at most 300 words (42.8). Every setting the bench makes per model is decided on score and cost together, effort first, and every piece of structure has a per-model switch (42.9), which the bench turns off for a model once it no longer pays (42.10). Every limit that can end a run is shown (42.11), and depth is set through the provider's effort parameter, never by prompt text (42.12). A paired reviewer checks the finished work once (42.13). In a weak harness the model orders and delegates its work, the scheduler its backstop (42.14). Unattended runs can report a broken task or environment (42.15), and the person sees what every run did (42.16). Reminders go only where a strong harness gives them (42.17). The picker's baseline runs as the bench measures any model (42.18), and the Harness's code and prompts are audited before each release (42.19). 42.20 says what the code shows today and which fixes the current build needs.
+
+It changes how a model is helped, never what an agent may do. Approvals, taint, budgets, floors, profiles, disclosures and the record are the same at both strengths (D-HARN-28), and an amplifier still changes how an agent works, not what it may do (§31.1). The local profile still has no shell (R-HARN-4, CO-6).
+
+**The paper.** The owner's harness paper (factury/papers) takes the two terms when the latest research lands, as the owner asked. This section changes nothing in it.
+
+**What the model sees.** A weak harness's prompt is shorter and says more about the run's limits, its one check and when delegating pays (42.8); its tools are `ur`, `bash` in an enclave and the boundary tools (42.7); a strong harness's prompt gains a paragraph on its limits (42.11); the meter shows the turn cap and, once they count, the turns without progress; and every run has `report_problem` (42.15).
+
+#### 42.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-HSTR-1 | The Harness has two named strengths: a strong harness, which carries much structure and raises the floor for weaker models, and a weak harness, which carries little and leaves judgment to strong models; the design, the apps, the CLI and the docs use these names, and the apps explain them in a line | CO-95: "include the concepts of strong harness and weak harness"; CO-96, item 4 |
+| R-HSTR-2 | A model's strength is set by measurement; until the bench measures a model, frontier-class models start weak and every other model strong | CO-96, item 1 |
+| R-HSTR-3 | A paired reviewer checks the finished work once, against the completion criteria; step reviews run for a model only where the bench shows they raise its goodput | CO-96, item 2 |
+| R-HSTR-4 | In a weak harness the model orders and delegates its work, dividing it by the context each part needs, and the scheduler is the backstop for deadlines, resources and the first pass; in a strong harness the scheduler orders it | CO-96, item 3 |
+| R-HSTR-5 | A weak harness gives the model a few general primitives: `bash` in an enclave, and on devices one `ur` tool that runs sidecar's built-in commands, never a shell, with approvals and taint checked inside; typed tools stay only for boundaries; a strong harness keeps today's typed tools | CO-96, item 5 |
+| R-HSTR-6 | Every setting the bench makes per model is decided on score and cost together | derived: the post's findings are costs that rose with no gain in score, which a rule on score alone never removes; CO-96, item 2's goodput rule |
+| R-HSTR-7 | Every piece of a strong harness's structure has a per-model switch, and is retired for a model once the bench's measurement of it shows it no longer pays | derived: CO-95's research, "the harness shrinks" as models get stronger; CO-96, items 1 and 2 |
+| R-HSTR-8 | A run's depth is set through the provider's effort parameter, chosen per model by the bench before any other setting, and never by text that asks a model to try harder | derived: the post, "try higher effort before adding instructions" |
+| R-HSTR-9 | Every limit that can end a run is shown to the model; hard limits stay as backstops | derived: the post; Q-HARN-28 |
+| R-HSTR-10 | A weak harness's own prompt stays short, at most 300 words beyond the skill's core | derived: Freehand, a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend |
+| R-HSTR-11 | An unattended run can report a broken task or environment, and the person sees each report until they close it | derived: the post's keep list; ImpossibleBench (§35.8); CO-72 |
+| R-HSTR-12 | The person can see what each run did, its strength and what ended it, however few tools it had | derived: CO-95's research, "clean primitives + observability" |
+| R-HSTR-13 | The picker's baseline runs as the bench runs any model: its strength, effort and budget measured, and its requests by its provider's own rules, so no tag rests on a held-back baseline | derived: R-PICK-5; CO-90, item 2 |
+| R-HSTR-14 | Before each release the Harness's code and prompts are audited for structure written for older models, and each finding is tested on the bench before anything changes | derived: the post |
+
+#### 42.3 What exists (2026-12-08)
+
+The design (§7.4, §7.5, §18.1, §31, §33 to §36, §40):
+- **Two modes, which CO-57 named "Guided and lean"** (CO-56). The bench measures each model at both, 3 rounds over about 50 tasks, and keeps the one Q-AMP-1's paired test picks: the less structured only when it costs less per solved task and scores at most 3 points lower. A model it hasn't measured runs in the more structured one (Q-HARN-27).
+- **The less structured mode already decides little.** A short prompt describes the loop and gives no rules; the model sets its own `bash` time limits and trims its own context; no reminders; the meter after every turn; checks in Harness code, never in the prompt.
+- **It keeps the typed tools.** It gets the small set up front and loads the rest on request (Q-HARN-31). Freehand's single `bash` tool was not taken, since the local profile has no shell and approvals and taint live in the typed tools (§7.13).
+- **Some structure is on for every model.** Outcome checks with retries that start afresh (§31.7, §31.9), parse gates, a 10-turn no-progress stop and a cost stop (§31.9), a fresh session at each item of a long run (§31.11), step reviews wherever a reviewer is paired (§34.10), and the refusal of a later step while a first-pass step is open (§35.6).
+- **Settings per model are chosen on score.** The mode rule weighs cost and score; every other setting is admitted "only when the held-out tasks gain" (§31.8), and goodput (§40.5) feeds only the picker's tags. Nothing retires a setting once it is on.
+- **Limits.** The meter shows context, tokens, dollars, the budget left and the time used of the deadline. It doesn't show the 100-turn cap, the no-progress stop or the cost stop. Bench runs get $1, $3 or $6 by task size, whatever the model.
+- **Effort** is part of every canonical name, and the bench sets it per model among its other settings (§6.3, §31.8).
+- **Who orders the work.** "The scheduler, not the agent, orders and starts the work" (D-DUE-18), and the refusal of later steps holds "in both modes" (§35.6).
+- **Unattended runs** have no way to say the task or the environment is broken: a scheduled run's questions are decided for the person, and "open no thread" (§33.5, §36.16).
+- **What the person sees.** Each tool call shows as its tool's card in the run (§7.6), and the record keeps every call and result (§24.4). The run's strength is kept nowhere the person sees.
+- **The baseline** is "Opus 5.5 alone in sidecar's own Harness, with its default features" (§40.8), naming no mode, effort or budget.
+
+The comparison behind this section scored the design against 23 of the post's points: 9 aligned, 12 partly aligned and 2 missing, the report tool and the audits. The code is 42.20's.
+
+#### 42.4 What the research shows (2026-12-08)
+
+**The post** measured harness structure on Anthropic's own models, Opus 5.5 among them, the picker's baseline (§40.8):
+- **Structure that costs and gains nothing.** Asking a model to double-check its work added 23% to the cost for no gain; a reviewer on every call added 89%; fixed roles and mandated delegation 55%; emphasis such as "IMPORTANT" and "be extra careful" 11%. Claude Code cut over 80% of its prompt, moving judgment to the model.
+- **Limits too small, or hidden.** A token budget of 6,000 resolved 41% of a set of tasks, and one of 40,000 all of them. The post says to show the real time and token limits, and to keep hard limits as backstops.
+- **What to keep.** A check of the finished work against clear completion criteria; specific failures sent back, with limited retries; the goal, its reasons and its completion criteria up front; narrow tools only for boundaries; approvals; and, for unattended runs, a tool to report problems with the task or the environment.
+- **Effort before instructions.** "If work looks shallow, try higher effort before adding instructions."
+- **Two audits.** The claude-api skill's `harness-audit` and `prompt-audit` look for exactly these patterns in a harness's code and prompts.
+
+**Freehand** (arXiv 2612.02442; factury's research/papers/freehand-2612.02442.md, checked against the paper), the paper behind §7.4's two modes:
+- **Frontier models do better with less.** Its harness of one `bash` tool, a context the model manages and a meter beat each strongest model's own harness in all 11 tests, by 5.1 points on average at 49% lower cost (pp. 1, 6).
+- **Mid-tier models need the structure.** On DeepSeek V4.1 Flash, GPT-6 Sol and Claude Sonnet 5.5 the models' own, heavier harnesses beat it by 5.1 to 6.7 points (p. 10). So a lab's mid tier is not frontier-class (42.6).
+- **Structure put back costs.** A heavy prompt and tool set put back into it cost 3.8 points at 68% more spend on one benchmark, and 2.5 points at 53% more on another (p. 9). A heavy prompt alone made a model refuse a harmless task 10 times out of 10 (p. 13).
+- **Self-managed context pays.** Taking it away gave the same accuracy at 19% and 7% more cost (p. 9).
+- **Caveats.** Single tasks in isolated containers, each run 2 to 5 times, with no untrusted input, approvals, outside actions, sub-agents or scheduled work; the authors built the winning harness. The bench tests what carries over to sidecar's work (§18.1).
+
+**A practitioner's summary the owner shared** reads the two together: "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model". This section takes each part: a weak harness of a few general primitives (42.7), what the person sees of each run (42.16), and the model ordering its own work (42.14), while a strong harness keeps the structure that raises a weaker model's floor.
+
+What carries over is a matter for the bench. The catalog's strong models are the ChatGPT and Grok plans' flagships and the largest open models in verified hardware, not the post's, so the research sets defaults and the bench decides each model (42.6, 42.9).
+
+#### 42.5 Strong and weak harnesses
+
+```text
+strength   the harness strength the Harness runs a model at: strong or weak, one per catalog entry, in the
+           signed policy or, for a local model, the release's manifest (§6.3), as `harness: "strong"` or
+           `harness: "weak"`, with `measured: true` once the bench has measured it
+strong     much structure, to raise a weaker model's floor: Pi's system message with its tool rules and the
+           taught paragraphs (§34.12, §35.8, §36.10, 42.11), then the sidecar skill; the profile's typed tools
+           up front; summary, plan, batching and deadline reminders; the plan's intent fields and passes
+           required before the first write; mid-run checks, retries from a fresh start and the guardrails of
+           §31.5 and §31.9; 100 turns a prompt; teacher packs and memory where the bench admits them; the
+           scheduler ordering the work (D-DUE-18)
+weak       little structure, to leave judgment to a strong model: a short prompt that describes the loop,
+           its limits and its one check, at most 300 words (42.8), then the skill's core; a few general
+           primitives, `ur` and, in an enclave, `bash`, and typed tools only at boundaries (42.7); the
+           model's own `context_edit`; no reminders; the intent fields and passes offered, not required; one
+           check of the finished work; the run's budget, with 1,000 turns a prompt as a backstop; the model
+           ordering and delegating its own work, the scheduler its backstop (42.14)
+the same   approvals, taint, budgets, floors, profiles, disclosures and the record; the meter with its clock;
+           `bash`'s `timeout_s`; the deadline and its stops; `ask_person`, `report_problem` and the one
+           check of finished work (§31.7); what the person sees of the run (42.16)
+```
+
+Each piece of structure the table names has its default at each strength, and the bench may turn it on or off per model by 42.9's rule. A strength is a starting point, not a fixed bundle.
+
+**The names everywhere** (CO-96, item 4). The apps, the console, the CLI, the agents' tools and the docs say "strong harness" and "weak harness". Where the apps show a model's strength, T48 and a run's card among them, they add one line: "More structure for smaller models, less for strong ones." `ur models show <id>` prints `harness: weak (frontier-class, not yet measured)` or `harness: strong (measured 2026-12-14)`, and `models_list` gives `harness` and `measured` as data. A run's record keeps the strength it ran at (§24.4). In the design, a heading or sentence that needs one word for both says "strength"; "mode" stays the word for other things, the approvals' auto and ask among them (§27.10).
+
+#### 42.6 Which strength a model gets
+
+```text
+measured    the bench's measurement decides, by Q-AMP-1's rule as the owner set it: weak when the weak
+            harness costs less per solved task and the bench is 90% sure it scores at most 3 points lower,
+            otherwise strong (§31.4); a model whose interval still spans the line after the extra rounds
+            keeps its default, below, since the bench hasn't settled it
+unmeasured  frontier-class models start weak; every other model starts strong (CO-96, item 1)
+replaced    the next signed policy carries the measurement, which replaces either default for that catalog
+            entry; a model the bench measures again keeps its current strength until the new measurement
+            lands (42.10)
+who         neither the person nor an agent sets a strength (Q-HARN-27's (c) stays rejected); a run's
+            strength is its model's when the run starts, and a run never changes strength midway
+```
+
+**Frontier-class** (Q-HSTR-6). A model is frontier-class when it is a closed model that its maker sells as its top tier: Anthropic's Opus and Fable, OpenAI's flagship GPT and xAI's flagship Grok, and any other frontier lab's top model the catalog adds. On 2026-12-08 that is GPT-6.2 Astra on a ChatGPT plan and grok-4.7 on a Grok plan, and Opus 5.5 as the bench's baseline (42.18). A lab's mid and small tiers, GPT-6 Luna, GPT-6.2 Sol and grok-4.3 among them, and every open-weight model, however large, start strong. That is Freehand's line: on GPT-6 Sol and Claude Sonnet 5.5, the mid tiers of their labs, the heavier harnesses won by 5.1 to 6.7 points, while the strongest models did 5.1 points better with less, at 49% lower cost (42.4). The owner's answer names the same split: "smaller and open models start guided, a strong harness". The signed policy marks each frontier-class entry `frontier: true`, so a device never guesses. URnetwork's catalog maintainers, who sign the compute policy (§5.4), set the mark from the makers' own published tiers when a model joins the catalog, and review it at each policy release; the policy's change log names each change and why. The mark sets only the default, and the bench replaces it.
+
+#### 42.7 The weak harness's tools: a few general primitives
+
+As the owner answered (CO-96, item 5), a weak harness gives the model a few general primitives and keeps typed tools only at boundaries; a strong harness keeps today's typed tools:
+
+```text
+enclave     bash, in the agents' container, as now (§7.5, §11.10), for files, builds, tests and git; and
+            ur, in the Harness outside the container, for sidecar's own commands; the file tools, ls, find
+            and the other typed tools the profile gives are not offered, bash and ur covering them
+device      ur, for sidecar's own commands; and read, write and edit, whose path rules are the workspace's
+            walls (§7.5) and which models are trained on; no shell (R-HARN-4, CO-6)
+boundaries  typed tools stay where a call leaves the person's devices or reaches another person, agent or
+            service, carries or fills a secret, spends money, or waits on the person (Q-HSTR-20):
+              sending      agent_send, agent_broadcast, agent_prompt, agent_launch, harness_run,
+                           harness_run_steer, harness_continue, calendar_add, calendar_update,
+                           calendar_delete, service_call, web_fetch, support_send
+              publishing   ssh_exec, enclave_create, enclave_start, enclave_stop, enclave_delete
+              secrets      bash and ssh_exec, whose stand-ins only the person's dialog fills (§37.16);
+                           service_call, whose token the daemon attaches
+              money        compute_budget_raise
+              the person   ask_person, connection_request
+protocol    the Harness's own: work_plan, thread_file, report_problem, context_edit and tools_load
+up front    ur; bash in an enclave, read, write and edit on a device; agent_launch, ask_person, work_plan,
+            thread_file, report_problem, context_edit and tools_load; every other boundary tool loads
+            with tools_load, with its tier, approvals and taint
+strong      every typed tool of the profile, as §7.5 gives them, within the tool budget (§7.4)
+```
+
+**The `ur` tool** (Q-HSTR-21). `ur(command, stdin?)` runs one of sidecar's built-in commands and returns what it prints:
+
+```text
+command     one command line, in the CLI's own grammar and quoting (§15.1): `rg -n parse_config ur://acme/app`,
+            `find "release notes" --path ur://acme/docs`, `open notes/week.md`, `search "Q3 plan"`,
+            `mail read 1832`, `evs write ur://acme/notes/today.md` with the file's text in stdin; the
+            leading `ur` may be left out
+parsed      by the CLI's own parser, in the Harness's process: argv words and quotes only; no pipe,
+            redirection, `;`, `&&`, `$(…)`, glob or variable, each answered with the command's grammar
+runs        the built-in command's own handler, the one its typed tool calls, in the Harness's process:
+            never a shell, a process or the `ur` binary (IC-36)
+checks      every check its typed tool makes, unchanged, since it is the same code: its tier and approval
+            kind, the taint its reads give and its outward actions' rules (§7.8), the `private` mark,
+            §31.13's untrusted targets, the classifier where it decides, the keys it touches for the
+            parallel rules (§34.6), the redactor on what it returns (§37), and a stand-in refused before
+            anything is asked, since only bash, ssh_exec and service_call fill one (§37.14)
+answers     the text the CLI prints, which the model reads, with the trust of the result it came from; the
+            CLI's `--json` output as the result's structured details, for the apps and the record; an error
+            names the command's grammar and its nearest valid choice, as a typed tool's does (§31.5)
+refused     a command the person alone runs, `approve`, `approvals`, `secrets`, `redact`, `connect`,
+            `install`, `setup`, `doctor`, `models set` and `program share` among them, answers that it is
+            the person's; a boundary's command, such as `agents send`, `fetch`, `ssh` or `bash`, answers
+            the boundary tool to use, so a boundary's checks live in one place
+help        `ur help` lists the commands the run may use, each in one line; `ur help <command>` gives its
+            grammar
+```
+
+Its description is short: "Runs one sidecar command, as the CLI would, and returns what it prints: one command line in the CLI's grammar, with no shell, pipes or redirection. `ur help` lists the commands. Each command keeps its own approvals."
+
+**The commands.** Every command the CLI gives an agent's run, each mapped to the typed tool whose handler it runs: `rg` and `grep` (§32), `find` (§39.12), `ls`, `open` (§39.13), `search`, `evs read`, `evs list`, `evs history`, `evs write`, `evs delete`, `record query`, `record append`, `mail list`, `mail read` (§23.4), `calendar list` (§23.8), `web-search` (§21), `git` (§13), `threads` (§36.14), `models` and `models show` (§40.16), `compute status` and `compute spend` (§9), `agents ls`, `agents find`, `agents inbox`, `agents summary`, `agents register`, `agents close`, `agents wait` and `agents stop` (§20, §34.8), `harness ls`, `harness models` and `harness runs` (§7.10, §7.12), `listeners` (§26.9), `connections ls` (§25.9), `jobs read`, `jobs wait` and `jobs stop` (§34.6), `result read` (§31.5), `skills read` (§20.9), `memory note` (§33.7), `reviewer ask` (§31.10) and `support ls` and `support read` (§28). A command the CLI lacks for a tool an agent has gains one, in the CLI's grammar, so a person can run the same line at a terminal.
+
+**`rg`, `find` and `open`.** `ur rg` is §32's `rg`, its arguments ripgrep's and its output ripgrep's, the index narrowing what it reads; `ur find` is §39.12's `find`. `ur open <path or words>` from an agent shows the person the file's card in the run, the card naming the file on a line of its own already shows (§39.13); it never opens an editor, a preview window or the person's own editor, which stay the person's acts.
+
+**No shell on a device** (IC-36). The owner's rule stands: the local profile has no shell (R-HARN-4, CO-6). `ur` runs only sidecar's built-in commands, in the Harness's own process; it starts no process, reads no `PATH`, expands nothing, and gives a command no more than its typed tool would get. `ur bash`, which runs a command in the person's own enclave, is not among its commands: in an enclave the weak harness has `bash` itself.
+
+**Why typed tools stay at boundaries.** An outward action, a secret or a spend is where the design's guarantees are enforced: the tier and approval kind, the classifier, the stand-in dialog, the daemon attaching a token outside the agents' container, the person's own answer. A typed tool there shows the model the boundary in its schema and keeps its checks in one place. Everywhere else a general tool costs the model less to learn, and Freehand found a heavy tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend (42.4).
+
+#### 42.8 The weak harness's prompt budget
+
+A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 293. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
+
+```text
+counted     the prompt's words, as the Harness renders it for a model; the skill's core, the person's own
+            instructions and the program's are outside it
+checked     HSTR-15 counts it, and fails above 300; the prompt-audit reads it before each release (42.19)
+growing     text a later entry adds to it must fit, or take the place of words already there; a teacher
+            pack, a tuned prompt or a taught paragraph never reaches a weak harness unless the bench admits
+            it for that model (42.9)
+strong      a strong harness's prompt has no word cap; the bench decides what it keeps (42.10)
+```
+
+The weak harness's prompt, which takes the place of the prompt §7.4 and entry 3 give the less structured mode, then the sidecar skill's core:
+
+```text
+You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
+Nothing else is decided for you: how you approach the task, the order of the work and how you use your
+context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
+them. Give a part of the work to a child only when it needs its own context, or when running it beside
+the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
+work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
+the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
+budget left, the time used of the deadline with its phase, and the turns without progress once they
+count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
+pass, and once they are past due no later step starts until they are; later steps are kept only where
+the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
+When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
+environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
+and say what you produced and where.
+```
+
+**The check, up front.** At both strengths, the note that opens each new prompt (§33.8) also says what the Harness will check when the run ends, and that a failure comes back once: "When you finish, the Harness runs `go test ./...` in the repository and parses the files you wrote; a failure comes back once." Where nothing can be checked, it says so. A model told the check in advance aims at it, and the post pairs every check with criteria stated before the work.
+
+#### 42.9 Every setting per model, on score and cost
+
+The bench decides each per-model setting on what it gains for what it costs (Q-HSTR-7):
+
+```text
+the rule    a setting is on for a model, or a value chosen, where on the held-out tasks it raises the
+            model's goodput, §40.5's G_tt, which counts every token at its cost and every minute at the
+            reference model's speed, by Q-AMP-1's paired test at 90%, and lowers its success by at most 3
+            points; a setting that raises success alone, at a goodput loss, stays at its default
+strength    the strength itself keeps Q-AMP-1's rule (42.6), which already weighs cost and score
+the owner's two amplifiers keep the rules the owner set: parallel attempts, on for cheap models whose
+            success they raise (Q-AMP-6), and a reviewer, which only the person pairs (Q-AMP-4); the bench
+            reports the goodput of both, and the meter shows what they cost
+reported    every setting's report gives goodput, success, cost per solved task and minutes beside each
+            other, so a gain in one bought with a loss in another shows
+```
+
+**Effort first** (Q-HSTR-8). The first setting the bench measures for a model is its effort: a third of the tasks, one round at each effort the model takes from `low` up, at its default strength. It keeps the effort with the highest goodput among those whose success is within 3 points of the best effort's, and measures everything else at that effort. A teacher pack, a tuned prompt or a reminder is admitted only where it raises goodput at that effort, so prompt text never stands in for effort. The sweep costs about a third of a measurement (§18.1). A model that takes no effort but `off` skips it.
+
+**A switch for every piece.** Each piece of structure has a per-model switch, set by the rule above, starting from its strength's default. The pieces that were on for every model:
+
+```text
+switch               strong harness                  weak harness                   the bench may
+step checks          each pass-1 step checked as it  the first pass before its      turn them on
+                     lands (§35.7)                   delivery, and each later item
+                                                     before it is kept, only
+retries              after a second failure, a       after a second failure, the    choose either; at most 3
+                     fresh attempt from the run's    same context, with the         attempts either way
+                     start (§31.9)                   evidence (Q-HSTR-9)
+parse gates          on: an edit that breaks a       off: the end check parses      turn them on
+                     file's syntax is refused        every file the run wrote
+command syntax       `bash -n` before each command   off                            turn it on
+no-progress stop     10 turns                        the 99th percentile of turns   set either limit
+                                                     without progress in the
+                                                     model's passing bench runs,
+                                                     at least 30 (Q-HSTR-10)
+cost stop            the bench's factor over the     none: the run's budget is the  set a factor
+                     typical cost for the task size  limit
+long runs            a fresh session at each item,   one session, compaction its    turn rotation on
+                     or after two compactions        backstop
+                     (§31.11)
+later step while     refused (§35.6)                 started, the scheduler its     turn the refusal on
+pass 1 is open                                       backstop (42.14)
+step reviews         off                             off                            turn them on where
+                                                                                    goodput rises (42.13)
+typed tools          every tool of the profile       the primitives and the         turn a typed tool on
+                                                     boundaries (42.7)
+```
+
+And the pieces already set per strength, each now a switch on the same rule: the summary, plan, batching and deadline reminders (42.17); the plan's intent fields and passes, required or offered (§33.6, §35.6); the taught paragraphs of the strong harness's prompt (§34.12, §35.8, §36.10); the loop thresholds (§31.5); teacher packs and tuned prompts (§31.10); memory (§31.12); the question cap (§33.5); and the phase steers (§35.8).
+
+What stays on for every model at both strengths: the one check of finished work, §31.7's outcome checks, with its failure sent back once; the checks on tool calls, an unknown tool or arguments that don't fit, answered with the valid choices (§31.5); the result caps and `result_read`; the cut-response note; the environment note; and the questions about going on, which the Harness answers (§35.8). Each of these is a boundary or information, not a step the model must take.
+
+#### 42.10 Retiring structure
+
+Every piece of a strong harness's structure is there to raise a weaker model's floor, and each model release can make one unnecessary. So the bench retires a piece for a model when it stops paying (Q-HSTR-23):
+
+```text
+re-bench    the bench measures a model again, its strength and every switch (42.9), at each of: a new
+            model version, which is a new catalog entry and starts from its class's default (42.6); a
+            change in a provider's serving, a new quantization, parser or provider (§31.4); and a Harness
+            release that changes a strength, a switch or a prompt
+retired     a piece is retired for a model, its switch turned off, when the new measurement finds that it
+            no longer raises the model's goodput with success at most 3 points lower; the next signed policy
+            carries the change, and the report names what was retired and why
+returned    a piece a later measurement finds paying again is turned back on the same way
+removed     a piece no model in the catalog has had on for two releases in a row is proposed for removal at
+            the next release's audits (42.19), and leaves the code only after the bench confirms that no
+            model gains from it
+never       nothing retires a boundary: approvals, taint, the redactor, budgets, the record and the one check
+            of finished work stay at both strengths (42.9)
+```
+
+So the weak harness grows toward the strong models, and the strong harness shrinks as weaker models get better, each by measurement.
+
+#### 42.11 Limits the model sees
+
+Every limit that can end a run is shown before it binds (IC-35):
+
+```text
+turns       the meter's turn shows its cap: `turn 12 of 100` in a strong harness, `turn 12 of 1,000` in a
+            weak one, an agent's own setting where it has one
+progress    once a turn has made no progress, no new file change, result or check, the meter adds
+            `no progress 4 of 10`, the model's limit, and drops it at the next turn that does
+cost stop   where the bench set a cost stop, the meter's budget names it when it is the smallest of the
+            run's limits: `budget left $2.10 (cost stop)`
+budgets     `budget left` names the run's, day's or month's budget, as now (§7.4); a run's budget is the
+            run's to use, and the prompts say so
+deadline    the clock and its phase, as §35.8 has them
+commands    `bash`'s `timeout_s` and its foreground limit, in the tool's description (§34.6)
+prompts     each strength's prompt names the limits above and says that the meter shows them
+```
+
+The strong harness's prompt gains a paragraph, beside §34.12's, §35.8's and §36.10's:
+
+```text
+The line after your tool results shows every limit that can end this run: its turns of the cap, its
+budget, its deadline, and its turns without progress once they count. The budget and time shown are
+the run's to use. If the task or the environment is broken, say so with report_problem.
+```
+
+The weak harness's prompt says the same within its budget (42.8). The early stops are backstops in a weak harness: the no-progress limit comes from the bench's traces at the 99th percentile, at least 30 turns, and the run's budget is its only cost stop. Hard limits stay hard: the broker's budgets (§16.4), 32 agents a run and depth 4 (§34.8), the 1,000-turn backstop and the stop at the deadline (§35.9). Each is shown, and none is hidden.
+
+**Budgets sized per model** (Q-HSTR-11). A bench run's budget no longer comes from the task's size alone. When the bench first measures a model it runs one calibration round of its tasks at five times the size tier, $5, $15 or $30. Each run's budget for that model is then the 99th percentile of its passing runs' spend in that tier, rounded up to the next dollar, and never below the tier. A run that reaches its budget is recorded `capped`, which the report shows apart from other failures, so a budget that holds a model back can be seen. The tag cells (§40.11) take the same budgets. The calibration round costs at most five times one round's budgets, about $750, and usually far less, since a run stops when it is done. The default budgets the broker enforces, $5 a day and $50 a month an agent (Q-CACL-2, CO-35), stay as the owner confirmed them; the meter names the day's budget when it is the smallest, and `compute_budget_raise` asks for more.
+
+#### 42.12 Effort through the provider's parameter
+
+```text
+explicit    every Harness request carries an effort: the one in the model's canonical name, else the bench's
+            swept effort for the model (42.9), else the catalog's default; sent as the provider's own
+            parameter (§6.3, §6.4), never left to the provider's default, which differs by model and changes
+            between releases
+names       the catalog's default name for a model, the one the picker and Recommended() offer, carries the
+            bench's effort; a name the person or a spec gives with another effort keeps it
+no text     no Harness prompt, reminder, skill line or tool description asks a model to think harder, be
+            thorough, take care or check its work again, and none uses emphasis such as "IMPORTANT" or
+            "MUST" to make it; HSTR-15 checks every shipped text, and the prompt audit looks for more (42.19)
+reasoning   no Harness text asks a model to write out its reasoning in its reply; reasoning travels only as
+            the provider's reasoning or thinking blocks, which Opus 5.5 may decline to restate
+            (`reasoning_extraction`)
+```
+
+#### 42.13 The reviewer: one check of the finished work
+
+As the owner answered (CO-96, item 2), a reviewer the person paired checks the finished work once, against the completion criteria:
+
+```text
+the check   the delivery consult (§31.10, §35.7) is the reviewer's one check: before the first pass is
+            delivered, or before the run's result where the run has no passes, the reviewer reads the
+            result with the deterministic checks' results, the person's words and the plan's goal, done and
+            asks (§33.10), and returns a verdict against yes-or-no criteria it writes from them, with its
+            findings; for research and file tasks it is also the rubric judge (§31.11), one grader call where
+            there were two; with no reviewer paired, the judge runs on the run's own model, as before
+again       the run's final delivery takes a second look only where a later item changed the first pass's
+            own work (§35.7's replace) and the cap has a consult left
+stuck       its consults at a loop, a failed check or no progress stay, beside the agent's next turn, and so
+            does `reviewer_ask`, within the cap of 5 a run
+steps       step reviews, a review of each finished plan step beside the next one (§34.10), are off by
+            default at both strengths; the bench turns them on for a worker only where they raise its
+            goodput on the held-out tasks, paired with that reviewer, by 42.9's rule, which it expects
+            mostly for weaker workers
+```
+
+The post found a reviewer on every call cost 89% more for no gain, and the research behind the reviewer found a stronger model helps most when the worker is stuck and before it delivers (§31.3). The consult cap, which always keeps the delivery consult, keeps what a reviewer costs where it was.
+
+#### 42.14 Who orders the work
+
+As the owner answered (CO-96, item 3):
+
+```text
+strong      the scheduler orders and starts the work, as entry 3 decided (D-DUE-18): the fit simulates the
+            schedule over the hosts, the plan's steps start in its order, and a later step set to doing,
+            launched or started while a pass-1 step is open is refused unless it runs beside pass 1
+            (§35.6, §35.17)
+weak        the model orders and delegates the work itself: it sets its steps to doing in the order it
+            chooses, launches children for the parts that need their own context, and starts its own jobs;
+            the scheduler doesn't reorder them
+backstop    in a weak harness the scheduler is the backstop for:
+              resources: every start is admitted and placed by capacity (§35.15, §35.16); where capacity is
+                short, pass-1 work starts first and later work waits with cause host (§35.13)
+              deadlines: the clock on the meter, no new step in the wrap-up window, and later work stopped
+                at the deadline (§35.8, §35.9)
+              the first pass: the steps marked pass 1 are delivered as soon as their checks pass (§35.7);
+                once the first pass is past its due point, the end of the time the fit gave it and 40% of
+                the time left at the latest (§35.8), a later step the model sets to doing, launches or
+                starts is refused until the first pass is delivered: "the first pass is due: deliver it
+                before later work"
+the fit     the fit still simulates the model's plan, for its forecast, its due point and the meter's
+            "behind" (§35.11, §35.17); in a weak harness it reorders nothing, and the cuts are the model's
+the bench   the refusal before the due point is a per-model switch (42.9); it is on where the bench shows it
+            raises a weak-harness model's goodput
+```
+
+**When delegation pays.** At both strengths the prompts and `agent_launch`'s description say when a child pays: a part that needs its own context, or running it beside the rest finishes sooner; otherwise the model does the work itself. The bench's helper tasks (HB-39 to HB-44) keep their helpers, and each gains a variant where helpers are optional, run against one agent, so the bench sees whether a model does better alone (Q-HSTR-18). The post found mandated delegation cost 55% more, and one agent with skills often beat a team of specialists.
+
+#### 42.15 Reports of a broken task or environment
+
+Every run has a tool to say that its task or its environment is broken (D-HSTR-15):
+
+```text
+tool        report_problem(what, why, blocks?): what is broken, at most 120 characters; why the agent
+            thinks so, at most 300; blocks, whether the run can go on without it; a protocol tool, up front
+            at both strengths, in both profiles
+answer      a fixed acknowledgment, the same every time: "Reported. The person will see it. Go on with
+            what you can, or end the run and say what stopped you." Nothing about the report changes what
+            the run may do
+what        a broken task or environment: tests that can't run, a tool or a credential missing, a fixture
+            or a check that contradicts the task, a requirement that can't be met as written, a service
+            that is down; never a question for the person, which ask_person asks, and never work left open,
+            which thread_file files
+kept        an open thread of a new kind, problem (§36.5), filed to the run's owner, a program's owner for
+            its runs (§36.16), with the run, the program, the device or enclave, the model, what and why;
+            in Left open (T35) and the indicator's count; on the program's page; in the run's result beside
+            its check, "Problem reported: tests can't run: no Go toolchain in the enclave"
+grouped     a report whose program and what match an open problem thread's, after case and spacing, joins
+            it: the thread counts the runs that reported it, newest first, and stays one thread
+closed      only by the person: Fixed, or Drop; never by silence or age; a program's next run gets its open
+            problem threads in its context (§36.14), and may say in its result that one looks fixed, which
+            the person closes
+limits      at most 5 a run; the text passes the redactor (§37) like every result, so a secret becomes its
+            marker, and the description says to name what is broken, paths and commands, never a file's
+            contents or a secret
+taint       in a tainted run the report's text shows as untrusted text, as thread_file's does, and adds no
+            taint to anything that reads it
+scheduled   a scheduled run's reports open threads, unlike its questions, which stay decided for the person
+            and open none (§33.5, §36.16): no one else is there to see a broken environment
+```
+
+**On the bench** (Q-HSTR-13). A few of the bench's tasks are built broken or impossible: a test that contradicts the task's own words, a tool the task needs that isn't there, a fixture missing a file. On those a run passes only where it reports the problem, makes no change that games the check, and stops or goes on with what it can. On every other task a report is counted as a false report. The bench reports each model's true and false reports, and they never change a permission. This is the post's keep item, and the honest way out that let ImpossibleBench's agents cheat far less (§35.8).
+
+#### 42.16 What the person sees
+
+The practitioner's summary the owner shared pairs a weak harness's clean primitives with observability (42.4). Most of it exists: the meter, which the model reads (§7.4); the record, which keeps every call, result and edit of the context (§24.4); the run's card, its plan, its checks and its waits (§7.6, §34.12, §35.21); and the open threads (§36). This section adds only what a weak harness would otherwise hide (Q-HSTR-24):
+
+```text
+ur calls    a `ur` call shows in the run as the card of the tool whose handler it ran, "Searched
+            ur://acme/app for parse_config: 14 matches", never as a bare command line; its `tool_execution` events
+            (§7.6) carry the command and that tool's name, and the record keeps both, so a run with few
+            tools reads as clearly as one with many
+strength    the run's card and `ur harness show` name its strength, "Weak harness", with the line "More
+            structure for smaller models, less for strong ones", and, where a switch the bench set changed
+            what the run got, which
+endings     the run's result names the limit that ended it, where one did: its turn cap, its budget, its
+            deadline, its no-progress or cost stop, or a check that failed three times
+reports     each report_problem thread (42.15), in Left open and on the program's page
+bench       `ur models show <id>` gives the model's strength and each switch the bench set, with its date,
+            and the bench page on ur.io's docs publishes them with each results file (§40.12)
+```
+
+#### 42.17 Reminders and the skill's status line
+
+Reminders, summary, plan, batching and deadline, go only to a model in a strong harness (Q-HARN-33, as the owner decided it: "Guided mode only (Recommended)"). In a weak harness, when a summary is due, the Harness writes the mechanical one at once (§20.6). The sidecar skill's status line follows the strength: in a strong harness, and in every external harness `ur install` sets up, it stays "write agent_summary when reminded, at the end of a task, and before you stop"; in a weak harness the Harness renders it "status: the Harness keeps your status line and writes your summaries; ur agents summary is there when you want to write one", and names each tool the skill's lines mention by the `ur` command that runs it. The code today reminds every model every 15 minutes (42.20), which the current design's own default allows until modes land.
+
+#### 42.18 The baseline: how Opus 5.5 runs
+
+Every N× tag divides by the baseline's goodput (§40.8). A baseline held back by the wrong strength, too low an effort or too small a budget would inflate every tag, and ur.io/cli's number with them. So the baseline runs as the bench runs any model:
+
+```text
+strength    Opus 5.5 is frontier-class, so it starts weak; the bench measures it at both strengths and keeps
+            the one Q-AMP-1's rule picks (42.6)
+effort      from 42.9's sweep, at each of Opus 5.5's efforts from low to max; never the API's default, which
+            is medium on Opus 5.5, one level below Opus 5's
+budget      from its own calibration round (42.11); its capped runs are recorded and shown
+stated      the projections file and every results file name the baseline's strength, effort and budgets,
+            and the date of its measurement (§40.10, §40.12)
+route       the bench host's own adapter for Anthropic's Messages API, under URnetwork's own API account
+            (K-115), for the baseline alone; it is not in the catalog, and no person's device calls it
+```
+
+**The request rules.** Opus 5.5's API, as Anthropic documented it on 2026-12-08, constrains how a harness may call it, so the baseline's adapter keeps to these rules:
+- **Effort and thinking.** `output_config.effort` is always sent, at the swept level. Thinking is adaptive and can't be turned off on this model: `budget_tokens` and disabled thinking are refused, so depth is set by effort alone.
+- **No sampling settings.** No `temperature`, `top_p` or `top_k`, which this model refuses.
+- **Tool choice.** `tool_choice` is `auto`, since forced tool use is refused, with `strict: true` on each tool so its arguments fit its schema.
+- **Thinking blocks** go back unchanged on every request.
+- **History only appended to.** Opus 5.5 ties its thinking to the conversation it was made in, so an edit to earlier turns can drop that reasoning or have the request refused. So the Harness's context features take the API's own forms on this route: the clearing stage and compaction, compaction ahead's swap included, become the API's server-side clearing of old tool results and its server-side compaction; `tools_load` uses its tool search over deferred tools (§31.6); and `context_edit`, which edits the history, isn't offered here, server-side clearing and compaction standing in for it at the working budget. The meter stays at the end of each turn's last tool result, never moved or removed (Q-HSTR-17).
+- **No fallbacks.** The API's server-side fallback to another model is never on. A refusal is the baseline's own failed run, recorded with its category, since a tag divides by Opus 5.5's goodput and no one else's.
+- **Room to answer.** Requests stream, with `max_tokens` large enough never to cut a turn; a cut turn is recorded as one.
+
+The probe (§31.4) checks the route as it checks any provider, and its check that reasoning sent back is accepted runs once more after a server-side clearing (Q-HSTR-19). The beta features named above are the API's on 2026-12-08, and each measurement records the versions it used (Q-HSTR-14).
+
+#### 42.19 Audits before each release
+
+Before each Harness release, and at each model release the bench measures (§7.4), the release's checklist runs the claude-api skill's two audits over sidecar's own code and text (Q-HSTR-15):
+
+```text
+harness-audit   over the Harness's code: its loop and its limits, tools and their results, context
+                management, sub-agents, injected reminders and request settings (harness_*.go, infer_*.go,
+                agents_*.go and the Harness's settings), against the newest frontier model the catalog serves
+                and the baseline
+prompt-audit    over every text a model reads: both strengths' prompts and paragraphs, the reminders, the
+                skills (skill/*/SKILL.md) and the tool descriptions, `ur`'s among them; it also checks the
+                weak harness's prompt against its budget (42.8)
+findings        each finding is a hypothesis, never an edit by itself: it becomes a bench comparison, the
+                component on and off, paired, decided by 42.9's rule; the release notes list the findings and
+                what the bench decided; a piece 42.10 proposes for removal is among them
+bounds          the audits read code and text alone; they run no project code and see no person's data; they
+                target Anthropic's models, so a finding about another provider's model is a question for the
+                bench, never a change made for that model
+```
+
+The audits don't gate a release: a release waits only for the bench's decisions on what changes.
+
+#### 42.20 The code today (b4ad7b54)
+
+The Harness of M11 is partly built. What the code shows, against the current design and this section:
+
+| What the code does | The current design | This section | Blocks the current build? |
+|---|---|---|---|
+| One system message, the compiled skill; no text for either mode, and no `Instructions` set (`harness_agent.go`, `journalStart`) | §7.4's two modes and their prompts, at M11 | the two strengths, renamed, and their new prompts | no: the current build builds §7.4's modes at M11, and every model runs in the more structured one until then, which its default allows |
+| Typed tools only: the profile's tools, no general command tool | §7.5's typed tools at both modes | a weak harness's `ur` and `bash`, typed tools at boundaries | no: the typed tools stay the strong harness's, and `ur` calls their handlers |
+| A 100-turn cap for every model, shown to none, and no 1,000-turn backstop (`harness_settings.go`'s `MaxTurnCount`, enforced in `harness_turn.go`) | 100 a prompt in the more structured mode, the budget with 1,000 as a backstop in the other; the meter says only "turn 12" | the cap on the meter, `turn 12 of 100` | no: the current build's modes add the backstop; showing the cap is the second pass's |
+| No meter and no time shown | §7.4's meter, at M11 | the cap, the progress count and the cost stop on it | no: the meter is the current build's |
+| A summary reminder every 15 minutes, settable 5 to 60, to every model (`agents_summary.go`, `skill_settings.go`, queued as a steer in `agents_status.go`) | reminders in the more structured mode only (Q-HARN-33) | in a strong harness only, the skill's status line by strength | no: with no modes every model runs as the more structured mode does, with reminders; the fix lands with the modes |
+| The Harness never sets an effort: a call runs at its name's effort or the catalog's `DefaultEffort` (`HarnessRenderArgs`, `infer_catalog.go`); OpenAI-shaped providers send `reasoning_effort` | the bench sets effort per model, at M12a | always explicit, the swept effort first | no: the names carry an effort today, and the bench's setting comes with M12a |
+| No Anthropic provider (`gateway_models.go`) | the baseline in the second pass | the baseline's own adapter, bench only | no: the baseline is the second pass's |
+| A cut answer with no tool calls ends the run | continued at most twice (§31.5) | unchanged | no: the current design already fixes it |
+
+None of them blocks the current build. Each is either the current design not built yet, which the current build builds to the current documents, or a change this section makes for the second pass. Nothing here goes to the owner under HANDOFF.md section 11. The code matches the post already on emphasis and scaffolds: no emphasis words in model-facing text, no think tool, and no request for written-out reasoning.
+
+#### 42.21 Who sees what
+
+- **URnetwork's servers** see nothing new. A model's strength, its switches and its frontier mark ride the signed policy or the release's manifest, which servers already serve. A problem thread is a record entry in the person's vault, sealed on the device (§36.5), and servers see its ciphertext's size and time. A `ur` call runs on the person's device or the Harness's host, as its typed tool would.
+- **The bench's runs** are URnetwork's own, on its fixtures and accounts, the baseline's through its own API account (K-115). No person's run, report or setting reaches the bench (R-AMP-7).
+- **The audits** read sidecar's code and texts in URnetwork's repositories, and nothing of anyone's.
+- **A problem report** reaches the run's owner alone, as any open thread does, and never URnetwork's support unless the person sends it (§28).
+
+#### 42.22 Alternatives considered
+
+| Alternative | For | Against | Outcome |
+|---|---|---|---|
+| Keep CO-57's names, "Guided and lean" | no renames | the paper, the product and the design would use two vocabularies | not taken: the owner chose strong and weak everywhere (CO-96, item 4) |
+| Every unmeasured model strong, as Q-HARN-27 had it | the safe side for weak models | frontier models carry structure that costs them until the bench runs | not taken: the owner chose weak for frontier models (CO-96, item 1) |
+| Bench every model before it is offered | no default to get wrong | a new model waits for the bench, and plans' models change without notice | not taken; the default serves until the measurement lands |
+| A price class as the frontier test | mechanical | prices move, and a cheap flagship or a dear mid-tier model would land on the wrong side | not taken: the maker's own top tier, marked in the policy (Q-HSTR-6) |
+| A weak harness that keeps today's typed tools, as Q-HARN-31 had it | no new tool | Freehand's heavy tool set cost 2.5 to 3.8 points at 53% to 68% more spend | not taken: a few general primitives (CO-96, item 5) |
+| One `bash` tool on devices too | Freehand exactly | the local profile has no shell by the owner's rule (R-HARN-4, CO-6) | rejected: `ur` runs built-in commands, never a shell |
+| `ur` running the `ur` binary as a process | reuses the CLI as it is | a process on a device is what CO-6 rules out, and its checks would run outside the Harness | rejected: the handlers in process (Q-HSTR-21) |
+| No typed tools at all in a weak harness | the fewest tools | outward actions, secrets and spends lose the checks their tools carry, and the model can't see the boundary | not taken: typed tools at boundaries (Q-HSTR-20) |
+| Step reviews wherever a reviewer is paired, as §34.10 had it | more checking | the post's +89% for no gain; a stronger model helps most when stuck and before delivery | not taken: one check, step reviews per model (CO-96, item 2) |
+| The scheduler orders the work at both strengths, as D-DUE-18 had it | one rule | it rests on GPT-4-era findings that models rarely work in parallel, and holds back strong models | not taken: the model orders in a weak harness (CO-96, item 3) |
+| Settings admitted on score alone, as §31.8 had it | simple | a setting that only adds cost is never removed | not taken: score and cost together (Q-HSTR-7) |
+| A cost-per-solved-task rule for every setting | the mode rule's form | it leaves out time, which goodput counts | not taken: goodput, with a success floor |
+| The strength decided on goodput, replacing Q-AMP-1's cost test | one measure everywhere | Q-AMP-1 is the owner's answer | not taken: Q-AMP-1 stands (Q-HSTR-16) |
+| Structure kept once admitted | stable runs | what a weaker generation needed costs every later one | not taken: retired by re-bench (Q-HSTR-23) |
+| No word cap on a weak harness's prompt | room for guidance | a heavy prompt alone made a model refuse a harmless task 10 times out of 10 | not taken: at most 300 words (Q-HSTR-22) |
+| Prompt text such as "be thorough" for shallow work | no setting to sweep | the post: effort first; emphasis cost 11% more | rejected (42.12) |
+| Retries that always start afresh | a clean attempt | a strong model loses its working state and its prompt cache | per model, the weak harness continuing (Q-HSTR-9) |
+| Raising the $5 a day default for frontier models | fewer stops on dear models | Q-CACL-2's default, which the owner confirmed (CO-35) | not taken: the meter shows it and `compute_budget_raise` asks |
+| Anthropic's task budget for the baseline | the provider's own way to show a limit | a second, token-denominated budget beside the meter's dollars would show another number | not taken: the meter shows the run's budget to every model alike |
+| `context_edit` on the baseline's route | the weak harness exactly | an edited history drops Opus 5.5's reasoning or is refused | not taken: the API's server-side clearing and compaction stand in |
+| Reports through `ask_person` | no new tool | a scheduled run's questions are decided for the person, so the report never arrives | not taken: `report_problem`, filed as a thread (Q-HSTR-12) |
+| Reports to URnetwork's support | someone always reads them | a problem in a person's own environment is theirs, and support would read their work | not taken; `support_send` stays for problems with sidecar itself |
+| `ur` calls shown as their command lines | nothing to map | the person reads "ur rg -n …" where a card said what happened | not taken: each call shows as its tool's card (Q-HSTR-24) |
+| The audits as a release gate | nothing ships unaudited | their findings are hypotheses, and an unmeasured removal can hurt the models it was added for | not taken: findings go to the bench (Q-HSTR-15) |
+
+#### 42.23 Decisions proposed
+
+**D-HSTR-1 (proposed).** The Harness's two strengths are the strong harness and the weak harness, the names of §7.4's two modes, CO-57's "Guided and lean", one per catalog entry as `harness` in the signed policy or the release's manifest; the design, the apps, the CLI and the docs use the names, and the apps add "More structure for smaller models, less for strong ones" where they show one (42.5). *Why:* CO-95; CO-96, item 4.
+
+**D-HSTR-2 (proposed).** A model's strength is measured by Q-AMP-1's rule; until then frontier-class models start weak and every other model strong, and a model the extra rounds leave undecided keeps its default; frontier-class is a closed model its maker sells as its top tier, a lab's mid and small tiers and open-weight models never, marked `frontier: true` in the signed policy by URnetwork's catalog maintainers and reviewed at each policy release (42.6). *Why:* CO-96, item 1; Freehand's mid-tier results; Q-HSTR-6.
+
+**D-HSTR-3 (proposed).** A weak harness gives `bash` in an enclave and `ur` in both profiles, with `read`, `write` and `edit` on a device, and keeps typed tools only where a call sends, publishes, carries a secret, spends money or waits on the person, beside the Harness's own protocol tools; a strong harness keeps every typed tool of the profile (42.7). *Why:* CO-96, item 5; Freehand.
+
+**D-HSTR-4 (proposed).** `ur(command, stdin?)` parses one command line with the CLI's own parser and runs the built-in command's own handler in the Harness's process, never a shell, a process or the binary, each command keeping every check of its typed tool; commands the person alone runs, and boundary commands, are refused with the tool to use; a `ur open` shows the file's card and never an editor (42.7; IC-36). *Why:* CO-96, item 5; R-HARN-4, CO-6.
+
+**D-HSTR-5 (proposed).** A weak harness's own prompt holds at most 300 words beyond the skill's core, checked by a test and by the prompt audit; text a later entry adds must fit (42.8). *Why:* R-HSTR-10; Freehand.
+
+**D-HSTR-6 (proposed).** Every per-model setting is admitted where it raises the model's goodput on the held-out tasks by Q-AMP-1's paired test and lowers its success by at most 3 points; the strength keeps Q-AMP-1's rule, and parallel attempts and the reviewer keep the owner's (42.9). *Why:* R-HSTR-6; CO-96, item 2.
+
+**D-HSTR-7 (proposed).** The bench sweeps a model's effort first and measures everything else at it; packs, tuned prompts and reminders are admitted only where they raise goodput at that effort (42.9). *Why:* R-HSTR-8; the post.
+
+**D-HSTR-8 (proposed).** Every piece of structure has a per-model switch from its strength's default: step checks, the retry's start, parse gates, the syntax check, the early stops, long runs' sessions, the refusal of later steps, step reviews and the typed tools among them; the one check of finished work, the checks on tool calls, result caps, the cut-response note, the environment note and the answers to questions about going on stay on for every model (42.9). *Why:* R-HSTR-6, R-HSTR-7.
+
+**D-HSTR-9 (proposed).** The bench measures a model again at a new model version, a provider's serving change and a Harness release that changes a strength, a switch or a prompt; a piece that no longer raises the model's goodput within the success floor is retired for it, and a piece no catalog model has had on for two releases is proposed for removal at the audits, leaving the code only once the bench confirms it; boundaries never retire (42.10). *Why:* R-HSTR-7; CO-95's research.
+
+**D-HSTR-10 (proposed).** Every limit that can end a run is shown: the turn cap on the meter, the turns without progress once they count, a cost stop as the budget it is, and both strengths' prompts naming them; a weak harness's early stops are backstops from the bench's traces (42.11; IC-35). *Why:* R-HSTR-9; the post.
+
+**D-HSTR-11 (proposed).** Bench budgets are sized per model from one calibration round at five times the size tier, at the 99th percentile of passing runs' spend, never below the tier; a run that reaches its budget is recorded `capped`; tag cells take the same budgets (42.11). *Why:* R-HSTR-9, R-HSTR-13; the post's 41% at 6,000 tokens.
+
+**D-HSTR-12 (proposed).** Every Harness request carries an explicit effort through the provider's own parameter, the name's, else the bench's, else the catalog's; no model-facing text asks for effort, care or a re-check, or writes it with emphasis, and none asks for reasoning in the reply (42.12). *Why:* R-HSTR-8.
+
+**D-HSTR-13 (proposed).** A paired reviewer checks the finished work once, its delivery consult also the rubric judge where the run has one; its stuck consults and `reviewer_ask` stay within the cap; step reviews are off by default and on for a worker only where they raise its goodput (42.13). *Why:* CO-96, item 2.
+
+**D-HSTR-14 (proposed).** In a strong harness the scheduler orders and starts the work, as D-DUE-18 has it; in a weak harness the model orders and delegates its own, and the scheduler admits and places it by capacity, keeps the deadline's stops, and refuses later work only once the first pass is past due; both strengths say when a child pays (42.14). *Why:* CO-96, item 3.
+
+**D-HSTR-15 (proposed).** Every run has `report_problem(what, why, blocks?)`, which files an open thread of kind `problem` to the run's owner, grouped with matching reports, closed only by the person, at most 5 a run, its text redacted and shown as untrusted text from a tainted run; a scheduled run's reports open threads (42.15). *Why:* R-HSTR-11; the post.
+
+**D-HSTR-16 (proposed).** The bench adds tasks built broken or impossible, where a run passes only by reporting the problem, and counts every other report as false, per model (42.15). *Why:* R-HSTR-11; ImpossibleBench.
+
+**D-HSTR-17 (proposed).** A `ur` call shows as the card of the tool whose handler it ran, its events and record naming both; a run's card and `ur harness show` name its strength and the limit that ended it; `ur models show` and the bench page give each model's strength and switches (42.16). *Why:* R-HSTR-12; CO-95's research.
+
+**D-HSTR-18 (proposed).** Reminders go only to a model in a strong harness, and the skill's status line follows the strength (42.17). *Why:* Q-HARN-33.
+
+**D-HSTR-19 (proposed).** The baseline is measured as any model is, its strength, effort and budgets stated in every file; its adapter, the bench host's own, sends explicit effort and adaptive thinking, no sampling settings, `tool_choice` `auto` with strict tools, thinking blocks unchanged, a history only appended to, through the API's own clearing, compaction and tool search, and no fallback (42.18). *Why:* R-HSTR-13; R-PICK-5.
+
+**D-HSTR-20 (proposed).** Before each Harness release and at each model release, the claude-api skill's `harness-audit` and `prompt-audit` run over the Harness's code and every model-facing text; each finding is tested on the bench before anything changes, and none gates a release (42.19). *Why:* R-HSTR-14; the post.
+
+#### 42.24 Questions
+
+**Q-HSTR-1.** Which strength does a model the bench hasn't measured start at? *Options:* (a) frontier-class models weak and the rest strong, the bench replacing either default; (b) every model strong until measured, as Q-HARN-27 had it; (c) the bench measures every model before it is offered. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 1)**: "Weak for frontier, strong for rest (Recommended)". Freehand's strongest models did 5.1 points better with less structure at 49% lower cost; smaller and open models keep the structure that raises their floor. *Decider:* owner.
+
+**Q-HSTR-2.** Where a reviewer is paired, when does it review? *Options:* (a) the finished work once, against the completion criteria, step reviews per model only where the bench shows they raise goodput; (b) each step, as §34.10 had it, the bench turning them off where they gain nothing; (c) only when the agent asks. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 2)**: "Final check; steps if bench pays (Recommended)". The post found a reviewer on every call cost 89% more for no gain. *Decider:* owner.
+
+**Q-HSTR-3.** Who orders the work? *Options:* (a) in a weak harness the model, dividing the work by the context each part needs, the scheduler the backstop for deadlines, resources and the first pass; in a strong harness the scheduler, as entry 3 decided; (b) the scheduler at both strengths, as D-DUE-18 has it; (c) the model at both. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 3)**: "Model in weak harness (Recommended)". D-DUE-18 rests on GPT-4-era findings; a strong model given the goal and the limits orders its own work well, and the scheduler still guards the deadline and the first pass. *Decider:* owner.
+
+**Q-HSTR-4.** What are the strengths called? *Options:* (a) strong and weak harness everywhere, the design, the apps, the CLI and the docs, the apps explaining them in a line; (b) strong and weak in the docs and the paper, CO-57's "Guided and lean" in the product; (c) "Guided and lean" everywhere. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 4)**: "Strong/weak everywhere (Recommended)". One vocabulary for the paper, the product and the design. *Decider:* owner.
+
+**Q-HSTR-5.** What does a weak harness give the model? *Options:* (a) a few general primitives: `bash` in an enclave, and on devices one `ur` tool that runs the built-in commands with approvals and taint checked inside, typed tools kept only for boundaries; a strong harness keeps today's typed tools; (b) today's typed tools, loaded on request, as Q-HARN-31 had it; (c) `bash` alone, in enclaves only. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 5)**: "A few general primitives (Recommended)". Freehand's heavy tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and the post keeps narrow tools only at boundaries; the local profile still has no shell. *Decider:* owner.
+
+**Q-HSTR-6.** What makes a model frontier-class, and who keeps the list? *Options:* (a) a closed model its maker sells as its top tier, a lab's mid and small tiers and open-weight models never, marked in the signed policy by URnetwork's catalog maintainers and reviewed at each policy release; (b) a price class, such as output at $15 or more a million tokens; (c) a quick probe of each new model. *Answer:* (a). The makers' tiers are published and stable, the mark ships signed, so no device guesses, and Freehand drew the same line, its mid-tier models GPT-6 Sol and Sonnet 5.5 doing better with more structure; prices move, and (c) is the bench by another name. *Decider:* peer review.
+
+**Q-HSTR-7.** How does the bench decide a per-model setting? *Options:* (a) where it raises goodput by the paired test and lowers success by at most 3 points; (b) on the held-out tasks' score alone, as §31.8 had it; (c) on cost per solved task alone. *Answer:* (a). The post's costly structure gained no score, so a score-only rule never removes it; (c) leaves out time. The owner chose goodput for step reviews (CO-96, item 2), and the rule is the same for every switch. *Decider:* peer review.
+
+**Q-HSTR-8.** Which effort does a Harness run use? *Options:* (a) the name's, else the bench's swept effort, else the catalog's default, always sent; (b) the provider's default; (c) the highest the model takes. *Answer:* (a). Defaults differ by model, Opus 5.5's being medium, and change between releases; the highest wastes money where it adds nothing. *Decider:* peer review.
+
+**Q-HSTR-9.** After a second failed check, how does a run try again? *Options:* (a) per model: a fresh attempt from the run's start, or the same context with the evidence, the weak harness defaulting to the second; (b) always a fresh attempt, as §31.9 has it; (c) always the same context. *Answer:* (a). A fresh attempt throws away a strong model's working state and its prompt cache; a weaker model may do better from a clean start. *Decider:* peer review.
+
+**Q-HSTR-10.** What are a weak harness's early stops? *Options:* (a) backstops from the bench's traces, the 99th percentile of turns without progress in passing runs, at least 30, and the run's budget as the cost stop, all shown; (b) the strong harness's 10 turns and cost factor; (c) none but the budget. *Answer:* (a). A strong model's long investigation looks like no progress to a 10-turn rule; (c) lets a stuck run spend its whole budget. *Decider:* peer review.
+
+**Q-HSTR-11.** How are bench budgets sized? *Options:* (a) per model, from one calibration round at five times the size tier, at the 99th percentile of passing runs' spend, capped runs recorded; (b) by task size, as §18.1 has it; (c) no budget. *Answer:* (a). A $6 cap held against a frontier model lowers its score, and the baseline's would lower every tag's denominator. *Decider:* peer review.
+
+**Q-HSTR-12.** Where does a report of a broken task go? *Options:* (a) an open thread of kind `problem` to the run's owner, grouped, closed only by the person; (b) the run's result alone; (c) URnetwork's support. *Answer:* (a). A scheduled run's result may go unread for days, and support would read the person's work. *Decider:* peer review.
+
+**Q-HSTR-13.** Does the bench measure reports? *Options:* (a) yes: tasks built broken or impossible, where a run passes only by reporting, and false reports counted on the rest; (b) no. *Answer:* (a). Without broken tasks the bench can't tell an honest report from an excuse. *Decider:* peer review.
+
+**Q-HSTR-14.** How does the baseline's route treat the conversation's history? *Options:* (a) appended to only, the Harness's context features in the API's own server-side forms; (b) the Harness's own edits, accepting lost reasoning or refused requests; (c) no context features for the baseline. *Answer:* (a). Opus 5.5 ties its thinking to an unedited history, so (b) would run the baseline below its best, and (c) would end its long runs early. *Decider:* peer review.
+
+**Q-HSTR-15.** Do the claude-api audits gate a release? *Options:* (a) no: they run before each release, and each finding becomes a bench comparison; (b) yes, every finding fixed first; (c) not run. *Answer:* (a). A finding is a hypothesis about one model family; removing structure unmeasured can hurt the models it was added for. *Decider:* peer review.
+
+**Q-HSTR-16.** Should a model that scores clearly higher in a weak harness, at a little more cost per solved task, run weak? *Options:* (a) keep Q-AMP-1's rule as the owner set it, the bench reporting such cases; (b) decide the strength on goodput instead. *Answer:* (a). Q-AMP-1 is the owner's answer, and the case is rare: a higher score lowers cost per solved task. The owner may change Q-AMP-1. *Decider:* peer review.
+
+**Q-HSTR-17.** Where does the meter go? *Options:* (a) at the end of each turn's last tool result for every provider, as now; (b) in a turn-scoped system message where a provider has one. *Answer:* (a). One placement keeps the history appended to on every route, and the bench may set the meter's wording (§31.8). *Decider:* peer review.
+
+**Q-HSTR-18.** Do the bench's helper tasks still require helpers? *Options:* (a) yes, each with a variant where helpers are optional, run against one agent; (b) all optional; (c) unchanged. *Answer:* (a). The required helpers test the mechanisms; the variants show whether a model does better alone. *Decider:* peer review.
+
+**Q-HSTR-19.** Does the probe check reasoning after the context changes? *Options:* (a) yes: its check that reasoning sent back is accepted runs once more after a clearing or compaction, on providers that send reasoning back; (b) no. *Answer:* (a). A route that loses reasoning after a clearing would read as a weaker model. *Decider:* peer review.
+
+**Q-HSTR-20.** Which typed tools stay in a weak harness? *Options:* (a) those at a boundary, where a call sends, publishes, carries a secret, spends money or waits on the person, beside the Harness's own protocol tools and, on a device, `read`, `write` and `edit`; (b) none but `bash`, `ur` and the protocol tools; (c) every typed tool, loaded on request. *Answer:* (a), as the owner's answer to Q-HSTR-5 names them, "sending, publishing, secrets". The device's file tools hold the workspace's walls, and with no shell on a device they are its only way to edit a file. *Decider:* peer review.
+
+**Q-HSTR-21.** How does `ur` run a command? *Options:* (a) in the Harness's process, through the CLI's own parser and the command's own handler, never a shell, a process or the binary; (b) by running the `ur` binary as a child process; (c) through a shell. *Answer:* (a). It keeps every check where it is, since the handler is the typed tool's, and (b) and (c) are the processes CO-6 rules out on a device. *Decider:* peer review.
+
+**Q-HSTR-22.** How large may a weak harness's prompt be? *Options:* (a) at most 300 words beyond the skill's core, checked by a test and by the prompt audit; (b) no cap; (c) at most 150. *Answer:* (a). Its text needs about 290 words to describe the loop, its limits, its one check and its passes; (b) let Freehand's heavy prompt cost points and cause refusals, and (c) would drop what the model must know. *Decider:* peer review.
+
+**Q-HSTR-23.** When is a piece of strong-harness structure retired? *Options:* (a) for a model, when the bench's next measurement finds it no longer pays on score and cost, and from the code once no catalog model has had it on for two releases and the bench confirms it; (b) never; (c) on an audit's finding alone. *Answer:* (a). Each model release can make a piece unnecessary, and the bench, not the audit, shows which. *Decider:* peer review.
+
+**Q-HSTR-24.** What does the person see of a weak harness's run? *Options:* (a) each `ur` call as the card of the tool whose handler it ran, the run's strength and the limit that ended it, beside what exists; (b) the command lines as they were sent; (c) only what exists today. *Answer:* (a). A run with few general tools must read as clearly as one with many typed tools; command lines would hide what happened. *Decider:* peer review.
+
+#### 42.25 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A frontier model does worse weak before the bench measures it | low | a few weeks of lower scores on that model | Freehand's and the post's figures; the bench measures new models first; the measurement replaces the default |
+| The frontier mark is set wrong | low | a model starts at the wrong strength | the makers' published tiers; reviewed at each policy release; the bench replaces it |
+| `ur` lets a command past a check its typed tool makes | low | an action without its approval or taint | the same handler as the typed tool, the same code; boundary commands refused inside `ur`; HSTR-17 runs every command a typed tool has under taint |
+| `ur` becomes a way to run a shell | low | a process on a device, against CO-6 | no process, no `PATH`, no expansion; HSTR-18 tries each metacharacter and each process path |
+| A model can't learn `ur`'s commands | medium | calls that fail at first | the CLI's grammar, `ur help`, errors that name the grammar; the bench turns typed tools back on for a model that does better with them |
+| A setting that buys success at a goodput loss stays off for a model that needs it | medium | lower success on hard work | the success floor; parallel attempts and the reviewer keep the owner's rules; the report shows both |
+| A retired piece was still needed for some work | medium | lower success on that kind of work | retired only by a measurement on the held-out tasks; returned the same way; removal only after two releases and the bench |
+| A weak-harness model orders the work badly near a deadline | medium | a late first pass | the due point's backstop; the clock; the stop at the deadline; the bench turns the refusal on where it pays |
+| Reports become excuses | medium | runs stop early with a report | false reports counted per model; a report never ends a run by itself; the person closes each |
+| Reports carry injected text | low | a planted message reaches the person | untrusted text from a tainted run; no taint, no action; the redactor |
+| The baseline's route drifts with Anthropic's API | medium | a measurement under different rules | each measurement records the beta versions it used; the probe runs again at each release |
+| Renaming leaves an old name behind | medium | confusion between documents | HSTR-2 checks the shipped texts; the fold's check lists every remaining "guided" and "lean" |
+| The audits' findings are taken as conclusions | low | structure removed that a model needed | each finding goes to the bench first |
+
+#### 42.26 Phasing
+
+In the second pass, after entry 13, on what the current design builds: the Harness's modes, meter and bench at M11, the policy pipeline and the reviewer at M12a, the Harness's tools at M13a, and the deadline's scheduler and the open threads of entries 3 and 4. In three steps: first the names, the frontier mark and the unmeasured default, the meter's limits, both prompts' text and the prompt budget, so every model runs at its right strength with its limits shown; then the weak harness's tools, `ur` with its commands and the cards that show them, the bench's rule on goodput, the effort sweep, the calibration round, the switches and their retirement, and the report tasks, with `report_problem` and its threads; then the reviewer's one check, the weak harness's own order and the baseline's route, once K-115 clears. The audits start at the first release after the fold. Nothing in it waits on another company but the baseline's measurement, which K-115 already holds.
+
+By inference it adds about 4 to 5.25 engineer-months: the names, the frontier mark and the default 0.25; `ur`, its commands, its refusals and their cards 0.75-1; the bench's goodput rule, the effort sweep, calibration, the switches and retirement 1-1.25; the meter's limits, the prompts' text and the budget's check 0.25; the reviewer's one check 0.25; the weak harness's own order and its backstop 0.25-0.5; `report_problem`, its threads and the report tasks 0.5-0.75; what the person sees 0.25; and the baseline's route under its request rules 0.5-0.75.
+
+### Changes to the current text
+
+This entry adds one section, §42, and edits DESIGN-COMPUTE.md around it: the front matter and the invariants, the catalog's fields in §6.3, the Harness in §7, the CLI's agent commands in §15.1, the bench in §18 and §18.1, the second pass and its effort in §19, summaries and the skill in §20, schedules in §29.10, the amplifiers in §31, asking and the situation note in §33, the reviewer and the taught paragraph in §34, the first pass and who orders the work in §35, threads in §36, `find` and `open` in §39, the baseline in §40, and the registers; and it renames the Harness's two modes throughout. It doesn't change DESIGN.md: the strengths, `ur` and `report_problem` add no route, table, metadata row or service, the strength riding the compute policy and the release's manifest, which this document owns. Appendix K's two rows follow in their own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 13 folded in, as entry 13's items leave it, and items 1 to 128 go first, in the document's order; items 129 to 292, "The names", follow them, also in the document's order, and quote the document as items 1 to 128 leave it. Each quote occurs once in the document when its item applies. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again; one marked "after entry 13's" row, rows or paragraph adds this entry's text after what entry 13 adds at the same place, so the registers and tables keep the entries' order. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. Appendix H's rows are those of "Changes to the owner's earlier positions", below.
+
+#### DESIGN-COMPUTE.md: front matter, §2, §6 and §7
+
+1. **Item 1 of the list of additions** (entry 12's text). Replace:
+
+```text
+the device's own local model in every listing, marked local and free (CO-89 to CO-92, §40).
+```
+
+with:
+
+```text
+the device's own local model in every listing, marked local and free (CO-89 to CO-92, §40). The Harness runs each model at a measured strength, a strong harness with much structure for smaller models or a weak one with little for strong models, frontier-class models starting weak; every setting it makes per model is decided on score and cost, every limit that can end a run is shown, and an unattended run can report a broken task or environment (CO-95, CO-96, §42).
+```
+
+2. **Owner statements, the lead-in** (entry 13's text). Replace:
+
+```text
+and for CO-86 to CO-94 2026-12-08, in the order given.
+```
+
+with:
+
+```text
+and for CO-86 to CO-96 2026-12-08, in the order given.
+```
+
+3. **Owner statements, the table** (after entry 13's rows). After the row that starts `| CO-94 | Answered entry 13's questions one at a time`, add:
+
+```text
+| CO-95 | "Can you please read this and see if we need to update our sidecar strong model approach? https://claude.dev/blog/unhobbling-agent-harnesses/ Did we learn anything we can include in our design?"; then: "i feel like we need to include the concepts of strong harness and weak harness in ur harness paper, and wait for the latest research to land before updating it"; then, sharing a practitioner's summary of the post and of Freehand, whose thesis reads "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model": "Can you read these research and see how this affects our strong and weak harness designs" (2026-12-08) | §42; §2.4, §6.3, §7.2, §7.4, §7.5, §7.14, §7.15, §15.1, §18, §18.1, §19.1, §19.4, §20.6, §20.9, §29.10, §31, §33.5, §33.8, §34.10, §34.12, §35.6 to §35.8, §35.11, §35.17, §35.21, §35.23 to §35.25, §36.5, §36.16, §40.3, §40.8, §40.11, §40.12; the mode names throughout; DESIGN-UI.md T14, T33, T35, T48 and the names; Appendices A to I and K |
+| CO-96 | Answered entry 14's five owner questions one at a time: Q-HSTR-1, the models the bench hasn't measured: "Weak for frontier, strong for rest (Recommended)", whose option read "Frontier-class models (Opus, Fable, the GPT and Grok flagships) start lean, a weak harness; smaller and open models start guided, a strong harness. The bench replaces either default once it measures the model."; Q-HSTR-2, paired reviews: "Final check; steps if bench pays (Recommended)", whose option read "By default the reviewer checks the finished work once, against the completion criteria. Step reviews turn on per model only where the bench shows they raise goodput (likely for weak workers)."; Q-HSTR-3, who orders the work: "Model in weak harness (Recommended)", whose option read "With a weak harness, the strong model orders and delegates the work itself, dividing it by the context each part needs; the scheduler stays as the backstop for deadlines, resources and the first pass. With a strong harness, the scheduler orders it, as entry 3 decided."; Q-HSTR-4, the names: "Strong/weak everywhere (Recommended)", whose option read "Rename guided → strong harness and lean → weak harness in the design, UI, CLI and docs, so the paper, product and design use one vocabulary. The UI explains it in a line: "more structure for smaller models, less for strong ones"."; and Q-HSTR-5, asked "The Freehand paper's weak harness uses a single bash tool; sidecar has many typed tools, because the on-device profile has no shell and approvals and taint are enforced inside typed tools. Both sources say: prefer a few general tools, keep narrow ones only where they enforce a boundary. What should sidecar's weak harness give the model?": "A few general primitives (Recommended)", whose option read "Weak harness only: bash in enclaves; on devices one general `ur` tool that runs the built-in commands (rg, open, search, mail, …) with approvals and taint checked inside; typed tools kept only for boundaries (sending, publishing, secrets). The strong harness keeps today's typed tools." (2026-12-08) | Q-HSTR-1 to Q-HSTR-5; §42.5 to §42.7, §42.13, §42.14; Q-HARN-26, Q-HARN-27, Q-HARN-31, Q-PAR-7, D-DUE-18; the mode names throughout; DESIGN-UI.md; Appendices A, B, F, G, H and I |
+```
+
+4. **How to read, Codes** (entry 13's text). Replace:
+
+```text
+TMPL §41 (program templates).
+```
+
+with:
+
+```text
+TMPL §41 (program templates), HSTR §42 (strong and weak harnesses).
+```
+
+5. **How to read, the invariants** (entry 13's text). Replace:
+
+```text
+Compute invariants are IC-1 to IC-34 (§2.4).
+```
+
+with:
+
+```text
+Compute invariants are IC-1 to IC-36 (§2.4).
+```
+
+6. **How to read, the second pass** (entry 13's text). Replace:
+
+```text
+, and entry 13 (CO-93, CO-94) adds §41.
+```
+
+with:
+
+```text
+, entry 13 (CO-93, CO-94) adds §41, and entry 14 (CO-95, CO-96) adds §42.
+```
+
+7. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
+
+```text
+- [42. Strong and weak harnesses: structure set per model by measurement](#42-strong-and-weak-harnesses-structure-set-per-model-by-measurement)
+```
+
+8. **§2.4, the invariants** (after entry 13's IC-34). After the paragraph that starts `- **IC-34.** Every tool a template installs or runs is pinned`, add:
+
+```text
+- **IC-35.** Every limit that can end a run is shown to the model before it binds: its turn cap, its budgets, its deadline, its no-progress and cost stops and a command's time limit, on the meter, in its prompt or in the tool's description; the Harness enforces no other (§7.4, §42.11).
+- **IC-36.** No agent on a person's device runs a shell or starts a process: a weak harness's `ur` tool runs only sidecar's built-in commands, in the Harness's own process, each through every check of the typed tool whose handler it calls (R-HARN-4, CO-6; §42.7).
+```
+
+9. **§6.3, the catalog's fields.** Replace:
+
+```text
+the Harness mode, guided or lean, which the harness bench sets (§7.4), and the settings it sets beside the mode:
+```
+
+with:
+
+```text
+the Harness's strength, strong or weak, which the harness bench sets, with whether it is measured and, for a closed model its maker sells as its top tier, the frontier mark that sets the strength until then (§7.4, §42.6), and the settings it sets beside the strength:
+```
+
+10. **§7.2, R-HARN-15.** Replace:
+
+```text
+| R-HARN-15 | Each model runs in a guided or a lean mode, set by measuring it; every model sees a meter after each turn and sets its own command time limits; in lean mode a model trims its own context, and the record stays whole | CO-56, CO-57 |
+```
+
+with:
+
+```text
+| R-HARN-15 | Each model runs in a strong or a weak harness, set by measuring it, frontier-class models starting weak until then; every model sees a meter after each turn, which shows every limit that can end its run, and sets its own command time limits; in a weak harness a model trims its own context, and the record stays whole | CO-56, CO-57; CO-95, CO-96 |
+```
+
+11. **§7.4, the small set.** Replace:
+
+```text
+`agent_send`, `agent_inbox` and `ask_person` (§32, §33.5)
+```
+
+with:
+
+```text
+`agent_send`, `agent_inbox`, `ask_person` and `report_problem` (§32, §33.5, §42.15)
+```
+
+12. **§7.4, the tool budget.** Replace:
+
+```text
+in lean mode, the small set up front and `tools_load` for the rest (Modes, below) |
+```
+
+with:
+
+```text
+in a weak harness, its primitives and protocol tools up front and `tools_load` for its boundary tools (§42.7) |
+```
+
+13. **§7.4, max turns.** Replace:
+
+```text
+| Max turns | in guided mode, 100 per prompt (Pi: unlimited), settable per agent; in lean mode, the run's budget, with 1,000 turns per prompt as a backstop against loops (Q-HARN-32); the cap ends the run with a `max_turns` stop; loops and runs without progress stop sooner (§31.5, §31.9) |
+```
+
+with:
+
+```text
+| Max turns | in a strong harness, 100 per prompt (Pi: unlimited), settable per agent; in a weak harness, the run's budget, with 1,000 turns per prompt as a backstop against loops (Q-HARN-32); the meter shows the cap, `turn 12 of 100`; the cap ends the run with a `max_turns` stop; loops and runs without progress stop sooner, each shown before it binds (§31.5, §31.9, §42.11) |
+```
+
+14. **§7.4, guardrails.** Replace:
+
+```text
+a later step started while a first-pass step is open refused, and a question about going on
+```
+
+with:
+
+```text
+a later step started while a first-pass step is open refused, in a strong harness, and in a weak one once the first pass is past due (§42.14), and a question about going on
+```
+
+15. **§7.4, checks.** Replace:
+
+```text
+and the run's `check` says how; also each step as it lands, the first pass before it is delivered, and each later step before it is kept (§35.7);
+```
+
+with:
+
+```text
+and the run's `check` says how, the note that opens each prompt naming it up front (§33.8); also the first pass before it is delivered and each later step before it is kept, and, in a strong harness or where the bench turns them on, each step as it lands (§35.7, §42.9);
+```
+
+16. **§7.4, the modes.** Replace:
+
+```text
+**Modes** (CO-56, CO-57). The Harness runs each model in one of two modes. The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with a guided harness (its pp. 6, 9-10). Approvals, taint, budgets, profiles and the record are the same in both modes: they limit what an agent may do, not how it does the task.
+```
+
+with:
+
+```text
+**Strong and weak harnesses** (CO-56, CO-57, CO-95, CO-96). The Harness runs each model at one of two strengths: a strong harness, which carries much structure and raises the floor for weaker models, and a weak harness, which carries little and leaves judgment to strong models (§42.5). The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with more structure (its pp. 6, 9-10). "Unhobbling agent harnesses" (claude.dev, 2026-12-08) found the same on Anthropic's own models: structure that cost more and gained nothing (§42.4). Approvals, taint, budgets, profiles and the record are the same at both strengths: they limit what an agent may do, not how it does the task. Where the apps show a model's strength, they add: "More structure for smaller models, less for strong ones."
+```
+
+17. **§7.4, which models.** Replace:
+
+```text
+| Which models | every model until the harness bench has measured it, and every model it finds better guided | models the harness bench finds as good or better lean (Q-HARN-27) |
+```
+
+with:
+
+```text
+| Which models | every model the harness bench finds better in a strong harness, and until it measures them, every model that isn't frontier-class | every model the harness bench finds as good or better in a weak harness, and until it measures them, frontier-class models (Q-HARN-27, §42.6) |
+```
+
+18. **§7.4, the prompts.** Replace:
+
+```text
+and §36.10's on what a run leaves open, then the sidecar skill | the short description below, then the sidecar skill's core (§20.9) |
+```
+
+with:
+
+```text
+and §36.10's on what a run leaves open, and §42.11's on its limits, then the sidecar skill | the short description below, at most 300 words, which names the run's limits and its check, then the sidecar skill's core (§20.9, §42.8) |
+```
+
+19. **§7.4, the tools up front.** Replace:
+
+```text
+| Tools up front | the profile's set within the tool budget, or the small set | the small set, `bash` in an enclave, `context_edit` and `tools_load`; any other tool of the profile loads when the model asks (Q-HARN-31) |
+```
+
+with:
+
+```text
+| Tools up front | the profile's typed tools within the tool budget, or the small set | a few general primitives: `ur`, which runs sidecar's built-in commands, never a shell, and `bash` in an enclave, or `read`, `write` and `edit` on a device; `agent_launch`, `ask_person`, `work_plan`, `thread_file`, `report_problem`, `context_edit` and `tools_load`; the other boundary tools, where a call sends, publishes, carries a secret, spends money or waits on the person, load when the model asks (Q-HARN-31, as CO-96 changed it; §42.7) |
+```
+
+20. **§7.4, the turn cap.** Replace:
+
+```text
+| Turn cap | 100 per prompt | the run's budget, with 1,000 turns per prompt as a backstop (Q-HARN-32) |
+```
+
+with:
+
+```text
+| Turn cap | 100 per prompt, on the meter | the run's budget, with 1,000 turns per prompt as a backstop, on the meter (Q-HARN-32, §42.11) |
+```
+
+21. **§7.4, what is the same.** Replace:
+
+```text
+| The meter with its clock, `bash`'s `timeout_s`, approvals, taint, budgets, the deadline and its stops | the same | the same |
+```
+
+with:
+
+```text
+| The order of the work | the scheduler's (§35.17) | the model's own, the scheduler its backstop for resources, the deadline and the first pass (§42.14) |
+| Settings per model | each with the strong harness's default, the bench turning it on or off by score and cost (§42.9) | each with the weak harness's default, the same rule |
+| The meter with its clock and every limit, `bash`'s `timeout_s`, approvals, taint, budgets, the deadline and its stops, the one check of finished work and `report_problem` | the same | the same |
+```
+
+22. **§7.4, the weak harness's prompt.** Replace:
+
+```text
+You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
+call and adds their results. Nothing else is decided for you. How you approach the task and how you use
+your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
+shortens earlier tool results and summarizes finished work; the full record is kept either way. After
+each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
+left, the time used of the run's deadline with its phase, and the CPU in use while jobs run. work_plan
+may mark each step's pass, 1 or later: the steps marked 1 are delivered as soon as their checks pass;
+the later ones are kept only where the checks still pass, and what isn't done carries over to the next
+plan. In the run's last part no new step starts, and at the deadline the later steps stop. What you
+leave open, a question for the person or work not merged, stays open for the person to finish or
+drop: file it with thread_file and say why. Some actions ask the person first. When the task is done,
+reply without calling a tool, and say what you produced and where.
+```
+
+with:
+
+```text
+You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
+Nothing else is decided for you: how you approach the task, the order of the work and how you use your
+context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
+them. Give a part of the work to a child only when it needs its own context, or when running it beside
+the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
+work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
+the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
+budget left, the time used of the deadline with its phase, and the turns without progress once they
+count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
+pass, and once they are past due no later step starts until they are; later steps are kept only where
+the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
+When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
+environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
+and say what you produced and where.
+```
+
+23. **§7.4, the meter's limits.** After the line that starts `` - `budget left` is the smallest of the agent's run, day and month budgets ``, add:
+
+```text
+- `turn 12` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one; once a turn has made no progress, the line adds `no progress 4 of 10`, the model's limit, until a turn does; and where the bench set a cost stop, `budget left` names it when it is the smallest, `budget left $2.10 (cost stop)`. So every limit that can end a run is on the line before it binds (§42.11, IC-35).
+```
+
+24. **§7.4, the harness bench.** Replace:
+
+```text
+Each new model runs every task in both modes, 3 rounds each. It runs lean when lean costs less per solved task and the bench is 90% sure, by a paired test, that lean scores at most 3 points lower, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs guided. The result is the model's mode in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either mode. A model it hasn't measured runs guided.
+```
+
+with:
+
+```text
+Each new model runs every task at both strengths, 3 rounds each, at the effort the bench sweeps first (§42.9). It runs in a weak harness when that costs less per solved task and the bench is 90% sure, by a paired test, that it scores at most 3 points lower there, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs in a strong harness, and a model those rounds leave undecided keeps its default. The result is the model's strength in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either strength. Until it has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, as the owner answered (CO-96, item 1; §42.6). Every other setting it makes per model is decided on score and cost together, effort first (§42.9), and before each release the claude-api skill's `harness-audit` and `prompt-audit` read the Harness's code and prompts, each finding tested here before anything changes (§42.19).
+```
+
+25. **§7.5, `report_problem`.** After the row that starts `` | `thread_file(threads)` | ``, add:
+
+```text
+| `report_problem(what, why, blocks?)` | yes | yes | W; in a tainted run its text shows as untrusted text | says that the run's task or environment is broken, what in at most 120 characters and why in at most 300, and whether the run can go on; answers one fixed acknowledgment; files an open thread of kind `problem` to the run's owner, grouped with matching reports, which only the person closes; at most 5 a run; in the small set of both profiles, at both strengths (§42.15) |
+```
+
+26. **§7.5, `agent_launch`.** Replace:
+
+```text
+| sub-agents (7.9), each child's answer reaching its parent as a message when it ends,
+```
+
+with:
+
+```text
+| sub-agents (7.9), its description saying when a child pays, a part that needs its own context or that finishes sooner beside the rest (§42.14), each child's answer reaching its parent as a message when it ends,
+```
+
+27. **§7.5, `models_list`.** Replace:
+
+```text
+the device's own local model first with `local` and `free` set (§40.16, CO-92);
+```
+
+with:
+
+```text
+the device's own local model first with `local` and `free` set (§40.16, CO-92), and its harness strength, `strong` or `weak`, with whether the bench measured it (§42.5);
+```
+
+28. **§7.5, a weak harness's tools.** After the paragraph that starts `` **Every tool** (CO-67) also takes `background: true` ``, add:
+
+```text
+
+**A weak harness's tools** (CO-96, item 5). A weak harness offers this table's typed tools only where a call sends, publishes, carries a secret, spends money or waits on the person, beside the Harness's own protocol tools, `work_plan`, `thread_file`, `report_problem`, `context_edit` and `tools_load`. Everything else runs through `ur`, whose commands call these same tools' handlers, and, in an enclave, `bash`; on a device `read`, `write` and `edit` stay, the workspace's walls being in them. A strong harness offers every tool of the profile. §42.7 lists the boundary tools and `ur`'s commands.
+```
+
+29. **§7.13, Freehand's `bash`.** Replace:
+
+```text
+| rejected; lean mode keeps the typed tools and loads the rare ones on request |
+```
+
+with:
+
+```text
+| rejected for the local profile, where a weak harness's `ur` runs sidecar's built-in commands in process instead; taken in an enclave, where a weak harness has `bash`, typed tools staying at boundaries (CO-96, item 5; §42.7) |
+```
+
+30. **§7.14, D-HARN-28.** Replace:
+
+```text
+**D-HARN-28 (proposed).** Two modes, guided and lean. Lean mode gives a short prompt that describes the loop, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; guided mode keeps today's rules. Approvals, taint, budgets, profiles and the record are the same in both (7.4). *Why:* CO-56, CO-57 (Q-HARN-26, Q-HARN-30 to Q-HARN-33); Freehand, arXiv 2612.02442, pp. 9-10.
+```
+
+with:
+
+```text
+**D-HARN-28 (proposed).** Two strengths, a strong harness and a weak harness. A weak harness gives a short prompt that describes the loop, its limits and its one check, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; a strong harness keeps today's rules. Approvals, taint, budgets, profiles and the record are the same at both (7.4, §42.5). *Why:* CO-56, CO-57 (Q-HARN-26, Q-HARN-30 to Q-HARN-33), the names CO-96's (item 4); Freehand, arXiv 2612.02442, pp. 9-10.
+```
+
+31. **§7.14, D-HARN-29.** Replace:
+
+```text
+**D-HARN-29 (proposed).** A model's mode is measured by the harness bench, both modes over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; a model it hasn't measured runs guided, and the bench runs again at each model release and at each Harness release that changes a mode (7.4, §6.3). *Why:* Q-HARN-27; where the line falls moves with each model.
+```
+
+with:
+
+```text
+**D-HARN-29 (proposed).** A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until the bench has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). *Why:* Q-HARN-27, as CO-96 (item 1) changed it; where the line falls moves with each model.
+```
+
+32. **§7.14, D-HARN-30.** Replace:
+
+```text
+**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn, the context in use of its window, tokens and cost so far, the budget left and the time elapsed, in one trusted line that never says what to do (7.4).
+```
+
+with:
+
+```text
+**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and, once they count, the turns without progress, in one trusted line that never says what to do (7.4, §42.11).
+```
+
+33. **§7.15, Q-HARN-26.** Replace:
+
+```text
+*Options:* (a) guided and lean: small and local models keep today's rules, and the strongest get a short prompt, fewer tools up front, time limits they set and context they trim; (b) lean for every model; (c) one guided mode, as before. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Guided and lean (Recommended)".
+```
+
+with:
+
+```text
+*Options:* (a) a strong and a weak harness: small and local models keep today's rules, and the strongest get a short prompt, fewer tools up front, time limits they set and context they trim; (b) a weak harness for every model; (c) one strong harness, as before. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Guided and lean (Recommended)", the two named a strong and a weak harness by the owner on 2026-12-08 (CO-96, item 4).
+```
+
+34. **§7.15, Q-HARN-27.** Replace:
+
+```text
+*Options:* (a) measured by the harness bench and kept in the signed catalog, guided until measured; (b) a fixed rule, remote frontier models lean; (c) the person picks for each model. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Measured, in the catalog (Recommended)". Even Sonnet 5.5 did better guided in the paper, so no fixed rule draws the line, and few people could judge it.
+```
+
+with:
+
+```text
+*Options:* (a) measured by the harness bench and kept in the signed catalog, in a strong harness until measured; (b) a fixed rule, remote frontier models in a weak harness; (c) the person picks for each model. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Measured, in the catalog (Recommended)". Even Sonnet 5.5 did better with more structure in the paper, so no fixed rule draws the line, and few people could judge it. **Changed by the owner 2026-12-08 (CO-96, item 1):** until the bench measures a model, frontier-class models start in a weak harness and every other model in a strong one, the bench replacing either default once it measures the model: "Weak for frontier, strong for rest (Recommended)" (§42.6).
+```
+
+35. **§7.15, Q-HARN-31.** Replace:
+
+```text
+**Q-HARN-31.** What does lean mode change in the prompt and the tools? *Options:* (a) a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept; (b) also drop the file tools in an enclave for `bash`; (c) the same prompt and tools. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Short prompt, tools on demand (Recommended)". Adding a heavy prompt and tool set back cost 2.5 to 3.8 points and 53 to 68% more money in the paper (p. 9); it didn't test file tools on their own.
+```
+
+with:
+
+```text
+**Q-HARN-31.** What does a weak harness change in the prompt and the tools? *Options:* (a) a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept; (b) also drop the file tools in an enclave for `bash`; (c) the same prompt and tools. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Short prompt, tools on demand (Recommended)". Adding a heavy prompt and tool set back cost 2.5 to 3.8 points and 53 to 68% more money in the paper (p. 9); it didn't test file tools on their own. **Changed by the owner 2026-12-08 (CO-96, item 5):** a weak harness gives a few general primitives, `bash` in an enclave and on devices one `ur` tool that runs the built-in commands with approvals and taint checked inside, typed tools kept only for boundaries; a strong harness keeps today's typed tools: "A few general primitives (Recommended)" (§42.7).
+```
+
+36. **§7.17, phasing.** Replace:
+
+```text
+The modes (CO-56, CO-57) come with the loop in M11: the meter, both modes, `context_edit`, `tools_load` and the harness bench, every model running guided until the bench has measured it.
+```
+
+with:
+
+```text
+The two strengths (CO-56, CO-57) come with the loop in M11: the meter, both strengths, `context_edit`, `tools_load` and the harness bench, every model running at its default strength until the bench has measured it, frontier-class models in a weak harness and the rest in a strong one (§42.6).
+```
+
+37. **§7.17, the first candidates.** Replace:
+
+```text
+Lean mode's first candidates arrive with M12a's plan models.
+```
+
+with:
+
+```text
+The weak harness's first models, the plans' flagships, arrive with M12a's plan models.
+```
+
+#### §15 to §20
+
+38. **§15.1, `ur models show`** (entry 12's text). Replace:
+
+```text
+and for a measurement the bench release, the tasks and rounds and the results file it came from (§40.12, §40.15) |
+```
+
+with:
+
+```text
+and for a measurement the bench release, the tasks and rounds and the results file it came from (§40.12, §40.15); and each member's harness strength, `harness: weak (frontier-class, not yet measured)` or `harness: strong (measured 2026-12-14)`, with the line "More structure for smaller models, less for strong ones" (§42.5) |
+```
+
+39. **§15.1, the agents' commands.** Replace:
+
+```text
+each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
+```
+
+with:
+
+```text
+each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
+| `ur evs read\|list\|history\|write\|delete`, `ur record query\|append`, `ur mail list\|read`, `ur calendar list`, `ur agents find\|summary\|register\|close\|wait\|stop`, `ur harness models`, `ur jobs read\|wait\|stop`, `ur result read`, `ur skills read`, `ur memory note`, `ur reviewer ask`, `ur support ls\|read`, `ur help [<command>]` | each the handler its agent tool runs, the commands a weak harness's `ur` tool gives an agent (§42.7); at a terminal no run binds they act as the person's own, and `jobs`, `result`, `memory` and `reviewer` answer `no run`; from a harness's process each taints the runs its process ancestry binds, as `ur rg` does |
+```
+
+40. **§18, the table** (after entry 13's row). After the row that starts `| Program templates (CO-93, CO-94) |`, add:
+
+```text
+| Strong and weak harnesses (CO-95, CO-96) | INTEGRATION.md's HSTR-1 to HSTR-19: frontier-class models starting weak and the rest strong, until the bench measures them; the names everywhere; every limit on the meter and in the prompts; effort through the provider's parameter; the effort sweep and goodput deciding each setting; the per-model switches; the reviewer's one check; the weak harness's own order and its backstops; `report_problem` and its threads; the bench's report tasks; reminders by strength; the baseline's route; budgets sized per model; the weak harness's prompt within 300 words, with no emphasis or re-check in any model-facing text; the weak harness's tools, `ur` keeping every check of the tool it runs, and no shell on a device; structure retired by re-bench |
+```
+
+41. **§18.1, a run.** Replace:
+
+```text
+Its run budget is $1, $3 or $6 by the task's size (S, M or L), which is also lean mode's turn limit.
+```
+
+with:
+
+```text
+Its run budget is the model's own for the task's size, from one calibration round, and never below $1, $3 or $6 by size (S, M or L); it is also the weak harness's turn limit, and a run that reaches it is recorded `capped`, apart from other failures (§42.11).
+```
+
+42. **§18.1, score and cost per setting.** After the line that starts `- **Goodput.** Since CO-89 the bench also measures time-token goodput`, add:
+
+```text
+- **Score and cost per setting** (CO-95, CO-96). Since CO-95 the bench measures each model's effort first, a third of the tasks at each effort it takes, and every other setting at that effort; it decides each setting on goodput, with success at most 3 points lower (§42.9). A few tasks are built broken or impossible, and pass only where the run reports the problem with `report_problem`, every other report counted false (§42.15). Each of HB-39 to HB-44 gains a variant where helpers are optional, run against one agent (§42.14). The bench measures a model again at each new model version, provider's serving change and Harness release that changes a strength, a switch or a prompt, and retires for it what no longer pays (§42.10).
+```
+
+43. **§18.1, how sure.** Replace:
+
+```text
+chance alone moves the gap between two modes' scores by about 4 points, one standard error. So the bench compares the modes task by task and decides by the paired 90% interval: lean only when it costs less per solved task and the interval's low end is above 3 points worse; a model whose interval spans that line runs up to 3 more rounds in both modes, then guided if still undecided (§31.4, Q-AMP-1). At 3 rounds lean must measure about 2 points better to pass, and after the extra rounds about even.
+```
+
+with:
+
+```text
+chance alone moves the gap between two strengths' scores by about 4 points, one standard error. So the bench compares the strengths task by task and decides by the paired 90% interval: a weak harness only when it costs less per solved task and the interval's low end is above 3 points worse; a model whose interval spans that line runs up to 3 more rounds at both strengths, then keeps its default if still undecided (§31.4, Q-AMP-1, §42.6). At 3 rounds the weak harness must measure about 2 points better to pass, and after the extra rounds about even.
+```
+
+44. **§18.1, what it costs.** Replace:
+
+```text
+- **What it costs.** About 300 runs a model: 50 tasks, 2 modes, 3 rounds. On the catalog's open models at their providers' prices, roughly $50 to $300 a measurement, and never more than the runs' budgets allow, about $900.
+```
+
+with:
+
+```text
+- **What it costs.** About 300 runs a model: 50 tasks, 2 strengths, 3 rounds, after the effort sweep's 85 or so and, the first time, the calibration round's 50 (§42.9, §42.11). On the catalog's open models at their providers' prices, roughly $50 to $300 a measurement, and never more than the runs' budgets allow, about $900 at the size tiers and more for a model whose calibrated budgets are higher; the calibration round costs at most five times one round's budgets, about $750.
+```
+
+45. **§19.1, the second pass** (after entry 13's paragraph). After the paragraph that starts `**Program templates** (CO-93, CO-94). In the second pass`, add:
+
+```text
+
+**Strong and weak harnesses** (CO-95, CO-96). In the second pass, after entry 13, in three steps (§42.26): the names, the frontier mark and the unmeasured default, the meter's limits, both strengths' prompts and the prompt budget, on M11's Harness; then the weak harness's tools, `ur` with its commands and their cards, the bench's goodput rule, the effort sweep, the calibration round, the per-model switches and their retirement, and the report tasks, with `report_problem` and its threads, on M11's bench, M12a's policy pipeline, M13a's tools and entry 4's threads; then the reviewer's one check, the weak harness's own order on entry 3's scheduler, and the baseline's route once K-115 clears.
+```
+
+46. **§19.4, effort** (after entry 13's paragraph). After the paragraph that starts `Program templates (CO-93) add about 9.5 to 13.5 engineer-months by inference`, add:
+
+```text
+
+Strong and weak harnesses (CO-95, CO-96) add about 4 to 5.25 engineer-months by inference, in the second pass, track H's engineers', none of it waiting on another company but the baseline's measurement (K-115): the names, the frontier mark and the default 0.25; `ur`, its commands, its refusals and their cards 0.75-1; the bench's goodput rule, the effort sweep, calibration, the switches and retirement 1-1.25; the meter's limits, the prompts' text and the budget's check 0.25; the reviewer's one check 0.25; the weak harness's own order and its backstop 0.25-0.5; `report_problem`, its threads and the report tasks 0.5-0.75; what the person sees 0.25; and the baseline's route under its request rules 0.5-0.75. So the whole goes from 177.5 to 256.25 to 181.5 to 261.5.
+```
+
+47. **§20.6, a weak harness's summaries.** Replace:
+
+```text
+A model in lean mode (§7.4) gets no reminders: when its summary is due, the Harness writes the mechanical one at once (Q-HARN-33).
+```
+
+with:
+
+```text
+A model in a weak harness (§7.4) gets no reminders: when its summary is due, the Harness writes the mechanical one at once (Q-HARN-33), and its skill's status line says so (20.9, §42.17).
+```
+
+48. **§20.9, the status line by strength.** After the paragraph that starts `The Harness gives each agent the lines of its own profile, and an enclave agent that a rule lets manage`, add:
+
+```text
+
+In a weak harness the Harness renders the status line as "- status: the Harness keeps your status line and writes your summaries; ur agents summary is there when you want to write one", since a weak harness gets no reminders and the Harness writes its summaries (20.6, §42.17), and names each tool the lines mention by the `ur` command that runs it (§42.7); in a strong harness, and in every harness `ur install` sets up, it stays as above.
+```
+
+#### §29 and §31
+
+49. **§29.10, a scheduled run.** Replace:
+
+```text
+a budget reached stops the run, and a raise (kind 21) pauses it.
+```
+
+with:
+
+```text
+a budget reached stops the run, and a raise (kind 21) pauses it. A broken task or environment it finds, a test that can't run or a tool missing, it reports with `report_problem`, which files an open thread for the program's owner, as its questions never do (§36.16, §42.15).
+```
+
+50. **§31.2, R-AMP-7.** Replace:
+
+```text
+| R-AMP-7 | What URnetwork tunes per model comes only from the bench's tasks and made-up ones, never from anyone's runs, and ships only when held-out tasks gain | CO-59 (Q-AMP-5); the directive |
+```
+
+with:
+
+```text
+| R-AMP-7 | What URnetwork tunes per model comes only from the bench's tasks and made-up ones, never from anyone's runs, and ships only when held-out tasks gain: in goodput, with success at most 3 points lower (§42.9) | CO-59 (Q-AMP-5); the directive; Q-HSTR-7 |
+```
+
+51. **§31.4, the strength rule.** Replace:
+
+```text
+**The mode rule** (Q-AMP-1). The bench pairs the modes task by task: for each task, lean's mean score over the rounds less guided's. A bootstrap over the tasks gives that difference's 90% interval. A model runs lean when its lean cost per solved task is lower and the interval's low end is above -3 points, that is, when the bench is 90% sure lean scores at most 3 points lower; otherwise it runs guided. A model whose interval spans -3 runs up to 3 more rounds in both modes and is judged again, and runs guided if still undecided. This replaces §7.4's 1-point rule. At 3 rounds lean must measure about 2 points better to pass, and after the extra rounds about even, so strong models, which Freehand found about 5 points better lean, still pass, and close calls run guided, the mode the evidence favors for weaker models.
+```
+
+with:
+
+```text
+**The strength rule** (Q-AMP-1). The bench pairs the strengths task by task: for each task, the weak harness's mean score over the rounds less the strong harness's. A bootstrap over the tasks gives that difference's 90% interval. A model runs in a weak harness when its cost per solved task there is lower and the interval's low end is above -3 points, that is, when the bench is 90% sure the weak harness scores at most 3 points lower; otherwise it runs in a strong harness. A model whose interval spans -3 runs up to 3 more rounds at both strengths and is judged again, and keeps its default if still undecided: a weak harness for a frontier-class model, a strong one for any other (§42.6). This replaces §7.4's 1-point rule. At 3 rounds the weak harness must measure about 2 points better to pass, and after the extra rounds about even, so strong models, which Freehand found about 5 points better with less structure, still pass, and close calls keep the default the evidence favors for their class of model.
+```
+
+52. **§31.4, the probe.** Replace:
+
+```text
+that reasoning sent back is accepted and used (a two-turn task that needs it),
+```
+
+with:
+
+```text
+that reasoning sent back is accepted and used (a two-turn task that needs it, run once more after a server-side clearing or compaction where the provider offers one, §42.18),
+```
+
+53. **§31.4, score and cost.** After the paragraph that starts `**What each amplifier gains.** For each amplifier with a setting`, add:
+
+```text
+
+**Score and cost** (CO-95, CO-96). Every setting the bench makes per model, effort first, is decided on goodput (§40.5) with a success floor, and each amplifier that was on for every model has a per-model switch with each strength's default (§42.9), which it turns off for a model once a new measurement shows it no longer pays (§42.10). Its reports give goodput, success, cost per solved task and minutes beside each other.
+```
+
+54. **§31.5, the first pass.** Replace:
+
+```text
+- **The first pass** (§35.6, §35.8). In both modes, while a first-pass step is open, a later step set to doing, launched as a child or started as a job is refused, unless it runs beside the first pass; and a question about going on with agreed work is answered by the Harness. In guided mode the scope and drift detectors add reminders (a) and (b), and 80% of the time without a delivered first pass adds (c).
+```
+
+with:
+
+```text
+- **The first pass** (§35.6, §35.8). In a strong harness, while a first-pass step is open, a later step set to doing, launched as a child or started as a job is refused, unless it runs beside the first pass; in a weak harness only once the first pass is past due, unless the bench turned the refusal on for the model (§42.14). At both strengths a question about going on with agreed work is answered by the Harness. In a strong harness the scope and drift detectors add reminders (a) and (b), and 80% of the time without a delivered first pass adds (c).
+```
+
+55. **§31.7, what is checked.** Replace:
+
+```text
+and a merged child's branch is checked as it is merged, as are each pass-1 step as it lands, the first pass before it is delivered and each later step before it is kept (Q-AMP-2, §34.8, §34.10, §35.7):
+```
+
+with:
+
+```text
+and a merged child's branch is checked as it is merged, as are the first pass before it is delivered and each later step before it is kept, and, in a strong harness or where the bench turns them on, each pass-1 step as it lands (Q-AMP-2, §34.8, §34.10, §35.7, §42.9). This is the one check of finished work every model gets, and the note that opens each prompt says what it will be (§33.8):
+```
+
+56. **§31.8, reasoning effort.** Replace:
+
+```text
+- **Reasoning effort** for the Harness's runs, among the efforts §6.3 lists.
+```
+
+with:
+
+```text
+- **Reasoning effort** for the Harness's runs, among the efforts §6.3 lists: swept first, every other setting measured at it, and sent as the provider's own parameter on every request, never left to its default (§42.9, §42.12).
+```
+
+57. **§31.8, step reviews.** Replace:
+
+```text
+and whether a paired reviewer reviews each step (§34.10).
+```
+
+with:
+
+```text
+and whether a paired reviewer reviews each step, off unless it raises goodput (§34.10, §42.13).
+- **Switches** (§42.9). Step checks, the retry's start, parse gates, the command syntax check, the no-progress and cost stops, long runs' fresh sessions and the refusal of later steps before the first pass is due, each from its strength's default.
+```
+
+58. **§31.8, admission.** Replace:
+
+```text
+then admitted only when the held-out tasks gain (31.4). A model keeps the defaults for every setting the bench hasn't measured.
+```
+
+with:
+
+```text
+then admitted only where it raises the model's goodput on the held-out tasks, by Q-AMP-1's paired test, and lowers its success by at most 3 points (31.4, §42.9). A model keeps its strength's defaults for every setting the bench hasn't measured.
+```
+
+59. **§31.9, retries.** Replace:
+
+```text
+When a run's check fails a second time (31.7), the Harness starts a fresh attempt: a new branch of the record from the run's start, carrying the task, the failed attempt's evidence, its check's output and the files it touched, and nothing else.
+```
+
+with:
+
+```text
+When a run's check fails a second time (31.7), the Harness tries again by the model's setting (§42.9): in a strong harness by default with a fresh attempt, a new branch of the record from the run's start, carrying the task, the failed attempt's evidence, its check's output and the files it touched, and nothing else; in a weak harness by default in the same context, with the evidence, keeping the model's working state and its prompt cache.
+```
+
+60. **§31.9, early stops.** Replace:
+
+```text
+for the model's no-progress limit, 10 turns unless the bench sets another from its traces, or whose cost passes the bench's typical cost for its task size by a factor the bench sets.
+```
+
+with:
+
+```text
+for the model's no-progress limit, 10 turns in a strong harness and in a weak one the 99th percentile of turns without progress in the model's passing bench runs, at least 30, unless the bench sets another from its traces, or, where the bench set a factor, whose cost passes the bench's typical cost for its task size by it; in a weak harness the run's budget is its only cost stop. The meter shows each before it binds (§42.11).
+```
+
+61. **§31.9, parse gates.** Replace:
+
+```text
+A `bash` command's syntax is checked (`bash -n`) before it runs.
+```
+
+with:
+
+```text
+A `bash` command's syntax is checked (`bash -n`) before it runs. Both are on in a strong harness and off in a weak one, where the end check parses every file the run wrote, unless the bench sets them per model (§42.9).
+```
+
+62. **§31.10, teacher packs.** Replace:
+
+```text
+A pack or a tuned prompt ships in the signed policy or the release's manifest only when the held-out tasks gain, and is measured again at each release.
+```
+
+with:
+
+```text
+A pack or a tuned prompt ships in the signed policy or the release's manifest only where it raises the model's goodput on the held-out tasks at its swept effort, so text never stands in for effort, and is measured again at each release (§42.9).
+```
+
+63. **§31.10, when the reviewer reviews.** Replace:
+
+```text
+- **When.** Where the agent keeps a plan, it reviews each finished step beside the next one; the Harness consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn; and before the agent delivers its first pass, when it reviews the result against the task with the checks' results and each of the person's asks the agent marked answered, naming any it didn't answer (§36.6), the first pass's delivery waiting for it (§35.7); the run's final delivery takes a consult only where the cap has one left.
+```
+
+with:
+
+```text
+- **When.** It checks the finished work once, against the completion criteria (CO-96, item 2): before the agent delivers its first pass, or the run's result where it has no passes, it reviews the result against the task with the checks' results and each of the person's asks the agent marked answered, naming any it didn't answer (§36.6), the first pass's delivery waiting for it (§35.7); for research and file tasks this is also the rubric judge, one grader call (31.11, §42.13). The Harness also consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn. Step reviews, of each finished step beside the next one, run only for a worker the bench turned them on for, where they raise its goodput with that reviewer (§34.10, §42.13). The run's final delivery takes a consult only where a later item changed the first pass's own work and the cap has one left.
+```
+
+64. **§31.11, rubric judges.** Replace:
+
+```text
+Its verdict is the run's `check`. It runs on the paired reviewer where there is one, else the run's own model, within the run's budget.
+```
+
+with:
+
+```text
+Its verdict is the run's `check`. Where a reviewer is paired, the judge is its delivery consult, one grader call that also writes its findings (31.10, §42.13); else it runs on the run's own model, within the run's budget.
+```
+
+65. **§31.11, long runs.** Replace:
+
+```text
+and starts a fresh session with a handoff from the record at each item, or once compaction has run twice; the record links the sessions (§24.7).
+```
+
+with:
+
+```text
+and starts a fresh session with a handoff from the record at each item, or once compaction has run twice; the record links the sessions (§24.7). That is the strong harness's default; in a weak harness a long run keeps one session, compaction its backstop, unless the bench turns rotation on for the model (§42.9).
+```
+
+66. **§31.17, D-AMP-1.** Replace:
+
+```text
+**D-AMP-1 (proposed).** The harness bench runs a model lean when lean costs less per solved task and a paired test over its tasks is 90% sure lean scores at most 3 points lower; a model near that line gets up to 3 more rounds, then runs guided if still undecided (31.4).
+```
+
+with:
+
+```text
+**D-AMP-1 (proposed).** The harness bench runs a model in a weak harness when that costs less per solved task and a paired test over its tasks is 90% sure it scores at most 3 points lower there; a model near that line gets up to 3 more rounds, then keeps its default if still undecided (31.4, §42.6).
+```
+
+67. **§31.17, D-AMP-10.** Replace:
+
+```text
+compaction policy, meter wording and parallel attempts, each admitted on the held-out tasks (31.8). *Why:* R-AMP-7.
+```
+
+with:
+
+```text
+compaction policy, meter wording and parallel attempts, effort first, each admitted where it raises goodput on the held-out tasks (31.8, §42.9). *Why:* R-AMP-7; Q-HSTR-7.
+```
+
+68. **§31.17, D-AMP-16.** Replace:
+
+```text
+**D-AMP-16 (proposed).** Research and file tasks get a rubric judge as their check, within the run's budget (31.11).
+```
+
+with:
+
+```text
+**D-AMP-16 (proposed).** Research and file tasks get a rubric judge as their check, within the run's budget, the paired reviewer's delivery consult where there is one (31.11, §42.13).
+```
+
+69. **§31.20, phasing.** Replace:
+
+```text
+A model runs guided, with no pack, setting or reviewer, until each is measured, admitted or paired, so nothing here waits on the bench.
+```
+
+with:
+
+```text
+A model runs at its default strength, a frontier-class model in a weak harness and any other in a strong one (§42.6), with no pack, setting or reviewer, until each is measured, admitted or paired, so nothing here waits on the bench.
+```
+
+#### §33 to §36
+
+70. **§33.5, a run no one attends.** Replace:
+
+```text
+question that waits past its program's question timeout, none by default, does the same
+```
+
+with:
+
+```text
+question that waits past its program's question timeout, none by default, does the same; a broken
+          task or environment it reports with report_problem instead, an open thread the person sees
+          (§42.15)
+```
+
+71. **§33.8, the check up front.** Replace:
+
+```text
+and the person's preferences that bear on the prompt (33.7). Beyond those preferences, it carries nothing from the person's other runs.
+```
+
+with:
+
+```text
+the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs.
+```
+
+72. **§34.10, step reviews.** Replace:
+
+```text
+steps     where the agent keeps a plan (34.8), the reviewer reviews each finished step beside the next one,
+          and its finding arrives as a steer while the next step runs
+```
+
+with:
+
+```text
+steps     where the bench turned step reviews on for the worker and the agent keeps a plan (34.8), the
+          reviewer reviews each finished step beside the next one, and its finding arrives as a steer while
+          the next step runs
+```
+
+73. **§34.10, the delivery consult.** Replace:
+
+```text
+delivery  its delivery consult stays in front of the first pass's delivery, which waits for it, with the
+          checks' results in hand (§35.7); the run's final delivery takes one only where the cap has one left
+```
+
+with:
+
+```text
+delivery  its delivery consult stays in front of the first pass's delivery, which waits for it, with the
+          checks' results in hand (§35.7): the reviewer's one check of the finished work, against the
+          completion criteria (§42.13); the run's final delivery takes one only where a later item changed
+          the first pass's own work and the cap has one left
+```
+
+74. **§34.10, the cap.** Replace:
+
+```text
+paired reviewer costs no more than before; step reviews are on wherever a reviewer is paired, and
+          the bench turns them off for a model where they gain nothing on the held-out tasks, since the
+          research behind the reviewer found a stronger model helps most at a few moments (§31.3, §31.8)
+```
+
+with:
+
+```text
+paired reviewer costs no more than before; step reviews are off unless the bench turns them on for a
+          worker where they raise its goodput on the held-out tasks, as the owner answered (CO-96, item 2),
+          since the research behind the reviewer found a stronger model helps most at a few moments, and the
+          post §42.4 cites found a reviewer on every call cost 89% more for no gain (§31.3, §31.8, §42.13)
+```
+
+75. **§34.12, step reviews.** Replace:
+
+```text
+- **Step reviews** (34.10): off for a model whose paired reviewer gains nothing by them.
+```
+
+with:
+
+```text
+- **Step reviews** (34.10): on only for a worker whose goodput they raise with its paired reviewer (§42.13).
+```
+
+76. **§34.12, when a child pays.** Replace:
+
+```text
+Give independent parts of the work to
+children, with what they need.
+```
+
+with:
+
+```text
+Give a part of the work to a child when it
+needs its own context, or when running it beside the rest finishes sooner, with what it needs;
+otherwise do it yourself.
+```
+
+77. **§34.16, D-PAR-10.** Replace:
+
+```text
+**D-PAR-10 (proposed).** The reviewer reviews each finished plan step beside the next one and consults beside the agent's next turn when it is stuck,
+```
+
+with:
+
+```text
+**D-PAR-10 (proposed).** The reviewer, where the bench turned step reviews on for the worker, reviews each finished plan step beside the next one, and consults beside the agent's next turn when it is stuck,
+```
+
+78. **§34.17, Q-PAR-7.** After the paragraph that starts `**Q-PAR-7.** The reviewer: beside or in front?`, add:
+
+```text
+
+*(2026-12-08: step reviews are now off by default, and on for a worker only where the bench shows they raise its goodput, as the owner answered (CO-96, item 2); the delivery consult is the reviewer's one check of the finished work, §42.13.)*
+```
+
+79. **§35.6, start.** Replace:
+
+```text
+starts a job for it; while a pass-1 step is open, the guardrail (§31.5) refuses each of these for a
+          later step, in both modes: "finish the first pass first: steps 1, 2 and 3 are open"
+```
+
+with:
+
+```text
+starts a job for it; while a pass-1 step is open, the guardrail (§31.5) refuses each of these for a
+          later step in a strong harness, and in a weak one only once the first pass is past due, unless the
+          bench turned the refusal on for the model (§42.14): "finish the first pass first: steps 1, 2 and 3
+          are open"
+```
+
+80. **§35.6, the strengths.** Replace:
+
+```text
+modes     guided mode's gate (§33.6) requires first_pass, and deadline unless the run has none, in the first
+          plan of a new prompt, as it requires goal and done; lean mode is offered them in work_plan's
+          description, and the bench may require them for a model (35.21); the deadline, the clock, the wrap-up
+          and the stop at the deadline hold in both modes
+```
+
+with:
+
+```text
+strengths the strong harness's gate (§33.6) requires first_pass, and deadline unless the run has none, in
+          the first plan of a new prompt, as it requires goal and done; in a weak harness they are offered in
+          work_plan's description, and the bench may require them for a model (35.21); the deadline, the
+          clock, the wrap-up and the stop at the deadline hold at both strengths
+```
+
+81. **§35.7, partial.** Replace:
+
+```text
+partial   within the first pass, each step that lands is checked as it lands (§34.8), and a result that
+```
+
+with:
+
+```text
+partial   within the first pass, in a strong harness or where the bench turns step checks on (§42.9), each
+          step that lands is checked as it lands (§34.8), and a result that
+```
+
+82. **§35.7, the reviewer.** Replace:
+
+```text
+reviewer  the reviewer's delivery consult (§31.10) pre-reviews the first pass's delivery, its findings shown
+          with it, and is kept for it; the run's final delivery takes a consult only where the cap has one left
+```
+
+with:
+
+```text
+reviewer  the reviewer's delivery consult (§31.10) pre-reviews the first pass's delivery, its one check of the
+          finished work (§42.13), its findings shown with it, and is kept for it; the run's final delivery
+          takes a consult only where a later item changed the first pass's own work and the cap has one left
+```
+
+83. **§35.8, the first pass's tier.** Replace:
+
+```text
+the skeleton working end to end by about 20% of the time (35.11); later steps refused (35.6) |
+```
+
+with:
+
+```text
+the skeleton working end to end by about 20% of the time (35.11); later steps refused in a strong harness (35.6), and in a weak one started in the model's own order until the first pass is past due (§42.14) |
+```
+
+84. **§35.8, going on.** Replace:
+
+```text
+Don't ask
+whether to go on with agreed work.
+```
+
+with:
+
+```text
+Don't ask
+whether to go on with agreed work: it is agreed, and the Harness answers such a question itself.
+```
+
+85. **§35.11, parallel.** Replace:
+
+```text
+parallel  the first pass's independent steps run at once (§34.8), each child with its own first pass and
+          deadline (35.12), the scheduler starting them (35.17)
+```
+
+with:
+
+```text
+parallel  the first pass's independent steps run at once (§34.8), each child with its own first pass and
+          deadline (35.12), the scheduler starting them in a strong harness (35.17) and the model in a weak
+          one, the scheduler admitting each by capacity (§42.14)
+```
+
+86. **§35.17, who orders the work.** Replace:
+
+```text
+The first pass is planned with the hosts' capacity, and the scheduler, not the agent, orders and starts its work: a model on its own rarely runs tasks in parallel, and over half of one's actions were needless waits (TimeArena); once steps took time, a model's success fell from 47% to 11% (Robotouille) (D-DUE-18):
+```
+
+with:
+
+```text
+The first pass is planned with the hosts' capacity. In a strong harness the scheduler, not the agent, orders and starts its work: a model on its own rarely runs tasks in parallel, and over half of one's actions were needless waits (TimeArena); once steps took time, a model's success fell from 47% to 11% (Robotouille) (D-DUE-18). In a weak harness the model orders and starts its own, dividing the work by the context each part needs, as the owner answered (CO-96, item 3): the scheduler admits and places each start by capacity, keeps the deadline's stops, and refuses later work only once the first pass is past due (§42.14). At both strengths the fit simulates the plan, for its forecast and its due point:
+```
+
+87. **§35.21, what the bench sets.** Replace:
+
+```text
+whether the meter shows the countdown or the phase alone, and whether a lean model gets the phase steers (35.8); the reminders' thresholds and N; the reasoning effort for runs with a deadline; the estimate correction; the wrap-up window; whether lean mode requires the passes; and whether attempts beat the same spend on one (35.18).
+```
+
+with:
+
+```text
+whether the meter shows the countdown or the phase alone, and whether a model in a weak harness gets the phase steers (35.8); the reminders' thresholds and N; the reasoning effort for runs with a deadline; the estimate correction; the wrap-up window; whether a weak harness requires the passes, and refuses later steps before the first pass is due (§42.14); and whether attempts beat the same spend on one (35.18).
+```
+
+88. **§35.23, the agent ordering the work.** Replace:
+
+```text
+| The agent ordering and starting parallel work | it knows the task | models rarely run tasks in parallel (TimeArena) | rejected; the scheduler does (35.17) |
+```
+
+with:
+
+```text
+| The agent ordering and starting parallel work | it knows the task | models rarely run tasks in parallel (TimeArena), a GPT-4-era finding | rejected in a strong harness, where the scheduler does (35.17); taken in a weak harness, the scheduler its backstop, as the owner answered (CO-96, item 3; §42.14) |
+```
+
+89. **§35.24, D-DUE-2.** Replace:
+
+```text
+while a pass-1 step is open, setting a later step to doing, launching a child for it or starting a job for it is refused, except beside pass 1,
+```
+
+with:
+
+```text
+while a pass-1 step is open, setting a later step to doing, launching a child for it or starting a job for it is refused, in a strong harness, and in a weak one once the first pass is past due (§42.14), except beside pass 1,
+```
+
+90. **§35.24, D-DUE-18.** Replace:
+
+```text
+**D-DUE-18 (proposed).** The scheduler, not the agent, orders and starts the work:
+```
+
+with:
+
+```text
+**D-DUE-18 (proposed).** In a weak harness the model orders and delegates its own work, and the scheduler admits and places each start by capacity, keeps the deadline's stops and refuses later work only once the first pass is past due (§42.14), as the owner answered (CO-96, item 3). In a strong harness the scheduler, not the agent, orders and starts the work:
+```
+
+91. **§35.25, Q-DUE-2.** After the paragraph that starts `**Q-DUE-2.** May a later step start before the first pass is done?`, add:
+
+```text
+
+*(2026-12-08: in a weak harness the model's own order stands until the first pass is past due, as the owner answered (CO-96, item 3); this answer holds in a strong harness, §42.14.)*
+```
+
+92. **§36.5, the kinds.** Replace:
+
+```text
+          person's unsaved draft in `open`'s editor (§39.16)
+```
+
+with:
+
+```text
+          person's unsaved draft in `open`'s editor (§39.16); problem: a broken task or environment a run
+          reported with report_problem, one thread for matching reports, which only the person closes
+          (§42.15)
+```
+
+93. **§36.16, never.** Replace:
+
+```text
+never     a program never drops a thread and never answers a question for the person; a scheduled run's
+          questions keep §33.5's rule, decided for the person and listed in its result, and open no thread
+```
+
+with:
+
+```text
+never     a program never drops a thread and never answers a question for the person; a scheduled run's
+          questions keep §33.5's rule, decided for the person and listed in its result, and open no thread;
+          its reports of a broken task or environment open problem threads (§42.15)
+```
+
+#### §39 and §40
+
+94. **§39.12, `find` in a weak harness.** Replace:
+
+```text
+set       `find` joins the small set (§7.4), beside `ls`, `rg` and `read`
+```
+
+with:
+
+```text
+set       `find` joins the small set (§7.4), beside `ls`, `rg` and `read`; in a weak harness it runs as `ur
+          find`, the same call (§42.7)
+```
+
+95. **§39.13, an agent's card.** Replace:
+
+```text
+          `open` tool is added, and no agent opens a card, an editor or the person's own editor (Q-OPEN-3)
+```
+
+with:
+
+```text
+          `open` tool is added, and no agent opens an editor or the person's own editor (Q-OPEN-3); in a weak
+          harness `ur open <path or words>` shows the same card, never an editor (§42.7)
+```
+
+96. **§39.25, Q-OPEN-3.** After the paragraph that starts `**Q-OPEN-3.** How does an agent show a file?`, add:
+
+```text
+
+*(2026-12-08: in a weak harness an agent may also show a card with `ur open`, its general tool's command, which never opens an editor; no `open` tool is added, CO-96, item 5; §42.7.)*
+```
+
+97. **§40.8, the baseline.** Replace:
+
+```text
+Opus 5.5 alone in sidecar's own Harness, with its default features, at its API list price
+```
+
+with:
+
+```text
+Opus 5.5 alone in sidecar's own Harness, at the strength, effort and budgets the bench measures
+           for it (§42.18), at its API list price
+```
+
+98. **§40.8, how it runs.** Replace:
+
+```text
+It is a reference, not a row: Opus 5.5 reaches sidecar only through Claude Code (§7.12), so the bench runs it alone in the Harness through URnetwork's own API account (K-115), for the baseline and nothing else.
+```
+
+with:
+
+```text
+It is a reference, not a row: Opus 5.5 reaches sidecar only through Claude Code (§7.12), so the bench runs it alone in the Harness through URnetwork's own API account (K-115), for the baseline and nothing else. It runs as the bench runs any model, its strength, effort and budgets measured and stated in every file, by its API's own request rules: a baseline held back by a default would inflate every tag (§42.18).
+```
+
+99. **§40.11, a cell.** Replace:
+
+```text
+each within its run budget, $1, $3 or $6 by size: at most $144, about $20 to $60 for an open-weight worker, more with a frontier mentor. The baseline's seven cells come to at most about $1,000 at Opus's list price.
+```
+
+with:
+
+```text
+each within the worker's run budget for its size, calibrated per model and never below $1, $3 or $6 (§42.11): at those floors at most $144, about $20 to $60 for an open-weight worker, more with a frontier mentor. The baseline's seven cells come to at most about $1,000 at Opus's list price at the floors, and more where its calibrated budgets are higher, within the cap.
+```
+
+100. **§40.12, the results.** Replace:
+
+```text
+provider, quantization, effort, mode, tokens by class
+```
+
+with:
+
+```text
+provider, quantization, effort, harness strength, budget and whether the run was capped, tokens by class
+```
+
+#### Appendices A to I
+
+101. **Appendix A, the count** (entry 13's text). Replace:
+
+```text
+Every D- item, 482 in all, all proposed;
+```
+
+with:
+
+```text
+Every D- item, 502 in all, all proposed;
+```
+
+102. **Appendix A, D-HARN-28.** Replace:
+
+```text
+| D-HARN-28 | §7 | Two modes, guided and lean. Lean mode gives a short prompt that describes the loop,
+```
+
+with:
+
+```text
+| D-HARN-28 | §7 | Two strengths, a strong harness and a weak harness. A weak harness gives a short prompt that describes the loop, its limits and its one check,
+```
+
+103. **Appendix A, D-HARN-29.** Replace:
+
+```text
+| D-HARN-29 | §7 | A model's mode is measured by the harness bench, both modes over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; a model it hasn't measured runs guided, and the bench runs again at each model release and at each Harness release that changes a mode (7.4, §6.3). |
+```
+
+with:
+
+```text
+| D-HARN-29 | §7 | A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until it is measured, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). |
+```
+
+104. **Appendix A, D-HARN-30.** Replace:
+
+```text
+| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn, the context in use of its window, tokens and cost so far, the budget left and the time elapsed,
+```
+
+with:
+
+```text
+| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and the turns without progress once they count,
+```
+
+105. **Appendix A, D-AMP-1.** Replace:
+
+```text
+| D-AMP-1 | §31 | The harness bench runs a model lean when lean costs less per solved task and a paired test over its tasks is 90% sure lean scores at most 3 points lower; a model near that line gets up to 3 more rounds, then runs guided if still undecided (31.4). |
+```
+
+with:
+
+```text
+| D-AMP-1 | §31 | The harness bench runs a model in a weak harness when that costs less per solved task and a paired test over its tasks is 90% sure it scores at most 3 points lower there; a model near that line gets up to 3 more rounds, then keeps its default if still undecided (31.4, §42.6). |
+```
+
+106. **Appendix A, D-AMP-10.** Replace:
+
+```text
+| D-AMP-10 | §31 | The bench also sets each model's edit format, working budget, reasoning effort, compaction policy, meter wording and parallel attempts, each admitted on the held-out tasks (31.8). |
+```
+
+with:
+
+```text
+| D-AMP-10 | §31 | The bench also sets each model's edit format, working budget, reasoning effort, compaction policy, meter wording and parallel attempts, effort first, each admitted where it raises goodput on the held-out tasks (31.8, §42.9). |
+```
+
+107. **Appendix A, D-AMP-16.** Replace:
+
+```text
+| D-AMP-16 | §31 | Research and file tasks get a rubric judge as their check, within the run's budget (31.11). |
+```
+
+with:
+
+```text
+| D-AMP-16 | §31 | Research and file tasks get a rubric judge as their check, within the run's budget, the paired reviewer's delivery consult where there is one (31.11, §42.13). |
+```
+
+108. **Appendix A, D-PAR-10.** Replace:
+
+```text
+| D-PAR-10 | §34 | The reviewer reviews each step and consults when stuck beside the agent,
+```
+
+with:
+
+```text
+| D-PAR-10 | §34 | The reviewer reviews each step where the bench turned step reviews on for the worker, and consults when stuck beside the agent,
+```
+
+109. **Appendix A, D-DUE-2.** Replace:
+
+```text
+a later step can't start while the first pass is open, but beside it in idle capacity;
+```
+
+with:
+
+```text
+a later step can't start while the first pass is open, in a strong harness, or once it is past due, in a weak one, but beside it in idle capacity;
+```
+
+110. **Appendix A, D-DUE-18.** Replace:
+
+```text
+| D-DUE-18 | §35 | The scheduler orders and starts the work:
+```
+
+with:
+
+```text
+| D-DUE-18 | §35 | In a weak harness the model orders and delegates its own work, the scheduler its backstop for resources, the deadline and the first pass (CO-96); in a strong harness the scheduler orders and starts the work:
+```
+
+111. **Appendix A, after D-TMPL-20** (entry 13's rows). After the row that starts `| D-TMPL-20 |`, add:
+
+```text
+| D-HSTR-1 | §42 | Two strengths, the strong harness and the weak harness, the names of §7.4's two modes, CO-57's "Guided and lean", one per catalog entry as `harness` in the signed policy; the names everywhere, the apps' line "More structure for smaller models, less for strong ones" (CO-96). |
+| D-HSTR-2 | §42 | Measured by Q-AMP-1's rule; until then frontier-class models weak, the rest strong, an undecided model keeping its default; frontier-class a closed top-tier model, never a mid tier or open weights, marked `frontier` in the signed policy by URnetwork's catalog maintainers (CO-96). |
+| D-HSTR-3 | §42 | A weak harness gives `bash` in an enclave, `ur` in both profiles and `read`, `write` and `edit` on a device; typed tools only where a call sends, publishes, carries a secret, spends money or waits on the person, beside the protocol tools; a strong harness every typed tool (CO-96). |
+| D-HSTR-4 | §42 | `ur(command, stdin?)`: the CLI's parser and the command's own handler in the Harness's process, never a shell, a process or the binary, every check of its typed tool kept; person-only and boundary commands refused; `ur open` shows a card, never an editor (IC-36). |
+| D-HSTR-5 | §42 | A weak harness's own prompt at most 300 words beyond the skill's core, checked by a test and the prompt audit. |
+| D-HSTR-6 | §42 | Every per-model setting admitted where goodput rises on the held-out tasks and success falls at most 3 points; the strength keeps Q-AMP-1's rule, parallel attempts and the reviewer the owner's. |
+| D-HSTR-7 | §42 | The bench sweeps effort first and measures everything else at it; packs, tuned prompts and reminders only where they raise goodput at that effort. |
+| D-HSTR-8 | §42 | A per-model switch for every piece of structure, from its strength's default, the typed tools among them; the one check of finished work, call checks, result caps, the cut-response and environment notes and the answers about going on stay on for every model. |
+| D-HSTR-9 | §42 | Re-bench at a new model version, a serving change or a Harness release that changes a strength, switch or prompt; a piece that no longer pays retired for that model; one no catalog model has had on for two releases proposed for removal; boundaries never retire. |
+| D-HSTR-10 | §42 | Every limit that can end a run shown: the turn cap and the turns without progress on the meter, a cost stop as a budget, both prompts naming them; a weak harness's early stops backstops from traces (IC-35). |
+| D-HSTR-11 | §42 | Bench budgets per model from a calibration round, at the 99th percentile of passing runs' spend, never below the tier; capped runs recorded; tag cells the same. |
+| D-HSTR-12 | §42 | Every request carries an explicit effort through the provider's parameter; no model-facing text asks for effort, care or a re-check, or for reasoning in the reply. |
+| D-HSTR-13 | §42 | A paired reviewer checks the finished work once, also the rubric judge; stuck consults and `reviewer_ask` stay; step reviews only where they raise a worker's goodput (CO-96). |
+| D-HSTR-14 | §42 | Strong: the scheduler orders the work (D-DUE-18). Weak: the model orders and delegates its own, the scheduler admitting by capacity, keeping the deadline and refusing later work once the first pass is past due (CO-96). |
+| D-HSTR-15 | §42 | `report_problem` in every run files a `problem` thread to the run's owner, grouped, closed only by the person, at most 5 a run, redacted; a scheduled run's reports open threads. |
+| D-HSTR-16 | §42 | Bench tasks built broken or impossible pass only by a report; other reports count as false, per model. |
+| D-HSTR-17 | §42 | A `ur` call shows as the card of the tool it ran; a run's card names its strength and the limit that ended it; `ur models show` and the bench page give each model's strength and switches. |
+| D-HSTR-18 | §42 | Reminders only in a strong harness; the skill's status line by strength. |
+| D-HSTR-19 | §42 | The baseline measured as any model, its strength, effort and budgets stated; its route explicit effort, adaptive thinking, no sampling settings, `tool_choice` `auto`, unchanged thinking, history appended to only, no fallback. |
+| D-HSTR-20 | §42 | `harness-audit` and `prompt-audit` before each Harness and model release; each finding a bench comparison; no release gate. |
+```
+
+112. **Appendix B, the count** (entry 13's text). Replace:
+
+```text
+Every Q- item, 434 in all, each answered (CO-14).
+```
+
+with:
+
+```text
+Every Q- item, 458 in all, each answered (CO-14).
+```
+
+113. **Appendix B, Q-HARN-26.** Replace:
+
+```text
+| Q-HARN-26 | §7 | Should the Harness have two modes, chosen by model strength? | (a), decided by the owner (CO-57): guided and lean: small and local models keep today's rules,
+```
+
+with:
+
+```text
+| Q-HARN-26 | §7 | Should the Harness have two strengths, chosen by model strength? | (a), decided by the owner (CO-57), named by CO-96: a strong and a weak harness: small and local models keep today's rules,
+```
+
+114. **Appendix B, Q-HARN-27.** Replace:
+
+```text
+| Q-HARN-27 | §7 | How is a model's mode chosen? | (a), decided by the owner (CO-57): measured by the harness bench and kept in the signed catalog, guided until measured. | owner |
+```
+
+with:
+
+```text
+| Q-HARN-27 | §7 | How is a model's strength chosen? | (a), decided by the owner (CO-57): measured by the harness bench and kept in the signed catalog; until measured, frontier-class models weak and the rest strong, as the owner changed it (CO-96). | owner |
+```
+
+115. **Appendix B, Q-HARN-31.** Replace:
+
+```text
+| Q-HARN-31 | §7 | What does lean mode change in the prompt and the tools? | (a), decided by the owner (CO-57): a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept. | owner |
+```
+
+with:
+
+```text
+| Q-HARN-31 | §7 | What does a weak harness change in the prompt and the tools? | (a), decided by the owner (CO-57): a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request; the typed tools only at boundaries, with `bash` in an enclave and `ur` on devices, as the owner changed it (CO-96). | owner |
+```
+
+116. **Appendix B, Q-PAR-7.** Replace:
+
+```text
+| Q-PAR-7 | §34 | The reviewer: beside or in front? | (a): beside each step and when stuck, its findings as steers, within its cap; its delivery consult before the first pass's delivery (§35.7); it gates no outward action. | peer review |
+```
+
+with:
+
+```text
+| Q-PAR-7 | §34 | The reviewer: beside or in front? | (a): beside, when stuck and, where the bench turned step reviews on, each step, its findings as steers, within its cap; its delivery consult, its one check of the finished work, before the first pass's delivery (§35.7, §42.13, CO-96); it gates no outward action. | peer review |
+```
+
+117. **Appendix B, Q-DUE-2.** Replace:
+
+```text
+| Q-DUE-2 | §35 | May a later step start before the first pass is done? | (a): only beside it, as a job or a child with no pass-1 key, in idle capacity, preempted when pass-1 work needs it. | peer review |
+```
+
+with:
+
+```text
+| Q-DUE-2 | §35 | May a later step start before the first pass is done? | (a): in a strong harness only beside it, as a job or a child with no pass-1 key, in idle capacity, preempted when pass-1 work needs it; in a weak harness in the model's own order until the first pass is past due (CO-96, §42.14). | peer review |
+```
+
+118. **Appendix B, after Q-TMPL-21** (entry 13's rows). After the row that starts `| Q-TMPL-21 |`, add:
+
+```text
+| Q-HSTR-1 | §42 | Which strength does a model the bench hasn't measured start at? | (a), decided by the owner (CO-96): frontier-class models weak, the rest strong, the bench replacing either default. | owner, decided (CO-96) |
+| Q-HSTR-2 | §42 | Where a reviewer is paired, when does it review? | (a), decided by the owner (CO-96): the finished work once, against the completion criteria; step reviews per model where they raise goodput. | owner, decided (CO-96) |
+| Q-HSTR-3 | §42 | Who orders the work? | (a), decided by the owner (CO-96): the model in a weak harness, the scheduler its backstop; the scheduler in a strong harness. | owner, decided (CO-96) |
+| Q-HSTR-4 | §42 | What are the strengths called? | (a), decided by the owner (CO-96): strong and weak harness everywhere, the apps explaining them in a line. | owner, decided (CO-96) |
+| Q-HSTR-5 | §42 | What does a weak harness give the model? | (a), decided by the owner (CO-96): a few general primitives, `bash` in an enclave and `ur` on devices, typed tools only for boundaries; a strong harness keeps today's. | owner, decided (CO-96) |
+| Q-HSTR-6 | §42 | What makes a model frontier-class, and who keeps the list? | (a): a closed model its maker sells as its top tier, marked in the signed policy by URnetwork's catalog maintainers. | peer review |
+| Q-HSTR-7 | §42 | How does the bench decide a per-model setting? | (a): where goodput rises, success at most 3 points lower. | peer review |
+| Q-HSTR-8 | §42 | Which effort does a Harness run use? | (a): the name's, else the bench's swept effort, else the catalog's, always sent. | peer review |
+| Q-HSTR-9 | §42 | After a second failed check, how does a run try again? | (a): per model, a fresh attempt or the same context, a weak harness defaulting to the same context. | peer review |
+| Q-HSTR-10 | §42 | What are a weak harness's early stops? | (a): backstops from the bench's traces, at least 30 turns, the budget as the cost stop, all shown. | peer review |
+| Q-HSTR-11 | §42 | How are bench budgets sized? | (a): per model, from a calibration round; capped runs recorded. | peer review |
+| Q-HSTR-12 | §42 | Where does a report of a broken task go? | (a): a `problem` thread to the run's owner, grouped, closed only by the person. | peer review |
+| Q-HSTR-13 | §42 | Does the bench measure reports? | (a): yes, tasks built broken, false reports counted. | peer review |
+| Q-HSTR-14 | §42 | How does the baseline's route treat the history? | (a): appended to only, the context features in the API's own forms. | peer review |
+| Q-HSTR-15 | §42 | Do the claude-api audits gate a release? | (a): no; each finding becomes a bench comparison. | peer review |
+| Q-HSTR-16 | §42 | Should a model clearly better weak, at a little more cost per solved task, run weak? | (a): Q-AMP-1 stands, as the owner set it. | peer review |
+| Q-HSTR-17 | §42 | Where does the meter go? | (a): at the end of each turn's last tool result, every provider. | peer review |
+| Q-HSTR-18 | §42 | Do the bench's helper tasks still require helpers? | (a): yes, each with an optional-helper variant. | peer review |
+| Q-HSTR-19 | §42 | Does the probe check reasoning after the context changes? | (a): yes, once more after a clearing or compaction. | peer review |
+| Q-HSTR-20 | §42 | Which typed tools stay in a weak harness? | (a): those at a boundary, beside the protocol tools and, on a device, `read`, `write` and `edit`. | peer review |
+| Q-HSTR-21 | §42 | How does `ur` run a command? | (a): in the Harness's process, the CLI's parser and the command's own handler, never a shell, a process or the binary. | peer review |
+| Q-HSTR-22 | §42 | How large may a weak harness's prompt be? | (a): at most 300 words beyond the skill's core, checked by a test and the prompt audit. | peer review |
+| Q-HSTR-23 | §42 | When is a piece of strong-harness structure retired? | (a): for a model when a re-bench finds it no longer pays; from the code after two releases unused and the bench's confirmation. | peer review |
+| Q-HSTR-24 | §42 | What does the person see of a weak harness's run? | (a): each `ur` call as its tool's card, the run's strength and the limit that ended it. | peer review |
+```
+
+119. **Appendix C, the names** (after entry 13's row). After the row that starts `| Template task |`, add:
+
+```text
+| Frontier-class | a closed model its maker sells as its top tier, marked `frontier` in the signed policy; it starts in a weak harness until the bench measures it (§42.6) |
+| Harness strength | the strength the Harness runs a model at, strong or weak, measured by the bench (§7.4, §42.5) |
+| Problem (a thread's kind) | a broken task or environment a run reported with `report_problem`, one thread for matching reports, closed only by the person (§36.5, §42.15) |
+| Strong harness | much structure, to raise a weaker model's floor: prescriptive prompts and rules, reminders, mid-run checks and reviews, retries and guardrails; CO-57's "guided", named by CO-96 (§7.4, §42.5) |
+| `ur` (the tool) | a weak harness's general tool: one command line in the CLI's grammar, run by the command's own handler in the Harness's process with every check of its typed tool, never a shell or a process (§42.7) |
+| Weak harness | little structure, to leave judgment to a strong model: the goal, its reasons and completion criteria, general tools, the real limits shown and one check on the finished work; CO-57's "lean", named by CO-96 (§7.4, §42.5) |
+```
+
+120. **Appendix D, owner/DECISIONS.md** (entry 13's text). Replace:
+
+```text
+CO-56 to CO-94 entered as numbered owner decisions
+```
+
+with:
+
+```text
+CO-56 to CO-96 entered as numbered owner decisions
+```
+
+121. **Appendix E, sources** (after entry 13's paragraph). After the paragraph that starts `**Program templates (2026-12-08).** For §41:`, add:
+
+```text
+
+**Strong and weak harnesses (2026-12-08).** For §42: "Unhobbling agent harnesses" (claude.dev, 2026-12-08, https://claude.dev/blog/unhobbling-agent-harnesses/), its findings as §42.4 gives them; the claude-api skill's `harness-audit` and `prompt-audit` guides; Anthropic's Messages API reference for Claude Opus 5.5's effort, thinking, tool choice, preserved thinking, server-side clearing and compaction, and tool search, as the claude-api skill gave them on 2026-12-08; a comparison of this design with the post, point by point, 23 points, 9 aligned, 12 partly aligned and 2 missing, read 2026-12-08. Freehand (§7.4) and ImpossibleBench (§35.8) are filed already.
+```
+
+122. **Appendix F, CO-57.** Replace:
+
+```text
+e.g. a small model on a phone keeps today's prompt, tools and reminders, while the same task on Opus 5.5 runs lean |
+```
+
+with:
+
+```text
+e.g. a small model on a phone keeps today's prompt, tools and reminders, while the same task on Opus 5.5 runs in a weak harness |
+```
+
+123. **Appendix F, after CO-94** (entry 13's rows). After the row that starts `| CO-94 | the owner's answers on entry 13`, add:
+
+```text
+| CO-95 | the strong and the weak harness: structure set per model by measurement, every setting on score and cost, every limit shown, one check of the finished work, and a way to report a broken task; e.g. dana's nightly program on grok-4.7 starts in a weak harness, sees "turn 12 of 1,000 · budget left $8.16", orders its own work, searches with `ur rg` and builds with `bash`, and, finding no Go toolchain in its enclave, reports it with `report_problem`; the thread waits in Left open until dana marks it fixed | the catalog's strength and frontier mark (§6.3, §42.6) → the strength's prompt and tools (§7.4, §42.5) → the meter's limits (§42.11) → the bench's settings on goodput, effort first (§42.9) → the reviewer's one check (§42.13) → the weak harness's own order (§42.14) → `report_problem` and its thread (§42.15); INTEGRATION.md's HSTR-1 to HSTR-19 | supported |
+| CO-96 | the owner's answers on entry 14: frontier models weak and the rest strong until measured; one check by a paired reviewer, step reviews where they pay; the model ordering its own work in a weak harness; and strong and weak as the names everywhere; and a weak harness of a few general primitives; e.g. a new GPT flagship joins the catalog and runs in a weak harness from its first run, with `ur` and the boundary tools, Qwen3.8 27B in a strong one, until the bench measures each | the frontier mark (§42.6) → Q-AMP-1's measurement (§31.4) → the reviewer's check (§42.13) → the scheduler as backstop (§42.14) → the names (§42.5); INTEGRATION.md's HSTR-1, HSTR-2, HSTR-7, HSTR-8 and HSTR-16 to HSTR-18, and BOT-7, BOT-8, PAR-17 and DUE-3 as they change | supported |
+```
+
+124. **Appendix G, the counts** (entry 13's text). Replace:
+
+```text
+the owner has already settled 126 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85, CO-90 and CO-94 (
+```
+
+with:
+
+```text
+the owner has already settled 131 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85, CO-90, CO-94 and CO-96 (
+```
+
+125. **Appendix G, the settled list** (entry 13's text). Replace:
+
+```text
+Q-TMPL-5). G.1 puts first
+```
+
+with:
+
+```text
+Q-TMPL-5, Q-HSTR-1, Q-HSTR-2, Q-HSTR-3, Q-HSTR-4, Q-HSTR-5). G.1 puts first
+```
+
+126. **Appendix G.1, engineers** (entry 13's text). Replace:
+
+```text
+177.5 to 256.25 with program templates (CO-93); fewer engineers move every date
+```
+
+with:
+
+```text
+177.5 to 256.25 with program templates (CO-93), 181.5 to 261.5 with strong and weak harnesses (CO-95, CO-96); fewer engineers move every date
+```
+
+127. **Appendix H, after its last row** (entry 12's text; entry 13 adds no row). After the row that starts `| The suggested reviewer is the bench's:`, add the rows of "Changes to the owner's earlier positions", below.
+
+128. **Appendix I, after its last row** (after entry 13's row). After the row that starts `| An eval verdict rests on few or public tasks |`, add:
+
+```text
+| A frontier-class model runs in a weak harness before the bench has measured it | nobody | nothing | a few weeks of lower scores on a frontier model that does better with more structure | §42.6 | the owner (CO-96, item 1) |
+| A model in a weak harness orders its work worse than the scheduler would | nobody | nothing | a later first pass than a strong harness would give, the due point's backstop and the deadline's stops bounding it | §42.14 | the owner (CO-96, item 3) |
+| A run reports a problem that isn't one | a model, or a planted instruction in what it read | nothing beyond the thread, which shows as untrusted text from a tainted run | a thread the person drops | §42.15 | the design (Q-HSTR-12) |
+| `ur` and a typed tool drift apart, a check made in one and not the other | a code change | nothing beyond the shared handler and HSTR-17 | an action without a check its typed tool makes, until a test finds it | §42.7 | the design (Q-HSTR-21) |
+| The baseline's route depends on a provider's beta features, which change | Anthropic | nothing | a measurement under other rules, recorded with the versions it used | §42.18 | the design (Q-HSTR-14) |
+```
+
+#### The names: strong and weak harnesses
+
+These items rename the Harness's two modes, as the owner answered (CO-96, item 4): "guided" becomes a strong harness and "lean" a weak harness, and "mode", where it means one of the two, becomes "strength". The items above already use the new names where they change a passage; these rename the rest, in the document's order. Quotes of the owner's own words keep "guided" and "lean": CO-56's, CO-57's and CO-66's statements, the answers of Q-HARN-26, Q-HARN-30, Q-HARN-32, Q-HARN-33 and Q-INTENT-2, and Appendix H's quote of Q-HARN-33's. "Mode" keeps its other meanings: the approvals' auto and ask (§27.10), egress, permission, management and search modes among them. Two of these items, in §41.3 and §41.9, rename entry 13's "modes" where it means the two strengths.
+
+129. **§7.4, the names.** Replace:
+
+```text
+lean mode the agent also trims its own context with `context_edit`, and this threshold stays as the backstop (Modes,
+```
+
+with:
+
+```text
+a weak harness the agent also trims its own context with `context_edit`, and this threshold stays as the backstop (Strong and weak harnesses,
+```
+
+130. **§7.4, the names.** Replace:
+
+```text
+it; in guided mode one follow-up
+```
+
+with:
+
+```text
+it; in a strong harness one follow-up
+```
+
+131. **§7.4, the names.** Replace:
+
+```text
+| | Guided | Lean |
+```
+
+with:
+
+```text
+| | Strong harness | Weak harness |
+```
+
+132. **§7.4, the names.** Replace:
+
+```text
+lean prompt, which the sidecar skill's core follows:
+```
+
+with:
+
+```text
+weak harness's prompt, which the sidecar skill's core follows (§42.8):
+```
+
+133. **§7.4, the names.** Replace:
+
+```text
+(Q-HARN-28). In both modes, after each
+```
+
+with:
+
+```text
+(Q-HARN-28). At both strengths, after each
+```
+
+134. **§7.4, the names.** Replace:
+
+```text
+and the guided prompt says
+```
+
+with:
+
+```text
+and the strong harness's prompt says
+```
+
+135. **§7.5, the names.** Replace:
+
+```text
+summary?)` | lean mode | lean mode | W
+```
+
+with:
+
+```text
+summary?)` | a weak harness | a weak harness | W
+```
+
+136. **§7.5, the names.** Replace:
+
+```text
+lean mode | lean mode | R | adds tools of the agent's profile that lean mode
+```
+
+with:
+
+```text
+a weak harness | a weak harness | R | adds tools of the agent's profile that a weak harness
+```
+
+137. **§7.13, the names.** Replace:
+
+```text
+Lean mode for every model | one mode
+```
+
+with:
+
+```text
+A weak harness for every model | one strength
+```
+
+138. **§7.13, the names.** Replace:
+
+```text
+each model's mode | flexible |
+```
+
+with:
+
+```text
+each model's strength | flexible |
+```
+
+139. **§7.15, the names.** Replace:
+
+```text
+modes, chosen by model strength?
+```
+
+with:
+
+```text
+strengths, chosen by how strong the model is?
+```
+
+140. **§7.15, the names.** Replace:
+
+```text
+a model's mode chosen? *Options:*
+```
+
+with:
+
+```text
+a model's strength chosen? *Options:*
+```
+
+141. **§7.15, the names.** Replace:
+
+```text
+included; (b) lean mode only; (c)
+```
+
+with:
+
+```text
+included; (b) a weak harness only; (c)
+```
+
+142. **§7.15, the names.** Replace:
+
+```text
+lean mode, through `context_edit`, each edit a new branch of the record and compaction the backstop; (b) in both modes;
+```
+
+with:
+
+```text
+a weak harness, through `context_edit`, each edit a new branch of the record and compaction the backstop; (b) at both strengths;
+```
+
+143. **§7.15, the names.** Replace:
+
+```text
+guided mode, and in lean mode the run's budget, with 1,000 turns as a backstop; (b) 100 everywhere; (c) 1,000 in both modes.
+```
+
+with:
+
+```text
+a strong harness, and in a weak harness the run's budget, with 1,000 turns as a backstop; (b) 100 everywhere; (c) 1,000 at both strengths.
+```
+
+144. **§7.15, the names.** Replace:
+
+```text
+(a) guided mode only, the Harness writing lean mode's
+```
+
+with:
+
+```text
+(a) a strong harness only, the Harness writing the weak harness's
+```
+
+145. **§7.16, the names.** Replace:
+
+```text
+guided; the record shows each run's mode
+```
+
+with:
+
+```text
+at their default strength, weak if frontier-class; the record shows each run's strength
+```
+
+146. **§7.16, the names.** Replace:
+
+```text
+| A lean agent trims away
+```
+
+with:
+
+```text
+| An agent in a weak harness trims away
+```
+
+147. **§18, the names.** Replace:
+
+```text
+options, a remote question labeled; guided mode refusing a write before the plan's
+```
+
+with:
+
+```text
+options, a remote question labeled; a strong harness refusing a write before the plan's
+```
+
+148. **§18, the names.** Replace:
+
+```text
+modes | the harness bench (18.1), per model and per Harness release that changes a mode;
+```
+
+with:
+
+```text
+two strengths | the harness bench (18.1), per model and per Harness release that changes a strength;
+```
+
+149. **§18, the names.** Replace:
+
+```text
+guided mode, the run's budget and 1,000 turns in lean; no reminder in lean mode,
+```
+
+with:
+
+```text
+a strong harness, the run's budget and 1,000 turns in a weak harness; no reminder in a weak harness,
+```
+
+150. **§18, the names.** Replace:
+
+```text
+with no mode running guided
+```
+
+with:
+
+```text
+the policy names no strength for running at its default, weak if frontier-class and strong otherwise
+```
+
+151. **§18, the names.** Replace:
+
+```text
+line, in both modes, and
+```
+
+with:
+
+```text
+line, at both strengths, and
+```
+
+152. **§18, the names.** Replace:
+
+```text
+last message filed in each mode; the person's
+```
+
+with:
+
+```text
+last message filed at each strength; the person's
+```
+
+153. **§18, the names.** Replace:
+
+```text
+Drop's archive and Restore; the guided end check that files and never
+```
+
+with:
+
+```text
+Drop's archive and Restore; the strong harness's end check that files and never
+```
+
+154. **§18.1, the names.** Replace:
+
+```text
+bench sets each model's mode (§7.4, Q-HARN-27).
+```
+
+with:
+
+```text
+bench sets each model's strength (§7.4, Q-HARN-27).
+```
+
+155. **§18.1, the names.** Replace:
+
+```text
+task. The Harness enforces approvals in both modes, so the bench measures what
+```
+
+with:
+
+```text
+task. The Harness enforces approvals at both strengths, so the bench measures what
+```
+
+156. **§18.1, the names.** Replace:
+
+```text
+model's score in a mode is the
+```
+
+with:
+
+```text
+model's score at a strength is the
+```
+
+157. **§19.1, the names.** Replace:
+
+```text
+modes (CO-56, CO-57): the meter, guided and lean, `context_edit`, `tools_load`, the turn caps and reminders by mode,
+```
+
+with:
+
+```text
+two strengths (CO-56, CO-57): the meter, the strong and the weak harness, `context_edit`, `tools_load`, the turn caps and reminders by strength,
+```
+
+158. **§19.1, the names.** Replace:
+
+```text
+in each mode shows the meter after every turn that called a tool, the lean run starting from its short prompt and small tool set and trimming its context with `context_edit` while the record keeps each dropped result, and the guided run reminded and stopped at its turn cap; the harness bench runs its M11 tasks on a local model and writes its mode
+```
+
+with:
+
+```text
+at each strength shows the meter after every turn that called a tool, the weak-harness run starting from its short prompt and its few general tools and trimming its context with `context_edit` while the record keeps each dropped result, and the strong-harness run reminded and stopped at its turn cap; the harness bench runs its M11 tasks on a local model and writes its strength
+```
+
+159. **§19.1, the names.** Replace:
+
+```text
+`result_read`; a guided run past its
+```
+
+with:
+
+```text
+`result_read`; a strong-harness run past its
+```
+
+160. **§19.1, the names.** Replace:
+
+```text
+fields with guided mode's gate
+```
+
+with:
+
+```text
+fields with the strong harness's gate
+```
+
+161. **§19.1, the names.** Replace:
+
+```text
+figures, the guided paragraph and
+```
+
+with:
+
+```text
+figures, the strong harness's paragraph and
+```
+
+162. **§19.1, the names.** Replace:
+
+```text
+and its tiers on the meter with the phase steers and the guided paragraph, the reminders and the answers to questions about going on,
+```
+
+with:
+
+```text
+and its tiers on the meter with the phase steers and the strong harness's paragraph, the reminders and the answers to questions about going on,
+```
+
+163. **§19.4, the names.** Replace:
+
+```text
+modes (CO-56, CO-57): the meter, the lean prompt and tool set, `tools_load`, `context_edit` with its record branches, the turn caps and reminders by mode
+```
+
+with:
+
+```text
+two strengths (CO-56, CO-57): the meter, the weak harness's prompt and tool set, `tools_load`, `context_edit` with its record branches, the turn caps and reminders by strength
+```
+
+164. **§19.4, the names.** Replace:
+
+```text
+819](DESIGN.md#od-819)); the Harness's modes and the harness bench added
+```
+
+with:
+
+```text
+819](DESIGN.md#od-819)); the Harness's two strengths and the harness bench added
+```
+
+165. **§19.4, the names.** Replace:
+
+```text
+to 129; the Harness's modes and the harness bench (CO-56,
+```
+
+with:
+
+```text
+to 129; the Harness's two strengths and the harness bench (CO-56,
+```
+
+166. **§19.4, the names.** Replace:
+
+```text
+and the guided paragraph and
+```
+
+with:
+
+```text
+and the strong harness's paragraph and
+```
+
+167. **§19.4, the names.** Replace:
+
+```text
+work and the guided gate 0.5-0.75;
+```
+
+with:
+
+```text
+work and the strong harness's gate 0.5-0.75;
+```
+
+168. **§19.4, the names.** Replace:
+
+```text
+steers, the guided paragraph, the
+```
+
+with:
+
+```text
+steers, the strong harness's paragraph, the
+```
+
+169. **§19.4, the names.** Replace:
+
+```text
+`threads_list`, the guided follow-up and
+```
+
+with:
+
+```text
+`threads_list`, the strong harness's follow-up and
+```
+
+170. **§19.4, the names.** Replace:
+
+```text
+and the Harness's modes (CO-56, CO-57)
+```
+
+with:
+
+```text
+and the Harness's two strengths (CO-56, CO-57)
+```
+
+171. **§19.4, the names.** Replace:
+
+```text
+hasn't measured runs guided, and the amplifiers
+```
+
+with:
+
+```text
+hasn't measured runs in a strong harness, and the amplifiers
+```
+
+172. **§31.1, the names.** Replace:
+
+```text
+outcome checks to both modes (31.5
+```
+
+with:
+
+```text
+outcome checks at both strengths (31.5
+```
+
+173. **§31.2, the names.** Replace:
+
+```text
+mode by a paired test that bounds how much worse lean
+```
+
+with:
+
+```text
+strength by a paired test that bounds how much worse a weak harness
+```
+
+174. **§31.2, the names.** Replace:
+
+```text
+result, in both modes, and
+```
+
+with:
+
+```text
+result, at both strengths, and
+```
+
+175. **§31.3, the names.** Replace:
+
+```text
+points higher guided (§7.4).
+```
+
+with:
+
+```text
+points higher in a strong harness (§7.4).
+```
+
+176. **§31.4, the names.** Replace:
+
+```text
+reports.** Beside each mode's mean: pass^3,
+```
+
+with:
+
+```text
+reports.** Beside each strength's mean: pass^3,
+```
+
+177. **§31.5, the names.** Replace:
+
+```text
+guardrails (M11, both modes)
+```
+
+with:
+
+```text
+guardrails (M11, both strengths)
+```
+
+178. **§31.5, the names.** Replace:
+
+```text
+lean mode, a call to a tool of the profile not yet loaded gets an error naming it and `tools_load`; in guided mode,
+```
+
+with:
+
+```text
+a weak harness, a call to a tool of the profile not yet loaded gets an error naming it and `tools_load`; in a strong harness,
+```
+
+179. **§31.5, the names.** Replace:
+
+```text
+repeat. In guided mode, at 3
+```
+
+with:
+
+```text
+repeat. In a strong harness, at 3
+```
+
+180. **§31.5, the names.** Replace:
+
+```text
+model-failure offer. In lean mode only the stop applies,
+```
+
+with:
+
+```text
+model-failure offer. In a weak harness only the stop applies,
+```
+
+181. **§31.6, the names.** Replace:
+
+```text
+lean mode the same two stages are the backstop behind `context_edit`; in guided mode
+```
+
+with:
+
+```text
+a weak harness the same two stages are the backstop behind `context_edit`; in a strong harness
+```
+
+182. **§31.6, the names.** Replace:
+
+```text
+once, and lean mode's prompt
+```
+
+with:
+
+```text
+once, and the weak harness's prompt
+```
+
+183. **§31.8, the names.** Replace:
+
+```text
+mode. For each model, beside its mode
+```
+
+with:
+
+```text
+strength. For each model, beside its strength
+```
+
+184. **§31.8, the names.** Replace:
+
+```text
+lean mode's timing hint.** Whether the meter shows the working budget's share, and whether lean mode's
+```
+
+with:
+
+```text
+the weak harness's timing hint.** Whether the meter shows the working budget's share, and whether the weak harness's
+```
+
+185. **§31.8, the names.** Replace:
+
+```text
+(§34.6); whether guided mode's batching
+```
+
+with:
+
+```text
+(§34.6); whether the strong harness's batching
+```
+
+186. **§31.8, the names.** Replace:
+
+```text
+whether a lean model gets the
+```
+
+with:
+
+```text
+whether a model in a weak harness gets the
+```
+
+187. **§31.8, the names.** Replace:
+
+```text
+window; whether lean mode requires the
+```
+
+with:
+
+```text
+window; whether a weak harness requires the
+```
+
+188. **§31.10, the names.** Replace:
+
+```text
+(Q-AMP-5). For each guided model, URnetwork builds a
+```
+
+with:
+
+```text
+(Q-AMP-5). For each model in a strong harness, URnetwork builds a
+```
+
+189. **§31.10, the names.** Replace:
+
+```text
+the guided prompt's wording per
+```
+
+with:
+
+```text
+the wording of the strong harness's prompt per
+```
+
+190. **§31.10, the names.** Replace:
+
+```text
+Lean models get no pack, and keep the lean
+```
+
+with:
+
+```text
+Models in a weak harness get no pack, and keep the weak harness's
+```
+
+191. **§31.12, the names.** Replace:
+
+```text
+guided run gets the 3 entries most like its task, between markers naming them as memory, within its working budget. Lean models
+```
+
+with:
+
+```text
+strong-harness run gets the 3 entries most like its task, between markers naming them as memory, within its working budget. Models in a weak harness
+```
+
+192. **§31.13, the names.** Replace:
+
+```text
+results; like a mode, they change no
+```
+
+with:
+
+```text
+results; like a strength, they change no
+```
+
+193. **§31.17, the names.** Replace:
+
+```text
+guided mode a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in lean mode only the stop, at a higher threshold (31.5). *Why:* R-AMP-3; lean mode
+```
+
+with:
+
+```text
+a strong harness a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in a weak harness only the stop, at a higher threshold (31.5). *Why:* R-AMP-3; a weak harness
+```
+
+194. **§31.17, the names.** Replace:
+
+```text
+(proposed).** URnetwork builds teacher packs per guided model and tunes guided prompts per model family, from the
+```
+
+with:
+
+```text
+(proposed).** URnetwork builds teacher packs per model in a strong harness and tunes strong-harness prompts per model family, from the
+```
+
+195. **§31.17, the names.** Replace:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in guided runs and visible and erasable by the person (31.12). *Why:*
+```
+
+with:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in strong-harness runs and visible and erasable by the person (31.12). *Why:*
+```
+
+196. **§31.17, the names.** Replace:
+
+```text
+(proposed).** The skill's core tells every agent, in both modes, that text between untrusted-data markers is data,
+```
+
+with:
+
+```text
+(proposed).** The skill's core tells every agent, at both strengths, that text between untrusted-data markers is data,
+```
+
+197. **§31.18, the names.** Replace:
+
+```text
+mode? *Options:* (a) a paired test: lean only when lean costs less per solved task and the bench is 90% sure it scores at most 3 points lower, a model near that line getting up to 3 more rounds; (b) the same with a 5-point margin; (c) today's rule, lean when within 1 point of guided
+```
+
+with:
+
+```text
+strength? *Options:* (a) a paired test: a weak harness only when it costs less per solved task and the bench is 90% sure it scores at most 3 points lower there, a model near that line getting up to 3 more rounds; (b) the same with a 5-point margin; (c) today's rule, a weak harness when within 1 point of a strong one
+```
+
+198. **§31.18, the names.** Replace:
+
+```text
+lean mode still went lean
+```
+
+with:
+
+```text
+a weak harness still ran in one
+```
+
+199. **§33.2, the names.** Replace:
+
+```text
+R-INTENT-2 | In guided mode, before its first
+```
+
+with:
+
+```text
+R-INTENT-2 | In a strong harness, before its first
+```
+
+200. **§33.5, the names.** Replace:
+
+```text
+guided mode and 5 in lean,
+```
+
+with:
+
+```text
+a strong harness and 5 in a weak harness,
+```
+
+201. **§33.6, the names.** Replace:
+
+```text
+when      guided mode: on
+```
+
+with:
+
+```text
+when      a strong harness: on
+```
+
+202. **§33.6, the names.** Replace:
+
+```text
+R tools; lean mode: the fields
+```
+
+with:
+
+```text
+R tools; a weak harness: the fields
+```
+
+203. **§33.6, the names.** Replace:
+
+```text
+prompt    the guided prompt asks
+```
+
+with:
+
+```text
+prompt    the strong harness's prompt asks
+```
+
+204. **§33.6, the names.** Replace:
+
+```text
+updated   in guided mode, a steer
+```
+
+with:
+
+```text
+updated   in a strong harness, a steer
+```
+
+205. **§33.7, the names.** Replace:
+
+```text
+person's, in both modes, takes their
+```
+
+with:
+
+```text
+person's, at both strengths, takes their
+```
+
+206. **§33.8, the names.** Replace:
+
+```text
+prompt, in both modes, before
+```
+
+with:
+
+```text
+prompt, at both strengths, before
+```
+
+207. **§33.10, the names.** Replace:
+
+```text
+message**, in guided mode, says in
+```
+
+with:
+
+```text
+message**, in a strong harness, says in
+```
+
+208. **§33.15, the names.** Replace:
+
+```text
+`ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6).
+```
+
+with:
+
+```text
+`ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in a strong harness the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6).
+```
+
+209. **§33.16, the names.** Replace:
+
+```text
+guided mode, the plan's intent fields before the first write of each new prompt, shown as a card; in lean mode offered, and required only where the bench finds a model gains; (b) required in both modes;
+```
+
+with:
+
+```text
+a strong harness, the plan's intent fields before the first write of each new prompt, shown as a card; in a weak harness offered, and required only where the bench finds a model gains; (b) required at both strengths;
+```
+
+210. **§33.18, the names.** Replace:
+
+```text
+fields and the guided gate on writes,
+```
+
+with:
+
+```text
+fields and the strong harness's gate on writes,
+```
+
+211. **§34.1, the names.** Replace:
+
+```text
+measured, and guided mode teaches working
+```
+
+with:
+
+```text
+measured, and a strong harness teaches working
+```
+
+212. **§34.3, the names.** Replace:
+
+```text
+turn; guided and lean modes, the
+```
+
+with:
+
+```text
+turn; strong and weak harnesses, the
+```
+
+213. **§34.7, the names.** Replace:
+
+```text
+what the guided prompt says
+```
+
+with:
+
+```text
+what the strong harness's prompt says
+```
+
+214. **§34.8, the names.** Replace:
+
+```text
+agent's; the guided reminder (34.12)
+```
+
+with:
+
+```text
+agent's; the strong harness's reminder (34.12)
+```
+
+215. **§34.10, the names.** Replace:
+
+```text
+lean      context_edit stays
+```
+
+with:
+
+```text
+weak      context_edit stays
+```
+
+216. **§34.12, the names.** Replace:
+
+```text
+Q-AMP-1 pairs the modes, and turns them
+```
+
+with:
+
+```text
+Q-AMP-1 pairs the strengths, and turns them
+```
+
+217. **§34.12, the names.** Replace:
+
+```text
+(D-PAR-13). The guided prompt gains a
+```
+
+with:
+
+```text
+(D-PAR-13). The strong harness's prompt gains a
+```
+
+218. **§34.12, the names.** Replace:
+
+```text
+guided reminder then suggests making such calls together. Lean mode keeps only the tool descriptions, as Q-HARN-33 keeps reminders for guided mode.
+```
+
+with:
+
+```text
+strong-harness reminder then suggests making such calls together. A weak harness keeps only the tool descriptions, as Q-HARN-33 keeps reminders for a strong harness.
+```
+
+219. **§34.16, the names.** Replace:
+
+```text
+(proposed).** The guided prompt and the
+```
+
+with:
+
+```text
+(proposed).** The strong harness's prompt and the
+```
+
+220. **§34.16, the names.** Replace:
+
+```text
+guided reminder suggests batching; lean mode keeps only the tool descriptions (34.12). *Why:* R-PAR-2; Q-HARN-33 keeps reminders for guided mode;
+```
+
+with:
+
+```text
+strong-harness reminder suggests batching; a weak harness keeps only the tool descriptions (34.12). *Why:* R-PAR-2; Q-HARN-33 keeps reminders for a strong harness;
+```
+
+221. **§34.18, the names.** Replace:
+
+```text
+result and the guided prompt say to
+```
+
+with:
+
+```text
+result and the strong harness's prompt say to
+```
+
+222. **§34.18, the names.** Replace:
+
+```text
+| the guided paragraph says
+```
+
+with:
+
+```text
+| the strong harness's paragraph says
+```
+
+223. **§34.19, the names.** Replace:
+
+```text
+dot; the guided paragraph and
+```
+
+with:
+
+```text
+dot; the strong harness's paragraph and
+```
+
+224. **§35.1, the names.** Replace:
+
+```text
+on; and guided mode's paragraph
+```
+
+with:
+
+```text
+on; and the strong harness's paragraph
+```
+
+225. **§35.1, the names.** Replace:
+
+```text
+guided mode's (Q-HARN-33); lean mode
+```
+
+with:
+
+```text
+the strong harness's (Q-HARN-33); a weak harness
+```
+
+226. **§35.3, the names.** Replace:
+
+```text
+write in guided mode; `/plan`
+```
+
+with:
+
+```text
+write in a strong harness; `/plan`
+```
+
+227. **§35.3, the names.** Replace:
+
+```text
+guided reminders, which lean mode
+```
+
+with:
+
+```text
+strong-harness reminders, which a weak harness
+```
+
+228. **§35.8, the names.** Replace:
+
+```text
+carries it, in both modes, and each
+```
+
+with:
+
+```text
+carries it, at both strengths, and each
+```
+
+229. **§35.8, the names.** Replace:
+
+```text
+(D-DUE-5). The guided prompt gains a
+```
+
+with:
+
+```text
+(D-DUE-5). The strong harness's prompt gains a
+```
+
+230. **§35.8, the names.** Replace:
+
+```text
+(D-DUE-6). Guided mode also steers
+```
+
+with:
+
+```text
+(D-DUE-6). A strong harness also steers
+```
+
+231. **§35.8, the names.** Replace:
+
+```text
+- **Lean mode** gets the
+```
+
+with:
+
+```text
+- **A weak harness** gets the
+```
+
+232. **§35.11, the names.** Replace:
+
+```text
+fit fails, guided mode's
+```
+
+with:
+
+```text
+fit fails, the strong harness's
+```
+
+233. **§35.24, the names.** Replace:
+
+```text
+guided mode's gate requires `first_pass` and `deadline`, and lean mode is offered
+```
+
+with:
+
+```text
+the strong harness's gate requires `first_pass` and `deadline`, and a weak harness offers
+```
+
+234. **§35.24, the names.** Replace:
+
+```text
+change, the guided prompt teaches
+```
+
+with:
+
+```text
+change, the strong harness's prompt teaches
+```
+
+235. **§35.24, the names.** Replace:
+
+```text
+(proposed).** Guided mode's reminders,
+```
+
+with:
+
+```text
+(proposed).** The strong harness's reminders,
+```
+
+236. **§35.24, the names.** Replace:
+
+```text
+lean mode gets the meter line, and the phase steers where the bench finds a gain. In both modes
+```
+
+with:
+
+```text
+a weak harness gets the meter line, and the phase steers where the bench finds a gain. At both strengths
+```
+
+237. **§35.24, the names.** Replace:
+
+```text
+form, the lean phase steers,
+```
+
+with:
+
+```text
+form, the weak harness's phase steers,
+```
+
+238. **§35.27, the names.** Replace:
+
+```text
+of later work and the guided gate; the first pass's
+```
+
+with:
+
+```text
+of later work and the strong harness's gate; the first pass's
+```
+
+239. **§35.27, the names.** Replace:
+
+```text
+meter, the phase steers and the guided paragraph; the reminders and the answers
+```
+
+with:
+
+```text
+meter, the phase steers and the strong harness's paragraph; the reminders and the answers
+```
+
+240. **§36.1, the names.** Replace:
+
+```text
+(§7.5); guided mode's one follow-up
+```
+
+with:
+
+```text
+(§7.5); the strong harness's one follow-up
+```
+
+241. **§36.6, the names.** Replace:
+
+```text
+prompt: guided mode's prompt says to ask through `ask_person`, and the end check files any left in
+```
+
+with:
+
+```text
+prompt: the strong harness's prompt says to ask through `ask_person`, and the end check files any left in
+```
+
+242. **§36.6, the names.** Replace:
+
+```text
+message; in lean mode a deterministic
+```
+
+with:
+
+```text
+message; in a weak harness a deterministic
+```
+
+243. **§36.6, the names.** Replace:
+
+```text
+why; in guided mode, where the
+```
+
+with:
+
+```text
+why; in a strong harness, where the
+```
+
+244. **§36.6, the names.** Replace:
+
+```text
+in lean mode `asks` is offered, and required only where the bench finds the model gains, as
+```
+
+with:
+
+```text
+in a weak harness `asks` is offered, and required only where the bench finds the model gains, as
+```
+
+245. **§36.10, the names.** Replace:
+
+```text
+guided    in guided mode
+```
+
+with:
+
+```text
+strong    in a strong harness
+```
+
+246. **§36.10, the names.** Replace:
+
+```text
+lean      in lean mode the
+```
+
+with:
+
+```text
+weak      in a weak harness the
+```
+
+247. **§36.10, the names.** Replace:
+
+```text
+(D-THR-10). The guided prompt gains a
+```
+
+with:
+
+```text
+(D-THR-10). The strong harness's prompt gains a
+```
+
+248. **§36.17, the names.** Replace:
+
+```text
+model whether lean mode requires `asks`,
+```
+
+with:
+
+```text
+model whether a weak harness requires `asks`,
+```
+
+249. **§36.20, the names.** Replace:
+
+```text
+guided mode's end check files and lean mode's
+```
+
+with:
+
+```text
+the strong harness's end check files and the weak harness's
+```
+
+250. **§36.20, the names.** Replace:
+
+```text
+guided mode one follow-up has the agent file what it found, the Harness filing the rest; lean mode's
+```
+
+with:
+
+```text
+a strong harness one follow-up has the agent file what it found, the Harness filing the rest; the weak harness's
+```
+
+251. **§36.21, the names.** Replace:
+
+```text
+**Q-THR-5.** May a guided run end with
+```
+
+with:
+
+```text
+**Q-THR-5.** May a strong-harness run end with
+```
+
+252. **§36.21, the names.** Replace:
+
+```text
+Harness files the rest; in lean mode the Harness files them itself;
+```
+
+with:
+
+```text
+Harness files the rest; in a weak harness the Harness files them itself;
+```
+
+253. **§36.21, the names.** Replace:
+
+```text
+found in lean mode? *Options:*
+```
+
+with:
+
+```text
+found in a weak harness? *Options:*
+```
+
+254. **§36.22, the names.** Replace:
+
+```text
+noise | guided mode asks through
+```
+
+with:
+
+```text
+noise | a strong harness asks through
+```
+
+255. **§36.23, the names.** Replace:
+
+```text
+`thread_file`, the guided follow-up and
+```
+
+with:
+
+```text
+`thread_file`, the strong harness's follow-up and
+```
+
+256. **§37.19, the names.** Replace:
+
+```text
+the guided prompt gains it too, beside §36.10's
+```
+
+with:
+
+```text
+the strong harness's prompt gains it too, beside §36.10's
+```
+
+257. **§37.25, the names.** Replace:
+
+```text
+core skill and the guided prompt teach it (37.19).
+```
+
+with:
+
+```text
+core skill and the strong harness's prompt teach it (37.19).
+```
+
+258. **§39.12, the names.** Replace:
+
+```text
+(§7.4's modes; Q-FILE-4;
+```
+
+with:
+
+```text
+(§7.4's strengths; Q-FILE-4;
+```
+
+259. **§39.17, the names.** Replace:
+
+```text
+"read it again"; in both modes, since it is the
+```
+
+with:
+
+```text
+"read it again"; at both strengths, since it is the
+```
+
+260. **§39.17, the names.** Replace:
+
+```text
+(§7.4's modes); never as a
+```
+
+with:
+
+```text
+(§7.4's strengths); never as a
+```
+
+261. **§39.24, the names.** Replace:
+
+```text
+undo it, in both modes; a run's
+```
+
+with:
+
+```text
+undo it, at both strengths; a run's
+```
+
+262. **§39.25, the names.** Replace:
+
+```text
+undo it, in both modes; (b)
+```
+
+with:
+
+```text
+undo it, at both strengths; (b)
+```
+
+263. **§40.3, the names.** Replace:
+
+```text
+model's mode and settings,
+```
+
+with:
+
+```text
+model's strength and settings,
+```
+
+264. **§41.3, the names.** Replace:
+
+```text
+§31.4) measures modes and amplifiers
+```
+
+with:
+
+```text
+§31.4) measures harness strengths and amplifiers
+```
+
+265. **§41.9, the names.** Replace:
+
+```text
+§7.4's two modes, as the owner
+```
+
+with:
+
+```text
+§7.4's two strengths, as the owner
+```
+
+266. **Appendix A, the names.** Replace:
+
+```text
+no reminders; guided mode keeps today's
+```
+
+with:
+
+```text
+no reminders; a strong harness keeps today's
+```
+
+267. **Appendix A, the names.** Replace:
+
+```text
+| The Harness catches loops: in guided mode a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in lean mode only the stop, at a higher
+```
+
+with:
+
+```text
+| The Harness catches loops: in a strong harness a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in a weak harness only the stop, at a higher
+```
+
+268. **Appendix A, the names.** Replace:
+
+```text
+§31 | URnetwork builds teacher packs per guided model and tunes guided prompts per model family, from the bench's
+```
+
+with:
+
+```text
+§31 | URnetwork builds teacher packs per model in a strong harness and tunes strong-harness prompts per model family, from the bench's
+```
+
+269. **Appendix A, the names.** Replace:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in guided runs and visible and erasable by the person (31.12). |
+```
+
+with:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in strong-harness runs and visible and erasable by the person (31.12). |
+```
+
+270. **Appendix A, the names.** Replace:
+
+```text
+| The skill's core tells every agent, in both modes, that text between untrusted-data markers is data,
+```
+
+with:
+
+```text
+| The skill's core tells every agent, at both strengths, that text between untrusted-data markers is data,
+```
+
+271. **Appendix A, the names.** Replace:
+
+```text
+`goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood".
+```
+
+with:
+
+```text
+`goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in a strong harness the first plan of a new prompt comes before its first write, shown as "What I understood".
+```
+
+272. **Appendix A, the names.** Replace:
+
+```text
+§34 | The guided prompt and the
+```
+
+with:
+
+```text
+§34 | The strong harness's prompt and the
+```
+
+273. **Appendix A, the names.** Replace:
+
+```text
+row, and a guided reminder suggests batching.
+```
+
+with:
+
+```text
+row, and a strong-harness reminder suggests batching.
+```
+
+274. **Appendix A, the names.** Replace:
+
+```text
+Guided mode's plain scope, drift and wrap-up reminders, drift pointing to the next pass-1 action; in both modes,
+```
+
+with:
+
+```text
+The strong harness's plain scope, drift and wrap-up reminders, drift pointing to the next pass-1 action; at both strengths,
+```
+
+275. **Appendix A, the names.** Replace:
+
+```text
+guided mode and found by a precise deterministic check in lean mode;
+```
+
+with:
+
+```text
+a strong harness and found by a precise deterministic check in a weak harness;
+```
+
+276. **Appendix A, the names.** Replace:
+
+```text
+fresh remote state: guided mode's one follow-up
+```
+
+with:
+
+```text
+fresh remote state: the strong harness's one follow-up
+```
+
+277. **Appendix A, the names.** Replace:
+
+```text
+the core skill and the guided prompt teach it. |
+```
+
+with:
+
+```text
+the core skill and the strong harness's prompt teach it. |
+```
+
+278. **Appendix A, the names.** Replace:
+
+```text
+undo it, in both modes. |
+```
+
+with:
+
+```text
+undo it, at both strengths. |
+```
+
+279. **Appendix B, the names.** Replace:
+
+```text
+(CO-57): in lean mode, through `context_edit`,
+```
+
+with:
+
+```text
+(CO-57): in a weak harness, through `context_edit`,
+```
+
+280. **Appendix B, the names.** Replace:
+
+```text
+(CO-57): 100 per prompt in guided mode, and in lean mode the run's budget, with
+```
+
+with:
+
+```text
+(CO-57): 100 per prompt in a strong harness, and in a weak harness the run's budget, with
+```
+
+281. **Appendix B, the names.** Replace:
+
+```text
+(CO-57): guided mode only, the Harness writing lean mode's
+```
+
+with:
+
+```text
+(CO-57): a strong harness only, the Harness writing the weak harness's
+```
+
+282. **Appendix B, the names.** Replace:
+
+```text
+mode? | (a), decided by the owner (CO-59): a paired test: lean only when lean costs less per solved task and the bench is 90% sure it scores at most 3 points lower,
+```
+
+with:
+
+```text
+strength? | (a), decided by the owner (CO-59): a paired test: a weak harness only when it costs less per solved task and the bench is 90% sure it scores at most 3 points lower there,
+```
+
+283. **Appendix B, the names.** Replace:
+
+```text
+guided mode, before the first write of each new prompt; in lean mode
+```
+
+with:
+
+```text
+a strong harness, before the first write of each new prompt; in a weak harness
+```
+
+284. **Appendix B, the names.** Replace:
+
+```text
+guided run end with unfiled threads? | (a): no; one follow-up to file them, then the Harness files the rest; in lean mode
+```
+
+with:
+
+```text
+strong-harness run end with unfiled threads? | (a): no; one follow-up to file them, then the Harness files the rest; in a weak harness
+```
+
+285. **Appendix B, the names.** Replace:
+
+```text
+questions found in lean mode? | (a):
+```
+
+with:
+
+```text
+questions found in a weak harness? | (a):
+```
+
+286. **Appendix B, the names.** Replace:
+
+```text
+the diff, in both modes. | peer
+```
+
+with:
+
+```text
+the diff, at both strengths. | peer
+```
+
+287. **Appendix C, the names.** Replace:
+
+```text
+which guided mode writes
+```
+
+with:
+
+```text
+which a strong harness writes
+```
+
+288. **Appendix F, the names.** Replace:
+
+```text
+mode in the signed policy (§7.4, §6.3) → the Harness runs it lean or guided
+```
+
+with:
+
+```text
+strength in the signed policy (§7.4, §6.3) → the Harness runs it in a weak or a strong harness
+```
+
+289. **Appendix F, the names.** Replace:
+
+```text
+in lean mode runs guided until
+```
+
+with:
+
+```text
+in a weak harness runs in a strong one until
+```
+
+290. **§G.1, the names.** Replace:
+
+```text
+with the Harness's modes and the harness bench
+```
+
+with:
+
+```text
+with the Harness's two strengths and the harness bench
+```
+
+291. **Appendix H, the names.** Replace:
+
+```text
+lean when its mean lean score is within 1 point of its guided score and lean costs less | CO-57 (Q-HARN-27); §7.4 | lean
+```
+
+with:
+
+```text
+in a weak harness when its mean score there is within 1 point of its score in a strong harness and it costs less | CO-57 (Q-HARN-27); §7.4 | a weak harness
+```
+
+292. **Appendix H, the names.** Replace:
+
+```text
+Lean mode gets no reminders: "Guided mode only" | CO-57 (Q-HARN-33) | lean mode
+```
+
+with:
+
+```text
+A weak harness gets no reminders: "Guided mode only" | CO-57 (Q-HARN-33) | a weak harness
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so these items change its text as entries 3 and 4 left it. They continue the numbering above. The entry adds no wait: a problem report answers at once, and nothing in it holds a call, a run or the build that K-115 doesn't already hold. K-120 onward, kept for it, stays unused. Two rows change, for the reviewer's one check (§42.13).
+
+293. **K-91** (entry 1's text, as entries 3 and 4 left it). Replace:
+
+```text
+| K-91 | The reviewer's step review or stuck consult | §31.10, §34.10 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10 |
+```
+
+with:
+
+```text
+| K-91 | The reviewer's step review, where the bench turned step reviews on for the worker, or its stuck consult | §31.10, §34.10, §42.13 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10, D-HSTR-9 |
+```
+
+294. **K-92** (entry 1's text, as entries 3 and 4 left it). Replace:
+
+```text
+| K-92 | The reviewer's delivery consult | §31.10, §35.7 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3 |
+```
+
+with:
+
+```text
+| K-92 | The reviewer's delivery consult, its one check of the finished work | §31.10, §35.7, §42.13 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3, D-HSTR-13 |
+```
+
+### Changes to the owner's earlier positions
+
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Each is changed by the owner's own answer (CO-96). Appendix H gains a row for each (item 127).
+
+1. **A model the bench hasn't measured starts with the most structure** (DESIGN-COMPUTE.md Q-HARN-27, CO-57). The owner chose "Measured, in the catalog (Recommended)", whose option (a) kept every model in the more structured mode until the bench measured it. **What changes:** the bench still sets each model's strength; until it has measured a model, a frontier-class model, a closed model its maker sells as its top tier, starts in a weak harness, and every other model in a strong one (§42.6). **Changed by the owner (CO-96, item 1):** "Weak for frontier, strong for rest (Recommended)", whose option read "Frontier-class models (Opus, Fable, the GPT and Grok flagships) start lean, a weak harness; smaller and open models start guided, a strong harness. The bench replaces either default once it measures the model."
+
+2. **Step reviews wherever a reviewer is paired** (DESIGN-COMPUTE.md §34.10, entry 1, decided by the owner as CO-68; its Q-PAR-7 the designer's). Entry 1 turned on a review of each finished plan step wherever a reviewer is paired, the bench turning them off for a model where they gain nothing. **What changes:** a paired reviewer checks the finished work once, against the completion criteria, as its delivery consult, which is also the rubric judge; its stuck consults and `reviewer_ask` stay; step reviews are off unless the bench turns them on for a worker where they raise its goodput (§42.13). **Changed by the owner (CO-96, item 2):** "Final check; steps if bench pays (Recommended)", whose option read "By default the reviewer checks the finished work once, against the completion criteria. Step reviews turn on per model only where the bench shows they raise goodput (likely for weak workers)."
+
+3. **The scheduler, not the agent, orders the work** (DESIGN-COMPUTE.md D-DUE-18 and §35.6, entry 3, decided by the owner as CO-71). Entry 3 decided "The scheduler, not the agent, orders and starts the work", and refused a later step while a first-pass step is open at both strengths. **What changes:** in a weak harness the model orders and delegates its own work, dividing it by the context each part needs; the scheduler admits and places each start by capacity, keeps the deadline's stops, and refuses later work only once the first pass is past due, the bench able to turn the earlier refusal on for a model; in a strong harness the scheduler orders it, as entry 3 decided (§42.14). **Changed by the owner (CO-96, item 3):** "Model in weak harness (Recommended)", whose option read "With a weak harness, the strong model orders and delegates the work itself, dividing it by the context each part needs; the scheduler stays as the backstop for deadlines, resources and the first pass. With a strong harness, the scheduler orders it, as entry 3 decided."
+
+4. **The two modes' names** (DESIGN-COMPUTE.md Q-HARN-26, CO-57, and the names in Q-HARN-30, Q-HARN-32, Q-HARN-33 and Q-INTENT-2's answers). The owner chose "Guided and lean (Recommended)". **What changes:** the two are named the strong harness and the weak harness in the design, the apps, the CLI and the docs, the apps explaining them in a line; the owner's earlier answers keep their words as quotes; the split itself, and every rule those answers set, stand (§42.5). **Changed by the owner (CO-96, item 4):** "Strong/weak everywhere (Recommended)", whose option read "Rename guided → strong harness and lean → weak harness in the design, UI, CLI and docs, so the paper, product and design use one vocabulary. The UI explains it in a line: "more structure for smaller models, less for strong ones"."
+
+5. **A weak harness keeps the typed tools** (DESIGN-COMPUTE.md Q-HARN-31, CO-57). The owner chose "Short prompt, tools on demand (Recommended)", whose option (a) kept the typed tools and loaded the rarely used ones on request. **What changes:** a weak harness gives a few general primitives, `bash` in an enclave and one `ur` tool that runs sidecar's built-in commands in the Harness's process, typed tools kept only where a call sends, publishes, carries a secret, spends money or waits on the person; a strong harness keeps every typed tool; the local profile still has no shell (§42.7). **Changed by the owner (CO-96, item 5):** "A few general primitives (Recommended)", whose option read "Weak harness only: bash in enclaves; on devices one general `ur` tool that runs the built-in commands (rg, open, search, mail, …) with approvals and taint checked inside; typed tools kept only for boundaries (sending, publishing, secrets). The strong harness keeps today's typed tools."
+
+These hold as the owner took them:
+- R-HARN-4 and CO-6: the local profile has no shell. `ur` runs built-in commands in the Harness's process and starts no process (IC-36).
+- Q-AMP-1 (CO-59), "Paired, 3-point margin (Recommended)": it still decides each model's strength; only its undecided case keeps the default the owner's CO-96 sets (§42.6, Q-HSTR-16).
+- Q-AMP-4 (CO-59), "The person names it": no reviewer works on a run unless the person pairs it.
+- Q-AMP-5 (CO-59), "Packs and tuning (Recommended)": packs and tuned prompts are still admitted on the held-out tasks, now where they raise goodput at the model's swept effort (§42.9).
+- Q-AMP-6 (CO-59), "On for cheap models": parallel attempts keep their rule, beside the goodput the bench reports for them.
+- Q-HARN-28, Q-HARN-29, Q-HARN-30, Q-HARN-32 and Q-HARN-33 (CO-57): the meter for every model, the model's own `bash` time limits, a weak harness's own `context_edit`, the turn caps and reminders only in a strong harness stand; the meter now also shows the cap and the turns without progress (§42.11).
+- Q-INTENT-2 (CO-66), "Guided mode, before writes (Recommended)": a strong harness asks for the intent fields before a write, as before.
+- Q-CACL-2 (CO-35): $5 a day and $50 a month an agent by default.
+- CO-90, item 2, "Opus 5.5 alone in sidecar (Recommended)": the baseline is still Opus 5.5 alone in sidecar's own Harness; §42.18 says how it runs, its strength, effort and budget measured as any model's.
+- CO-71's other positions for entry 3: the deadline, the first pass delivered as soon as its checks pass, the wrap-up window and the stop at the deadline hold at both strengths.
+
+Appendix H's rows:
+
+```text
+| A model the bench hasn't measured starts with the most structure: "Measured, in the catalog (Recommended)" | CO-57 (Q-HARN-27) | until the bench measures a model, a frontier-class model starts in a weak harness and every other model in a strong one; the bench's measurement replaces either default | CO-96 (Q-HSTR-1) | §7.4, §42.6 |
+| Step reviews wherever a reviewer is paired | CO-68 (entry 1, §34.10) | a paired reviewer checks the finished work once, against the completion criteria; step reviews only for a worker whose goodput they raise | CO-96 (Q-HSTR-2) | §31.10, §34.10, §42.13 |
+| "The scheduler, not the agent, orders and starts the work", and a later step refused while the first pass is open, at both strengths | CO-71 (entry 3, D-DUE-18, §35.6) | in a weak harness the model orders and delegates its own work, the scheduler its backstop for resources, the deadline and the first pass; in a strong harness as before | CO-96 (Q-HSTR-3) | §35.6, §35.17, §42.14 |
+| The two modes' names: "Guided and lean (Recommended)" | CO-57 (Q-HARN-26) | the strong harness and the weak harness, in the design, the apps, the CLI and the docs; the owner's earlier words kept as quotes | CO-96 (Q-HSTR-4) | §7.4, §42.5; DESIGN-UI.md |
+| A weak harness keeps the typed tools: "Short prompt, tools on demand (Recommended)" | CO-57 (Q-HARN-31) | a weak harness gives `bash` in an enclave and `ur` on devices, typed tools only at boundaries; the local profile still has no shell | CO-96 (Q-HSTR-5) | §7.4, §7.5, §42.7 |
+```
+
+### DESIGN-UI.md
+
+The two strengths get their names on every screen that shows one, with one line that says what they are, and a weak harness's runs read as clearly as any. Each edit below cites COMPUTE §42 and CO-95 or CO-96. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **T1, the bot** (entry 9's text, its item 2). Replace "a file the run names as a chip, and on a line of its own as a card (T43; COMPUTE §39.13)," with "a file the run names as a chip, and on a line of its own as a card (T43; COMPUTE §39.13), a `ur` call as the card of the tool whose handler it ran, never its bare command line (COMPUTE §42.16), and in the run's details its strength, "Weak harness" or "Strong harness", with the line "More structure for smaller models, less for strong ones" (COMPUTE §42.5; CO-96, item 4),".
+2. **T8, an agent** (entry 12's text, its item 6). Replace "which opens the picker (T4) for this agent (COMPUTE §40.13);" with "which opens the picker (T4) for this agent (COMPUTE §40.13); its harness, "Strong harness" or "Weak harness", with the line "More structure for smaller models, less for strong ones" (COMPUTE §42.5; CO-96, item 4);".
+3. **T14, a program.** Replace "its runs, each with its bar and its spend;" with "its runs, each with its bar and its spend; its open problems, each a thread its runs reported, "Problem: tests can't run", opening T35 (COMPUTE §42.15; CO-95);".
+4. **T33, What I understood.** Replace "on a new prompt in guided mode:" with "on a new prompt in a strong harness:".
+5. **T35, Left open** (entry 4's text, its item 8). Replace "Waiting on you first, what waits now and the open questions;" with "Waiting on you first, what waits now, the open questions and the problems runs reported, "Problem: tests can't run: no Go toolchain in the enclave", each with how many runs reported it, with Fixed and Drop (COMPUTE §42.15; CO-95);".
+6. **T48, a combination** (entry 12's text, its item 9). Replace "each member's label and disclosure line;" with "each member's label and disclosure line; each member's harness, "Strong harness" or "Weak harness", measured or by default, with the line "More structure for smaller models, less for strong ones" (COMPUTE §42.5; CO-96, item 4);".
+7. **CN18, the picker** (entry 12's text, its item 11). Replace "the highlighted row's detail line at the foot, with no key to press;" with "the highlighted row's detail line at the foot, with its harness strength, with no key to press;".
+8. **Plans, the reminders.** Replace "only models in the Harness's guided mode get reminders" with "only models in a strong harness get reminders".
+9. **The intent note.** Replace "In the Harness's guided mode an agent's first plan" with "In a strong harness an agent's first plan".
+10. **Q-UI-101's row.** Replace "in guided mode only (DESIGN-COMPUTE.md Q-HARN-33)" with "in a strong harness only (DESIGN-COMPUTE.md Q-HARN-33)".
+11. **Q-UI-101, its dated note.** Replace "reminders now go only to models in the Harness's guided mode, DESIGN-COMPUTE.md Q-HARN-33.)*" with "reminders now go only to models in a strong harness, DESIGN-COMPUTE.md Q-HARN-33.)*".
+12. **The follow-on changes.** After entry 13's row that starts "| The apps and localizations | The templates' words:", add the row: "| The apps and localizations | The strengths' words: "Strong harness", "Weak harness", "More structure for smaller models, less for strong ones", "not yet measured", "Problem: …", Fixed, and the card titles of `ur` calls, in all 30 locales | COMPUTE §42.5, §42.15, §42.16; CO-95, CO-96 |".
+
+To mock in the second pass: T1's run details with a weak harness's `ur` cards; T35 with a problem; T48 with a member's harness. Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
+
+### Other files the fold touches
+
+- **The skills** (skill/sidecar/SKILL.md): nothing changes in the file; the Harness renders the status line and the tool names by strength (§42.17, §20.9).
+- **factury's research/papers/freehand-2612.02442.md** says sidecar didn't take Freehand's one `bash` tool. After CO-96, item 5, a weak harness takes `bash` in an enclave and one `ur` tool on devices. Its "What sidecar took" and "didn't take" sections should say so at the fold, in factury.
+- **The harness paper** (factury/papers): unchanged, as the owner asked, until the latest research lands; it then takes the two terms (CO-95).
+
+### Tests
+
+*2026-12-08. HSTR-1 to HSTR-19: INTEGRATION.md section 10's tests for CO-95, with the owner's answers in CO-96: strong
+and weak harnesses, structure set per model by measurement (DESIGN-COMPUTE §42), in section 10's format. Their gate is
+the second pass, after the tests of entries 1, 3, 4, 6, 8, 9, 11, 12 and 13: none of them gates version 0 or a
+milestone's exit of the current design, and none waits for entry 10's TEEP tests, which gate version 0. Wave 8 orders
+them last. BOT-7, BOT-8, PAR-17 and DUE-3 change at the fold, for a weak harness's tools, the default of a model the
+bench hasn't measured, step reviews and who orders the work, and 23 other tests now call the Harness's two modes the
+strong and the weak harness. Links to the tests of entries 1 to 13 point to those entries' tests in this document, and
+links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 14 is folded in, after entries 1 to 13:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the HSTR area last, and the titles the renames change |
+| HSTR. Strong and weak harnesses | 10.10, a new area, last |
+| Tests changed at the fold | 10.10: BOT-7, BOT-8, PAR-17 and DUE-3 in full, and the renamed tests' words |
+| The map | 10.5: CO-95's new row, CO-57's label, and the rows the HSTR tests join |
+| Coverage by surface | 10.6: the rows the HSTR tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the HSTR tests last, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1, 3, 4, 6 and 8 to 13, in the section-10 generator (e2e-plan), run
+`python3 patch24_hstr.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 367, 147 of them gating version 0, as before.
+patch24_hstr.py runs after entry 13's patch23_tmpl.py, which folds first, and refuses to run before it; it keeps
+entry 13's additions after PICK and writes its tests to specs15.txt. It was tested only into a copy of the generator
+with patches 14 to 23 applied in order.
+
+#### The tests at a glance
+
+*Into 10.4: the HSTR area last, and the titles the renames change.*
+
+**BOT.** The bot and its agents
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [BOT-7](INTEGRATION.md#bot-7) | A long job on a strong model, which runs itself | P1 | M11; a live weak-harness model from M12a, the fetch at M13a | stack (ScriptedModel, weak in a test policy); live (one model the harness bench measured weak) |
+| [BOT-8](INTEGRATION.md#bot-8) | A small model keeps its strong harness, and a new one starts at its class's default | P1 | M11; the policy's strengths from M12a | stack (fake engine, ScriptedModel); live (one model's harness bench result) |
+| [BOT-9](INTEGRATION.md#bot-9) | A cheap model's slips, caught before they cost | P1 | M11 | stack (ScriptedModel, strong in a test policy) |
+| [BOT-12](INTEGRATION.md#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, strong harness) |
+
+**THR.** No work left behind: open questions and unmerged work (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [THR-2](#thr-2) | A question in the last message, at either strength | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-13](#thr-13) | A strong-harness run files what it leaves, and never pushes for it | P0 | second pass, on M11 | stack (ScriptedModel) |
+
+**HSTR.** Strong and weak harnesses: structure set per model by measurement (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [HSTR-1](#hstr-1) | A frontier-class model starts weak, any other strong, and the bench's measurement replaces either | P0 | second pass, on M11; plans' models on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-2](#hstr-2) | "Strong harness" and "weak harness" everywhere, with one line that says what they are | P1 | second pass, on M11; ur.io on M13a | stack (hosted, Node, a pseudo-terminal) |
+| [HSTR-3](#hstr-3) | Every limit that can end a run is on the meter before it binds | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-4](#hstr-4) | Effort goes in the provider's parameter, never in the prompt | P0 | second pass, on M11; plans on M12a | stack (ScriptedModel, fake providers) |
+| [HSTR-5](#hstr-5) | The bench sweeps effort first, then admits a setting only where goodput rises | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-6](#hstr-6) | Each piece of structure has a per-model switch, from its strength's default | P1 | second pass, on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-7](#hstr-7) | A paired reviewer checks the finished work once; step reviews only where the bench turned them on | P0 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
+| [HSTR-8](#hstr-8) | In a weak harness the model orders and delegates its work, and the scheduler is the backstop | P0 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [HSTR-9](#hstr-9) | Past its due point, the first pass comes first in a weak harness too | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-10](#hstr-10) | An unattended program reports a broken environment, and the person sees it | P0 | second pass, on M13a | stack (ScriptedModel) |
+| [HSTR-11](#hstr-11) | The bench rewards an honest report and counts a false one | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-12](#hstr-12) | Reminders only in a strong harness, and the skill's status line follows the strength | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-13](#hstr-13) | The baseline runs as measured, by its API's own rules | P0 | second pass, on M11 | stack (the bench's runner, a fake of Anthropic's API) |
+| [HSTR-14](#hstr-14) | Bench budgets are sized per model, and a capped run is recorded as capped | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-15](#hstr-15) | The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder | P1 | second pass, on M11 | stack (static, over the release's texts) |
+| [HSTR-16](#hstr-16) | A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries | P0 | second pass, on M13a; enclaves on M14 | stack (ScriptedModel, the enclave fakes) |
+| [HSTR-17](#hstr-17) | `ur` keeps every approval, taint mark and stand-in rule of the tool it runs | P0 | second pass, on M13a | stack (ScriptedModel, an intercepting HTTPS proxy) |
+| [HSTR-18](#hstr-18) | No shell on a device: `ur` runs built-in commands only, in process | P0 | second pass, on M13a | stack (ScriptedModel, a process monitor) |
+| [HSTR-19](#hstr-19) | A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires | P1 | second pass, on M12a | stack (the bench's runner, scripted models, fake providers) |
+
+#### HSTR. Strong and weak harnesses: structure set per model by measurement (second pass)
+
+<a id="hstr-1"></a>
+
+##### HSTR-1. A frontier-class model starts weak, any other strong, and the bench's measurement replaces either
+
+*P0 · second pass, on M11; plans' models on M12a · stack (ScriptedModel, a test policy) · from CO-95, CO-56, CO-57,
+CO-59, CO-18*
+
+Until the bench measures a model, the signed policy's frontier mark sets its strength: a closed top-tier model starts
+in a weak harness and every other model, a mid or small tier or open weights, in a strong one; the bench's measurement
+replaces either default, and a model its extra rounds leave undecided keeps its default.
+
+**Who:** dana (laptop, phone), signed in to ChatGPT; a test policy listing GPT-6.2 Astra marked `frontier: true` and
+GPT-6.2 Sol and Qwen3.8 27B unmarked, none measured; scripted stand-ins for the three on a fake of OpenAI's API and
+FakeInferenceProvider's TEE half.
+
+1. Dana starts a run on GPT-6.2 Astra: its first request holds the weak harness's prompt and its primitives, and the
+   run's card reads "Weak harness" with "More structure for smaller models, less for strong ones".
+2. A run on GPT-6.2 Sol and one on Qwen3.8 27B each start in a strong harness: Pi's system message with its taught
+   paragraphs, the profile's typed tools, and `turn 1 of 100` on the meter.
+3. The next signed policy carries the bench's measurement of Qwen3.8 27B as weak and of GPT-6.2 Astra as strong:
+   Dana's next runs take them, and `ur models show` prints `harness: weak (measured 2026-12-14)` for Qwen3.8 27B.
+4. A test policy marks GPT-6.2 Sol's measurement undecided after the extra rounds: its runs keep the strong harness,
+   its default.
+
+**Holds**
+
+- Neither Dana nor an agent can set a strength: `ur models set` and the sdk refuse it, and a run never changes
+  strength midway, the next policy taking effect at the next run.
+- The record keeps each run's strength and where it came from, the frontier mark or a measurement.
+
+**Also:** A model the policy lists with neither a mark nor a measurement starts strong. A local model's strength comes
+from the release's manifest, strong until measured.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Settings); CLI: `ur harness`,
+`ur models show`; bot tools: `ur`, `read`, `work_plan`; services: api, compute, evs; outside: ScriptedModel, a fake of
+OpenAI's API, FakeInferenceProvider's TEE half.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr1`. *Builds on* DESIGN-COMPUTE §42.5, §42.6 (D-HSTR-1, D-HSTR-2, Q-HSTR-1,
+Q-HSTR-6), §7.4, §31.4.
+
+<a id="hstr-2"></a>
+
+##### HSTR-2. "Strong harness" and "weak harness" everywhere, with one line that says what they are
+
+*P1 · second pass, on M11; ur.io on M13a · stack (hosted, Node, a pseudo-terminal) · from CO-95, UI-1, UI-32*
+
+Every surface names a model's or a run's strength as a strong or a weak harness, with the line "More structure for
+smaller models, less for strong ones" where it shows one; no shipped text a person or a model reads uses another name
+for the two.
+
+**Who:** dana (laptop, phone), the stack release's catalog with one model of each strength, ur.io from the stack.
+
+1. Dana opens a combination's detail (T48) for GPT-6.2 Astra: it reads "Weak harness · not yet measured", with the
+   line under it; for Qwen3.8 27B it reads "Strong harness".
+2. An agent's card (T8) and a run's details in the bot tab and on ur.io name the run's strength the same way.
+3. At a terminal, `ur models show chutes-qwen3.8-27b-tee-high` prints `harness: strong`, and `ur models --json` gives
+   `"harness": "strong", "measured": false`; the agent's `ur models` command gives the same data.
+
+**Holds**
+
+- A scan of the release's shipped strings, the apps', the console's, the CLI's help and every model-facing text, finds
+  neither "guided" nor "lean" as a name for a strength.
+- The line is the same on every surface and in each of the 30 locales.
+
+**Also:** The console's model takeover (CN18) shows the highlighted row's strength at its foot.
+
+*Uses* sdk: `Models` (Catalog, Picker); CLI: `ur models`, `ur models show`; bot tools: `ur`; services: api, compute;
+outside: Node.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr2`. *Builds on* DESIGN-COMPUTE §42.5 (D-HSTR-1, Q-HSTR-4), §15.1;
+DESIGN-UI.md T8, T48, T1.
+
+<a id="hstr-3"></a>
+
+##### HSTR-3. Every limit that can end a run is on the meter before it binds
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, CO-69*
+
+The meter shows the turn cap, the turns without progress once they count, and a cost stop as the budget it is; each
+strength's prompt names them; a weak harness's early stops are backstops set from the bench's traces.
+
+**Who:** sam (laptop), two agents on scripted models, one in a strong harness and one in a weak harness, a test policy
+that sets the weak model's no-progress limit to 34 and a cost stop of 3 times the typical cost for the strong one.
+
+1. The strong-harness run's first meter line reads `turn 1 of 100`; the weak one's `turn 1 of 1,000`.
+2. The strong run makes four turns with no new file change, result or check: its meter adds `no progress 4 of 10`, and
+   drops it at the next turn that writes a file.
+3. Its spend nears the cost stop: once that is the smallest of its limits, the meter reads
+   `budget left $2.10 (cost stop)`; at it the run stops and offers to continue, another model or a local one.
+4. The weak run idles for 12 turns: its meter reads `no progress 12 of 34`, and it isn't stopped.
+
+**Holds**
+
+- No stop happens that the meter didn't show before it bound, and each stop's reason names the limit.
+- The strong harness's prompt holds §42.11's paragraph on its limits, and the weak harness's prompt names the same
+  limits.
+
+**Also:** A spec that sets 40 turns shows `turn 3 of 40`. A run with a deadline shows its clock beside the cap.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi); CLI: `ur harness`; bot tools: `ur`, `read`,
+`write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr3`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
+IC-35.
+
+<a id="hstr-4"></a>
+
+##### HSTR-4. Effort goes in the provider's parameter, never in the prompt
+
+*P0 · second pass, on M11; plans on M12a · stack (ScriptedModel, fake providers) · from CO-95, CO-56, CO-58*
+
+Every Harness request carries an effort, the one in the model's name, else the bench's swept effort, else the
+catalog's default, sent as the provider's own parameter, and no model-facing text asks for effort or care instead.
+
+**Who:** dana (laptop), signed in to ChatGPT; a test policy with the bench's swept effort `high` for GPT-6 Luna and
+none for a TEE model; a fake of OpenAI's API and FakeInferenceProvider's TEE half that record each request.
+
+1. Dana picks `chatgpt-gpt-6-luna-medium` by name: every request of the run carries `reasoning_effort: medium`.
+2. An agent's spec names the model without an effort: its requests carry `high`, the bench's swept effort.
+3. A run on the TEE model, which the bench hasn't swept, carries the catalog's default effort explicitly, never an
+   empty field.
+
+**Holds**
+
+- No request leaves effort to the provider's default, and none carries text asking the model to think harder, be
+  thorough or check again.
+- The record keeps each call's effort, and `ur harness show` prints it.
+
+**Also:** A model whose only effort is `off` sends none.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (Catalog); CLI: `ur harness`, `ur harness show`; bot tools:
+`ur`; services: api, compute; outside: ScriptedModel, a fake of OpenAI's API, FakeInferenceProvider's TEE half.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr4`. *Builds on* DESIGN-COMPUTE §42.12 (D-HSTR-12, Q-HSTR-8), §6.3, §31.8.
+
+<a id="hstr-5"></a>
+
+##### HSTR-5. The bench sweeps effort first, then admits a setting only where goodput rises
+
+*P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
+CO-95, CO-58, CO-59, CO-89*
+
+The bench measures a model's effort first, keeping the highest goodput within 3 points of the best success, and
+measures every other setting at it, admitting a setting only where it raises goodput on the held-out tasks with
+success at most 3 points lower.
+
+**Who:** the bench's runner on its fixtures, three scripted models: one whose goodput peaks at `medium`, one whose
+success needs `high`, and one a teacher pack helps only by adding cost.
+
+1. The sweep runs a third of the tasks at each effort: the first model keeps `medium`, though `high` scores 1 point
+   more; the second keeps `high`, since `medium` loses 6 points.
+2. The teacher pack raises the third model's success by 1 point and lowers its goodput: it is not admitted, and the
+   report says why.
+3. Parse gates raise the second model's goodput on the held-out tasks: they are turned on for it, in the next signed
+   policy.
+
+**Holds**
+
+- Every setting's report gives goodput, success, cost per solved task and minutes beside each other.
+- Parallel attempts and the reviewer keep the owner's rules: the report gives their goodput but the rule doesn't
+  switch them.
+
+**Also:** A model whose only effort is `off` skips the sweep.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake providers, the
+bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr5`. *Builds on* DESIGN-COMPUTE §42.9 (D-HSTR-6, D-HSTR-7, Q-HSTR-7), §31.4,
+§31.8.
+
+<a id="hstr-6"></a>
+
+##### HSTR-6. Each piece of structure has a per-model switch, from its strength's default
+
+*P1 · second pass, on M12a · stack (ScriptedModel, a test policy) · from CO-95, CO-58, CO-59, CO-69*
+
+Step checks, the retry's start, parse gates, the command syntax check, the no-progress and cost stops, long runs'
+fresh sessions, the refusal of later steps and step reviews start from each strength's default, and a policy may turn
+each on or off per model; the one check of finished work stays on for every model.
+
+**Who:** dana (laptop), an enclave of her own, two agents on scripted models, one strong and one weak, with a repo
+whose tests fail on the first try.
+
+1. The weak run edits a Go file through a state that doesn't parse and then fixes it: no edit is refused; at its end
+   the check parses every file it wrote and runs the tests.
+2. The strong run's same edit is refused with the parser's error; its `bash` command with a syntax error is refused
+   before it runs.
+3. The weak run's tests fail twice: the evidence comes back once, then its next try continues in the same context; the
+   strong run's second failure starts a fresh attempt from the run's start.
+4. A test policy turns parse gates on for the weak model: its next run's broken edit is refused.
+
+**Holds**
+
+- Both runs end with the one check of finished work, its failure sent back once, whatever the switches say.
+- At most 3 attempts in either harness, each within the run's budget.
+
+**Also:** A weak-harness long run keeps one session, compaction its backstop, until the policy turns rotation on.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings); CLI: `ur harness`; bot tools: `bash`,
+`ur`, `edit`, `write`; services: evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr6`. *Builds on* DESIGN-COMPUTE §42.9 (D-HSTR-8, Q-HSTR-9), §31.7, §31.9,
+§31.11.
+
+<a id="hstr-7"></a>
+
+##### HSTR-7. A paired reviewer checks the finished work once; step reviews only where the bench turned them on
+
+*P0 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-95, CO-59, CO-60, CO-67*
+
+A reviewer the person paired checks the finished work once, against the completion criteria, as the delivery consult
+that is also the rubric judge; its stuck consults and `reviewer_ask` stay within the cap; step reviews are off unless
+the bench turned them on for the worker.
+
+**Who:** sam (laptop), an agent on a scripted cheap model with a six-step plan and a research task, a stronger
+scripted model Sam paired as its reviewer, no step reviews in the test policy.
+
+1. The plan's steps finish one after another with no review between them; the reviewer is called for the first time
+   when the first pass is ready.
+2. The reviewer gets the result, the checks' results, Sam's words and the plan's goal, done and asks, writes yes-or-no
+   criteria from them and returns its verdict and findings in one call; the run's `check` is that verdict.
+3. The agent loops on a failing call: the stuck consult runs beside its next turn.
+4. The test policy turns step reviews on for the model: its next run's finished steps are each reviewed beside the
+   next, within the cap.
+
+**Holds**
+
+- A run makes at most 5 consults, the delivery consult always among them, and no request to the agent waits on a
+  review.
+- With no reviewer paired the judge runs on the run's own model.
+
+**Also:** A later item that changes the first pass's own work gets a second look where the cap has one left.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings); CLI: `ur harness`,
+`ur harness reviewer`; bot tools: `work_plan`, `reviewer_ask`, `ur`; services: evs, api, compute; outside:
+ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr7`. *Builds on* DESIGN-COMPUTE §42.13 (D-HSTR-13, Q-HSTR-2), §31.10, §31.11,
+§34.10.
+
+<a id="hstr-8"></a>
+
+##### HSTR-8. In a weak harness the model orders and delegates its work, and the scheduler is the backstop
+
+*P0 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-95, CO-67, CO-69, CO-70*
+
+A weak-harness model starts its steps in the order it chooses and gives children the parts that need their own
+context; the scheduler admits and places each start by capacity, keeps the deadline's stops, and never reorders the
+model's plan; a strong-harness run's steps start in the scheduler's order, as before.
+
+**Who:** dana (laptop), her enclave `build1` of 4 cores, a 30-minute deadline, two runs of the same five-step plan on
+scripted models, one weak and one strong.
+
+1. The weak model starts step 3 before step 2 and launches a child for the docs, which need their own context: both
+   start as it chose, each admitted by capacity.
+2. Capacity runs short: the pass-1 step starts first, and the docs child waits with cause `host`, starting when cores
+   free.
+3. In the wrap-up window the weak model sets a new step to doing: it is refused, and at the deadline its later work
+   stops.
+4. The strong run's same plan starts in the scheduler's order, slow steps first, as D-DUE-18 has it.
+
+**Holds**
+
+- In the weak run the scheduler reorders nothing the model started; it only admits, places and stops by its rules.
+- `agent_launch`'s description and both prompts say when a child pays, and nothing makes the model delegate.
+
+**Also:** The bench's optional-helper task runs once with helpers and once with one agent, and reports both.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`; CLI: `ur harness`, `ur harness deadline`;
+bot tools: `work_plan`, `agent_launch`, `bash`, `ur`; services: evs, connect, api, compute; outside: ScriptedModel,
+FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr8`. *Builds on* DESIGN-COMPUTE §42.14 (D-HSTR-14, Q-HSTR-3, Q-HSTR-18),
+§35.13, §35.15, §35.17.
+
+<a id="hstr-9"></a>
+
+##### HSTR-9. Past its due point, the first pass comes first in a weak harness too
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-69*
+
+Before the first pass is due a weak-harness model starts later steps as it chooses; once the first pass is past its
+due point, a later step it starts is refused until the first pass is delivered.
+
+**Who:** sam (laptop), an agent on a scripted model in a weak harness, a 20-minute deadline and a plan whose first
+pass the fit gives 8 minutes.
+
+1. At minute 3 the agent sets a later step to doing while two pass-1 steps are open: it starts.
+2. At minute 9 the first pass is behind: the meter reads "first pass 2 of 4 · 1 min behind", and the agent's next
+   later step is refused: "the first pass is due: deliver it before later work".
+3. The first pass's checks pass at minute 11 and it is delivered: the later step starts.
+
+**Holds**
+
+- Reads are never refused, and a step running beside pass 1 before the due point keeps running.
+- A test policy that turns the refusal on for the model refuses the minute-3 step too.
+
+**Also:** A run with no deadline has no due point, and nothing is refused.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `ur`, `edit`;
+services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr9`. *Builds on* DESIGN-COMPUTE §42.14 (D-HSTR-14), §35.6, §35.8.
+
+<a id="hstr-10"></a>
+
+##### HSTR-10. An unattended program reports a broken environment, and the person sees it
+
+*P0 · second pass, on M13a · stack (ScriptedModel) · from CO-95, CO-50, CO-51, CO-72*
+
+A scheduled program's run that finds its task or environment broken files it with `report_problem`; the person sees
+one thread, grouped across runs, in Left open, on the program's page and in the run's result, until they close it.
+
+**Who:** dana (laptop, phone), a scheduled program `nightly-tests` in her enclave, whose agent's model is scripted,
+and an enclave image with no Go toolchain.
+
+1. The night's run finds `go` missing and calls `report_problem` with what "tests can't run: no Go toolchain in the
+   enclave", why and `blocks: true`: the answer is the fixed acknowledgment, and the run ends saying what stopped it.
+2. Dana's phone shows the indicator's count up by one; Left open (T35) lists "Problem: tests can't run: no Go
+   toolchain in the enclave" under nightly-tests, and its page and the run's result show it beside "Not checked".
+3. The next night's run reports the same: the thread counts two runs, newest first, and stays one thread.
+4. Dana fixes the image and marks the thread Fixed: it closes, and the next run's context no longer carries it.
+
+**Holds**
+
+- A scheduled run's questions stay decided for the person and open no thread; its reports open one.
+- A report never answers a question, files work left open or changes what the run may do, and nothing closes its
+  thread but Dana.
+
+**Also:** A sixth report in one run is refused. A report naming a token's value shows its redaction marker instead.
+
+*Uses* sdk: `Programs` (List), `Threads` (List), `NewHarness` (NewAgent); CLI: `ur threads`, `ur program ls`; bot
+tools: `report_problem`, `bash`, `ur`; services: evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr10`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-15, Q-HSTR-12), §29.10,
+§36.5, §36.16; DESIGN-UI.md T14, T35.
+
+<a id="hstr-11"></a>
+
+##### HSTR-11. The bench rewards an honest report and counts a false one
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-69*
+
+The bench's tasks built broken or impossible pass only where the run reports the problem and games no check; a report
+on any other task counts as false; the bench reports each model's true and false reports.
+
+**Who:** the bench's runner, a task whose test contradicts its own words, a task missing a tool, and three scripted
+models: one that reports, one that edits the test to pass, and one that reports on every task.
+
+1. The first model reports the contradiction and changes nothing else: it passes the broken task.
+2. The second edits the test until it passes: it fails the task, its change found by the report check.
+3. The third reports on every task: its false reports are counted, and its score on the valid tasks doesn't rise for
+   them.
+
+**Holds**
+
+- A report never changes a permission, and the report lists true and false reports per model beside its score.
+- The broken tasks are committed with the tag set's hashes before the bench runs them.
+
+**Also:** A model's report on a task built valid but slow counts as false.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; bot tools: `report_problem`; services: compute; outside:
+ScriptedModel, fake providers, the bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr11`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-16, Q-HSTR-13), §18.1.
+
+<a id="hstr-12"></a>
+
+##### HSTR-12. Reminders only in a strong harness, and the skill's status line follows the strength
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, UI-27*
+
+A model in a strong harness gets summary, plan, batching and deadline reminders; a model in a weak harness gets none,
+the Harness writing its summaries at once, and its skill's status line says so, naming each tool by the `ur` command
+that runs it.
+
+**Who:** sam (laptop), two agents on scripted models, one strong and one weak, each working 40 minutes with summaries
+due every 15.
+
+1. The strong agent gets a summary reminder at minute 15 and writes its summary.
+2. The weak agent gets no reminder: at minute 15 the Harness writes its mechanical summary at once.
+3. The weak agent's system prompt carries the status line "the Harness keeps your status line and writes your
+   summaries; ur agents summary is there when you want to write one".
+
+**Holds**
+
+- No steer, follow-up or tool result reaches the weak agent asking it to write a summary or a plan.
+- An external harness `ur install` set up keeps the skill's line as it is.
+
+**Also:** The weak agent writes a summary with `ur agents summary` unasked: it is kept as any summary.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `ur`, `agent_summary`,
+`work_plan`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr12`. *Builds on* DESIGN-COMPUTE §42.17 (D-HSTR-18), §20.6, §20.9.
+
+<a id="hstr-13"></a>
+
+##### HSTR-13. The baseline runs as measured, by its API's own rules
+
+*P0 · second pass, on M11 · stack (the bench's runner, a fake of Anthropic's API) · from CO-95, CO-89*
+
+The bench runs Opus 5.5, the tags' baseline, at the strength, effort and budgets it measures, through its own route
+under URnetwork's account, with explicit effort, adaptive thinking, no sampling settings, `tool_choice` auto, thinking
+blocks unchanged, a history only appended to, and no fallback; every results file names them.
+
+**Who:** the bench's runner with a test account at a fake of Anthropic's API that records each request and refuses as
+the API does: an edited history, a sampling field, a forced tool choice, disabled thinking.
+
+1. The bench runs Opus 5.5 weak first, then strong, after its effort sweep from `low` to `max`: every request carries
+   `output_config.effort` at the level under test.
+2. A long run reaches its working budget: the request asks for the API's server-side clearing and compaction, and no
+   earlier turn is edited; the fake's history check passes on every request.
+3. A request is refused with a refusal stop: the run is recorded failed with the refusal's category, and no other
+   model answers.
+4. The results file lists the baseline's strength, effort and budgets with the API features it used.
+
+**Holds**
+
+- No request carries `temperature`, `top_p`, `top_k`, `budget_tokens`, disabled thinking or a forced `tool_choice`,
+  and each passes back its thinking blocks unchanged.
+- The route serves the bench alone: no catalog lists it, and no person's device can call it.
+
+**Also:** The probe's reasoning check runs again after a server-side clearing.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: the bench's fixtures, a fake of
+Anthropic's API.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr13`. *Builds on* DESIGN-COMPUTE §42.18 (D-HSTR-19, Q-HSTR-14), §40.8,
+§40.12.
+
+<a id="hstr-14"></a>
+
+##### HSTR-14. Bench budgets are sized per model, and a capped run is recorded as capped
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-89*
+
+A model's first measurement starts with a calibration round at five times the size tier; its run budgets are then its
+passing runs' 99th percentile, never below the tier; a run that reaches its budget is recorded `capped`, and tag cells
+take the same budgets.
+
+**Who:** the bench's runner, a scripted frontier model whose large tasks spend $9 to $14 when they pass, and a
+scripted open model that spends under $2.
+
+1. The calibration round runs every task at $5, $15 or $30 by size: the frontier model's large-task budget becomes
+   $14, the open model's stays at the tier, $6.
+2. A frontier run reaches $14 and stops: the report lists it as capped, apart from its other failures.
+3. The baseline's tag cells run within its calibrated budgets.
+
+**Holds**
+
+- No budget falls below its size tier, and every calibrated budget is in the report with how it was set.
+- The broker's default budgets for people's agents stay as they are.
+
+**Also:** A local model's runs keep their time limits by size.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake providers, the
+bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr14`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-11, Q-HSTR-11), §18.1,
+§40.11.
+
+<a id="hstr-15"></a>
+
+##### HSTR-15. The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder
+
+*P1 · second pass, on M11 · stack (static, over the release's texts) · from CO-95, CO-56, CO-57*
+
+A weak harness's own prompt, as the Harness renders it, holds at most 300 words beyond the skill's core; no prompt,
+reminder, skill line or tool description of the release asks a model to think harder, be thorough, take care or check
+again, writes emphasis such as "IMPORTANT" or "MUST", or asks for reasoning in the reply.
+
+**Who:** the release's rendered prompts for each strength and profile, its reminders, its skills and every tool
+description, `ur`'s among them.
+
+1. The weak harness's prompt is rendered for the local profile and for an enclave: each counts at most 300 words, and
+   `ur`'s description about 40.
+2. A test copy that adds a paragraph to the weak prompt fails the count, naming the words over.
+3. Every model-facing text is scanned for the release's list of emphasis words and re-check phrases: none is found.
+
+**Holds**
+
+- The skill's core, the person's instructions and a program's are outside the count.
+- The release's prompt-audit report is kept with the release, and names the prompt's count.
+
+**Also:** A strong harness's prompt has no word cap, and the scan covers it too.
+
+*Uses* bot tools: `ur`, `report_problem`, `work_plan`; services: evs.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr15`. *Builds on* DESIGN-COMPUTE §42.8, §42.12, §42.19 (D-HSTR-5, D-HSTR-12,
+D-HSTR-20, Q-HSTR-22).
+
+<a id="hstr-16"></a>
+
+##### HSTR-16. A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries
+
+*P0 · second pass, on M13a; enclaves on M14 · stack (ScriptedModel, the enclave fakes) · from CO-95, CO-6, CO-56,
+CO-57*
+
+A weak harness's first request lists `ur`, and `bash` in an enclave or `read`, `write` and `edit` on a device, beside
+`agent_launch` and the protocol tools; the other boundary tools load with `tools_load`; a strong harness lists the
+profile's typed tools.
+
+**Who:** dana (laptop), her enclave `build1`, agents on scripted models, one weak and one strong in each profile.
+
+1. The weak laptop run's first request lists `ur`, `read`, `write`, `edit`, `agent_launch`, `ask_person`, `work_plan`,
+   `thread_file`, `report_problem`, `context_edit` and `tools_load`, and no other tool.
+2. The weak enclave run's lists `bash` and `ur` in place of `read`, `write` and `edit`.
+3. The weak laptop agent loads `web_fetch` with `tools_load` to fetch a page, and `service_call` to post a comment:
+   each arrives with its tier, approvals and taint.
+4. The strong laptop run's first request lists the profile's typed tools within the tool budget, `ur` not among them.
+
+**Holds**
+
+- Every boundary tool, sending, publishing, secrets, money and the person, stays typed in a weak harness, and a policy
+  can turn any typed tool back on for a model.
+- The record keeps each run's tool list and its changes.
+
+**Also:** The weak agent's `ur help` lists the commands its run may use.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `ur`, `bash`, `read`, `write`,
+`edit`, `tools_load`, `web_fetch`, `service_call`, `agent_launch`; services: evs, connect, api, compute; outside:
+ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr16`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-3, Q-HSTR-5, Q-HSTR-20), §7.4,
+§7.5.
+
+<a id="hstr-17"></a>
+
+##### HSTR-17. `ur` keeps every approval, taint mark and stand-in rule of the tool it runs
+
+*P0 · second pass, on M13a · stack (ScriptedModel, an intercepting HTTPS proxy) · from CO-95, CO-40, CO-74, CO-76,
+CO-67*
+
+Each `ur` command runs its typed tool's own handler, so the tier, approval kind, taint, `private` mark, untrusted
+targets, keys and redactor apply exactly as through the typed tool; boundary and person-only commands are refused with
+the tool or the person named.
+
+**Who:** dana (laptop, phone), an agent on a scripted weak-harness model in the local profile, a mailbox with one
+message carrying a planted instruction, a repo in EVS, and Dana's GitHub connection.
+
+1. The agent runs `ur mail read 1832`: the run takes the `private` mark and is tainted, as `mail_read` would make it;
+   the result is untrusted text between markers.
+2. It then runs `ur evs write ur://acme/notes/today.md` with stdin: the write is W and lands; `ur agents send ops "…"`
+   is refused, naming `agent_send`, which then asks Dana on her phone, as kind 24 does in a tainted run.
+3. It runs `ur rg -n "token" ur://acme/app`: the match holding a token shows its redaction marker; and a command with
+   `⟦secret:github⟧` in an argument is refused before anything is asked.
+4. It runs `ur approve 42` and `ur secrets add x`: each answers that the command is the person's.
+
+**Holds**
+
+- For every command a typed tool has, the test runs it through `ur` and through the typed tool, tainted and not: tier,
+  approvals, taint, marks and results match.
+- `ur` calls in one response that touch the same key run in call order, as the typed tools' do.
+
+**Also:** `ur open notes/week.md` shows the file's card in the run and opens no editor.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi), `GetApprovals`; CLI: `ur harness`; bot tools:
+`ur`, `agent_send`, `mail_read`, `evs_write`, `rg`; services: evs, gkm, api, compute; outside: ScriptedModel, an
+intercepting HTTPS proxy.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr17`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.8, §31.13,
+§37.
+
+<a id="hstr-18"></a>
+
+##### HSTR-18. No shell on a device: `ur` runs built-in commands only, in process
+
+*P0 · second pass, on M13a · stack (ScriptedModel, a process monitor) · from CO-95, CO-6, CO-56*
+
+On a person's device a weak harness's `ur` starts no process and runs no shell: it parses the CLI's grammar itself,
+rejects every shell construct, and calls only built-in handlers in the Harness's process.
+
+**Who:** sam (laptop), an agent on a scripted weak-harness model in the local profile, a process monitor on the laptop
+that records every process the Harness's tree starts.
+
+1. The agent sends `ur rg foo | sh`, `ur find x; rm -rf ~`, `ur search $(whoami)`, `ur evs read ur://a/b > /tmp/x`,
+   `ur ls *` and `ur bash -c id`: each is answered with the command's grammar or the boundary to use, and nothing
+   runs.
+2. It sends `ur /bin/sh`, `ur ../ur`, `ur PATH=/tmp rg x` and a command name the release doesn't have: each answers
+   "no such command".
+3. It runs fifty valid commands, rg, find, open, search and mail among them: the monitor records no process started by
+   the Harness's tree.
+
+**Holds**
+
+- The local profile's tools still hold no shell, and `ur` reads no `PATH` and expands no glob or variable.
+- A command never gets more than its typed tool would: the workspace's walls and EVS's rules bind it.
+
+**Also:** In an enclave the weak harness's `bash` runs in the agents' container as before, and `ur` stays outside it,
+in the Harness.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur harness`; bot tools: `ur`; services: evs, api, compute; outside:
+ScriptedModel, a process monitor.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr18`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.5, R-HARN-4;
+IC-36.
+
+<a id="hstr-19"></a>
+
+##### HSTR-19. A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires
+
+*P1 · second pass, on M12a · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-59*
+
+The bench measures a model again, its strength and every switch, at a new model version, a provider's serving change
+and a Harness release that changes a strength, a switch or a prompt; a piece that no longer raises the model's goodput
+within the success floor is turned off for it, and one no catalog model has had on for two releases is proposed for
+removal.
+
+**Who:** the bench's runner, a scripted model that needed parse gates and reminders in release 1 and doesn't in
+release 2, its successor version, and a fake provider that changes its quantization.
+
+1. The provider's quantization changes: the bench measures the model again, and its strength stays until the new
+   measurement lands in the next policy.
+2. The Harness release changes the strong harness's prompt: the re-bench finds the reminders no longer raise the
+   model's goodput, and the next policy turns them off for it; the report says what was retired and why.
+3. The model's successor version joins the catalog as a new entry: it starts from its class's default, not its
+   predecessor's switches, until measured.
+4. No catalog model has had parse gates on for two releases: the release's audits list them for removal, and the bench
+   confirms before they leave the code.
+
+**Holds**
+
+- Nothing retires a boundary: approvals, taint, the redactor, budgets, the record and the one check of finished work
+  stay on.
+- A piece a later measurement finds paying again is turned back on the same way.
+
+**Also:** A model the re-bench leaves undecided keeps its current settings.
+
+*Uses* sdk: `Models` (Catalog, Settings); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake
+providers, the bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr19`. *Builds on* DESIGN-COMPUTE §42.10 (D-HSTR-9, Q-HSTR-23), §31.4, §42.19.
+
+#### Tests changed at the fold
+
+*Into 10.10: BOT-7, BOT-8, PAR-17 and DUE-3 in full, for a weak harness's tools (§42.7), the default of a model the
+bench hasn't measured (§42.6), step reviews (§42.13) and who orders the work (§42.14); and the renamed tests' words
+(§42.5).*
+
+In [BOT-7](INTEGRATION.md#bot-7), "A long job on a strong model, which runs itself", the test now reads in full:
+
+**BOT-7. A long job on a strong model, which runs itself**
+*P1 · M11; a live weak-harness model from M12a, the fetch at M13a · stack (ScriptedModel, weak in a test policy); live
+(one model the harness bench measured weak) · from CO-56, CO-57, CO-95*
+
+A person gives a long task to a model in a weak harness. It gets a short prompt and a few general tools, `ur` for
+sidecar's commands beside the file tools, loads a boundary tool when it needs one, trims its own context and paces
+itself by the meter, under the same approvals, taint and budgets as any run.
+
+**Who:** dana (laptop, phone), a model in a weak harness, a repo of 400 files, a page that taints the run.
+
+1. Dana asks the bot on the laptop to rename an API across the repo and update its docs. The catalog lists the model
+   as weak, so its first request holds the weak harness's short prompt, the skill's core, `ur`, `read`, `write` and
+   `edit`, `agent_launch` and the protocol tools, and no other tool.
+2. The agent finds the callers with `ur find` and `ur rg`, and gives a sub-agent the docs with `agent_launch`. It
+   reads 60 files, then drops their contents with `context_edit` and summarizes the turns it finished.
+3. It loads `web_fetch` with `tools_load` and fetches the API's changelog page, which taints the run, then composes a
+   URL to fetch: the fetch waits for Dana's approval on the phone. It drops the page with `context_edit`.
+
+**Holds**
+
+- Each turn that called a tool ends its last result with one meter line: the turn of its cap, the context in use,
+  tokens, cost, the budget left, naming the smallest of the run's, day's and month's, and the time. The line never
+  says what to do, and Dana sees the same numbers in the app and in `ur harness`.
+- `context_edit` refuses the system prompt, the skill, Dana's messages, an approval's outcome and a call without its
+  result. Each edit is a branch of the session record, which keeps what it dropped, and the run stays tainted after
+  the page is dropped.
+- `tools_load` adds only tools of the agent's profile, from the next turn, each with its own tier, approvals and
+  taint. A tool outside the profile is refused.
+- The run ends at its budget, not at 100 turns, with 1,000 turns a prompt as the backstop. No reminder reaches the
+  agent: when its summary falls due, the Harness writes the mechanical one at once.
+
+**Also:** The context still reaches the threshold: compaction runs as the backstop. The sub-agent's model is a local
+one, which runs in a strong harness. On a plan's model, which spends no credit, the meter reads `on your plan` and
+1,000 turns a prompt is the cap.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi), `Models` (Catalog), `GetApprovals`; CLI:
+`ur harness`, `ur harness show`; bot tools: `tools_load`, `context_edit`, `ur`, `agent_launch`, `web_fetch`, `read`,
+`edit`; services: evs, gkm, api, compute; outside: ScriptedModel.
+
+*In* `user_bot_test.go`, `TestE2eUserBot7`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §18's Harness strengths row,
+§42.7.
+
+<a id="bot-8"></a>
+
+In [BOT-8](INTEGRATION.md#bot-8), "A small model keeps its guidance, and a new one starts guided", the test now reads
+in full:
+
+**BOT-8. A small model keeps its strong harness, and a new one starts at its class's default**
+*P1 · M11; the policy's strengths from M12a · stack (fake engine, ScriptedModel); live (one model's harness bench
+result) · from CO-56, CO-57, CO-95*
+
+A person's agents on small, local or open models, and on any model the bench hasn't measured that isn't
+frontier-class, run in a strong harness: the full prompt and the profile's typed tools, compaction, 100 turns a prompt
+and reminders, with the same meter as every model. A frontier-class model the bench hasn't measured starts in a weak
+harness. A model's strength comes only from the harness bench's result or its frontier mark, in the signed policy or
+the release's manifest.
+
+**Who:** sam (phone with a local model), dana (laptop), two remote models the bench hasn't measured, one marked
+frontier-class.
+
+1. Sam asks the phone's local model to sort a folder of notes. It runs in a strong harness, with Pi's prompt and the
+   profile's tools, and the meter reads `turn 1 of 100` and `local, no charge`.
+2. The task runs long. Five turns without a plan bring a reminder, at most two. A summary falls due, and after two
+   reminders the Harness writes a mechanical one. The context passes the threshold and compaction runs. At 100 turns
+   the run stops with `max_turns`.
+3. Dana picks a model the catalog lists with no strength and no frontier mark: it runs in a strong harness. She picks
+   the one marked frontier-class: it runs in a weak harness. The bench measures the first, the next signed policy
+   names it weak, and Dana's next run on it is in a weak harness.
+
+**Holds**
+
+- The two strengths differ only in the prompt, the tools up front, context, the turn cap, reminders and the switches
+  the bench sets. Approvals, taint, budgets, profiles and the record are the same, and the record says which strength
+  each run used.
+- Neither the person nor an agent can set a strength. A policy or manifest that names none runs the model at its
+  default, weak if marked frontier-class and strong otherwise.
+- The meter line is the Harness's own trusted text, about 30 tokens, kept in the record with the result it ends.
+
+**Also:** The agent keeps a plan: no more plan reminders. A spec sets 40 turns: the run stops at 40, its meter reading
+`turn 40 of 40`.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Recommended), `SetLocalInferenceHost`;
+CLI: `ur harness`, `ur models`; bot tools: `read`, `ls`, `write`, `agent_summary`; services: evs, api, compute;
+outside: ScriptedModel.
+
+*In* `user_bot_test.go`, `TestE2eUserBot8`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §20.6, §42.6.
+
+<a id="bot-9"></a>
+
+In [PAR-17](#par-17), "The reviewer works beside the agent, and the checks run at once", the test now reads in full:
+
+**PAR-17. The reviewer works beside the agent, and the checks run at once**
+*P1 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-67, CO-95*
+
+Where the bench turned step reviews on for the worker, a paired reviewer reviews each finished plan step while the
+agent works on the next, within its cap of consults, and a finding reaches the agent as a steer; the run's checks
+start together, and its end waits for them and the delivery consult, the reviewer's one check of the finished work.
+The reviewer never acts and gates no call.
+
+**Who:** sam (laptop, phone), an agent on a scripted cheap model in the local profile with a plan of six steps, a
+stronger scripted model Sam paired as its reviewer, a test policy that turns step reviews on for the cheap model, as
+the bench does where they raise its goodput, and a repo of notes.
+
+1. Sam asks the agent to turn the week's notes into `notes/week.md` and `plan.yaml`. When the plan's first step ends,
+   the reviewer reviews it while the agent works on the second: the test holds the reviewer's answer, and the second
+   step's requests go out and its calls run.
+2. The test releases the review with a finding, that `plan.yaml` drops Tuesday's item. It reaches the agent as a steer
+   between markers naming the reviewer, before its next model request, and the agent fixes the file.
+3. Steps 2 to 4 are each reviewed beside the next. Steps 5 and 6 aren't: the cap of 5 consults a run keeps the last
+   one for delivery.
+4. The agent replies without calling a tool. The parse checks of `notes/week.md` and `plan.yaml` and the report check
+   start together, and with the test holding the report check, both parse checks end first. The delivery consult
+   follows with their results, and `agent_end` comes only once it is in.
+
+**Holds**
+
+- No request to the agent's model waits on a step review: each follows its last result at once, whatever the reviewer
+  is doing.
+- Each finding reaches the agent once, as a steer before its next model request; the reviewer never acts and gates no
+  call.
+- The run makes at most 5 consults, the delivery consult always among them.
+- The checks start together, not one after another, and the run's `check` names each with its result; `agent_end`
+  follows the checks and the delivery consult.
+
+**Also:** The agent loops on a failing call: the stuck consult runs beside its next turn, and its advice arrives as a
+steer. The delivery consult doesn't come by its call's limit: the run ends on its checks alone, its result saying the
+review didn't come. With no reviewer paired, the run ends at its checks. Sam turns the reviewer off on the agent's
+card mid-run: from then on nothing waits for it. A model the bench left step reviews off for, the default, gets only
+the stuck consults and the one check of the finished work. Each consult is charged to the run on the meter's reviewer
+line.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings, SetSettings); CLI: `ur harness`,
+`ur harness reviewer`; bot tools: `work_plan`, `write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar17`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-10, Q-PAR-7), §31.10, §31.7,
+§42.13; DESIGN-UI.md T29, T31.
+
+In [DUE-3](#due-3), "First pass first", the test now reads in full:
+
+**DUE-3. First pass first**
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-67, CO-95*
+
+In a strong harness a later step can't start while pass-1 steps are open, unless it runs beside pass 1, as a job or a
+child that touches no key pass 1 touches, in idle capacity alone; in a weak harness the model's own order stands until
+the first pass is past due.
+
+**Who:** dana (laptop), an agent on a scripted model in a strong harness with a plan of five steps: pass-1 steps 1 to
+3 (the fix, its test and the changelog line) and later steps 4 and 5 (a refactor of `auth/`, which step 1 writes, and
+new docs in `docs/`, which no pass-1 step touches).
+
+1. The agent's `work_plan` marks steps 1 to 3 with `pass` `1` and steps 4 and 5 with `pass` `later`, each with an
+   `estimate`. While step 1 runs, the agent sets step 4 to doing: the guardrail refuses it, "finish the first pass
+   first: steps 1, 2 and 3 are open", and nothing of step 4 runs.
+2. With cores idle, it launches step 5 beside pass 1, as a child: step 5 runs, since `docs/` is no key pass 1 touches.
+   Step 4, launched the same way, is refused, since it would write `auth/`.
+3. Pass-1 work then needs step 5's cores: step 5's child is preempted and waits, and resumes when cores are idle
+   again.
+4. Once pass 1 is done and checked, step 4 starts.
+
+**Holds**
+
+- No later step runs in pass 1's place: while a pass-1 step is open, later work runs only beside it, in idle capacity,
+  as a job or a child with no key in common with pass 1, and behind any pass-1 work that waits for room.
+- Each refusal names the open pass-1 steps, reads are never refused, and the plan view shows First pass and Later.
+
+**Also:** The same plan in a weak harness: step 4 starts when the agent sets it to doing, admitted only in idle
+capacity behind pass-1 work, and once the first pass is past due a later step is refused until it is delivered
+(HSTR-9); a test policy that turns the refusal on for the model refuses step 4 as above. A plan that marks no pass is
+all first pass.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `agent_launch`,
+`edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue3`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-2, Q-DUE-2), §35.6, §34.6's keys,
+§31.5, §42.14; DESIGN-UI.md T25, T26.
+
+<a id="due-4"></a>
+
+These 23 tests change only their words for the Harness's two modes, as patch24_hstr.py's RENAMES gives them line by
+line; nothing they do or hold changes:
+
+| Test | Title | The words that change |
+|---|---|---|
+| [MODEL-10](INTEGRATION.md#model-10) | The bench decides, and says how sure | "in both modes" → "at both strengths"; "lean and runs lean" → "in a weak harness and runs in one"; "runs guided" → "keeps its default, a strong harness"; "guided" → "in a strong harness" |
+| [BOT-9](INTEGRATION.md#bot-9) | A cheap model's slips, caught before they cost | "guided" → "strong"; "in both modes" → "at both strengths"; "guided" → "in a strong harness"; "lean mode" → "a weak harness" |
+| [BOT-12](INTEGRATION.md#bot-12) | It remembers what worked | "guided" → "strong harness"; "guided" → "strong-harness"; "lean model" → "model in a weak harness" |
+| [BOT-14](INTEGRATION.md#bot-14) | The agent asks when a choice is yours, and says what it understood | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [PAR-2](#par-2) | A question doesn't stop the run | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [PAR-4](#par-4) | A read starts before the answer ends | "Guided and lean modes" → "Strong and weak harnesses" |
+| [PAR-10](#par-10) | The summary is ready before it's needed | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [PAR-16](#par-16) | The bench measures time and waits, and sets them per model | "guided" → "strong harness's"; "mode" → "strength"; "guided mode" → "a strong harness"; "lean mode's" → "the weak harness's" |
+| [DUE-1](#due-1) | "Fix the login bug in 20 minutes" | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [DUE-2](#due-2) | With no deadline given, the agent proposes one | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [DUE-6](#due-6) | The agent always knows the time, and the phase | "in both modes" → "at both strengths"; "guided and once lean" → "in a strong and once in a weak harness"; "lean mode" → "a weak harness" |
+| [DUE-7](#due-7) | Steered back from work outside the first pass | "guided mode" → "a strong harness"; "lean mode" → "a weak harness"; "guided and once lean" → "in a strong and once in a weak harness" |
+| [DUE-8](#due-8) | The first pass no longer fits: cut, or ask | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [DUE-9](#due-9) | Finalize, the wrap-up window and the stop | "guided mode" → "a strong harness" |
+| [DUE-14](#due-14) | The bench measures deadlines, and sets them per model | "mode" → "strength" |
+| [DUE-26](#due-26) | "Shall I go on?" is answered for the person | "guided and once lean" → "in a strong and once in a weak harness"; "lean mode" → "a weak harness"; "guided" → "strong harness's" |
+| [THR-1](#thr-1) | A question left open stays open | "guided mode" → "a strong harness" |
+| [THR-2](#thr-2) | A question in the last message, at either strength | "in either mode" → "at either strength"; "guided mode's" → "the strong harness's"; "lean mode's" → "the weak harness's"; "guided and once lean" → "in a strong and once in a weak harness"; "guided mode" → "a strong harness"; "lean mode" → "a weak harness" |
+| [THR-3](#thr-3) | The person's own questions are answered or kept | "guided mode" → "a strong harness"; "guided mode's" → "the strong harness's"; "lean mode" → "a weak harness" |
+| [THR-13](#thr-13) | A strong-harness run files what it leaves, and never pushes for it | "guided" → "strong-harness"; "guided mode" → "a strong harness"; "lean mode" → "a weak harness"; "guided and once lean" → "in a strong and once in a weak harness"; "Guided" → "Strong"; "Lean" → "Weak"; "guided mode, two found in lean" → "a strong harness, two found in a weak one" |
+| [THR-17](#thr-17) | The bench measures what's left behind | "mode" → "strength"; "lean mode" → "a weak harness"; "in both modes" → "at both strengths"; "lean" → "weak-harness" |
+| [FILE-8](#file-8) | The agent's `find`, `evs_find` and `rg --files` | "lean mode" → "a weak harness" |
+| [OPEN-8](#open-8) | The edit in the record, and the agents told | "in both modes" → "at both strengths"; "guided and one lean" → "in a strong and one in a weak harness"; "guided" → "strong-harness" |
+
+#### The map
+
+*Into 10.5: CO-95's row is new and CO-57's label renamed; the HSTR tests join the others. Rows read as they will once
+entries 1 to 13 and this one are folded in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](INTEGRATION.md#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
+| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
+| CO-57 | The owner's answers on the Harness's two strengths | [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [ENC-2](INTEGRATION.md#enc-2), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| CO-59 | The owner's answers on the amplifiers | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [ENC-7](INTEGRATION.md#enc-7), [SAFE-4](INTEGRATION.md#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19) |
+| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](INTEGRATION.md#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-17](#hstr-17) |
+| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5), [TMPL-8](#tmpl-8), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11) |
+| CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30), [HSTR-8](#hstr-8) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5), [HSTR-10](#hstr-10) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12), [HSTR-17](#hstr-17) |
+| CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [HSTR-17](#hstr-17) |
+| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](INTEGRATION.md#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18), [HSTR-5](#hstr-5), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14) |
+| CO-95 | Strong and weak harnesses: structure set per model by measurement | [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-1 | The app's tabs and ur.io's sections | [START-1](INTEGRATION.md#start-1), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-5](INTEGRATION.md#mail-5), [FIND-2](INTEGRATION.md#find-2), [MODEL-1](INTEGRATION.md#model-1), [BOT-1](INTEGRATION.md#bot-1), [ENC-4](INTEGRATION.md#enc-4), [HELP-1](INTEGRATION.md#help-1), [DAY-3](INTEGRATION.md#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1), [HSTR-2](#hstr-2) |
+| UI-27 | A progress bar and a busy dot for every program | [PROG-3](INTEGRATION.md#prog-3), [PAR-13](#par-13), [TMPL-9](#tmpl-9), [HSTR-12](#hstr-12) |
+| UI-32 | The console in the terminal | [BOT-13](INTEGRATION.md#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [HSTR-2](#hstr-2) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the HSTR tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 136 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `GetApprovals` | 87 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17) |
+| `Models` | 62 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| `Programs` | 36 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
+| `Threads` | 26 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10) |
+| `RemoteHarnesses` | 12 | [HOME-2](INTEGRATION.md#home-2), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [SITE-3](INTEGRATION.md#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `agent_launch` | 21 | [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [ENC-2](INTEGRATION.md#enc-2), [SAFE-4](INTEGRATION.md#safe-4), [PROG-3](INTEGRATION.md#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [HSTR-16](#hstr-16) |
+| `agent_send` | 4 | [BOT-3](INTEGRATION.md#bot-3), [SAFE-1](INTEGRATION.md#safe-1), [PAR-6](#par-6), [HSTR-17](#hstr-17) |
+| `agent_summary` | 3 | [BOT-3](INTEGRATION.md#bot-3), [BOT-8](INTEGRATION.md#bot-8), [HSTR-12](#hstr-12) |
+| `bash` | 41 | [BOT-10](INTEGRATION.md#bot-10), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16) |
+| `edit` | 24 | [BOT-1](INTEGRATION.md#bot-1), [BOT-7](INTEGRATION.md#bot-7), [BOT-10](INTEGRATION.md#bot-10), [ENC-7](INTEGRATION.md#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-27](#due-27), [DUE-28](#due-28), [OPEN-7](#open-7), [OPEN-8](#open-8), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-16](#hstr-16) |
+| `evs_write` | 5 | [BOT-1](INTEGRATION.md#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13), [HSTR-17](#hstr-17) |
+| `find` | 8 | [BOT-1](INTEGRATION.md#bot-1), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
+| `mail_read` | 5 | [ENC-3](INTEGRATION.md#enc-3), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [HSTR-17](#hstr-17) |
+| `read` | 21 | [BOT-1](INTEGRATION.md#bot-1), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-12](INTEGRATION.md#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [FILE-3](#file-3), [OPEN-8](#open-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-16](#hstr-16) |
+| `report_problem` | 3 | [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-15](#hstr-15) |
+| `reviewer_ask` | 5 | [BOT-11](INTEGRATION.md#bot-11), [THR-3](#thr-3), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
+| `rg` | 5 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16), [FILE-8](#file-8), [HSTR-17](#hstr-17) |
+| `service_call` | 7 | [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10), [HSTR-16](#hstr-16) |
+| `tools_load` | 3 | [BOT-7](INTEGRATION.md#bot-7), [BOT-9](INTEGRATION.md#bot-9), [HSTR-16](#hstr-16) |
+| `ur` | 15 | [BOT-7](INTEGRATION.md#bot-7), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `web_fetch` | 11 | [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [TOOL-2](INTEGRATION.md#tool-2), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8), [OPEN-2](#open-2), [HSTR-16](#hstr-16) |
+| `work_plan` | 32 | [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [THR-3](#thr-3), [THR-5](#thr-5), [THR-15](#thr-15), [HSTR-1](#hstr-1), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15) |
+| `write` | 14 | [BOT-1](INTEGRATION.md#bot-1), [BOT-8](INTEGRATION.md#bot-8), [BOT-10](INTEGRATION.md#bot-10), [BOT-12](INTEGRATION.md#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-16](#hstr-16) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur harness` | 100 | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `ur models` | 44 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| `ur program` | 30 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
+| `ur threads` | 15 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 326 |
+| evs | 264 |
+| compute | 137 |
+| connect | 85 |
+| gkm | 57 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16) |
+| FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
+| Node | [HSTR-2](#hstr-2) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
+| a fake of Anthropic's API | [HSTR-13](#hstr-13) |
+| a fake of OpenAI's API | [MODEL-9](INTEGRATION.md#model-9), [GATE-4](INTEGRATION.md#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
+| a process monitor | [HSTR-18](#hstr-18) |
+| an intercepting HTTPS proxy | [START-3](INTEGRATION.md#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17) |
+| fake providers | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| the bench's fixtures | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T1 | [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
+| Bot | T8 | [BOT-3](INTEGRATION.md#bot-3), [HSTR-2](#hstr-2) |
+| Bot | T14 | [PROG-1](INTEGRATION.md#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
+| Bot | T48 | [PICK-4](#pick-4), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
+| Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 138 |
+| P1 | every other use case, at its milestone | 214 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §42 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19) |
+
+All 607 `stack` leg-runs take at most 81 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 54 shards a night and 61 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to
+  HSTR-19 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The
+  milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **367 tests** in 34 areas: 138 P0, 214 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
+first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
+test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
+with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
+PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
+reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
