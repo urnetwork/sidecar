@@ -164,6 +164,7 @@ func socketSuiteCases() []socketSuiteCase {
 		{name: "a pick by server name and an ACME pick match PickSocketListeners over the whole group", run: caseSocketServerNamePickMatchesScheduler},
 		{name: "an ACME pick takes the highest claim, the lowest id on a tie, and no backup", run: caseSocketAcmePickTakesTheNewestClaim},
 		{name: "a removal says whether each listener's set still holds an edge name", run: caseSocketRemovalSaysWhetherEdgeEntriesRemain},
+		{name: SocketSuiteCaseHolderPick, run: caseSocketHolderPick},
 	}
 }
 
@@ -2421,6 +2422,64 @@ func caseSocketListenersPages(env *socketSuiteEnv) error {
 	}
 	if len(listeners) != 0 {
 		return fmt.Errorf("%d listeners past their leases", len(listeners))
+	}
+	return nil
+}
+
+// The suite case for evs/store's named holder (D-SOCK-17), which storage-sockets-server's Redis store must pass too.
+const SocketSuiteCaseHolderPick = "a pick naming a holder takes that sidecar's lease alone, unsampled, with no backup"
+
+// A group of evs/store leases past the sample size: a pick naming one holder's sidecar takes that lease alone, whatever
+// the draws and seed, with no backup and its sidecar read back; a holder with no lease finds no listener.
+func caseSocketHolderPick(env *socketSuiteEnv) error {
+	networkId := socketSuiteId()
+	holderIds := []connect.Id{}
+	for range env.settings.SampleCount + 6 {
+		registration := socketSuiteRegistration(sidecar.SocketStoreName)
+		registration.Protocol = sidecar.SocketStoreProtocol
+		registration.AppMode = sidecar.SocketStoreAppModeIsland
+		registration.StoreGenesis = socketSuiteBytes(32)
+		holderId := socketSuiteId()
+		if result, err := env.applyAt(networkId, holderId, 1, 1, nil, registration); err != nil || result.Stale || result.Outcomes[0].Taken {
+			return fmt.Errorf("a holder's page: %v", err)
+		}
+		holderIds = append(holderIds, holderId)
+	}
+	for index, holderId := range holderIds {
+		for draw := range uint32(4) {
+			named := holderId
+			pick, err := env.store.Pick(env.ctx, &socketsservice.SocketStorePickRequest{
+				NetworkId:       networkId,
+				NameKey:         []byte(sidecar.SocketStoreName),
+				DialerClientId:  socketSuiteId(),
+				DialerNetworkId: networkId,
+				HolderSidecarId: &named,
+				FirstDraw:       draw * 7919,
+				SecondDraw:      draw * 104729,
+				SampleSeed:      draw + uint32(index),
+			})
+			if err != nil {
+				return err
+			}
+			if pick.Outcome != socketsservice.SocketPickFound || pick.Primary == nil || pick.Backup != nil ||
+				pick.Primary.Candidate.ListenerClientId != holderId || pick.Primary.SidecarId == nil || *pick.Primary.SidecarId != holderId {
+				return fmt.Errorf("a named holder's pick: %+v", pick)
+			}
+		}
+	}
+	stranger := socketSuiteId()
+	pick, err := env.store.Pick(env.ctx, &socketsservice.SocketStorePickRequest{
+		NetworkId:       networkId,
+		NameKey:         []byte(sidecar.SocketStoreName),
+		DialerClientId:  socketSuiteId(),
+		DialerNetworkId: networkId,
+		HolderSidecarId: &stranger,
+	})
+	if err != nil {
+		return err
+	}
+	if pick.Outcome != socketsservice.SocketPickNoListener {
+		return fmt.Errorf("an absent holder's pick: %+v", pick)
 	}
 	return nil
 }
