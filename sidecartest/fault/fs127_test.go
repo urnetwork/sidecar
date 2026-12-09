@@ -14,6 +14,11 @@ func TestFs127(t *testing.T) {
 	RunRow(t, "FS-127", "", nil)
 }
 
+// The erase clause (fs127.go's header): an ERASE and a slot-keyed repo's slots on H, killed and its power cut.
+func TestFs127Erase(t *testing.T) {
+	RunRegisteredClause(t, "FS-127", "erase", nil)
+}
+
 func TestFs127NoFault(t *testing.T) {
 	if result := runBuilt(t.Context(), Fs127NoFault, nil, nil); result.Err != nil {
 		t.Fatalf("%s", result)

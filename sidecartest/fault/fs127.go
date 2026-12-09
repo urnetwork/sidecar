@@ -24,14 +24,33 @@
 // outcome rules. The twin, Fs127NoFault: the same pushes, fold, subscription and pass with no fault and no restart,
 // every push landing at once and every commit hinted.
 //
+// The erase clause, Fs127Erase (clauses.go): the same holder over a RECORD repo, which is slot-keyed, so each version
+// Write seals keeps its key in a slot of its own, writerA its admin, who erases:
+//
+//   - H dies as a push renames its head into place, its new slot written: the slot stands with no head naming it, the
+//     push is unknown, and its retry commits (the reader reads no path it will see erased before the ERASE, since
+//     dropping a reader's cached keys on an ERASE's hint is not built in the client);
+//   - an ERASE commits, and H dies as its slot rewrite renames into place, before the rename applies: after the
+//     restart the slots still hold the keys, and the eraser's next ERASE commits and rewrites them;
+//   - an ERASE's slot rewrite applies, and H dies before it answers: the eraser's next ERASE answers NOTHING_TO_ERASE;
+//   - the power goes once both have answered, and H restarts from its directory alone: no erased key returns to its
+//     slot (FI-5's erased rule, checked with FS-127's after every step), each erased version reads erased, the other
+//     paths read whole, and no segment went.
+//
+// Its twin, Fs127EraseNoFault: the same writes and ERASEs with no fault and no restart, each ERASE committing at once
+// and the next answering NOTHING_TO_ERASE. A crash inside a push's own slot write is not among the points: step 6
+// writes a push's slots on goroutines of their own, and a crash there parks that goroutine while H's request waits on
+// it where no barrier sees it, so the driver reads H as stalled, not dead (sidecartest's crash rule, on every engine).
+//
 // Fs127EveryStep is the exhaustive form the row asks for, one rerun per disk step of a push with H killed there and
 // again with the power cut there; the registered case takes the points above, and the exhaustive runs are the review
 // phase's (fs127_test.go runs a bounded sample). Gaps, held as the report names them: the seal of a git-mode ref under
-// a dropped lease, a CONSUME, an ERASE and a slot-keyed repo's slots are not driven on the local tier yet (the world's
-// repo is a general file-mode one; git-mode seals run in evsgit's world over real git, and CONSUME and ERASE in
-// mailworld's and the erasure rows' worlds, each on a hosted host of its own), nor FS-2's and FS-3's schedules with H
-// in evs's place, FS-2's disjoint pushes at v+1 and v+2 among them; the M5 case over evs/store is storage-socket's and
-// the M10 purge and drop cases later.
+// a dropped lease and a CONSUME are not driven on the local tier yet (git-mode seals run in evsgit's world over real
+// git, and CONSUME in mailworld's, on a hosted host of its own, the evs world holding no depositor), nor a push in
+// parts and its seal (the world writes one path a push), nor a crash in a push's slot write (above), nor FS-2's and
+// FS-3's schedules with H in evs's place, FS-2's disjoint pushes at v+1 and v+2 among them (every request of H's runs
+// on H's one actor, so two pushes held at its head CAS would be one hold); the M5 case over evs/store is
+// storage-socket's and the M10 purge and drop cases later.
 
 package fault
 
@@ -39,10 +58,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -279,4 +302,227 @@ func Fs127EveryStep(kind string, nth int, result FaultResult) Builder {
 			Steps: steps, Check: fs127Checks(world), Tiers: []Tier{TierT2},
 		}
 	}
+}
+
+// ----- the erase clause -----
+
+// See the file header's erase clause.
+func Fs127Erase(net *Net) *Schedule {
+	schedule := fs127EraseSchedule(net, true)
+	schedule.Twin = Fs127EraseNoFault
+	return schedule
+}
+
+// Fs127Erase with no fault and no restart: each path's first ERASE commits at once, and the eraser's next answers
+// NOTHING_TO_ERASE.
+func Fs127EraseNoFault(net *Net) *Schedule {
+	return fs127EraseSchedule(net, false)
+}
+
+// The erase clause's world: the local tier's, its repo a RECORD repo, which is slot-keyed
+// (sidecar.EvsRepoKindRecordClass), so each version Write seals holds its key in a slot of its own; writerA is its
+// admin, who erases.
+func fs127EraseWorldSettings() *EvsWorldSettings {
+	settings := LocalEvsWorldSettings()
+	settings.Kind = protocol.RepoKind_REPO_KIND_RECORD
+	for _, device := range settings.Devices {
+		device.Admin = device.Name == "writerA"
+	}
+	return settings
+}
+
+// The erase clause's steps, each fault and restart only where faulted says.
+func fs127EraseSchedule(net *Net, faulted bool) *Schedule {
+	world := NewEvsWorld(net, fs127EraseWorldSettings())
+	metaDirectory := sidecartest.FakeBlobsDirectory(sidecartest.DefaultFakeBlobsSettings().MetadataClusterIds[0])
+	// a slot's rename into place, its key the path it gives
+	slotRename := evsservice.SlotKey(world.RepoId, sidecar.Id{})
+	slotRename = sidecartest.FakeFsRename + "/" + slotRename[:strings.LastIndex(slotRename, "/")+1]
+	// past a NOTHING_TO_ERASE's refusal fence, which the next recorded refusal on the erasure ref waits out
+	fence := evsservice.DefaultEvsSettings().RefusalFenceInterval + time.Second
+	gContent := EvsWorldContent("fs127 g", 300)
+	opens := 0
+	steps := []*Step{
+		{Actor: "writerA", Action: world.Setup},
+		{Actor: "check", Action: world.Expect("the store is the holder's, on the local backend", func(ctx context.Context) error {
+			blobs := world.net.Fakes().Blobs
+			if !blobs.Local() {
+				return errors.New("the world's store is in memory")
+			}
+			opens = blobs.LocalOpenCount()
+			return nil
+		})},
+		{Actor: "writerA", Action: world.Write("writerA", "e.bin", EvsWorldContent("fs127 e 1", 300))},
+		{Actor: "writerA", Action: world.Write("writerA", "e.bin", EvsWorldContent("fs127 e 2", 300))},
+		{Actor: "writerB", Action: world.Write("writerB", "h.bin", EvsWorldContent("fs127 h", 300))},
+		{Actor: "writerB", Action: world.Write("writerB", "f.bin", EvsWorldContent("fs127 f", 300))},
+	}
+	// the fault, H's own, as actor's action reaches it, or the action alone off faulted
+	crash := func(plan *FaultPlan, actor string, action func(ctx context.Context, net *Net) error, faultedAction func(ctx context.Context, net *Net) error) []*Step {
+		if !faulted {
+			return []*Step{{Actor: actor, Action: action}}
+		}
+		return fs127CrashAt(world, plan, actor, faultedAction)
+	}
+
+	// H dies as a push renames its head into place, its new slot written before: the slot stands with no head naming
+	// it, the push is unknown, every acknowledged push reads back, and the retry commits
+	steps = append(steps, crash(&FaultPlan{KeyPrefix: sidecartest.FakeFsRename + "/" + evsservice.HeadRepoPrefix(world.RepoId), Result: CrashBeforeApply},
+		"writerB", world.Write("writerB", "g.bin", gContent), world.WriteAny("writerB", "g.bin", gContent))...)
+	steps = append(steps,
+		&Step{Actor: "reader", Action: world.Verify("reader", "g.bin", "f.bin")},
+		&Step{Actor: "writerB", Action: world.Write("writerB", "g.bin", gContent)},
+	)
+	// the first ERASE commits, and H dies as its slot rewrite renames into place, before the rename applies: the slots
+	// still hold the keys, and the eraser's next ERASE commits and rewrites them
+	steps = append(steps, crash(&FaultPlan{ClusterId: metaDirectory, KeyPrefix: slotRename, Result: CrashBeforeApply},
+		"writerA", world.EraseAtOnce("writerA", "e.bin"), fs127EraseAny(world, "writerA", "e.bin"))...)
+	steps = append(steps,
+		&Step{Advance: fence},
+		&Step{Actor: "writerA", Action: fs127EraseSettles(world, "writerA", "e.bin", faulted)},
+	)
+	// the second ERASE's slot rewrite applies, and H dies before it answers: the eraser's next ERASE answers
+	// NOTHING_TO_ERASE
+	steps = append(steps, crash(&FaultPlan{ClusterId: metaDirectory, KeyPrefix: slotRename, Result: CrashAfterApply},
+		"writerA", world.EraseAtOnce("writerA", "h.bin"), fs127EraseAny(world, "writerA", "h.bin"))...)
+	steps = append(steps,
+		&Step{Advance: fence},
+		&Step{Actor: "writerA", Action: fs127EraseSettles(world, "writerA", "h.bin", false)},
+	)
+	// the power goes once both have answered: no erased key returns to its slot (FI-5's erased rule)
+	if faulted {
+		steps = append(steps, &Step{Actor: "power", Action: world.PowerLoss()})
+		steps = append(steps, world.RestartHolder()...)
+	}
+	steps = append(steps,
+		&Step{Actor: "reader", Action: world.ReadVersionEnds("reader", "e.bin", 1, EvsWorldReadsErased())},
+		&Step{Actor: "reader", Action: world.ReadVersionEnds("reader", "e.bin", 2, EvsWorldReadsErased())},
+		&Step{Actor: "reader", Action: world.ReadVersionEnds("reader", "h.bin", 1, EvsWorldReadsErased())},
+		&Step{Actor: "reader", Action: world.Verify("reader", "f.bin", "g.bin")},
+		&Step{Actor: "check", Action: fs127ErasedKeysGone(world, "writerA", "e.bin", "h.bin")},
+		&Step{Actor: "check", Action: world.Expect("each restart opened the store again", func(ctx context.Context) error {
+			restarts := 0
+			if faulted {
+				restarts = 4
+			}
+			if got := world.net.Fakes().Blobs.LocalOpenCount(); got != opens+restarts {
+				return fmt.Errorf("the store opened %d times past Setup's, where H restarted %d times", got-opens, restarts)
+			}
+			return nil
+		})},
+	)
+	return &Schedule{Id: "FS-127 erase", Steps: steps, Check: append(fs127Checks(world), FI(5)), Tiers: []Tier{TierT2}}
+}
+
+// The keys of every slot path's versions name, as device's EvsRepo.SlotKeysOf gives them: each version's own slot.
+func fs127SlotKeys(ctx context.Context, world *EvsWorld, device string, path string) ([]*sidecar.EvsErasedKey, error) {
+	keys, err := world.Device(device).Repo.SlotKeysOf(ctx, nil, []string{path})
+	if err != nil {
+		return nil, fmt.Errorf("%s's slot keys of %q: %w", device, path, err)
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("%q names no slot key", path)
+	}
+	return keys, nil
+}
+
+// A step action: device's ERASE of every key path's versions name, whatever comes of it, as H dies inside it.
+func fs127EraseAny(world *EvsWorld, device string, path string) func(ctx context.Context, net *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		keys, err := fs127SlotKeys(ctx, world, device, path)
+		if err != nil {
+			return err
+		}
+		// its outcome is unknown to its eraser: the next ERASE, after H's restart, settles it
+		_, _ = world.Device(device).Repo.Erase(ctx, &sidecar.EvsEraseArgs{ErasureId: sidecar.NewId(), Keys: keys, Complete: true})
+		return nil
+	}
+}
+
+// A step action: device's ERASE of every key path's versions name, as its eraser sends one after H's restart: it
+// commits where commits says, as it must where the ERASE before it committed and H died before its slot rewrites
+// applied, and otherwise answers NOTHING_TO_ERASE, every slot already rewritten; either way, once it answers no slot
+// holds an erased key, and every segment of the repo stayed, a key's destruction being all an ERASE does.
+func fs127EraseSettles(world *EvsWorld, device string, path string, commits bool) func(ctx context.Context, net *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		keys, err := fs127SlotKeys(ctx, world, device, path)
+		if err != nil {
+			return err
+		}
+		segmentsBefore, err := world.segmentKeys(ctx, net)
+		if err != nil {
+			return err
+		}
+		erased, err := world.Device(device).Repo.Erase(ctx, &sidecar.EvsEraseArgs{ErasureId: sidecar.NewId(), Keys: keys, Complete: true})
+		if err != nil {
+			return fmt.Errorf("%s's ERASE of %q after H's restart: %w", device, path, err)
+		}
+		switch {
+		case commits && erased.Version == 0:
+			return fmt.Errorf("%s's ERASE of %q answered NOTHING_TO_ERASE, where the ERASE before it left its slots holding the keys", device, path)
+		case !commits && erased.Version != 0:
+			return fmt.Errorf("%s's ERASE of %q committed at %d, where no slot held its keys", device, path, erased.Version)
+		}
+		if err := fs127SlotsHoldNone(ctx, net, world.RepoId, keys); err != nil {
+			return fmt.Errorf("once %s's ERASE of %q answered: %w", device, path, err)
+		}
+		segmentsAfter, err := world.segmentKeys(ctx, net)
+		if err != nil {
+			return err
+		}
+		for _, segmentKey := range segmentsBefore {
+			if !slices.Contains(segmentsAfter, segmentKey) {
+				return fmt.Errorf("the ERASE of %q deleted ciphertext: a key's destruction is all it does", path)
+			}
+		}
+		return nil
+	}
+}
+
+// A step action: no slot holds a key of paths' versions, after H's restarts and the power cut.
+func fs127ErasedKeysGone(world *EvsWorld, device string, paths ...string) func(ctx context.Context, net *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		for _, path := range paths {
+			keys, err := fs127SlotKeys(ctx, world, device, path)
+			if err != nil {
+				return err
+			}
+			if err := fs127SlotsHoldNone(ctx, net, world.RepoId, keys); err != nil {
+				return fmt.Errorf("%q's erased keys: %w", path, err)
+			}
+		}
+		return nil
+	}
+}
+
+// Whether no slot of repoId holds any of keys, as the oracle reads the store: a slot gone holds none.
+func fs127SlotsHoldNone(ctx context.Context, net *Net, repoId sidecar.Id, keys []*sidecar.EvsErasedKey) error {
+	cluster, err := net.Host().Blobs.FirstCluster()
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		object, err := cluster.Get(sidecartest.InspectContext(ctx), evsservice.SlotKey(repoId, key.SlotId))
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		body, err := io.ReadAll(object.Body)
+		object.Body.Close()
+		if err != nil {
+			return err
+		}
+		slot, err := sidecar.EvsDecodeSlotObject(body)
+		if err != nil {
+			return err
+		}
+		for _, held := range slot.GetKeys() {
+			if held.GetKeyIndex() == uint32(key.KeyIndex) {
+				return fmt.Errorf("slot %s still holds key %d", sidecar.EvsKeyId(key.SlotId), key.KeyIndex)
+			}
+		}
+	}
+	return nil
 }
