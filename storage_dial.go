@@ -15,11 +15,14 @@
 //	                  dial's accept timeout, makes the link offline, and every dial then answers
 //	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
 //	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
-//	                  retry, redials at once. Any answer from the holder makes it online again
+//	                  retry, redials at once. Any answer from the holder makes it online again. A spent network's
+//	                  dial, which no relayed path may carry (§20.6; QD-1573), makes it offline too, its error quota
+//	                  beside ErrStorageHolderOffline: the device works from its cache and queues its writes, as while
+//	                  the holder is away, until a redial finds the network reopened
 //
 // Relayed bytes debit transfer through connect's same-network contract as any §6 stream's do (D-QUOTA-15), and a
-// direct path nothing; nothing here counts bytes of its own. Nothing here logs a name or a digest (I-13). Safe for
-// concurrent use.
+// direct path nothing; nothing here counts bytes of its own, and a spent network's dial sends none (socket_dial.go's
+// evs/store paragraph). Nothing here logs a name or a digest (I-13). Safe for concurrent use.
 
 package sidecar
 
@@ -217,9 +220,10 @@ func NewStorageHolderLink(args *StorageHolderLinkArgs) (*StorageHolderLink, erro
 }
 
 // Whether a dial's error says the holder is away: no listener, or no ACCEPT within the accept timeout, which the
-// dialer reports as no listener too (§9.6).
+// dialer reports as no listener too (§9.6); or quota, a spent network with no direct path to its holder (§20.6;
+// QD-1573), which leaves the device on its cache and its queue as an away holder does.
 func storageHolderAway(err error) bool {
-	return errors.Is(err, ErrSocketNoListener)
+	return errors.Is(err, ErrSocketNoListener) || errors.Is(err, ErrSocketQuota)
 }
 
 // One stream of kind to the holder, or ErrStorageHolderOffline at once while the link is offline.
