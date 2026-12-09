@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The migration engine (STORAGE-814 T19; §11.13.1's moves, driver, inventory, copy, verify, resume and bar rows;
 // §11.12's Migration; D-EVS-77, D-EVS-80, R-EVS-30; owner decisions 816 and 817): a store's repos moved between an
 // island and the hosted store, each way, by this device, which at M2 is both the driver and the mover.

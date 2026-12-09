@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // A migration's inventory (§11.13.1's inventory row): each repo's objects and bytes from the source's list route (GET
 // /evs/v1/repos/<id>/objects, paged by ?after=, one page held at a time), the destination's room, the admin check the
 // Repos function answers with a device that can where this one cannot, a vault's history counted apart, and the time

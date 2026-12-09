@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The migration engine's own rules (storage-migrate-engine), apart from any store: a proposal's checks, the record a
 // restarted engine reads, a person's act alone, a pause of a migration with no run, the bar, the settings' defaults
 // and a whole move failing closed. The moves themselves are sidecartest's (storage_world_test.go).

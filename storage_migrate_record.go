@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // A migration's record (§11.13.1's resume row): migrate/<migration_id>.json in the mover's sealed store, the whole
 // SidecarMigration with each repo's step, written by a Commit that swaps the file in at once after every step and
 // before the next starts, so a kill or a power loss leaves the record at the last step done. Every step it names runs

@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // A repo's verification, activation and free (§11.13.1's verify row; §11.12's Migration's cut row): the destination's
 // objects against the source's list by SHA-256, both lists walked a page at a time in key order, so neither is held
 // whole and no object's bytes are read here. An object the destination lacks or holds with other bytes stops that repo

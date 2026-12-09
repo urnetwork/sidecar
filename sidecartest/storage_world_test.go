@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The migration engine end to end (storage-migrate-engine; §11.13.1's moves, copy, verify and resume rows; FS-132's
 // M2 direction on T2): the epoch world's repo, on a source evs, moved by a repo admin's sidecar.StorageMigrationEngine
 // to a second, empty evs (the destination store) through its place, /migrate, list and /move routes. The history

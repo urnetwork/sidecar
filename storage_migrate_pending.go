@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The bar's pending state (§11.13.1's bar row; FS-141): every repo of a migration not done, with its migration's
 // state, which the apps show as the storage bar until the repo's free. A repo the person skipped, or one past its
 // free, shows nothing.
