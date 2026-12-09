@@ -11,8 +11,11 @@
 // keys anew, since its warnings then fall on new days. Paying or upgrading clears the grace, which clears the fields;
 // the kept keys stay, since a later grace has a later end.
 //
-// The device's Owner standing is the caller's to answer (IsOwner): with none, no warning is raised, failing closed, and
-// the fields still show, since every device's storage screen states the grace.
+// The storage component runs the source while the instance is open (storage_component.go): it starts it at each Open
+// transition, checks it again at each limits answer and closes it at the lock. Whether this device is an Owner's is
+// the caller's to answer; the component reads it from the verified config as §7.9's store designation reads "an Owner's
+// device" (storageGraceOwnerDevice). With no answer, or no verified config yet, no warning is raised, failing closed,
+// and the fields still show, since every device's storage screen states the grace.
 
 package sidecar
 
@@ -24,6 +27,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // grace.notices, beside storage.state in the network's storage directory.
@@ -124,6 +129,26 @@ func NewStorageGraceStatus(sidecar *Sidecar, isOwner func() bool) *StorageGraceS
 	return status
 }
 
+// Whether this device is an Owner's, the devices §20.7's warnings reach: in the newest verified config, a standing
+// member device of a member whose role is Owner, read as §7.9's store designation reads "an Owner's device"
+// (ConfigState.anyMemberDevice: not read_only, no agents' enclave and no paired device). False while no verified config
+// stands, so a warning waits for one rather than reaching a device that is no Owner's.
+func (self *Sidecar) storageGraceOwnerDevice() bool {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return false
+	}
+	state, err := self.configState()
+	if err != nil {
+		return false
+	}
+	signer := ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}
+	_, owner := state.anyMemberDevice([]ConfigSigner{signer}, self.clock.Now().UnixMilli(), func(_ Id, _ Id, role bridge.MemberRole) bool {
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER
+	})
+	return owner
+}
+
 // The source: the grace's fields from the cached limits, with no I/O. A grace that moved starts a check on a goroutine
 // of its own, since a source must not raise.
 func (self *StorageGraceStatus) fill(state *SidecarStorageState) {
@@ -145,10 +170,17 @@ func (self *StorageGraceStatus) fill(state *SidecarStorageState) {
 	}
 }
 
-// Raises the warning due now, once, on an Owner's device, and waits for the next one.
+// Raises the warning due now, once, on an Owner's device, and waits for the next one. Nothing once closed: a check its
+// timer or a moved grace started before the Close raises nothing after it.
 func (self *StorageGraceStatus) Check() {
 	self.checkLock.Lock()
 	defer self.checkLock.Unlock()
+	self.stateLock.Lock()
+	closed := self.closed
+	self.stateLock.Unlock()
+	if closed {
+		return
+	}
 	limits, _ := self.sidecar.StorageLimits()
 	kind, end, ok := storageGraceOf(limits)
 	now := self.sidecar.clock.Now()
