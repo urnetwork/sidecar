@@ -633,6 +633,7 @@ func fakeSocketCandidate(listenerClientId connect.Id, listener *fakeSocketListen
 	}
 	return &socketsservice.SocketCandidate{
 		ListenerClientId:     listenerClientId,
+		SidecarId:            copySocketId(listener.sidecarId),
 		ListenId:             fakeSocketListenId(listener.registration),
 		Protocol:             listener.registration.Protocol,
 		Version:              listener.registration.Version,
@@ -749,7 +750,9 @@ func (self *FakeSocketStore) Pick(ctx context.Context, request *socketsservice.S
 		listenerClientIds := fakeSocketSortedListenerIds(group)
 		// a keyed pick reads the whole group, since a sample would move a key's listener (SOCK-M6-01), and so does
 		// one with a server name, whose listeners may be few (17.2.10)
-		if self.settings.SampleCount < len(listenerClientIds) && len(request.AffinityKey) == 0 && request.ServerName == "" {
+		// and so does one naming evs/store's holder, which a sample could miss (D-SOCK-17)
+		if self.settings.SampleCount < len(listenerClientIds) && len(request.AffinityKey) == 0 && request.ServerName == "" &&
+			request.HolderSidecarId == nil {
 			random := rand.New(rand.NewPCG(uint64(request.SampleSeed), 0))
 			random.Shuffle(len(listenerClientIds), func(i int, j int) {
 				listenerClientIds[i], listenerClientIds[j] = listenerClientIds[j], listenerClientIds[i]
@@ -761,15 +764,16 @@ func (self *FakeSocketStore) Pick(ctx context.Context, request *socketsservice.S
 			candidates = append(candidates, fakeSocketCandidate(listenerClientId, group.listeners[listenerClientId]))
 		}
 		pick := socketsservice.PickSocketListeners(candidates, &socketsservice.SocketPickRequest{
-			DialerClientId: request.DialerClientId,
-			Protocol:       request.Protocol,
-			MinVersion:     request.MinVersion,
-			Alpns:          request.Alpns,
-			AffinityKey:    request.AffinityKey,
-			ServerName:     request.ServerName,
-			NowMillis:      nowMillis,
-			FirstDraw:      request.FirstDraw,
-			SecondDraw:     request.SecondDraw,
+			DialerClientId:  request.DialerClientId,
+			Protocol:        request.Protocol,
+			MinVersion:      request.MinVersion,
+			Alpns:           request.Alpns,
+			AffinityKey:     request.AffinityKey,
+			ServerName:      request.ServerName,
+			HolderSidecarId: request.HolderSidecarId,
+			NowMillis:       nowMillis,
+			FirstDraw:       request.FirstDraw,
+			SecondDraw:      request.SecondDraw,
 		}, scheduler)
 		result.Outcome = pick.Outcome
 		if pick.Outcome != socketsservice.SocketPickFound {

@@ -217,6 +217,10 @@ type SocketStorePickRequest struct {
 	// with one, the store reads the whole group, never a sample, since the listeners certified for it or holding
 	// its claim may be few. Empty asks none.
 	ServerName string
+	// evs/store's holder, which the Find named (D-SOCK-17): with one, the store reads the whole group, never a
+	// sample, and picks only a lease whose sidecar is it, with no backup. A store that ignores it fails closed: the
+	// engine checks the picked lease's sidecar and answers no_listener. nil asks none.
+	HolderSidecarId *connect.Id
 	// Two uniform draws for the weighted sample (§9.7's step 2).
 	FirstDraw  uint32
 	SecondDraw uint32

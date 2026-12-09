@@ -138,6 +138,11 @@ func NewSocketsService(
 		probeCount:     sidecar.NewMonitorValue(0),
 		released:       make(chan struct{}),
 	}
+	// evs/store's hooks are built in (D-SOCK-17): every Community holder registers it, on any tier
+	if err := self.namespaces.register(sidecar.SocketNamespaceStore, &socketStoreNamespace{format: settings.Format}); err != nil {
+		cancel()
+		return nil, err
+	}
 	if follower, ok := gate.(SocketGateFollower); ok {
 		follower.OnNarrowed(self.queueSweep)
 	}
