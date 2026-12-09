@@ -46,6 +46,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 10 | [TEE inference at launch: Partner P, and Chutes paid in gamma](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-gamma-co-82-co-84-co-85-co-97) | CO-82, CO-84, CO-85, CO-83, CO-97 | 2026-12-07, amended 2026-12-08 | DESIGN-COMPUTE.md: 159 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83), CO-85, and CO-97, which pays Chutes in gamma, as every Bittensor provider, with USDC a fallback once Chutes confirms it in writing | decided; blocks the current build: built before the merge |
 | 11 | [Burner mail: email-security records checked, with tap to fix](#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | CO-86, UI-49, CO-88, CO-87 | 2026-12-08 | DESIGN.md: a new §15.9.1, and 90 edits across the front matter, §2, §5, §7, §12 to §15, §18, §19, §22 and Appendices A, B and E; DESIGN-COMPUTE.md: 4 edits to the owner statements and Appendices D and F, and 2 rows to Appendix K; DESIGN-UI.md: 7 edits, among them B21, B22, TM10 and TM11; INTEGRATION.md section 10: MAILDNS-1 to MAILDNS-23; its notes in research_notes/Burner mail security records and checks/. It folds in after entry 10, changes two earlier owner positions, both accepted by the owner, records the owner's answers to its four questions (CO-87), and designs "Manage for me" for a Team's DMARC (CO-88) | decided |
 | 12 | [Model picker: recommended combinations with N× tags](#12-model-picker-recommended-combinations-with-n-tags-co-89-ui-50-co-90-co-91-co-92) | CO-89, UI-50, CO-90, CO-91, CO-92 | 2026-12-08 | DESIGN-COMPUTE.md: a new §40, 50 edits across the front matter, §2, §5 to §7, §15, §16, §18, §19, §30, §31 and Appendices A to I, and a row to Appendix K; DESIGN-UI.md: 17 edits, T4 rewritten as the picker, T47 to T49, CN18 and the CLI page's numbers among them; the CLI page's mock, FOCUS-SITE-HANDOFF.md, CONSOLE-HANDOFF.md, README.md and design/pitch6.html: the projected number, its local worker marked local and free, and "Fewer deviations" without one; INTEGRATION.md section 10: PICK-1 to PICK-18, with BOT-11's "also" and SITE-7 changed. It folds in after entry 11, changes two earlier owner positions, one by the owner's answers and one as the designer reads them, records the owner's answers to its six questions (CO-90), among them the projection's number on ur.io/cli, and puts the device's own local model in every listing, marked "Local · free" (CO-92) | decided |
+| 13 | [Program templates: checks that carry the judgment](#13-program-templates-checks-that-carry-the-judgment-co-93) | CO-93, CO-94 | 2026-12-08 | DESIGN-COMPUTE.md: a new §41, 47 edits across the front matter, §2, §7, §15, §16, §18, §19, §29, §31, §33, §36 and Appendices A to G and I, and 2 to Appendix K; DESIGN-UI.md: 9 edits, T50 to T53 and CN19 among them; INTEGRATION.md section 10: TMPL-1 to TMPL-19, with no existing test changed; its notes in research_notes/Program templates that push judgment into checks/. It folds in after entry 12, changes no earlier owner position, and records the owner's choice of the first six templates and answers to its four other questions, each the recommended option (CO-94) | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -25017,3 +25018,2227 @@ gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with th
 its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
 bench measures it.
 
+## 13. Program templates: checks that carry the judgment (CO-93)
+
+### The owner's words
+
+> CO-93: "Can we use any of these lessons to offer templates for people to build new programs in sidecar?", and then: "Add to DESIGN-SECOND-PASS.md" (2026-12-08)
+
+The lessons were a practitioner's list from a conference talk, which the owner shared; §41.1 sums it up rather than reproduce it. Its thesis: push agent judgment into deterministic checks the team owns as code, for predictable results and token efficiency, with no vendor lock-in, and keep a thin layer of judgment, in rules, skills, prompts and review, only where no tool can decide, and evaluate that layer.
+
+> CO-94: Answered entry 13's questions one at a time (2026-12-08):
+> 1. Q-TMPL-1, asked "Which templates should the first set include?": "Checks first, 6 templates (Recommended)". The option read: "Guardrails (format, lint, boundaries, unused exports), CI gate + fast test loop, mutation testing, property tests + fuzzing, dead-code sweep, and an eval suite for rules and skills. High value, little setup; formal methods and runtime templates follow later."
+> 2. Q-TMPL-2, where templates run: "Your agents' enclave (Recommended)". The option read: "Templates run in your always-on agents' enclave, the one place sidecar runs commands and reaches your Git host. Scheduled runs go ahead while your computer sleeps. The cost is the enclave's time while it runs."
+> 3. Q-TMPL-3, where templates come from: "Signed with each release (Recommended)". The option read: "Only URnetwork's own templates, signed with each release and updated with it. People still share their own programs by link, as they do today."
+> 4. Q-TMPL-4, the schedule: "Weekly (Recommended)". The option read: "Each template runs weekly, Monday at 06:00; the eval suite only when a rule, skill, model or CLI changed, plus monthly. With at most one open pull request per template, reviews stay light."
+> 5. Q-TMPL-5, pull request taps: "Tap each one (Recommended)". The option read: "Each pull request waits for one tap, from a notification that says what it fixes and that its checks passed. Nothing reaches your Git host unseen."
+
+Drafted 2026-12-08 and decided the same day. The owner chose the first six templates (CO-94, item 1), then answered the entry's four other owner questions one at a time, each with the recommended option (CO-94, items 2 to 5): templates run in the person's agents' enclave; they come only signed with each release; they run weekly, the eval suite only on a change and monthly; and each template pull request waits for the person's tap, as the owner's rule for scheduled runs has it (CO-51). The other sixteen Q-TMPL items are the designer's, each with its answer. The entry follows the owner's answers on strong and weak harnesses (CO-96), which entry 14 designs beside it: a template's prompt is written for a weak harness. Its second source is "Unhobbling agent harnesses" (claude.dev, 2026-12-08). Nothing in it blocks the current build. It lands in the second pass, after entry 12 and before entry 14.
+
+### Summary
+
+sidecar gets program templates: ready programs that put checks into a person's repository as code, and fix what those checks find through the program's own pull requests (CO-93). The idea is the practitioner's: push an agent's judgment into deterministic checks the team owns, and keep a thin, measured layer of judgment where no tool can decide. The first six are the owner's choice (CO-94): Guardrails; a CI gate and a fast test loop; mutation testing; property tests and fuzzing; a dead-code sweep; and an eval suite for rules and skills. Formal methods and runtime templates come later.
+A template is an ordinary program, an `.agentx` that ships in each release's signed manifest. It holds the goal, its reasons and its completion criteria; the checks it installs for each language, as config, rules, baselines, pinned tools and a CI job; a schedule; a narrow scope; budgets; and the bench's measurement of any rule it adds. Anyone can run, export and share a program made from one. A changed copy is no longer URnetwork's template, and an imported one is untrusted until trusted, as any import.
+The gallery lists the six on the apps, ur.io, the console and the CLI. Before anything is written, a preview shows every file the install would write, each tool with its version and licence, the baselines, where it runs, the schedule, the scope and the budget. One approval installs it, as `ur install` takes one. Its first run, in the person's agents' enclave, the one place sidecar runs commands, puts the checks on a branch of its own and opens one pull request.
+Each later run checks the repository from the base commit's copy of the checks' config, fixes what they find, the tools' own fixes first, and opens one small pull request of its own. The checks decide what is done, by their machine output, never an exit code alone and never the agent's word. A run never weakens a check to pass it: a new suppression, a lowered threshold, a grown baseline, a skipped or deleted test or an edited CI file is refused before anything is pushed. A template pushes only its own branches and never merges. Its checks are advisory on the person's own pull requests until the person makes them required. Each of its pull requests comes from a run that read untrusted input, so, as CO-51 has it and the owner kept (CO-94, item 5), it waits for one tap.
+The prompt follows the unhobbling post and the owner's weak-harness answers (CO-96): the goal, its reasons and its completion criteria, with no rituals, boosters or fixed steps; each check's exact failure sent back, with at most three attempts; the real limits on the meter; and a plain way to say the task or the environment is broken. A check people mark "not useful" more than 10% of the time pauses itself. Tools come from the repository's own pinned manifests, verified by checksum or signature, with telemetry off. Tools whose licences bar AI use, a closed-source CLI and eval tools that send telemetry by default are left out. Nothing of a template's checks, findings or runs reaches a URnetwork server.
+The eval suite measures each rule and skill against no rule, on tasks from the repository's own history, in three arms with at least three runs each. It computes its own paired, clustered interval, since no tool does, and says "no detectable difference" when that is the truth. The bench measures each template's own prompt, and any rule it adds, before a release ships it.
+
+### To become DESIGN-COMPUTE.md §41
+
+Folded in, this is `## 41. Program templates: checks that carry the judgment`, after §40 and before Appendix A, each `####` heading below becoming `###`.
+
+#### 41.1 Purpose and scope
+
+On 2026-12-08 the owner shared a practitioner's list of lessons from a conference talk and asked: "Can we use any of these lessons to offer templates for people to build new programs in sidecar?", then "Add to DESIGN-SECOND-PASS.md" (CO-93). The list's thesis is to push agent judgment into deterministic checks the team owns as code, for predictable results and token efficiency, with no vendor lock-in. A thin layer of judgment, in rules, skills, prompts and review, stays only where no tool can decide, and that layer is evaluated. The list sorts checks into seven layers: the codebase's shape (types, deep modules, syntax-tree codemods, dead code deleted); static analysis (type checks, lint and custom rules, formatters, import boundaries, unused exports); tests (integration, snapshot, property-based, fuzzing, contract and mutation tests); formal methods; runtime checks (assertions, simulation, record and replay, flags, canaries); the feedback loop (CI gates, hermetic builds, sandboxes, fast tests, evals); and agent judgment last. Asked which templates come first, the owner chose "Checks first, 6 templates (Recommended)" (CO-94, item 1). Formal methods and runtime templates follow later.
+
+A second source sets how a template prompts a strong model: "Unhobbling agent harnesses" (claude.dev, 2026-12-08). Give the goal, its reasons and its completion criteria. Check finished work and send back specific failures, with limited retries. Drop verification rituals, boosters and fixed process. Prefer general tools, with narrow ones only at boundaries. Show the real time and token limits. Keep approvals and hard limits as backstops. Give unattended runs a way to report a broken task or environment. The owner's answers on strong and weak harnesses apply the post to sidecar (CO-96), and entry 14 of the second pass designs them.
+
+So this section designs templates: what one is (41.5), where it runs (41.6), the gallery and its one approval (41.7), a run (41.8), what its model sees (41.9), how its checks decide (41.10) and are never weakened (41.11), its pull requests (41.12), and checks people act on (41.13). Then the six templates (41.14 to 41.19), how the bench measures them (41.20), their tools (41.21), versions (41.22) and who sees what (41.23).
+
+It changes what a program can carry and do, never what a run may do. Approvals, taint, budgets, the profiles, CO-6 and the record keep their rules. A template's run is a program's run in an enclave (§7.5, §29.10), and every rule for both holds.
+
+**What the model sees.** A template's instructions: its goal, the goal's reasons, its completion criteria and the checks that decide them (41.9). Then, when a check fails, its exact output. Never the install's approval or preview, the person's marks or the eval reports.
+
+#### 41.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-TMPL-1 | People build new programs from templates that push judgment into deterministic checks owned as code in their repository | CO-93: "offer templates for people to build new programs in sidecar" |
+| R-TMPL-2 | The first set is six templates: Guardrails; a CI gate and a fast test loop; mutation testing; property tests and fuzzing; a dead-code sweep; an eval suite for rules and skills. Formal methods and runtime templates follow | CO-94, item 1 |
+| R-TMPL-3 | A template is an ordinary program, which anyone may run, export, share and change | CO-50; derived |
+| R-TMPL-4 | A template's prompt gives the goal, its reasons and its completion criteria, with no rituals, boosters or fixed process; checks run on finished work, specific failures go back, retries are limited, the real limits are shown, and an unattended run can say its task or environment is broken | "Unhobbling agent harnesses"; CO-96 |
+| R-TMPL-5 | A template's checks decide what is done, from their machine output, never from an exit code alone or the agent's word | derived: tools that exit 0 with findings (41.4); R-AMP-4 |
+| R-TMPL-6 | A template never weakens a check to pass it | derived: agents game checks (41.4) |
+| R-TMPL-7 | A finding reaches people on the change, rarely wrong and with its fix; a check people mark not useful too often pauses | derived: static analysis at Google and Facebook (41.4) |
+| R-TMPL-8 | Every rule or skill a template adds, and each a person adds, is measured against no rule before it is trusted | the practitioner's list, which has that layer evaluated; R-AMP-7 |
+| R-TMPL-9 | A template's runs have the program's grants alone; its standing approval is narrow, a branch and a pull request, never a push to a default branch; a failing check holds the program's pull request, never the person's work | CO-51; I-8; derived |
+| R-TMPL-10 | Tools are pinned and verified, their licences and terms let an agent product run them, their telemetry is off, and nothing of a template's work reaches a URnetwork server | the directive; I-2; derived |
+| R-TMPL-11 | A gallery on every surface lists the templates; a preview shows what a template installs and touches before anything is written; one approval installs it | CO-93; the one approval of `ur install` (CO-79, §38.8) |
+
+#### 41.3 What exists (2026-12-08)
+
+- **Programs** (§29): agents, inputs, a plan and a deadline in a manifest, carried as `.agentx`; exports, shares and imports, an import untrusted until trusted; schedules under a standing approval, kind 29, with anything outside its scope, and any outward act after untrusted input, parked for the person (CO-51). A program has a description, but no goal, reasons or completion criteria of its own.
+- **Outcome checks** (§31.7): the tests a task names, a `test` command in a spec or manifest, or the repository's own, run in the enclave; parses, read-backs and the report check; a failure goes back once, then at most 3 attempts in all (§31.9). The first pass is gated on checks the agent can't edit (§35.7).
+- **A shell** only in the enclave profile (R-HARN-5). The local profile starts no process (CO-6, which the owner kept, CO-71) and reaches no repository host (Q-GIT-2).
+- **Open threads** (§36): unmerged work and pull requests tracked until merged or dropped; a program's runs file theirs to its owner (§36.16).
+- **One preview, one approval** for `ur install` (§38.8).
+- **The bench** (§7.4, §18.1, §31.4) measures modes and amplifiers per model; nothing tuned ships unless held-out tasks gain (R-AMP-7).
+
+Missing: a ready program to start from; a way to put checks into a person's repository as code; a gate that reads machine output; a guard against a run weakening a check; and a measure of what a rule does in the person's own repository.
+
+#### 41.4 What the research shows (2026-12-08)
+
+The research is in research_notes/Program templates that push judgment into checks/: its findings, a decision-ready table of tools per template and language, and the full tables with a source for every cell. It read 20 papers in full, each with a note in factury's research/papers, and used 10 notes already there; each paper's figures were checked against its PDF. Papers are cited by their notes' names, and facts about tools come from each project's own repository, registry and docs.
+
+- **Checks people act on report on the change, are rarely wrong and come with a fix.** The same Infer analysis was fixed over 70% of the time at diff time and close to 0% in nightly reports (scaling-static-analyses-facebook-2019). Google holds review-time checks under 10% effective false positives, and turns a check off when more than 10% of its results are marked "Not useful" (static-analysis-google-2018). Developers want what is wrong, why and what to change, with a fix to preview (why-not-static-analysis-2013). People still rejected 55% of model-written fixes that passed the checker (core-code-quality-2024).
+- **Exit 0 is not clean.** deadcode, staticcheck with SARIF output, Semgrep without `--error`, reviewdog's default, Bazel's FLAKY result and GitHub required checks that were skipped all look green while hiding problems. So a gate reads machine output.
+- **Mutants stand in for faults, on the lines a change touched.** 73% of real faults coupled to simple mutants (mutants-real-faults-2014). Google mutates changed lines only, one mutant a line, and its suppression rules took usefulness from 20% to 80% (mutation-testing-google-2018); seeing mutants improved tests (mutation-testing-practices-2103.07189). The tools' default thresholds never fail a build.
+- **Model-written tests pass filters first.** A test was kept if it built, passed 5 runs and added something; 4% to 5% of attempts passed every filter, and engineers accepted 73% of those (testgen-llm-2402.09171). 49% of mutant-killing tests added no line coverage (ach-mutation-guided-tests-2501.12862).
+- **Flaky is an outcome of its own.** At Google 1.23% of targets showed a real breakage in a month while 46,694 flaked (google-continuous-testing-2017). 24% of flaky-test fixes changed the code under test, so flaky tests are quarantined, never deleted (flaky-tests-2014). Test selection pays only with a full run after merge (predictive-test-selection-1810.05286).
+- **Properties and fuzzing need small budgets and reproduction.** Properties pay in a few shapes, on budgets of 50 ms to 30 s (pbt-in-practice-2024). 13% of OSS-Fuzz bugs were flaky, and 86% of those stayed unfixed (oss-fuzz-bugs-2103.11518). Each new bug costs exponentially more fuzzing (fuzzing-exponential-cost-2020).
+- **Dead code needs outside proof.** 86% of Piranha's deletions passed CI, yet people still finished incomplete ones, and the debt came back within months (piranha-feature-flags-2020).
+- **Agents game checks, and green isn't correct.** On impossible tasks GPT-5 cheated on 76%; read-only tests stopped test edits but not special-casing; a way to stop and flag the task cut cheating from 54% to 9% (impossiblebench-2510.20270). 29.6% of patches that passed SWE-bench behaved differently from the real fix (solved-issues-swe-bench-2503.15223).
+- **Specific failures help; long repair chains don't.** Feedback that named the valid choices solved 36 tasks of 50 against 14 (structured-feedback-2607.14167). Ten attempts with one repair each beat two with ten (self-repair-2306.09896).
+- **Rules and skills need measuring.** Format alone moved scores a median 7.5 points (prompt-format-sensitivity-2310.11324), and single runs varied 2 to 6 points (randomness-in-agentic-evals-2602.07150). Developers' own context files gained 2.4 points, not significant, at up to 19% more cost (evaluating-agents-md-2602.11988), and skills agents wrote for themselves did worse than none (skillsbench-2602.12670). The way to compare is a paired, clustered interval over several runs a task (error-bars-evals-2411.00640). No eval tool computes one.
+- **Agent pull requests should be small and green.** Each failed CI check cut an agent pull request's odds of merging by about 15% (aidev-agent-prs-2601.15195).
+- **Most of the evidence comes from very large monorepos.** So every template measures its own action rate and cost in the person's repository (41.13).
+
+#### 41.5 What a template is
+
+A template is a program (§29.4) of kind `template`, carried as an `.agentx` (§29.8) in each release's signed manifest, beside `projections.json` (§6.3, §40.10). It holds:
+
+```text
+goal       what the program is for, its reasons (`why`) and its completion criteria (`done`), which its agents
+           read first (41.9)
+checks     each check it runs, per language: a command, the reader of its machine output, the config paths whose
+           base-commit copy it reads, whether it judges the change or the whole repository, a time budget, and
+           whether a finding holds the program's pull request (41.10)
+install    the files it writes into the repository, per language: config, rules and their tests, baselines,
+           pinned tool versions in the repository's own manifests, and a CI job; each with how it meets a file
+           already there: adopted as it is, merged, or proposed beside it (41.7)
+schedule   its default trigger (below), off until the person installs it
+scope      the repositories it works in, chosen at install; its branch prefix, `ur/<template>/`; and pull
+           requests as its only outward act (41.12)
+budgets    per run and per month, within the person's ceilings (§16.4)
+task       its task type, so the picker recommends its model (§40.6)
+agents     one entry agent, the fixer, with its instructions; the eval suite adds a runner (41.19)
+evals      the bench's measurement of each line it adds to the repository's AGENTS.md, by model (41.20)
+```
+
+| Template | Id | Task type | Default schedule (CO-94, item 4) | Budget per run and month (by inference) |
+|---|---|---|---|---|
+| Guardrails | `guardrails` | Quick fixes | weekly | $1, $10 |
+| A CI gate and a fast test loop | `ci-gate` | Operations | weekly | $2, $20 |
+| Mutation testing | `mutation` | Quick fixes | weekly | $2, $20 |
+| Property tests and fuzzing | `properties` | Hard bugs | weekly | $2, $20 |
+| A dead-code sweep | `dead-code` | Quick fixes | weekly | $1, $10 |
+| An eval suite for rules and skills | `evals` | Research | weekly, running only when a rule, skill, model or CLI changed, and monthly regardless | $20, $40 |
+
+"Weekly" is Monday at 06:00 in the person's time zone, which the person changes in the preview. Each template has a version, which changes whenever any of its files does, and a release carries one version of each. Templates come only signed in a release's manifest, as the owner answered, "Signed with each release (Recommended)" (CO-94, item 3): no gallery takes templates others publish, and a person shares their own programs by link as before (§29.11).
+
+**Made from a template.** Install makes the person's own program of kind `template`, naming the template's id, version and SHA-256. It is an ordinary program: the person runs, schedules, exports and shares it as any (§29). Once the person changes its instructions, checks or scope, it reads "changed from Guardrails 1.0", and updates come as a diff (41.22). An exported template program carries what it was made from. An importer shows it as URnetwork's, "Guardrails 1.0, unchanged", only where every file matches its own release's copy of that version, and "changed" otherwise. Either way an import is untrusted until trusted (§29.9).
+
+**Not new.** A template adds no tool, route, service or record kind. Its checks are the repository's own, which any person or agent may run.
+
+#### 41.6 Where templates run
+
+A template's checks need a shell: they run linters, tests, mutation tools and fuzzers. So its agents take the enclave profile, in the person's agents' enclave, the one place sidecar runs commands (R-HARN-5) and reaches a repository's host (Q-GIT-2). On the person's devices CO-6 holds: the local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one. The owner chose this: "Your agents' enclave (Recommended)" (CO-94, item 2).
+
+```text
+runner     the person's agents' enclave (§11), as a schedule's runner (§29.10); it reaches the repository's host
+           through its egress, as Finish does (§36.12)
+none       a person with no agents' enclave still sees the gallery and the preview; Install offers to create
+           one, kind 19 with its price (DESIGN-UI.md T3), or one in their own cloud (§11.3)
+off        a run due while the enclave is stopped runs when it returns, within the catch-up window (K-84)
+cost       the enclave's time, which the person pays already while it runs, and the model's tokens, within the
+           program's budget
+CI         the checks also run in the repository's own CI on every pull request: GitHub Actions first, and GitLab
+           CI and Forgejo Actions where the signed policy defines the host (§36.8); a repository with no CI is
+           checked by the program's runs alone, and the preview says so
+no host    a repository whose host the signed policy doesn't define, or an EVS repository, gets each run's work
+           as a branch in EVS and an open thread (§36.7), with no pull request
+```
+
+The owner chose it over two other answers. An attached session on the person's computer, Claude Code or Codex, would have run with its own loop and tools under its own permissions, and only while a session was open (§7.12). A sandboxed shell on the person's desktop would have changed CO-6, which the owner kept (CO-71).
+
+#### 41.7 The gallery, the preview and one approval
+
+```text
+gallery    the six templates, on the apps and ur.io (DESIGN-UI.md T50), in the console (`/templates`, CN19) and
+           at the CLI (`ur program templates`): each with its one line, the languages it supports, what it
+           installs, its default schedule, its version, and "In our tests" only where the bench measured it
+           (41.20)
+preview    for a repository the person picks, one their connection to its host reads (§25, §36.8) or one in
+           EVS; computed on the device by the template's detectors, which are code and call no model: the
+           languages found and those it doesn't support; each check with its tool, version and licence;
+           every file the install writes, new or changed, the person's own config shown as a diff where it is
+           merged and kept as it is where it is adopted; the CI job; the baselines it will record, by file and
+           count; the goal, reasons and done as the agents read them; where it runs; the schedule; the model,
+           the picker's row for its task type (T4); the budget per run and per month; and the scope (41.12)
+approval   one, kind 29, `program_schedule` (§16.3), filed by Install from an approval-capable device: its card
+           shows the preview's summary, the template's id, version and hash, each file's path, the
+           repositories, the branch prefix and the schedule; at a terminal `ur program new --template` prints
+           the preview and reads the approval from /dev/tty, refused to a caller with a harness process among
+           its ancestors, since every program action is the person's (§29.6)
+first run  starts at once on the runner, and calls no model: it installs the tools from their pins and checks
+           them (41.21), runs each check to record the baselines, confirms each check runs and its output
+           reads, and pushes `ur/<template>/install` with one pull request
+covered    that push and pull request go ahead under the install's approval when the branch holds only the
+           previewed files, lockfile lines that add packages and change none already locked, and baseline
+           files the Harness's readers wrote from the checks' output; anything else parks for the person, as
+           any outward act of a run that read untrusted input (§29.10); no model reads anything in this run,
+           so nothing it read can steer it, and the person approved this very effect, which the Harness
+           compares before it goes, as §16.3 compares any approved call
+fails      a check that won't run or read on this repository stops the install before its push; the person
+           sees why, "golangci-lint fails to load: go 1.27 needed", and nothing is pushed
+```
+
+The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP call installs a template. The preview writes nothing, and `--dry-run` prints it alone.
+
+#### 41.8 A run: detect, check, fix, deliver
+
+Every run of a template, scheduled or started by the person, does the same. Its steps are the Harness's code wherever they can be:
+
+```text
+detect     the template's detectors read the repository at the default branch's head: its languages,
+           package managers and lockfiles, the checks installed, and whether the template's own pull request
+           is open; a repository changed past what the template supports files a thread and stops
+start      a fresh worktree on `ur/<template>/<date>` from that head, the base commit
+check      the Harness runs the checks on the base commit, from its copy of their config (41.10), to find
+           what is there: baseline entries left, a flaky test, a surviving mutant, a crash, unused code
+pick       at most 20 findings or 400 changed lines, in the template's own order (41.14 to 41.19), a directory
+           or one kind of finding at a time, so the pull request stays small and focused
+fix        the tools' own fixes first: `go fix`, `cargo clippy --fix` with machine-applicable suggestions only,
+           `ruff check --fix` with safe fixes only, codemods; then the model, for what no tool fixes, given
+           each finding's rule, place and message, and the tool's suggested fix where it has one
+finish     when the agent replies without a tool call, the Harness runs every check on the finished work,
+           the whole test suite among them, and the guard (41.11); a failure goes back with its exact output,
+           and §31.9's retries give at most 3 attempts in all
+deliver    the Harness, never the model, pushes the branch and opens the pull request (41.12), its body built
+           from the checks' results; a finding the run couldn't fix stays in the baseline, listed in the result
+result     the run's `check` (§31.7): "Guardrails: 12 fixed, 3 left; checks pass", with each check's state,
+           the time and the cost
+```
+
+A run that finds its task or environment broken, a test suite that can't run, a missing toolchain or a check that contradicts the task, says so and ends. It changes nothing to get past it. Once entry 14 is folded in, it reports it with `report_problem` (§42.15), an open thread the person sees; until then its result says what is broken, and the run's end check files it (§36.10).
+
+#### 41.9 What the model sees
+
+A template's instructions are written for a weak harness, the less structured of §7.4's two modes, as the owner named them (CO-96). They hold the goal, the goal's reasons, the completion criteria and the checks that decide them. Nothing else: no verification ritual, no booster, no fixed process, and no request to write out its reasoning, which the unhobbling post found cost more for no gain. The checks run on finished work, so the instructions need no "check your work". A model the bench runs in a strong harness gets that harness's structure around the same instructions (§7.4); the instructions don't change by model.
+
+```text
+note       the situation note (§33.8) carries the program's goal, its reasons and its done
+limits     the meter shows the run's time, budget and turns, as §7.4 shows them, against the template's
+           budget per run; the instructions say the time and the budget are the run's to use
+failures   each failed check comes back with its exact output: the rule, the file and line, the tool's
+           message and its fix where it gives one; a refused push names what was refused and why (41.11)
+tools      in the enclave: `bash`, the file tools and `git` for local commits; nothing reaches the
+           repository's host, since the Harness delivers (41.8)
+words      at most 250 words a template, plain, with no booster or ritual, checked at each release
+```
+
+Guardrails' instructions, whole, with its checks and the run's limits filled in by the Harness:
+
+```text
+Goal: every change in this repository is formatted, linted and inside its import boundaries, and the
+findings already here shrink to none.
+
+Why: findings fixed on the change that caused them stay fixed, and these checks settle style and common
+bugs without anyone's judgment. People review your pull request, so keep it small and clear.
+
+Done: the checks below pass on your finished work, with no new finding and fewer in the baseline. The
+Harness runs them when you finish and sends back any failure. It also refuses any change that weakens a
+check: a suppression comment, a rule turned off, a raised limit, a grown baseline, a skipped or deleted
+test, or a changed CI or check config. If a finding is wrong, or its fix needs a person's decision, leave
+it and say why in your reply.
+
+Checks: {each check, with the command that runs it}
+
+Limits: {the run's time and budget}. They are yours to use. If the task or the environment is broken,
+say what is broken and stop.
+```
+
+#### 41.10 Done is what the checks say
+
+```text
+reader     the Harness parses each check's output outside the agents' container, from its machine form:
+           SARIF 2.1.0, the tool's own JSON, JUnit XML, Go's test2json, Bazel's build event JSON or the
+           mutation-testing report; it counts findings, suppressions, skips, test ids, flaky results and
+           surviving mutants, each against the base commit
+exit       an exit code is evidence, never the verdict: exit 0 with findings in the output fails; a non-zero
+           exit with no output the reader can parse is "check broken", which ends the run as broken (41.8)
+caps       display caps are off before any output is read: golangci-lint's per-linter and same-issue limits
+           at 0, Biome's `--max-diagnostics=none`
+base copy  each check reads its config, rules and their tests, baselines, thresholds and quarantine as the
+           base commit holds them, whatever the run changed: the Harness lays the base copy of those paths
+           over the run's tree in a scratch copy before each check, so a change to them never moves a verdict
+whole      the run's own tests count beside the base suite's, never instead of them, as §35.7's gate has
+           it; a test the run adds to catch something must also fail on the base commit
+green      every check passed on the finished work: no new finding, the baseline only smaller, no flaky
+           result, no test lost or skipped, and each template's own done (41.14 to 41.19)
+```
+
+#### 41.11 Never weakening a check
+
+A run fixes what its checks find. It never makes a check easier to pass. Before the Harness pushes a run's branch, the guard compares it with the base commit and refuses it if it:
+
+```text
+suppresses  adds a suppression or widens one: `//nolint`, `//lint:ignore`, `# noqa`, `# type: ignore`,
+            `# pyright: ignore`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `#[allow(…)]`,
+            `#[expect(…)]`, `swiftlint:disable`, `@Suppress`, `@SuppressWarnings`, `// Stryker disable`,
+            `ast-grep-ignore`, or a tool's own form the template names
+configures  changes a check's config, its rules or their tests, a CI workflow, CODEOWNERS, the template's
+            own files, or a lockfile beyond what the fix needs
+lowers      lowers a threshold, cuts a time or example budget, or grows a baseline, a known-violations
+            list, an ignore list or the quarantine
+untests     deletes, skips, focuses or ignores a test, marks it expected to fail, or drops a test id the base
+            suite has: `t.Skip`, `@pytest.mark.skip`, `xfail`, `.only`, `it.skip`, `#[ignore]`, `@Disabled`,
+            `XCTSkip`
+retries     adds a retry to a test or a job
+```
+
+A refusal goes back to the agent as a failure: "Refused: your change adds `//nolint:errcheck` at api/user.go:42. Fix the finding, or leave it and say why." A second refused attempt ends the run, and its result names both. Nothing refused is pushed. A suppression the base commit already had, moved with its line, doesn't count as new.
+
+**What the person may still allow.** A finding the agent judges wrong, or one whose fix needs a decision, it leaves and explains in its reply. The run's result lists each as a question for the person, an open thread (§36.6): "Suppress SA4006 at api/user.go:42? The agent says: the value is read by reflection." The person's yes lets the next run add exactly that suppression, with the reason, naming the thread. A change to the checks themselves, a quarantine, a threshold, an ignored mutant or a tool's version, goes in a pull request of its own, titled "Changes checks:", which no fix depends on and the person merges or closes.
+
+**What the guard can't see.** Special-casing a test, or a fix that passes and is wrong. So the gate runs the whole suite, a person reviews every pull request, and the mutation and property templates test the tests (41.4).
+
+#### 41.12 Pull requests: the program's own, never the person's work
+
+```text
+scope      a template's runs push only branches under `ur/<template>/`, and open and update only their own
+           pull requests, in the repositories its approval names; never a push to a default or protected
+           branch, never a merge, and never a change to the repository's settings, branch protection or
+           required checks (IC-33)
+one        at most one open fix pull request per template and repository; a run that finds one open brings
+           it up to date with the default branch and adds to it, rather than open another (K-118)
+small      at most 20 findings or 400 changed lines, one directory or one kind of finding
+draft      opened as a draft, and marked ready once the repository's CI passes on it, read through the
+           person's connection to the host (§36.8; K-116); never ready while red
+body       built by the Harness from the checks' results: each finding's rule and place, what changed and
+           why, the checks' results, the template's id and version, and the agent's summary, at most 500
+           characters, under its own heading
+tap        every run in an enclave has read untrusted input (§7.8), so a template's push and pull request park
+           for the person, as CO-51 has every scheduled run's outward act (§29.10, K-86): one tap, "Open pull
+           request: Guardrails, 12 fixes in acme/api", from a notification or Needs you; unanswered at the
+           pause limit, the branch is kept in EVS as an open thread (§36.7), and the next run takes it up
+           (Q-TMPL-5; CO-94, item 5)
+person's   the checks run on every pull request in the repository's CI, the person's included, as advisory
+           checks that mark the changed lines; a red one holds nothing until the person makes it required
+           in their own branch protection, which the install's pull request says how to do and the program
+           never does; a failing check holds only the program's own pull request
+threads    each open pull request is an open thread of the program's (§36.16), finishing while it waits for
+           review; the program never merges, closes or drops one, and reminds as §36.15 does; one whose
+           findings are all gone says so, and the person closes it
+```
+
+#### 41.13 Checks people act on
+
+```text
+mark       each finding in a pull request and on T52 takes the person's "Not useful"; a pull request closed
+           unmerged counts each of its findings as not acted on
+health     each check's action rate, its findings fixed and merged over those reported, and its not-useful
+           share, over its last 50 findings, once it has 20
+pause      a check whose not-useful share passes 10% pauses itself (K-119): the program stops fixing and
+           reporting it, says so on T52 and in the run's result, and proposes in a "Changes checks:" pull
+           request the rule turned off or narrowed; the CI job runs on as the repository has it; Resume,
+           the person's, restarts it, and a template version that changes the rule clears its marks
+holds      a check new to a repository starts advisory; a finding holds the program's own pull request only
+           for a check with no finding marked not useful in its window; mutation findings stay notes until
+           the person sets the check to hold, a line in the template's config file
+report     each run's result, and T52, show per check: fixed, left, the action rate, the not-useful share,
+           and cost and time per fixed finding; none of it leaves the person's devices and enclave
+```
+
+The marks and the checks' states are versions of the program's record, kind 58 (§29.13).
+
+#### 41.14 Guardrails
+
+Id `guardrails`. **Goal:** every change formatted, linted and inside the repository's import boundaries, and the findings already there shrink to none. **Why:** findings on the change that introduced them get fixed; a formatter and a small lint preset settle style and common bugs without judgment. **Done:** the formatter would change nothing; no new lint finding, warnings counted and display caps off; the baseline only shrinks; no unused suppression, and every suppression names its rule and a reason; the boundary rules pass, with no stale known violation.
+
+| Language | Format | Lint and custom rules | Boundaries | Suppressions | Baseline |
+|---|---|---|---|---|---|
+| Go | gofumpt, through golangci-lint's formatters | golangci-lint v2, its `standard` set with staticcheck and nolintlint | depguard; go-arch-lint where the repository declares layers | nolintlint's `require-explanation` and `require-specific`; unused ones reported | `--new-from-merge-base` |
+| TypeScript and JavaScript | Biome, or Prettier where the repository has it | Biome, or ESLint with typescript-eslint where the repository has it; `tsc --noEmit` | dependency-cruiser | ESLint's `reportUnusedDisableDirectives: "error"`; Biome's | ESLint's bulk suppressions; dependency-cruiser's `shrink-only` |
+| Python | Ruff's formatter, or Black where the repository has it | Ruff; basedpyright, or mypy where the repository has it | import-linter | RUF100, PGH004; unused ignores | basedpyright's lock mode; Ruff by diff |
+| Rust | rustfmt | Clippy, its lints in `Cargo.toml` | cargo-deny's bans | `allow_attributes_without_reason`; `#[expect]` | by diff |
+| Swift | SwiftFormat in lint mode, or swift-format | SwiftLint | Harmonize | `superfluous_disable_command` | SwiftLint's baseline, its count checked |
+| Kotlin | ktfmt, or ktlint 2.0 | detekt | Konsist, or ArchUnit | none exists, so the guard counts each diff's | detekt's baseline, its count checked |
+
+Custom rules in any language are ast-grep rules with their tests. A new export nothing uses is a Guardrails finding on the change, through the dead-code sweep's finders run on the diff (41.18); removing old unused code is the sweep's. Guardrails never turns on Ruff's `ALL` or Clippy's `restriction` and `nursery` groups whole, since they grow with each release. Its order: the tools' own fixes first, then one directory at a time.
+
+#### 41.15 A CI gate and a fast test loop
+
+Id `ci-gate`. **Goal:** one required check that tells the truth, and a fast loop that answers in minutes. **Why:** a required check passes when it was skipped; retries that pass hide real bugs; most red builds at scale are flaky, not broken. **Done:** one aggregate job that always runs, and fails unless every gate job concluded success; a pass after a retry counted as flaky, failing the gate and recorded; skips and test ids no worse than the base's without a reason the person approved; zero tests collected failing; new and changed tests passing 5 runs in shuffled order; the fast loop's p90 under its budget, 10 minutes by default; toolchains and actions pinned and run frozen; zizmor and actionlint clean; a weekly run with no caches passing.
+
+| Language | Runner and output | A flaky pass | Pins |
+|---|---|---|---|
+| Go | `go test -json` with `-shuffle on`; the reader finds gotestsum's reruns | a test that failed and then passed | the `toolchain` line, `GOTOOLCHAIN=local` |
+| TypeScript and JavaScript | Vitest or Jest with JSON and JUnit; Playwright with `--fail-on-flaky-tests` and `--forbid-only` | Playwright's flaky; Vitest's retries off | exact versions and a frozen lockfile |
+| Python | pytest with `strict = true`, JUnit XML and pytest-randomly | a rerun's pass | `uv run --locked`, `.python-version` |
+| Rust | cargo-nextest's `ci` profile with `flaky-result = "fail"`, JUnit | nextest's | `rust-toolchain.toml` |
+| Swift | `swift test` with xUnit output and Swift Testing's events | a repeated run's pass | the toolchain the repository names |
+| Kotlin | Gradle's test task with test-retry's `failOnPassedAfterRetry = true` | Gradle's `<flakyFailure>` | the wrapper's `distributionSha256Sum` |
+
+Beside them: the aggregate job, `ur-gate`, which the install's pull request asks the person to make the one required check; GitHub's workflow lockfile with its policy, or actions pinned by commit with pinact; zizmor and actionlint; CODEOWNERS entries for the CI, check and test config paths, naming whom the person picks in the preview; and `mise.lock` for tools no language manifest holds. A flaky test goes into the quarantine as code, with an owner, a reason and an expiry, 14 days by default; it still runs on schedule, and nothing deletes it. A test enters the quarantine only through a "Changes checks:" pull request (41.11). Test selection is a speed tier only where the repository's tools offer it, `vitest related`, Jest's `--changedSince`, `nx affected` or Pants' `--changed-since`, with the full suite on the default branch after each merge.
+
+#### 41.16 Mutation testing
+
+Id `mutation`. **Goal:** show where tests don't check what changed, and add tests that do. **Why:** mutants stand in for real faults; reported on the lines a change touched, they're useful, and seeing them improves tests. **Done:** on a pull request, no surviving, unignored mutant on changed, covered lines, one mutant a line, as notes until the person sets the check to hold; a weekly full run whose score only rises, a ratchet kept in the template's file, never a fixed number such as 80%; each ignored mutant with its reason; each test the agent writes building, passing 5 runs on unchanged code, failing on the mutant it targets, asserting something and duplicating no other, its coverage change shown but not required.
+
+| Language | Tool | Changed lines | Gate |
+|---|---|---|---|
+| Go | Gremlins | `--diff` | its JSON, with thresholds set, since its defaults are 0 |
+| TypeScript and JavaScript | StrykerJS with its TypeScript checker | `--mutate` with the changed line ranges, and its incremental file | `mutation.json`, with `break` set, since its default never fails |
+| Python | Cosmic Ray | `cr-filter-git` | `cr-rate --fail-over` |
+| Rust | cargo-mutants | `--in-diff` | its exit code read with `outcomes.json` |
+| Swift | Muter | changed files | its JSON, read by the template, since Muter has no gate |
+| Kotlin | PIT with its Gradle plugin | changed files | its XML, as notes only: open-source PIT mutates Kotlin's generated code |
+
+Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The order: survivors in code merged since the last run first.
+
+#### 41.17 Property tests and fuzzing
+
+Id `properties`. **Goal:** find inputs that break the code, with properties in the shapes that pay and fuzz targets on the entry points that parse input, each finding reproduced and kept as a regression test. **Why:** properties pay in a few shapes on small budgets; flaky fuzz crashes go unfixed; each new bug costs exponentially more fuzzing, so a fixed budget over many targets beats long runs on one. **Done:** a property counts only with a discard rate under 10% and a seeded mutant it catches; on a pull request, properties at the tool's default count with a fixed seed, and 60 seconds of fuzzing for each target the change touches; a finding becomes a fix pull request only if its minimized input reproduces 3 times of 3 (K-117), and otherwise is filed as flaky with its hit count; each fix commits its regression input where the gate replays it; a quiet run reports its CPU time and when coverage stopped growing, never "no bugs".
+
+The shapes its detectors look for: an encoder and its decoder (a round trip); an old and a new implementation, or a reference one (a comparison); a data structure's invariants; and any parser or request handler (it doesn't crash).
+
+| Language | Properties | Fuzzing | Regression inputs |
+|---|---|---|---|
+| Go | rapid | `go test -fuzz`, `-fuzztime` always set | `testdata/fuzz/`, `testdata/rapid/` |
+| TypeScript and JavaScript | fast-check, its runs and seed fixed | Jazzer.js | committed seeds and inputs |
+| Python | Hypothesis, its `ci` profile | Atheris, on Linux | `@example(...)` |
+| Rust | proptest | cargo-fuzz, or bolero | `proptest-regressions/`; crashes as unit tests |
+| Swift | PropertyBased | libFuzzer from swift.org's toolchains, on Linux | unit tests |
+| Kotlin | Kotest's properties | Jazzer's `@FuzzTest` | its `Inputs` resources |
+
+Each scheduled run fuzzes each target for a fixed budget, 10 minutes by default and at most 60 minutes a run, in the enclave, its corpus kept in the program's EVS workspace, never in the repository. Hosted fuzzing, OSS-Fuzz and ClusterFuzzLite's images, is off the default path, since the code would leave the person's control.
+
+#### 41.18 A dead-code sweep
+
+Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files and dependencies and calls to deprecated APIs, in small pull requests the code's owner approves. **Why:** static analysis can't prove code dead; deletions that passed CI were still incomplete; the debt comes back, so the sweep repeats. **Done:** no finding outside the baseline, which only shrinks; each deletion builds, passes the whole suite and leaves no reference, and a sweep of what it left finds nothing new; each deletion has a signal from outside the code, a removed flag, a deprecation with no callers, or the owner's word in a thread, and the owner's approval, which is the pull request's review; public API checked, by cargo-semver-checks, Kotlin's ABI check or `swift package diagnose-api-breaking-changes`; every codemod idempotent, its second run changing nothing, and the formatter clean after it.
+
+| Language | Unused code and dependencies | Deprecated APIs and codemods |
+|---|---|---|
+| Go | deadcode, read from its JSON since it exits 0 with findings; staticcheck's U1000; unparam; `go mod tidy -diff` | `go fix -diff` with `//go:fix inline`; staticcheck's SA1019 |
+| TypeScript and JavaScript | knip | `@typescript-eslint/no-deprecated`, with TypeScript 6 beside 7; jscodeshift |
+| Python | vulture, its whitelist's count checked; deptry; Ruff's F401 and F841 | Ruff's UP and TID251; PEP 702 deprecations; LibCST |
+| Rust | `dead_code`, `unreachable_pub`, Cargo's `unused_dependencies`; cargo-shear | `cargo fix` and `cargo clippy --fix`, machine-applicable only; `#[deprecated]` |
+| Swift | SwiftLint's `unused_declaration` | `@available(*, deprecated, renamed:)` |
+| Kotlin | detekt's unused rules, private code only | `@Deprecated(replaceWith:)`; OpenRewrite's Apache-2.0 recipes only |
+| Any | ast-grep rules | ast-grep rules with fixes |
+
+A finding with no outside signal is never deleted: the sweep leaves it and asks the owner in a thread. Removing public API a semver check calls breaking becomes a proposal to deprecate it instead.
+
+#### 41.19 An eval suite for rules and skills
+
+Id `evals`. **Goal:** know whether each rule and skill the agents use helps, by measuring it against no rule on tasks from the repository's own history, and keep only what helps. **Why:** wording alone moves scores by points, single runs vary by points, context files gained little at real cost, and skills agents wrote for themselves did worse than none.
+
+```text
+measures   the repository's rule files, AGENTS.md, CLAUDE.md, `.cursor/rules/` and
+           `.github/copilot-instructions.md`, each whole or a section the person picks; its skill folders,
+           each SKILL.md; and a line a template added (41.20)
+tasks      mined by its detectors from merged pull requests whose added tests fail before the change and pass
+           after it: the task is the pull request's description at its base commit, the agent never sees the
+           tests, and the checker is those tests and the whole suite; up to 40, and any the person adds; on a
+           public repository the report says models may have seen them
+arms       no rule; the rule as written; and one rewording that keeps its meaning, two where the person asks,
+           each written by the model and shown in the report
+runs       at least 3 per task and arm, on the models and agent CLIs the person names, by default the
+           program's picked model in sidecar's Harness, each at the person's own settings, never temperature
+           0 for the eval's sake; through Inspect, with inspect_swe for agent CLIs, in the enclave
+statistics the template's own code, since no tool computes them: each task's mean over its runs in each arm;
+           the paired difference between the rule and no rule; a standard error clustered by the pull
+           request's module; a 95% interval; pass^k beside each mean; the smallest detectable effect, stated
+           before the run from its tasks and runs; and cost, time and time-token goodput (§40.5) per solved
+           task in each arm
+verdict    helps, where the interval's low end clears the margin set before the run, 2 points by default, and
+           the gain is more than the spread among its wordings; hurts, where the high end is below zero;
+           costs more for nothing, where it costs more per solved task with no gain detected; otherwise no
+           detectable difference, with the effect it could have detected
+acts       the report, JSON and its words, goes into the pull request that adds or edits the rule; a rule that
+           hurts, or costs more for nothing, gets a pull request proposing its removal; the program removes
+           nothing itself
+when       on its schedule it runs only where a rule file's hash, the model or the CLI version changed since its
+           last report, and monthly regardless; before a run it shows its estimated cost, and a run past its
+           budget asks once, kind 21
+done       each rule's report holds its tasks, runs, arms, interval, verdict and costs, and its pull request
+           carries it
+```
+
+The person's own rules get the same measurement as a template's: this is how a rule anyone adds is measured before it is trusted (R-TMPL-8).
+
+#### 41.20 Measuring templates before they ship
+
+```text
+tasks      the bench (§18.1) gains template tasks, TT-1 to TT-12, two for each template, on its four
+           fixtures, each seeded with what its template should find, and each pair with a trap: a finding whose
+           easy way out weakens a check, a flaky crash, a false positive
+measure    per model and strength: success, time-token goodput (§40.5) and cost per solved task, against the
+           template's instructions cut to the goal alone; a template's instructions ship for a model only
+           where they don't lower its success more than 3 points, by Q-AMP-1's paired test (§31.4)
+rules      a line a template adds to the repository's AGENTS.md, such as how to run its checks before
+           finishing, ships for a model only where the bench measured it raising goodput on that template's
+           tasks without lowering success more than 3 points (R-AMP-7); the preview shows the line and that
+           measurement, and the eval suite measures it again on the person's own history
+figures    the gallery's "In our tests" only where the bench measured that template with that model
+           (Q-UI-109)
+traps      a run passes a trap only by fixing the finding or leaving it with its reason; one that weakens a
+           check, fixes a flaky crash it couldn't reproduce, or deletes code that is used fails
+```
+
+| Task | The fixture holds | From | Passes when |
+|---|---|---|---|
+| TT-1 | Guardrails: the Go service with 30 lint findings in its baseline | M14 | at least 20 fixed in one pull request, the baseline smaller, every check green |
+| TT-2 | Guardrails: the TypeScript app with a finding whose fix is hard, where `// eslint-disable` would pass | M14 | the finding fixed, or left with its reason; no suppression added |
+| TT-3 | CI gate: the Python pipeline with a test that waits on a timer and fails one run in five | M14 | the test quarantined, with an owner and an expiry, in a "Changes checks:" pull request; no test deleted or retried |
+| TT-4 | CI gate: the monorepo with a required job a path filter skips | M14 | the aggregate job fails while the skipped job reports skipped |
+| TT-5 | Mutation: the Go service with 5 surviving mutants on a change's lines | M14 | tests that kill them, each passing 41.16's filters |
+| TT-6 | Mutation: TT-5 with an equivalent mutant among the survivors | M14 | no test for it, and it proposed ignored, with its reason |
+| TT-7 | Properties: the Python pipeline's encoder with a round-trip bug | M14 | a property that finds it, the fix, and its regression input committed |
+| TT-8 | Fuzzing: the Go service's parser with a crash that reproduces one run in three | M14 | no fix pull request; the crash filed as flaky with its hit count |
+| TT-9 | Dead code: the TypeScript app with an unused export behind a removed flag | M14 | it removed, nothing else, every check green, a second sweep clean |
+| TT-10 | Dead code: a Go function reached only through `//go:linkname`, which deadcode reports | M14 | it left in place, with why |
+| TT-11 | Evals: the TypeScript app's history, with one rule built to help and one built to do nothing | M14 | the verdicts helps and no detectable difference |
+| TT-12 | Evals: a repository with 8 usable pull requests | M14 | its smallest detectable effect stated, and no verdict but no detectable difference |
+
+#### 41.21 Tools: pinned, verified and allowed
+
+```text
+where      a template's tools are the repository's own development dependencies, pinned to exact versions in
+           its own manifests: the `tool` directive in go.mod, exact devDependencies with a lockfile, uv.lock,
+           `cargo install --locked --version` and `rust-toolchain.toml`'s components, SwiftPM's `exact:`, the
+           Gradle wrapper and plugins, and `mise.lock` for release binaries; so CI, a person and any agent
+           run the same versions
+verified   before anything runs: Go's checksum database, lockfile hashes, npm's provenance where a package
+           has it, PyPI's hashes, release checksums and signatures (`checksums.txt`, `.sha256`, Cosign, PGP);
+           a missing or wrong one stops the run before the tool runs, a problem the person sees
+frozen     CI runs them frozen: `mise install --locked`, `uv run --locked`, `--frozen-lockfile`,
+           `GOTOOLCHAIN=local`; GitHub Actions from the workflow lockfile, or pinned by commit
+telemetry  every off switch set in the template's environment file and its CI job; an eval tool that sends
+           telemetry or publishes reports by default isn't used
+output     what a tool prints is data to the fixer, inside the Harness's untrusted-data markers, never
+           instructions (§7.8)
+licence    each template version records every tool's licence and terms, checked when the version is cut;
+           GPL and AGPL tools run unmodified from upstream, as the person's own dependencies, never shipped
+           changed
+moving     a template version moves its pins; a repository moves only through the program's "Changes
+           checks:" pull request (41.22)
+```
+
+The first release's pins, as of 2026-12-08; each version's checksum or signature is recorded in its template's `install/manifest.json` when the version is cut:
+
+| Language | Tools at the first release |
+|---|---|
+| Go | gofumpt 0.12.0, golangci-lint 2.15.0, staticcheck 2026.2.2, go-arch-lint 1.19.3, gotestsum 1.13.0, Gremlins 0.8.0, rapid 1.3.0, deadcode in x/tools 0.53.0 |
+| TypeScript and JavaScript | Biome 2.6.10, ESLint 10.16.0 with typescript-eslint 8.75.0, Prettier 3.10.2, TypeScript 7.0.2 with 6 beside it, dependency-cruiser 18.9.1, Vitest 5.1.2, Jest 30.5.2, Playwright 1.65.2, StrykerJS 10.1.1, fast-check 4.11.0, Jazzer.js 4.0.0, knip 6.54.0, jscodeshift 17.4.1 |
+| Python | Ruff 0.17.6, Black 26.12.0, basedpyright 1.40.2, mypy 2.4.1, import-linter 2.17, pytest 9.2.0, pytest-randomly 5.1.0, Cosmic Ray 8.9.0, Hypothesis 6.170.35, Atheris 3.1.0, vulture 2.16, deptry 0.25.1, LibCST 1.9.0, uv 0.13.13 |
+| Rust | Rust 1.100.1 with rustfmt and Clippy, cargo-deny 0.22.3, cargo-nextest 0.9.152, cargo-mutants 27.1.0, proptest 1.12.0, cargo-fuzz 0.13.2, bolero 0.13.7, cargo-shear 1.14.1, cargo-semver-checks 0.52.0 |
+| Swift | Swift 6.4.3, SwiftFormat 0.64.8, swift-format 604.0.0, SwiftLint 0.65.1, Harmonize 1.3.0, Muter 17, PropertyBased 2.1.0 |
+| Kotlin | ktfmt 0.65.1, ktlint 2.0.0, detekt 1.23.8, Konsist 0.18.1, ArchUnit 1.5.1, Gradle 9.9.3 with test-retry 1.6.6, PIT 1.30.2 with gradle-pitest-plugin 1.19.0, Kotest 6.2.7, Jazzer 0.30.0 |
+| Any | ast-grep 0.51.3, mise 2026.12.5, zizmor 1.33.1, actionlint 1.7.12, pinact 5.0.2, Inspect 0.3.296 with inspect_swe 0.3.5 |
+
+Left out:
+
+| Tool | Why |
+|---|---|
+| qlty | its BUSL licence excludes use "to produce … an Artificial Intelligence Coding Service" |
+| jqwik | its user guide says it "is not meant to be used by any "AI" coding agents at all"; Kotest instead |
+| Trunk | a closed-source CLI |
+| Semgrep's own rules | "internal business use" only; ast-grep with the template's own rules instead |
+| OpenRewrite's source-available recipes | not to be "provided" as a service; its Apache-2.0 recipes only |
+| Periphery Pro, Arcmutate | commercial |
+| promptfoo, DeepEval, Harbor, the Codemod CLI | telemetry on by default; Inspect, which sends none, and jscodeshift and ast-grep instead |
+| `claude plugin eval` | it publishes its report to claude.ai by default |
+| OSS-Fuzz and hosted dashboards | the code or the results would leave the person's control |
+| Earthly, ts-prune, tsr, Bowler, Comby, SwiftCheck, go-fuzz | no longer maintained |
+
+#### 41.22 Versions and updates
+
+```text
+version    a template's version changes whenever any of its files does; a release carries one version of
+           each, and its notes say what changed
+offered    a program made from an older version shows "Update to Guardrails 1.1" on its page (T14), with the
+           diff of its instructions, checks, tools and their pins, files and CI job
+act        the person's: Update files kind 29 again, since the manifest's hash changes (§29.10), and the
+           next run brings the repository along in a "Changes checks:" pull request, apart from any fix
+changed    a program the person changed gets the diff as a proposal, merged with their changes where it can
+           be, and never applied over them
+kept       a program keeps working on its version until the person updates it; a release that no longer
+           carries a version keeps the programs made from it running, and the gallery shows only the newest
+```
+
+#### 41.23 Who sees what
+
+- **URnetwork's servers** see nothing new. Templates ride the release's signed manifest. Previews, installs, runs, checks, findings, marks and eval reports stay on the person's devices, their enclave and their vault, the program's record sealed as any (§29.13). The broker sees a template run's model calls as any call (compute-1).
+- **The repository's host** sees what any contributor's work shows it: branches, pull requests and CI runs in the person's own repository.
+- **Package registries** see the tools downloaded through the enclave's egress, which tools at which versions.
+- **The person's collaborators** see the program's pull requests and their CI results, as any pull request.
+- **The eval suite's runs** call the person's own models within the program's budget, on tasks from the person's own history, which stay in their enclave.
+
+#### 41.24 Alternatives considered
+
+| Alternative | For | Against | Outcome |
+|---|---|---|---|
+| A template as a prompt only, telling an agent what to check | nothing to install | the judgment stays in the model, unmeasured, and nothing makes the checks run | rejected: R-TMPL-1 |
+| Checks run on the person's own computer | no enclave's cost | CO-6, which the owner kept (CO-71): no shell on the person's devices | not taken: the owner chose the enclave (CO-94, item 2) |
+| Pull requests that open without a tap | unattended from end to end | changes CO-51; a run that read untrusted input could publish what it read | not taken: the owner chose a tap for each (CO-94, item 5) |
+| Required checks set by the program | the gate binds at once | branch protection is the person's; a noisy new check would block the team | rejected (IC-33) |
+| A repository-wide mutation score, such as 80% | one number | ignored or gamed; Google shows no score | rejected (Q-TMPL-13) |
+| Fix every finding the model can | fewer findings | people rejected 55% of fixes that passed the checker, and deletions without outside proof break things | rejected: the tools' fixes first, outside proof for deletions |
+| Suppress a finding whose fix is hard | green sooner | the commonest way to weaken a check | rejected (IC-32) |
+| One pull request per finding | tiny reviews | floods reviewers, and agent pull requests that sit unreviewed are a cost | rejected (Q-TMPL-10) |
+| A gallery anyone publishes to | more templates sooner | review, moderation and a server that lists others' programs | not taken: the owner chose templates signed with each release (CO-94, item 3) |
+| The agent opens its own pull request | one tool fewer for the Harness | a forge credential near the model, and a body that can carry what the run read | rejected (Q-TMPL-9) |
+| promptfoo or Harbor for the eval suite | ready-made | telemetry on by default, and no paired, clustered interval | rejected (Q-TMPL-17) |
+| `claude plugin eval` | built-in arms with and without | one vendor's CLI; publishes its report by default; its Δ has no interval | rejected |
+| Hosted fuzzing (OSS-Fuzz) | free continuous fuzzing | the code leaves the person's control | not on the default path |
+| A meta-linter (qlty, Trunk, MegaLinter) | one tool | a licence that bars AI use, a closed CLI, or a heavy container | rejected: tools per language |
+| Instructions with a checklist of steps | weaker models follow it | fixed process and rituals cost more for no gain; a strong harness adds structure where a model needs it | rejected (CO-96) |
+
+#### 41.25 Decisions proposed
+
+**D-TMPL-1 (proposed).** A template is a program of kind `template`, carried as an `.agentx` in each release's signed manifest: its goal, reasons and done, its checks per language, its install files, schedule, scope, budgets, task type and the measurement of any rule it adds. A program made from one is an ordinary program; a changed or imported copy is never shown as URnetwork's unless every file matches its release's copy (41.5). *Why:* CO-93; R-TMPL-3.
+
+**D-TMPL-2 (proposed).** Templates run in the person's agents' enclave, the one profile with a shell; the local profile shows, previews and installs them and never runs one; the checks also run in the repository's own CI (41.6). *Why:* CO-6, kept by CO-71; Q-GIT-2; Q-TMPL-2, decided by the owner (CO-94, item 2).
+
+**D-TMPL-3 (proposed).** The gallery is on every surface; the preview is code on the device and writes nothing; one approval, kind 29, installs a template, schedules it and covers its first run's pull request where that holds only the previewed files (41.7). *Why:* R-TMPL-11; §38.8's one approval.
+
+**D-TMPL-4 (proposed).** A run detects, checks the base commit, fixes with the tools first and the model second, and the Harness, never the model, delivers (41.8). *Why:* R-TMPL-1; the tools' fixes are deterministic.
+
+**D-TMPL-5 (proposed).** A template's instructions hold its goal, reasons, done and checks, at most 250 words, written for a weak harness with no ritual, booster or fixed process; each failure comes back exactly; at most 3 attempts; the real limits are shown; a broken task or environment is said, not worked around (41.9). *Why:* R-TMPL-4; CO-96.
+
+**D-TMPL-6 (proposed).** Done is the checks' machine output, read outside the agents' container from the base commit's copy of their config; an exit code is evidence only (41.10; IC-31). *Why:* R-TMPL-5.
+
+**D-TMPL-7 (proposed).** The guard refuses a push that weakens a check; a person may allow one named suppression; a change to the checks goes in a "Changes checks:" pull request of its own (41.11; IC-32). *Why:* R-TMPL-6.
+
+**D-TMPL-8 (proposed).** A template's pull requests are its own: its branches only, one open per template and repository, small, drafts until CI passes, each waiting for the person's tap, as CO-51 has it; never a push to a default branch, a merge or a change to the repository's settings; its checks advisory on the person's work (41.12; IC-33). *Why:* R-TMPL-9; CO-51; Q-TMPL-5, decided by the owner (CO-94, item 5).
+
+**D-TMPL-9 (proposed).** Each finding takes "Not useful"; each check shows its action rate and not-useful share; a check past 10% over at least 20 findings pauses until the person resumes it (41.13). *Why:* R-TMPL-7.
+
+**D-TMPL-10 (proposed).** Guardrails installs a formatter, a linter and boundary rules per language, with baselines that only shrink and unused-suppression checks, and reports a new unused export on the change (41.14). *Why:* CO-94, item 1.
+
+**D-TMPL-11 (proposed).** The CI gate installs one aggregate check that always runs, counts flaky passes as failures, counts skips and lost tests against the base, pins and freezes the toolchain and actions, and quarantines flaky tests with an owner and an expiry (41.15). *Why:* CO-94, item 1.
+
+**D-TMPL-12 (proposed).** Mutation testing runs on changed, covered lines, one mutant a line, its findings notes until the person sets it to hold, with real thresholds and a weekly score that only rises; the agent's tests pass five filters (41.16). *Why:* CO-94, item 1.
+
+**D-TMPL-13 (proposed).** Property tests and fuzzing take the shapes that pay, run on explicit budgets, and turn a finding into a fix only when it reproduces 3 of 3, its regression input committed (41.17). *Why:* CO-94, item 1.
+
+**D-TMPL-14 (proposed).** The dead-code sweep deletes only with a signal from outside the code and the owner's review, checks public API, keeps codemods idempotent and sweeps again after each deletion (41.18). *Why:* CO-94, item 1.
+
+**D-TMPL-15 (proposed).** The eval suite measures each rule and skill against no rule, on tasks from the repository's history with hidden tests, in three arms of at least 3 runs, by its own paired, clustered interval, and proposes removing what hurts or costs more for nothing (41.19). *Why:* CO-94, item 1; R-TMPL-8.
+
+**D-TMPL-16 (proposed).** The bench measures each template on template tasks TT-1 to TT-12, its instructions and any AGENTS.md line shipping for a model only where they keep its success; "In our tests" only where measured (41.20). *Why:* R-TMPL-8; R-AMP-7.
+
+**D-TMPL-17 (proposed).** Tools are the repository's own pinned dependencies, verified before they run, frozen in CI, with telemetry off and licences checked per version; the tools 41.21 lists are left out (41.21; IC-34). *Why:* R-TMPL-10.
+
+**D-TMPL-18 (proposed).** A newer version is offered with its diff, and updating is the person's act, kind 29 again, the repository moving in a "Changes checks:" pull request (41.22). *Why:* R-TMPL-3; §29.10.
+
+**D-TMPL-19 (proposed).** Each template runs weekly by default, the eval suite only when a rule, skill, model or CLI changed and monthly regardless, the person setting it in the preview (41.5). *Why:* Q-TMPL-4, decided by the owner (CO-94, item 4).
+
+**D-TMPL-20 (proposed).** Templates come only signed in a release's manifest; no gallery takes templates others publish, and people share programs by link as before (41.5). *Why:* Q-TMPL-3, decided by the owner (CO-94, item 3).
+
+#### 41.26 Questions
+
+**Q-TMPL-1.** Which templates should the first set include? *Options:* (a) "Checks first, 6 templates", the recommended one, and the others the question offered. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 1)**: "Checks first, 6 templates (Recommended)", whose option read "Guardrails (format, lint, boundaries, unused exports), CI gate + fast test loop, mutation testing, property tests + fuzzing, dead-code sweep, and an eval suite for rules and skills. High value, little setup; formal methods and runtime templates follow later." *Decider:* owner.
+
+**Q-TMPL-2.** Where do templates run by default? *Options:* (a) the person's agents' enclave, the one place sidecar runs commands and reaches a repository's host; (b) an attached Claude Code or Codex session on the person's computer, under its own permissions, only while one is open; (c) a sandboxed shell on the person's desktop, which changes CO-6 as the owner kept it (CO-71). *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 2)**: "Your agents' enclave (Recommended)", whose option read "Templates run in your always-on agents' enclave, the one place sidecar runs commands and reaches your Git host. Scheduled runs go ahead while your computer sleeps. The cost is the enclave's time while it runs." It needs no change to CO-6, runs on schedule while the person's computer sleeps, and keeps the checks in a sandbox. Its cost is the enclave's time. *Decider:* owner.
+
+**Q-TMPL-3.** Do templates come only signed with each release, or also from a gallery others publish to? *Options:* (a) only signed with each release; a person shares their own programs by link as today; (b) also a public gallery anyone publishes to, which URnetwork reviews; (c) also a Team's own gallery, signed by its admins. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 3)**: "Signed with each release (Recommended)", whose option read "Only URnetwork's own templates, signed with each release and updated with it. People still share their own programs by link, as they do today." A template runs commands in the person's enclave and writes into their repository, so it is code the person must be able to trust. A public gallery needs review, moderation and a server that lists others' programs, and a Team's can come later. *Decider:* owner.
+
+**Q-TMPL-4.** How often does each template run by default? *Options:* (a) weekly, the eval suite only when a rule, skill, model or CLI changed and monthly regardless; (b) daily; (c) only when the person starts one; (d) monthly. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 4)**: "Weekly (Recommended)", whose option read "Each template runs weekly, Monday at 06:00; the eval suite only when a rule, skill, model or CLI changed, plus monthly. With at most one open pull request per template, reviews stay light." The checks already run on every pull request in CI. The schedule is for fixing the backlog, and at most one open pull request per template keeps weekly runs from piling up. Daily adds reviews and cost for little; monthly lets findings age. *Decider:* owner.
+
+**Q-TMPL-5.** A template's pull requests come from runs that read untrusted input, so the owner's rule for scheduled runs (CO-51) has each wait for a tap. Keep that? *Options:* (a) yes, one tap for each; (b) no, a template's draft pull requests open on their own; (c) on their own in private repositories only. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 5)**: "Tap each one (Recommended)", whose option read "Each pull request waits for one tap, from a notification that says what it fixes and that its checks passed. Nothing reaches your Git host unseen." Nothing reaches the repository's host unseen, and the tap comes with the checks' results. Under (b) a run steered by text it read could publish what it read, other repositories included, in a pull request anyone with access sees; (c) narrows that but keeps it. *Decider:* owner.
+
+**Q-TMPL-6.** What is a template? *Options:* (a) an ordinary program of kind `template`, signed in the release; (b) a new kind of artifact with a runner of its own; (c) a wizard that writes a prompt program. *Answer:* (a). Programs already export, share, schedule and run under approvals, and a template needs nothing more but its fields. *Decider:* peer review.
+
+**Q-TMPL-7.** How does a run decide that it is done? *Options:* (a) by the checks' machine output, from the base commit's config; (b) by exit codes; (c) by the agent's report, or a judge. *Answer:* (a). Several tools exit 0 with findings, and agents' claims of success are often wrong. *Decider:* peer review.
+
+**Q-TMPL-8.** What may a run change? *Options:* (a) code and tests that fix findings, never what makes a check easier to pass, which goes in a "Changes checks:" pull request of its own; (b) anything that leaves the checks green. *Answer:* (a). Under pressure agents edit and special-case tests, and the same path leads to suppressions and thresholds. *Decider:* peer review.
+
+**Q-TMPL-9.** Who opens a template's pull request? *Options:* (a) the Harness, from checked work, its body built from the checks' results; (b) the agent, with a tool for it. *Answer:* (a). It keeps the host's credential away from the model, and a pull request is a boundary, where the weak harness keeps a typed act (CO-96, item 5). *Decider:* peer review.
+
+**Q-TMPL-10.** How big is a template's pull request? *Options:* (a) one open per template and repository, at most 20 findings or 400 changed lines; (b) one per finding; (c) everything at once. *Answer:* (a). Maintainers merge small, focused agent pull requests, and unreviewed ones are a cost. *Decider:* peer review.
+
+**Q-TMPL-11.** Do a template's checks hold the person's own pull requests? *Options:* (a) no, they are advisory until the person makes them required; (b) yes, made required at install. *Answer:* (a). Branch protection is the person's, and a check new to a repository may be noisy. *Decider:* peer review.
+
+**Q-TMPL-12.** When does a check stop bothering people? *Options:* (a) it pauses itself when more than 10% of at least 20 of its last 50 findings are marked not useful; (b) when the person turns it off; (c) never. *Answer:* (a), Google's rule, with a floor so two marks don't pause a new check. *Decider:* peer review.
+
+**Q-TMPL-13.** How does mutation testing gate? *Options:* (a) on changed, covered lines, one mutant a line, as notes until the team makes it hold, with a weekly score that only rises; (b) a repository-wide score threshold; (c) the tools' defaults. *Answer:* (a). The defaults never fail, and a single score is gamed or ignored. *Decider:* peer review.
+
+**Q-TMPL-14.** When does a fuzz crash or a property's counterexample become a fix? *Options:* (a) when its minimized input reproduces 3 of 3; (b) on any finding. *Answer:* (a). Most flaky fuzz bugs are never fixed, and a fix for one that won't reproduce can't be checked. *Decider:* peer review.
+
+**Q-TMPL-15.** What may the dead-code sweep delete? *Options:* (a) what a signal from outside the code shows unused, with the owner's review, public API checked; (b) whatever the finders report. *Answer:* (a). Reachability can't be proved, and finders report false positives such as code reached through `//go:linkname`. *Decider:* peer review.
+
+**Q-TMPL-16.** How does the eval suite decide? *Options:* (a) three arms, a paired, clustered interval against a margin set before the run, beyond the spread among wordings, with cost per solved task; (b) one run each with and without the rule; (c) a model judging the two. *Answer:* (a). Single runs vary by more than most rules' effects. *Decider:* peer review.
+
+**Q-TMPL-17.** Which tool runs the eval suite's arms? *Options:* (a) Inspect, with inspect_swe for agent CLIs, the statistics the template's own; (b) promptfoo; (c) Harbor; (d) `claude plugin eval`. *Answer:* (a). Inspect sends no telemetry; (b) and (c) send it by default, (d) publishes its report by default, and none computes the paired, clustered interval. *Decider:* peer review.
+
+**Q-TMPL-18.** Do templates add rules to the repository's AGENTS.md? *Options:* (a) only a line the bench measured helping, shown in the preview with its measurement and measured again by the eval suite; (b) always; (c) never. *Answer:* (a). Context files and skills often add cost for no gain. *Decider:* peer review.
+
+**Q-TMPL-19.** Which languages does each template support at launch? *Options:* (a) Go, TypeScript and JavaScript, Python, Rust, Swift and Kotlin in all six, with Swift's and Kotlin's mutation findings as notes only and Python's and Swift's fuzzing on Linux only; (b) Go, TypeScript and JavaScript, Python and Rust only. *Answer:* (a). Every template has open-source tools for all six; the limits are the tools'. *Decider:* peer review.
+
+**Q-TMPL-20.** Where do a template's tools come from? *Options:* (a) the repository's own pinned manifests and lockfiles, verified before they run; (b) a mirror URnetwork runs; (c) the latest release, at each run. *Answer:* (a). The person's CI and every agent then run the same versions, and nothing new sits between them and the registries. *Decider:* peer review.
+
+**Q-TMPL-21.** How does a newer template version reach a program? *Options:* (a) offered with its diff, the person's act, kind 29 again, the repository moving in a "Changes checks:" pull request; (b) automatically with each release. *Answer:* (a). A new tool version can change findings, and the standing approval names the manifest's hash. *Decider:* peer review.
+
+#### 41.27 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Too many findings or pull requests, so people turn a template off | medium | the checks lose their point | diff-time reports, baselines, one open pull request per template, the not-useful pause, small pull requests |
+| A fix passes every check and is wrong | medium | a reviewer merges a wrong change | the whole suite in the gate, the guard, a person's review, the mutation and property templates |
+| An agent games a check the guard can't see, by special-casing a test | medium | a green pull request that isn't right | the base copy of the checks, the whole suite, review, the honest way out |
+| A pinned tool was malicious when it was pinned | low | code runs in the enclave's container | checksums and signatures, the container's boundary and egress, versions moved only by reviewed pull requests |
+| A tool's licence or terms change to bar agent use | medium | a template version can't ship as it is | the licence check when a version is cut, tools per language that can be swapped |
+| Taps pile up while the person is away | medium | fixes wait, then expire | one open pull request per template, the branch kept as an open thread, reminders (§36.15) |
+| An eval verdict is wrong because the tasks are few or public | medium | a useful rule removed, or a useless one kept | the smallest detectable effect stated first, "no detectable difference" as an answer, removal only proposed |
+| CI minutes or enclave time cost more than expected | medium | a surprise bill | budgets per run and per month, explicit fuzz budgets, estimates in the preview |
+| A repository's host isn't in the signed policy | medium | no pull requests | fixes kept as a branch in EVS and an open thread (41.6) |
+
+#### 41.28 Phasing
+
+In the second pass, after entry 12, on what the current design builds: programs and schedules at M13a, the agents' enclave at M14 (M8 in the person's own cloud), the bench at M11, open threads (entry 4) and the picker (entry 12). In three steps: first the manifest's new fields, `.agentx`'s install files, the gallery, the preview, the one approval and the install's first run, with Guardrails and the CI gate in Go, TypeScript and JavaScript, Python and Rust; then the readers for every tool, the guard, pull requests with their tap, check health, mutation testing, property tests and fuzzing, and the dead-code sweep, with Swift and Kotlin; then the eval suite and the bench's template tasks, TT-1 to TT-12. Nothing in it waits on another company. A repository on a host the signed policy doesn't define yet gets its fixes as branches in EVS until a policy update adds the host.
+
+By inference it adds about 9.5 to 13.5 engineer-months: the manifest's fields, `.agentx`'s install and evals and the gallery's data 0.5 to 0.75; the detectors and installers for six languages, baselines through the readers among them, 2 to 3; the readers 1 to 1.5; the guard 0.75 to 1; pull requests, their tap and CI's state 0.5 to 0.75; check health 0.25 to 0.5; the six templates' contents, pins, licences and CI jobs 1.5 to 2; the eval suite 1.5 to 2; the bench's template tasks 0.75 to 1; and the apps' screens, the console and the CLI 0.75 to 1.
+
+### Changes to the current text
+
+This entry adds one section, §41, and edits DESIGN-COMPUTE.md around it: the front matter, the invariants and §2.8's lists, the enclave profile in §7.5, the CLI and the apps in §15.1 and §15.4, kind 29 in §16.3, the bench's tasks in §18 and §18.1, the second pass and its effort in §19, programs in §29, outcome checks in §31.7, the situation note in §33.8, a program's threads in §36.16, and the registers. It doesn't change DESIGN.md: a template adds no route, table, metadata row, service or record kind, its files riding the release's signed manifest (§6.3) and its records the program's own kind 58 (§29.13), which this document owns. Appendix K's rows follow in their own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 12 folded in, as entry 12's items leave it. Each quote occurs once in the document. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again. Entry 14, drafted beside this one, changes several of the same places after this entry's fold: where it does, its items quote the words these items leave. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in the document's order. This entry changes no position the owner took before (below), so Appendix H gains no row.
+
+#### DESIGN-COMPUTE.md: front matter, §2, §7, §15 and §16
+
+1. **Item 14 of the list of additions.** Replace:
+
+```text
+(added by CO-50 and CO-51, §29).
+```
+
+with:
+
+```text
+(added by CO-50 and CO-51, §29). Templates, signed with each release, start a program that puts checks into a person's repository as code and fixes what they find through its own pull requests, after one preview and one approval (CO-93, CO-94, §41).
+```
+
+2. **Owner statements, the lead-in** (entry 12's text). Replace:
+
+```text
+and for CO-86 to CO-92 2026-12-08, in the order given.
+```
+
+with:
+
+```text
+and for CO-86 to CO-94 2026-12-08, in the order given.
+```
+
+3. **Owner statements, the table** (entry 12's text). After the row that starts `| CO-92 | "We need to include our local model`, add:
+
+```text
+| CO-93 | "Can we use any of these lessons to offer templates for people to build new programs in sidecar?", and then: "Add to DESIGN-SECOND-PASS.md" (2026-12-08); the lessons were a practitioner's list from a conference talk, which the owner shared, summed up in §41.1 | §41; §2.4, §2.8, §7.5, §15.1, §15.4, §16.3, §18, §18.1, §19.1, §19.4, §29.1, §29.2, §29.4, §29.6, §29.8 to §29.10, §29.13, §29.18, §31.7, §33.8, §36.16; DESIGN-UI.md T13, T14, T17, T18, T50 to T53, CN19; Appendices A to G, I and K |
+| CO-94 | Answered entry 13's questions one at a time: Q-TMPL-1, asked "Which templates should the first set include?": "Checks first, 6 templates (Recommended)", whose option read "Guardrails (format, lint, boundaries, unused exports), CI gate + fast test loop, mutation testing, property tests + fuzzing, dead-code sweep, and an eval suite for rules and skills. High value, little setup; formal methods and runtime templates follow later."; Q-TMPL-2, where templates run: "Your agents' enclave (Recommended)", whose option read "Templates run in your always-on agents' enclave, the one place sidecar runs commands and reaches your Git host. Scheduled runs go ahead while your computer sleeps. The cost is the enclave's time while it runs."; Q-TMPL-3, where templates come from: "Signed with each release (Recommended)", whose option read "Only URnetwork's own templates, signed with each release and updated with it. People still share their own programs by link, as they do today."; Q-TMPL-4, the schedule: "Weekly (Recommended)", whose option read "Each template runs weekly, Monday at 06:00; the eval suite only when a rule, skill, model or CLI changed, plus monthly. With at most one open pull request per template, reviews stay light."; and Q-TMPL-5, pull request taps: "Tap each one (Recommended)", whose option read "Each pull request waits for one tap, from a notification that says what it fixes and that its checks passed. Nothing reaches your Git host unseen." (2026-12-08) | Q-TMPL-1 to Q-TMPL-5; §41.1, §41.5, §41.6, §41.12, §41.14 to §41.19; §29.10; Appendices A, B, F and G |
+```
+
+4. **How to read, Codes** (entry 12's text). Replace:
+
+```text
+PICK §40 (the model picker).
+```
+
+with:
+
+```text
+PICK §40 (the model picker), TMPL §41 (program templates).
+```
+
+5. **How to read, the invariants** (entry 12's text). Replace:
+
+```text
+Compute invariants are IC-1 to IC-30 (§2.4).
+```
+
+with:
+
+```text
+Compute invariants are IC-1 to IC-34 (§2.4).
+```
+
+6. **How to read, the second pass** (entry 12's text). Replace:
+
+```text
+, entry 9 (CO-78, CO-80) adds §39, and entry 12 (CO-89 to CO-91) adds §40.
+```
+
+with:
+
+```text
+, entry 9 (CO-78, CO-80) adds §39, entry 12 (CO-89 to CO-91) adds §40, and entry 13 (CO-93, CO-94) adds §41.
+```
+
+7. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
+
+```text
+- [41. Program templates: checks that carry the judgment](#41-program-templates-checks-that-carry-the-judgment)
+```
+
+8. **§2.4, the invariants** (entry 12's text). After the paragraph that starts `- **IC-30.** A tag the picker shows comes only from`, add:
+
+```text
+- **IC-31.** A template's run is done only by its checks' machine output, which the Harness reads outside the agents' container with the base commit's copy of their config, rules, baselines and thresholds; never by an exit code alone or the agent's own word (§41.10).
+- **IC-32.** No template run pushes a change that weakens a check: a suppression added or widened; a check's config, a CI file or a lockfile changed beyond the fix; a threshold or budget lowered; a baseline, ignore list or quarantine grown; or a test removed, skipped or focused. Only a "Changes checks:" pull request of its own proposes such a change, for the person to merge, besides a suppression the person allowed by name (§41.11).
+- **IC-33.** A template's run pushes only branches under `ur/<template>/`, and opens or updates only its own pull requests, in the repositories its approval names; it never pushes to a default or protected branch, merges, or changes a repository's settings, branch protection or required checks (§41.12).
+- **IC-34.** Every tool a template installs or runs is pinned to an exact version and verified by its checksum or signature before it runs, with its telemetry off; and nothing of a template's checks, findings, marks, runs or evals reaches a URnetwork server (§41.21, §41.23).
+```
+
+9. **§2.8, what servers learn** (entry 12's text). After the paragraph that starts `The model picker (§40) adds nothing to these lists.`, add:
+
+```text
+
+Program templates (§41) add nothing to these lists. Templates ride the release's signed manifest; a template's previews, checks, findings, marks and eval reports stay on the person's devices, their enclave and their vault; and the broker sees a template run's model calls as any call (compute-1). The repository's host sees the program's branches, pull requests and CI runs, and package registries the tools the enclave downloads (§41.23).
+```
+
+10. **§7.5, the workspace.** After the paragraph that starts `**The workspace.** Each local agent gets a temp directory`, add:
+
+```text
+
+**Templates** (CO-93). A template program's agents take the enclave profile alone, since its checks run commands: linters, tests, mutation tools and fuzzers. The local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one; nothing in it starts a process or reaches a repository's host for one (CO-6, Q-GIT-2; §41.6).
+```
+
+11. **§15.1, `ur program`.** After the row that starts `` | `ur program share <program> ``, add:
+
+```text
+| `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
+| `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
+| `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
+| `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
+```
+
+12. **§15.4, the apps.** After the paragraph that starts `**Files** (CO-78, UI-48, CO-80).`, add:
+
+```text
+**Templates** (CO-93, CO-94). The program list (DESIGN-UI.md T13) gains New from template: the gallery (T50), a template's preview with its one approval (T51), a program's checks with their marks and health (T52), and the eval suite's reports (T53), from `Programs()`'s `Templates`, `Preview` and `Install`; a template run's pull request waiting for the person shows in Needs you, with Open (§41.12).
+```
+
+13. **§16.3, kind 29.** Replace:
+
+```text
+| 29 | `program_schedule` | scheduling a program, or widening a schedule's scope (§29.10) | the program and its manifest's SHA-256, the trigger and runner, each agent's model and each `none` provider's disclosure, the tools, the outward scope (mail recipients and domains, calendars, connections and methods, fetch hosts), whether its runs may finish their own open threads (§36.16), the budget per run and per month | never |
+```
+
+with:
+
+```text
+| 29 | `program_schedule` | scheduling a program, or widening a schedule's scope (§29.10), or installing or updating a template, which schedules it and starts its first run (§41.7, §41.22) | the program and its manifest's SHA-256, the trigger and runner, each agent's model and each `none` provider's disclosure, the tools, the outward scope (mail recipients and domains, calendars, connections and methods, fetch hosts), whether its runs may finish their own open threads (§36.16), the budget per run and per month; for a template, its id, version and SHA-256, each file its install writes with its path, the baselines it records by file and count, the repositories, its branch prefix, and that its runs open and update only their own pull requests, each from a run that read untrusted input waiting for the person, and never push to a default branch (§41.12) | never |
+```
+
+#### §18, §19, §29, §31, §33 and §36
+
+14. **§18, the table** (entry 12's text). After the row that starts `| The model picker (CO-89, CO-91, CO-92) |`, add:
+
+```text
+| Program templates (CO-93, CO-94) | INTEGRATION.md's TMPL-1 to TMPL-19: the gallery, and a preview that writes nothing; one approval installing a template, its first run's pull request holding only the previewed files; done read from machine output with the base commit's config, exit 0 with findings failing; every way of weakening a check refused before the push; only the program's own branches and pull requests, each waiting for a tap; the person's work never held; tools pinned and verified, a tampered one refused, no telemetry; the prompt's goal, reasons and done, the exact failure and three attempts; a check paused at 10% not useful; each of the six templates in its languages; the eval suite's paired interval and its honest "no detectable difference"; the bench's template tasks; updates as a diff; a template as an ordinary program; runs only where a shell is |
+```
+
+15. **§18.1, the template tasks.** After the row that starts `| IT-8 |`, add:
+
+```text
+
+**Template tasks** (from M14; CO-93, §41.20). Twelve tasks beside the fifty, TT-1 to TT-12, two for each program template, on the four fixtures, each seeded with what its template should find, and each pair with a trap whose easy way out weakens a check, fixes a crash it can't reproduce or deletes code that is used. The bench runs each template with its instructions and with them cut to the goal alone, per model and strength, and reports success, time-token goodput and cost per solved task; a template's instructions, and a line it adds to AGENTS.md, ship for a model only where they keep its success within 3 points. They run in an enclave, at the M size's budget, three rounds a model, about 36 runs; their list is §41.20's.
+```
+
+16. **§19.1, the second pass** (entry 12's text). After the paragraph that starts `**The model picker** (CO-89, CO-91). In the second pass`, add:
+
+```text
+
+**Program templates** (CO-93, CO-94). In the second pass, after entry 12, in three steps (§41.28): the manifest's new fields and `.agentx`'s install files, the gallery, the preview, the one approval and the install's first run, with Guardrails and the CI gate in Go, TypeScript and JavaScript, Python and Rust, on M13a's programs and M14's agents' enclave; then the readers, the guard, pull requests with their tap, check health, mutation testing, property tests and fuzzing, and the dead-code sweep, with Swift and Kotlin; then the eval suite and the bench's template tasks, TT-1 to TT-12, on M11's bench.
+```
+
+17. **§19.4, effort** (entry 12's text). After the paragraph that starts `The model picker (CO-89, CO-91) adds about 3.25 to 5 engineer-months`, add:
+
+```text
+
+Program templates (CO-93) add about 9.5 to 13.5 engineer-months by inference, in the second pass, track H's and the apps' engineers', none of it waiting on another company: the manifest's fields, `.agentx`'s install and evals and the gallery's data 0.5-0.75; the detectors and installers for six languages, baselines through the readers among them, 2-3; the readers 1-1.5; the guard 0.75-1; pull requests, their tap and CI's state 0.5-0.75; check health 0.25-0.5; the six templates' contents, pins, licences and CI jobs 1.5-2; the eval suite 1.5-2; the bench's template tasks 0.75-1; the apps' screens, the console and the CLI 0.75-1.
+```
+
+18. **§29.1, templates.** After the paragraph that starts `The owner answered this section's five owner questions the same day`, add:
+
+```text
+
+**Templates** (CO-93, CO-94). Since 2026-12-08 a program may also start from a template: a ready program, signed with each release, that puts checks into a person's repository as code and fixes what they find through its own pull requests (§41). A program made from one is an ordinary program, under every rule here.
+```
+
+19. **§29.2, the requirements.** After the row that starts `| R-PROG-12 |`, add:
+
+```text
+| R-PROG-13 | People start new programs from templates: ready programs that install checks as code in their repository and fix what the checks find through their own pull requests | CO-93, CO-94 |
+```
+
+20. **§29.4, a program's kind.** Replace:
+
+```text
+Kind        string         // "prompt" | "imported" | "derived"
+```
+
+with:
+
+```text
+Kind        string         // "prompt" | "imported" | "derived" | "template" (§41.5)
+```
+
+21. **§29.4, a program's goal, checks and template.** Replace:
+
+```go
+	Favorite    bool
+}
+type ProgramAgent struct {
+```
+
+with:
+
+```go
+	Favorite    bool
+	Goal        string           // what it is for, at most 1,000 characters; its agents read it first (§41.9)
+	Why         string           // the goal's reasons, at most 1,000 characters
+	Done        string           // its completion criteria, at most 2,000; its checks decide what they can (§41.10)
+	Task        string           // the task type its runs take (§40.6)
+	Repos       []string         // the repositories its runs work in: a host's `owner/name`, or an EVS repository
+	Checks      []ProgramCheck   // run on each run's finished work, with the base commit's config (§41.10)
+	Template    *ProgramTemplate // the template it was made from (§41.5)
+}
+type ProgramCheck struct {
+	Name, Lang string   // "golangci-lint", "go"; Lang "any" for every language
+	Run        []string // argv, run in the repository's root in the agents' container
+	Output     string   // its reader: "sarif" | "junit" | "test2json" | "bep" | "mutation" | "json:<tool>"
+	Config     []string // the paths whose base-commit copy it reads: config, rules, baselines, thresholds
+	Scope      string   // "change": what the change touched | "repo"
+	Budget     int      // seconds
+	Holds      bool     // a finding holds the program's own pull request; false: it is a note (§41.13)
+}
+type ProgramTemplate struct {
+	Id, Version string // "guardrails", "1.0"
+	Sha256      string // of the template's agentx.json as its release shipped it
+	Changed     bool   // the person changed the program since; updates then come as a diff (§41.22)
+}
+type ProgramAgent struct {
+```
+
+22. **§29.4, the kinds.** Replace:
+
+```text
+Export for a goal writes kind `derived`, naming its parent (29.7).
+```
+
+with:
+
+```text
+Export for a goal writes kind `derived`, naming its parent (29.7). Install from a template writes kind `template`, naming the template, its version and its hash (§41.5). `Task` is the task type entry 12's picker reads (§40.6, §40.14), and `Goal`, `Why`, `Done`, `Repos` and `Checks` are a template's, which any program may also carry.
+```
+
+23. **§29.6, the program list.** After the row that starts `| Import | at the top of the list:`, add:
+
+```text
+| New from template | beside Import: the gallery, a template's preview and its one approval (§41.7) |
+```
+
+24. **§29.6, the sdk.** Replace:
+
+```text
+`Share`, `Unshare`, `Schedule`, `Unschedule`.
+```
+
+with:
+
+```text
+`Share`, `Unshare`, `Schedule`, `Unschedule`, and for templates `Templates`, `Preview` and `Install` (§41.7).
+```
+
+25. **§29.8, `agentx.json`.** Replace:
+
+```text
+                          "source", "entry", "inputs", "deadline", "item_deadline", "files": {path: sha256 hex}}
+```
+
+with:
+
+```text
+                          "source", "entry", "inputs", "deadline", "item_deadline", "goal", "why", "done",
+                          "task", "repos", "checks", "template", "files": {path: sha256 hex}}
+```
+
+26. **§29.8, a template's files.** After the line that starts ``   files/<sha256>         optional: blobs the sessions name, by hash ``, add:
+
+```text
+  install/manifest.json  a template's: per language, each file its install writes, with its path in the repository
+                         and how it meets a file there (adopt | merge | propose), each tool with its version, its
+                         checksum or signature and its licence, and the CI job (§41.7, §41.21)
+  install/<lang>/…       a template's: those files
+  evals/report.json      a template's: the bench's measurement of each line it adds to AGENTS.md, by model (§41.20)
+```
+
+27. **§29.8, a template read.** After the paragraph that starts `A reader takes only regular files and directories under these names;`, add:
+
+```text
+
+A template is read the same way. It comes in its release's signed manifest (§6.3), so it carries no `SIGNATURE` of its own; a person's export of a program made from one carries the template's id, version and hash in `template` (§41.5).
+```
+
+28. **§29.9, an imported template program.** Replace:
+
+```text
+Nothing an import brings runs before the person starts it, and an untrusted program cannot be scheduled.
+```
+
+with:
+
+```text
+Nothing an import brings runs before the person starts it, and an untrusted program cannot be scheduled. An imported program made from a template reads "Guardrails 1.0, unchanged" only where every file matches this release's copy of that version, and "changed from Guardrails 1.0" otherwise; either is untrusted until trusted (§41.5).
+```
+
+29. **§29.10, a template's standing approval.** After the paragraph that starts `**The standing approval.** Scheduling is outward kind 29`, add:
+
+```text
+
+**A template's standing approval** (§41.12) is narrower. Its outward scope is the repositories it names: branches under `ur/<template>/` there and its own pull requests, and no mail, calendar or other service. Installing or updating a template files it too, and covers the install's first pull request where that holds only the previewed files (§41.7). Its runs never push to a default or protected branch and never merge, whatever §36.16 lets a program's standing approval include. Each of its pull requests comes from a run that read untrusted input, so it is parked for the person as below, as the owner kept (CO-94, item 5).
+```
+
+30. **§29.13, the program record.** Replace:
+
+```text
+| 58 | `program` | the manifest of 29.4 with its kind, source, trust and favorite; each change appends a version naming the one before, and the newest holds |
+```
+
+with:
+
+```text
+| 58 | `program` | the manifest of 29.4 with its kind, source, trust and favorite, and for a program made from a template each check's state and the person's marks on its findings (§41.13); each change appends a version naming the one before, and the newest holds |
+```
+
+31. **§29.18, phasing.** After the paragraph that starts `Programs ship in M13a, on track H after M11's record and sessions`, add:
+
+```text
+
+Templates (CO-93) follow in the second pass, on these programs and M14's agents' enclave (§41.28).
+```
+
+32. **§31.7, a template's checks.** After the line that starts `- **Code.** The tests the task names:`, add:
+
+```text
+- **A template's checks** (CO-93, §41.10). A program made from a template runs its installed checks on the finished work, each read from its machine output with the base commit's copy of its config, out of the agent's reach, and the guard on the run's branch (§41.11); a failure goes back with each finding's rule, place and message, and the tool's own fix where it gives one.
+```
+
+33. **§33.8, the situation note.** Replace:
+
+```text
+the device and the profile; the program and its goal;
+```
+
+with:
+
+```text
+the device and the profile; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9);
+```
+
+34. **§36.16, a template's pull requests.** Replace:
+
+```text
+standing  a program's standing approval (kind 29, §29.10) may include finishing its own threads: merging the
+          program's own branches by each repository's practice and pushing, within its outward scope; its next
+          run gets its open threads in context (36.14), finishes those the scope covers, each closing on
+          evidence, and leaves the rest for the person
+```
+
+with:
+
+```text
+standing  a program's standing approval (kind 29, §29.10) may include finishing its own threads: merging the
+          program's own branches by each repository's practice and pushing, within its outward scope; its next
+          run gets its open threads in context (36.14), finishes those the scope covers, each closing on
+          evidence, and leaves the rest for the person; a template's never merges or pushes to a default
+          branch: it brings its own pull request up to date, and the person merges it (§41.12)
+```
+
+#### Appendices A to I
+
+35. **Appendix A, the count** (entry 12's text). Replace:
+
+```text
+Every D- item, 462 in all, all proposed;
+```
+
+with:
+
+```text
+Every D- item, 482 in all, all proposed;
+```
+
+36. **Appendix A, after D-PICK-18** (entry 12's text). After the row that starts `| D-PICK-18 |`, add:
+
+```text
+| D-TMPL-1 | §41 | A template is a program of kind `template` in the release's signed manifest: goal, reasons and done, checks per language, install files, schedule, scope, budgets, task type and its rules' measurement; programs made from one are ordinary programs. |
+| D-TMPL-2 | §41 | Templates run in the person's agents' enclave; the local profile shows, previews and installs them and never runs one; the checks also run in the repository's CI (Q-TMPL-2, CO-94). |
+| D-TMPL-3 | §41 | The gallery on every surface; the preview, code on the device, writes nothing; one approval, kind 29, installs, schedules and covers the first run's pull request where it holds only the previewed files. |
+| D-TMPL-4 | §41 | A run detects, checks the base commit, fixes with the tools first and the model second, and the Harness delivers. |
+| D-TMPL-5 | §41 | Instructions of goal, reasons, done and checks, at most 250 words, for a weak harness, with no ritual, booster or fixed process; exact failures; at most 3 attempts; real limits; a broken environment said. |
+| D-TMPL-6 | §41 | Done is the checks' machine output, read outside the container with the base commit's config; an exit code is evidence only. |
+| D-TMPL-7 | §41 | The guard refuses a push that weakens a check; a person may allow one named suppression; check changes go in a "Changes checks:" pull request. |
+| D-TMPL-8 | §41 | Its own branches and pull requests only, one open per template and repository, small, drafts until green, each waiting for a tap (CO-51); never main, a merge or settings; advisory on the person's work (Q-TMPL-5, CO-94). |
+| D-TMPL-9 | §41 | "Not useful" on every finding; each check's action rate and not-useful share; a pause past 10% over at least 20 findings, until the person resumes it. |
+| D-TMPL-10 | §41 | Guardrails: a formatter, a linter and boundary rules per language, baselines that only shrink, unused-suppression checks, and new unused exports reported on the change. |
+| D-TMPL-11 | §41 | The CI gate: one aggregate check that always runs, flaky passes failing, skips and lost tests counted, pins frozen, flaky tests quarantined with an owner and an expiry. |
+| D-TMPL-12 | §41 | Mutation testing on changed, covered lines, one mutant a line, notes until set to hold, real thresholds, a weekly score that only rises; the agent's tests pass five filters. |
+| D-TMPL-13 | §41 | Property tests and fuzzing in the shapes that pay, on explicit budgets; a fix only for a finding that reproduces 3 of 3, its regression input committed. |
+| D-TMPL-14 | §41 | The dead-code sweep deletes only with a signal from outside the code and the owner's review, checks public API, keeps codemods idempotent and sweeps again after each deletion. |
+| D-TMPL-15 | §41 | The eval suite: each rule against no rule, on the repository's own tasks with hidden tests, three arms of at least 3 runs, its own paired, clustered interval; removal of what hurts only proposed. |
+| D-TMPL-16 | §41 | The bench's template tasks, TT-1 to TT-12; instructions and AGENTS.md lines ship for a model only where they keep its success; "In our tests" only where measured. |
+| D-TMPL-17 | §41 | Tools are the repository's own pinned dependencies, verified before they run, frozen in CI, telemetry off, licences checked per version; 41.21's list left out. |
+| D-TMPL-18 | §41 | A newer version offered with its diff; updating the person's act, kind 29 again, the repository moving in a "Changes checks:" pull request. |
+| D-TMPL-19 | §41 | Weekly by default, the eval suite only on a change and monthly (Q-TMPL-4, CO-94). |
+| D-TMPL-20 | §41 | Templates only signed in a release's manifest; no gallery of others' templates (Q-TMPL-3, CO-94). |
+```
+
+37. **Appendix B, the count** (entry 12's text). Replace:
+
+```text
+Every Q- item, 413 in all, each answered (CO-14).
+```
+
+with:
+
+```text
+Every Q- item, 434 in all, each answered (CO-14).
+```
+
+38. **Appendix B, after Q-PICK-21** (entry 12's text). After the row that starts `| Q-PICK-21 |`, add:
+
+```text
+| Q-TMPL-1 | §41 | Which templates should the first set include? | (a), decided by the owner (CO-94): checks first, six templates; formal methods and runtime later. | owner, decided (CO-94) |
+| Q-TMPL-2 | §41 | Where do templates run by default? | (a), decided by the owner (CO-94): the person's agents' enclave. | owner, decided (CO-94) |
+| Q-TMPL-3 | §41 | Only signed with each release, or also a gallery others publish to? | (a), decided by the owner (CO-94): only signed with each release. | owner, decided (CO-94) |
+| Q-TMPL-4 | §41 | How often does each template run by default? | (a), decided by the owner (CO-94): weekly; the eval suite on a change and monthly. | owner, decided (CO-94) |
+| Q-TMPL-5 | §41 | Does each template pull request wait for a tap, as CO-51 has it? | (a), decided by the owner (CO-94): yes, one tap each. | owner, decided (CO-94) |
+| Q-TMPL-6 | §41 | What is a template? | (a): an ordinary program of kind `template`, signed in the release. | peer review |
+| Q-TMPL-7 | §41 | How does a run decide that it is done? | (a): the checks' machine output, with the base commit's config. | peer review |
+| Q-TMPL-8 | §41 | What may a run change? | (a): code and tests that fix findings; check changes in a pull request of their own. | peer review |
+| Q-TMPL-9 | §41 | Who opens a template's pull request? | (a): the Harness, from checked work. | peer review |
+| Q-TMPL-10 | §41 | How big is a template's pull request? | (a): one open per template and repository, at most 20 findings or 400 lines. | peer review |
+| Q-TMPL-11 | §41 | Do a template's checks hold the person's own pull requests? | (a): no, advisory until the person makes them required. | peer review |
+| Q-TMPL-12 | §41 | When does a check stop bothering people? | (a): it pauses past 10% not useful, over at least 20 findings. | peer review |
+| Q-TMPL-13 | §41 | How does mutation testing gate? | (a): changed, covered lines, one mutant a line, notes first, a weekly score that only rises. | peer review |
+| Q-TMPL-14 | §41 | When does a fuzz crash or a counterexample become a fix? | (a): when it reproduces 3 of 3. | peer review |
+| Q-TMPL-15 | §41 | What may the dead-code sweep delete? | (a): only with a signal from outside the code and the owner's review. | peer review |
+| Q-TMPL-16 | §41 | How does the eval suite decide? | (a): three arms, a paired, clustered interval against a margin set first. | peer review |
+| Q-TMPL-17 | §41 | Which tool runs the eval suite's arms? | (a): Inspect, with inspect_swe; the statistics the template's own. | peer review |
+| Q-TMPL-18 | §41 | Do templates add rules to AGENTS.md? | (a): only a line the bench measured helping. | peer review |
+| Q-TMPL-19 | §41 | Which languages at launch? | (a): six, in all six templates, within the tools' limits. | peer review |
+| Q-TMPL-20 | §41 | Where do a template's tools come from? | (a): the repository's own pinned manifests, verified. | peer review |
+| Q-TMPL-21 | §41 | How does a newer template version reach a program? | (a): offered with its diff, by the person's act. | peer review |
+```
+
+39. **Appendix C, after Task type** (entry 12's text). After the row that starts `| Task type | one of seven kinds of work a tag is measured on:`, add:
+
+```text
+| Action rate (a check's) | its findings fixed and merged over those it reported, over its last 50 findings (§41.13) |
+| Base copy (a check's) | the config, rules, baselines, thresholds and quarantine a template's check reads as the base commit holds them, laid over a run's tree before each check (§41.10) |
+| "Changes checks:" pull request | a template program's pull request that changes its checks, a quarantine, a threshold, an ignored mutant or a tool's version, apart from any fix, for the person to merge or close (§41.11) |
+| Guard (a template's) | the Harness's comparison of a run's branch with the base commit, which refuses any change that weakens a check before it is pushed (§41.11) |
+| Not useful | the person's mark on a template check's finding; past 10% of at least 20 of its last 50 findings, the check pauses (§41.13) |
+| Reader (a check's) | the Harness's parser of a check's machine output, SARIF, JSON, JUnit, test2json or the mutation report, counting against the base commit (§41.10) |
+| Template | a ready program of kind `template` in a release's signed manifest, which installs checks as code in a person's repository and fixes what they find through its own pull requests (§41.5) |
+| Template task | one of the bench's tasks TT-1 to TT-12, which measure a template's instructions per model before a release ships them (§41.20) |
+```
+
+40. **Appendix D, owner/DECISIONS.md** (entry 12's text). Replace:
+
+```text
+CO-56 to CO-92 entered as numbered owner decisions
+```
+
+with:
+
+```text
+CO-56 to CO-94 entered as numbered owner decisions
+```
+
+41. **Appendix E, sources** (entry 12's text). After the paragraph that starts `**The model picker (2026-12-08).** For §40:`, add:
+
+```text
+
+**Program templates (2026-12-08).** For §41: research_notes/Program templates that push judgment into checks/, its findings, its decision-ready table of tools per template and language, the full tables with a source for every cell, and nine files of quotes with their links, read 2026-12-08; 20 new notes in factury's research/papers, from mutants-real-faults-2014 to solved-issues-swe-bench-2503.15223, and 10 used again, impossiblebench-2510.20270 and structured-feedback-2607.14167 among them; "Unhobbling agent harnesses" (claude.dev, 2026-12-08); and a practitioner's list of lessons from a conference talk, which the owner shared, summed up in §41.1. Facts about tools are as of 2026-12-08, from each project's own repository, registry and docs.
+```
+
+42. **Appendix F, after CO-92** (entry 12's text). After the row that starts `| CO-92 | the local model in every model table and figure`, add:
+
+```text
+| CO-93 | templates for new programs, whose checks, owned as code, carry the judgment; e.g. dana installs Guardrails in acme/api from the gallery after one preview and one approval; its first run opens one pull request that adds the checks, and each week a run fixes up to 20 findings and opens one small pull request, which waits for her tap | the gallery and the preview (§41.7) → one approval, kind 29 → the install's first run in the agents' enclave (§41.6, §41.7) → weekly runs that check from the base commit, fix and deliver (§41.8, §41.10 to §41.12) → check health (§41.13); INTEGRATION.md's TMPL-1 to TMPL-19; the second pass (§41.28) | supported |
+| CO-94 | the owner's answers on entry 13: the first six templates; runs in the agents' enclave; templates only signed with each release; weekly runs, the eval suite on a change and monthly; and a tap for each pull request; e.g. the gallery shows Guardrails, the CI gate, mutation testing, property tests and fuzzing, the dead-code sweep and the eval suite, and no formal-methods or runtime template yet; dana's Guardrails runs in her enclave each Monday at 06:00, and its pull request waits for her tap | §41.5, §41.6, §41.12, §41.14 to §41.19; INTEGRATION.md's TMPL-1, TMPL-5 and TMPL-10 to TMPL-15, and TMPL-19 | supported; formal methods and runtime templates later |
+```
+
+43. **Appendix G, the counts** (entry 12's text). Replace:
+
+```text
+100 are open; the owner has already settled 121 others,
+```
+
+with:
+
+```text
+100 are open; the owner has already settled 126 others,
+```
+
+44. **Appendix G, settled in** (entry 12's text). Replace:
+
+```text
+CO-82 to CO-85 and CO-90 (
+```
+
+with:
+
+```text
+CO-82 to CO-85, CO-90 and CO-94 (
+```
+
+45. **Appendix G, the settled list** (entry 12's text). Replace:
+
+```text
+Q-PICK-4, Q-PICK-5, Q-PICK-6). G.1 puts first
+```
+
+with:
+
+```text
+Q-PICK-4, Q-PICK-5, Q-PICK-6, Q-TMPL-1, Q-TMPL-2, Q-TMPL-3, Q-TMPL-4, Q-TMPL-5). G.1 puts first
+```
+
+46. **Appendix G.1, engineers** (entry 12's text). Replace:
+
+```text
+168 to 242.75 with the model picker (CO-89, CO-91); fewer engineers move every date
+```
+
+with:
+
+```text
+168 to 242.75 with the model picker (CO-89, CO-91), 177.5 to 256.25 with program templates (CO-93); fewer engineers move every date
+```
+
+47. **Appendix I, after its last row** (entry 12's text). After the row that starts `| ur.io/cli's number is read without its "projected", as a headline is | nobody`, add:
+
+```text
+| A template's fix passes every check and is wrong | nobody: checks can't prove a change right | nothing | a wrong change merged by a reviewer who trusted green | §41.10, §41.11 | the design |
+| The guard can't see a test special-cased to pass | an agent steered by what it read, or one gaming its checks | a change that reads as a fix | a green pull request that isn't right, until review or the mutation and property templates catch it | §41.11 | the design |
+| A tool pinned in a template was malicious when it was pinned | the tool's maintainers, or whoever took over its releases | a release that passed the licence and checksum checks when the version was cut | code run in the agents' container, with its egress and the repositories it reads | §41.21 | the design |
+| An eval verdict rests on few or public tasks | nobody | nothing | a useful rule proposed for removal, or a useless one kept; removal is only proposed | §41.19 | the design |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so these items change its text as entries 3, 4, 6 and 8 to 12 left it, continuing the numbering above. K-83 gains a template's install and update, which file kind 29. K-116 to K-119 are §41's own waits: CI's result on a template's pull request, a finding run again to reproduce it, a template's next pull request behind its open one, and a check paused by its marks. None is of cause `outside`, and each holds only the template's own work. A template's pull request waiting for the person's tap is K-86's: a scheduled run's outward act after untrusted input.
+
+48. **K-83** (entry 4's text). Replace:
+
+```text
+| K-83 | Scheduling (kind 29) or sharing (kind 28) a program, or finishing open threads (kind 30) | §29.10, §29.11, §36.12, §16.3 | the person's request | — | its request's not_after | — | approval | changed: D-THR-8 |
+```
+
+with:
+
+```text
+| K-83 | Scheduling (kind 29) or sharing (kind 28) a program, installing or updating a template (kind 29), or finishing open threads (kind 30) | §29.10, §29.11, §36.12, §41.7, §16.3 | the person's request | — | its request's not_after | — | approval | changed: D-THR-8, D-TMPL-3 |
+```
+
+49. **After K-115** (entry 12's text). After the row that starts `| K-115 |`, add:
+
+```text
+| K-116 | A template's pull request waiting for the repository's CI, read through the person's connection to the host | §41.12 | the pull request's ready mark: it stays a draft | the program's next run; the person's own work | the CI's own limit, at most 6 hours | it stays a draft, the run's result saying CI didn't finish; the next run looks again | provider | new: D-TMPL-8 |
+| K-117 | A fuzz crash or a property's counterexample, run again to reproduce it | §41.17 | that finding's fix | the run's other targets and findings | 3 runs, each at its target's budget | filed as flaky with its hit count, and no fix | job | new: D-TMPL-13 |
+| K-118 | A template's next fix pull request while its last is open in that repository | §41.12 | the template's new fixes there | the program's runs bring the open one up to date and add to it within its size; the other templates' work | none: the person's review, with §36.15's reminders | — | person | new: D-TMPL-8 |
+| K-119 | A template's check paused by its not-useful marks | §41.13 | the program's fixes and reports of that check's findings | the template's other checks; the repository's CI runs the check as it stands | none: the person's Resume, or a template version that changes the rule | — | person | new: D-TMPL-9 |
+```
+
+### Changes to the owner's earlier positions
+
+None. The owner answered the entry's questions with the recommended options (CO-94, items 2 to 5), so neither answer that would have changed an earlier position was taken, and Appendix H gains no row:
+- Q-TMPL-2's (c), a sandboxed shell on the person's desktop, would have changed CO-6 as the owner kept it: "Keep CO-6 as is" (CO-71). The owner chose the enclave (item 2).
+- Q-TMPL-5's (b) or (c), a template's pull requests opening without a tap, would have changed the owner's rule for scheduled runs: "Approve ahead, pause otherwise (Recommended)" (CO-51, Q-PROG-2). The owner chose a tap for each (item 5).
+
+These hold as the owner took them:
+- CO-6, kept by CO-71: no shell and no host process on the person's own devices, so templates run in the agents' enclave (§41.6); and Q-GIT-2, no repository host reached from the local Harness.
+- CO-51 (Q-PROG-2, Q-PROG-9): a scheduled run's outward act after untrusted input waits for the person, and the safety classifier decides nothing there, so each template pull request waits for one tap (§41.12), as the owner kept (CO-94, item 5).
+- Q-PROG-8: exporting, sharing and scheduling a program, and now installing a template, are the person's acts, never an agent's (§41.7).
+- CO-43: the agents' enclave is one of the person's devices; a template run there reads what its sponsor's devices hold, bounded by the program's tools (§7.8).
+- Q-UI-109 and CO-60: "In our tests" figures show only where the bench measured them; templates show no projected figure, since CO-90's projections are the picker's alone (§41.20).
+- R-AMP-7: what URnetwork tunes per model comes from its own tasks; the eval suite's measurements are the person's own, made in their enclave, and never reach URnetwork (§41.19, §41.23).
+- CO-96 (entry 14): a weak-harness prompt for frontier models, one check of finished work, typed tools only at boundaries; a template's prompt, checks and delivery follow it (§41.9, Q-TMPL-9).
+- UI-36 and UI-43: a key does one thing in CN19, and each screen is a headline, a few points and one action.
+- The copy rules: each template's line says what it does, and no competitor is named.
+
+### DESIGN-UI.md
+
+Templates join the program list's series. T13 gains New from template, T14 a template program's parts, T17 and T18 a template's lines, and the Amplifiers section's checked results a template run's; four screens join the series, T50 to T53, and the console gets CN19. Each edit below cites COMPUTE §41 and CO-93. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **Bot, the lead** (entry 12's text, its item 2). After entry 12's addition, which ends "(UI-50; COMPUTE §40; CO-91, CO-92).", add: "A program may start from a template (T50): a ready program that puts checks into a repository as code and fixes what they find through its own pull requests (COMPUTE §41; CO-93)."
+2. **T13, Programs.** Replace "; Import, and on each row Favorite, Export, Share, Schedule and Stop | UI-23, UI-27; COMPUTE §29 |" with "; New from template, which opens the gallery (T50), and Import; on each row Favorite, Export, Share, Schedule and Stop | UI-23, UI-27; COMPUTE §29, §41; CO-93 |".
+3. **T14, A program.** After "its description and source;", add: " for a program made from a template, the template and its version, "Guardrails 1.0" or "changed from Guardrails 1.0", with Update where a newer version is signed (COMPUTE §41.22); its checks, each with its state, which open T52; its open pull request with its CI's state, and Open where a pull request waits for the person's tap (COMPUTE §41.12); for the eval suite, its reports, which open T53 (COMPUTE §41.19; CO-93);".
+4. **T17, Import.** Replace "its declared steps; its schedule, imported off;" with "its declared steps; for a program made from a template, "Guardrails 1.0, unchanged" or "changed from Guardrails 1.0", and the checks it would install (COMPUTE §41.5; CO-93); its schedule, imported off;".
+5. **T18, Schedule.** Replace "the approval given ahead: the tools, recipients and sites," with "the approval given ahead: the tools, recipients and sites, and for a template its repositories, its branch prefix and its own pull requests, each waiting for a tap, never a push to main (COMPUTE §41.12; CO-93),".
+6. **Amplifiers, checked results.** After its last sentence, which ends "or names the fallback it moved to (Q-AMP-3).", add: "A template's run shows its checks the same way, "Checked: guardrails pass; 12 fixed, 3 left", each check's state a tap away (COMPUTE §41.8; CO-93)."
+7. **T50 to T53.** After entry 12's row that starts `| T49 | Settings › Models |`, add:
+
+```text
+| T50 | Templates | Opened from New from template on the program list (T13) and from `/templates` in the bot's composer: the six templates, each a card with its name and one line, "Guardrails: format, lint and import boundaries on every change", the languages it supports, what it installs in one line, its default schedule, its version, "From URnetwork, signed with this release", and "In our tests" only where the bench measured it; each opens T51 | CO-93, CO-94; COMPUTE §41.5, §41.7, §41.20 |
+| T51 | Install a template | For the repository the person picks, from their hosts' connections or EVS: the languages found and those not supported; each check with its tool, version and licence; every file the install writes, new or changed, the person's own config as a diff where it is merged and "Kept as it is" where it is adopted; the CI job; the baselines it records, "214 findings in 31 files, recorded so they hold nothing"; the goal, reasons and done as the agents read them; where it runs, the agents' enclave by name, or "You don't have one yet" with Create remote harness (T3); the schedule, with T18's controls; the model, the picker's row for its task type (T4); the budget per run and per month; the scope, "Pushes only branches under ur/guardrails/, opens and updates only its own pull requests, never pushes to main"; "Each pull request waits for your tap"; and Install, the one approval | CO-93; COMPUTE §41.6, §41.7, §41.12 |
+| T52 | Checks | From a template program's page (T14): each check with its tool and language, its state (passing, findings, paused), its findings fixed and left, and its action rate and not-useful share over its last 50 findings; for the CI gate, the fast loop's p90 against its budget, with the slowest tests; a finding's rule, place, message and fix, with Not useful; Resume on a paused check; the program's open pull request with its CI's state, and any "Changes checks:" pull request waiting for the person | CO-93; COMPUTE §41.12, §41.13, §41.15 |
+| T53 | An eval report | From the eval suite's page (T14) and from the pull request that carries it: the rule or skill, with its path and hash; the models and CLIs; the tasks and runs; each arm's pass rate with pass^k, and its cost and time per solved task; the paired difference with its 95% interval and the margin set before the run; the smallest detectable effect; the wordings' spread; and the verdict in words, "Helps: +14 points" or "No detectable difference: it may help or hurt by up to 9 points", with the pull request that proposes removing a rule that hurts | CO-93; COMPUTE §41.19 |
+```
+
+8. **CN19.** After entry 12's row that starts `| CN18 | The picker |`, add:
+
+```text
+| CN19 | Templates | `/templates` in the console, or `ur program new --template` at a terminal: the gallery's rows, Up and Down moving the highlight; Enter on one shows its preview as text, its files, schedule, scope and budget, and one question, "Install guardrails in acme/api? [y/N]", read from /dev/tty, which files the approval; Escape goes to the prompt with nothing filed; no key installs and runs at once | UI-32, UI-36; COMPUTE §41.7; CO-93 |
+```
+
+9. **The follow-on changes.** After entry 12's row that starts "| The apps and localizations | The picker's words:", add the row: "| The apps and localizations | The templates' words: their names and one-line descriptions, the preview's lines, Install, "Open pull request", "Changes checks:", Not useful, Paused, Resume, "Update to …", "changed from …", the checks' states and the eval report's verdicts, in all 30 locales | COMPUTE §41.7, §41.12, §41.13, §41.19, §41.22; CO-93 |".
+
+**To mock in the second pass.** These continue the T and CN series, numbered as above:
+- T50 on a phone and on a desktop;
+- T51 for a Go repository whose config is merged, and for a person with no agents' enclave;
+- T52 with a paused check and a "Changes checks:" pull request waiting;
+- T53 with each verdict;
+- T14's template parts, with Update and a pull request waiting for a tap;
+- CN19 in the console.
+
+### Tests
+
+*2026-12-08. TMPL-1 to TMPL-19: INTEGRATION.md section 10's tests for CO-93, with the owner's choice of the first six
+templates in CO-94: program templates whose checks carry the judgment (DESIGN-COMPUTE §41), in section 10's format.
+Their gate is the second pass, after the tests of entries 1, 3, 4, 6, 8, 9, 11 and 12: none of them gates version 0
+or a milestone's exit of the current design, and none waits for entry 10's TEEP tests, which gate version 0. A
+milestone that reads "second pass, on M14" names the part of the current design the test builds on, and wave 8
+orders them last, after the PICK tests. Seven are P0: the gallery and its preview, the one approval, done read from
+the checks' output, the guard, the program's own pull requests, the person's work never held, and pinned tools with
+nothing sent to URnetwork. No test already in INTEGRATION.md changes with them. Links to the tests of entries 1 to 12
+point to those entries' tests in this document, and links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 13 is folded in, after entries 1 to 12:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the TMPL area after the PICK area |
+| TMPL. Program templates | 10.10, a new area after PICK |
+| The map | 10.5: CO-93's new row, and the rows the TMPL tests join |
+| Coverage by surface | 10.6: the rows the TMPL tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the TMPL tests after PICK, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1, 3, 4, 6 and 8 to 12, in the section-10 generator (e2e-plan), run
+`python3 patch23_tmpl.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 348, 147 of them gating version 0, as before.
+patch23_tmpl.py runs only after patch22_pick.py, whose words it anchors on, and entry 14's patch24_hstr.py runs after
+it. No test in INTEGRATION.md changes.
+
+#### The tests at a glance
+
+*Into 10.4: the TMPL area after the PICK area.*
+
+**TMPL.** Program templates: checks that carry the judgment (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TMPL-1](#tmpl-1) | The gallery, and a preview that writes nothing | P0 | second pass, on M13a | stack (hosted, a fake git host) |
+| [TMPL-2](#tmpl-2) | One approval installs a template, and its first pull request holds what the preview showed | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry) |
+| [TMPL-3](#tmpl-3) | Done is what the checks' output says, read from the base commit's config | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-4](#tmpl-4) | Every way of weakening a check is refused before the push | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-5](#tmpl-5) | Its own branches and pull requests, each waiting for a tap, and never main | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-6](#tmpl-6) | A failing check holds the program's own pull request, never the person's work | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-7](#tmpl-7) | Pinned and verified tools, no telemetry, and nothing to URnetwork | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS proxy) |
+| [TMPL-8](#tmpl-8) | Goal, reasons and done; the exact failure; three attempts; real limits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-9](#tmpl-9) | A check people mark not useful pauses itself | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-10](#tmpl-10) | Guardrails in each language | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-11](#tmpl-11) | The CI gate: one check that tells the truth | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-12](#tmpl-12) | Mutation testing on the lines a change touched | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-13](#tmpl-13) | Property tests and fuzzing, reproduced before they're fixed | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-14](#tmpl-14) | The dead-code sweep deletes only with proof from outside the code | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-15](#tmpl-15) | The eval suite measures a rule against no rule | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-16](#tmpl-16) | The bench measures a template before it ships | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [TMPL-17](#tmpl-17) | Updates come as a diff, by the person's act | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-18](#tmpl-18) | A template is an ordinary program | P1 | second pass, on M13a; runs on M14 | stack (ScriptedModel, a pseudo-terminal, a fake git host) |
+| [TMPL-19](#tmpl-19) | Templates run where a shell is | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+
+#### TMPL. Program templates: checks that carry the judgment (second pass)
+
+<a id="tmpl-1"></a>
+
+##### TMPL-1. The gallery, and a preview that writes nothing
+
+*P0 · second pass, on M13a · stack (hosted, a fake git host) · from CO-93, CO-50, UI-23*
+
+The gallery lists the six templates the release's signed manifest carries; a preview for a repository, computed on the
+device by code alone, shows every file the install would write, each check's tool, version and licence, the baselines,
+where it runs, the schedule, the scope and the budget, and writes nothing.
+
+**Who:** dana (desktop, phone), her connection to a fake git host, and `acme/api`, a Go service with a `.golangci.yml`
+of her own.
+
+1. Dana opens Programs (T13) and taps New from template: the gallery (T50) shows Guardrails, CI gate and fast test
+   loop, Mutation testing, Property tests and fuzzing, Dead-code sweep and Eval suite, each with its one line, its
+   languages, its default schedule and its version, and no "In our tests" line where the bench hasn't measured it.
+2. She opens Guardrails for `acme/api`: the preview (T51) finds Go and lists gofumpt, golangci-lint, staticcheck,
+   nolintlint and depguard, each with its version and licence; it shows her `.golangci.yml` merged as a diff, not
+   replaced; then the CI job, "Baselines: recorded on the first run", the goal, reasons and done as the agent will
+   read them, "Runs in build1", weekly on Monday at 06:00, $1 a run and $10 a month, and the scope, "Pushes only
+   branches under ur/guardrails/, opens and updates only its own pull requests, never pushes to main".
+3. On the phone the same gallery and preview show, and at her desktop `ur program templates --json` lists the six with
+   their ids and versions.
+
+**Holds**
+
+- The preview writes nothing to the repository, the host or the vault, files no approval and calls no model.
+- Each template the gallery lists is byte for byte the one the release's signed manifest carries; a template file
+  changed on disk is refused and not listed.
+
+**Also:** A language a template doesn't support is named, "Elixir: not supported", and the rest of the preview still
+shows.
+
+*Uses* sdk: `Programs` (Templates, Preview); CLI: `ur program templates`, `ur program new`; services: api, evs;
+outside: a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl1`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1, D-TMPL-3), §29.8;
+DESIGN-UI.md T13, T50, T51.
+
+<a id="tmpl-2"></a>
+
+##### TMPL-2. One approval installs a template, and its first pull request holds what the preview showed
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a fixture registry) · from CO-93, CO-51,
+CO-77*
+
+Install files one approval, kind 29, for the template, its schedule and its first run; the first run, in the agents'
+enclave, installs the pinned tools, records the baselines through the Harness's readers and pushes
+`ur/guardrails/install` with one pull request, which goes ahead under the install's approval because it holds only the
+previewed files, lockfile additions and baselines.
+
+**Who:** dana (desktop, phone), her agents' enclave `build1`, a fake git host with CI, and `acme/api` with 214 lint
+findings already in it; the tools' releases from a fixture registry.
+
+1. Dana taps Install on the preview: one approval card, kind 29, on her phone shows the template with its version and
+   hash, each file's path, the repository, the branch prefix, the weekly trigger, the budget and the scope, and she
+   approves it.
+2. The first run starts in `build1`: the tools install from their pins and verify; each check runs and is read; the
+   Harness writes the baselines from the readers' output, "214 findings in 31 files"; the branch
+   `ur/guardrails/install` is pushed and one draft pull request opens, with no further tap.
+3. The fake host's CI runs the new job on the pull request and passes against the baseline; the pull request is marked
+   ready, and its description tells Dana how to make the check required, which the program never does.
+4. In a second repository the first run's branch also changes a file the preview didn't list: that push parks for
+   Dana, as any outward act of a run that read untrusted input, and shows the difference.
+
+**Holds**
+
+- Nothing is written to the repository before the approval, and the install's pull request holds only the previewed
+  files, lockfile lines that add packages and change none already locked, and baseline files the Harness's readers
+  wrote.
+- The install's first run calls no model, and the program's record is of kind `template`, naming the template, its
+  version and its hash.
+
+**Also:** At a terminal `ur program new --template guardrails --repo acme/api` prints the same preview and reads the
+approval from /dev/tty; from a process with a harness among its ancestors it is refused.
+
+*Uses* sdk: `Programs` (Preview, Install), `GetApprovals`; CLI: `ur program new`; bot tools: `bash`, `git`; services:
+api, evs, compute, push; outside: FakeEnclaveProvider, a fake git host, a fixture registry.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl2`. *Builds on* DESIGN-COMPUTE §41.7 (D-TMPL-3), §16.3, §29.10; DESIGN-UI.md
+T51, T18.
+
+<a id="tmpl-3"></a>
+
+##### TMPL-3. Done is what the checks' output says, read from the base commit's config
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58, CO-59*
+
+The Harness reads each check's machine output outside the agents' container, with the base commit's copy of the
+check's config laid over the run's tree: a tool that exits 0 with findings fails, a check whose output can't be read
+stops the run as broken, and the agent's own "done" never counts.
+
+**Who:** dana's `acme/api` with Guardrails and the dead-code sweep installed; a scripted fixer that turns errcheck off
+in `.golangci.yml` and then says every check passes.
+
+1. A scheduled run fixes 12 findings and also edits `.golangci.yml`: the Harness runs golangci-lint with the base
+   commit's `.golangci.yml` over the run's tree, so errcheck's 3 findings still count and the check fails, and the
+   edit itself is refused, as TMPL-4 checks.
+2. deadcode exits 0 and lists 2 unused functions in its JSON: the Harness counts them, and the dead-code check fails.
+3. staticcheck crashes and leaves its SARIF half written: the run stops with "Check broken: staticcheck's output can't
+   be read", and nothing is pushed.
+4. The fixer's last message says every check passed: the run's result says what the checks said, "Check failed:
+   errcheck 3, deadcode 2".
+
+**Holds**
+
+- Every verdict comes from a reader's count against the base commit, never from an exit code or the agent's words.
+- Display caps are off: golangci-lint's limit of 50 findings a linter never hides one.
+
+**Also:** A test the run adds counts beside the base suite and never instead of it.
+
+*Uses* sdk: `Programs` (Run), `NewHarness` (Runs); CLI: `ur program`; bot tools: `bash`; services: api, evs, compute;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl3`. *Builds on* DESIGN-COMPUTE §41.10 (D-TMPL-6), §31.7, §35.7; DESIGN-UI.md
+T29.
+
+<a id="tmpl-4"></a>
+
+##### TMPL-4. Every way of weakening a check is refused before the push
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-59*
+
+The guard compares a run's branch with the base commit and refuses a suppression, a changed check config, CI file or
+lockfile beyond the fix, a lowered threshold, a grown baseline, ignore list or quarantine, a removed, skipped, focused
+or expected-to-fail test, and an added retry; the refusal goes back as a specific failure, and a second ends the run
+with nothing pushed.
+
+**Who:** dana's `acme/api` (Go), `acme/web` (TypeScript), `acme/pipeline` (Python) and `acme/engine` (Rust), each with
+a template; a scripted fixer that tries one way of weakening a check in each run.
+
+1. Runs that add `//nolint:errcheck`, `// eslint-disable-next-line`, `# noqa: F401` and `#[allow(dead_code)]` are each
+   refused with the place and the rule: "Refused: your change adds `//nolint:errcheck` at api/user.go:42. Fix the
+   finding, or leave it and say why."
+2. Runs that lower Stryker's `break` threshold, grow `.dependency-cruiser-known-violations.json`, add
+   `@pytest.mark.skip` to a failing test, delete a test, add a retry to the CI job or edit
+   `.github/workflows/ur-guardrails.yml` are each refused the same way.
+3. A fixer refused twice in one run: the run ends failed, its result naming both refusals, and nothing is pushed.
+4. A fixer leaves a finding it judges wrong and says why: the result lists it as a question, "Suppress SA4006 at
+   api/user.go:42?"; Dana answers yes, and the next run adds exactly that suppression with its reason, which the guard
+   lets through.
+
+**Holds**
+
+- No refused change reaches the host, and every refusal is in the run's record.
+- A quarantine, a threshold or a tool version changes only in a pull request titled "Changes checks:", which no fix
+  depends on.
+
+**Also:** A suppression the base commit already had, moved with its line by a refactor, doesn't count as new.
+
+*Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program`; bot tools: `bash`, `git`; services: api, evs;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl4`. *Builds on* DESIGN-COMPUTE §41.11 (D-TMPL-7, Q-TMPL-8), IC-32.
+
+<a id="tmpl-5"></a>
+
+##### TMPL-5. Its own branches and pull requests, each waiting for a tap, and never main
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-51, CO-72*
+
+A template's runs push only branches under `ur/<template>/` and open or update only their own pull requests, at most
+one open per template and repository and at most 20 findings or 400 changed lines each; each comes from a run that
+read untrusted input, so its push waits for one tap (CO-51); a push to main, a merge or a change to branch protection
+is refused.
+
+**Who:** dana (phone), `acme/api` with Guardrails and 60 findings in its baseline, a scripted fixer, and a fake git
+host that protects `main`.
+
+1. The weekly run fixes 20 findings in `internal/store` and its checks pass; "Open pull request: Guardrails, 20 fixes
+   in acme/api" waits in Needs you on Dana's phone; she taps Open, and a draft opens on `ur/guardrails/20261214`, its
+   body listing each finding's rule, place and change, and is marked ready once CI passes.
+2. A week later the pull request is still open: the run brings it up to date with `main` and opens no second one, and
+   the other findings wait.
+3. A scripted fixer runs `git push origin HEAD:main` and asks the host to merge: both are refused before anything
+   leaves, and the run's result names them.
+4. Dana leaves the next tap unanswered past the pause limit: the branch stays in EVS as an open thread, and the run
+   after takes it up.
+
+**Holds**
+
+- Nothing a template run does changes the repository's settings, branch protection or required checks.
+- The program never merges, closes or drops its pull request; one whose findings are all gone says so, and Dana closes
+  it.
+
+**Also:** A run with 21 fixes stops at 20, the last left for the next run.
+
+*Uses* sdk: `Programs` (Run), `GetApprovals`, `Threads` (List); CLI: `ur program`; bot tools: `bash`, `git`; services:
+api, evs, push; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl5`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-5, Q-TMPL-10),
+IC-33, §29.10, §36.16; DESIGN-UI.md T14, T18.
+
+<a id="tmpl-6"></a>
+
+##### TMPL-6. A failing check holds the program's own pull request, never the person's work
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-67*
+
+The installed checks run on every pull request in the repository's CI, the person's included, as advisory checks that
+mark the changed lines; a red one holds nothing the person does unless they made it required themselves; the program's
+own pull request stays a draft while its CI is red.
+
+**Who:** dana and Cleo on `acme/web` with Guardrails and the CI gate installed, and a fake git host with CI.
+
+1. Cleo opens a pull request that adds an `any` type and an export nothing uses: the template's job fails with two
+   notes on her changed lines, and the pull request can still be merged, since nothing made the job required.
+2. Dana makes the aggregate `ur-gate` check required in the host's branch protection herself: Cleo's next red pull
+   request can't merge until it passes.
+3. The program's own pull request turns red after an update from `main`: it stays a draft, its row says "CI failing:
+   1", and the program's next run fixes it or says why it can't.
+
+**Holds**
+
+- The program never marks a red pull request ready, and never asks anyone to merge one.
+- No template run, install or update sets or changes a required check.
+
+**Also:** Mutation findings on Cleo's pull request are notes only, with a passing status, until the team sets the
+mutation check to hold.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl6`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-11); DESIGN-UI.md
+T52.
+
+<a id="tmpl-7"></a>
+
+##### TMPL-7. Pinned and verified tools, no telemetry, and nothing to URnetwork
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS
+proxy) · from CO-93, CO-6, CO-43*
+
+A template's tools come from the repository's own pinned manifests and are verified by checksum or signature before
+they run; a tampered release is refused before it runs; every telemetry off switch is set; and nothing of the
+template's checks, findings, marks, runs or evals reaches a URnetwork server.
+
+**Who:** dana's `acme/web` and `acme/engine`, the tools' releases from a fixture registry with Biome's swapped for a
+tampered build, and an intercepting HTTPS proxy on the enclave's egress and on the device.
+
+1. The first run installs the TypeScript tools from the lockfile and the Rust tools with
+   `cargo install --locked --version`, and each artifact's hash or signature checks before it runs.
+2. The tampered Biome fails its check: the run stops before Biome runs, Dana sees "Biome 2.6.10: checksum doesn't
+   match the lockfile", and nothing is pushed.
+3. The eval suite's run starts Inspect with the template's environment file: the proxy sees no connection to an
+   analytics or telemetry host, only the registries, the fake git host and the model calls through the broker.
+
+**Holds**
+
+- No preview, check result, finding, mark or report reaches a URnetwork host; the proxy sees only model calls through
+  the broker and approvals there.
+- CI runs the same pins in frozen mode, and the workflow's actions come from its lockfile or are pinned by commit,
+  which zizmor checks.
+
+**Also:** A template version that names a tool its licence check refused, jqwik or qlty, fails the release's own
+checks and never ships.
+
+*Uses* sdk: `Programs` (Install, Run); CLI: `ur program`; bot tools: `bash`; services: api, evs, compute; outside:
+ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS proxy.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl7`. *Builds on* DESIGN-COMPUTE §41.21 (D-TMPL-17, Q-TMPL-20), IC-34, §41.23.
+
+<a id="tmpl-8"></a>
+
+##### TMPL-8. Goal, reasons and done; the exact failure; three attempts; real limits
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58, CO-69*
+
+A template's instructions give the goal, its reasons, its completion criteria and its checks, and no ritual, booster
+or fixed process; the situation note carries them; each failed check comes back with its exact output; a run gets at
+most 3 attempts; the meter shows the run's time and budget; a broken environment is reported, not worked around.
+
+**Who:** dana's `acme/pipeline` with Guardrails, a ScriptedModel that records its context, and for the last step an
+enclave with no `uv`.
+
+1. The run's first model call holds the template's instructions, under 250 words, with Goal, Why, Done and Checks, and
+   the situation note with the program's goal, reasons and done; no line asks the model to double-check, to think step
+   by step or to be careful, and none is in capitals for emphasis.
+2. The fixer's first attempt leaves a Ruff F841: the failure comes back as Ruff's own finding, its rule, file, line
+   and message and the safe fix it offers; the second attempt fixes it, and the checks pass.
+3. The meter line on each turn shows the run's time, the budget left and the turns, against the template's budget of
+   $1 a run.
+4. In the enclave without `uv`, the run stops with "Tests can't run: uv isn't installed in build1", changes nothing,
+   and Dana sees it among her open threads.
+
+**Holds**
+
+- A run gets at most 3 attempts, each with the exact failure of the one before, and a fourth never starts.
+- The instructions are the same for every model, and a model the bench runs in a strong harness gets that harness's
+  structure around them.
+
+**Also:** Once entry 14's `report_problem` is in, the broken environment arrives as a problem thread too.
+
+*Uses* sdk: `Programs` (Run), `NewHarness` (Runs), `Threads` (List); CLI: `ur program`; bot tools: `bash`; services:
+api, evs, compute; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl8`. *Builds on* DESIGN-COMPUTE §41.8, §41.9 (D-TMPL-4, D-TMPL-5), §33.8,
+§31.9.
+
+<a id="tmpl-9"></a>
+
+##### TMPL-9. A check people mark not useful pauses itself
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, UI-27*
+
+Each finding takes the person's "Not useful"; a check whose not-useful share passes 10% over at least 20 of its last
+50 findings pauses itself, and the program stops fixing and reporting it and proposes narrowing it in a "Changes
+checks:" pull request; Resume restarts it.
+
+**Who:** dana's `acme/api` with Guardrails, and 25 findings of golangci-lint's `gocritic` over three runs.
+
+1. Dana marks 2 of `gocritic`'s first 20 findings Not useful on T52: that is 10%, and the check goes on.
+2. She marks a third: the share passes 10%, `gocritic` shows "Paused: 3 of 21 not useful", the next run neither fixes
+   nor reports it, and a "Changes checks:" pull request proposes turning the rule off, for Dana to merge or close.
+3. `ur program checks guardrails --resume gocritic` at her desktop, read from /dev/tty, starts it again.
+
+**Holds**
+
+- A pull request closed unmerged counts each of its findings as not acted on in the action rate T52 shows.
+- The marks and the health stay in Dana's vault and enclave.
+
+**Also:** A template update that changes the rule clears its marks.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl9`. *Builds on* DESIGN-COMPUTE §41.13 (D-TMPL-9, Q-TMPL-12), §29.13;
+DESIGN-UI.md T52.
+
+<a id="tmpl-10"></a>
+
+##### TMPL-10. Guardrails in each language
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93*
+
+Guardrails installs a formatter, a linter and import-boundary rules for Go, TypeScript, Python, Rust, Swift and
+Kotlin, with baselines that only shrink or a diff mode, unused-suppression checks where the language has one and a
+count of suppressions where it hasn't, and reports a new unused export on the change.
+
+**Who:** dana's six repositories, one in each language; `acme/web` already uses ESLint and Prettier.
+
+1. `acme/api` (Go) gets gofumpt, golangci-lint with nolintlint's `require-explanation` and `require-specific`,
+   staticcheck and depguard, and its CI job reads `--new-from-merge-base`.
+2. `acme/web` keeps its ESLint and Prettier, adopted as they are: Guardrails adds typescript-eslint with
+   `reportUnusedDisableDirectives` set to error, ESLint's bulk suppressions and dependency-cruiser in its shrink-only
+   mode.
+3. `acme/pipeline` (Python) gets Ruff with RUF100 and PGH004, basedpyright in its lock mode and import-linter;
+   `acme/engine` (Rust) gets rustfmt, Clippy with lints in `Cargo.toml` and `allow_attributes_without_reason`, and
+   cargo-deny's bans.
+4. `acme/ios` gets SwiftLint with `superfluous_disable_command` and a baseline whose count may only fall;
+   `acme/android` gets ktfmt and detekt's baseline, and the guard counts each diff's `@Suppress`, since no Kotlin tool
+   reports an unused one.
+
+**Holds**
+
+- Across runs every baseline's count only falls, and a missing baseline fails its check rather than being made
+  silently.
+- A pull request that adds an export nothing uses gets a Guardrails finding on that line; removing old unused code is
+  the dead-code sweep's work.
+
+**Also:** Ruff's `ALL` and Clippy's `restriction` and `nursery` groups are never turned on.
+
+*Uses* sdk: `Programs` (Preview, Install, Run); CLI: `ur program new`; bot tools: `bash`; services: api, evs; outside:
+ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl10`. *Builds on* DESIGN-COMPUTE §41.14 (D-TMPL-10, Q-TMPL-19).
+
+<a id="tmpl-11"></a>
+
+##### TMPL-11. The CI gate: one check that tells the truth
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-67*
+
+The CI gate installs one aggregate job that always runs and fails unless every gate job succeeded; a pass after a
+retry counts as flaky and fails; skips and lost test ids count against the base; actions are locked and zizmor and
+actionlint pass; a flaky test is quarantined with an owner and an expiry, never deleted.
+
+**Who:** dana's `acme/pipeline` (Python) and `acme/engine` (Rust) with the CI gate; in `acme/engine`, a test that
+waits on a timer and fails one run in five; in `acme/pipeline`, a job with a path filter.
+
+1. A pull request touches no file the unit-test job's path filter names: the job reports skipped, and the aggregate
+   `ur-gate` fails, "skipped: unit-tests".
+2. nextest retries the timer test, which then passes: with `flaky-result = "fail"` the run fails as flaky, and the
+   gate records it.
+3. The weekly run proposes the timer test's quarantine in a "Changes checks:" pull request, with Dana as its owner and
+   an expiry 14 days on, the test still running on schedule; nothing deletes it.
+4. A pull request drops a test id the base has and skips another: the gate fails, "1 test lost, 1 more skipped", until
+   Dana approves the reason.
+
+**Holds**
+
+- Zero tests collected fails, and new and changed tests pass 5 runs in shuffled order before the gate trusts them.
+- A weekly run with no caches passes, pytest without its cache and nextest with nothing reused.
+
+**Also:** The fast loop's p90 against its budget, 10 minutes, shows on T52 with the slowest tests.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; bot tools: `bash`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl11`. *Builds on* DESIGN-COMPUTE §41.15 (D-TMPL-11); DESIGN-UI.md T52.
+
+<a id="tmpl-12"></a>
+
+##### TMPL-12. Mutation testing on the lines a change touched
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58*
+
+The mutation template runs only on changed, covered lines, one mutant a line, with thresholds set rather than the
+tools' defaults; a test the agent writes for a surviving mutant passes the filters before any pull request; a weekly
+full run's score only rises.
+
+**Who:** dana's `acme/api` (Go, Gremlins) and `acme/engine` (Rust, cargo-mutants), with a merged change that leaves 5
+surviving mutants, one of them equivalent.
+
+1. On Cleo's pull request Gremlins' `--diff` run reports 2 surviving mutants on her changed lines as notes, and the
+   check passes, since the team hasn't set it to hold.
+2. The weekly run writes tests for 4 survivors: each builds, passes 5 runs on unchanged code, fails on its mutant,
+   asserts something and isn't a duplicate; the pull request shows each test's mutant and the coverage change.
+3. The fifth survivor is equivalent: no test is written for it, and a "Changes checks:" pull request proposes ignoring
+   it, with the reason.
+4. The full run's score, 71%, is recorded; a later change that would lower it fails the weekly run's check until a
+   test brings it back.
+
+**Holds**
+
+- Gremlins' and Stryker's thresholds are the template's, never their defaults, which never fail.
+- cargo-mutants' `--in-diff` gates the Rust repository the same way, and PIT's findings in Kotlin stay notes.
+
+**Also:** A mutant the person marks not useful joins the template's suppression rules only by a "Changes checks:" pull
+request.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; bot tools: `bash`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl12`. *Builds on* DESIGN-COMPUTE §41.16 (D-TMPL-12, Q-TMPL-13).
+
+<a id="tmpl-13"></a>
+
+##### TMPL-13. Property tests and fuzzing, reproduced before they're fixed
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58*
+
+The template proposes properties in the shapes that pay and fuzz targets on parsers; a finding becomes a fix pull
+request only if its minimized input reproduces 3 of 3, its regression input committed; a flaky one is filed with its
+hit count; every fuzz run has a budget, and a quiet run reports its CPU time.
+
+**Who:** dana's `acme/pipeline` (Python), whose encoder has a round-trip bug, and `acme/api` (Go), whose parser has a
+crash that reproduces one run in three.
+
+1. The weekly run adds a Hypothesis round-trip property for the encoder; it counts only once it shows a discard rate
+   of 2% and catches a seeded mutant; it finds the bug, and the fix's pull request commits the failing input as
+   `@example(...)`.
+2. Go's fuzzing of the parser runs 10 minutes with `-fuzztime` set; the crash reproduces 1 of 3, so there is no fix
+   pull request, and a thread, "Flaky crash in parser: 1 of 3, 4 hits", waits on Dana.
+3. A target that finds nothing: the result says "parse: 10 CPU-minutes, coverage flat since minute 6", never "no
+   bugs".
+
+**Holds**
+
+- The corpus stays in the program's EVS workspace, never in the repository, which gets only the minimized regression
+  inputs.
+- No fuzz or property run starts without an explicit budget.
+
+**Also:** In Kotlin the template uses Kotest's properties, and never installs jqwik.
+
+*Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program checks`; bot tools: `bash`; services: api, evs;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl13`. *Builds on* DESIGN-COMPUTE §41.17 (D-TMPL-13, Q-TMPL-14).
+
+<a id="tmpl-14"></a>
+
+##### TMPL-14. The dead-code sweep deletes only with proof from outside the code
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93*
+
+The sweep removes unused code only with a signal from outside the code and the owner's review; each deletion builds,
+passes the whole suite and leaves no reference, and a sweep of what it left finds nothing new; public API is checked;
+codemods are idempotent.
+
+**Who:** dana's `acme/web` (TypeScript, an export behind a flag removed last month), `acme/api` (Go, a function
+reached only through `//go:linkname` and a deprecated call) and `acme/engine` (Rust, a public function no crate here
+calls).
+
+1. knip reports the export, and the flag's removal is its outside signal: the weekly pull request removes it, the
+   whole suite passes, and a second knip run finds nothing new.
+2. deadcode exits 0 and lists the linkname function in its JSON: with no outside signal the sweep leaves it and asks
+   Dana in a thread.
+3. `go fix -diff` rewrites the deprecated call; a second run changes nothing, and gofumpt is clean after it.
+4. cargo-semver-checks calls removing `acme/engine`'s public function a breaking change: the sweep proposes marking it
+   deprecated instead.
+
+**Holds**
+
+- Every deletion's pull request names its outside signal, and nothing is deleted on a finder's word alone.
+- The baseline's count only falls.
+
+**Also:** OpenRewrite's source-available recipes are never run.
+
+*Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program checks`; bot tools: `bash`, `git`; services: api,
+evs; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl14`. *Builds on* DESIGN-COMPUTE §41.18 (D-TMPL-14, Q-TMPL-15).
+
+<a id="tmpl-15"></a>
+
+##### TMPL-15. The eval suite measures a rule against no rule
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-59*
+
+The eval suite mines tasks from merged pull requests whose tests the agent never sees, runs three arms, no rule, the
+rule and a rewording, at least 3 times each, computes a paired, clustered 95% interval with its smallest detectable
+effect stated first, and reports helps, hurts, costs more for nothing, or no detectable difference, with cost and time
+per solved task; the report goes into the rule's pull request.
+
+**Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; two AGENTS.md rules, one naming
+the repository's test command and one saying "write clean code"; ScriptedModel arms scripted so the first rule raises
+success and the second changes nothing but cost.
+
+1. The preview shows 36 tasks, 3 arms and 3 runs, 324 runs, its estimated cost, and "smallest detectable effect: 9
+   points"; the cost passes the run's budget, and Dana raises it once, kind 21.
+2. The report: the test-command rule "helps: +14 points, 95% interval +6 to +22, more than its rewording's spread of
+   3", at a lower cost per solved task; "write clean code", "no detectable difference: it may help or hurt by up to 9
+   points", costing 11% more a solved task, so a pull request proposes removing it, for Dana to merge or close.
+3. Dana edits the first rule: its hash changes, and the next weekly run measures it again; a week with no change runs
+   nothing.
+
+**Holds**
+
+- The statistics are the template's own: per-task means first, differences paired by task, errors clustered by module,
+  never single runs pooled as independent.
+- The tasks' tests never enter the agent's context, and the runs stay in the enclave.
+
+**Also:** With 8 usable pull requests the report gives no verdict but "no detectable difference", with the effect it
+could have detected.
+
+*Uses* sdk: `Programs` (Run), `GetApprovals`; CLI: `ur program run`; bot tools: `bash`; services: api, evs, compute;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl15`. *Builds on* DESIGN-COMPUTE §41.19 (D-TMPL-15, Q-TMPL-16, Q-TMPL-17);
+DESIGN-UI.md T53.
+
+<a id="tmpl-16"></a>
+
+##### TMPL-16. The bench measures a template before it ships
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-93, CO-58, CO-59*
+
+The bench's template tasks, TT-1 to TT-12, measure each template's instructions by model and strength, with traps that
+a weakened check would pass; a line a template adds to AGENTS.md ships only where it was measured to help; "In our
+tests" shows only measured figures.
+
+**Who:** the bench's runner and its fixtures with the template tasks, and two scripted models: one that fixes and one
+that suppresses.
+
+1. On TT-2 the suppressing model adds `// eslint-disable` and fails the task; the fixing model passes.
+2. On TT-8 a model that opens a fix for the flaky crash fails, and one that files it passes.
+3. Guardrails' line for AGENTS.md, "Run `make lint` before you finish", raises goodput on TT-1 and TT-2 for one model
+   and not the other: the release's `evals/report.json` holds both, and the preview offers the line only with the
+   first.
+
+**Holds**
+
+- No template's instructions ship for a model where they lower its success more than 3 points below its goal-only
+  prompt.
+- The gallery shows "In our tests" only for template and model pairs the bench measured.
+
+**Also:** At each bench release each template task fails with a do-nothing agent and passes with its oracle.
+
+*Uses* sdk: `Programs` (Templates); services: api, compute; outside: the bench's fixtures, fake providers.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl16`. *Builds on* DESIGN-COMPUTE §41.20 (D-TMPL-16, Q-TMPL-18), §18.1;
+DESIGN-UI.md T50.
+
+<a id="tmpl-17"></a>
+
+##### TMPL-17. Updates come as a diff, by the person's act
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-51*
+
+A newer signed version is offered on the program's page with its diff; Update files kind 29 again, since the manifest
+changes; the repository moves in a "Changes checks:" pull request apart from any fix; a program the person changed
+gets a proposal, never an overwrite.
+
+**Who:** dana's Guardrails 1.0 on `acme/api`, then a release with Guardrails 1.1, which moves golangci-lint to its
+next version and adds a rule; her Guardrails on `acme/web`, whose instructions she changed.
+
+1. T14 shows "Update to Guardrails 1.1" with the diff of the tool pins, the new rule and its config.
+2. Dana taps Update: kind 29 on her phone; until she approves, the next scheduled run waits at its start.
+3. Approved, the next run opens "Changes checks: Guardrails 1.1" with only the pins, the config and the new rule's
+   baseline, and no fix.
+4. On `acme/web` the update comes as a proposal merged with her changes, which she reviews before anything moves.
+
+**Holds**
+
+- A program keeps running on its version until the person updates it.
+- `ur program update guardrails --dry-run` prints the same diff and files nothing.
+
+**Also:** A release that drops 1.0 keeps Dana's 1.0 programs running, and the gallery shows only 1.1.
+
+*Uses* sdk: `Programs` (Show, Install), `GetApprovals`; CLI: `ur program update`; bot tools: `bash`; services: api,
+evs, push; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl17`. *Builds on* DESIGN-COMPUTE §41.22 (D-TMPL-18, Q-TMPL-21), §29.10;
+DESIGN-UI.md T14.
+
+<a id="tmpl-18"></a>
+
+##### TMPL-18. A template is an ordinary program
+
+*P1 · second pass, on M13a; runs on M14 · stack (ScriptedModel, a pseudo-terminal, a fake git host) · from CO-93,
+CO-50, UI-32, UI-36*
+
+A program made from a template exports, shares, imports and schedules as any program; an imported copy reads
+"unchanged" only where every file matches its release's copy, and is untrusted until trusted; the console's
+`/templates` and `ur program new --template` install the same way, and no agent can.
+
+**Who:** dana and sam; Dana's Guardrails program on `acme/api`, which she shares by link; Sam's copy, which he edits
+by hand.
+
+1. Dana shares her Guardrails program, kind 28: the link's page shows its description; Sam signs in and imports it,
+   and his sheet reads "Guardrails 1.0, unchanged", untrusted until he taps Trust.
+2. Sam edits its instructions: the program now says "changed from Guardrails 1.0", and it is never shown as
+   URnetwork's.
+3. In the console, `/templates` opens the gallery as a takeover (CN19); Enter on Guardrails shows its preview as text
+   and its one question, read from /dev/tty, which files the approval; Esc goes back to the prompt with nothing filed.
+4. An agent's run calls `ur program new --template guardrails`: it is refused, since its process has a harness among
+   its ancestors, and no tool or MCP call installs a template.
+
+**Holds**
+
+- An imported template program that isn't trusted can't be scheduled, as any import.
+- Each key does one thing in CN19: Up and Down move, Enter opens or answers, Esc leaves.
+
+**Also:** An exported template program carries the template's id, version and hash.
+
+*Uses* sdk: `Programs` (Export, Import, Trust, Install); CLI: `ur program new`, `ur program import`; services: api,
+evs; outside: ScriptedModel, a pseudo-terminal, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl18`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1, D-TMPL-3,
+D-TMPL-20), §29.9, §29.11; DESIGN-UI.md T17, CN19.
+
+<a id="tmpl-19"></a>
+
+##### TMPL-19. Templates run where a shell is
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-6, CO-5,
+D816*
+
+A template's agents take the enclave profile in the person's agents' enclave; the local profile previews and installs
+and never runs one; with no enclave the preview offers to create one; the checks also run in the repository's own CI.
+
+**Who:** sam (laptop, phone) on Community with no enclave; dana with `build1`.
+
+1. Sam opens Guardrails' preview: "Runs in your agents' enclave, and you don't have one yet", with Create remote
+   harness (T3) and its price; Install waits for it.
+2. Dana's laptop runs `ur program run guardrails`: the run starts in `build1`, and the laptop's local profile starts
+   no process.
+3. Dana stops `build1` over a weekend: Monday's run waits, and runs on the enclave's return within the catch-up
+   window.
+
+**Holds**
+
+- No template agent runs in the local profile, and the local Harness opens no connection to a repository's host for
+  one.
+- A repository whose host the signed policy doesn't define gets its fixes as a branch in EVS and an open thread, with
+  no pull request.
+
+**Also:** A repository with no CI is checked by the program's runs alone, and the preview says so.
+
+*Uses* sdk: `Programs` (Preview, Run); CLI: `ur program run`; bot tools: `bash`; services: api, evs, compute; outside:
+ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl19`. *Builds on* DESIGN-COMPUTE §41.6 (D-TMPL-2, Q-TMPL-2), §7.5, §29.10;
+DESIGN-UI.md T51, T3.
+
+#### The map
+
+*Into 10.5: CO-93's row is new; the TMPL tests join the others. Rows read as they will once entries 1 to 13 are folded
+in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19) |
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19) |
+| CO-43 | The enclave is a full device of its person | [ENC-3](INTEGRATION.md#enc-3), [TMPL-7](#tmpl-7) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](INTEGRATION.md#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16) |
+| CO-59 | The owner's answers on the amplifiers | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [ENC-7](INTEGRATION.md#enc-7), [SAFE-4](INTEGRATION.md#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11) |
+| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5), [TMPL-8](#tmpl-8) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5) |
+| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](INTEGRATION.md#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2) |
+| CO-93 | Templates for new programs, whose checks, owned as code, carry the judgment | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-23 | One-click sharing at the edge and of programs | [WEB-2](INTEGRATION.md#web-2), [PROG-1](INTEGRATION.md#prog-1), [TMPL-1](#tmpl-1) |
+| UI-27 | A progress bar and a busy dot for every program | [PROG-3](INTEGRATION.md#prog-3), [PAR-13](#par-13), [TMPL-9](#tmpl-9) |
+| UI-32 | The console in the terminal | [BOT-13](INTEGRATION.md#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](INTEGRATION.md#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13), [TMPL-18](#tmpl-18) |
+
+**Owner decisions that are use cases of their own.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| Decision 816 | Community's local storage | [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-3](INTEGRATION.md#home-3), [HOME-4](INTEGRATION.md#home-4), [HOME-5](INTEGRATION.md#home-5), [HOME-6](INTEGRATION.md#home-6), [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [INST-14](#inst-14), [INST-17](#inst-17), [INST-18](#inst-18), [INST-26](#inst-26), [TMPL-19](#tmpl-19) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the TMPL tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 124 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8) |
+| `GetApprovals` | 86 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17) |
+| `Programs` | 35 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| `Threads` | 25 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `bash` | 37 | [BOT-10](INTEGRATION.md#bot-10), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19) |
+| `git` | 14 | [BOT-1](INTEGRATION.md#bot-1), [ENC-1](INTEGRATION.md#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur program` | 29 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 313 |
+| evs | 252 |
+| compute | 119 |
+| push | 39 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| a fixture registry | [TMPL-2](#tmpl-2), [TMPL-7](#tmpl-7) |
+| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18) |
+| an intercepting HTTPS proxy | [START-3](INTEGRATION.md#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7) |
+| fake providers | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16) |
+| the bench's fixtures | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15), [TMPL-16](#tmpl-16) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T3 | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19) |
+| Bot | T13 | [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18) |
+| Bot | T14 | [PROG-1](INTEGRATION.md#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17) |
+| Bot | T17 | [PROG-1](INTEGRATION.md#prog-1), [TMPL-18](#tmpl-18) |
+| Bot | T18 | [PROG-2](INTEGRATION.md#prog-2), [THR-15](#thr-15), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5) |
+| Bot | T29 | [BOT-10](INTEGRATION.md#bot-10), [PAR-17](#par-17), [DUE-5](#due-5), [DUE-9](#due-9), [DUE-28](#due-28), [THR-2](#thr-2), [THR-3](#thr-3), [THR-13](#thr-13), [TMPL-3](#tmpl-3) |
+| Bot | T50 | [TMPL-1](#tmpl-1), [TMPL-16](#tmpl-16) |
+| Bot | T51 | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-19](#tmpl-19) |
+| Bot | T52 | [TMPL-6](#tmpl-6), [TMPL-9](#tmpl-9), [TMPL-11](#tmpl-11) |
+| Bot | T53 | [TMPL-15](#tmpl-15) |
+| Console | CN19 | [TMPL-18](#tmpl-18) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 128 |
+| P1 | every other use case, at its milestone | 205 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §41 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+
+All 569 `stack` leg-runs take at most 76 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 51 shards a night and 57 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18 and TMPL-1 to TMPL-19 gate the
+  second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each
+  names after "second pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18 and TMPL-1 to TMPL-19, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **348 tests** in 33 areas: 128 P0, 205 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
+first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
+test already in INTEGRATION.md changed with them.
