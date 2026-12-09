@@ -19,6 +19,11 @@
 // (§5.9's busy rule); an island takes no hold, its device locking as before. The service's figures (StoreBytes,
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
 //
+// A downgrade's grace reaches it through the source "grace" (storage_grace_status.go; §20.7; FS-136's device notices),
+// which the component starts at each Opened, before the store opens, checks again at each limits answer, since the
+// verified config that says whether this device is an Owner's may stand only after the first check, and closes at
+// Locked and Close.
+//
 // At each Opened and each limits answer it sets D-PROTO-25's restricted sessions on for a Community mode (island or
 // network) and off for hosted, so Pro and Team stay as they were. The switch, Sidecar.SetRestrictedSessions, is
 // storage-restricted-session's (rpc_restricted.go), which comes after this component: the component finds it through
@@ -61,6 +66,8 @@ type storageComponent struct {
 	releaseHold  func()
 	removeSource func()
 	closed       bool
+	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
+	grace *StorageGraceStatus
 }
 
 // D-PROTO-25's restricted sessions switch on the Sidecar, which storage-restricted-session adds (rpc_restricted.go):
@@ -95,24 +102,27 @@ func (self *storageComponent) Name() string {
 // Asks api for the limits on the generation's api, then each refresh interval, opening or closing the store as the
 // mode moves.
 func (self *storageComponent) Attach(env *SidecarEnv) error {
-	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.reconcile)
+	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.limitsAnswered)
 	return nil
 }
 
-// At each Open transition, before the first generation: opens the store this device holds.
+// At each Open transition, before the first generation: starts the grace's source and opens the store this device
+// holds.
 func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	networkId := env.NetworkId
 	self.stateLock.Lock()
 	self.networkId = &networkId
 	self.stateLock.Unlock()
+	self.openGrace()
 	self.reconcile()
 }
 
-// At Lock: drains, fsyncs and closes the held store.
+// At Lock: closes the grace's source, then drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
+	self.closeGrace()
 	self.closeStore()
 }
 
@@ -122,7 +132,51 @@ func (self *storageComponent) Close() {
 	self.closed = true
 	self.networkId = nil
 	self.stateLock.Unlock()
+	self.closeGrace()
 	self.closeStore()
+}
+
+// At each limits answer: opens or closes the store as the mode moved, then checks the grace's warnings again, since the
+// verified config that says whether this device is an Owner's may stand only after the grace was first checked.
+func (self *storageComponent) limitsAnswered() {
+	self.reconcile()
+	self.stateLock.Lock()
+	grace := self.grace
+	self.stateLock.Unlock()
+	if grace != nil {
+		grace.Check()
+	}
+}
+
+// Starts the downgrade grace's source and warnings for the open instance, once an Open transition: on an Owner's
+// device, as the verified config names one, a warning due raises a storage event (storage_grace_status.go).
+func (self *storageComponent) openGrace() {
+	self.stateLock.Lock()
+	start := !self.closed && self.networkId != nil && self.grace == nil
+	self.stateLock.Unlock()
+	if !start {
+		return
+	}
+	grace := NewStorageGraceStatus(self.sidecar, self.sidecar.storageGraceOwnerDevice)
+	self.stateLock.Lock()
+	if self.closed || self.networkId == nil || self.grace != nil {
+		self.stateLock.Unlock()
+		grace.Close()
+		return
+	}
+	self.grace = grace
+	self.stateLock.Unlock()
+}
+
+// Removes the grace's source and stops its warnings.
+func (self *storageComponent) closeGrace() {
+	self.stateLock.Lock()
+	grace := self.grace
+	self.grace = nil
+	self.stateLock.Unlock()
+	if grace != nil {
+		grace.Close()
+	}
 }
 
 // The store this device holds, nil for none.
