@@ -23958,7 +23958,7 @@ the mentor point's number is the model picker's highest tag for a combination wi
 
    - Replace `- Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.` with `- Settled (2026-12-08): the number's baseline is Opus 5.5 working alone in sidecar (DESIGN-COMPUTE §40.8), and "Fewer deviations" carries no number.`
 
-3. **README.md.** Its points are the CLI page's (Q-UI-110). "Fewer deviations" already reads without a number.
+3. **README.md.** Its points are the CLI page's (Q-UI-110). "Fewer deviations" already reads without a number. Applied ahead of the fold on 2026-12-09, at the owner's word ("Update the sidecar/README.md value statements and infrastructure service blocks to accurately reflect the current design and second pass targets"), with the footnote's link pointing to this entry; at the fold, skip the two edits below and point that link at §40 instead.
    - Replace `- **More value from your API tokens.** Pair smaller models with a larger mentor.` with `- **36× value on file work, projected.** Pair smaller models with a larger mentor.`
    - After the line that starts `- **Secrets stay secret.**`, add a blank line and:
 

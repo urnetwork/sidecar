@@ -10,8 +10,11 @@ os.makedirs(OUT, exist_ok=True)
 
 CARDS = [
     ('Amplifiers', 'harness', 'bolt',
-     "Get more from every model: pair a stronger reviewer with a lesser one, check results before "
-     "they count, retry with what went wrong, and remember what worked."),
+     "Get more from every model: a strong or weak harness set by measurement, a stronger reviewer, "
+     "checks before results count, retries, and memory of what worked."),
+    ('Models', 'picker · tee', 'tag',
+     "Picks show their value against Opus 5.5 alone, projected until measured. Your device's model "
+     "comes first, local and free, and private models run in verified hardware."),
     ('Console', 'ur', 'terminal',
      "Type ur for the Harness full screen: your session, the prompt and the pills. Escape always "
      "goes to the prompt, Ctrl-C always clears it, and a key does one thing."),
@@ -28,14 +31,14 @@ CARDS = [
      "One MCP server for Claude Code, Codex, Grok Build and any harness. Every session and changed "
      "file lands in your encrypted vault, every approval as a signed receipt."),
     ('Bot', 'harness · compute', 'bot',
-     "Agents on your own devices with local, confidential or direct models. They search, fetch, "
-     "mail and run on a schedule, and outward steps wait for your approval."),
+     "Agents on your own devices with any model. They search, fetch, mail, run programs on a "
+     "schedule and fix what your repo's checks find. Outward steps wait for your approval."),
     ('Enclaves', 'enclave · cloud', 'chip',
      "Confidential VMs for your agents and an always-on indexer, from a provider or in your own "
      "Google Cloud or AWS account, checked by your devices before they join."),
     ('Email and burners', 'mail', 'mail',
-     "Your own mail server, with a new address for every site and sign-in codes caught for you. "
-     "Inbound TLS ends on your devices, and the edges keep nothing."),
+     "Your own mail server: a new address per site, sign-in codes caught, records checked daily and "
+     "fixed with a tap. Inbound TLS ends on your devices; the edges keep nothing."),
     ('Public HTTPS', 'tlsedge', 'globe',
      "Publish a local app at app.<net>.ur.network with an automatic certificate. The edge never "
      "decrypts, the key stays on your machine, and sign-in is one switch."),
@@ -49,13 +52,15 @@ CARDS = [
      "Members, roles, SSO and SCIM, and enrollment by QR code or MDM. Access rules are signed into "
      "your encrypted config, with a second admin's signature where it matters."),
     ('Encrypted search', 'search', 'search',
-     "Each repo keeps an encrypted index its committers update. Search mail, notes and code, or "
-     "find agents working on a task, and the server never sees your queries."),
+     "Each repo keeps an encrypted index its committers update. Run rg, search mail and notes, find "
+     "files by description or agents by task; the server never sees your queries."),
 ]
 
 # Icons drawn on a 24-unit grid, stroked.
 ICONS = {
     'bolt': '<path d="M13 2.5L4.5 13.5h6.5l-1 8 8.5-11h-6.5l1-8z"/>',
+    'tag': '<path d="M3.5 4.5v6.6c0 .5.2 1 .6 1.4l8.4 8.4c.8.8 2 .8 2.8 0l5.3-5.3c.8-.8.8-2 0-2.8l-8.4-8.4'
+           'c-.4-.4-.9-.6-1.4-.6H4.5c-.6 0-1 .4-1 1z"/><circle cx="8" cy="8.5" r="1.5"/>',
     'storage': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>'
                '<path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
     'key': '<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3"/><path d="M16.5 6.5l3 3"/><path d="M14 9l2 2"/>',
