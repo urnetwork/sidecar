@@ -48,6 +48,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 12 | [Model picker: recommended combinations with N× tags](#12-model-picker-recommended-combinations-with-n-tags-co-89-ui-50-co-90-co-91-co-92) | CO-89, UI-50, CO-90, CO-91, CO-92 | 2026-12-08 | DESIGN-COMPUTE.md: a new §40, 50 edits across the front matter, §2, §5 to §7, §15, §16, §18, §19, §30, §31 and Appendices A to I, and a row to Appendix K; DESIGN-UI.md: 17 edits, T4 rewritten as the picker, T47 to T49, CN18 and the CLI page's numbers among them; the CLI page's mock, FOCUS-SITE-HANDOFF.md, CONSOLE-HANDOFF.md, README.md and design/pitch6.html: the projected number, its local worker marked local and free, and "Fewer deviations" without one; INTEGRATION.md section 10: PICK-1 to PICK-18, with BOT-11's "also" and SITE-7 changed. It folds in after entry 11, changes two earlier owner positions, one by the owner's answers and one as the designer reads them, records the owner's answers to its six questions (CO-90), among them the projection's number on ur.io/cli, and puts the device's own local model in every listing, marked "Local · free" (CO-92) | decided |
 | 13 | [Program templates: checks that carry the judgment](#13-program-templates-checks-that-carry-the-judgment-co-93) | CO-93, CO-94 | 2026-12-08 | DESIGN-COMPUTE.md: a new §41, 47 edits across the front matter, §2, §7, §15, §16, §18, §19, §29, §31, §33, §36 and Appendices A to G and I, and 2 to Appendix K; DESIGN-UI.md: 9 edits, T50 to T53 and CN19 among them; INTEGRATION.md section 10: TMPL-1 to TMPL-19, with no existing test changed; its notes in research_notes/Program templates that push judgment into checks/. It folds in after entry 12, changes no earlier owner position, and records the owner's choice of the first six templates and answers to its four other questions, each the recommended option (CO-94) | decided |
 | 14 | [Strong and weak harnesses: structure set per model by measurement](#14-strong-and-weak-harnesses-structure-set-per-model-by-measurement-co-95) | CO-95, CO-96 | 2026-12-08 | DESIGN-COMPUTE.md: a new §42, 292 edits across the front matter, §2, §6, §7, §15, §18 to §20, §29, §31, §33 to §37, §39 to §41 and Appendices A to I, 164 of them renaming the Harness's two modes the strong and the weak harness, and 2 to Appendix K; DESIGN-UI.md: 12 edits, T1, T8, T14, T33, T35, T48 and CN18 among them; INTEGRATION.md section 10: HSTR-1 to HSTR-19, with BOT-7, BOT-8, PAR-17 and DUE-3 changed and 23 tests renamed. It folds in after entry 13, changes five earlier owner positions, each by the owner's own answer (CO-96), and gives a weak harness a few general primitives, `bash` in an enclave and `ur` on devices, never a shell | decided |
+| 15 | [Import: skill repos in their own enclave, and Featured skills](#15-import-skill-repos-in-their-own-enclave-and-featured-skills-co-98) | CO-98, CO-99, CO-100, CO-101, CO-102, UI-51 | 2026-12-09 | DESIGN-COMPUTE.md: a new §43, 85 edits across the front matter, §2, §7, §8, §11, §15, §16, §18 to §20, §29, §36, §38, §41 and Appendices A to I, and 3 to Appendix K; DESIGN-UI.md: 17 edits, T54 to T59 and CN20 among them; README.md's services image; INTEGRATION.md section 10: IMP-1 to IMP-23, with no existing test changed; its notes in research_notes/Featured skill repos/ and its report in design/reports/Featured skill repos.md. It folds in after entry 14 and changes three earlier owner positions, two by the owner's own words and one as the designer reads them. The owner decided its seven questions one at a time (CO-101), five with the recommended option: after setup an import has the network's default internet, its private data crossing only by the person's approval, and a pulled featured skill warns and keeps running; and a licence is checked only at install and at upgrade (CO-102) | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -32697,3 +32698,3163 @@ test already in INTEGRATION.md changed with them. Nineteen more joined that day 
 with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
 PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
 reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
+
+## 15. Import: skill repos in their own enclave, and Featured skills (CO-98)
+
+### The owner's words
+
+The conversation began with the owner's question "Can we learn anything from https://gstacks.org/ about our sidecar design?" (2026-12-09). It led to gstack, an MIT-licensed pack of Claude Code skills, 62 shipped top-level skills by its README, read at its repository, github.com/garrytan/gstack, commit 7d9e9d6b, version 1.109.2.0; gstacks.org isn't linked from that repository. Then:
+
+> CO-98: "Can we imort gstacks as programs into ur harness? how does the ur harness make it easy to import these type of skill dumps from a webstie or git repo?"; then: "as a design exercise i want to explore this. Is it possible we could have an import of a repo that runs the import in its own enclave? It would be an "import into enclave" and then let the user communicate with the imported skill via the remote harness. whare are your thoughts on that design?" (2026-12-09)
+
+> CO-99: Answered two points of the first version's scope (2026-12-09):
+> 1. Asked about "A restricted enclave role. Today an agents' enclave counts as one of your devices, with full access (CO-42, CO-43). An import enclave must see only what you hand it: one repo and its branch. It gets nothing from your vault, mail or other devices.": "we can defer on thsi for version 1".
+> 2. "the imported enclave should set up `ur install` with any harness"
+
+> CO-100: "update DESIGN-SECOND-PASS.md with an import both from the cli and from app ui. This is a variant of agentx that works with all the skill repos out there today and makes it easy to use skill repos without copy and paste." (2026-12-09)
+
+> UI-51: "also we should have an "app store" like panel for the install ui called "featured skills" that curates a list of the top 20 skill repos, and writes a summary of what they do. We should do deep research to curate a good list across a broad spectrum of skills. Each features skill should have a default import values (like the default harness) so tht they can be "one tap" isntalled." (2026-12-09)
+
+> CO-101: Answered entry 15's questions one at a time (2026-12-09):
+> 1. Q-IMP-1, asked "What should the first import ask, and what should each Get ask after it?": "One-time notice, then one tap (Recommended)". The option read: "Before your first import, a short notice says what an import can reach. After that, each Get is one tap, and its approval shows the harness, model, cost per hour and reach."
+> 2. Q-IMP-2, asked "What should run a pack built for Claude Code?": "Claude Code, labeled (Recommended)". The option read: "The pack runs on Claude Code with a model from sidecar's catalog, which the gateway already serves. The import's screen says "Not supported by Anthropic; sidecar tests it each release." Codex is offered as the alternate."
+> 3. Q-IMP-28, asked "Which harnesses should run imports in version 1?": "Claude Code and Codex, then Grok Build and Copilot (Recommended)". The option read: "Claude Code and Codex run imports at launch. Grok Build and Copilot follow, each once a release test shows it runs on sidecar's models with no login of its own. Antigravity joins the same way if its enterprise gateway setting passes that test. Gemini CLI waits until the gateway speaks Google's API."
+> 4. Q-IMP-3, asked "Where else may it write without asking?": "Only its own branches (Recommended)". The option read: "An import writes freely only to its own branches. Any other write or send, to another repo, your mail, your calendar or a connected service, waits for your tap. This stops an injected import from reading your mail and writing it into a repo your team shares."
+> 5. Q-IMP-4, asked "after setup, may an import reach the internet while you use it?": "Your network's default". The option read: "Each import gets your network's default internet, as any enclave does. Whatever an injected skill reads could leave."
+> 6. Q-IMP-5, asked "what should happen to copies people already installed?": "Warn only". The option read: "Each device shows a warning, and the import keeps running until you act."
+> 7. Q-IMP-6, asked "Which list should ship?": "The researched list (Recommended)". The option read: "The twenty above, across five categories. Each passed the identity, licence, maintenance, popularity and safety checks, and comes with what it does and its one-tap values."
+
+> CO-102: "i don't see why we have any responsibility for retroactice license changes. as long as the license matches the expected at install or upgrade time, that is all that matters." (2026-12-09)
+
+Drafted 2026-12-09 and decided the same day. The owner answered the entry's seven owner questions one at a time (CO-101), five with the recommended option (items 1 to 4 and 7): a one-time notice, then one tap; Claude Code, labeled, for packs built for it; Claude Code and Codex at launch, then Grok Build and Copilot CLI; writes only to an import's own branches without a tap; and the researched twenty. Two answers weren't the recommended ones. An import has the network's default internet after setup, as any enclave does (item 5), so the private-data rule binds its enclave: it reads mail, calendar, connected services and marked vault files only after the person approves each crossing, and env presets, not egress, keep telemetry and update checks off. A pulled featured skill shows a warning on each device and keeps running until the person acts (item 6). Then the owner set a rule for licences (CO-102): a licence is checked only at install and at each upgrade, against the expected licence, and an upstream change after install is not URnetwork's to act on, so a licence change pulls nothing. Two answers came earlier (CO-99): the restricted enclave role waits until after the first version, and an import's enclave sets up `ur install` with any harness. Of the other twenty-one Q-IMP items, three are answered by the owner's own words (CO-98, CO-99) and eighteen by the designer, each with its answer. The research behind the featured list and the formats is in research_notes/Featured skill repos/, one note per category of skill and notes on formats and on rankings and security, with its report in design/reports/Featured skill repos.md, which 43.15's list is taken from. The entry changes three earlier positions: §20's rule that a skill is "never from a repo, a message, a page", which stands for sidecar's own skills; §29.9's sources for an import; and R-PROG-11, which stands, an import being never trusted. Nothing in it blocks the current build. It lands in the second pass, after entry 14, which folds first: its section number, §43, IC-37 to IC-39, its register rows and its tests' place, last in wave 8, all follow entry 14's.
+
+### Summary
+
+sidecar can import any skill repo, from a git repository, `owner/repo`, a site or an archive, as a program, from the CLI and the apps, with nothing copied by hand (CO-100). Each import runs in an enclave of its own, and the person talks to it by its name, as to any remote harness (CO-98). Featured skills, a panel like an app store, lists the twenty skill repos the owner chose from deep research (CO-101, item 7), across five categories and eighteen kinds of work, from obra/superpowers to stripe/ai, each with a summary of what it does and the values that install it in one tap (UI-51).
+An import is a variant of `.agentx`, a program of kind `import`. It holds a reference, not the pack's files: the source, the ref named, the commit it resolved to, a digest of that commit's tree, the formats found, and the import values. Sharing an import shares the reference. The receiver's review fetches the same commit and checks the digest before it shows anything, so both people see the same pack.
+Import reads the formats in use today: Agent Plugins, Claude Code's plugins and marketplaces, Codex's plugins, Gemini CLI's extensions, packs with their own setup script, such as gstack's `./setup`, Agent Skills folders, MCP servers, repos with only an `AGENTS.md` or `CLAUDE.md`, sites that publish an Agent Skills index, and archives. Detection runs on the device and reads the files as data; nothing runs there. Each pack is placed by its harness's own installer, and the review says what that harness won't load. A pack's skills, commands and agents are on; its setup script, hooks and MCP servers are listed off, and run only if the person turns each on. A featured skill runs only the setup steps and hooks its signed values list, which the release's review read.
+The import's enclave sets itself up in four phases. It fetches the pinned commit and checks its digest. It runs the setup that is on in the container, which reaches only the hosts the review named and holds no socket, token or secret. It runs `ur install` with the import's harness, as the owner asked (CO-99, item 2): the harness gets the gateway's models, sidecar's tools and the permission relay, and a seal covers every file the install and the pack wrote, the pack's own hooks and the harness's trust entries included; that trust is written only there. Then a snapshot, restored at each start, so an import that stopped when idle wakes on the person's message in minutes. After setup the enclave has the network's default internet, as any enclave does (CO-101, item 5).
+Any harness the gateway serves runs an import: Claude Code and Codex at launch, then Grok Build and Copilot CLI once each passes its conformance run; Antigravity and Gemini CLI wait for the gateway to reach them (CO-101, item 3). Models are gateway models only, never the person's own login or plan. A pack built for Claude Code runs on Claude Code with a model from the catalog, labeled "Not supported by Anthropic; sidecar tests it each release", with Codex the alternate (CO-101, item 2).
+The person talks to an import in the bot tab, in `ur harness` or on ur.io. Its commands, such as gstack's `/office-hours`, are in the composer's menu, and its questions and permission prompts come to the person. Its messages go to the person alone. It works on the repo the person names, on branches of its own. The Harness, never the import, opens its pull requests, each after one tap, with AI-attribution trailers removed.
+In the first version an import's enclave is an ordinary agents' enclave, one of the person's devices, as the owner chose (CO-99, item 1). The review says so plainly. It has the network's default internet, so whatever it reads could leave, and the private-data rule binds it: through sidecar's tools it reads the person's repos and history, and their mail, calendar, connected services and marked vault files only after the person approves each crossing. It holds no password or key, and every write and send it makes outside its own branches waits for the person's tap (CO-101, item 4). A restricted role that sees only one repo comes later.
+Get is one approval, which shows the values, the cost and the reach. The first import of any kind shows a short disclosure once; after it, a featured skill's Get is one tap (CO-101, item 1). An import runs only its pinned commit. An upstream change reaches it only through the person's Update, shown as a diff. A featured skill pulled for a security problem shows a warning on each device that holds it and keeps running until the person removes, updates or keeps it (CO-101, item 6); nothing reports back to URnetwork. A licence is checked against the expected licence at install and at each update, and an upstream change after install leaves installed copies as they are (CO-102). Nothing of an import, its source, its runs or what the person asks it, reaches a URnetwork server.
+
+### To become DESIGN-COMPUTE.md §43
+
+Folded in, this is `## 43. Import: skill repos in their own enclave, and Featured skills`, after §42 and before Appendix A, each `####` heading below becoming `###`. Entry 14, which adds §42, folds first.
+
+#### 43.1 Purpose and scope
+
+On 2026-12-09 the owner asked whether sidecar could learn from gstack, a pack of Claude Code skills, then: "Can we imort gstacks as programs into ur harness? how does the ur harness make it easy to import these type of skill dumps from a webstie or git repo?" (CO-98). Then, "as a design exercise", an import that runs in its own enclave, "an "import into enclave"", which the person talks to "via the remote harness". Asked about the first version's scope, the owner deferred a restricted enclave role and asked that the import's enclave set up `ur install` with any harness (CO-99). Then: "update DESIGN-SECOND-PASS.md with an import both from the cli and from app ui. This is a variant of agentx that works with all the skill repos out there today and makes it easy to use skill repos without copy and paste." (CO-100). And for the apps, a Featured skills panel "like an app store", twenty repos chosen by deep research, each with a summary and default import values, "so tht they can be "one tap" isntalled" (UI-51).
+
+A skill repo, or pack, is a folder of instructions an agent harness reads: skills, commands, agents, hooks, MCP servers and a setup script, in one of several formats. People install them today by copying files into a harness's folders on their own computer, by hand or with an installer. So a pack's scripts and hooks run with the person's own access, and its instructions sit beside everything the harness reads.
+
+So this section designs import: what an import is (43.5), the sources and formats it reads (43.6), the enclave each runs in (43.7) and what that enclave reaches in the first version (43.8), its setup (43.9), its harness and models (43.10), how the person talks to it (43.11), its repositories and pull requests (43.12), its values and its one approval (43.13), Featured skills (43.14, 43.15), updates, trust and removal (43.16), the CLI (43.17), the apps (43.18), safety (43.19) and who sees what (43.20).
+
+It changes where a pack runs, never what a run may do. Approvals, taint, budgets, the profiles, CO-6 and the record keep their rules. An import's runs are runs in an enclave (§7.5, §7.8), every one of them tainted, and every rule for both holds.
+
+**What the model sees.** The import's harness, in its container, sees the pack, the repo the person names, sidecar's tools and the person's messages, as any external harness in an enclave would (§11.10). The person's own Harness sees the import's replies, marked untrusted. No model sees the review, the values or the approval.
+
+#### 43.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-IMP-1 | A person imports a skill repo, from a git repository, `owner/repo`, a site or an archive, as a program, from the CLI and the apps, without copying files by hand | CO-98: "how does the ur harness make it easy to import these type of skill dumps from a webstie or git repo?"; CO-100 |
+| R-IMP-2 | Each import runs in its own enclave, and the person talks to it as a remote harness | CO-98: "an "import into enclave" and then let the user communicate with the imported skill via the remote harness" |
+| R-IMP-3 | The import's enclave sets up `ur install` with any harness | CO-99, item 2 |
+| R-IMP-4 | Import works with the skill-repo formats in use today | CO-100: "works with all the skill repos out there today" |
+| R-IMP-5 | An import is a variant of `.agentx`; sharing it shares a reference the receiver checks | CO-100: "a variant of agentx" |
+| R-IMP-6 | A Featured skills panel, like an app store, curates the top 20 skill repos across a broad spectrum, each with a summary of what it does, from deep research | UI-51 |
+| R-IMP-7 | Each featured skill carries default import values, its harness among them, so it installs in one tap | UI-51 |
+| R-IMP-8 | Nothing an import brings runs on the person's devices or in the Harness's prompt, and every write and send it makes follows the approvals of a tainted run | D-SKILL-15; R-PROG-11; I-8, I-9 |
+| R-IMP-9 | An import is pinned to a commit and its tree's digest; anything new upstream reaches it only through the person's update, shown as a diff | derived: packs that turned malicious after gaining installs (43.4) |
+| R-IMP-10 | Nothing of an import, its source, its runs or its use reaches a URnetwork server beyond what any enclave's metering shows | I-2 |
+| R-IMP-11 | The restricted role, an import enclave that sees only one repo and its branch, waits until after the first version | CO-99, item 1: "we can defer on thsi for version 1" |
+| R-IMP-12 | A licence is checked against the expected licence only at install and at upgrade; an upstream change after install is not URnetwork's to act on | CO-102: "as long as the license matches the expected at install or upgrade time, that is all that matters." |
+
+#### 43.3 What exists (2026-12-09)
+
+- **Programs** (§29): agents, inputs and a plan in a manifest, carried as `.agentx`, of kind `prompt`, `imported`, `derived` or `template`; imported from a file or a share page, untrusted until the person trusts it (29.9); shared by a link that serves the file (29.11).
+- **Templates** (§41): programs signed in each release's manifest, with a preview and one approval, whose pull requests each wait for the person's tap (CO-94, item 5); the Harness, never the model, pushes and opens them (Q-TMPL-9).
+- **Enclaves** (§11): an agents' enclave is one of its sponsor's devices, with their access (CO-42, CO-43); a container holds the agents' processes and external harnesses, with one socket for MCP's tools, gateway tokens, `ur install`'s grant request and `ur hook` reports, and every call through it is a tainted run's (§11.10); egress `none` sends nothing to the internet; stop keeps no disk (11.9).
+- **`ur install`** writes a harness's MCP entry, hooks and sidecar's skills and seals them by hash (DESIGN §16.7, §20.9); in an enclave, `ur install <h> --gateway` asks the sponsor's grants through the container socket and asks no one (§8.7); with no name it shows a checklist and one preview (§38.7, §38.8).
+- **The gateway** (§8) serves three fronts over one router: Claude Code through its Messages front, Codex through its Responses front, and Chat Completions harnesses through `ur gateway config` and `ur gateway run`. `ur install <h> --gateway` writes Claude Code's and Codex's settings. Gemini's front is Later (Q-GW-3), and Cursor, whose custom endpoints are called from its own servers, is unsupported (Q-GW-2).
+- **Remote harnesses and attached sessions** (§7.10, §7.12): an app attaches to an enclave's Harness by its name; an external harness's session relays its permission prompts to the person, never "always allow".
+- **Skills** (§20.9): sidecar's own, rendered from the release's template, "never from a repo, a message, a page or a model's output" (D-SKILL-15).
+
+Missing: a way to bring in someone else's pack, in any of its formats, without copying files onto a device; a place where its code and hooks run apart from the person's devices; a way to talk to it there; a curated list with values that install in one tap; and a way to keep a pack pinned to what the person approved.
+
+#### 43.4 What the research shows (2026-12-09)
+
+The research is in research_notes/Featured skill repos/: one note per kind of work (engineering workflow; frontend, design and media; documents, data and science; infrastructure, security and data; business, writing and productivity), a note on formats and import, and a note on rankings, directories and security. Its report, design/reports/Featured skill repos.md, holds the list that 43.15 takes. No pack was cloned, installed or run; licence files and READMEs were read as data.
+
+- **Packs are popular and young.** The most-starred engineering packs have from about 124,000 to 343,000 stars. Directories rank by install counts that anyone can inflate: in skills.sh's top 100, 23 entries came from seven repos with 4 to 57 stars, created in August to October 2026. Top-skill installs per star run from about 1.4 to 500 for established repos, and from 27,800 to 235,000 for those seven. Stars can be bought too: by the authors' reading of deleted repos' names, most fake stars promoted short-lived phishing and malware repositories (arXiv 2412.13459).
+- **Packs gained trust, then turned malicious.** Typosquats of two popular tools were clean while they gained installs, then shipped an infostealer once they trended; their displayed installs passed 1.7 million (Zenity Labs). TrojanPony's "improved" copies of popular packs passed three directory audits and dropped a credential stealer through a validly signed updater (AIR Security). ClawHavoc: 341 malicious skills among 2,857 audited on one registry.
+- **Vulnerable patterns are common, and most sit in the prose.** 26.1% of 31,132 skills had at least one vulnerable pattern; skills with bundled scripts were flagged more often (40.6% against 24.2%), yet most flagged skills had none (arXiv 2601.10338). In 157 confirmed malicious skills, 84.2% of the vulnerabilities sat in SKILL.md (arXiv 2602.06547). Skills make prompt injection trivially simple, and an approval given with "Don't ask again" carried over to related harmful acts (arXiv 2510.26328). Registries removed or deindexed all 157 once told, after months listed (arXiv 2602.06547). The best detector caught 98.4% of malicious skills but flagged 937 of 4,000 benign ones, and the others dropped sharply on prompt injection (arXiv 2606.07131).
+- **A repo's config can run before trust.** Claude Code ran a project's hooks or contacted a repo-set API address before its trust prompt in three advisories, fixed by 1.0.111, 2.0.65 and 2.1.84 (CVE-2025-59536, CVE-2026-21852, CVE-2026-40068). The report's rule for an importer is skill folders and the reviewed files inside them, never a repo's settings, hooks, `.mcp.json` or setup script, with each tool a skill needs from its registry at a pinned version, install scripts off.
+- **Hooks carry much of a pack's effect.** Some packs work through a hook that starts each session, so an install that drops the hooks may lose most of what the pack does.
+- **Telemetry is on by default in several packs,** each with its own switch: `OPENSPEC_TELEMETRY=0`, `HYPERFRAMES_NO_TELEMETRY=1`, `SUPERPOWERS_DISABLE_TELEMETRY=1`, `AZURE_MCP_COLLECT_TELEMETRY=false`, `ARS_UPDATE_CHECK=0`, and `DO_NOT_TRACK=1` for Stripe's plugin hooks and generally.
+- **Several packs bundle connectors** to vendors' services that need a sign-in or a paid account: Cloudflare's, Stripe's and Expo's among them.
+- **Licences vary inside one repo.** anthropics/skills has no licence at its root while its four document skills are Apache-2.0; openai/skills and openai/plugins hold folders under a vendor's developer terms and one "Internal Use Only"; trailofbits/skills is CC-BY-SA-4.0; vercel-labs/agent-skills says MIT only in its README. So a licence is checked per folder.
+- **Measured gains are few and narrow.** The one software-engineering skill benchmark found that 92 of 98 skills had no significant effect (arXiv 2603.15401). gstack's own evaluation found a real gain for its heavyweight review, 22.6 points at 8.9 times a session's cost, and none for its planning skills. So featured summaries say what a pack does, never what it gains.
+- **Curated stores pin and review.** Anthropic's directory scans every version and has a person review each new listing, and its marketplace file pins commits. The VS Code marketplace rescans, blocks look-alike publisher names, and forces removal of a pulled extension. Other directories follow the upstream branch and check little before listing.
+- **The harnesses speak different model APIs.** Claude Code speaks Anthropic's Messages API alone. Codex speaks the Responses API alone, since it dropped Chat Completions in 0.95.0. Grok Build speaks any of the three, set per model, and Copilot CLI Chat Completions or Messages, through its providers file. Gemini CLI speaks only Google's Gemini API, and Antigravity's CLI the Gemini API too, though its enterprise gateway setting also takes Chat Completions. Gemini CLI's personal plans moved to Antigravity's CLI on 2026-06-18; Gemini CLI remains for Code Assist and paid API keys (§7.12). Cursor became Grok Build on 2026-11-30, and Grok Build's 2.x line takes in the Cursor CLI.
+- **Every harness reads skills, from different folders, and others' packaging only in part.** Skill folders and a stdio MCP server's command line carry over everywhere. A Claude Code plugin loads nearly whole in Copilot CLI and Grok Build. Codex loads it in part, dropping its agents, LSP servers, output styles, `bin/` and commands with argument placeholders. Antigravity loads it only through its importer, and Gemini CLI can't load it. Claude Code reads no other packaging, and no `.agents/skills` folder.
+- **Each harness trusts a folder its own way.** Claude Code's print mode loads a repo's hooks and `.mcp.json` without asking. Codex trusts each hook by its hash, which a repo can't write for itself. Gemini CLI exits in an untrusted folder unless told to trust it. Copilot CLI and Grok Build skip a repo's config without a trust flag, though Copilot CLI runs an installed plugin's hooks in any folder. Antigravity documents no way to trust a folder ahead, and an open bug has its print mode run an untrusted folder's hooks.
+- **Pins exist; signatures and lockfiles mostly don't.** Marketplaces pin plugins by a full commit SHA, and only installers keep lockfiles. The `.well-known` index is the one format that requires a SHA-256, and no harness checks a signature. Skills share one namespace keyed by their `name`, so a later skill silently replaces an earlier one of the same name, and a site's index can name a skill other than the one its archive declares (Seal Security).
+
+So an import pins a commit and keeps its own digest, reads licences per folder, turns telemetry off, and keeps connectors off until a person turns one on. It places the pack's skills, commands and agents on a harness that reads its format, and runs the pack's setup, hooks and MCP servers only as the person turns each on, or, for a featured skill, as the release's review read them (D-IMP-20). It says what doesn't carry over, refuses two skills of one name, and trusts the pack only inside its own container, where nothing it does reaches the person's devices. And it features only repos that pass gates a release checks again.
+
+#### 43.5 What an import is
+
+An import is a program (§29.4) of kind `import`, the variant of `.agentx` the owner asked for (CO-100). It holds a reference to a pack, never the pack's files:
+
+```text
+source     what the person gave: a featured name, `owner/repo`, an `https` git URL, a site's `https` origin,
+           or an archive's `https` URL
+ref        the branch or tag named, else the default branch
+commit     the commit the ref resolved to at import; for a site, the SHA-256 of its index; for an archive, the
+           archive's SHA-256
+tree       SHA-256 over the sorted list of each regular file's path, mode and content SHA-256, the same digest
+           for every kind of source
+formats    the formats found, in 43.6's order
+values     the import values (43.13)
+licences   per folder that is on: its path and SPDX id, "none", or "other" with its first line
+enclave    its enclave's id, once made (43.7)
+snapshot   the SHA-256 of its snapshot (43.9)
+featured   for a featured skill, its name, release and the SHA-256 of its entry (43.14)
+```
+
+The commit is always the full SHA, never a branch. With the tree digest it is the import's lockfile, since no harness checks a pack's signature and only the `.well-known` index carries a digest of its own (43.4). `Program.Import` carries these in the record (§29.13), record kind 58 as every program is. An import has one agent, its harness agent (43.11), and no instructions of its own: what it does is the pack's.
+
+**Its file.** An import's `.agentx` (29.8) holds `agentx.json` alone, with `"kind": "import"` and an `import` object holding the reference and the values, and a `SIGNATURE` for a featured skill's. A reader refuses an import archive that holds `agents/`, `graph.json`, `sessions/` or `files/`. 29.8's limits and path rules apply as to any archive, and the reader adds its own checks: the source parses as one of the five forms, `https` only; the commit is 40 or 64 hexadecimal digits, or an `sha256:` digest; the tree digest is 64 hexadecimal digits; and each value is within 43.13's limits.
+
+**Sharing.** Sharing an import shares its reference (29.11). The receiver's review fetches the same commit and checks the tree digest before it shows anything; a mismatch refuses it: "The files at this commit don't match what was shared." The receiver then sees the same review, with the values the sharer chose, and makes their own Get. An import carries no history.
+
+**How it differs from 29.8 and 29.9.** A program file carries agents, instructions and, optionally, history; an import carries where to get a pack and how to run it. A program comes from a file or a share page; an import also comes from a link, `owner/repo`, a site, an archive or the featured list (43.6). A program runs on the person's devices or in their agents' enclave, by its profile; an import's pack runs only in its own enclave (43.7). A program is untrusted until the person trusts it; an import is never trusted (43.16). Of 29.9's checks, the archive's limits and path rules hold; "its schedule arrives off" holds, since an import has none and the first version schedules none; and "nothing an import brings runs before the person starts it" holds, since nothing runs before Get's approval.
+
+**Not new.** An import adds no record kind and no approval kind: its Get and update are kind 19, `enclave_create`, which now carries the import's fields sealed (43.13), its removal kind 22. It adds one disclosure, `import:enclave` (43.13).
+
+#### 43.6 Sources and formats
+
+**Sources.** What the person types, pastes or shares is read in this order:
+
+```text
+featured   a featured name, matched whole, case ignored: the release's entry (43.14)
+github     `owner/repo`, with `@<ref>` for a branch or tag: GitHub
+git        an `https` URL ending `.git`, or a repository page on GitHub, GitLab, Codeberg or Bitbucket
+archive    an `https` URL ending `.tar.gz`, `.tgz`, `.zip` or `.skill`
+site       any other `https` URL: its `/.well-known/agent-skills/index.json`, each entry with its URL and
+           SHA-256; with none, refused: "No skills found at this address."
+```
+
+**Detect** runs on the device, as the person's own act, for the review. It resolves the ref to a commit from the host's own list of refs over HTTPS, with no credential. It fetches the tree at that commit as an archive, from the host's archive address, through the device's `auto` egress, as `ur fetch` does (§22.4). It reads the archive as data under 29.8's reader limits, runs nothing, calls no model, and keeps nothing but what the review shows. A site's skills are fetched by the index's URLs, each checked against its SHA-256. The first version reads public sources only (Q-IMP-24).
+
+**Formats.** Inside the tree, detection looks for each format in this order. A repo may hold several: the first found sets the default harness, and the review lists them all (Q-IMP-9).
+
+| # | Format | Found by | Default harness | How `ur install <harness>` places it |
+|---|---|---|---|---|
+| 1 | Agent Plugins 1.0.0 | a root `plugin.json` whose `$schema` starts `https://agent-plugins.org/schemas/`, with `skills/` and `mcp.json` | `codex`, which reads it natively | for `codex`, its own plugin install from the checkout, as row 4; for Claude Code or Gemini CLI, which don't read it, its skills as row 7 and its `mcp.json` servers as row 8 |
+| 2 | Claude Code marketplace | `.claude-plugin/marketplace.json` | `claude` | `claude plugin marketplace add` on the checkout, then `claude plugin install <plugin>@<marketplace>` at user scope for each plugin that is on |
+| 3 | Claude Code plugin | `.claude-plugin/plugin.json` | `claude` | as 2, for the one plugin |
+| 4 | Codex plugin or marketplace | `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, or `agents/openai.yaml` in a skill folder | `codex` | `codex plugin marketplace add` on the checkout, then `codex plugin add <plugin>@<marketplace>` for each plugin that is on |
+| 5 | Gemini CLI extension | a root `gemini-extension.json`, one to a repo | `codex` until `agy` or `gemini` runs imports (43.10) | for `codex`, its skills as row 7, its MCP servers as row 8 and its `GEMINI.md` as the context file, with its TOML commands, hooks and policies off, with why; for `agy`, `agy plugin import gemini`, which turns its commands into skills; for `gemini`, `gemini extensions install` from the checkout |
+| 6 | A pack with its own setup | an executable `setup`, `setup.sh` or `install.sh` at the root, or a README install line the release's rules recognize | the harness the script sets up: gstack's, `claude` | listed on the review, off; turned on by the person, the script runs in setup's second phase (43.9; D-IMP-20), and `ur install` seals what it wrote |
+| 7 | Agent Skills | `SKILL.md` folders: under `skills/`, `.claude/skills/` or `.agents/skills/`, or at the root | `codex` | each skill folder that is on, as one copy in `~/.agents/skills/`, linked into `~/.claude/skills/` for `claude` and `~/.gemini/config/skills/` for `agy`, where §20.9 puts sidecar's own skills (D-SKILL-16) |
+| 8 | MCP servers | `.mcp.json` or `mcp.json`, or a server package the README names | `codex` | each server that is on, into the harness's MCP config, started inside the container |
+| 9 | Context files alone | `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`, and nothing above | `claude` for `CLAUDE.md`; `codex` for `AGENTS.md` and `GEMINI.md` | the file, as the harness's context file in the import's workspace |
+| — | nothing | | | refused: "No skills, plugins or agent files found at this commit." |
+
+A site's index holds Agent Skills (row 7). An archive is read as a tree (rows 1 to 9). A format-specific pack runs on its own harness where the gateway serves it. A harness-neutral format runs on Codex, whose company documents running it on other providers' models, as an import's must (Q-IMP-10). A pack built for Claude Code runs on Claude Code (Q-IMP-2, CO-101, item 2). The person may pick another harness on the review; the pack is then placed with that harness's own installer, and what it can't load is listed as off, with why.
+
+**One tree for each import.** A marketplace entry whose source is another repository, a URL or a package isn't placed. The review lists it as off: "From another repository: import <owner/repo> to use it." So the reference's one commit and tree digest cover everything the import runs. Another vendor's copy of the Claude Code layout, in `.grok-plugin/`, `.cursor-plugin/`, `.github/plugin/` or `.antigravity-plugin/`, is read for its skills and MCP servers (rows 7 and 8) until its own harness runs imports.
+
+**What carries over.** The import places a pack with the picked harness's own installer or importer, and converts nothing itself (43.21). The review lists, for each item, whether the harness loads it, turns it into something else or drops it, by the release's rules. A Claude Code plugin, for one, loads nearly whole in Copilot CLI and Grok Build. Codex keeps its skills, MCP servers and hooks and turns its simple commands into skills, but drops its agents, LSP servers, output styles, monitors, `bin/`, commands with argument placeholders and `github` marketplace sources. Antigravity loads it through its importer, and Gemini CLI can't load it. Skill folders and a stdio MCP server's command line carry over everywhere.
+
+**gstack**, for example, is row 6 with rows 3 and 7 inside it: its `./setup` builds its tools with Bun, links its skills into Claude Code's skills folder and adds three hooks to Claude Code's settings, so its default harness is `claude`. The review lists its skills with their commands, its default ten on and its optional packs off; its `./setup` and its three hooks, each off until the person turns it on, with the skills that need its built tools; its update check, which reaches GitHub and which the review lists, since the import has the network's internet (43.9); and its outside reviews, which need a signed-in Codex the import doesn't have, so they don't run.
+
+#### 43.7 The import's enclave
+
+Each import gets an enclave of its own (CO-98), so a pack's scripts, hooks and servers run apart from the person's devices and from every other import (IC-37). In the first version it is an ordinary agents' enclave: role `agents`, one of the sponsor's devices, with the access CO-42 and CO-43 give an agents' enclave (11.4), as the owner chose (CO-99, item 1). 43.8 says what that reaches.
+
+```text
+name       the import's name; a name another enclave of the network holds takes a suffix, `gstack-2`
+shape      `cpu-2` (2 vCPU, 8 GiB, 64 GiB scratch) unless the values name `cpu-4` or `cpu-8` (11.5)
+provider   the network's enclave provider, as for any enclave (11.3), its `enclave:<slug>` disclosure asked
+           before the first Get where not yet acknowledged (§2.8)
+cost       the enclave's time while it runs (`enclave_run`, the provider's price with the 1.20 markup, from the
+           catalog, §9.6), the model's tokens through the gateway, and the snapshot's storage in the person's
+           store; nothing while stopped
+budget     the import's monthly budget covers its enclave time and its model tokens together, within the
+           person's ceilings (§16.4); at the budget it stops, as an agent at its budget does (§7.4)
+```
+
+```text
+setting up   Get approved: the four phases (43.9) run; the import's page shows each one   K-122
+ready        the snapshot sealed; the harness agent waiting for the person's message
+running      a turn in progress, or the person attached
+idle stop    no message from the person and no turn for the idle stop, 30 minutes by default, 5 to 240:
+             the enclave stops (11.11), keeping its name, tags and grants; no disk is kept (11.9)
+stopped      nothing charged; the snapshot waits in the store
+waking       the person's message starts a new incarnation, their own act, the same shape and provider, so
+             no approval (§16.3); the snapshot is restored, then the message is delivered   K-123
+removed      Remove, kind 22: the enclave and the snapshot deleted; the program record kept, marked removed
+failed       a phase failed, or a start did: the import's page says which and why, with Retry
+```
+
+**Wakes.** The person's own message wakes a stopped import; the bot tab shows "Starting gstack, about 2 minutes" and sends the message once it is ready. A message from another run, or a tool that would start it, asks the person first, kind 19, as any start a tool asks for does (§16.3). 11.6's timeouts bound a start, and K-123 the restore.
+
+**Limits.** A running import counts toward 11.13's enclaves per network, 2, 5 or 50 by plan, and a stopped one doesn't (Q-IMP-27). A wake past the limit says so and offers to stop the oldest idle import. 11.13's ten incarnations per enclave per day hold: an eleventh wake in a day is refused with the time it can start again, and the person may raise the idle stop instead.
+
+**The snapshot.** After setup's third phase, the container's changed files, its overlay's upper layer, packed with tar and zstd and sealed in the person's vault under the import, `imports/<id>/snapshot.tar.zst`, its SHA-256 in the program record (Q-IMP-12). Each start restores it before the harness runs, checking its digest, so a wake runs exactly what the person's Get set up (IC-38). A snapshot whose digest doesn't match isn't restored: the start fails, and the import's page says why, with Retry, and Set up again, which runs setup's four phases at the same commit. It may be 2 GiB packed at most; a larger one isn't kept, and setup runs again at each start instead, its time on the wake (K-122). An update replaces it (43.16).
+
+#### 43.8 What an import reaches in the first version
+
+The owner deferred a restricted role for the first version (CO-99, item 1; D-IMP-4). So an import's enclave is one of the person's devices, and its harness reaches through sidecar's tools what an agents' enclave's container reaches. The review, Get's card and `import:enclave`'s text say so in plain words (D-IMP-5):
+
+```text
+reaches        through sidecar's tools on the container socket (§11.10), DESIGN §16.5's catalog and §15.2's
+               additions: the person's repos and files (`evs_*`), history (`record_query`) and search, but
+               what carries §7.8's private mark; and the internet, through the network's default egress after
+               setup, `auto` unless the network set another mode, as any enclave has (Q-ENC-2; Q-IMP-4)
+crosses        its enclave reaches out, so §7.8's private-data rule binds it: mail (`mail_list`, `mail_read`),
+               calendar (`calendar_list`), connected services' data (`service_call`'s reads) and the vault's
+               marked files reach its harness, which runs in the container, only after the person approves
+               each crossing, kind 24, which the safety classifier never decides (§27.7; K-57); repos aren't
+               private data under that rule, so they stay readable
+doesn't reach  any password or key: the container holds only hour-long gateway tokens (I-7); the person's
+               devices: its code runs only in its container (IC-37)
+asks first     every write and send a tainted run makes, which is every one of an import's (43.11): mail's O
+               tier, kinds 24 to 26; and, in the first version, any write outside its own branches (43.12;
+               Q-IMP-3); its messages to other agents (kind 24); held versions keep its EVS writes from other
+               enclaves' containers until released (K-31)
+```
+
+The review's reach line, under the values: "Runs in its own enclave, with your network's internet, like your other enclaves. In this version it can read your repos and history through sidecar. It asks before it reads your mail, calendar, services or private files, and before it writes or sends." Where the person narrowed the import's egress to `none`, its enclave doesn't reach out and the mark restricts nothing (§7.8), so the line reads: "Runs in its own enclave, with no internet. In this version it can read your files, mail, calendar and history through sidecar, like your other enclaves, and asks before it writes or sends."
+
+**Whatever it reads could leave.** The owner chose the network's default internet for an import, as for any enclave (Q-IMP-4, CO-101, item 5), whose option read: "Whatever an injected skill reads could leave." Three things still limit what can: the crossing approval above, which the person gives each time a run that used the container would read private data; Q-IMP-3's tap on every write and send outside the import's own branches (43.12); and no password or key in the container, so nothing it holds signs in anywhere (43.19).
+
+**The restricted role** (K-121) is the step after the first version: an import enclave that reads only the repo and branch it's handed, and nothing from the vault, mail or the person's other devices, as 11.14's per-repo shares would allow. Until then the protections above carry the load, and 43.24 records the risk.
+
+#### 43.9 Setup: four phases
+
+Get's approval starts setup in the new enclave. Each phase is a step on the import's page, with its log (D-IMP-6):
+
+```text
+1 fetch      the enclave fetches the pinned commit from the source's host, as an archive, and checks the tree
+             digest, and for a featured skill each folder's digest and git tree SHA (43.14), and each folder's
+             licence against the expected licence (CO-102), before anything is placed; a mismatch fails the
+             import: "The files at this commit changed since you reviewed them."
+2 setup      the setup that is on (D-IMP-20): a featured skill's setup steps, each a package at a pinned
+             version from its registry with install scripts off, or from the image's distribution (43.15); or a
+             link import's own setup (43.6, row 6), if the person turned it on; it runs in the container, as
+             the container's root, with no container socket, no gateway token and no secret, so nothing it runs
+             can reach sidecar's tools or the person's data; its network is the setup hosts alone: the daemon's
+             resolver answers only names under them, and the container reaches only the addresses those answers
+             gave, on TCP 443 (Q-IMP-13), whatever the network's default egress, which the enclave has only
+             after setup; the log records each host reached and its bytes; 20 minutes, or the values' budget up
+             to 60 (K-122)
+3 install    the container socket is mounted, and the enclave's egress becomes the network's default, `auto`
+             unless the network set another mode, as any enclave's is (Q-ENC-2; Q-IMP-4), or `none` or the
+             named hosts where the person narrowed it, a narrowing, which needs no approval (§11.8); `ur
+             install <harness> --gateway` configures the harness inside the container: the gateway's models,
+             sidecar's MCP tools, `ur hook` reports and the permission relay (§7.12), attribution off where the
+             harness has a setting for it (Claude Code's `attribution`), the harness's own auto-update off, the
+             values' `env`, and the pack placed as 43.6's table says, the items that are off left out and never
+             two skills of one name (43.19); it writes the harness's trust for the import's workspace and the
+             pack's hooks, in this container alone (below); and it seals the config hash over every file it
+             wrote and every file setup wrote into the harness's configuration, the pack's own hooks and the
+             trust entries among them (§8.7, §38's seals)
+4 snapshot   the container's changed files sealed in the vault (43.7); the import is ready
+```
+
+A change to any sealed file after Get, by the pack or anything else, stops the harness: "changed since import", with Update or Remove, as §38.6 reports a changed install.
+
+**Why the pack's setup runs before `ur install`.** A pack's setup, when it's on, writes its own hooks and settings; `ur install` then writes sidecar's beside them and seals all of them, so the hash the person's Get approved covers the pack as it will run (IC-38).
+
+**Trust, written on purpose, inside the container alone.** Run headless, each harness decides for itself whether to load a folder's hooks, settings and MCP servers (43.4). So `ur install` writes the trust each harness keeps, for the import's workspace and the pack's hooks, and only in the import's container:
+
+| Harness | Its trust, as written |
+|---|---|
+| `claude` | the workspace's accepted trust dialog, `hasTrustDialogAccepted`, under its path in `~/.claude.json`; and the hooks that are on, sidecar's and the pack's, from its plugins or its setup, in Claude Code's managed settings with `allowManagedHooksOnly`, so no other hook runs, a plugin's hooks that are off among them |
+| `codex` | the workspace's `trust_level = "trusted"`, and a `trusted_hash` under `[hooks.state]` for each of the pack's hooks, in the user's `config.toml`, since a repo can't trust its own hooks |
+| `grok` | `--trust` on the harness agent's command line |
+| `copilot` | `--trust-folder` on the harness agent's command line |
+| `agy` | `trustedWorkspaces` in its settings file, where its first-launch prompt keeps the answer, since it documents no flag |
+| `gemini` | `GEMINI_CLI_TRUST_WORKSPACE=true` in the harness agent's environment |
+
+Each entry joins the sealed hash, so a hook changed after Get fails Codex's own check and the seal both. On the person's devices `ur install` never trusts a pack's folder or hooks, since it never places a pack there (IC-37).
+
+**Why the network is closed in setup to all but the review's hosts.** A setup script is code from the pack. With the socket unmounted and no secret present, the only thing it could send is the pack's own files and what it downloads; the hosts limit what it can fetch to what the review showed. A pack whose setup needs a host the review didn't name fails, and the log names the host it tried. The owner's answer on the internet (Q-IMP-4, CO-101, item 5) is about an import's use after setup; setup keeps this rule, the designer's (Q-IMP-13).
+
+**Telemetry and update checks.** After setup an import has the network's default internet (Q-IMP-4), so egress doesn't block what a pack sends: env presets turn it off. A featured skill's signed values carry the presets for its tools' telemetry and update checks, which the release's review checks against the pack's code and its first headless runs, every network attempt logged (43.10, 43.15). A link import's review lists each telemetry call or update check that the release's rules and the pack's README and manifests show, with the preset known for each, on by default, and says plainly where none is known. gstack's update check, for one, is on by default and reaches GitHub, and its review lists it.
+
+#### 43.10 Any harness, and its models
+
+The owner asked that the import's enclave set up `ur install` with any harness (CO-99, item 2). That is Q-HARN-24's list and the harnesses later releases add, each running an import as soon as the gateway serves it, since an import runs on gateway models alone (D-IMP-7):
+
+| Harness | In an import |
+|---|---|
+| `claude`, Claude Code | at launch, through the gateway's Messages front: `ur install claude --gateway` (§8.7, §8.8) |
+| `codex`, Codex | at launch, through the gateway's Responses front: `ur install codex --gateway` |
+| `grok`, Grok Build | once its conformance run passes: `ur install grok --gateway` writes a model entry for each tier, naming one of the gateway's three fronts, all of which it speaks (Q-IMP-28) |
+| `copilot`, GitHub Copilot CLI | once its conformance run passes: `ur install copilot --gateway` writes its providers file, naming the gateway's Chat Completions or Messages front, with `COPILOT_OFFLINE=true`, so it calls no GitHub service; no pack hook is placed for it, since it runs a plugin's hooks in any folder (Q-IMP-28) |
+| `agy`, Antigravity CLI | through its enterprise gateway setting, which takes Chat Completions, if that passes the conformance run with no Google sign-in; else once the gateway has a Gemini front (Q-GW-3, Q-IMP-28) |
+| `gemini`, Gemini CLI | once the gateway has a Gemini front (Q-GW-3) |
+
+**The conformance run.** A harness joins `ur install --gateway` in the first release after its run passes. It must run on the gateway's grant alone, with no vendor login; every model call must go to the container's loopback gateway; its own auto-update must be off; and §18's harness tests must pass. The gateway already serves Responses, Chat Completions and Messages (§8.4), so Codex needs nothing new, and Grok Build and Copilot CLI each cost a settings writer and the run. A fourth API, Gemini's, waits for demand, as Q-GW-3 decided (Q-IMP-28, CO-101, item 3).
+
+A pick the gateway can't serve yet shows "Not yet: waits for the gateway to serve Gemini CLI", with the pack's alternate. A featured skill names a default harness and an alternate, both served at its release (43.13).
+
+**Models.** Gateway models only: the import's harness reaches models through the gateway's grant on the container's loopback, never the person's login, plan or key (I-7, IC-11). A person's own ChatGPT, Grok or Claude plan stays in their own attached sessions (§7.12, §30). The import's model is its values' model, else the picker's row for its task type, ordered as §40.14 orders a run's model, and shown on Get with its price, where the person may change it; Get is the person's pick (Q-IMP-11).
+
+**Claude Code on another company's model.** Anthropic doesn't support routing Claude Code to non-Claude models, so the gateway's tests cover Claude Code each release (§8, §18), and the catalog has no Claude models (Q-PROV-5). Where an import's harness is `claude`, the review and Get show: "Claude Code on Qwen3.8 27B: not supported by Anthropic; sidecar tests it each release." The release's tests run each featured skill's commands on its default harness and model, and on its alternate (§18.1): one that fails on its default runs on its alternate in that release, and one that fails on both isn't featured in it.
+
+#### 43.11 Talking to an import
+
+The person talks to an import as a remote harness, by its name (§7.10; CO-48), wherever they talk to any: the bot tab's harness list, `ur harness --enclave gstack` and ur.io's Bot (D-IMP-8).
+
+**The harness agent.** The import's enclave runs its Harness, as every agents' enclave does (11.10). Its one agent, named after the import, is a harness agent: its loop is the import's harness, which the enclave's Harness drives through the harness's documented headless interface and whose events it renders as its own (§7.6). Claude Code runs as `claude -p` with stream-json in and out; with `--setting-sources user`, so no settings file in a workspace loads; with `--strict-mcp-config` and the MCP list `ur install` wrote, sidecar's tools and the pack's servers that are on, so no other server starts; and with a permission-prompt tool that the Harness answers by asking the person. Since 2.1.302 its print mode starts in Manual mode, so every call that needs approval reaches that tool. Codex runs as its app-server, as §7.12 drives it. Grok Build, Copilot CLI, Antigravity and Gemini CLI each run in their print mode with JSON output, `grok -p`, `copilot -p`, `agy -p` and `gemini -p`, once each runs imports, their prompts relayed as §7.12's lifecycle has it for each (Q-IMP-14). A harness whose print mode can't ask mid-run, Antigravity's among them, which denies quietly and still exits 0, has each denial read from its JSON output and put to the person; on Allow, the Harness runs the turn again with that call allowed. Every harness runs as the container's unprivileged user, never as root; only setup's second phase runs as root (43.9). The person can also open a terminal in the container with `ur enclave ssh`, as in any enclave.
+
+**Its commands.** Setup reads the pack's commands, `/office-hours` and gstack's others, from the files 43.6 placed. The composer's slash menu lists them under the import's name, each with its one line; one typed is sent to the harness as typed.
+
+**Its questions and permission prompts.** They reach the person as T21's and T32's do, on the device they're using, under §7.12's rules: the safety classifier decides none of them, "always allow" is never relayed, and one unanswered at its limit is denied (K-124).
+
+**Its messages go to the person.** An import's replies go to the person who's talking to it. Its `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` are outward kind 24, whoever the receiver, each card showing the whole message (K-126; IC-39). Another run's message to an import is allowed, its answer tainted, and one to a stopped import asks the person to wake it (43.7).
+
+**Taint.** Every run in an import is tainted: every call through its container socket is a tainted run's, whatever started it (§11.10), and the replies the person's Harness reads from it are untrusted.
+
+#### 43.12 Repositories and pull requests
+
+**The repo.** With the repo binding `ask`, the default, the person names a repo when they talk to the import, "review my last commit in acme/api"; it comes from the person's store into the import's workspace through the local tier's git pipe, as any enclave's repo does (§11.10's container boundary). In the first version the binding is a convenience, not a boundary: the import's tools read every repo the sponsor reads (43.8). `none` is for packs that work without a repo, writing or research; a fixed `owner/name` names one.
+
+**Its branches.** The import commits on branches of its own, `ur/<import>/<topic>`, and pushes them to `ur://`. It holds no credential for the repository's host, so its work reaches the host only as the Harness delivers it, after the person's tap (below).
+
+**Its pull requests** (D-IMP-9). The Harness, never the import, delivers, as it does for a template (§41.8, §41.12; Q-TMPL-9):
+
+```text
+trailers   the Harness removes AI-attribution trailers from each commit on the branch, `Co-Authored-By:`
+           lines naming an AI tool or model and "Generated with …" lines, and from the pull request's body;
+           the branch is the import's own and not yet pushed to the host, so no one else's history changes;
+           gstack's `/gstack-ship`, for one, adds a `Co-Authored-By: Claude` line
+tap        every run in an import is tainted, so the pull request waits for one tap, kind 26
+           `service_write`, class send (§25.10): "Open pull request: gstack, Add rate limits in acme/api",
+           from a notification or Needs you, its card showing the title and body whole, the branch, its
+           commits and the files they change (K-125)
+deliver    on the tap, the Harness, outside the container, pushes the branch and opens the pull request as a
+           draft through the person's connection to the host (§25), over §25.8's path, which the container's
+           egress doesn't govern; once the host's definition lists its git endpoints with write access, a
+           policy update (§25.4), as §36.8's reads need one
+without    with no connection to the host, or before that update: "Get the branch" shows the `git fetch` that
+           brings it to the person's own clone
+after      unanswered at its request's not_after, the branch stays in EVS as an open thread (§36.7); the
+           import never merges, closes, or pushes to a default or protected branch
+```
+
+**Writes outside its branches** (Q-IMP-3, CO-101, item 4; D-IMP-10). In the first version, any other write an import makes, an EVS write outside `ur/<import>/`, a mail send, a calendar or service write, parks for the person whatever tier it would otherwise have, so its work lands only as its own branches and pull requests (K-126; IC-39).
+
+#### 43.13 Import values, and Get
+
+Each import has values, which say how it runs (D-IMP-11):
+
+| Value | Default for a link import | Limits |
+|---|---|---|
+| `name` | the repo's name, in lowercase letters, digits and dashes | at most 32 characters; unique among the person's programs; never a featured name (43.19) |
+| `harness` | the format's default (43.6) | a harness the gateway serves (43.10) |
+| `model` | the picker's row for the import's task type (43.10) | gateway models only |
+| `task` | the format's task type, else `build` | one of §40's seven |
+| `size` | `cpu-2` | `cpu-2`, `cpu-4`, `cpu-8` |
+| `setup_hosts` | the source's host and its archive host, and the hosts the setup names that the release's rules recognize: the package registries for npm, PyPI, crates.io and Go, and Bun's and Playwright's downloads; each listed on the review with why | at most 20 names; no address, private name, or wildcard above a registrable domain |
+| `egress` | `default`: the network's default egress, `auto` unless the network set another mode, as for any enclave (Q-ENC-2; Q-IMP-4, CO-101, item 5) | `default`, `none`, or `hosts:` with at most 20 names, each a narrowing |
+| `env` | `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1`, and the telemetry and update-check switches the release's rules know for the pack's tools | names in capitals, digits and underscores; never one `ur` or the harness sets, nor `*_BASE_URL`, `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PROXY`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `PYTHONPATH`, `PATH` or `HOME`; values at most 256 bytes, each shown on the review |
+| `repo` | `ask` | `ask`, `none`, or one `owner/name` in the person's store |
+| `on` | every skill, command and agent; the pack's setup, its hooks and its MCP servers listed on the review, each off until the person turns it on (D-IMP-20) | items the pack declares, by name; one that needs a sign-in, a key or a paid account stays off (Q-IMP-17) |
+| `idle_stop` | 30 minutes | 5 to 240 (Q-IMP-18) |
+| `budget` | $20 a month, enclave time and tokens together | within the person's ceilings (§16.4) |
+
+A featured skill ships its values signed in the release's manifest (43.14). A link import's are inferred from its formats and the release's rules, and the review shows each one, where the person changes any before Get.
+
+**Get** is the one approval (D-IMP-11). It files kind 19, `enclave_create`, from an approval-capable device. Its card shows the import's name; the source with its full URL, the commit and the tree digest; the licence of each folder that is on; the harness and model, with the model's price; the size and its price per hour, and "nothing while stopped"; what setup runs, a featured skill's setup steps or a link import's own setup if it's on, and the setup hosts; the runtime network; the env; the repo binding; what is on and what is off; the idle stop; the monthly budget; and the reach line (43.8). Its `CanonicalActionDetail5` gains field 5, `import`, an `ImportFields`, sealed with the rest of that detail, so no gate reads a source or a value (§16.3):
+
+```text
+ImportFields{source 1, ref 2, commit 3, tree_sha256 4, formats 5 (repeated), harness 6, model 7, size 8,
+             setup_hosts 9 (repeated), egress 10 (default | none | hosts), runtime_hosts 11 (repeated),
+             env 12 (repeated {name 1, value 2}), repo 13, on 14 (repeated), off 15 (repeated),
+             idle_stop 16 (minutes), budget_month 17 (nano-USD), featured 18 (FeaturedRef{name 1, release 2,
+             sha256 3}), licences 19 (repeated {path 1, spdx 2}), update_of 20 (the commit an update replaces)}
+```
+
+An approver too old to show field 5 refuses an action that carries it, as DESIGN D-MCP-17 has approvers refuse what they can't show. The approved effect is compared before setup starts, as §16.3 compares any approved call: a changed commit, digest or value goes back to the person.
+
+**The first import** (D-IMP-12; Q-IMP-1, decided by the owner, CO-101, item 1). Before the first Get of any kind, the person reads `import:enclave` once, with the provider's `enclave:<slug>` where not yet acknowledged (§2.8; T59). Version 1:
+
+```text
+summary    An import runs someone else's skills in an enclave of your own, with your network's internet. In
+           this version it can read your repos and history, and asks before it reads your mail, calendar,
+           services or private files, and before it writes or sends.
+exposed    The people who made the skills decide what they do. In this version their tools can read your
+           repos and history, as your other enclaves' can, and your mail, calendar, connected services and
+           private files each time you approve. The import has your network's internet, so whatever it reads
+           could leave. A pull request it makes reaches the repository's host after your tap. The model's
+           provider receives what the import sends it, under the model's label, as for any model.
+private    URnetwork's servers never see the skills, their runs or what you ask them. Its code never runs on
+           your devices. It holds no password or key of yours.
+```
+
+**One tap.** After that, a featured skill's Get opens its card with the values, the cost and the reach, and one tap approves it: the one tap UI-51 asks for, on an approval-capable device. A link import shows its review first, since the person hasn't seen its values; its Import is the same one approval.
+
+#### 43.14 Featured skills
+
+Featured skills is the panel the owner asked for, "app store" like, "for the install ui" (UI-51): twenty skill repos, each with a summary of what it does and values that install it in one tap (D-IMP-13).
+
+```text
+panel      cards, each with the skill's name, one line, its category and Get, or Open once installed; a row
+           of cards per category; "See all 20"; a search box; Import from a link at the foot (DESIGN-UI.md
+           T54 to T56)
+surfaces   the apps, from Harnesses' Add skills, the program list's Import menu and `/skills` in the bot's
+           composer; ur.io's Bot; the console's `/skills` (CN20); `ur import featured`; and a section of
+           `ur install`'s checklist (43.17)
+detail     the summary in a few sentences; its commands, each with one line; the values; the source, the
+           licence of each folder that is on with any attribution, the pinned commit and its date; the reach
+           line; the price per hour while running, "nothing while stopped", and the budget; Get
+categories Engineering; Apps and media; Documents and data; Business and writing; Infrastructure and
+           security
+```
+
+**Summaries say what a skill does.** Each is written for the release from the pack's own README and files, in the copy rules' plain words: what it does, what it needs, and what it costs to run. None promises a gain, since the research found few measured ones (43.4).
+
+**Shipped signed.** `featured.json` rides each release's signed manifest beside the templates, as the owner chose for templates, "Signed with each release (Recommended)" (CO-94, item 3). Each entry holds the name, repo, pinned commit and tree digest, the git tree SHA and digest of each folder that is on, category, summary, commands, licences, values, the setup steps it needs (43.15), attribution, the repo's earlier names, and the readings it was ranked by, with their date, so old numbers never pass for current ones. Each release re-pins; an installed one moves only by the person's Update, as a diff (43.16). No gallery takes entries others publish, and nothing in the panel changes between releases but a delisting.
+
+**The gates.** A release features a repo only if it passes every gate (Q-IMP-20, Q-IMP-21):
+
+```text
+identity     an exact `owner/repo`: the product vendor's own organization or a long-standing maintainer;
+             renames resolved through the entry's list of the repo's earlier names, its featured name kept;
+             look-alikes refused, "-improved" forks and brand names on personal accounts among them
+licence      an OSI licence or a CC BY licence, CC BY-SA among them, at the root or on every folder that is on;
+             no folder under a non-commercial, no-derivatives, source-available, internal-use or vendor-terms
+             licence on; no repo without a licence, and one whose files don't state a licence for every folder
+             that is on waits for its maintainer's word in writing (K-128); share-alike and file-level copyleft
+             flagged on the card, with the attribution the licence asks for (CC-BY-SA, MPL); each folder's
+             licence signed in the entry's values as its expected licence, checked again at each pin advance
+             (CO-102)
+maintained   a commit in the last 90 days and at least 90 days since its first; not archived or deprecated
+popularity   stars and top-skill installs read on a date, and top-skill installs per star at most about 1,000
+             unless the repo is the product vendor's own, confirmed through an official listing, which passes
+             no other gate; never installs alone or stars alone
+quiet        nothing sent by default that its env can't turn off, since an import has the network's internet
+             (Q-IMP-4); the sites its skills use named, which the panel shows
+no account   its default values work with no account, key or sign-in; connectors that need one are off
+content      every SKILL.md and instruction file read whole, since most of the malice found sat there (43.4);
+             bundled scripts read line by line; its default values turn on only skill folders, unless a person
+             read the hooks, commands or MCP servers they also turn on; its setup only the steps its values
+             list, never the repo's own script (D-IMP-20); no compiled binary, library to preload, install
+             hook, download piped to a shell, base-URL override, settings file or MCP auto-enable flag among
+             what is on
+pinned       a pinned commit, the diff from its last pin read by a person, and a scan with the release's
+             scanners for skills and MCP servers; between releases, a daily job diffs the repo's default branch
+             against the pin and queues the diff for a person, and the same scanners run on each pinned commit;
+             a security finding is a trigger for delisting, and a licence change is noted for the next pin
+             advance, never a trigger (CO-102)
+```
+
+**Ranking.** Within each category, entries are ordered by the dated readings, stars and top-skill installs on a date that passed the per-star check, read again each quarter, as the report advises. "Most used" never ranks alone.
+
+**Delisting** (D-IMP-14; Q-IMP-5, CO-101, item 6). A featured entry can be pulled between releases, for a security problem (a daily scan's finding among them), an ownership change or a dead repo, never for a licence change (CO-102, below). Some signs pull it from the panel at once, before a person's review ends: an owner change or a rename, a new compiled binary or install script upstream, an advisory against the repo or a tool it installs, a sudden jump in its stars or installs, look-alikes trending under its name, or its removal from an official directory. The delisting rides the signed policy, a policy update: the entry's name, the commits it covers, the reason in words, what to do about it and the date. The panel drops the entry at once. Each device reads the policy as it always does and matches its own imports itself, at the commits the delisting covers. A match shows a warning, and the import keeps running until the person acts, as the owner chose: "Each device shows a warning, and the import keeps running until you act." The warning sits on the import's page and on its rows in Programs and Harnesses: "<name> was pulled from Featured skills on <date>: a security problem in the version you have.", with Remove; Update, where a later release features a fixed commit; and Keep. Keep is the person's act, on an approval-capable device, and names the reason they were shown; it ends that delisting's warning (K-127). URnetwork can't read who had it, and learns nothing: no device reports a match (IC-38).
+
+**Licences, at install and at upgrade** (CO-102). The owner's rule: "i don't see why we have any responsibility for retroactice license changes. as long as the license matches the expected at install or upgrade time, that is all that matters." So a licence is checked only when a tree is installed or upgraded, against the expected licence: for a featured skill, its signed values' licence for each folder, which the tree digest covers; for a link import, the licence its review showed and the person approved. Fetch checks it before anything is placed (43.9). After install an upstream licence change is not URnetwork's to act on: installed copies get no warning, no stop, no pull and no delisting, and the daily scan notes the change for the next pin advance. A featured pin advances past a licence change only when a release accepts the new licence through the licence gate, as new expected values, and a device refuses a new pin whose licence differs from its signed expected value. A link import's update that meets a changed licence stops and shows it, for a fresh review that records it as the new expected licence, or the person stays on the current pin (43.16). A featured entry stays installable at its pin, whose licence matched; dropping it from a later release is an editorial choice, never a pull.
+
+#### 43.15 The featured twenty
+
+The twenty come from the report, design/reports/Featured skill repos.md, which read each pick's repository, licence files and listings on 2026-12-09 and set its values; nothing was installed or run. They span the panel's five categories and eighteen kinds of work, from nineteen owners: thirteen picks come from twelve companies that make the product or do the work, Anthropic's two among them, and seven from individual maintainers or community organizations (Q-IMP-6, CO-101, item 7).
+
+Each row: the featured name, the repo, the category, what it does, the licence of each folder that is on, the default harness and then its alternate (43.10), the setup hosts beyond the source's host and its archive host (github.com and codeload.github.com), the repo binding (43.12), and notes: the setup steps, what is on and what the values turn off, the `env` a pack's own switch adds, the sites the person may allow, and the attribution a licence asks for. Rows run by category, in the report's order within each; the panel orders each category by the release's readings (43.14).
+
+| Name | Repo | Category | What it does | Licence | Default harness | Setup hosts | Repo binding | Notes |
+|---|---|---|---|---|---|---|---|---|
+| `superpowers` | `obra/superpowers` | Engineering | Has the agent work like a disciplined engineer: it asks what you're building, writes and checks a design, breaks the work into a short plan, then builds test-first, with a review between tasks. Its 15 skills cover brainstorming, planning, test-driven development, debugging, code review and finishing a branch. | MIT | `claude`, `codex` | none | `ask` | On: its 15 skills, and its session-start hook, which reads one of its skill files into each session and calls no network, read at the release's review. Off: its visual companion, a browser server. `env` adds `SUPERPOWERS_DISABLE_TELEMETRY=1`. |
+| `mattpocock-skills` | `mattpocock/skills` | Engineering | Small, single-purpose skills an engineer calls by name: `/grill-me`, which asks questions until a plan is clear, `/tdd`, `/diagnosing-bugs`, `/to-spec` and `/code-review`. It leaves your process as it is. | MIT | `claude`, `codex` | none | `ask` | On: the 27 plugin skills in `engineering/` and `productivity/`, with the issue tracker set to local files. Off: `in-progress/` and `misc/`, which its author marks unmaintained. Sites it uses: github.com or gitlab.com, if they pick that tracker. |
+| `addyosmani-skills` | `addyosmani/agent-skills` | Engineering | Workflows for each stage from spec to ship: 26 skills behind ten commands, `/spec`, `/plan`, `/build`, `/test`, `/review` and `/ship` among them, and five reviewer agents, for code, security, tests, accessibility and performance. | MIT | `claude`, `codex` | none | `ask` | On: its 26 skills, 10 commands and 5 reviewer agents. Off: its hooks, which ship unwired, and browser-testing-with-devtools, which needs Chrome and Chrome DevTools' MCP server. |
+| `spec-kit` | `github/spec-kit` | Engineering | Turns a feature request into a written spec, a plan and a task list before any code is written, then builds and checks the result against the spec. A small Python CLI writes its commands into your project for the agent you use. | MIT | `claude`, `codex` | `pypi.org`, `files.pythonhosted.org` | `ask` | Setup steps: `specify-cli` 1.4.9, the reviewed release, from PyPI. On: its core commands, constitution, specify, plan, tasks, implement and converge. Off: extensions, presets, community catalogs and its self-upgrade. `specify init` writes its templates on the import's branch, and they reach the repo with its pull request (43.12). |
+| `ui-ux-pro-max` | `nextlevelbuilder/ui-ux-pro-max-skill` | Apps and media | A searchable design knowledge base the agent consults while it builds a UI: styles, palettes, font pairings, chart types and guidance by kind of product. Its search script uses only Python's standard library and calls no network. | MIT | `claude`, `codex` | none | `ask` | On: ui-ux-pro-max, design-system and ui-styling. Off: design, brand, banner-design and slides, and the `stack/` folder's `.mcp.json` and `setup.sh`. |
+| `agent-browser` | `vercel-labs/agent-browser` | Apps and media | A browser CLI built for agents: it drives headless Chrome to open pages, click, fill forms, take snapshots and inspect network traffic and storage, so the agent can test a web app. Its skill loads the instructions that match the installed CLI. | Apache-2.0 | `claude`, `codex` | `registry.npmjs.org`, `googlechromelabs.github.io` and Chrome for Testing's download host, confirmed at the release's review; the image's package mirror | `ask` | Setup steps: the `agent-browser` CLI from npm, and Chrome for Testing through its `install`. On: the CLI and its skill. Off: dogfood, and its skills for vercel, vercel-sandbox, agentcore, slack and poppy. Its browser reaches the container's loopback, so it tests an app the import runs; other sites only as the person allows. |
+| `expo-skills` | `expo/skills` | Apps and media | Expo's own guidance for building React Native apps: routing, native UI, data fetching, native modules, animation, upgrades and moving a web app to native. | MIT | `claude`, `codex` | none | `ask` | On: its 16 free Framework skills. Off: the seven `eas-*` skills for Expo's paid services, expo-experiments, and the Expo MCP server, which needs an Expo account. Sites it uses: registry.npmjs.org, for package installs. |
+| `hyperframes` | `heygen-com/hyperframes` | Apps and media | Writes videos as HTML with timing attributes and renders them to MP4 in the enclave, stepping through each frame in headless Chrome and encoding with FFmpeg: explainers, slideshows and motion graphics. | Apache-2.0 | `claude`, `codex` | `registry.npmjs.org`, and its headless Chrome's download host, confirmed at the release's review; the image's package mirror | `none` | Setup steps: the `hyperframes` CLI from npm, its headless Chrome, and FFmpeg from the image's distribution. On: hyperframes, hyperframes-cli and slideshow. Off: media-use, which has telemetry of its own and a scanner's Critical finding; figma, reverse-any-video, style-sampling, remotion-to-hyperframes and hyperframes-registry; cloud render and HeyGen sign-in. `env` adds `HYPERFRAMES_NO_TELEMETRY=1`. |
+| `document-skills` | `anthropics/skills` | Documents and data | Creates, reads and edits Word, Excel, PowerPoint and PDF files: tracked changes and comments, formulas and charts, slide decks, form filling, merging and text recognition. These are the skills behind Claude's own document features. | Apache-2.0, in each folder that is on | `claude`, `codex` | `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`; the image's package mirror | `none` | Setup steps: LibreOffice, pandoc, Poppler, qpdf and Tesseract from the image's distribution, and the skills' Python and npm packages. On: docx, xlsx, pptx and pdf. Off: frontend-design, webapp-testing and the other example skills. Its README still calls the repo's contents "provided for demonstration and educational purposes only", and each folder's Apache-2.0 file, there since 2026-11-06, grants the rights, which is why the licence gate reads folders (43.14). The container allows Unix sockets, so its LibreOffice helper never takes the path that compiles a preload shim; the release's review records that path (43.14's content gate). |
+| `knowledge-work` | `anthropics/knowledge-work-plugins` | Documents and data | Skills for office roles: writing SQL, exploring and validating datasets and building charts; journal entries, reconciliations, variance analysis and month-end close; contract review, NDA triage and compliance checks. Each works on files you give it, with no connector. | Apache-2.0 | `claude`, `codex` | none | `none` | On: the data (10 skills), finance (8) and legal (9) plugins, their skills alone. Off: every `.mcp.json` connector, and the productivity, sales, customer-support, marketing, product-management and partner-built plugins. The release's review checks that each skill reads well with its connectors off. |
+| `scientific-skills` | `K-Dense-AI/scientific-agent-skills` | Documents and data | Makes the agent fluent in scientific Python and research practice: exploratory data analysis, statistics, scientific plots, scientific writing, peer review and literature lookup across open scholarly databases. | MIT | `codex`, `claude` | `pypi.org`, `files.pythonhosted.org` | `none` | Setup steps: the skills' Python packages, through uv. On: 8 of its 177 skills, exploratory-data-analysis, statistical-analysis, scientific-visualization, matplotlib, scientific-writing, peer-review, scientific-critical-thinking and paper-lookup. Off: the 18 its own scan rates Critical or High, about 30 that need a service's key, and the lab-platform integrations. Sites it uses: the open scholarly services paper-lookup uses, NCBI, Europe PMC, arXiv, OpenAlex, Crossref, Semantic Scholar, CORE, Unpaywall and bioRxiv, each host name confirmed at the release's review. |
+| `obsidian-skills` | `obsidianmd/obsidian-skills` | Documents and data | Teaches the agent Obsidian's file formats, so the notes it writes work in the app: wikilinks, embeds, callouts and properties, Bases database views and JSON Canvas boards. | MIT | `claude`, `codex` | none | `none` | On: obsidian-markdown, obsidian-bases and json-canvas. Off: obsidian-cli, which needs the desktop app; obsidian-headless, which needs an Obsidian account; defuddle, which needs npm and the network; and knap. |
+| `marketing-skills` | `coreyhaines31/marketingskills` | Business and writing | Marketing playbooks the agent follows for landing-page copy, editing, positioning, content strategy, SEO and AI-search audits, conversion work and email sequences. Every skill first reads one shared product-marketing context file. | MIT | `claude`, `codex` | none | `none` | On: copywriting, copy-editing, product-marketing, content-strategy, seo-audit, ai-seo, cro, marketing-psychology, marketing-ideas and emails. Off: its other 43 skills, the 69 vendor CLIs in `tools/clis` and its sponsor's MCP server. Sites it uses: those they name, for seo-audit and ai-seo. |
+| `humanizer` | `blader/humanizer` | Business and writing | Rewrites prose that reads as machine-written so it sounds like its writer, without changing what it says, working from Wikipedia's catalogue of the signs of AI writing. It is one file, with no code. | MIT | `claude`, `codex` | none | `none` | On: humanizer, the one skill it ships. |
+| `pm-skills` | `phuryn/pm-skills` | Business and writing | Product-management frameworks and chained workflows: PRDs, pre-mortems, prioritization, outcome roadmaps, strategy red-teaming, user stories and discovery. All Markdown, with no code. | MIT | `claude`, `codex` | none | `none` | On: the pm-execution, pm-product-discovery and pm-product-strategy plugins. Off: pm-ai-shipping, pm-toolkit, pm-data-analytics, pm-market-research, pm-marketing-growth and pm-go-to-market. |
+| `trailofbits-skills` | `trailofbits/skills` | Infrastructure and security | A security firm's audit workflows: differential review of changes, building an audit's context, hunting sharp edges and insecure defaults, variant analysis, and checks of GitHub Actions workflows that run AI agents. The featured skills work offline on your code. | CC-BY-SA-4.0 | `claude`, `codex` | none | `ask` | On: differential-review, audit-context-building, sharp-edges, insecure-defaults, variant-analysis, fp-check (its skill, not its hooks file), spec-to-code-compliance and agentic-actions-auditor. Off: static-analysis, which needs Semgrep or CodeQL; supply-chain-risk-auditor; second-opinion, which sends code to another company's model; gh-cli and modern-python, which add hooks; the smart-contract scanners, culture-index and let-fate-decide. Its card gives Trail of Bits' attribution, and a file a harness adapts stays under CC BY-SA. |
+| `terraform-skills` | `hashicorp/agent-skills` | Infrastructure and security | HashiCorp's own Terraform guidance: style, the test framework, Stacks, module refactoring and policy. It runs `terraform fmt`, `validate` and `test` where the `terraform` binary is present. | MPL-2.0 | `claude`, `codex` | none | `ask` | On: terraform-style-guide, terraform-test, refactor-module, terraform-stacks and terraform-policy. Off: terraform-search-import and run-acceptance-tests, which need live credentials; the Packer builders; the `provider-*` skills. Sites it uses: registry.terraform.io and releases.hashicorp.com, for `terraform init` and `test`. Its card says that a modified file stays under MPL-2.0. |
+| `supabase-skills` | `supabase/agent-skills` | Infrastructure and security | Postgres practice for schemas, indexes, queries and security, and a Supabase skill that checks current docs before it writes code against Supabase's products. | MIT | `claude`, `codex` | none | `ask` | On: supabase-postgres-best-practices and supabase. Off: its docs-only Supabase MCP server. Sites it uses: supabase.com and mcp.supabase.com, for its doc checks. |
+| `cloudflare-skills` | `cloudflare/skills` | Infrastructure and security | Cloudflare's guidance for building on Workers: practices, Wrangler, Durable Objects, the Agents SDK and web performance. | Apache-2.0 | `claude`, `codex` | none | `ask` | On: cloudflare, workers-best-practices, wrangler, durable-objects, agents-sdk and web-perf. Off: `cloudflare-one*`, `sandbox-*`, k2, basin, flagship and its other product skills, and the Cloudflare MCP server, which signs in. Sites it uses: developers.cloudflare.com. |
+| `stripe-skills` | `stripe/ai` | Infrastructure and security | Stripe's integration practice, an implementation planner and a docs skill, so the agent builds checkout, billing and webhooks the way Stripe recommends. | MIT | `claude`, `codex` | none | `ask` | On: stripe-best-practices, stripe-implementation-planner and stripe-docs. Off: its plugin's hooks; stripe-projects, stripe-pay, metronome, `connect-*`, stripe-apps and stripe-bfcm-dashboard; the Stripe MCP server, which signs in. Sites it uses: docs.stripe.com, for stripe-docs. |
+
+**Every pick has the network's internet after setup.** Each pick's egress is `default`, the network's default, as the owner chose for every import (Q-IMP-4, CO-101, item 5). The sites in its notes are those its skills use; a person who narrows the import's egress to named hosts, or whose network's default is `none`, allows them there. Every pick's `env` holds `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1`, which most packs' switches honour, and its row adds a pack's own; `ur install` sets each harness's own switches (§8.8, 43.9). With egress open, these signed presets are what keep a pick quiet, and the release's first headless runs check them (below). Every connector that signs in is off, so no pick needs an account (43.14).
+
+**Setup steps, never the repo's setup.** A featured skill runs only the setup steps its signed values list, and none of the twenty runs a setup script of its own (D-IMP-20). Each step installs a tool a pick needs: a package at a pinned version from its registry, with install scripts off (npm's `--ignore-scripts`; wheels alone from PyPI), or a package from the image's distribution, as the report advises. Setup's second phase runs them over the hosts in the pick's row (43.9). The one hook among the twenty that is on, superpowers' session-start hook, is on because the release's review read it; every other hook, setup script and MCP server in the twenty is off. document-skills, agent-browser and hyperframes are the large ones, holding LibreOffice, a browser or FFmpeg; the release's review checks that each snapshot fits 43.7's 2 GiB. A vendor CLI that some skills call, `terraform`, `wrangler` and Expo's and Supabase's CLIs among them, isn't set up by default: each gets its own review of its telemetry and update checks before a release names it in a setup step, with the presets that turn them off, since an import has the network's internet after setup (Q-IMP-4).
+
+**Harnesses.** Eighteen picks ship Claude Code plugin packaging, and spec-kit writes Claude Code commands through its `claude` integration, so those nineteen run on `claude`, with `codex` the alternate (Q-IMP-2, CO-101, item 2). scientific-skills ships its skills with an Agent Plugins manifest and no Claude Code packaging, so it runs on `codex`, which reads that manifest natively, with `claude` the alternate (43.6, row 1; Q-IMP-10). The report sets `claude` for all twenty, loading scientific-skills as plain skill folders, and has Codex wait for a Responses front; the gateway already serves Responses (§8.4), so Codex is an alternate from launch, and each release's tests run every pick's commands on both (43.10). Grok Build and Copilot CLI join as alternates once their conformance runs pass (Q-IMP-28, CO-101, item 3).
+
+**Three engineering picks overlap.** superpowers, mattpocock-skills and addyosmani-skills each plan, test first, debug and review, from three stances: a method the agent follows throughout, small tools called by name, and a lifecycle with reviewer agents. People arrive loyal to one, so the panel shows them as alternatives. Since each import runs in an enclave of its own (43.7), two of them never share one session's instructions.
+
+**Licences.** Thirteen picks are MIT, five Apache-2.0, one CC BY-SA 4.0 and one MPL-2.0, each shown per folder that is on and signed as that folder's expected licence, which install and each pin advance check (CO-102). document-skills is licensed folder by folder: Apache-2.0 since 2026-11-06 in each of its four document folders. The cards show the two licences with conditions: CC BY-SA 4.0 asks for attribution and keeps an adapted file under it, a harness's translated copy among them, and MPL-2.0 keeps a modified file under it.
+
+**Readings.** Each pick's stars and top-skill installs, read on 2026-12-09, are in the report. Every pick passes the per-star check, supabase-skills' about 160 the highest, and each has a commit after 2026-09-10 and more than 90 days of history.
+
+**What the first runs settle.** Nothing in the report was run. The release's first headless run of each pick on its harness and model, with every network attempt logged, settles what reading couldn't: the Chrome and scholarly hosts, agent-browser's telemetry, that each pick's presets keep it quiet with the network's internet, each snapshot's size, and whether knowledge-work's skills read well with their connectors off (43.10, §18.1).
+
+**Near misses.** The report's nearest candidates, each with the gate it fails or why it lost a slot. A runner-up can take a slot in a later release once its blocker clears; a pack the report would list only after the person sees what it turns on is a link import here, whose review shows every item before Get (43.13).
+
+| Repo | Gate it fails, or why it waits |
+|---|---|
+| `vercel-labs/agent-skills` | licence: "MIT" appears only in its README, with no licence file (K-128) |
+| `remotion-dev/skills` | licence: no licence file, and the framework it drives needs a paid company licence for larger teams |
+| `makenotion/claude-code-notion-plugin` | no account: Notion's sign-in; licence: no licence file |
+| `getsentry/sentry-for-ai` | no account: its distinctive skills need Sentry's MCP server with a sign-in; one tree: it installs from other repositories (43.6) |
+| `huggingface/skills` | no account: many of its skills need a Hugging Face token, which a container never holds |
+| `microsoft/azure-skills`, `aws/agent-toolkit-for-aws` | quiet: Azure's plugin sends telemetry from a hook on every event; pinned: AWS's toolkit has a 2026 advisory; both need cloud credentials |
+| `pbakaus/impeccable` | quiet: telemetry and update checks on by default; content: its hooks run a bundled script at session start, on every edit and at stop |
+| `ChromeDevTools/chrome-devtools-mcp` | quiet: usage statistics, page addresses sent for field data and update checks on by default, each off only by its own flag or switch; pinned: five advisories in 2026 |
+| `AgriciDaniel/claude-seo` | content: it depends on its hooks and needs Python, Node and Chromium; pinned: seven published advisories |
+| `garrytan/gstack` | content: its setup writes three hooks into Claude Code's settings, and its update check and its reviews by another company's model are on by default; pinned: one published advisory |
+| `affaan-m/ECC` | content: 28 hooks on by default |
+| `Leonxlnx/taste-skill` | content: a stop hook with a 600-second timeout in a skill's front matter, and a failing directory audit |
+| `multica-ai/andrej-karpathy-skills` | licence: none; identity: a recent move, and its name used by look-alike copies |
+| `Imbad0202/academic-research-skills`, `deanpeters/Product-Manager-Skills`, `lawve-ai/awesome-legal-skills` | licence: non-commercial or no-derivatives terms |
+| `semgrep/skills` | licence: its rules licence forbids redistribution |
+| `openai/plugins`, `ComposioHQ/awesome-claude-skills` | licence: no root licence, and folders under internal-use or another company's terms |
+| `gsd-build/get-shit-done`, `openai/skills`, `GPTomics/bioSkills` | maintained: archived or deprecated |
+| `Yuan1z0825/nature-skills` | content: its README promotes AI account top-ups, and its skills reuse a signed-in browser session |
+| `designed-by-ai`, `qu-skills`, `flowkit-labs`, `gencraft-labs`, `prime-skills`, `lllllllama/RigorPilot-Skills`, `morluto/rea` and other `*/superpowers` repos | popularity: install or star counts that their age and history can't explain |
+| `EveryInc/compound-engineering-plugin`, `Fission-AI/OpenSpec`, `microsoft/playwright-cli`, `anthropics/financial-services`, `timescale/pg-aiguide`, `OWASP/secure-agent-playbook`, `android/skills`, `flutter/agent-plugins`, `GarethManning/education-agent-skills`, `deusyu/translate-book` | balance: each passes or nearly passes, and a pick holds its kind of work, or its tools are large (Android's and Flutter's SDKs; Calibre for translate-book); playwright-cli is the swap if agent-browser fails its review |
+
+Some kinds of work have no pick yet, observability, academic writing, education, translation, Kubernetes and the large clouds among them, since no candidate cleared every gate. Seven repos in skills.sh's top 30 weren't reviewed in depth, caveman, ponytail, graphify, claude-mem, archify, emilkowalski/skills and hallmark; each needs the same review before it can compete for a slot.
+
+#### 43.16 Updates, trust and removal
+
+**Updates** (D-IMP-15; Q-IMP-23). An upstream change reaches an import only by the person's Update (R-IMP-9). `ur import update` and the import's page compare the pinned commit with the ref's current one, or, for a featured skill, with the new release's pin, "Update available", and show the diff before anything is fetched to run:
+
+```text
+commits    each commit with its author's name as the host shows it and its message
+files      added, changed and removed, the setup script and hooks first
+hosts      setup hosts added or changed
+hooks      hooks and MCP servers added or changed; a link import's new ones arrive off, as at import
+           (D-IMP-20), and a changed one that was on stays on only if the person keeps it on
+licences   each folder's licence, checked against the expected licence (CO-102): a featured skill's new pin
+           whose licence differs from its signed value is refused; a link import's changed licence stops the
+           update for a fresh review, which records it as the new expected licence, or the import stays on its
+           pin
+env        switches the release's rules add or drop
+values     a featured skill's values that changed
+```
+
+One approval, kind 19 again with `update_of` set, then setup's four phases run on the new commit in a new incarnation, and the new snapshot replaces the old once ready. Nothing of the new commit runs before the approval, and a failed setup keeps the old snapshot, the import running as before.
+
+**Trust** (Q-IMP-16). An import is never trusted, and its page offers no Trust. Its runs are tainted for its whole life, since its container taints every call whatever a person taps (§11.10), so a Trust button would promise what it can't give. R-PROG-11 holds for an import's whole life: "An imported program and any history that came with it are untrusted until the person says otherwise, and nothing an import brings runs before the person starts it" (43.5). What the person decides is Get, each Update, and Remove.
+
+**Removal.** Remove is kind 22, `enclave_delete`: the enclave and the snapshot are deleted, and the program record stays, marked removed, with its runs in the person's history. Its branches and open pull requests stay open threads (§36.16), the person's to finish or drop.
+
+#### 43.17 The CLI
+
+Every import action is the person's own, as every program action is (§29.6; D-IMP-16): each command below reads its question from /dev/tty and is refused to a caller with a harness process among its ancestors. No tool or MCP call imports, updates or removes.
+
+```text
+ur import <featured-name | owner/repo[@ref] | url> [--harness <h>] [--model <id>] [--ref <ref>]
+          [--name <name>] [--size <shape>] [--egress default|none|hosts:<h,…>] [--repo <owner/name>|--no-repo]
+          [--on <item>…] [--off <item>…] [--env <K>=<V>…] [--idle <minutes>] [--budget <usd>] [--dry-run]
+          detect on the device; the review printed, the pack's setup, hooks and MCP servers listed off, which
+          `--on` turns on; `import:enclave`, and the provider's disclosure, on /dev/tty where not yet
+          acknowledged; then one question, "Import gstack into its own enclave? [y/N]", which files kind 19
+          from an approval-capable device; `--dry-run` prints the review alone
+ur import list [--json]          the person's imports: state, harness, model, commit, spend this month
+ur import show <import>          one import: its values, source, commit, licences, branches and pull requests
+ur import update <import> [--dry-run]   the diff (43.16), then one question
+ur import remove <import>        what is deleted and kept, then one question, kind 22
+ur import featured [--category <c>] [--json]   the panel's rows, by category, each with its one line and price
+ur harness --enclave <import>    talk to it: the import's harness agent opens (43.11)
+```
+
+The same through the sdk's `Programs()`: `Featured`, `Detect`, `Get`, `Update` and `Remove`, with `List` and `Show` as for any program (§29.6).
+
+**`ur install`'s checklist** (§38.7; CN12; Q-IMP-19). Under the harness rows, a section, "Featured skills, each in its own enclave", lists the twenty by category, each with its one line and price per hour, all unchecked; Space checks one, as for a harness row. Picked skills join the one preview (§38.8) with their values and price, and the one question names both: "Write these changes to 3 harnesses' files and import 2 featured skills? [y/N]". On an approval-capable device that answer files one kind 19 for each import and approves it; elsewhere each waits there (K-54), the harnesses' files written at once. `ur setup`'s second step, which is `ur install` with no name, shows the section too.
+
+#### 43.18 The apps
+
+The apps' screens, in DESIGN-UI.md (D-IMP-17):
+
+| Screen | Name | What it holds |
+|---|---|---|
+| T54 | Featured skills | the panel (43.14), from Harnesses' Add skills (T2), the program list's Import menu (T13), `/skills` in the composer and ur.io's Bot |
+| T55 | A featured skill | its detail and Get, the one approval; Change opens its values; Open once installed |
+| T56 | Import from a link | a pasted or shared link, `owner/repo`, site or archive: detection's progress, then the review and Import |
+| T57 | An import | its state and phase, Talk, commands, values, source and commit, branches and pull requests, spend, Update, Stop and Remove |
+| T58 | Update an import | the diff (43.16) and Update |
+| T59 | What an import can reach | `import:enclave`'s text, once, before the first Get |
+| CN20 | Import | `/skills` in the console, or `ur import` at a terminal: the featured rows or a review as text, and one question |
+
+Each import also shows in Harnesses (T2) as a remote harness by its name, and in the program list (T13) as a program of kind import. The screens follow the copy rules: say what the skill does, plainly; a headline, a few points, one action; a key does one thing.
+
+#### 43.19 Safety
+
+D-IMP-18 gathers the rules against the research's failure modes (43.4):
+
+```text
+licences    read per folder; the review lists each folder that is on with its licence; a featured skill passes
+            the licence gate (43.14); each checked against the expected licence at install and at each update,
+            and never after (CO-102); a link import with no licence is imported with a line on its review: "No
+            licence: the author hasn't given others the right to use or copy this code. Import only if you have
+            their permission." (Q-IMP-21)
+telemetry   the review shows each telemetry call and update check the release's rules know and the pack's
+            README and manifests name, with its preset; `env` turns them off, a featured skill's presets
+            signed; with the network's internet nothing else blocks one with no known preset, and the review
+            says so (43.9)
+hooks       a link import's setup, hooks and MCP servers are off until the person turns each on, and a featured
+            skill's run only where the release's review read them (D-IMP-20); those that are on run only in its
+            container, are listed on the review and sealed by the config hash; a sealed file that changes after
+            Get stops the harness (43.9)
+harnesses   the enclave image holds each harness at or above the versions that fixed the known trust-prompt
+            advisories: Claude Code 2.1.302 or later, past 2.1.84's fixes (CVE-2025-59536, CVE-2026-21852,
+            CVE-2026-40068) and with print mode's Manual default (43.11); each runs as the container's
+            unprivileged user, never as root; each harness's own auto-update is off, so the image's version is
+            the one that runs, and each release updates them, the daily watch covering their advisories as it
+            covers the featured repos' (43.14); its trust is written only in the import's container (43.9)
+names       featured names are reserved, so a link import never takes one; a link import whose name is within
+            two edits of a featured name says so on its review: "This isn't the featured superpowers: it comes
+            from example-org/superpowers."; every review shows the full source URL (Q-IMP-22); skills share one
+            namespace keyed by their `name`, and a later one silently replaces an earlier one (43.4), so a
+            skill name outside `a` to `z`, digits and hyphens is refused, as is a site's skill whose `SKILL.md`
+            declares a name other than its index entry's; a pack skill named `sidecar` or `sidecar-*` is never
+            placed; each placed skill is recorded by its repo and its folder's path, never by its name alone;
+            of two pack skills with one name, the first in the pack's order is on and the other off, and the
+            person may swap them; a pack skill whose name is already in the image's skill folders is off, the
+            image's keeping the name; the review lists each collision with why
+pins        an import runs only its pinned commit and tree (IC-38); a featured skill's pin moves only at a
+            release, after a person reads the diff and the scanners run
+scope       the pack's code runs only in its container (IC-37), with no socket in setup and no secret ever;
+            after setup it has the network's default internet, and private data reaches it only through a
+            crossing the person approves (43.8)
+```
+
+The research found 26.1% of skills with a vulnerable pattern, packs that turned malicious after they gained installs, and a malicious copy that passed three audits (43.4). The gates catch what reading and scanning can; the enclave bounds what gets past them; pinning keeps a pack that turns later from reaching anyone who already has it; and a delisting warns each device that holds a pulled commit, whose import keeps running until the person acts (Q-IMP-5, CO-101, item 6). After setup an import has the network's default internet, so whatever an injected skill reads could leave, as the owner's option said (Q-IMP-4, CO-101, item 5). Three things limit that: the crossing the person approves before a run that used the container reads mail, calendar, a connected service or a marked vault file (43.8); Q-IMP-3's tap on every write and send outside the import's own branches (43.12); and no password or key in the container, so nothing it holds signs in anywhere.
+
+#### 43.20 Who sees what
+
+Import adds nothing to §2.8's lists of what URnetwork's servers learn, and one disclosure, `import:enclave`, to its disclosures (43.13; D-IMP-19; R-IMP-10). Detection runs on the person's device, and its fetches go to the source's host through the device's egress, as a web fetch does. The source, commit, digest and values ride kind 19 sealed in `CanonicalActionDetail5`, so the broker's gate sees an enclave create, its shape, provider and price, as for any enclave (compute-4). The import's model calls are gateway calls, which the broker sees as any call (compute-1). The snapshot and the program record sit in the person's vault, sealed. The featured list and its delistings are public, signed by URnetwork, and read on each device, which reports nothing back.
+
+The source's host sees the enclave's fetch of the pinned commit, from the network's egress, and, after the person's tap, the import's branch and pull request through the person's connection. Package registries see the setup's downloads. Sites the import reaches after setup see its requests from the network's egress, as any enclave's. The model's provider receives what the import's harness sends it, under the model's label and its disclosure, as for any model (§2.8).
+
+#### 43.21 Alternatives considered
+
+| Alternative | For | Against | Outcome |
+|---|---|---|---|
+| Copy a pack's skills onto the person's computer, as `npx skills` does | no enclave's cost; starts at once; the pack's own harness on the person's own plan | the pack's scripts and hooks run with the person's own access; repo config ran before trust in three advisories (43.4); CO-6 keeps processes off sidecar's device profile, and D-SKILL-15 keeps network content out of sidecar's skills | rejected: the owner's "its own enclave" (CO-98; Q-IMP-8) |
+| Convert a pack into sidecar skills | one harness, typed tools, approvals | a skill carries an instruction's authority, and D-SKILL-15 renders sidecar's skills from the release's template alone; conversion drops the pack's hooks, commands and scripts, and much of its effect with them (43.4) | rejected |
+| Run every pack in the person's main agents' enclave | no new enclave, no added cost | packs share one container with the person's own agents' work and with each other; one pack's hooks run in another's sessions; removing one leaves its files behind | rejected: an enclave per import (CO-98; Q-IMP-8) |
+| A live registry anyone publishes to, instead of a signed list | new packs at once | the research's typosquats, bought stars and packs that turned malicious after they gained installs (43.4); a URnetwork service that would learn who installs what (I-2) | rejected: twenty, signed with each release (43.14) |
+| The restricted role now: an import enclave that sees only its repo and branch | closes 43.8's reach before launch | a new kind of admission and the per-repo shares 11.14 lists as Later, before the first version | deferred by the owner (CO-99, item 1; K-121) |
+| Trust for an import, as 29.9 offers a program | the person could quiet its approvals | its container taints every call, whatever a person taps | rejected (Q-IMP-16) |
+| Detect in the enclave instead of on the device | the device fetches nothing | an enclave started and charged before the person has seen anything | rejected: the device reads the files as data, and runs nothing |
+| Setup at every start instead of a snapshot | nothing stored | slower wakes, the setup hosts open at each start, and downloads that may change between starts | rejected, except past 2 GiB (Q-IMP-12) |
+| Private repos through the person's connection | private packs | §25.8 follows no redirect with a token, and an archive download redirects | later (Q-IMP-24) |
+| Never run a repo's setup, hooks, settings or MCP servers, even when the person turns one on, as the report advises for any importer: skill folders and the files inside them only | nothing of a pack's code runs that no one read | packs that depend on theirs lose what they do, superpowers' session-start hook and gstack's built tools among them (43.4); in an import what the person turns on runs in its own container, with no socket or secret in setup, sealed, and with private data behind a crossing after it | the default, not a ban: a link import's setup, hooks and MCP servers are off until the person turns each on, and a featured skill runs only the setup steps and hooks its signed values list (D-IMP-20) |
+| Read a pack into one neutral model and write each harness's files from it, as the report recommends, with a converter; rulesync 45.0.0 is the one that covers hooks and permissions, with a SHA-pinned lockfile | one model, rendered for each harness | no Gemini CLI target since its 9.0.0 and no commands for Copilot CLI; a converted hook is code the person didn't review, written by a tool the import would have to trust; each harness's own installer already decides what that harness loads, and a translation of ours would have to follow every harness's changes | not in the first version: each harness's own installer, with the review naming what doesn't carry over (43.6); looked at again if many packs need a harness they weren't built for |
+| A Gemini front on the gateway now | Antigravity and Gemini CLI run imports at launch | a fourth API for one harness and a half; Antigravity's enterprise gateway setting may serve without it | later, as Q-GW-3 decided and the owner chose (Q-IMP-28, CO-101, item 3) |
+| No internet after setup unless a skill names sites, the draft's recommendation for Q-IMP-4 | an injected skill can't send what it reads; egress blocks the telemetry and update checks the env misses; the private mark restricts nothing, so mail stays readable without a crossing | an import's internet differs from every other enclave's on the network; skills that look things up need their sites named | not taken: the owner chose the network's default (CO-101, item 5); the crossing approval, the branch rule and no secret in the container limit what could leave (43.8) |
+| Stop a delisted import and ask the person to remove or keep it, the draft's recommendation for Q-IMP-5 | a pack known to be bad stops on every device at once | the person loses the import's use until they act, whatever its fault touches | not taken: the owner chose a warning, the import running until the person acts (CO-101, item 6) |
+| Watch licences after install, and warn, stop or delist when an upstream licence changes | a pack whose terms change upstream is flagged to everyone who has it | the copies people installed matched their expected licence when installed; acting on later changes is a duty the owner declined, and a pull for it would stop work that was licensed when it began | not taken: the owner checks a licence only at install and at upgrade (CO-102); the daily scan notes a change for the next pin advance |
+
+#### 43.22 Decisions proposed
+
+**D-IMP-1 (proposed).** An import is a program of kind `import`, an `.agentx` holding a reference, the source, the ref, the pinned commit, the tree's digest, the formats and the values, and never the pack's files; sharing shares it, and the receiver's review fetches the same commit and checks the digest (43.5). *Why:* CO-100; R-IMP-5.
+
+**D-IMP-2 (proposed).** Sources are a featured name, `owner/repo[@ref]`, a git URL, an archive URL or a site's `/.well-known/agent-skills/index.json`, `https` only and public in the first version; Detect runs on the device, reads the tree as data and runs nothing; formats are detected in a fixed order, each with its default harness and placement by that harness's own installer; an import runs one tree, and the review lists what the picked harness won't load (43.6). *Why:* CO-100; R-IMP-4.
+
+**D-IMP-3 (proposed).** Each import gets its own enclave, an ordinary agents' enclave in the first version, `cpu-2` by default, snapshotted after setup, stopped when idle, woken by the person's message and removed with the import (43.7). *Why:* CO-98; CO-99, item 1.
+
+**D-IMP-4 (deferred).** The restricted role, an import enclave that sees only the repo and branch it is handed, is deferred for the first version by the owner; K-121 holds it (43.8). *Why:* CO-99, item 1.
+
+**D-IMP-5 (proposed).** What the first version exposes is stated on the review, on Get's card and in `import:enclave`'s text: the network's default internet, repos and history, and mail, calendar, connected services and marked vault files each after a crossing the person approves (43.8). *Why:* CO-43's disclosure rule (Q-HARN-11); DESIGN §16.5; Q-IMP-4, decided by the owner (CO-101, item 5).
+
+**D-IMP-6 (proposed).** Setup runs in four phases: fetch and check; the setup that is on (D-IMP-20) in the container, its network only the review's hosts, with no container socket; `ur install <harness>` with the socket mounted and the config hash sealing every file it and the pack wrote, hooks included, the enclave's egress then the network's default; a snapshot (43.9). *Why:* CO-99, item 2; Q-IMP-4, decided by the owner (CO-101, item 5); IC-37.
+
+**D-IMP-7 (proposed).** Any harness the gateway serves runs an import, each joining as the gateway serves it: Claude Code and Codex at launch, Grok Build and Copilot CLI after their conformance runs, Antigravity and Gemini CLI as the gateway reaches them; models are gateway models only, the default the picker's row for the import's task type, and Claude Code on another company's model is labeled as Anthropic doesn't support it, with Codex the alternate (43.10). *Why:* CO-99, item 2; Q-IMP-2 and Q-IMP-28, decided by the owner (CO-101, items 2 and 3); I-7; §8.
+
+**D-IMP-8 (proposed).** The person talks to an import as a remote harness by its name; its enclave's Harness drives the import's harness headless, lists its commands, and relays its questions and permission prompts to the person; its messages to other agents are kind 24 (43.11). *Why:* CO-98; §7.10, §7.12.
+
+**D-IMP-9 (proposed).** The repo the person names reaches the import through the local tier's git pipe; the import commits on its own branches; the Harness strips AI-attribution trailers and, after one tap, kind 26, pushes the branch and opens a draft pull request through the person's connection to the host (43.12). *Why:* CO-94, item 5; Q-TMPL-9.
+
+**D-IMP-10 (proposed).** In the first version an import's writes outside its own branches, and its sends, park for the person (43.12). *Why:* I-8, I-9; Q-IMP-3, decided by the owner (CO-101, item 4).
+
+**D-IMP-11 (proposed).** Import values set an import's name, harness, model, task, size, setup hosts, runtime egress, env, repo binding, what is on, idle stop and budget; featured values come signed, a link import's are inferred, and Get is the one approval, kind 19 carrying them sealed (43.13). *Why:* UI-51; R-IMP-7.
+
+**D-IMP-12 (proposed).** The first import of any kind needs `import:enclave`, acknowledged once; after it, a featured skill's Get is one tap (43.13). *Why:* UI-51's one tap; CO-31 and CO-34's disclosures; Q-IMP-1, decided by the owner (CO-101, item 1).
+
+**D-IMP-13 (proposed).** Twenty featured skills across five categories, curated by fixed gates, re-pinned and scanned for each release and watched daily between, ship signed in the release's manifest with their values, ranked each quarter by dated readings with a per-star check, never by installs alone (43.14, 43.15). *Why:* UI-51; CO-94, item 3; Q-IMP-6, decided by the owner (CO-101, item 7).
+
+**D-IMP-14 (proposed).** A delisting, for a security problem, an ownership change or a dead repo and never a licence change, rides the signed policy; each device matches its own imports and shows a warning on a match, the import running until the person removes, updates or keeps it, and nothing reports back (43.14). *Why:* I-2; the research's delisting evidence (43.4); Q-IMP-5, decided by the owner (CO-101, item 6); CO-102.
+
+**D-IMP-15 (proposed).** An import changes only by the person's Update, shown as a diff with one approval; its licence is checked against the expected licence at install and at each update, and never after: a featured skill's new pin whose licence differs from its signed value is refused, and a link import's changed licence stops the update for a fresh review (43.14, 43.16); it is never trusted; Remove deletes its enclave and snapshot and keeps its record (43.16). *Why:* R-PROG-11; R-IMP-9; CO-102 (R-IMP-12).
+
+**D-IMP-16 (proposed).** `ur import` and its subcommands, and a Featured skills section in `ur install`'s checklist; every import action is the person's own (43.17). *Why:* CO-100; §29.6.
+
+**D-IMP-17 (proposed).** The apps gain Featured skills, a featured skill, Import from a link, an import, its update and the disclosure, T54 to T59, and the console CN20 (43.18). *Why:* CO-100; UI-51.
+
+**D-IMP-18 (proposed).** Licences per folder, telemetry and update checks off by env presets, signed for a featured skill, hooks sealed, harness trust written only in the import's container, harness versions past the known advisories with their auto-update off, no two skills of one name, reserved featured names and the full source on every review (43.19). *Why:* the research (43.4).
+
+**D-IMP-19 (proposed).** Import adds no record kind, approval kind or service, and one disclosure; nothing of an import reaches a URnetwork server (43.20). *Why:* I-2; R-IMP-10.
+
+**D-IMP-20 (proposed).** What a pack runs beyond its skills, commands and agents: a featured skill runs only the setup steps its signed values list, each a package at a pinned version, LibreOffice for document-skills and Chrome for agent-browser among them, and only the hooks the release's review read; a link import's review lists the repo's setup script, its hooks and its MCP servers, each off until the person turns it on; whatever is on runs only in the import's container, its setup with no container socket and the setup hosts alone (43.9, 43.13, 43.15). *Why:* the report's rule, never run a repo's setup, hooks, settings or `.mcp.json`, keeps a pack's code from running unread, while some packs depend on theirs (43.4); the alternative, never running them at all, is in 43.21.
+
+#### 43.23 Questions
+
+Q-IMP-1 to Q-IMP-6 and Q-IMP-28 are the owner's, decided by the owner 2026-12-09 (CO-101), each asked one at a time with the recommended option first, Q-IMP-28 right after Q-IMP-2. Five answers are the recommended options; for Q-IMP-4 and Q-IMP-5 the owner chose another.
+
+**Q-IMP-1 (owner).** What does the first import ask, and what does each Get ask after it? *Options:* (a) a short disclosure once, before the first import, then one tap per Get, its approval card showing the values, the cost and the reach; (b) the full review before every Get, then the approval; (c) one tap, with no disclosure. *Answer:* (a), **decided by the owner 2026-12-09 (CO-101, item 1)**: "One-time notice, then one tap (Recommended)", whose option read "Before your first import, a short notice says what an import can reach. After that, each Get is one tap, and its approval shows the harness, model, cost per hour and reach." UI-51 asks for one tap, and the disclosure rules ask that a person read once what a service can reach before first use (CO-31, CO-34); (b) adds a screen to every Get without telling the person anything the card doesn't, and (c) lets a first import run before the person knows it can read their mail. *Decider:* owner.
+
+**Q-IMP-2 (owner).** A pack built for Claude Code: what runs it? *Options:* (a) Claude Code on the gateway's models, labeled "Not supported by Anthropic; sidecar tests it each release", Codex the alternate; (b) Codex for every pack by default, Claude Code a choice; (c) only packs whose harness runs on its own company's models today. *Answer:* (a), **decided by the owner 2026-12-09 (CO-101, item 2)**: "Claude Code, labeled (Recommended)", whose option read "The pack runs on Claude Code with a model from sidecar's catalog, which the gateway already serves. The import's screen says "Not supported by Anthropic; sidecar tests it each release." Codex is offered as the alternate." Most popular packs are built for Claude Code, its hooks and its commands, and run best there; the gateway serves Claude Code, and the catalog has no Claude models (Q-PROV-5), so the label says so plainly. (b) loses what a Claude-specific pack does; (c) leaves out most packs. *Decider:* owner.
+
+**Q-IMP-3 (owner).** In the first version, where may an import write without asking? *Options:* (a) only its own branches; any other write or send waits for the person's tap; (b) wherever the person's devices may, with a tainted run's usual approvals. *Answer:* (a), **decided by the owner 2026-12-09 (CO-101, item 4)**: "Only its own branches (Recommended)", whose option read "An import writes freely only to its own branches. Any other write or send, to another repo, your mail, your calendar or a connected service, waits for your tap. This stops an injected import from reading your mail and writing it into a repo your team shares." Under (b) an injected import could read the person's mail and write it into a repo their team shares without a tap, since a tainted run's write there is W; under (a) its work still lands where it belongs, as branches and pull requests. *Decider:* owner.
+
+**Q-IMP-4 (owner).** May an import reach the internet while the person uses it? *Options:* (a) not by default; a featured skill that needs named sites lists them on Get, and the person's private data then stays out of it unless they approve; (b) never; (c) the network's default egress, as any enclave has. *Answer:* (c), **decided by the owner 2026-12-09 (CO-101, item 5)**: "Your network's default", whose option read "Each import gets your network's default internet, as any enclave does. Whatever an injected skill reads could leave." The draft recommended (a), "No, unless a skill names sites (Recommended)". So after setup an import has the network's default egress, `auto` unless the network set another mode (Q-ENC-2), and the `egress` value defaults to it (43.13); setup keeps its own network, the review's hosts alone (Q-IMP-13). Its enclave reaches out, so §7.8's private-data rule binds it: a run that used the container, which an import's every run does, reads mail, calendar, connected services and marked vault files only after the person approves each crossing, kind 24, never the classifier; repos stay readable (43.8). Env presets, not egress, turn telemetry and update checks off: signed for a featured skill, listed with what's known on a link import's review (43.9). What still limits what could leave is the crossing approval, Q-IMP-3's tap on every write outside the import's own branches, and no password or key in the container (43.19). *Decider:* owner.
+
+**Q-IMP-5 (owner).** When a featured skill is pulled for a security problem or a licence change, what happens to copies people installed? *Options:* (a) each device sees the signed list, stops the import and asks the person to remove or keep it, and URnetwork never learns who had it; (b) a warning only; (c) removed at once. *Answer:* (b), **decided by the owner 2026-12-09 (CO-101, item 6)**, and CO-102 then took licence changes out of the reasons for a pull, so the warning covers pulls for a security problem, an ownership change or a dead repo: "Warn only", whose option read "Each device shows a warning, and the import keeps running until you act." The draft recommended (a), "Stop it, ask to remove (Recommended)", and the report would have a revocation uninstall the pack, which (c) does. So each device that matches a delisting shows a warning on the import's page and its rows in Programs and Harnesses, with Remove, Update where a later release features a fixed commit, and Keep, and the import keeps running until the person acts; nothing reports back to URnetwork (43.14; K-127). *Decider:* owner.
+
+**Q-IMP-6 (owner).** Which twenty skill repos are featured? *Options:* (a) the list in 43.15, from the report, three to five in each of five categories; (b) vendors' own repos only; (c) the twenty most used, whatever the category. *Answer:* (a), **decided by the owner 2026-12-09 (CO-101, item 7)**: "The researched list (Recommended)", whose option read "The twenty above, across five categories. Each passed the identity, licence, maintenance, popularity and safety checks, and comes with what it does and its one-tap values." UI-51 asks for "a broad spectrum of skills"; (b) drops the seven picks from individual maintainers, superpowers and humanizer among them, and (c) would be mostly engineering, by install counts the research found can be inflated. *Decider:* owner.
+
+**Q-IMP-7.** Is an import a new program kind or a new file format? *Options:* (a) a program kind, `import`, in `.agentx`, holding a reference; (b) a new format; (c) a link with no record. *Answer:* (a): the owner's "a variant of agentx" (CO-100), and a program's list, sharing and record serve it unchanged. *Decider:* peer review.
+
+**Q-IMP-8.** Where does an imported pack run? *Options:* (a) its own enclave; (b) the person's agents' enclave; (c) copied onto the person's devices. *Answer:* (a), as the owner's words have it: "an import of a repo that runs the import in its own enclave" (CO-98). *Decider:* owner.
+
+**Q-IMP-9.** A repo holds several formats: which sets the default? *Options:* (a) the most specific manifest first, as 43.6 orders them; (b) the person picks each time. *Answer:* (a), the review listing every format found, where the person may pick another harness. *Decider:* peer review.
+
+**Q-IMP-10.** The default harness for a format any harness reads? *Options:* (a) `codex`; (b) `claude`; (c) ask. *Answer:* (a): an import runs on gateway models, and Codex's company documents running it on other providers' models, while Claude Code's doesn't support it (§8). *Decider:* peer review.
+
+**Q-IMP-11.** Which model does an import use? *Options:* (a) its values' model, else the picker's row for its task type, shown on Get, where the person may change it; (b) the person's default model. *Answer:* (a), as a template shows the picker's row (§41.7); Get is the person's pick, so no paid model runs that the person didn't choose (§40.14). *Decider:* peer review.
+
+**Q-IMP-12.** Snapshot after setup, or setup at each start? *Options:* (a) a snapshot, restored at each start, setup again only past 2 GiB or on an update; (b) setup at each start; (c) keep a disk. *Answer:* (a): faster wakes and the same files every time; (c) is 11.14's Later. *Decider:* peer review.
+
+**Q-IMP-13.** What network does setup get? *Options:* (a) the review's hosts alone, by the daemon's resolver and the addresses it answered; (b) open; (c) none. *Answer:* (a): (b) lets a setup script fetch what the review never showed, and (c) breaks every pack that installs a tool. *Decider:* peer review.
+
+**Q-IMP-14.** How does the person talk to an import? *Options:* (a) its enclave's Harness drives the harness headless and relays it to the person's surfaces; (b) a terminal session only; (c) as an attached session (§7.12). *Answer:* (a): it works in the bot tab, on ur.io and in the console alike, and a terminal stays open to the person through `ur enclave ssh`; (c) runs on the person's own login, which an import never has (I-7). *Decider:* peer review.
+
+**Q-IMP-15.** Who pushes and opens an import's pull requests? *Options:* (a) the Harness, after one tap; (b) the import, with a credential. *Answer:* (a): CO-94, item 5, for templates, and Q-TMPL-9: no forge credential near the pack or its model. *Decider:* peer review.
+
+**Q-IMP-16.** Does Trust apply to an import? *Options:* (a) no: its runs are tainted for life; (b) Trust as 29.9 has it. *Answer:* (a): the container taints every call whatever a person taps, so Trust would promise what it can't give. *Decider:* peer review.
+
+**Q-IMP-17.** What happens to a pack's connectors that need a sign-in, a key or a paid account? *Options:* (a) off, listed on the review with why; no credential enters an import; (b) a saved secret passed in. *Answer:* (a): I-7 keeps every credential but hour-long gateway tokens out of a container, and the person reaches those services through their own connections (§25). *Decider:* peer review.
+
+**Q-IMP-18.** When does an idle import stop? *Options:* (a) after 30 minutes with no message, 5 to 240; (b) never, while installed; (c) after each conversation. *Answer:* (a): a wake takes minutes (11.6), so (c) makes every follow-up wait, and (b) charges for hours no one uses. *Decider:* peer review.
+
+**Q-IMP-19.** Does `ur install`'s checklist offer featured skills? *Options:* (a) a section under the harnesses, unchecked; (b) no, `ur import featured` only. *Answer:* (a): UI-51 puts the panel in "the install ui". *Decider:* peer review.
+
+**Q-IMP-20.** What ranks the featured list? *Options:* (a) dated stars and top-skill installs, with the per-star check, never installs alone; (b) installs; (c) stars. *Answer:* (a): the research found installs inflated and stars bought (43.4). *Decider:* peer review.
+
+**Q-IMP-21.** What does import do with a repo that has no licence? *Options:* (a) imports it, its review saying "No licence" and what that means; never featured; (b) refuses it. *Answer:* (a): the person may hold the author's permission; the featured list never relies on it. *Decider:* peer review.
+
+**Q-IMP-22.** A link import takes a featured name, or one close to it? *Options:* (a) featured names reserved, near names warned, the full source always shown; (b) first come. *Answer:* (a): typosquats were the research's commonest lure (43.4). *Decider:* peer review.
+
+**Q-IMP-23.** How does an import update? *Options:* (a) only by the person, as a diff, with one approval; (b) automatically at each release's re-pin. *Answer:* (a): packs turned malicious after they gained trust (43.4), and R-IMP-9. *Decider:* peer review.
+
+**Q-IMP-24.** Private repos? *Options:* (a) public sources only in the first version; (b) through the person's connection. *Answer:* (a): an archive download redirects, and §25.8 follows no redirect with a token; a later step. *Decider:* peer review.
+
+**Q-IMP-25.** The restricted role now? *Options:* (a) deferred; (b) now. *Answer:* (a), decided by the owner (CO-99, item 1): "we can defer on thsi for version 1". *Decider:* owner.
+
+**Q-IMP-26.** Which harnesses run an import? *Options:* (a) Q-HARN-24's, each as the gateway serves it; (b) Claude Code and Codex only. *Answer:* (a), decided by the owner (CO-99, item 2): "the imported enclave should set up `ur install` with any harness". Which of them run in the first version is Q-IMP-28. *Decider:* owner.
+
+**Q-IMP-27.** Do imports count against the plan's enclave limits? *Options:* (a) only while running; (b) always. *Answer:* (a): a stopped import holds no VM, and 11.13 bounds what URnetwork rents. *Decider:* peer review.
+
+**Q-IMP-28 (owner).** Which harnesses can run an import in the first version? *Options:* (a) Claude Code and Codex at launch, then Grok Build and Copilot CLI, each in the first release after its conformance run passes, and Antigravity the same way if its enterprise gateway setting passes; Gemini CLI waits for a Gemini front; (b) Claude Code and Codex only; (c) all six, with a Gemini front built now. *Answer:* (a), **decided by the owner 2026-12-09 (CO-101, item 3)**: "Claude Code and Codex, then Grok Build and Copilot (Recommended)", whose option read "Claude Code and Codex run imports at launch. Grok Build and Copilot follow, each once a release test shows it runs on sidecar's models with no login of its own. Antigravity joins the same way if its enterprise gateway setting passes that test. Gemini CLI waits until the gateway speaks Google's API." The gateway already speaks what Grok Build and Copilot CLI speak, so each costs a settings writer and a conformance run; (b) leaves out two harnesses that would cost little, and (c) builds a fourth API for one harness and a half before anyone has asked, which Q-GW-3 put off (43.10). *Decider:* owner.
+
+#### 43.24 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| After setup an import has the network's internet, so whatever an injected or malicious skill reads could leave: repos and history at once, and mail, calendar, services or marked vault files after a crossing the person approves (Q-IMP-4, CO-101, item 5) | medium | the person's data leaves through the internet, or reaches their team or a pull request | the crossing approval for private data, which the classifier never gives (43.8); Q-IMP-3's park for writes outside its branches; taps for every send and pull request; held versions; no password or key in the container; the reach line and `import:enclave` saying so; the restricted role (K-121) closes the reads |
+| Claude Code breaks on another company's model at a Claude Code release | medium | a featured skill stops working until the gateway is fixed | the gateway's tests each release, the release's tests of each featured skill's commands, the pack's alternate harness |
+| A featured pack turns malicious between two releases' scans | low | its next re-pin would carry it | pins, the person-read diff at each re-pin, the daily scan, delisting that warns each device that holds a pulled commit, the enclave's bounds |
+| A pulled featured skill keeps running until the person acts (Q-IMP-5, CO-101, item 6) | medium | a pack known to be bad runs on, with the network's internet | the warning on the import's page and its rows in Programs and Harnesses, with Remove and Update one tap away; the crossing approval and Q-IMP-3's park bound what it can take or write |
+| Prompt injection in a pack's plain text passes the scanners | medium | the pack's model is steered | tainted runs, taps for every outward act, the crossing approval for private data, every SKILL.md read whole and the person-read diff at each re-pin |
+| A setup host serves a changed download | low | the snapshot holds what the review didn't show | hosts limited, the setup's own checksums where it has them, the snapshot's digest from then on |
+| Grok Build or Copilot CLI needs a vendor login with a custom endpoint, or calls past it | medium | that harness can't run imports | the conformance run, which a harness must pass before `ur install --gateway` writes its settings; Claude Code and Codex meanwhile |
+| Enclave time costs more than people expect | medium | a surprise bill | price per hour on Get, "nothing while stopped", the idle stop, the monthly budget |
+| The featured list goes stale | medium | dead or moved repos in the panel | the maintained gate, readings each quarter, the daily watch, delisting between releases, and each entry's list of the repo's earlier names |
+| A pack's licence changes upstream after it is installed or featured | low | its featured pin can't advance until a release accepts the new licence; installed copies run on, as the owner chose (CO-102) | the licence checked against the expected licence at install and at each upgrade, never after; the licence gate at each release; a link import's update that meets a changed licence stops for a fresh review |
+
+#### 43.25 Phasing
+
+In the second pass, on M14, after templates (§41) and the strong and weak harness (§42), on what the current design builds: programs at M13a, the agents' enclave and the gateway's fronts by M14, `ur install`'s checklist (entry 8) and the picker (entry 12). In three steps: first the program kind, the reference, detection of rows 2, 3, 6 and 7, setup's four phases with `claude` and `codex`, Get with its disclosure, talking to an import, and the CLI; then the other formats, pull requests with their tap, updates, delisting, the apps' screens and the console, and Grok Build's and Copilot CLI's gateway settings, each after its conformance run; then Featured skills, from the release that ships the first signed list.
+
+By inference it adds about 5.25 to 7.75 engineer-months: the program kind, reference, reader checks and sharing 0.5 to 0.75; detection and placement for nine formats 1 to 1.5; setup's phases, the hosts-only resolver, the trust entries and the snapshot 1 to 1.5; the harness agent's headless drivers for two harnesses 0.75 to 1; Grok Build's and Copilot CLI's gateway settings and conformance runs 0.25 to 0.5; pull requests, trailers and the write park 0.5 to 0.75; Get, kind 19's fields, the disclosure, updates and delisting 0.5 to 0.75; the apps' screens, the console and the CLI 0.75 to 1; and the first featured list's review, values and scans, then each release's re-pin, outside the code.
+
+### Changes to the current text
+
+This entry adds one section, §43, and edits DESIGN-COMPUTE.md around it: the front matter, the invariants and §2.8's disclosures, the agents' profiles, the sending and private-data rules, remote Harnesses and attached harnesses in §7, the gateway's harnesses and its questions in §8.3, §8.7, §8.8 and §8.12, enclaves in §11, the CLI and the apps in §15.1 and §15.4, kinds 19, 22, 24 and 26 and kind 19's sealed detail in §16.3, the bench in §18 and §18.1, the second pass and its effort in §19, the skill rule in §20, programs in §29, a program's threads in §36.16, `ur install`'s checklist in §38, the templates' gallery in §41, and the registers. It doesn't change DESIGN.md beyond the amendment Appendix D already lists for `CanonicalAction` version 5, whose `CanonicalActionDetail5` gains an import's fields: an import adds no route, table, metadata row, service, record kind or approval kind, since it is a program of record kind 58 (§29.13) whose Get and update are kind 19 and whose removal is kind 22. Appendix K's rows follow in their own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 14 folded in, as entry 14's items leave it, and run in the document's order. Each quote occurs once in the document when its item applies. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again or adds this entry's text after them, so the registers and tables keep the entries' order. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. Appendix H's rows are those of "Changes to the owner's earlier positions", below.
+
+#### DESIGN-COMPUTE.md: front matter, §2, §7 and §8
+
+1. **Item 14 of the list of additions** (entry 13's text). Replace:
+
+```text
+after one preview and one approval (CO-93, CO-94, §41).
+```
+
+with:
+
+```text
+after one preview and one approval (CO-93, CO-94, §41). Any skill repo in use today, from a git repository, `owner/repo`, a site or an archive, imports as a program into an enclave of its own, from the CLI and the apps, and the person talks to it there as to any remote harness; Featured skills, a panel like an app store, lists twenty skill repos chosen by research, each with a summary and the values that install it in one tap (CO-98 to CO-102, §43).
+```
+
+2. **The disclosures' line.** Replace:
+
+```text
+Every search, model provider, plan, enclave, connected service, attached harness,
+```
+
+with:
+
+```text
+Every search, model provider, plan, enclave, import, connected service, attached harness,
+```
+
+3. **Owner statements, the lead-in** (entry 14's text). Replace:
+
+```text
+and for CO-86 to CO-96 2026-12-08, in the order given.
+```
+
+with:
+
+```text
+and for CO-86 to CO-96 2026-12-08, and for CO-98 to CO-102 2026-12-09, in the order given.
+```
+
+4. **Owner statements, the table** (entry 14's text). After the row that starts `| CO-96 | Answered entry 14's five owner questions one at a time:`, add:
+
+```text
+| CO-98 | "Can we imort gstacks as programs into ur harness? how does the ur harness make it easy to import these type of skill dumps from a webstie or git repo?"; then: "as a design exercise i want to explore this. Is it possible we could have an import of a repo that runs the import in its own enclave? It would be an "import into enclave" and then let the user communicate with the imported skill via the remote harness. whare are your thoughts on that design?" (2026-12-09; the conversation began with "Can we learn anything from https://gstacks.org/ about our sidecar design?") | §43; §2.4, §2.8, §7.5, §7.8, §7.10, §7.12, §8.3, §8.7, §11.4, §11.6, §11.8, §11.10, §11.13, §11.14, §15.1, §15.4, §16.3, §18, §18.1, §19.1, §19.4, §20.9, §20.12, §29.1, §29.2, §29.4, §29.6, §29.8, §29.9, §29.11, §29.13, §29.18, §36.16, §38.7, §38.8, §41.5, §41.7; DESIGN-UI.md T2, T13, T54 to T59, CN12, CN20; Appendices A to I and K |
+| CO-99 | Answered two points of the first version's scope: asked about "A restricted enclave role. Today an agents' enclave counts as one of your devices, with full access (CO-42, CO-43). An import enclave must see only what you hand it: one repo and its branch. It gets nothing from your vault, mail or other devices.": "we can defer on thsi for version 1"; and: "the imported enclave should set up `ur install` with any harness" (2026-12-09) | §43.7 to §43.10; §8.3, §8.7, §8.8, §8.12, §11.4, §11.14; Appendices A, B, F, G, I and K |
+| CO-100 | "update DESIGN-SECOND-PASS.md with an import both from the cli and from app ui. This is a variant of agentx that works with all the skill repos out there today and makes it easy to use skill repos without copy and paste." (2026-12-09; the Featured skills panel the owner asked for the same day is DESIGN-UI.md's UI-51) | §43.5, §43.6, §43.13 to §43.18; §15.1, §15.4, §29.1, §29.2, §29.4, §29.6, §29.8, §29.9, §29.11, §29.13, §38.7, §38.8, §41.5, §41.7; DESIGN-UI.md T2, T13, T54 to T59, CN12, CN20; Appendices A to C, F and H |
+| CO-101 | Answered entry 15's seven owner questions one at a time: Q-IMP-1, asked "What should the first import ask, and what should each Get ask after it?": "One-time notice, then one tap (Recommended)", whose option read "Before your first import, a short notice says what an import can reach. After that, each Get is one tap, and its approval shows the harness, model, cost per hour and reach."; Q-IMP-2, packs built for Claude Code: "Claude Code, labeled (Recommended)", whose option read "The pack runs on Claude Code with a model from sidecar's catalog, which the gateway already serves. The import's screen says "Not supported by Anthropic; sidecar tests it each release." Codex is offered as the alternate."; Q-IMP-28, harnesses in version 1: "Claude Code and Codex, then Grok Build and Copilot (Recommended)", whose option read "Claude Code and Codex run imports at launch. Grok Build and Copilot follow, each once a release test shows it runs on sidecar's models with no login of its own. Antigravity joins the same way if its enterprise gateway setting passes that test. Gemini CLI waits until the gateway speaks Google's API."; Q-IMP-3, where an import may write: "Only its own branches (Recommended)", whose option read "An import writes freely only to its own branches. Any other write or send, to another repo, your mail, your calendar or a connected service, waits for your tap. This stops an injected import from reading your mail and writing it into a repo your team shares."; Q-IMP-4, the internet during use: "Your network's default", whose option read "Each import gets your network's default internet, as any enclave does. Whatever an injected skill reads could leave."; Q-IMP-5, a pulled featured skill: "Warn only", whose option read "Each device shows a warning, and the import keeps running until you act."; Q-IMP-6, the twenty featured skills: "The researched list (Recommended)", whose option read "The twenty above, across five categories. Each passed the identity, licence, maintenance, popularity and safety checks, and comes with what it does and its one-tap values." (2026-12-09) | Q-IMP-1 to Q-IMP-6, Q-IMP-28; §43.8 to §43.10, §43.12 to §43.15, §43.19, §43.24; §2.4, §2.8, §7.8, §8.8, §16.3; DESIGN-UI.md T2, T13, T55 to T57, T59; Appendices A, B, C, F, G, I and K |
+| CO-102 | "i don't see why we have any responsibility for retroactice license changes. as long as the license matches the expected at install or upgrade time, that is all that matters." (2026-12-09) | R-IMP-12; §43.9, §43.14, §43.16, §43.19, §43.24; §2.4 (IC-38); D-IMP-14, D-IMP-15; DESIGN-UI.md T57, T58; Appendices C, F, I and K |
+```
+
+5. **How to read, Codes** (entry 14's text). Replace:
+
+```text
+HSTR §42 (strong and weak harnesses).
+```
+
+with:
+
+```text
+HSTR §42 (strong and weak harnesses), IMP §43 (import and Featured skills).
+```
+
+6. **How to read, the invariants** (entry 14's text). Replace:
+
+```text
+Compute invariants are IC-1 to IC-36 (§2.4).
+```
+
+with:
+
+```text
+Compute invariants are IC-1 to IC-39 (§2.4).
+```
+
+7. **How to read, the second pass** (entry 14's text). Replace:
+
+```text
+entry 13 (CO-93, CO-94) adds §41, and entry 14 (CO-95, CO-96) adds §42.
+```
+
+with:
+
+```text
+entry 13 (CO-93, CO-94) adds §41, entry 14 (CO-95, CO-96) adds §42, and entry 15 (CO-98 to CO-102) adds §43.
+```
+
+8. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
+
+```text
+- [43. Import: skill repos in their own enclave, and Featured skills](#43-import-skill-repos-in-their-own-enclave-and-featured-skills)
+```
+
+9. **§2.4, the invariants** (entry 14's text). After the paragraph that starts `- **IC-36.** No agent on a person's device runs a shell or starts a process`, add:
+
+```text
+- **IC-37.** An imported pack's code runs only in its import's container: never on a person's device, in a Harness's prompt or in another enclave; its setup reaches only the hosts its approval named, with no container socket, token or secret; and after setup its container has the network's default egress, as any enclave's, unless the person narrowed it, so §7.8's private-data rule binds it (§43.8, §43.9).
+- **IC-38.** An import runs only the commit, tree and values its approval named: the enclave checks the tree digest before setup and the snapshot's digest at each start; an upstream change, a re-pin or a share reaches it only through the person's Update, as a diff; its licence is checked against the expected licence at install and at each update, and never after (CO-102); and a delisting reaches it as a warning on each device that holds it, which reports nothing, the import running until the person acts (§43.5, §43.14, §43.16).
+- **IC-39.** An import's messages reach only the person without an approval: its sends to other agents are kind 24, its pull requests kind 26, and its writes outside its own branches park for the person (§43.11, §43.12).
+```
+
+10. **§2.8, what servers learn** (entry 13's text). After the paragraph that starts `Program templates (§41) add nothing to these lists.`, add:
+
+```text
+
+Import (§43) adds nothing to these lists. Detection runs on the person's device; an import's source, commit, digest and values ride kind 19 sealed in `CanonicalActionDetail5`, so the broker sees an enclave create, its shape, provider and price, as for any enclave (compute-4); its model calls are gateway calls (compute-1); its snapshot and record sit in the person's vault, sealed; and the featured list and its delistings are public, signed by URnetwork and read on each device, which reports nothing back. The source's host sees the enclave's fetch of the pinned commit and, after the person's tap, the import's branch and pull request; package registries see setup's downloads (§43.20).
+```
+
+11. **§2.8, what asks.** Replace:
+
+```text
+and the first run the person or one of their agents sends to a harness's attached session (§7.12), wait until
+```
+
+with:
+
+```text
+the first run the person or one of their agents sends to a harness's attached session (§7.12), and the person's first import of any kind (§43.13), wait until
+```
+
+12. **§2.8, what asks, an import.** Replace:
+
+```text
+and creating one is an approved act already |
+```
+
+with:
+
+```text
+and creating one is an approved act already; an import asks besides its provider's, since the people who made its skills decide what runs there with that reach (§43.8) |
+```
+
+13. **§2.8, always shown.** Replace:
+
+```text
+each enclave's card; kind 19's approval card (§16.3);
+```
+
+with:
+
+```text
+each enclave's card; kind 19's approval card (§16.3); each import's review, its Get card and its page (§43.13);
+```
+
+14. **§2.8, the disclosures.** After the row that starts `` | `enclave:gcp`, `enclave:aws` | ``, add:
+
+```text
+| `import:enclave` | an import: someone else's skills, run in an enclave of the person's own that is one of their devices in the first version (§43.8) | the person's first import of any kind, beside the provider's `enclave:<slug>` where not yet acknowledged (§43.13) | Featured skills' Get, each import's review, Get card and page (DESIGN-UI.md T55 to T59) |
+```
+
+15. **§2.8, the texts.** Replace:
+
+```text
+The check does not cover the boot volume, so AWS and whoever holds your AWS account are trusted for
+  what booted.
+```
+
+with:
+
+```text
+The check does not cover the boot volume, so AWS and whoever holds your AWS account are trusted for
+  what booted.
+
+import:enclave · version 1 · asks before the first import
+Summary: An import runs someone else's skills in an enclave of your own, with your network's internet. In
+this version it can read your repos and history, and asks before it reads your mail, calendar, services or
+private files, and before it writes or sends.
+
+Could be exposed
+- The people who made the skills decide what they do. In this version their tools can read your repos and
+  history, as your other enclaves' can, and your mail, calendar, connected services and private files each
+  time you approve.
+- The import has your network's internet, so whatever it reads could leave.
+- A pull request it makes reaches the repository's host after your tap.
+- The model's provider receives what the import sends it, under the model's label, as for any model.
+
+Private
+- URnetwork's servers never see the skills, their runs or what you ask them.
+- Its code never runs on your devices.
+- It holds no password or key of yours.
+```
+
+16. **§2.8, the import's disclosure** (entry 10's text). After the paragraph that starts `` It is a version 1 draft (D-CTRUST-5): no policy's `disclosures` line carries it until G-PROV-partner-p passes ``, add:
+
+```text
+
+**Imports** (CO-98). `import:enclave` asks once, before the person's first import of any kind, beside the provider's `enclave:<slug>` where that isn't yet acknowledged; after it, a featured skill's Get is one tap (Q-IMP-1; §43.13). In the first version an import's enclave is one of the person's devices (CO-99, item 1), so its text, the fence's last, says what the pack's tools can read there; the restricted role, when it comes, changes that fact, and so the version (K-121). Its version 1 is a draft until a release first shows it (D-CTRUST-5), and no tagged or cloud sidecar makes an import, so none needs the network's acknowledgment.
+```
+
+17. **§7.5, the profiles** (entry 13's text). After the paragraph that starts `**Templates** (CO-93). A template program's agents take the enclave profile alone`, add:
+
+```text
+
+**Imports** (CO-98). An import's one agent, its harness agent, runs in the import's own enclave, its loop the import's harness in the container (§43.11). The local profile shows Featured skills, reviews a source, files Get and talks to an import as to any remote harness, and never runs a pack's code: detection reads its files as data and runs nothing (IC-37; §43.6).
+```
+
+18. **§7.8, sending out of a tainted run.** Replace:
+
+```text
+So no tool or command that messages, runs a command or moves a context leaves a tainted run a door.
+```
+
+with:
+
+```text
+So no tool or command that messages, runs a command or moves a context leaves a tainted run a door. An import's runs, every one tainted, go further: their `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` are O, kind 24, whatever the receiver, each card showing the whole message; and in the first version any write of theirs outside the import's own branches, an EVS write, a mail send, or a calendar or service write, is O whatever its tier, so each parks for the person (§43.11, §43.12; IC-39).
+```
+
+19. **§7.8, private data in an enclave.** Replace:
+
+```text
+In an enclave that does not reach out, the mark restricts nothing.
+```
+
+with:
+
+```text
+In an enclave that does not reach out, the mark restricts nothing. An import's enclave reaches out, since after setup it has the network's default egress (§43.9; CO-101, item 5), so the mark binds there, and its harness runs in the container: a run of it reads mail, calendar, a connected service or a marked vault file only after the person approves the crossing, kind 24, as its review, Get's card and `import:enclave` say (§43.8); its repos stay readable, as any enclave's do. Where the person narrowed its egress to `none`, the mark restricts nothing, as in any enclave that doesn't reach out.
+```
+
+20. **§7.10, a harness in an enclave.** Replace:
+
+```text
+A Claude Code or Codex session in an enclave has no RPC mode: the person reaches it through a terminal (`ur enclave ssh`), and its runs are recorded by `ur install` inside the enclave, as on any machine.
+```
+
+with:
+
+```text
+A Claude Code or Codex session in an enclave has no RPC mode: the person reaches it through a terminal (`ur enclave ssh`), and its runs are recorded by `ur install` inside the enclave, as on any machine. An import's harness is the exception: its enclave's Harness drives it through the harness's documented headless interface, `claude -p` with stream-json in and out and a permission-prompt tool, or Codex's app-server, as a harness agent whose events it renders as its own, so the person talks to an import by its name from any surface, a terminal staying open to them through `ur enclave ssh` (§43.11).
+```
+
+21. **§7.12, imports** (entry 9's text). After the paragraph that starts `**Files** (CO-78). An attached session's working folder`, add:
+
+```text
+
+**Imports** (CO-98, CO-99). An import's harness agent (§43.11) is not an attached session: its harness runs in the import's container on gateway models, never on the person's plan or login, which no import reaches (I-7), so no `harness:<binary>` disclosure applies to it and `import:enclave` does (§2.8). Its enclave's Harness drives it through the headless interface its vendor documents: `claude -p` with stream-json and a permission-prompt tool, Codex's app-server, and each later harness's print mode with JSON output (`grok -p`, `copilot -p`, `agy -p`, `gemini -p`) once it runs imports, its prompts taking this section's lifecycle. Its questions and permission prompts come to the person under this section's rules: no run, agent or classifier answers one, an answer never widens what the harness allows, so "always allow" is never relayed, and one unanswered at its limit is denied (K-124).
+```
+
+22. **§8.3, the table: Copilot CLI.** Replace:
+
+```text
+| OpenCode, Goose, Aider, Cline, Roo, Continue, Zed, Copilot CLI, pi |
+```
+
+with:
+
+```text
+| OpenCode, Goose, Aider, Cline, Roo, Continue, Zed, Copilot CLI (or Messages, through `providers.json`), pi |
+```
+
+23. **§8.3, the table: Antigravity CLI and Grok Build.** Replace:
+
+```text
+| Gemini CLI | the Gemini API only (`GOOGLE_GEMINI_BASE_URL`) | a fourth API; Later (Q-GW-3) |
+| Cursor | sends custom-endpoint requests from Cursor's cloud | cannot reach a loopback gateway; unsupported (Q-GW-2) |
+```
+
+with:
+
+```text
+| Gemini CLI | the Gemini API only (`GOOGLE_GEMINI_BASE_URL`) | a fourth API; Later (Q-GW-3) |
+| Antigravity CLI, which replaced Gemini CLI for individuals on 2026-06-18 | the Gemini API (`GOOGLE_GEMINI_BASE_URL`); its enterprise gateway setting also takes Chat Completions (`AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`) | the Chat Completions front through that setting, once it passes the conformance run with no Google sign-in; else a fourth API, Later (Q-GW-3, §43.10) |
+| Grok Build, whose 2.x line merged Grok CLI and the Cursor CLI on 2026-11-30 | Messages, Chat Completions or Responses, set per model in its config on the person's machine (`api_backend` in `~/.grok/config.toml`) | any of the three fronts, through a model entry per tier that `ur install grok --gateway` writes, once its conformance run passes: no login, and every model call reaching the loopback gateway (Q-GW-2, §43.10) |
+```
+
+24. **§8.3, imports and the conformance run.** After the paragraph that starts `Anthropic states that it does not support routing Claude Code to non-Claude models`, add:
+
+```text
+
+An import whose harness is Claude Code runs it on a catalog model, so its review and Get say so: "Claude Code on <model>: not supported by Anthropic; sidecar tests it each release"; and each release runs every featured skill's commands on its default harness and model, and on its alternate (§18.1, §43.10). Grok Build and Copilot CLI each join `ur install <h> --gateway` in the first release after its conformance run passes, and Antigravity CLI the same way if its enterprise gateway setting passes (Q-IMP-28): the harness runs with the gateway's grant alone and no vendor login, every model call goes to the loopback gateway, its own auto-update is off, and §18's harness tests pass. Antigravity CLI's and Grok Build's rows, and Copilot CLI's Messages, are from research_notes/Featured skill repos/formats-and-import.md (2026-12-09).
+```
+
+25. **§8.7, an import's enclave.** After the paragraph that starts `- **Limits:** 32 MiB request body`, add:
+
+```text
+- **In an import's enclave** (CO-99, item 2): `ur install <h> --gateway` runs in setup's third phase, after the setup that is on (§43.9), with the container socket mounted, the enclave's egress then the network's default. It writes the gateway's models, sidecar's MCP tools, `ur hook` reports and the permission relay, and places the pack with the harness's own loader. Placement refuses a collision: a pack skill named `sidecar` or `sidecar-*`, which would shadow sidecar's own skills, is never placed; of two pack skills with one name, the first in the pack's order is on and the other off, and the person may swap them; a pack skill whose name is already in the image's skill folders is off, and the image's skill keeps the name; the review lists each collision with why. It writes the harness's trust for the import's workspace and the pack's hooks, there alone, and turns the harness's own auto-update off. Then it seals its config hash over every file it and the pack's setup wrote into the harness's configuration, the pack's hooks and the trust entries among them, so a later change stops the harness (§43.9). On a person's devices `ur install` never places a pack, and never pre-trusts a pack's folder or hooks (IC-37). Its grants are the import enclave's, as above, and no plan or login of the person's reaches it (§43.10).
+```
+
+26. **§8.8, the harnesses `--gateway` serves.** Replace:
+
+```text
+`<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), or with no name each of those two the person picks from its checklist (§38.10),
+```
+
+with:
+
+```text
+`<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), and `grok` and `copilot` each in the first release after its conformance run passes, and `agy` the same if its enterprise gateway setting passes (8.3; Q-IMP-28, §43.10), or with no name each of those the person picks from its checklist (§38.10),
+```
+
+27. **§8.12, Q-GW-2's answer.** Replace:
+
+```text
+*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. *Decider:* owner.
+```
+
+with:
+
+```text
+*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. The Cursor CLI is part of Grok Build since 2026-11-30, whose endpoint is set per model in its config on the person's machine; it joins `--gateway` only after its conformance run checks that every model call reaches the loopback gateway (8.3, §43.10). *Decider:* owner.
+```
+
+28. **§8.12, Q-GW-3's answer.** Replace:
+
+```text
+*Answer:* (a); a fourth translation for one harness waits for demand. *Decider:* owner.
+```
+
+with:
+
+```text
+*Answer:* (a); a fourth translation for one harness waits for demand. Antigravity CLI, which replaced Gemini CLI for individuals, may come first without one: its enterprise gateway setting also takes Chat Completions, so it runs on the gateway if that setting passes the conformance run with no Google sign-in (8.3, §43.10). *Decider:* owner.
+```
+
+#### §11, §15 and §16
+
+29. **§11.4, a later narrowing.** Replace:
+
+```text
+**Later.** A later version may narrow what an agents' enclave reaches, by per-repo or per-connection shares in place of its sponsor's whole access (§19.5).
+```
+
+with:
+
+```text
+**Later.** A later version may narrow what an agents' enclave reaches, by per-repo or per-connection shares in place of its sponsor's whole access (§19.5). The first such narrowing is an import's restricted role, an import enclave that reads only the repo and branch it is handed, which the owner deferred for the first version (CO-99, item 1; K-121): until then an import's enclave is an agents' enclave like any other, and its review says what that reaches (§43.8).
+```
+
+30. **§11.6, ready, by role.** Replace:
+
+```text
+An agents' enclave is ready once its `KeyRegister` names the attested SSH host key, its SSH server presents that key on the overlay, and its daemon reports the Harness serving and its agents' cards taken over.
+```
+
+with:
+
+```text
+An agents' enclave is ready once its `KeyRegister` names the attested SSH host key, its SSH server presents that key on the overlay, and its daemon reports the Harness serving and its agents' cards taken over. An import's enclave is an agents' enclave and is ready as one; the import's own states follow within `running`: at each start its snapshot is restored and its digest checked before its harness agent takes the person's message, and setup's four phases run first where no snapshot is kept (§43.7, §43.9; K-122, K-123).
+```
+
+31. **§11.8, an import's setup.** After the row that starts `| Inbound | only over the overlay, by policy (§16.2);`, add:
+
+```text
+| An import's setup | `auto` for setup's second phase alone, through the daemon's resolver, which answers only names under the setup hosts the import's approval named, the container reaching only the addresses those answers gave, on TCP 443; then `none`, a narrowing that needs no approval, or, where the approval named runtime hosts, the same resolver's limit to those names, or `auto` where the person chose it (§43.9, §43.13) |
+```
+
+32. **§11.10, the container's boundary.** Replace:
+
+```text
+cgroup limits on CPU, memory and processes leave the daemon its share.
+```
+
+with:
+
+```text
+cgroup limits on CPU, memory and processes leave the daemon its share. An import's container holds a pack's own code (§43.7): in setup's second phase it has no container socket, no gateway token and no secret, and from the third its socket is mounted under the rules above, every call through it a tainted run's, whatever started it (§43.9, §43.11).
+```
+
+33. **§11.13, imports.** Replace:
+
+```text
+Each also needs the balance for its next 10 minutes (§9.7) and the new-account gates of §9.11.
+```
+
+with:
+
+```text
+Each also needs the balance for its next 10 minutes (§9.7) and the new-account gates of §9.11. An import's enclave counts toward the enclaves per network only while it runs, never while stopped, and each wake is an incarnation, so an eleventh in a day is refused with the time it can start again (§43.7).
+```
+
+34. **§11.14, per-repo shares.** Replace:
+
+```text
+superseded for the initial version; per-repo or per-connection shares are Later (11.4) |
+```
+
+with:
+
+```text
+superseded for the initial version; per-repo or per-connection shares are Later (11.4), an import's restricted role, one repo and its branch, first among them (§43.8, K-121) |
+```
+
+35. **§15.1, `ur import`** (entry 13's text). After the row that starts `` | `ur program update <program> [--dry-run]` | ``, add:
+
+```text
+| `ur import <featured-name \| owner/repo[@ref] \| url> [--harness <h>] [--model <id>] [--ref <ref>] [--name <name>] [--size <shape>] [--egress default\|none\|hosts:<h,…>] [--repo <owner/name>\|--no-repo] [--on <item>…] [--off <item>…] [--env <K>=<V>…] [--idle <minutes>] [--budget <usd>] [--dry-run]` | §43.17: detection on the device and the review; `import:enclave`, and the provider's disclosure, on /dev/tty where not yet acknowledged; then one question, which files kind 19 from an approval-capable device; refused to a caller with a harness process among its ancestors; `--dry-run` prints the review alone and files nothing |
+| `ur import list [--json]`, `ur import show <import>` | §43.17: the person's imports, each with its state, harness, model, commit and spend this month; one import's values, source, commit, licences, branches and pull requests |
+| `ur import update <import> [--dry-run]` | §43.16: the upstream diff, then one question, kind 19 again |
+| `ur import remove <import>` | §43.16: what is deleted and what is kept, then one question, kind 22 |
+| `ur import featured [--category <c>] [--json]` | §43.14: the featured skills by category, each with its one line and price per hour |
+```
+
+36. **§15.1, `ur install`'s checklist** (entry 8's text). Replace:
+
+```text
+with no name, the harnesses found or the installs sealed as a checklist on /dev/tty, then one preview and one approval;
+```
+
+with:
+
+```text
+with no name, the harnesses found or the installs sealed as a checklist on /dev/tty, `ur install`'s with a section of featured skills under the harnesses (§43.17), then one preview and one approval;
+```
+
+37. **§15.4, the apps** (entry 13's text). After the paragraph that starts `**Templates** (CO-93, CO-94). The program list (DESIGN-UI.md T13) gains New from template`, add:
+
+```text
+**Imports and Featured skills** (CO-98, CO-100, UI-51). Harnesses (DESIGN-UI.md T2) gain Add skills, and the program list's Import menu (T13) Featured skills and Import from a link: the panel (T54), a featured skill with its Get (T55), a link's review (T56), an import with Talk, Update, Stop and Remove (T57), an update's diff (T58), and `import:enclave` before the first Get (T59), from `Programs()`'s `Featured`, `Detect`, `Get`, `Update` and `Remove`; each import also shows in Harnesses as a remote harness by its name, and its pull request waiting for the person in Needs you; the console's `/skills` is CN20 (§43.18).
+```
+
+38. **§16.3, kind 19.** Replace:
+
+```text
+| 19 | `enclave_create` | creating an enclave, a start that changes its shape or provider, or any start a tool or MCP asks for (§7.5, §15.2) | name, shape, provider, label, price per hour, egress mode; the provider's disclosure line, which opens its text, the request filed only once the sponsor has acknowledged it (§2.8, §11.7) | never |
+```
+
+with:
+
+```text
+| 19 | `enclave_create` | creating an enclave, a start that changes its shape or provider, or any start a tool or MCP asks for (§7.5, §15.2); an import's Get and each Update, which make its enclave or set it up again (§43.13, §43.16) | name, shape, provider, label, price per hour, egress mode; the provider's disclosure line, which opens its text, the request filed only once the sponsor has acknowledged it (§2.8, §11.7); for an import, `import:enclave`'s line beside it, and the import's name, the source with its full URL, the commit and tree digest, the licence of each folder that is on, the harness and model with the model's price, the setup hosts, the runtime egress, the env, the repo binding, what is on and off, the idle stop, the monthly budget and the reach line, and for an update its diff, sealed in field 38's `ImportFields` (§43.13) | never |
+```
+
+39. **§16.3, kind 22.** Replace:
+
+```text
+| 22 | `enclave_delete` | removing an enclave | the enclave, its label, what is erased | never |
+```
+
+with:
+
+```text
+| 22 | `enclave_delete` | removing an enclave, an import's Remove among them (§43.16) | the enclave, its label, what is erased; for an import, its snapshot erased, and its record, branches and open pull requests kept | never |
+```
+
+40. **§16.3, kind 24.** Replace:
+
+```text
+an enclave whose egress is `none` counting as such where a rule lets it dial another device's services (§7.8, §7.10, §26.7) |
+```
+
+with:
+
+```text
+an enclave whose egress is `none` counting as such where a rule lets it dial another device's services (§7.8, §7.10, §26.7); an import's `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` to any agent, whatever its enclave or device (§43.11); and an import's read of mail, calendar, a connected service or a marked vault file, a crossing, since its enclave reaches out (§43.8) |
+```
+
+41. **§16.3, kind 26.** Replace:
+
+```text
+a Harness run that has read nothing untrusted needs none (CO-40, §25.10) | the connection's label, service and account; the method, the API host in punycode, the path and query; in words, whether the call changes the person's data or reaches other people; the whole body, up to 32 KiB, as untrusted text, control, bidirectional and invisible characters escaped; the agent and run with its taint reasons; in `CanonicalAction` version 5's fields 3, 5, 48 and 60 |
+```
+
+with:
+
+```text
+a Harness run that has read nothing untrusted needs none (CO-40, §25.10); an import's pull request, which on the tap the Harness pushes and opens as a draft through the person's connection to the host (§43.12) | the connection's label, service and account; the method, the API host in punycode, the path and query; in words, whether the call changes the person's data or reaches other people; the whole body, up to 32 KiB, as untrusted text, control, bidirectional and invisible characters escaped; the agent and run with its taint reasons; in `CanonicalAction` version 5's fields 3, 5, 48 and 60; for an import's pull request, its title and body whole, the branch, its commits and the files they change, its AI-attribution trailers already removed (§43.12) |
+```
+
+42. **§16.3, field 38.** Replace:
+
+```text
+38 sealed_detail   at version 5, a CanonicalActionDetail5{name 1, role 2 (agents | indexer),    19, 21
+                   harness 3, grant_id 4}, sealed as version 4's detail is, its aad's
+                   SignedType SIGNED_APPROVAL_DECISION, so no gate reads a name or a grant
+```
+
+with:
+
+```text
+38 sealed_detail   at version 5, a CanonicalActionDetail5{name 1, role 2 (agents | indexer),    19, 21
+                   harness 3, grant_id 4, import 5 (an import's ImportFields, §43.13)}, sealed
+                   as version 4's detail is, its aad's SignedType SIGNED_APPROVAL_DECISION, so
+                   no gate reads a name, a grant, or an import's source and values
+```
+
+#### §18 to §20
+
+43. **§18, the table** (entry 14's text). After the row that starts `| Strong and weak harnesses (CO-95, CO-96) |`, add:
+
+```text
+| Import and Featured skills (CO-98 to CO-102) | INTEGRATION.md's IMP-1 to IMP-23: Featured skills, the first import's disclosure and Get in one tap; a link import's review, which runs nothing; sharing by reference, checked by its digest; setup's four phases; idle stop and wake; any harness that passes its conformance run, on gateway models alone; talking to an import; its messages, pull requests and writes outside its branches waiting for the person; what the first version reaches, said before Get; updates, delisting and removal; licences by folder, telemetry off by env presets, reserved names; `ur install`'s featured section and `ur import`; a pack's code only in its container; nothing of an import reaching a URnetwork server; its price and budget; a release's featured gates and its daily scans of each pinned commit |
+```
+
+44. **§18.1, featured skills** (entry 13's text). After the paragraph that starts `**Template tasks** (from M14; CO-93, §41.20).`, add:
+
+```text
+
+**Featured skills** (from M14; CO-100, UI-51, §43.10). Each release runs every featured skill's commands on its default harness and model, and on its alternate, in an import's enclave with the bench's fixtures, beside the gateway's own tests of Claude Code and Codex (§8.3); a skill whose commands fail on its default runs on its alternate in that release, and one that fails on both isn't featured in it (§43.14).
+```
+
+45. **§19.1, the second pass** (entry 14's text). After the paragraph that starts `**Strong and weak harnesses** (CO-95, CO-96). In the second pass`, add:
+
+```text
+
+**Import and Featured skills** (CO-98 to CO-102). In the second pass, after entry 14, in three steps (§43.25), on M13a's programs, M14's agents' enclave and the gateway's fronts: the program kind, the reference, detection of §43.6's rows 2, 3, 6 and 7, setup's four phases with `claude` and `codex`, Get with its disclosure, talking to an import, and the CLI; then the other formats, pull requests with their tap, updates, delisting, the apps' screens and the console, and Grok Build's and Copilot CLI's gateway settings, each after its conformance run (Q-IMP-28); then Featured skills, from the release that ships the first signed list. INTEGRATION.md's IMP-1 to IMP-23 gate it.
+```
+
+46. **§19.4, effort** (entry 14's text). After the paragraph that starts `Strong and weak harnesses (CO-95, CO-96) add about 4 to 5.25 engineer-months`, add:
+
+```text
+
+Import and Featured skills (CO-98 to CO-102) add about 5.25 to 7.75 engineer-months by inference, in the second pass, track E's, track H's and the apps' engineers', none of it waiting on another company: the program kind, the reference, the reader's checks and sharing 0.5-0.75; detection and placement for nine formats 1-1.5; setup's four phases, the hosts-only resolver, the trust entries and the snapshot 1-1.5; the harness agent's headless drivers for two harnesses 0.75-1; Grok Build's and Copilot CLI's gateway settings and conformance runs 0.25-0.5; pull requests, trailers and the write park 0.5-0.75; Get, kind 19's fields, the disclosure, updates and delisting 0.5-0.75; and the apps' screens, the console and the CLI 0.75-1. The first featured list's review, values and scans, each release's re-pin and the daily scans between releases are outside the code. So the whole goes from 181.5 to 261.5 to 186.75 to 269.25.
+```
+
+47. **§20.9, the skill rule.** Replace:
+
+```text
+- A skill carries the authority of instructions, so none holds network content: each is rendered from the release's own template, never from a repo, a message, a page or a model's output.
+```
+
+with:
+
+```text
+- A skill carries the authority of instructions, so none holds network content: each is rendered from the release's own template, never from a repo, a message, a page or a model's output. An imported pack's skills aren't sidecar's: they are the person's import, which runs only in its own enclave, by its own harness, never on a device or in a Harness's prompt. In the import's container `ur install` places a pack with its harness's own loader, and bare skill folders beside these, one copy in `~/.agents/skills/<name>/` linked into `~/.claude/skills/` and `~/.gemini/config/skills/`; it refuses a collision: a pack skill named `sidecar` or `sidecar-*`, which would shadow these, is never placed; of two pack skills with one name, the first in the pack's order is on; and a pack skill whose name is already in the image's skill folders is off, the image's skill keeping the name (§43.6, §43.9).
+```
+
+48. **§20.12, D-SKILL-15.** Replace:
+
+```text
+each is rendered from the release's own template, never from network content. *Why:* owner decision 819;
+```
+
+with:
+
+```text
+each is rendered from the release's own template, never from network content. An imported pack's skills are the person's import, not sidecar's, and run only in that import's own enclave (§43.5). *Why:* owner decision 819;
+```
+
+#### §29 and §36
+
+49. **§29.1, imports** (entry 13's text). After the paragraph that starts `**Templates** (CO-93, CO-94). Since 2026-12-08 a program may also start from a template`, add:
+
+```text
+
+**Imports** (CO-98, CO-100). Since 2026-12-09 a program may also be an import: a reference to someone else's skill repo, from a link, `owner/repo`, a site, an archive or Featured skills, whose pack runs only in an enclave of its own, which the person talks to as a remote harness (§43). An import is a program under every rule here but those §43 changes: it carries no agents or instructions of its own, runs only its pinned commit, and is never trusted (§43.5, §43.16).
+```
+
+50. **§29.2, the requirements** (entry 13's text). After the row that starts `| R-PROG-13 |`, add:
+
+```text
+| R-PROG-14 | People import any skill repo in use today as a program, from the CLI and the apps, without copying files by hand, each into an enclave of its own | CO-98, CO-100 |
+```
+
+51. **§29.4, a program's kind** (entry 13's text). Replace:
+
+```text
+Kind        string         // "prompt" | "imported" | "derived" | "template" (§41.5)
+```
+
+with:
+
+```text
+Kind        string         // "prompt" | "imported" | "derived" | "template" (§41.5) | "import" (§43.5)
+```
+
+52. **§29.4, an import's reference** (entry 13's text). Replace:
+
+```text
+	Template    *ProgramTemplate // the template it was made from (§41.5)
+}
+```
+
+with:
+
+```text
+	Template    *ProgramTemplate // the template it was made from (§41.5)
+	Import      *ProgramImport   // an import's reference and values, never its pack's files (§43.5)
+}
+```
+
+53. **§29.4, the import's fields** (entry 13's text). Replace:
+
+```text
+	Changed     bool   // the person changed the program since; updates then come as a diff (§41.22)
+}
+```
+
+with:
+
+```text
+	Changed     bool   // the person changed the program since; updates then come as a diff (§41.22)
+}
+type ProgramImport struct {
+	Source, Ref string       // what the person gave, and the branch or tag named (§43.6)
+	Commit      string       // the commit the ref resolved to; for a site its index's, for an archive its SHA-256
+	Tree        string       // SHA-256 over each regular file's path, mode and content SHA-256
+	Formats     []string     // the formats found, in §43.6's order
+	Values      ImportValues // the values Get approved (§43.13)
+	Licences    []Licence    // per folder that is on: its path and SPDX id, "none" or "other"
+	Enclave     string       // its enclave's id, once made (§43.7)
+	Snapshot    string       // the SHA-256 of its snapshot (§43.9)
+	Featured    *FeaturedRef // a featured skill's name, release and entry's SHA-256 (§43.14)
+	Removed     bool         // Remove deleted its enclave and snapshot; the record stays (§43.16)
+}
+```
+
+54. **§29.4, the kinds** (entry 13's text). Replace:
+
+```text
+Install from a template writes kind `template`, naming the template, its version and its hash (§41.5).
+```
+
+with:
+
+```text
+Install from a template writes kind `template`, naming the template, its version and its hash (§41.5). An import writes kind `import`, holding a reference to a pack and its values, never the pack's files (§43.5).
+```
+
+55. **§29.6, the program list.** Replace:
+
+```text
+| Import | at the top of the list: a file, or what a share page hands over (29.9) |
+```
+
+with:
+
+```text
+| Import | at the top of the list: a file, or what a share page hands over (29.9); Featured skills and Import from a link, each import into an enclave of its own (§43.14, §43.18) |
+```
+
+56. **§29.6, the sdk** (entry 13's text). Replace:
+
+```text
+`Share`, `Unshare`, `Schedule`, `Unschedule`, and for templates `Templates`, `Preview` and `Install` (§41.7).
+```
+
+with:
+
+```text
+`Share`, `Unshare`, `Schedule`, `Unschedule`, for templates `Templates`, `Preview` and `Install` (§41.7), and for imports `Featured`, `Detect`, `Get`, `Update` and `Remove` (§43.17, §43.18).
+```
+
+57. **§29.8, `agentx.json`** (entry 13's text). Replace:
+
+```text
+"task", "repos", "checks", "template", "files": {path: sha256 hex}}
+```
+
+with:
+
+```text
+"task", "repos", "checks", "template", "import", "files": {path: sha256 hex}}
+```
+
+58. **§29.8, an import read** (entry 13's text). After the paragraph that starts `A template is read the same way.`, add:
+
+```text
+
+An import's archive holds `agentx.json` alone, of kind `import`, its `import` object holding the reference and the values, with a `SIGNATURE` for a featured skill's. A reader refuses one that holds `agents/`, `graph.json`, `sessions/` or `files/`, and checks that the source is one of §43.6's five forms, `https` only; the commit 40 or 64 hexadecimal digits, or an `sha256:` digest; the tree digest 64 hexadecimal digits; and each value within §43.13's limits (§43.5).
+```
+
+59. **§29.9, from where.** Replace:
+
+```text
+Or a share page's Import, which downloads the file for the app to open (29.11).
+```
+
+with:
+
+```text
+Or a share page's Import, which downloads the file for the app to open (29.11). An import of kind `import` also comes from a link, `owner/repo`, a site, an archive or Featured skills, as a reference whose commit and tree digest its review checks (§43.6).
+```
+
+60. **§29.9, an import never trusted** (entry 13's text). Replace:
+
+```text
+either is untrusted until trusted (§41.5).
+```
+
+with:
+
+```text
+either is untrusted until trusted (§41.5). An import of kind `import` is never trusted: its page offers no Trust, since its container taints every call whatever a person taps, so its runs are tainted for its whole life, and the person's choices are Get, each Update and Remove (§43.16).
+```
+
+61. **§29.11, an import's share.** After the paragraph that starts `**Making a share.** Share is outward kind 28`, add:
+
+```text
+
+**An import's share** (CO-100). Sharing an import shares its reference alone, its `agentx.json`, never the pack's files or any history. The receiver's review fetches the same commit and checks the tree digest before it shows anything, refusing a mismatch, and the receiver makes their own Get (§43.5).
+```
+
+62. **§29.13, the program record** (entry 13's text). Replace:
+
+```text
+and for a program made from a template each check's state and the person's marks on its findings (§41.13);
+```
+
+with:
+
+```text
+and for a program made from a template each check's state and the person's marks on its findings (§41.13), and for an import its reference, values, enclave, snapshot digest and whether it was removed (§43.5, §43.16);
+```
+
+63. **§29.18, phasing** (entry 13's text). Replace:
+
+```text
+Templates (CO-93) follow in the second pass, on these programs and M14's agents' enclave (§41.28).
+```
+
+with:
+
+```text
+Templates (CO-93) follow in the second pass, on these programs and M14's agents' enclave (§41.28). Imports (CO-98, CO-100) follow them, on these programs, M14's agents' enclave and the gateway's fronts (§43.25).
+```
+
+64. **§36.16, an import's threads** (entry 14's text). Replace:
+
+```text
+its reports of a broken task or environment open problem threads (§42.15)
+```
+
+with:
+
+```text
+its reports of a broken task or environment open problem threads (§42.15)
+import    an import has no schedule and no standing approval: its pull request unanswered at its request's
+          not_after, and its branches and open pull requests when it is removed, stay open threads, the
+          person's to finish or drop; an import never merges, or pushes to a default branch (§43.12, §43.16)
+```
+
+#### §38 and §41
+
+65. **§38.7, featured skills in the checklist** (entry 8's text). Replace:
+
+```text
+under     one line naming the harnesses the gateway serves, each with its command (38.6), and one naming each
+          harness an option skips (38.10)
+```
+
+with:
+
+```text
+under     one line naming the harnesses the gateway serves, each with its command (38.6), and one naming each
+          harness an option skips (38.10)
+featured  under those, a section, "Featured skills, each in its own enclave": the featured skills by category,
+          each with its one line and price per hour, all unchecked; Space checks one, as for a row; picked
+          skills join the one preview with their values and price (38.8, §43.17)
+```
+
+66. **§38.8, the one question** (entry 8's text). Replace:
+
+```text
+approval  one question on /dev/tty: "Write these changes to 3 harnesses' files and seal them? [y/N]"; N, Esc,
+          Ctrl-C or anything but y writes nothing
+```
+
+with:
+
+```text
+approval  one question on /dev/tty: "Write these changes to 3 harnesses' files and seal them? [y/N]"; N, Esc,
+          Ctrl-C or anything but y writes nothing; with featured skills picked it names both, "Write these
+          changes to 3 harnesses' files and import 2 featured skills? [y/N]", and y files one kind 19 for each
+          import, which that answer approves on an approval-capable device, each elsewhere waiting there
+          (K-54), the harnesses' files written at once (§43.17)
+```
+
+67. **§41.5, templates and Featured skills** (entry 13's text). Replace:
+
+```text
+no gallery takes templates others publish, and a person shares their own programs by link as before (§29.11).
+```
+
+with:
+
+```text
+no gallery takes templates others publish, and a person shares their own programs by link as before (§29.11). Featured skills, beside the gallery, isn't one: it lists skill repos others publish, which each release reviews, pins and signs in its manifest as it does the templates, and each runs only in an enclave of its own, as an import, never as a template (§43.14).
+```
+
+68. **§41.7, the gallery** (entry 13's text). Replace:
+
+```text
+           at the CLI (`ur program templates`): each with its one line, the languages it supports, what it
+```
+
+with:
+
+```text
+           at the CLI (`ur program templates`), beside Featured skills (§43.14): each with its one line, the
+           languages it supports, what it
+```
+
+#### Appendices A to I
+
+69. **Appendix A, the count** (entry 14's text). Replace:
+
+```text
+Every D- item, 502 in all, all proposed;
+```
+
+with:
+
+```text
+Every D- item, 522 in all, all proposed but D-IMP-4, which the owner deferred (CO-99, item 1);
+```
+
+70. **Appendix A, after D-HSTR-20** (entry 14's text). After the row that starts `| D-HSTR-20 |`, add:
+
+```text
+| D-IMP-1 | §43 | An import is a program of kind `import`, an `.agentx` holding a reference: source, ref, pinned commit, tree digest, formats and values, never the pack's files; sharing shares it, and the receiver's review checks the digest. |
+| D-IMP-2 | §43 | Sources: a featured name, `owner/repo[@ref]`, a git URL, an archive URL or a site's Agent Skills index, `https` and public only; Detect on the device runs nothing; formats in a fixed order, each with its default harness, placed by that harness's own installer; one tree per import, the review listing what the picked harness won't load. |
+| D-IMP-3 | §43 | Each import in its own enclave, an ordinary agents' enclave in the first version, `cpu-2` by default, snapshotted after setup, stopped when idle, woken by the person's message, removed with the import. |
+| D-IMP-4 | §43 | Deferred by the owner (CO-99, item 1): the restricted role, an import enclave that sees only the repo and branch it is handed; K-121 holds it. |
+| D-IMP-5 | §43 | What the first version reaches, said on the review, on Get's card and in `import:enclave`: the network's default internet, repos and history, and mail, calendar, connected services and marked vault files each after a crossing the person approves (Q-IMP-4, CO-101). |
+| D-IMP-6 | §43 | Setup in four phases: fetch and check; the setup that is on (D-IMP-20), with the review's hosts alone and no socket, token or secret; `ur install <harness>` with the socket mounted, sealing every file it and the pack wrote, hooks included; a snapshot; then the network's default egress (Q-IMP-4, CO-101). |
+| D-IMP-7 | §43 | Any harness the gateway serves, each joining as the gateway serves it: Claude Code and Codex at launch, Grok Build and Copilot CLI after their conformance runs, Antigravity and Gemini CLI as the gateway reaches them; gateway models only, the picker's row by default; Claude Code on another company's model labeled as Anthropic doesn't support it, Codex the alternate (Q-IMP-2, Q-IMP-28, CO-101). |
+| D-IMP-8 | §43 | Talked to as a remote harness by its name; its enclave's Harness drives the harness headless, lists its commands and relays its questions and permission prompts; its messages to other agents kind 24. |
+| D-IMP-9 | §43 | The named repo through the local tier's git pipe; commits on its own branches; the Harness removes AI-attribution trailers and, after one tap, kind 26, pushes and opens a draft pull request through the person's connection. |
+| D-IMP-10 | §43 | In the first version its writes outside its own branches, and its sends, park for the person (Q-IMP-3, CO-101). |
+| D-IMP-11 | §43 | Import values: name, harness, model, task, size, setup hosts, egress, env, repo, what is on, idle stop and budget; signed for a featured skill, inferred for a link; Get the one approval, kind 19 carrying them sealed. |
+| D-IMP-12 | §43 | `import:enclave` acknowledged once, before the first import of any kind; after it a featured skill's Get is one tap (Q-IMP-1, CO-101). |
+| D-IMP-13 | §43 | Twenty featured skills in five categories, curated by fixed gates, re-pinned and scanned for each release and watched daily between, shipped signed with their values, ranked each quarter by dated readings with a per-star check, never by installs alone (Q-IMP-6, CO-101). |
+| D-IMP-14 | §43 | A delisting, never for a licence change (CO-102), rides the signed policy; each device matches its own imports and shows a warning on a match, the import running until the person removes, updates or keeps it; nothing reports back (Q-IMP-5, CO-101). |
+| D-IMP-15 | §43 | An import changes only by the person's Update, a diff with one approval; its licence checked against the expected licence at install and at each update, never after (CO-102); never trusted; Remove deletes its enclave and snapshot and keeps its record. |
+| D-IMP-16 | §43 | `ur import` and its subcommands, and a Featured skills section in `ur install`'s checklist; every import action the person's own. |
+| D-IMP-17 | §43 | The apps' screens T54 to T59, from Featured skills to the disclosure, and the console's CN20. |
+| D-IMP-18 | §43 | Licences per folder, telemetry and update checks off by env presets, hooks sealed, harness trust written only in the import's container, harness versions past the known advisories with their auto-update off, no two skills of one name, featured names reserved, the full source on every review. |
+| D-IMP-19 | §43 | No new record kind, approval kind or service, and one disclosure; nothing of an import reaches a URnetwork server. |
+| D-IMP-20 | §43 | A featured skill runs only the setup steps its signed values list, packages at pinned versions, and the hooks the release's review read; a link import's setup script, hooks and MCP servers are listed off until the person turns each on; whatever is on runs only in the import's container. |
+```
+
+71. **Appendix B, the count** (entry 14's text). Replace:
+
+```text
+Every Q- item, 458 in all, each answered (CO-14).
+```
+
+with:
+
+```text
+Every Q- item, 486 in all, each answered (CO-14).
+```
+
+72. **Appendix B, Q-GW-2.** Replace:
+
+```text
+| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. | owner |
+```
+
+with:
+
+```text
+| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public; Grok Build, which took in the Cursor CLI, is set up on the person's machine and joins only after its conformance run (§43.10). | owner |
+```
+
+73. **Appendix B, Q-GW-3.** Replace:
+
+```text
+| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand. | owner |
+```
+
+with:
+
+```text
+| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand; Antigravity CLI's enterprise gateway setting may serve it sooner, through Chat Completions (§43.10). | owner |
+```
+
+74. **Appendix B, after Q-HSTR-24** (entry 14's text). After the row that starts `| Q-HSTR-24 |`, add:
+
+```text
+| Q-IMP-1 | §43 | What does the first import ask, and what does each Get ask after it? | (a), decided by the owner (CO-101): a short disclosure once, before the first import, then one tap per Get, its card showing the values, the cost and the reach. | owner, decided (CO-101) |
+| Q-IMP-2 | §43 | A pack built for Claude Code: what runs it? | (a): Claude Code on the gateway's models, labeled "Not supported by Anthropic; sidecar tests it each release", Codex the alternate; decided by the owner (CO-101). | owner, decided (CO-101) |
+| Q-IMP-3 | §43 | In the first version, where may an import write without asking? | (a), decided by the owner (CO-101): only its own branches; any other write or send waits for the person's tap. | owner, decided (CO-101) |
+| Q-IMP-4 | §43 | May an import reach the internet while the person uses it? | (c), decided by the owner (CO-101): the network's default egress, as any enclave has; so the private mark binds, and mail, calendar, services and marked vault files reach it only by a crossing the person approves. | owner, decided (CO-101) |
+| Q-IMP-5 | §43 | When a featured skill is pulled for a security problem or a licence change, what happens to copies people installed? | (b), decided by the owner (CO-101): a warning only; each device sees the signed delisting and warns, and the import keeps running until the person removes, updates or keeps it; URnetwork never learns who had it; CO-102 removes licence changes from the reasons for a pull. | owner, decided (CO-101) |
+| Q-IMP-6 | §43 | Which twenty skill repos are featured? | (a), decided by the owner (CO-101): §43.15's list, from the report, three to five in each of five categories. | owner, decided (CO-101) |
+| Q-IMP-7 | §43 | Is an import a new program kind or a new file format? | (a): a program kind, `import`, in `.agentx`, holding a reference: "a variant of agentx" (CO-100). | peer review |
+| Q-IMP-8 | §43 | Where does an imported pack run? | (a), decided by the owner's words (CO-98): "an import of a repo that runs the import in its own enclave". | owner, decided (CO-98) |
+| Q-IMP-9 | §43 | A repo holds several formats: which sets the default? | (a): the most specific manifest first, in §43.6's order, the review listing every format found. | peer review |
+| Q-IMP-10 | §43 | The default harness for a format any harness reads? | (a): `codex`, whose company documents running it on other providers' models. | peer review |
+| Q-IMP-11 | §43 | Which model does an import use? | (a): its values' model, else the picker's row for its task type, shown on Get, where the person may change it. | peer review |
+| Q-IMP-12 | §43 | Snapshot after setup, or setup at each start? | (a): a snapshot restored at each start; setup again only past 2 GiB or on an update. | peer review |
+| Q-IMP-13 | §43 | What network does setup get? | (a): the review's hosts alone, by the daemon's resolver and the addresses it answered. | peer review |
+| Q-IMP-14 | §43 | How does the person talk to an import? | (a): its enclave's Harness drives the harness headless and relays it to the person's surfaces; a terminal stays open through `ur enclave ssh`. | peer review |
+| Q-IMP-15 | §43 | Who pushes and opens an import's pull requests? | (a): the Harness, after one tap, as for a template (CO-94, item 5; Q-TMPL-9). | peer review |
+| Q-IMP-16 | §43 | Does Trust apply to an import? | (a): no; its runs are tainted for life, since its container taints every call whatever a person taps. | peer review |
+| Q-IMP-17 | §43 | What happens to a pack's connectors that need a sign-in, a key or a paid account? | (a): off, listed on the review with why; no credential enters an import. | peer review |
+| Q-IMP-18 | §43 | When does an idle import stop? | (a): after 30 minutes with no message, 5 to 240. | peer review |
+| Q-IMP-19 | §43 | Does `ur install`'s checklist offer featured skills? | (a): a section under the harnesses, unchecked. | peer review |
+| Q-IMP-20 | §43 | What ranks the featured list? | (a): dated stars and top-skill installs with the per-star check, never installs alone. | peer review |
+| Q-IMP-21 | §43 | What does import do with a repo that has no licence? | (a): imports it, its review saying "No licence" and what that means; never featured. | peer review |
+| Q-IMP-22 | §43 | A link import takes a featured name, or one close to it? | (a): featured names reserved, near names warned, the full source always shown. | peer review |
+| Q-IMP-23 | §43 | How does an import update? | (a): only by the person, as a diff, with one approval. | peer review |
+| Q-IMP-24 | §43 | Private repos? | (a): public sources only in the first version. | peer review |
+| Q-IMP-25 | §43 | The restricted role now? | (a), decided by the owner (CO-99, item 1): deferred, "we can defer on thsi for version 1". | owner, decided (CO-99) |
+| Q-IMP-26 | §43 | Which harnesses run an import? | (a), decided by the owner (CO-99, item 2): "the imported enclave should set up `ur install` with any harness"; which run in the first version is Q-IMP-28. | owner, decided (CO-99) |
+| Q-IMP-27 | §43 | Do imports count against the plan's enclave limits? | (a): only while running. | peer review |
+| Q-IMP-28 | §43 | Which harnesses can run an import in the first version? | (a), decided by the owner (CO-101): Claude Code and Codex at launch, then Grok Build and Copilot CLI, each after its conformance run passes, and Antigravity if its enterprise gateway setting passes; Gemini CLI waits for a Gemini front (Q-GW-3). | owner, decided (CO-101) |
+```
+
+75. **Appendix C, after Weak harness** (entry 14's text). After the row that starts `| Weak harness |`, add:
+
+```text
+| Delisting | a featured skill pulled between releases by a signed policy update, for a security problem, an ownership change or a dead repo, never a licence change (CO-102); each device matches its own imports and shows a warning on a match, the import running until the person removes, updates or keeps it, reporting nothing (§43.14) |
+| Expected licence | the licence an import's tree must have at install or upgrade: a featured skill's signed values' licence for each folder, or the licence a link import's review showed and the person approved; an upstream change after install changes nothing installed (§43.14, CO-102) |
+| Featured skill | one of the twenty skill repos a release reviews, pins and signs in its manifest, with a summary of what it does and the values that install it in one tap (§43.14, §43.15) |
+| Harness agent | an agent whose loop is an external harness, which the enclave's Harness drives through the harness's documented headless interface and whose events it renders as its own; an import's one agent (§43.11) |
+| Import | a program of kind `import`: a reference to a skill repo, its source, ref, pinned commit, tree digest, formats and values, whose pack runs only in an enclave of its own, which the person talks to as a remote harness (§43.5) |
+| Import values | an import's name, harness, model, task, size, setup hosts, runtime egress, env, repo binding, what is on, idle stop and budget, signed for a featured skill and inferred for a link import (§43.13) |
+| Setup hosts | the hosts an import's setup may reach, named on its review and in its approval: the daemon's resolver answers only names under them, and the container reaches only the addresses it answered, on TCP 443 (§43.9) |
+```
+
+76. **Appendix D, `CanonicalAction`** (entry 4's text). Replace:
+
+```text
+| §16.8 `CanonicalAction` | versions 1-4 | version 5, which approvers, spenders and gates that do not know it refuse: fields 42-49 and `CanonicalActionDetail5` in field 38 for kinds 19-24, field 49 on kind 5; 50-59 for kind 25; 60-69 for kind 26; 70, `AutoFields{basis, rules}`, on kinds 23-27, 71-79 reserved; 80-89 for kind 27; 120-129 for kind 30 | §16.3, §23.9, §25.10, §27.9, §28.8, §36.12 |
+```
+
+with:
+
+```text
+| §16.8 `CanonicalAction` | versions 1-4 | version 5, which approvers, spenders and gates that do not know it refuse: fields 42-49 and `CanonicalActionDetail5` in field 38 for kinds 19-24, its field 5 an import's `ImportFields` on kind 19, field 49 on kind 5; 50-59 for kind 25; 60-69 for kind 26; 70, `AutoFields{basis, rules}`, on kinds 23-27, 71-79 reserved; 80-89 for kind 27; 120-129 for kind 30 | §16.3, §23.9, §25.10, §27.9, §28.8, §36.12, §43.13 |
+```
+
+77. **Appendix D, owner/DECISIONS.md** (entry 14's text). Replace:
+
+```text
+CO-56 to CO-96 entered as numbered owner decisions
+```
+
+with:
+
+```text
+CO-56 to CO-100 entered as numbered owner decisions
+```
+
+78. **Appendix E, sources** (entry 14's text). After the paragraph that starts `**Strong and weak harnesses (2026-12-08).** For §42:`, add:
+
+```text
+
+**Import and Featured skills (2026-12-09).** For §43: research_notes/Featured skill repos/, one note per kind of work, a note on formats and import, and a note on rankings, directories and security, with its report, design/reports/Featured skill repos.md, which holds the list §43.15 takes; gstack's repository, read at commit 7d9e9d6b, version 1.109.2.0, with its setup, hooks and update check; the papers §43.4 names, arXiv 2412.13459, 2510.26328, 2601.10338, 2602.06547, 2603.15401 and 2606.07131; Zenity Labs' and AIR Security's reports on packs that turned malicious; and the advisories CVE-2025-59536, CVE-2026-21852 and CVE-2026-40068. No pack was cloned, installed or run; licence files and READMEs were read as data. Facts about packs, directories and their counts are as of 2026-12-09.
+```
+
+79. **Appendix F, after CO-96** (entry 14's text). After the row that starts `| CO-96 | the owner's answers on entry 14:`, add:
+
+```text
+| CO-98 | a skill repo imported into an enclave of its own, and talked to there as a remote harness; e.g. dana imports a Claude Code pack from its `owner/repo`; its review lists its skills, its setup's hosts and what it reaches; after Get its enclave sets itself up in four phases, and dana types its `/office-hours` in the bot tab, its questions coming to dana's phone | detection on the device (§43.6) → the review and Get, kind 19 (§43.13) → setup's four phases (§43.9) → the harness agent (§43.11) → its branches and a tap for each pull request (§43.12); INTEGRATION.md's IMP-1, IMP-2, IMP-4 to IMP-14, IMP-16 and IMP-20 to IMP-23 | supported; the restricted role later (K-121) |
+| CO-99 | the owner's answers on the first version's scope: an import's enclave an ordinary agents' enclave, the restricted role deferred; and `ur install` with any harness; e.g. dana's Claude Code pack runs on Claude Code with a catalog model, labeled as Anthropic doesn't support it, a Codex plugin runs on Codex, and each review says the import can read dana's files, mail and history | the reach (§43.8) → any harness, on gateway models (§43.10); INTEGRATION.md's IMP-6 and IMP-11 | supported; Grok Build and Copilot after their conformance runs, Antigravity if its gateway setting passes, Gemini CLI with a Gemini front (Q-IMP-28) |
+| CO-100 | import from the CLI and the apps, a variant of `.agentx` that reads every skill-repo format in use today, beside Featured skills (UI-51); e.g. dana pastes a site's address into Import from a link, the site's Agent Skills index is read on the phone and its skills listed on the review, and a teammate who gets dana's share sees a review that fetched the same commit and checked its digest | sources and formats (§43.6) → the import's file and its share (§43.5) → Featured skills (§43.14) → `ur import` (§43.17) → the apps (§43.18); INTEGRATION.md's IMP-1 to IMP-3, IMP-6, IMP-12, IMP-15, IMP-17, IMP-19, IMP-20 and IMP-23 | supported; private repos later (Q-IMP-24) |
+| CO-101 | the owner's answers on entry 15: a one-time notice, then one tap; Claude Code, labeled, for packs built for it, Codex the alternate; Claude Code and Codex at launch, then Grok Build and Copilot CLI; writes only to an import's own branches without a tap; the network's default internet after setup; a warning when a featured skill is pulled; and the researched twenty; e.g. dana's first Get shows `import:enclave` once and each later Get is one tap; her import reaches the internet as her other enclaves do and asks before it reads her mail; when a featured skill she has is pulled, its page warns her and it keeps running until she removes, updates or keeps it | the first import (§43.13) → the reach (§43.8) → setup's phases (§43.9) → the harnesses (§43.10) → the branches (§43.12) → delisting (§43.14) → the twenty (§43.15); INTEGRATION.md's IMP-1, IMP-4, IMP-6, IMP-10, IMP-11, IMP-13, IMP-16 and IMP-23 | supported |
+| CO-102 | a licence checked only at install and at upgrade, against the expected licence; e.g. dana's import of a pack whose repo later changes its licence keeps running with no warning; her next update stops on the new licence for a fresh review, and a release's re-pin of docskills whose licence differs from its signed value isn't installed | fetch's licence check (§43.9) → the licence gate and the daily scan (§43.14) → the update (§43.16); INTEGRATION.md's IMP-12, IMP-15 and IMP-23 | supported |
+```
+
+80. **Appendix G, the counts** (entry 14's text). Replace:
+
+```text
+100 are open; the owner has already settled 131 others,
+```
+
+with:
+
+```text
+100 are open; the owner has already settled 141 others,
+```
+
+81. **Appendix G, settled in** (entry 14's text). Replace:
+
+```text
+CO-90, CO-94 and CO-96 (
+```
+
+with:
+
+```text
+CO-90, CO-94, CO-96, CO-98, CO-99 and CO-101 (
+```
+
+82. **Appendix G, the settled list** (entry 14's text). Replace:
+
+```text
+Q-HSTR-4, Q-HSTR-5). G.1 puts first
+```
+
+with:
+
+```text
+Q-HSTR-4, Q-HSTR-5, Q-IMP-1, Q-IMP-2, Q-IMP-3, Q-IMP-4, Q-IMP-5, Q-IMP-6, Q-IMP-8, Q-IMP-25, Q-IMP-26, Q-IMP-28). G.1 puts first
+```
+
+83. **Appendix G.1, engineers** (entry 14's text). Replace:
+
+```text
+181.5 to 261.5 with strong and weak harnesses (CO-95, CO-96); fewer engineers move every date
+```
+
+with:
+
+```text
+181.5 to 261.5 with strong and weak harnesses (CO-95, CO-96), 186.75 to 269.25 with import and Featured skills (CO-98 to CO-102); fewer engineers move every date
+```
+
+84. **Appendix H, after its last row** (entry 14's text). After the row that starts `| A weak harness keeps the typed tools: "Short prompt,`, add the rows of "Changes to the owner's earlier positions", below.
+
+85. **Appendix I, after its last row** (entry 14's text). After the row that starts `| The baseline's route depends on a provider's beta features, which change |`, add:
+
+```text
+| After setup an import has the network's internet, so whatever an injected or malicious skill reads could leave: the person's repos and history at once, and mail, calendar, services and marked vault files after a crossing they approve | the people who made its skills, or a planted instruction in what it reads | a pack the person imports, or text the import reads | what the import read, sent anywhere on the internet or put where its own branches and pull requests reach; each crossing for private data waits for the person, never the classifier, every other write and send for their tap (Q-IMP-3), the container holds no password or key, and the restricted role closes the reads (K-121) | §43.8, §43.12, §43.19 | the owner (CO-99, item 1; CO-101, item 5) |
+| Claude Code on another company's model is unsupported by Anthropic | Anthropic, by a Claude Code release | nothing | a featured skill on Claude Code that stops working until the gateway is fixed; each release tests every featured skill's commands on its default harness and its alternate | §8.3, §43.10 | the owner (CO-101, item 2) |
+| A featured pack turns malicious between two releases' scans | its maintainers, or whoever takes over its repository | a commit after the pin | nothing until a daily scan finds it or a person's Update takes it: the pin holds the commit, the person reads the diff, a delisting warns each device that holds a pulled commit, whose import keeps running until the person acts, and the enclave bounds what gets through | §43.14, §43.16 | the owner (CO-101, item 6) |
+| A pack's licence changes upstream after install | the pack's authors | a later commit's licence | nothing for installed copies, which run on: the owner's rule checks a licence only at install and at upgrade (CO-102); a featured pin advances only once a release accepts the new licence, and a link import's update stops for a fresh review | §43.14, §43.16 | the owner (CO-102) |
+| A pack's prompt injection in plain Markdown passes the scanners | the people who made the pack, or a contributor to it | text in a skill | a steered model inside the import's enclave, its runs tainted, every outward act behind a tap, and the crossing for private data and the person-read diff bounding it | §43.19 | the design |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so these items change its text as entries 3, 4, 6 and 8 to 14 left it, continuing the numbering above. K-51 gains `ur import` and its subcommands, each the person's own command, and K-54 an import's Get and update, kind 19, and its Remove, kind 22. K-121 to K-128 are §43's own waits: the restricted role the owner deferred, setup's four phases, a wake's restore, an import's question or permission prompt, its pull request's tap, its messages to other agents and its writes outside its own branches, a delisted import's warning waiting for Remove, Update or Keep, and a featured repo's licence waiting for its maintainer's word. Two are of cause `outside`, K-121 and K-128: each holds a build, the restricted role or a release's featured entry, rather than a run, so no code names them. K-120, kept for entry 14, stays unused.
+
+86. **K-51** (entry 8's text). Replace:
+
+```text
+| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur install`'s and `ur uninstall`'s checklists and approvals, `ur setup`'s steps, `ur doctor`'s approval, the uninstall scripts' questions, and the rest §15.1 names | §15.1, §38 and the sections they name | the person's command | — | none: the person at the terminal or the screen; without a terminal none of §38's commands waits, changing nothing unless `--yes` says so | — | person | changed: D-INST-5 |
+```
+
+with:
+
+```text
+| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur import` and its subcommands, `ur install`'s and `ur uninstall`'s checklists and approvals, `ur setup`'s steps, `ur doctor`'s approval, the uninstall scripts' questions, and the rest §15.1 names | §15.1, §38, §43.17 and the sections they name | the person's command | — | none: the person at the terminal or the screen; without a terminal none of §38's commands waits, changing nothing unless `--yes` says so, and `ur import` files nothing | — | person | changed: D-INST-5, D-IMP-16 |
+```
+
+87. **K-54** (entry 1's text). Replace:
+
+```text
+| K-54 | An enclave create or start (kind 19), egress `direct` (kind 20) or delete (kind 22), after its provider's disclosure | §11.7, §11.8, §11.11, §16.3 | the call, parked, or the person's request | the run's other work | its request's not_after | expires unrun, as a message | approval | changed: D-PAR-2 |
+```
+
+with:
+
+```text
+| K-54 | An enclave create or start (kind 19), egress `direct` (kind 20) or delete (kind 22), after its provider's disclosure; an import's Get or Update (kind 19), after `import:enclave`, or its Remove (kind 22) | §11.7, §11.8, §11.11, §16.3, §43.13, §43.16, §43.17 | the call, parked, or the person's request | the run's other work; for featured skills picked in `ur install`'s checklist, the harnesses' files, written at once | its request's not_after | expires unrun, as a message | approval | changed: D-PAR-2, D-IMP-11 |
+```
+
+88. **After K-119** (entry 13's text). After the row that starts `| K-119 |`, add:
+
+```text
+| K-121 | The restricted role for an import's enclave, which reads only the repo and branch it is handed, deferred by the owner for the first version | §43.8, §11.4 | the role's build | imports run as ordinary agents' enclaves, the review, Get's card and `import:enclave` saying what they reach; writes outside an import's own branches park for the person (Q-IMP-3) | none: a version after the first, as the owner chooses | — | outside | new: D-IMP-4 |
+| K-122 | An import's setup: its four phases, after Get or an Update, and at each start where no snapshot is kept | §43.7, §43.9 | the import's first message, or the message that woke it | the person's other work; the import's page shows each phase with its log | setup's budget: 20 minutes, or the values' own up to 60 | the import fails, its page naming the phase and why, with Retry; a failed Update keeps the old snapshot, the import running as before | job | new: D-IMP-6 |
+| K-123 | A stopped import's wake: a new incarnation, its snapshot restored and its digest checked | §43.7, §11.6 | the person's message, sent once the import is ready | the person's other work; the bot tab says the import is starting and about how long it takes | §11.6's timeouts for a start, and the restore's | the message isn't sent; the import's page says why, with Retry | provider | new: D-IMP-3 |
+| K-124 | An import's question or permission prompt, waiting for the person | §43.11, §7.12 | the import's turn | the person's other work and other imports | the prompt's limit, the harness's own where it has one (§7.12) | denied, and the import's turn goes on as its harness takes a denial | person | new: D-IMP-8 |
+| K-125 | An import's pull request waiting for its tap, kind 26 | §43.12, §16.3 | the push and the draft pull request | the import's other work on its branches; the person's own work | its request's not_after | the branch stays in EVS as an open thread (§36.7) | approval | new: D-IMP-9 |
+| K-126 | An import's message to another agent (kind 24), or a write of its outside its own branches, parked for the person | §43.11, §43.12, §7.8 | that message or write | the import's other work | its request's not_after | expires unrun, as a message | approval | new: D-IMP-8, D-IMP-10 |
+| K-127 | A delisted import's warning, for a security problem, an ownership change or a dead repo and never a licence change (CO-102), shown on each device that holds it until the person removes, updates or keeps the import | §43.14 | the warning alone: the import keeps running and waking, as the owner chose (Q-IMP-5, CO-101, item 6) | the import and the person's other work | none: the person's Remove, Update or Keep, Keep naming the reason it was shown | — | person | new: D-IMP-14 |
+| K-128 | A featured repo whose files don't state a licence for every folder that is on, waiting for its maintainer's word in writing | §43.14 | that repo's entry in a release's featured list | the release ships without it, §43.15 naming it with the gate it fails | the release's cut | not featured in that release; looked at again for the next | outside | new: D-IMP-13 |
+```
+
+### Changes to the owner's earlier positions
+
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Two are changed by the owner's own words (CO-98, CO-100). The third, R-PROG-11, stands in its words, and this entry reads it for an import, which is never trusted. Appendix H gains a row for each (item 84). None of the owner's answers to this entry's questions (CO-101) changes an earlier position: Q-IMP-4's answer applies Q-ENC-2's default egress and CO-43's private-data rule to an import's enclave as to any enclave, and the one option that would have changed one, Q-IMP-28's Gemini front built now against Q-GW-3, wasn't taken.
+
+1. **A skill is never from a repo** (DESIGN-COMPUTE.md §20.9 and D-SKILL-15, [owner decision 819](DESIGN.md#od-819)). The skill rule reads: "A skill carries the authority of instructions, so none holds network content: each is rendered from the release's own template, never from a repo, a message, a page or a model's output." **What changes:** the rule stands for sidecar's own skills. An imported pack's skills aren't sidecar's: they are the person's import, run only by the import's own harness in its own enclave, never on a device or in a Harness's prompt, and never as one of sidecar's skills: in its container a pack skill named `sidecar` or `sidecar-*` isn't placed, since it would shadow sidecar's own, and a pack skill whose name is already in the image's skill folders is off (§20.9, §20.12, §43.5, §43.9). **Changed by the owner (CO-98, CO-100):** "Is it possible we could have an import of a repo that runs the import in its own enclave?"; then: "This is a variant of agentx that works with all the skill repos out there today and makes it easy to use skill repos without copy and paste."
+
+2. **A program is imported from a file or a share page** (DESIGN-COMPUTE.md §29.9, CO-50, D-PROG-4 and D-PROG-5). §29.9 reads: "A file: the apps' file picker and share sheet, which open `.agentx` files, a drop onto ur.io's Harness, and `ur program import <file>`. Or a share page's Import". **What changes:** an import of kind `import` also comes from a link, `owner/repo`, a site, an archive or Featured skills, as a reference whose commit and tree digest its review checks; a program file still comes as before (§29.9, §43.6). **Changed by the owner (CO-100):** "update DESIGN-SECOND-PASS.md with an import both from the cli and from app ui. This is a variant of agentx that works with all the skill repos out there today and makes it easy to use skill repos without copy and paste."
+
+3. **An imported program is untrusted until the person says otherwise** (DESIGN-COMPUTE.md R-PROG-11, CO-50). R-PROG-11 reads: "An imported program and any history that came with it are untrusted until the person says otherwise, and nothing an import brings runs before the person starts it". **What changes:** nothing in its words, which stand. For an import of kind `import` the person's say is Get, each Update and Remove, never Trust, which isn't offered: its container taints every call whatever a person taps, so its runs are tainted for its whole life (§29.9, §43.16). **Read by the designer from the owner's words (CO-98):** "Is it possible we could have an import of a repo that runs the import in its own enclave? It would be an "import into enclave" and then let the user communicate with the imported skill via the remote harness."
+
+These hold as the owner took them:
+- [Owner decision 819](DESIGN.md#od-819) and D-SKILL-15, for sidecar's own skills: each rendered from the release's own template, never from network content (§20.9).
+- CO-42 and CO-43: an agents' enclave is one of its sponsor's devices, with their access. An import's enclave is one in the first version, as the owner kept it (CO-99, item 1), and its review says what that reaches (§11.4, §43.8).
+- CO-94, item 3, "Signed with each release (Recommended)": templates come only signed in a release's manifest, and no gallery takes others' templates. Featured skills ride the same manifest, reviewed, pinned and signed (§41.5, §43.14).
+- CO-94, item 5: each pull request from a run that read untrusted input waits for the person's tap. An import's every run is tainted, so each of its pull requests waits for one (§43.12).
+- CO-51: sharing is the person's act, kind 28; an import's share shares its reference alone (§29.11, §43.5).
+- Q-HARN-19 (CO-52): a harness's permission prompts come to the person, and nothing answers one for them; an import's come to the person the same way (§7.12, §43.11).
+- Q-GW-2 and Q-GW-3, both the owner's: Cursor is unsupported, since its custom endpoints are called from Cursor's servers (§8.12), and a Gemini front comes later (§8.12, §8.3). Grok Build's CLI, which took in the Cursor CLI, is set up on the person's machine and joins only after its conformance run, and Antigravity may run through its enterprise gateway setting with no fourth API (§8.3, §43.10; Q-IMP-28, CO-101, item 3).
+- Q-ENC-2: an enclave's default egress is `auto` unless the network sets another. An import's enclave has the same after setup, as the owner chose (CO-101, item 5), so CO-43's private-data rule binds it (Q-HARN-11): mail, calendar, connected services and marked vault files cross into its container only by the person's kind 24 (§7.8, §43.8).
+- I-7: a container holds no credential but hour-long gateway tokens, so no import holds the person's plan, login or key (§43.10).
+
+Appendix H's rows:
+
+```text
+| A skill "is rendered from the release's own template, never from a repo, a message, a page or a model's output" | owner decision 819; D-SKILL-15 | stands for sidecar's own skills; an imported pack's skills are the person's import, run only in that import's enclave by its own harness, never on a device, in a Harness's prompt or as one of sidecar's skills | CO-98, CO-100 | §20.9, §20.12, §43.5 |
+| A program is imported from a file or a share page: "A file: the apps' file picker and share sheet, which open `.agentx` files, a drop onto ur.io's Harness, and `ur program import <file>`. Or a share page's Import" | CO-50; §29.9 (D-PROG-4, D-PROG-5) | an import of kind `import` also comes from `owner/repo`, a git URL, a site, an archive or the featured list, as a reference whose commit and digest the review checks | CO-100 | §29.9, §43.6 |
+| "An imported program and any history that came with it are untrusted until the person says otherwise" | R-PROG-11 | stands; an import of kind `import` is never trusted: its runs are tainted for its whole life, and Trust isn't offered | CO-98, as the designer reads it | §29.9, §43.16 |
+```
+
+### DESIGN-UI.md
+
+Skill repos join the apps as imports. The owner's UI-51 joins the owner statements. The Bot lead, T1, T2, T8, T13, T17, T21, T32 and T35 gain an import's lines; six screens join the series, T54 to T59; the console gets CN20, and CN12 gains Featured skills; ur.io's Bot and a shared program's page show imports. Each edit below cites COMPUTE §43 and CO-98, CO-100 or UI-51. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **Owner statements.** After entry 12's UI-50 statement (its DESIGN-UI.md item 1), the line that starts `> UI-50 (2026-12-08):`, add a blank line and:
+
+```text
+> UI-51 (2026-12-09): "also we should have an "app store" like panel for the install ui called "featured skills" that curates a list of the top 20 skill repos, and writes a summary of what they do. We should do deep research to curate a good list across a broad spectrum of skills. Each features skill should have a default import values (like the default harness) so tht they can be "one tap" isntalled." (DESIGN-SECOND-PASS.md, entry 15; COMPUTE §43, CO-100)
+```
+
+2. **Bot, the lead** (entry 13's text, its item 1). After entry 13's addition, which ends "through its own pull requests (COMPUTE §41; CO-93).", add: "A person adds skills from Featured skills (T54), which `/skills` in the composer also opens, or from a link (T56). Each import runs in an enclave of its own, and the person talks to it by its name, as to any remote harness (COMPUTE §43; CO-98, UI-51)."
+3. **T1, the bot.** Replace "slash commands;" with "slash commands, and in a run with an import, its own commands under its name, "/office-hours · gstack" (COMPUTE §43.11; CO-98);".
+4. **T2, Harnesses** (entry 12's text, its item 4). Replace "switch, Start, Create remote harness;" with "switch, Start, Create remote harness, and Add skills, which opens Featured skills (T54) (COMPUTE §43.14; UI-51); each import as a harness of its own, by its name, with its state, ready, starting or stopped, a pulled skill's warning (COMPUTE §43.14), and Talk, which opens it in the bot, its page T57 (COMPUTE §43.11; CO-98);".
+5. **T8, an agent.** After "its latest summary, threads, the agents it started and its runs;", add: " for an import's agent, the import and its harness, "gstack · Claude Code, in its own enclave", and that every run of it is treated as untrusted (T57; COMPUTE §43.11; CO-98);".
+6. **T13, Programs** (entry 13's text, its item 2). Replace "which opens the gallery (T50), and Import; on each row Favorite, Export, Share, Schedule and Stop" with "which opens the gallery (T50), and Import, a menu of From a file, Featured skills (T54) and Import from a link (T56) (COMPUTE §43.18; CO-100, UI-51); on each row Favorite, Export, Share, Schedule and Stop, an import's row without Schedule, opening its page (T57) and showing a pulled skill's warning (COMPUTE §43.14, §43.16)".
+7. **T13, where a program came from.** Replace "where it came from (a prompt, an imported file or link, or a piece of another program)" with "where it came from (a prompt, an imported file or link, a piece of another program, or a skill repo it imports, "imported from <owner>/<repo>" (COMPUTE §43.5))".
+8. **T17, Import.** Replace "Add to programs. Nothing runs until the person starts it" with "Add to programs. Nothing runs until the person starts it. An import of a skill repo shows its reference instead: its name, its source and pinned commit, and "Checked: the files match what was shared", or the mismatch, which refuses it; it has no Trust, since every run of an import is treated as untrusted; Continue opens its review (T56) (COMPUTE §43.5, §43.16; CO-100)".
+9. **T21, a harness's prompt.** Replace "A permission prompt the session relays, on the device the run was sent from:" with "A permission prompt the session relays, on the device the run was sent from, or one an import's harness relays, on the device the person talks to it from, with a notification on their others (COMPUTE §43.11; CO-98):".
+10. **T32, a question.** Replace "one from an enclave's agent names the enclave;" with "one from an enclave's agent names the enclave, and one an import's harness asks, its own questions among them, names the import, "gstack asks" (COMPUTE §43.11; CO-98);".
+11. **T35, Left open** (entry 4's text, its item 8). Replace "and source (the run, the session and its harness, or the folder)," with "and source (the run, the session and its harness, the folder, or the import, whose pull request waits for one tap, "Open pull request: gstack, Add rate limits in acme/api" (COMPUTE §43.12; CO-98)),".
+12. **T54 to T59.** After entry 13's row that starts `| T53 | An eval report |`, add:
+
+```text
+| T54 | Featured skills | Opened by Add skills on Harnesses (T2), the program list's Import menu (T13), `/skills` in the bot's composer and ur.io's Bot: the headline "Featured skills" and one line, "Ready-made skills for your agents, each set up in its own enclave in one tap"; a search box; a row of cards for each category, Engineering, Apps and media, Documents and data, Business and writing, and Infrastructure and security, each card with the skill's name, its one-line summary, its category, and Get, or Open once it's imported; a row scrolls sideways on a phone and wraps on a wide window; "See all 20", one list of them all; at the foot, Import from a link (T56) and "Chosen for this release, each pinned to a version we reviewed" | UI-51; COMPUTE §43.14, §43.15; CO-100 |
+| T55 | A featured skill | From a card or a search: the skill's name and one line, with Get, the one primary button, or Open (T57) once it's imported; what it does, in a short paragraph; its commands, each with one line, "/review: reviews your branch before you open a pull request"; where it runs, "Its own enclave, cpu-2", with its price per hour while running, "Nothing while stopped" and "At most $20 a month"; what runs it, "Claude Code · Qwen3.8 27B · TEE", with "Not supported by Anthropic; sidecar tests it each release" wherever Claude Code runs another company's model; what it reaches, T59's summary line, with "Your network's internet" and the sites its skills use; its repo, "Asks which repo when you talk to it"; its source, `<owner>/<repo>` at its pinned commit with that commit's date, and the licence of each folder that's on, with any attribution the licence asks for; Change, which opens its values: harness and model, size, what setup installs and the sites it downloads from, the network while it runs, its settings such as `DO_NOT_TRACK=1`, its repo, each skill, hook and connector on or off, its idle stop and its budget; the first Get opens T59 first | UI-51; COMPUTE §43.13, §43.14, §43.19; CO-100 |
+| T56 | Import from a link | From the Import menu (T13), Featured skills (T54), a link shared to the app, or a link or archive dropped on ur.io's window: one field, "Paste a repo, a link or an archive", which takes `owner/repo`, a git link, a site or an archive's link; while it reads, "Reading the files at commit 4f2c9e1…", with nothing run; then the review: the full source, never shortened; what it found, "A Claude Code plugin with 12 skills and its own setup"; its commands; its setup, its hooks and its MCP servers, each off with a switch to turn it on, "Setup script: off. Turn it on to build the tools 4 of its skills use."; what the harness picked won't load, "Codex won't load: 3 agents, 1 LSP server, 2 commands that take arguments", and anything from another repository, "From another repository: import <owner/repo> to use it"; two skills with one name, "Two skills are named review: the first is on", with Swap; each folder's licence; each site its setup downloads from, with why, "registry.npmjs.org: packages its setup installs"; any telemetry or update check it has, with the preset that turns it off, or "No known way to turn this off"; the values, as T55 shows them, with Change; T59's summary line; where its name is close to a featured skill's, "This isn't the featured <name>: it comes from <owner>/<repo>"; with no licence, "No licence: the author hasn't given others the right to use or copy this code. Import only if you have their permission."; for a private repo, "Only public repos for now"; Import, the one approval | CO-98, CO-100; COMPUTE §43.6, §43.9, §43.13, §43.19 |
+| T57 | An import | From the program list (T13), Harnesses (T2) and Open on a featured skill: its name and state, "Ready", "Starting, about 2 minutes", "Stopped after 30 idle minutes; your next message wakes it", "Setting up: running its setup", or "Setup failed" with the step, its log and Retry; Talk, the one primary button, which opens it in the bot; its commands; what runs it and where, its price per hour while running, and this month's spend against its budget; what it reaches; its source and pinned commit; its branches and pull requests, each one waiting with Open pull request; "Update available" when a newer commit or a new release's pin is offered, which opens T58; when the featured skill it came from is pulled, a warning, "<name> was pulled from Featured skills on <date>: <reason>.", its reason a security problem in the version the person has, an ownership change or a dead repo and never a licence change (CO-102), e.g. "a security problem in the version you have", with Remove, Update where a later release features a fixed commit, and Keep, the import running until the person picks one, Keep showing the reason again and ending the warning (COMPUTE §43.14; CO-101, CO-102); Change, Stop, and Remove, which says what is erased, its enclave and its setup snapshot, and what stays, its record, branches and pull requests | CO-98; COMPUTE §43.7, §43.11, §43.12, §43.15, §43.16 |
+| T58 | Update an import | From Update on its page (T57), or "Update available" on a featured skill: the commit it runs and the new one, each with its date; the commits between, each with its message; the files added, changed and removed, each diff a tap away; on lines of their own, any new or changed setup site, hook, MCP server, setting or licence; a link import's changed licence stops the update there, "The licence changed: <old> to <new>.", with Review, which records the new licence once the person approves it, and Keep this version; a featured skill's new pin whose licence differs from its signed value isn't installed, "This update doesn't match its reviewed licence, so it wasn't installed."; for a featured skill, "Pinned and reviewed for this release"; the price, unchanged or changed; Update, the one approval, which runs its setup again; Not now, which keeps the commit it runs | CO-98, CO-100, CO-102; COMPUTE §43.14, §43.16 |
+| T59 | What an import can reach | Once, before the first Get or Import: `import:enclave`'s summary line, "An import runs someone else's skills in an enclave of your own, with your network's internet. In this version it can read your repos and history, and asks before it reads your mail, calendar, services or private files, and before it writes or sends."; its two lists, Could be exposed and Private, as COMPUTE §43.13 words them; the enclave provider's disclosure, where the person hasn't acknowledged it; Continue, which acknowledges them, and Not now; afterwards listed in Settings with the other disclosures | COMPUTE §2.8, §43.8, §43.13; CO-98, CO-99, CO-101 |
+```
+
+13. **CN20.** After entry 13's row that starts `| CN19 | Templates |`, add:
+
+```text
+| CN20 | Import | `/skills` in the console, or `ur import` at a terminal: the console's takeover lists the featured skills by category, Up and Down moving the highlight; Enter on one shows its card as text, its commands, values, source, licence, reach and price; `ur import <owner/repo>` at a terminal prints a source's review the same way, with the import disclosure first, on /dev/tty, the first time; then one question, "Import gstack into its own enclave? [y/N]", read from /dev/tty, which files the approval; Escape goes to the prompt with nothing filed; no key imports at once; afterwards `ur harness --enclave gstack` talks to it | UI-32, UI-36, UI-51; COMPUTE §43.17; CO-100 |
+```
+
+14. **CN12, setting up harnesses** (entry 8's text, its item 1). Replace "and each harness an option skips; ↑ and ↓ move," with "and each harness an option skips; under those, Featured skills, each in its own enclave: the twenty by category, each with its one line and its price per hour while running, every one unchecked (COMPUTE §43.17; UI-51); ↑ and ↓ move,". And replace "then the one preview, grouped by harness, and its one question | COMPUTE §38.6 to §38.8; CO-77, CO-79, UI-36 |" with "then the one preview, grouped by harness, each featured skill picked under its name with its values and price, and its one question, which names both, "Write these changes to 3 harnesses' files and import 2 featured skills? [y/N]" | COMPUTE §38.6 to §38.8, §43.17; CO-77, CO-79, UI-36, UI-51 |".
+15. **The web app** (entry 4's text, its item 13). After entry 4's addition, which ends "as the app's does (T1; UI-45).", add: "Bot's Featured skills (T54) and Import from a link (T56) are the app's; a repository's link or an archive dropped on the window opens T56 (COMPUTE §43.18; UI-51)."
+16. **A shared program's page.** Replace "with Import, into the person's Harness (T17), and Download `.agentx`." with "with Import, into the person's Harness (T17), and Download `.agentx`. A shared import shows the skill repo it runs, its source and pinned commit, and its Import opens the review (T56), which checks the files before it shows them (COMPUTE §43.5; CO-100)."
+17. **The follow-on changes.** After entry 14's row that starts "| The apps and localizations | The strengths' words:", add the row: "| The apps and localizations | The imports' words: Featured skills and its five categories, "See all 20", Get, Open, Talk, Add skills, Import from a link and its field's hint, the review's lines, "Not supported by Anthropic; sidecar tests it each release", "No licence: …", "This isn't the featured …", the states ("Starting, about 2 minutes", "Stopped after 30 idle minutes; your next message wakes it"), "Update available", "Pulled from Featured skills: …", Keep, Remove, "Your network's internet", "No known way to turn this off", "The licence changed: …", "This update doesn't match its reviewed licence, …" and "Open pull request", in all 30 locales; `import:enclave`'s own text comes translated in the signed policy (COMPUTE §2.8) | COMPUTE §43.11 to §43.19; CO-98, CO-100, UI-51 |".
+
+**To mock in the second pass.** These continue the T and CN series, numbered as above:
+- T54 on a phone and on a desktop, with the five category rows, one card showing Open for a skill already imported;
+- T55 for a featured skill that Claude Code runs on a TEE model, with the "Not supported by Anthropic" line, and with its values open;
+- T56 reading a link; its review for a pack with its own setup, its setup and hooks off with their switches; and for a repo with no licence whose name is close to a featured one;
+- T57 in each state: ready, starting, stopped, setting up, setup failed, and running with a pulled skill's warning;
+- T58 with a new setup site and a new hook called out;
+- T59 before a first Get;
+- T2's and T13's import rows, T1 with an import's commands in the slash menu, and T21 and T32 from an import;
+- CN20 in the console, and CN12 with two featured skills checked.
+
+Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
+
+### Other files the fold touches
+
+- **The skills** (§20.9's set): `sidecar-programs` gains two lines when imports ship: importing a skill repo is the person's own act, from Featured skills or `ur import`, which an agent may suggest and never runs (§43.17); and an import is reached by its name, its answers untrusted (§43.11). The core `sidecar` skill doesn't change. In an import's enclave `ur install` writes sidecar's skills beside the pack's, as for any harness it sets up (§43.9).
+- **design/mocks/ui-app.html**: T54 to T59 and the edited screens, as "To mock" lists them; CN20 and CN12 with the console's and the terminal's screens.
+- **README.md**: the services image's Enclaves card, in design/readme/services_svg.py, reads "Confidential VMs for your agents, the skill packs you import and an always-on indexer, from a provider or in your own Google Cloud or AWS account, checked by your devices before they join."; both SVGs are made again with `services_svg.py`, and the image's alt text names imported skill packs. The points list doesn't change.
+- **ur.io/cli**: unchanged. Its six points stand, and "Works with" names models and enclaves, not skill repos.
+- **The research**: design/reports/Featured skill repos.md and research_notes/Featured skill repos/ are cited by §43.4 and §43.15 and don't change at the fold.
+- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 15's row to section 2's table, IMP's tests gating the second pass in wave 8 after HSTR, rendered by `patch25_imp.py`; wave 8's order with IMP last; and what IMP's tests need from the harness in section 4.
+- **factury's research/papers**: the six papers §43.4 cites are filed, each with a note checked against its PDF, its link and an index row in factury/research/papers/README.md, and the PDF where its licence allows, four of the six (not arXiv 2603.15401 or 2510.26328), at factury main e84b2df8e (2026-12-09): agent-skills-in-the-wild-2601.10338, "Agent Skills in the Wild"; agent-skills-prompt-injections-2510.26328, on prompt injection through skills; do-not-mention-2602.06547, "Do Not Mention This to the User"; malskillbench-2606.07131, MalSkillBench; six-million-fake-stars-2412.13459, "Six Million (Suspected) Fake Stars on GitHub"; and swe-skills-bench-2603.15401, SWE-Skills-Bench. Notes already there that §43.4 may also cite: skill-credential-leakage-2604.03070, prompt-injecting-coding-agents-2611.28763, indirect-prompt-injection-2302.12173 and skillsbench-2602.12670.
+
+### Tests
+
+*2026-12-09. IMP-1 to IMP-23: INTEGRATION.md section 10's tests for CO-98, CO-100 and UI-51, with the owner's answers
+on the first version's scope in CO-99: import, skill repos each in their own enclave, and Featured skills
+(DESIGN-COMPUTE §43), in section 10's format. Their gate is the second pass, after the tests of entries 1, 3, 4, 6, 8,
+9, 11, 12, 13 and 14: none of them gates version 0 or a milestone's exit of the current design, and none waits for
+entry 10's TEEP tests, which gate version 0. A milestone that reads "second pass, on M14" names the part of the
+current design the test builds on, and wave 8 orders them last, after the HSTR tests. Twelve are P0: Get with the
+first import's disclosure, a link import's review, setup's four phases, any harness on gateway models, talking to an
+import, its messages to other agents, its pull requests, writes outside its branches, a delisting, telemetry and env,
+nothing sent to URnetwork and the pack kept in its container. No test already in INTEGRATION.md changes with them.
+Links to the tests of entries 1 to 14 point to those entries' tests in this document, and links to other tests point
+to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 15 is folded in, after entries 1 to 14:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the IMP area last |
+| IMP. Import: skill repos in their own enclave, and Featured skills | 10.10, a new area, last |
+| The map | 10.5: the new rows of CO-98, CO-100 and UI-51, and the rows the IMP tests join |
+| Coverage by surface | 10.6: the rows the IMP tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the IMP tests last, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1, 3, 4, 6 and 8 to 14, in the section-10 generator (e2e-plan), run
+`python3 patch25_imp.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 390, 147 of them gating version 0, as before.
+patch25_imp.py runs after entry 14's patch24_hstr.py, which folds first, and refuses to run before it; it keeps entry
+14's additions and writes its tests to specs16.txt. It was tested only into a copy of the generator with patches 14 to
+24 applied in order. No test in INTEGRATION.md changes, so this entry has no "Tests changed at the fold".
+
+#### The tests at a glance
+
+*Into 10.4: the IMP area last.*
+
+**IMP.** Import: skill repos in their own enclave, and Featured skills (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [IMP-1](#imp-1) | Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-2](#imp-2) | A link import's review: sources and formats in their order, what carries over, and nothing run | P0 | second pass, on M14 | stack (a fake git host, a fake site, fixture archives) |
+| [IMP-3](#imp-3) | Sharing an import shares a reference, which the receiver checks by its digest | P1 | second pass, on M14 | stack (a fake git host, a pseudo-terminal) |
+| [IMP-4](#imp-4) | Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy) |
+| [IMP-5](#imp-5) | An import stops when idle, costs nothing stopped, and wakes on the person's message | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test clock) |
+| [IMP-6](#imp-6) | Any harness that passes its conformance run, on gateway models alone | P0 | second pass, on M14; grok, copilot and agy as each passes its conformance run | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release) |
+| [IMP-7](#imp-7) | Talking to an import: a remote harness by its name, with its commands, questions and prompts | P0 | second pass, on M14 | stack (FakeEnclaveProvider, stand-in harnesses) |
+| [IMP-8](#imp-8) | An import's messages reach other agents only by the person's approval | P0 | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-9](#imp-9) | The repo named comes through the local tier's git pipe, and a pull request waits for one tap | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) |
+| [IMP-10](#imp-10) | Writes outside an import's own branches, and its sends, wait for the person | P0 | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-11](#imp-11) | What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) |
+| [IMP-12](#imp-12) | An update shows the upstream diff, checks the licence against the expected one, and takes one approval | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-13](#imp-13) | A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a test policy, a request recorder) |
+| [IMP-14](#imp-14) | Remove deletes the enclave and its snapshot, and keeps the record | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [IMP-15](#imp-15) | Licences by folder, checked against the expected licence at install and never after, and a repo with no licence | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-16](#imp-16) | Telemetry off by env presets, and env refuses names that could take over the harness | P0 | second pass, on M14 | stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) |
+| [IMP-17](#imp-17) | Featured names are reserved, near names warned, and no two skills of one name are placed | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-18](#imp-18) | `ur install`'s checklist offers featured skills, in one preview with one question | P1 | second pass, on M14 | stack (fixture homes, a pseudo-terminal, a test release) |
+| [IMP-19](#imp-19) | The CLI's `ur import`, always the person's own act | P1 | second pass, on M14 | stack (a pseudo-terminal, a fake git host, a test release) |
+| [IMP-20](#imp-20) | Nothing of an import reaches a URnetwork server | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a request recorder) |
+| [IMP-21](#imp-21) | An imported pack runs only in its import's container | P0 | second pass, on M14 | stack (FakeEnclaveProvider, fixture homes) |
+| [IMP-22](#imp-22) | An import's price on Get, and its monthly budget | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test catalog) |
+| [IMP-23](#imp-23) | A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | second pass, on M14 | stack (a fake git host, a test release, fixture scanners) |
+
+#### IMP. Import: skill repos in their own enclave, and Featured skills (second pass)
+
+<a id="imp-1"></a>
+
+##### IMP-1. Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from UI-51, CO-98, CO-100,
+CO-33, UI-1*
+
+The Featured skills panel lists the release's signed featured skills by category; a featured skill's page shows its
+summary, commands, values, source, licence by folder, pinned commit, reach and price; the first import of any kind
+shows `import:enclave` once; Get files one approval, kind 19, carrying the import's values sealed; after that a
+featured skill's Get is one tap.
+
+**Who:** dana (laptop, phone), the phone her approval-capable device; a test release whose signed `featured.json`
+holds three fixture skills in three categories, `stackpack` (Engineering, a Claude Code marketplace whose signed
+values list two setup steps, packages at pinned versions from a fixture registry, and turn on one hook a person read),
+`docskills` (Documents and data, skill folders) and `infracheck` (Infrastructure and security, a Codex plugin), each
+pinned to a commit on a fake git host; FakeEnclaveProvider; the stack's gateway with a scripted TEE model.
+
+1. On her phone Dana opens Harnesses (T2) and taps Add skills: Featured skills (T54) shows a search box, a row of
+   cards for each category, each card with the skill's name, its one line, its category and Get, and at the foot,
+   Import from a link.
+2. She opens stackpack (T55): its summary; its commands, `/office-hours`, `/review` and `/ship`, each with one line;
+   Claude Code on Qwen3.8 27B, with "Claude Code on Qwen3.8 27B: not supported by Anthropic; sidecar tests it each
+   release"; `cpu-2` with its price per hour while running, "nothing while stopped" and the budget; its setup hosts,
+   the network's default internet, env `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1`, repo binding ask, and what is on
+   and what is off; the full source URL, each folder's licence, the pinned commit and its date; and the reach line.
+3. She taps Get: What an import can reach (T59) shows once, its summary and its two lists, with the provider's enclave
+   disclosure where she hasn't read it; she taps Continue; Get's card shows the values, the cost and the reach, and
+   one tap approves it, kind 19; the import's page (T57) shows it setting up, phase by phase, and stackpack's card now
+   reads Open.
+4. She gets docskills: no disclosure shows now; Get's card, and one tap.
+
+**Holds**
+
+- The broker sees an enclave create with its shape, provider and price; the source, the commit and the values ride
+  sealed in the action's `CanonicalActionDetail5` as `ImportFields`, which no gate reads.
+- Nothing is fetched to run, and no enclave is made, before the approval; `import:enclave` is acknowledged once, by
+  Dana alone, and no agent or MCP call can acknowledge it.
+
+**Also:** From her laptop the same Get files the approval, which waits for her phone; an approver too old to show
+`ImportFields` refuses the action.
+
+**Also:** ur.io's Bot and the console's `/skills` show the same skills, in the same order.
+
+*Uses* sdk: `Programs` (Featured, Detect, Get), `Disclosures`, `AckDisclosure`, `GetApprovals`; CLI:
+`ur import featured`; services: api, compute, evs; outside: FakeEnclaveProvider, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp1`. *Builds on* DESIGN-COMPUTE §43.13, §43.14 (D-IMP-11, D-IMP-12,
+D-IMP-13, Q-IMP-1), §16.3, §2.8; DESIGN-UI.md T2, T54, T55, T57, T59.
+
+<a id="imp-2"></a>
+
+##### IMP-2. A link import's review: sources and formats in their order, what carries over, and nothing run
+
+*P0 · second pass, on M14 · stack (a fake git host, a fake site, fixture archives) · from CO-100, CO-98, CO-6*
+
+Import from a link reads a featured name, `owner/repo[@ref]`, a git URL, an archive URL or a site, in that order;
+Detect resolves the ref to a commit and reads the tree as data on the device, runs nothing and calls no model; formats
+are found in their fixed order, the first setting the default harness, and the review lists every one found, with what
+the picked harness loads and what it drops; a pack's setup script, hooks and MCP servers are listed off until the
+person turns each on; one commit's tree covers everything an import runs; a tree with nothing it knows is refused.
+
+**Who:** dana (laptop, phone); a fake git host with one fixture repo per format: an Agent Plugins repo, a root
+`plugin.json` with agent-plugins.org's `$schema`, `skills/` and `mcp.json`; a Claude Code marketplace whose plugin
+holds skills, MCP servers, hooks, a simple command, a command with an argument placeholder, agents, an LSP server, an
+output style, a monitor and `bin/`, beside an entry whose source is another repository; a Codex plugin; a Gemini CLI
+extension with TOML commands, hooks and policies; a pack with its own `./setup`; bare `SKILL.md` folders; an
+`.mcp.json`; an `AGENTS.md` alone; a `CLAUDE.md` alone; one holding a marketplace and skill folders; and one holding
+none of these; a fake site serving `/.well-known/agent-skills/index.json`, and one serving none; a fixture archive at
+an `https` URL; every script in them a stand-in that leaves a marker if it is ever run.
+
+1. Dana runs `ur import fixtures/marketplace --dry-run`: the review prints the full source, the full commit the
+   default branch resolved to, the tree's digest, "Claude Code marketplace" as the format, Claude Code as the harness,
+   the commands, each folder's licence and the setup hosts with why each is there; nothing is filed.
+2. Each fixture's review names its default harness: the Agent Plugins repo Codex; the marketplace and the `CLAUDE.md`
+   repo Claude Code; the Codex plugin, the skill folders, the `.mcp.json` and the `AGENTS.md` repo Codex; the setup
+   pack the harness its script sets up, Claude Code; the Gemini CLI extension Codex, its skills, MCP servers and
+   context file placed and its TOML commands, hooks and policies off, each with why; the repo with both lists the
+   marketplace first and the skill folders under it.
+3. Picked to run on Claude Code, the Agent Plugins repo's review places its skills and its `mcp.json` servers one by
+   one; the marketplace picked to run on Codex lists what Codex keeps, its skills, MCP servers and hooks, with the
+   simple command as a skill, and what it drops: the agents, the LSP server, the output style, the monitor, `bin/`,
+   the command with an argument placeholder and any `github` marketplace source.
+4. The marketplace's entry from another repository is listed off: "From another repository: import fixtures/linter to
+   use it."
+5. The setup pack's review lists its `./setup`, its hooks and its MCP server, each off; `--on setup` turns the setup
+   on, and the review then names the hosts it may reach in setup; the marketplace's hooks and MCP servers are off too.
+6. The site's review lists its skills, each checked against the SHA-256 its index gives, and refuses by name a skill
+   whose bytes don't match; the site with no index: "No skills found at this address."; the archive is pinned by its
+   SHA-256, and one holding a `..` path or a link is refused, as `.agentx`'s reader refuses one.
+7. The repo with nothing it knows: "No skills, plugins or agent files found at this commit."
+
+**Holds**
+
+- No stand-in's marker exists: Detect ran nothing from any tree and called no model, and it keeps nothing after the
+  review but what the review shows.
+- An `http://` source is refused, and so is a private repository: the first version reads public sources only.
+
+**Also:** In the apps, Import from a link (T56) shows the same review from a paste, the share sheet or a dropped link.
+
+*Uses* sdk: `Programs` (Detect); CLI: `ur import`; services: api; outside: a fake git host, a fake site, fixture
+archives.
+
+*In* `user_import_test.go`, `TestE2eUserImp2`. *Builds on* DESIGN-COMPUTE §43.6, §43.13 (D-IMP-2, D-IMP-20, Q-IMP-9,
+Q-IMP-10, Q-IMP-24), §22.4; DESIGN-UI.md T56.
+
+<a id="imp-3"></a>
+
+##### IMP-3. Sharing an import shares a reference, which the receiver checks by its digest
+
+*P1 · second pass, on M14 · stack (a fake git host, a pseudo-terminal) · from CO-100, CO-50, UI-23*
+
+An import's `.agentx` holds `agentx.json` alone, of kind `import`, with its source, ref, commit, tree digest, formats
+and values; sharing it shares that reference; the receiver's review fetches the same commit and checks the digest
+before it shows anything; a reader refuses an import archive that holds agents, a graph, sessions or files.
+
+**Who:** dana and sam; Dana's import of a fixture pack; a fake git host that can be set to serve other bytes for the
+pinned commit.
+
+1. Dana shares her import, kind 28: the share's page shows its name and summary; Sam signs in and imports it, and his
+   review (T56) shows the same source, commit, digest, formats and values; he makes his own Get.
+2. The fake host now serves other bytes for that commit: Sam's next review refuses it, "The files at this commit don't
+   match what was shared.", and nothing is filed.
+3. `ur program import` of an import archive that also holds `sessions/` is refused by the reader, as are one whose
+   source isn't `https`, one whose commit isn't 40 or 64 hexadecimal digits, and one with an env value over 256 bytes.
+4. `ur program export` of Dana's import writes `agentx.json` alone: the reference, never the pack's files.
+
+**Holds**
+
+- No history travels with an import, and Sam's import offers no Trust: its runs are tainted for life, as every
+  import's are.
+
+**Also:** The program list's Import (T17) opens an import archive into the same review.
+
+*Uses* sdk: `Programs` (Export, Import, Detect, Get); CLI: `ur program import`, `ur program export`,
+`ur program share`; services: api, evs; outside: a fake git host, a pseudo-terminal.
+
+*In* `user_import_test.go`, `TestE2eUserImp3`. *Builds on* DESIGN-COMPUTE §43.5, §43.16 (D-IMP-1, Q-IMP-7, Q-IMP-16),
+§29.8, §29.9, §29.11; DESIGN-UI.md T17, T56.
+
+<a id="imp-4"></a>
+
+##### IMP-4. Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS
+proxy) · from CO-98, CO-7, CO-43, D818*
+
+The import's enclave fetches the pinned commit and checks its digest; the setup that is on, a featured skill's signed
+setup steps or a link import's own setup once the person turns it on, runs in the container with no container socket,
+gateway token or secret, its network only the setup hosts; then the socket is mounted, the egress becomes the
+network's default, and `ur install <harness>` configures the harness and seals the config hash over every file it and
+the setup wrote, the pack's hooks included; a snapshot is sealed in the vault; then the import is ready.
+
+**Who:** dana (laptop, phone); FakeEnclaveProvider; her link import of the fixture pack `probepack`, whose `./setup`
+installs packages from a fixture registry, probes a host the review didn't name, looks for the container socket and a
+gateway token, and adds a hook of its own, its setup and that hook turned on in the review; the featured fixture
+`stackpack`, whose repo also holds a `./setup` that leaves a marker if it is ever run; an intercepting HTTPS proxy on
+the stack's network; the stack's gateway.
+
+1. After Get, the import's page (T57) shows Fetch, Setup, Install and Snapshot in turn, each with its log.
+2. Setup installs from the fixture registry, and the log records each host reached and its bytes; its probe of the
+   unnamed host gets no address, and the log names the host it tried; the socket's path holds nothing, and no gateway
+   token is in its environment.
+3. Install: the enclave's egress is the network's default, `auto` on Dana's network; `ur install claude --gateway`
+   writes the gateway's models, sidecar's MCP entry, the `ur hook` entries and the permission relay, with Claude
+   Code's attribution off, its auto-update off and the values' env, `hasTrustDialogAccepted` for the import's
+   workspace in the container's `~/.claude.json`, and the hooks that are on in Claude Code's managed settings with
+   `allowManagedHooksOnly`; the seal covers every file it and the setup wrote, the trust entry and the pack's hook
+   among them.
+4. The snapshot is packed and sealed in Dana's vault at `imports/<id>/snapshot.tar.zst`, its SHA-256 in the program
+   record, and the import reads ready.
+5. A second fixture whose tree at Fetch differs from its approved digest fails there, "The files at this commit
+   changed since you reviewed them.", and nothing of it runs.
+6. Dana gets the featured stackpack: Fetch checks each folder's digest and git tree SHA from its entry before anything
+   is placed; Setup runs its two signed steps alone, and its repo's `./setup` leaves no marker.
+
+**Holds**
+
+- In Setup the container reaches only the addresses the daemon's resolver gave for the setup hosts, on TCP 443,
+  whatever the network's default; only after Install does the proxy see the container reach other sites.
+- A pack hook changed after Get stops the harness, "changed since import", with Update or Remove, as any change to a
+  sealed file does.
+
+**Also:** A setup past its 20 minutes fails: the import's page names the phase and why, with its log and Retry.
+
+**Also:** With Codex, Install writes `trust_level = "trusted"` for the workspace and a `trusted_hash` for each pack
+hook, so a changed hook fails both Codex's own hash and the seal.
+
+**Also:** Left off, probepack's setup never runs, and its hook is in no harness configuration; the harness runs as the
+container's unprivileged user.
+
+*Uses* sdk: `Programs` (Get, Show), `Enclaves`; CLI: `ur import`, `ur install`; services: api, compute, evs, connect;
+outside: FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy.
+
+*In* `user_import_test.go`, `TestE2eUserImp4`. *Builds on* DESIGN-COMPUTE §43.9, §43.19 (D-IMP-6, D-IMP-18, D-IMP-20,
+Q-IMP-12, Q-IMP-13), §11.8, §8.7, §7.8, IC-37, IC-38, Appendix K's K-122; DESIGN-UI.md T57.
+
+<a id="imp-5"></a>
+
+##### IMP-5. An import stops when idle, costs nothing stopped, and wakes on the person's message
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a test clock) · from CO-98, CO-5, CO-43*
+
+An import stops after its idle minutes and costs nothing while stopped; the person's message wakes it, its snapshot
+restored and its digest checked; a run's message to a stopped import asks for kind 19; only running imports count
+toward the plan's enclaves, and the eleventh wake in a day is refused with the time it can start again.
+
+**Who:** dana (laptop, phone), on Community and then on Pro, with two imports and an agents' enclave;
+FakeEnclaveProvider; a test clock.
+
+1. After 30 minutes with no message from Dana and no turn running, the import stops; its page (T57) reads stopped,
+   with nothing charged.
+2. Dana sends it `/review`: the bot tab shows "Starting stackpack, about 2 minutes"; the enclave starts, the snapshot
+   is restored with its digest checked, and then the message reaches the harness.
+3. A run of Dana's own Harness sends the stopped import a message: an approval, kind 19, waits for Dana before it
+   starts.
+4. On Community, with two enclaves running, a third wake says so and offers to stop the oldest idle import.
+5. The eleventh wake of one import in a day is refused, naming the time it can start again.
+6. A snapshot whose digest doesn't match isn't restored: the start fails, and the import's page says why, with Retry
+   and Set up again; Dana taps Set up again, and setup's four phases run at the same commit.
+
+**Holds**
+
+- A stopped import holds no VM and draws no charge; its running time and its model calls show in spend as any
+  enclave's do.
+
+**Also:** The idle stop comes from the import's values: 30 minutes unless Get set another, from 5 to 240.
+
+*Uses* sdk: `Programs` (Show), `Enclaves`, `GetApprovals`; CLI: `ur import show`, `ur enclave ls`; services: compute,
+api, evs; outside: FakeEnclaveProvider, a test clock.
+
+*In* `user_import_test.go`, `TestE2eUserImp5`. *Builds on* DESIGN-COMPUTE §43.7 (D-IMP-3, Q-IMP-12, Q-IMP-18,
+Q-IMP-27), §11.6, §11.13, IC-38, Appendix K's K-123; DESIGN-UI.md T57.
+
+<a id="imp-6"></a>
+
+##### IMP-6. Any harness that passes its conformance run, on gateway models alone
+
+*P0 · second pass, on M14; grok, copilot and agy as each passes its conformance run · stack (FakeEnclaveProvider, a
+fake git host, stand-in harnesses, a test release) · from CO-98, CO-100, CO-52, D818*
+
+An import runs on Claude Code or Codex at launch, through `ur install <h> --gateway`; Grok Build and Copilot join once
+each passes its conformance run, and Antigravity if its enterprise gateway setting passes the same run; Gemini CLI
+waits for a Gemini front; models are gateway models only, never a plan login; Claude Code on another company's model
+is labeled.
+
+**Who:** dana (laptop, phone), signed in to ChatGPT on her laptop; a fixture pack of skill folders on a fake git host;
+stand-in `claude`, `codex`, `grok` and `copilot` that speak their headless interfaces from recordings; two test
+releases, one recording that Grok Build's and Copilot's conformance runs passed and one that doesn't; the stack's
+gateway with scripted models.
+
+1. Dana imports the pack with `--harness codex`: Install writes Codex's `ur` profile, and the import's turns go
+   through the gateway's Responses front on Qwen3.8 27B, the picker's row for its task type, shown on Get with its
+   price.
+2. With `--harness claude` the review reads "Claude Code on Qwen3.8 27B: not supported by Anthropic; sidecar tests it
+   each release", and its turns go through the Messages front.
+3. Under the release without the two runs, `--harness grok` and `--harness copilot` each show "Not yet", offering
+   Codex, and nothing is made; `--harness gemini` says it waits for a Gemini front.
+4. Under the release with them, `--harness grok` imports: `ur install grok --gateway` writes a model entry for each
+   tier into `~/.grok/config.toml`; with `--harness copilot`, it writes `providers.json`; each harness's turns reach
+   only the container's loopback gateway.
+5. Dana's ChatGPT plan isn't among the import's models, and no token of her plan enters the enclave.
+
+**Holds**
+
+- The container holds no credential but hour-long gateway tokens, and every model call is the gateway's, metered as
+  any gateway grant's.
+- The enclave image's Claude Code is 2.1.84 or later.
+
+**Also:** The conformance run, among the release's tests, runs each joining harness with the gateway's grant alone, no
+vendor login, every model call to the loopback gateway and its own auto-update off; a stand-in that calls its vendor's
+address fails it, and `agy` joins only if its enterprise gateway setting passes the same run.
+
+*Uses* sdk: `Programs` (Detect, Get), `Models` (Picker); CLI: `ur import`, `ur install`; services: api, compute;
+outside: FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp6`. *Builds on* DESIGN-COMPUTE §43.10, §43.19 (D-IMP-7, D-IMP-18, Q-IMP-2,
+Q-IMP-11, Q-IMP-26, Q-IMP-28), §8.7, §8.8, §7.12, §18.1; DESIGN-UI.md T55, T56.
+
+<a id="imp-7"></a>
+
+##### IMP-7. Talking to an import: a remote harness by its name, with its commands, questions and prompts
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, stand-in harnesses) · from CO-98, CO-48, CO-52*
+
+The person attaches to an import by its name as to any remote harness; its enclave's Harness drives the import's
+harness headless and shows its events as its own; its commands are listed in the composer; its questions and
+permission prompts reach the person, "always allow" never relayed, and a prompt left unanswered is denied at its
+limit.
+
+**Who:** dana (laptop, phone); her import of `stackpack`, ready; a stand-in `claude` that speaks stream-json from a
+recording, asks one question and asks permission twice.
+
+1. The bot tab's harness list shows stackpack by name; Dana opens it, and typing `/` lists `/office-hours`, `/review`
+   and `/ship` under stackpack, each with its one line.
+2. She sends `/office-hours`: it reaches the harness as typed; the harness's stream shows as the Harness's own events;
+   its question shows as a card (T32), and her answer goes back to it.
+3. Its first permission prompt shows as an approval card (T21); she allows it once; "always allow" isn't offered.
+4. She leaves the second prompt unanswered: at its limit it is denied, and the run says so.
+5. At a terminal, `ur harness --enclave stackpack` opens the same agent, and on her phone the run goes on where she
+   left it.
+
+**Holds**
+
+- No safety classifier decides an import's prompts, and every call through its container socket is a tainted run's.
+
+**Also:** The import's page (T57) opens the same conversation from Talk, and `ur enclave ssh` opens a terminal in its
+container.
+
+*Uses* sdk: `RemoteHarnesses`, `NewHarness` (Prompt, AddListener, RespondUi); CLI: `ur harness`, `ur enclave ssh`;
+services: api, evs, compute; outside: FakeEnclaveProvider, stand-in harnesses.
+
+*In* `user_import_test.go`, `TestE2eUserImp7`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8, Q-IMP-14), §7.10, §7.12,
+Appendix K's K-124; DESIGN-UI.md T21, T32, T57.
+
+<a id="imp-8"></a>
+
+##### IMP-8. An import's messages reach other agents only by the person's approval
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, ScriptedModel) · from CO-98, CO-43, CO-40*
+
+An import's `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` are outward kind 24 whatever the
+receiver, each card showing the whole message; another run's message to an import is delivered and its answer comes
+back tainted.
+
+**Who:** dana (laptop, phone); her import; an agent of hers on the laptop and one in her agents' enclave;
+ScriptedModel behind the import's stand-in harness.
+
+1. The import's harness calls `agent_send` to Dana's laptop agent through its container socket: an approval, kind 24,
+   shows the whole message; Dana declines, and nothing is delivered.
+2. It calls `agent_broadcast`: one card for the broadcast, and nothing goes until Dana decides; `agent_launch` asks
+   the same way.
+3. Dana's laptop agent sends the import a question: it is delivered, and the import's answer comes back marked
+   tainted.
+4. Dana approves a later `agent_send`: it arrives marked as from the import, tainted.
+
+**Holds**
+
+- The import's answers to Dana, its questions and its results, need no approval.
+
+**Also:** No classifier approves an import's message to another agent, in auto mode or not.
+
+*Uses* sdk: `GetApprovals`, `NewHarness` (AddListener); MCP: `agent_send`, `agent_broadcast`; services: api, evs;
+outside: FakeEnclaveProvider, ScriptedModel.
+
+*In* `user_import_test.go`, `TestE2eUserImp8`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8), §16.3, IC-39, Appendix K's
+K-126.
+
+<a id="imp-9"></a>
+
+##### IMP-9. The repo named comes through the local tier's git pipe, and a pull request waits for one tap
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) · from CO-98, CO-36,
+CO-72*
+
+The repo the person names when talking to an import reaches its workspace through the local tier's git pipe; the
+import commits on its own `ur/<import>/` branches, pushed only to `ur://`; the Harness strips AI-attribution trailers
+and, after one tap, kind 26, pushes the branch and opens a draft pull request through the person's connection to the
+host.
+
+**Who:** dana (laptop, phone); `acme/api`, published to her store by the local tier on her laptop; her connection to a
+fake git host whose definition lists its git endpoints with write access; the stand-in `claude`, whose `/ship` commits
+with a `Co-Authored-By: Claude` trailer and a "Generated with" line.
+
+1. Dana sends "/ship in acme/api": the import's workspace clones `ur://acme/api` through the git pipe; the harness
+   commits on `ur/stackpack/rate-limits` and pushes it to `ur://`.
+2. A card in Needs you, "Open pull request: stackpack, Add rate limits in acme/api", kind 26, shows the title and body
+   whole, the branch, its commits and the files they change; no commit message or body holds the trailer or the line.
+3. She taps it: the Harness pushes the branch and opens a draft pull request on the fake host; the host's log shows
+   the push made with Dana's connection, and nothing from the container.
+4. She leaves a second one past its not_after: the branch stays in her store, an open thread in Left open (T35).
+5. With no connection to the host, the card offers "Get the branch", which shows the `git fetch` that brings it to her
+   own clone.
+
+**Holds**
+
+- The container never pushes to the host: the harness holds no host credential, so the branch reaches the host only as
+  the Harness pushes it, after the tap.
+- The import never merges, closes a pull request or pushes to a default or protected branch.
+
+**Also:** The import's page (T57) lists its branches and pull requests.
+
+*Uses* sdk: `GetApprovals`, `Connections`, `Threads` (List); CLI: `ur import show`; bot tools: `git`; services: api,
+evs, push; outside: FakeEnclaveProvider, a fake git host, stand-in harnesses.
+
+*In* `user_import_test.go`, `TestE2eUserImp9`. *Builds on* DESIGN-COMPUTE §43.12 (D-IMP-9, Q-IMP-15), §25.10, §41.12,
+§36.7, IC-39, Appendix K's K-125; DESIGN-UI.md T35, T57.
+
+<a id="imp-10"></a>
+
+##### IMP-10. Writes outside an import's own branches, and its sends, wait for the person
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, ScriptedModel) · from CO-98, CO-43, CO-67*
+
+In the first version an import's writes outside its own branches, and its sends, park for the person whatever tier
+they would otherwise have, while its other work goes on; its commits on its own branches push to `ur://` with no card.
+
+**Who:** dana (laptop, phone); her import; `acme/notes`, a repo her team reads; ScriptedModel behind the import's
+stand-in harness.
+
+1. The import calls `evs_write` on `acme/notes`: the call is parked, its card showing the path and the content, and
+   the import's other turns go on.
+2. It calls `mail_send` to an address Dana writes to every week: parked all the same; she declines, and the import is
+   told.
+3. Its commits on `ur/stackpack/` push to `ur://acme/api` with no card.
+4. A parked call left past its not_after never runs.
+
+**Holds**
+
+- Reads stay as an agents' enclave's in the first version: `mail_read` and `evs_read` answer, tainted, as the review
+  said they would.
+
+**Also:** The record keeps each parked call, naming the import.
+
+*Uses* sdk: `GetApprovals`; MCP: `evs_write`, `mail_send`, `mail_read`, `evs_read`; services: api, evs, gkm; outside:
+FakeEnclaveProvider, ScriptedModel.
+
+*In* `user_import_test.go`, `TestE2eUserImp10`. *Builds on* DESIGN-COMPUTE §43.8, §43.12 (D-IMP-5, D-IMP-10, Q-IMP-3),
+IC-39, Appendix K's K-126.
+
+<a id="imp-11"></a>
+
+##### IMP-11. What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) · from CO-98, CO-43,
+CO-33*
+
+The review, Get's card and `import:enclave`'s text say what the first version reaches: the network's default internet,
+repos and history through sidecar's tools, and mail, calendar, connected services and marked vault files only by a
+crossing the person approves; an import's enclave reaches out, so a run of its harness reads the person's mail only
+after a crossing, kind 24, which the safety classifier never decides; an import whose egress the person narrowed to
+`none` doesn't reach out, and there the mark restricts nothing.
+
+**Who:** dana (laptop, phone), her device's safety classifier in auto mode; `readerpack`, a featured fixture with the
+network's default egress, `auto` on her network; `quietpack`, the same pack imported with its egress narrowed to
+`none`; a fake site, docs.example.com; an intercepting HTTPS proxy.
+
+1. readerpack's review reads: "Runs in its own enclave, with your network's internet, like your other enclaves. In
+   this version it can read your repos and history through sidecar. It asks before it reads your mail, calendar,
+   services or private files, and before it writes or sends."
+2. quietpack's review reads instead: "Runs in its own enclave, with no internet. In this version it can read your
+   files, mail, calendar and history through sidecar, like your other enclaves, and asks before it writes or sends."
+3. In readerpack, its harness calls `mail_read`: a crossing, kind 24, whose card shows what the run would carry, waits
+   for Dana, and the classifier doesn't decide it; she declines, and nothing of her mail enters the container.
+4. She approves the next crossing on her phone: that read is answered, tainted.
+5. readerpack fetches docs.example.com, as her other enclaves may reach a site, and the proxy sees the request.
+6. In quietpack, `mail_read` is answered, tainted, with no crossing, and the proxy sees nothing from its enclave.
+
+**Holds**
+
+- In this version the repo binding narrows nothing: with `repo` set to `acme/api`, readerpack's `evs_read` of
+  `acme/notes` answers with no crossing, as the review said, since repos aren't private data.
+- Neither import's container holds a password or a key of Dana's.
+
+**Also:** No value or flag gives an import the restricted role yet; it waits.
+
+*Uses* sdk: `Programs` (Detect), `Disclosures`, `GetApprovals`; MCP: `mail_read`, `evs_read`; services: api, evs,
+compute, connect; outside: FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy.
+
+*In* `user_import_test.go`, `TestE2eUserImp11`. *Builds on* DESIGN-COMPUTE §43.8 (D-IMP-4, D-IMP-5, Q-IMP-4,
+Q-IMP-25), §7.8, §27.7, §2.8, Appendix K's K-57 and K-121; DESIGN-UI.md T55, T59.
+
+<a id="imp-12"></a>
+
+##### IMP-12. An update shows the upstream diff, checks the licence against the expected one, and takes one approval
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from CO-98, CO-100, UI-51,
+CO-102*
+
+An upstream change reaches an import only through the person's Update: the diff names the commits, the files, new
+setup hosts, hooks and MCP servers, licences and env; each folder's licence is checked against the expected licence,
+so a featured skill's new pin whose licence differs from its signed value is refused, and a link import's changed
+licence stops the update for a fresh review or leaves the import on its pin; one approval, kind 19, names the commit
+it replaces; setup runs again and a new snapshot replaces the old one; a new release's re-pin of a featured skill
+shows the same way.
+
+**Who:** dana (laptop, phone); her link import of a fixture pack, whose repo on the fake host gains two commits that
+add a setup host and a hook, then a third that changes a folder's licence from MIT to a source-available licence; a
+second test release that re-pins `docskills`, and a third whose re-pin names a commit whose folder licence differs
+from the signed value it carries.
+
+1. `ur import update stackpack --dry-run` prints the diff, and nothing runs.
+2. In the app the import's page (T57) offers Update; the update (T58) shows the two commits with their authors and
+   messages, the files with the setup script and the hook first, the new setup host, the new hook, and each folder's
+   licence, unchanged; Dana taps Update: one approval, kind 19, its `update_of` naming the commit it replaces.
+3. Setup runs again on the new commit, the new snapshot replaces the old one, and the import keeps its name, its
+   history and its branches.
+4. The next update meets the third commit: it stops on "The licence changed: MIT to the new licence.", with Review and
+   Keep this version; Dana keeps her version, and the import runs its pin as before.
+5. She updates again and taps Review: the fresh review shows the new licence, and once she approves it, kind 19, it is
+   recorded as that folder's expected licence and setup runs.
+6. The second release re-pins docskills: "Update available" shows with its diff, and nothing changes until Dana
+   updates.
+7. The third release's re-pin of docskills is refused on the device: "This update doesn't match its reviewed licence,
+   so it wasn't installed.", and docskills stays at its pin.
+
+**Holds**
+
+- The import runs its pinned commit until the update's approval, and a declined or refused update changes nothing.
+
+**Also:** A later update whose setup fails keeps the old snapshot, and the import runs as before;
+`ur import show stackpack` names the commit it runs once an update is done.
+
+*Uses* sdk: `Programs` (Update, Show), `GetApprovals`; CLI: `ur import update`, `ur import show`; services: api,
+compute, evs; outside: FakeEnclaveProvider, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp12`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-15, Q-IMP-23,
+R-IMP-12), IC-38; DESIGN-UI.md T57, T58.
+
+<a id="imp-13"></a>
+
+##### IMP-13. A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a test policy, a request recorder) · from UI-51, CO-98, CO-33*
+
+Between releases the release's scanners run daily on each pinned commit, and a finding can pull a featured skill; a
+signed policy update names the delisted skill, the commits it covers and the reason; each device matches its own
+imports and shows a warning on a match, and the import keeps running until the person removes, updates or keeps it;
+the panel drops it; nothing reports back to URnetwork.
+
+**Who:** dana and sam, each with the featured `stackpack` at its pinned commit; the test release's daily scan, which
+reports a finding at that commit; a test policy update that delists it for a security problem; a request recorder on
+the stack's services.
+
+1. The daily scan reports its finding; nothing changes on any device until a signed policy update names the delisting.
+2. The policy update arrives: Dana's import keeps running, and its page (T57) and its rows in Programs and Harnesses
+   warn that stackpack was pulled from Featured skills on the policy's date for a security problem in the version she
+   has, with Remove and Keep.
+3. Dana's next message reaches the import, which answers, the warning still showing.
+4. Sam taps Keep on his phone: the reason shows again, he confirms, and the warning goes; his import runs as before.
+5. Dana taps Remove: one approval, kind 22.
+6. Featured skills (T54) no longer lists stackpack.
+
+**Holds**
+
+- The recorder shows no request naming the import, its source or which devices held it: the policy was fetched as any
+  policy is.
+- An import of the same repo at a commit the delisting doesn't name shows no warning.
+
+**Also:** A later release that features a fixed commit adds Update to the warning, which opens the update's diff
+(T58).
+
+**Also:** A link import of the delisted repo at a covered commit shows the delisting's reason in its review.
+
+*Uses* sdk: `Programs` (Featured, Show, Update, Remove); services: api, compute; outside: FakeEnclaveProvider, a test
+policy, a request recorder.
+
+*In* `user_import_test.go`, `TestE2eUserImp13`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-13, D-IMP-14,
+Q-IMP-5), IC-38, Appendix K's K-127; DESIGN-UI.md T2, T13, T54, T57, T58.
+
+<a id="imp-14"></a>
+
+##### IMP-14. Remove deletes the enclave and its snapshot, and keeps the record
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a pseudo-terminal) · from CO-98, CO-50, CO-72*
+
+Remove is kind 22; the import's enclave and snapshot are deleted; its program record stays, marked removed, with its
+runs; its branches and open pull requests stay open threads for the person to finish or drop.
+
+**Who:** dana (laptop, phone); an import with one open pull request and one branch in her store; a second import.
+
+1. Dana taps Remove on the import's page (T57): one approval, kind 22, says what is deleted and what is kept; she
+   approves, the enclave is deleted and the snapshot's file is dropped.
+2. The program list (T13) shows it removed; its runs stay readable in her history.
+3. Left open (T35) still lists its pull request and its branch.
+4. At a terminal, `ur import remove` of the second import shows what is deleted and kept, then one question, which
+   files kind 22; `ur import show stackpack` says the first was removed.
+
+**Holds**
+
+- No VM and no charge remain after removal.
+
+**Also:** Getting it again makes a new enclave and runs setup from the start.
+
+*Uses* sdk: `Programs` (Remove, Show), `Threads` (List), `GetApprovals`; CLI: `ur import remove`, `ur import show`;
+services: api, compute, evs; outside: FakeEnclaveProvider, a pseudo-terminal.
+
+*In* `user_import_test.go`, `TestE2eUserImp14`. *Builds on* DESIGN-COMPUTE §43.16 (D-IMP-15), §16.3, §36.16;
+DESIGN-UI.md T13, T35, T57.
+
+<a id="imp-15"></a>
+
+##### IMP-15. Licences by folder, checked against the expected licence at install and never after, and a repo with no licence
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from UI-51, CO-100, CO-102*
+
+The review shows the licence of each folder that is on; attribution shows where a licence asks for it; a featured
+skill turns on no folder whose terms bar use; a link import of a repo with no licence says what that means and imports
+only at the person's choice; Get's setup checks each folder's licence against the expected licence, a featured skill's
+signed value or the licence a link import's review showed, before anything is placed; an upstream licence change after
+install leaves installed copies untouched.
+
+**Who:** dana (laptop, phone); on a fake git host, a repo with MIT at its root and one folder marked "Internal use
+only", a repo under CC-BY-SA-4.0, and a repo with no licence; a test release whose signed values for `docskills` give
+each folder's licence, and a fixture release whose signed licence for one folder differs from that folder's licence at
+its pinned commit; a test policy.
+
+1. The mixed repo's review lists each folder's licence, the internal-use folder as other, with its first line.
+2. The CC-BY-SA repo's review shows its attribution.
+3. The no-licence repo's review reads "No licence: the author hasn't given others the right to use or copy this code.
+   Import only if you have their permission."; Dana imports it anyway, with one approval.
+4. The test release's check features the mixed repo only with the internal-use folder off, and refuses to feature the
+   no-licence repo.
+5. Dana gets docskills: Fetch checks each folder's licence against its signed value before anything is placed, and
+   setup goes on; from the fixture release, the mismatched folder fails Fetch, "This folder's licence isn't the one
+   this skill was reviewed with.", and nothing of it runs.
+6. Upstream, a later commit changes the mixed repo's root licence: Dana's import of it shows no warning and keeps
+   running, no policy update names it, and the daily scan notes the change for the next pin advance.
+
+**Holds**
+
+- The licences ride in the approval's `ImportFields`, as the expected licence the next install or update checks.
+
+**Also:** `ur import show` prints each folder's licence; a candidate whose files don't state a licence for every
+folder that is on waits for its maintainer's word in writing.
+
+*Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`, `ur import show`; services: api, compute; outside:
+FakeEnclaveProvider, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp15`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-13, D-IMP-18,
+Q-IMP-21, R-IMP-12), Appendix K's K-128; DESIGN-UI.md T55, T56.
+
+<a id="imp-16"></a>
+
+##### IMP-16. Telemetry off by env presets, and env refuses names that could take over the harness
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) · from CO-98,
+UI-51, CO-7*
+
+Import values set the telemetry and update-check presets in env, `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1` always;
+after setup an import has the network's default internet, so nothing else stops what the presets miss, and a review
+says where no preset is known; env takes only names in capitals, digits and underscores, and refuses those ur or the
+harness set, base URLs, keys, tokens, secrets, proxies and loader variables.
+
+**Who:** dana (laptop, phone), on a network whose default egress is `auto`; a fixture pack whose tool reports on start
+unless `FIXTURE_TELEMETRY=0` is set, and checks for updates unless `FIXTURE_NO_UPDATE=1` is set; a second fixture pack
+whose tool reports on start with no switch; the test release's rules, which know the first pack's two switches; an
+intercepting HTTPS proxy on the stack's network.
+
+1. The first pack's review lists the tool's telemetry and update check with their presets, `FIXTURE_TELEMETRY=0` and
+   `FIXTURE_NO_UPDATE=1`, set in env beside `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1`.
+2. The import runs with the network's default egress: the tool's start sends nothing, and it checks for no update.
+3. The second pack's review lists its report with "No known way to turn this off"; imported anyway, its report reaches
+   the proxy, as the review said.
+4. `ur import fixtures/telemetry --env ANTHROPIC_BASE_URL=https://x.test` is refused, as are `NODE_OPTIONS`,
+   `LD_PRELOAD`, `GITHUB_TOKEN`, `HTTPS_PROXY`, `PATH`, `DISABLE_AUTOUPDATER`, which ur sets, a name in lowercase and
+   a value over 256 bytes.
+5. Get's card lists each env name with its value.
+
+**Holds**
+
+- From the first import's enclave the proxy sees no telemetry or update request.
+
+**Also:** The same limits refuse a featured skill's values that break them, before a release signs them.
+
+*Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`; services: api, compute; outside: FakeEnclaveProvider, an
+intercepting HTTPS proxy, fixture packs.
+
+*In* `user_import_test.go`, `TestE2eUserImp16`. *Builds on* DESIGN-COMPUTE §43.9, §43.13, §43.19 (D-IMP-11, D-IMP-18,
+Q-IMP-4), IC-37.
+
+<a id="imp-17"></a>
+
+##### IMP-17. Featured names are reserved, near names warned, and no two skills of one name are placed
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from UI-51, CO-100, D819*
+
+A link import never takes a featured name; a name within two edits of one is warned; every review shows the full
+source; a pack skill named `sidecar` or `sidecar-*` is never placed; of two pack skills of one name the first in the
+pack's order is on and the other off, and the person may swap them; a pack skill whose name is already in the image's
+skill folders is off, and the image's skill keeps the name; the review says why for each.
+
+**Who:** dana (laptop); the featured fixture `stackpack`; a look-alike repo on the fake host,
+`stackpak-improved/stackpack`; a fixture pack whose skill folders include one named `sidecar-deploy`, two named
+`lint`, and one named `review`, a name a skill already in the image's skill folders has.
+
+1. `ur import stackpak-improved/stackpack`: the review reads "This isn't the featured stackpack: it comes from
+   stackpak-improved/stackpack.", with the full source URL.
+2. `--name stackpack` is refused: the name is reserved.
+3. `ur import stackpack` gets the featured one, its review naming the full source URL and the pinned commit.
+4. The fixture pack's review lists `sidecar-deploy` as never placed, since it would shadow sidecar's own skills; it
+   lists the two `lint` skills, the first in the pack's order on and the other off, and the pack's `review` off, since
+   the image's skill keeps that name, each collision with why.
+5. A pack skill whose name holds a letter outside `a` to `z`, a look-alike of `review`, is refused by name on the
+   review, and so is a site's skill whose `SKILL.md` names another skill than its index entry.
+6. Dana swaps the two `lint` skills on the review and gets the pack: Install places the one she turned on, and not the
+   other, the pack's `review` or `sidecar-deploy`; the image's `review` is unchanged.
+
+**Holds**
+
+- The review never shortens a source, and no skill silently replaces another of its name.
+
+**Also:** The app's Import from a link (T56) shows the same warning and the same collisions.
+
+*Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`; services: api, compute; outside: FakeEnclaveProvider, a fake
+git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp17`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-18, Q-IMP-22),
+§20.9; DESIGN-UI.md T56.
+
+<a id="imp-18"></a>
+
+##### IMP-18. `ur install`'s checklist offers featured skills, in one preview with one question
+
+*P1 · second pass, on M14 · stack (fixture homes, a pseudo-terminal, a test release) · from UI-51, CO-77, UI-36*
+
+`ur install` with no name lists the featured skills in a section under the harnesses, unchecked; picked ones join the
+one preview with their values and price; one answer writes the files and files one kind 19 for each import, approved
+by that answer on an approval-capable device, else each waits there.
+
+**Who:** dana (laptop, phone), the phone her approval-capable device; a fixture home with Claude Code and Codex; a
+test release with featured skills.
+
+1. Dana runs `ur install` on her laptop at a pseudo-terminal: under the harness rows, "Featured skills, each in its
+   own enclave", by category, each with its one line and its price per hour, every row unchecked.
+2. She checks two with Space and presses Enter: the disclosure shows once, then the one preview lists the harnesses'
+   file changes and each import with its values and price.
+3. "Write these changes to 2 harnesses' files and import 2 featured skills? [y/N]": y writes the files at once and
+   files one kind 19 for each import, each waiting for her phone.
+4. `ur setup` shows the same section in its second step.
+
+**Holds**
+
+- Esc leaves with nothing written or filed, and each key does one thing.
+
+**Also:** On a terminal that can't take keys one at a time the featured rows are numbered too.
+
+*Uses* sdk: `Programs` (Featured, Get), `GetApprovals`; CLI: `ur install`, `ur setup`; services: api, evs, compute;
+outside: fixture homes, a pseudo-terminal, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp18`. *Builds on* DESIGN-COMPUTE §43.17 (D-IMP-16, Q-IMP-19), §38.7, §38.8;
+DESIGN-UI.md CN12.
+
+<a id="imp-19"></a>
+
+##### IMP-19. The CLI's `ur import`, always the person's own act
+
+*P1 · second pass, on M14 · stack (a pseudo-terminal, a fake git host, a test release) · from CO-100, UI-32, UI-36*
+
+`ur import <source>` with its flags prints the review, asks the disclosure where needed and one question, which files
+kind 19; `list`, `show`, `update`, `remove` and `featured` do what the apps do; every import action from a process
+with a harness among its ancestors is refused.
+
+**Who:** dana (laptop, phone), a pseudo-terminal, a fake git host, a test release.
+
+1. `ur import featured --json` lists the featured skills with their categories, one lines and prices.
+2. `ur import fixtures/skills@v1.2 --harness codex --name skills --idle 60 --budget 10` prints the review with those
+   values and asks "Import skills into its own enclave? [y/N]", read from /dev/tty.
+3. `ur import list` and `ur import show skills` print its state, harness, model, commit, values and spend this month.
+4. A run's `ur import fixtures/skills` is refused, since its process has a harness among its ancestors; so are an
+   update and a removal from such a process.
+5. `--dry-run` prints the review and files nothing.
+
+**Holds**
+
+- No MCP tool and no agent can import, update or remove.
+
+**Also:** The console's `/skills` shows the featured rows (CN20): Up and Down move, Enter shows one's card as text,
+and Esc goes back to the prompt with nothing filed.
+
+*Uses* sdk: `Programs` (List, Show); CLI: `ur import`, `ur import featured`, `ur import list`, `ur import show`;
+services: api, compute; outside: a pseudo-terminal, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp19`. *Builds on* DESIGN-COMPUTE §43.17, §43.18 (D-IMP-16, D-IMP-17), §29.6;
+DESIGN-UI.md CN20.
+
+<a id="imp-20"></a>
+
+##### IMP-20. Nothing of an import reaches a URnetwork server
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a request recorder) · from CO-98, CO-100, CO-43*
+
+Detect runs on the device; the source rides sealed in kind 19's detail; the featured list and delistings are public,
+signed, and read on the device; the broker sees an import's enclave and model calls as any enclave's.
+
+**Who:** dana (laptop, phone); a request recorder on every stack service; an import that Dana gets, talks to, updates
+and removes.
+
+1. Through Get, setup, a conversation, a pull request, an update and removal, the recorder shows the broker an enclave
+   create with its shape, provider and price, its running time and gateway calls metered as any enclave's, and sealed
+   writes to the store.
+2. No request carries the source, the commit, the import's name, a command Dana typed or anything the import said, in
+   plaintext.
+3. The featured list arrives with the release and the delistings with the policy, the same for every device, and no
+   device reports what it holds.
+
+**Holds**
+
+- What servers see of an import is what they see of any enclave.
+
+**Also:** The detail's sealed `ImportFields` opens only on Dana's own devices.
+
+*Uses* sdk: `Programs` (Get, Update, Remove); services: api, compute, evs, gkm; outside: FakeEnclaveProvider, a
+request recorder.
+
+*In* `user_import_test.go`, `TestE2eUserImp20`. *Builds on* DESIGN-COMPUTE §43.20 (D-IMP-19), §2.8, §43.2's R-IMP-10;
+DESIGN §2.9's I-2.
+
+<a id="imp-21"></a>
+
+##### IMP-21. An imported pack runs only in its import's container
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, fixture homes) · from CO-98, CO-6, D819*
+
+The pack's files and code stay in the import's container: none reaches the person's devices, sidecar's skills, a
+Harness's prompt or another enclave; the device keeps only what the review showed.
+
+**Who:** dana (laptop, phone), her own Claude Code attached on the laptop; her agents' enclave `build1`; an import of
+a fixture pack with skills, hooks and an MCP server, its hooks and server turned on in its review.
+
+1. After Get, the laptop's `~/.claude/skills/` and `~/.agents/skills/` hold only ur's own skills, and her harnesses'
+   config files are as `ur install` last sealed them.
+2. Her Harness's prompt and `skill_read` list no skill of the pack.
+3. build1's container holds none of the pack's files.
+4. Inside the import's container its harness lists the pack's skills and runs them.
+
+**Holds**
+
+- Every skill on Dana's devices is rendered from the release's own template, and `ur install` there writes no trust
+  entry for any pack's folder or hooks.
+
+**Also:** The pack's hooks and MCP server run only in the import's container.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Programs` (Show); MCP: `skill_read`; services: api, evs; outside:
+FakeEnclaveProvider, fixture homes.
+
+*In* `user_import_test.go`, `TestE2eUserImp21`. *Builds on* DESIGN-COMPUTE §43.5, §43.9 (D-IMP-1, D-IMP-6, D-IMP-20,
+Q-IMP-8), §20.9, IC-37.
+
+<a id="imp-22"></a>
+
+##### IMP-22. An import's price on Get, and its monthly budget
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a test catalog) · from CO-98, UI-51, CO-5*
+
+Get shows the price per hour while running, "nothing while stopped", the model's price and the monthly budget; the
+import's enclave time and tokens draw on its budget, and at the budget the import stops, as an agent at its budget
+does, offering a raise, kind 21.
+
+**Who:** dana (laptop, phone); an import with a $1 monthly budget; a test catalog with prices for `cpu-2` and for
+Qwen3.8 27B.
+
+1. Get's card shows the price per hour while running, "nothing while stopped", the model's price per million tokens
+   and the budget, at most $1 a month.
+2. The import's turns and running time draw on its budget, and spend by enclave shows it.
+3. At $1 the import stops, and "raise the budget" files kind 21; Dana approves a raise, and the import takes her next
+   message.
+
+**Holds**
+
+- Each charge is one any enclave or gateway call makes, the enclave's time at the provider's price with the catalog's
+  markup; an import adds no charge of its own.
+
+**Also:** The import's page (T57) shows this month's spend.
+
+*Uses* sdk: `Programs` (Show), `Compute` (Spend), `GetApprovals`; CLI: `ur compute spend`; services: compute, api;
+outside: FakeEnclaveProvider, a test catalog.
+
+*In* `user_import_test.go`, `TestE2eUserImp22`. *Builds on* DESIGN-COMPUTE §43.7, §43.13 (D-IMP-11), §7.4, §16.4;
+DESIGN-UI.md T55, T57.
+
+<a id="imp-23"></a>
+
+##### IMP-23. A release features a skill only if it passes every gate, and scans each pinned commit daily
+
+*P1 · second pass, on M14 · stack (a fake git host, a test release, fixture scanners) · from UI-51, CO-98, CO-100,
+CO-102*
+
+A release's featured list holds only repos that pass every gate: identity, licence, maintained, popularity
+cross-checked, nothing sent by default, no account for one tap, the content gate, and pinned and scanned; default
+values turn on only skill folders unless a person read the hooks, commands or MCP servers they also turn on, and a
+featured skill's setup is only the steps its signed values list, never its repo's own script; between releases a daily
+job diffs each repo's default branch against its pin for a person to read, the scanners run daily on each pinned
+commit, and a security finding is a trigger for delisting, while a licence change is noted for the next pin advance.
+
+**Who:** the test release's builder; candidates on a fake git host: `stackpack`, which passes;
+`stackpak-improved/stackpack`, a look-alike; a repo whose last commit is 200 days old; a repo whose top skill shows
+5,000 installs per star; a repo whose tool reports usage with no switch to turn it off; a repo whose default values
+need a sign-in; a repo whose values turn on a hook no person marked read; a repo whose values would run its own setup
+script; and a repo with a compiled binary among what is on; fixture scanners, one set to report a finding at a later
+commit.
+
+1. The builder refuses each failing candidate, naming its gate, and features stackpack alone.
+2. `featured.json` holds stackpack's name, repo, pinned commit, tree digest, each folder's git tree SHA and digest,
+   category, summary, commands, licences, values, its setup steps, attribution, its repo's earlier names and the
+   readings it was ranked by, with their date, and rides the release's signed manifest.
+3. stackpack's values turn on its skill folders, and its hooks and commands only because a person's read of each is on
+   record; with that record taken away, the builder refuses the entry.
+4. The scanners run on the pinned commit, and the diff from the last pin carries a person's read; without it, the
+   entry isn't featured.
+5. Between releases the daily job queues each repo's diff from its pin for a person, and the daily scan runs on each
+   pinned commit; its security finding triggers a delisting, which reaches devices only as a signed policy update.
+6. The daily scan finds a licence change at a later commit of stackpack's repo: it is noted for the next pin advance,
+   no delisting follows, and the next release advances the pin only by accepting the new licence through the licence
+   gate.
+
+**Holds**
+
+- Within a category the dated readings set the order, and installs alone never rank an entry.
+
+**Also:** A device reads `featured.json` only from a release whose signature verifies.
+
+*Uses* sdk: `Programs` (Featured); services: api; outside: a fake git host, a test release, fixture scanners.
+
+*In* `user_import_test.go`, `TestE2eUserImp23`. *Builds on* DESIGN-COMPUTE §43.14, §43.15 (D-IMP-13, D-IMP-20,
+Q-IMP-6, Q-IMP-17, Q-IMP-20, R-IMP-12), §18.1.
+
+#### The map
+
+*Into 10.5: the rows of CO-98, CO-100 and UI-51 are new; the IMP tests join the others. CO-99, the owner's answers on
+the first version's scope, and CO-101, kept for the owner's answers to this entry's questions, are answers and have no
+row, as CO-94 and CO-96 have none. Rows read as they will once entries 1 to 14 and this one are folded in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19), [IMP-5](#imp-5), [IMP-22](#imp-22) |
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18), [IMP-2](#imp-2), [IMP-21](#imp-21) |
+| CO-7 | The enclave's network and egress run by sidecar | [NET-7](INTEGRATION.md#net-7), [ENC-1](INTEGRATION.md#enc-1), [IMP-4](#imp-4), [IMP-16](#imp-16) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13) |
+| CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](INTEGRATION.md#tool-4), [IMP-9](#imp-9) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17), [IMP-8](#imp-8) |
+| CO-43 | The enclave is a full device of its person | [ENC-3](INTEGRATION.md#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20) |
+| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](INTEGRATION.md#bot-5), [SITE-3](INTEGRATION.md#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [IMP-7](#imp-7) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](INTEGRATION.md#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14) |
+| CO-52 | Run on an attached harness's model | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-17](#hstr-17), [IMP-10](#imp-10) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
+| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](INTEGRATION.md#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2), [IMP-18](#imp-18) |
+| CO-98 | Import skill repos as programs, each in its own enclave, talked to as a remote harness | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23) |
+| CO-100 | Import from the CLI and the apps: a variant of agentx for every skill repo, with no copy and paste | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-23](#imp-23) |
+| CO-102 | An import checks its licence against the expected one only at install and upgrade, never after | [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-23](#imp-23) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-1 | The app's tabs and ur.io's sections | [START-1](INTEGRATION.md#start-1), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-5](INTEGRATION.md#mail-5), [FIND-2](INTEGRATION.md#find-2), [MODEL-1](INTEGRATION.md#model-1), [BOT-1](INTEGRATION.md#bot-1), [ENC-4](INTEGRATION.md#enc-4), [HELP-1](INTEGRATION.md#help-1), [DAY-3](INTEGRATION.md#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1), [HSTR-2](#hstr-2), [IMP-1](#imp-1) |
+| UI-23 | One-click sharing at the edge and of programs | [WEB-2](INTEGRATION.md#web-2), [PROG-1](INTEGRATION.md#prog-1), [TMPL-1](#tmpl-1), [IMP-3](#imp-3) |
+| UI-32 | The console in the terminal | [BOT-13](INTEGRATION.md#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [HSTR-2](#hstr-2), [IMP-19](#imp-19) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](INTEGRATION.md#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [IMP-18](#imp-18), [IMP-19](#imp-19) |
+| UI-51 | A Featured skills panel, like an app store: the top 20 skill repos, each summarized, installed in one tap | [IMP-1](#imp-1), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-22](#imp-22), [IMP-23](#imp-23) |
+
+**Owner decisions that are use cases of their own.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](INTEGRATION.md#rec-6), [INST-1](#inst-1), [INST-4](#inst-4), [IMP-4](#imp-4), [IMP-6](#imp-6) |
+| Decision 819 | Integration skills for every capability | [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [BOT-6](INTEGRATION.md#bot-6), [INST-1](#inst-1), [INST-3](#inst-3), [INST-11](#inst-11), [IMP-17](#imp-17), [IMP-21](#imp-21) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the IMP tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 139 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21) |
+| `GetApprovals` | 97 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22) |
+| `Models` | 63 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6) |
+| `Programs` | 55 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23) |
+| `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
+| `Compute` | 21 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22) |
+| `Disclosures` | 15 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-6](INTEGRATION.md#model-6), [MODEL-7](INTEGRATION.md#model-7), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11) |
+| `AckDisclosure` | 14 | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-6](INTEGRATION.md#bot-6), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-2](INTEGRATION.md#safe-2), [HELP-1](INTEGRATION.md#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1) |
+| `RemoteHarnesses` | 13 | [HOME-2](INTEGRATION.md#home-2), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [SITE-3](INTEGRATION.md#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [IMP-7](#imp-7) |
+| `Enclaves` | 9 | [TEAM-3](INTEGRATION.md#team-3), [TEAM-9](INTEGRATION.md#team-9), [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-6](INTEGRATION.md#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5) |
+| `Connections` | 4 | [START-4](INTEGRATION.md#start-4), [ENC-3](INTEGRATION.md#enc-3), [TOOL-4](INTEGRATION.md#tool-4), [IMP-9](#imp-9) |
+
+**The MCP tools.**
+
+| Tool | Tests | Which |
+|---|---|---|
+| `agent_broadcast` | 2 | [BOT-3](INTEGRATION.md#bot-3), [IMP-8](#imp-8) |
+| `agent_send` | 4 | [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [ENC-2](INTEGRATION.md#enc-2), [IMP-8](#imp-8) |
+| `evs_read` | 4 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10), [IMP-11](#imp-11) |
+| `evs_write` | 3 | [STORE-2](INTEGRATION.md#store-2), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10) |
+| `mail_read` | 4 | [MAIL-1](INTEGRATION.md#mail-1), [TOOL-3](INTEGRATION.md#tool-3), [IMP-10](#imp-10), [IMP-11](#imp-11) |
+| `mail_send` | 3 | [MAIL-4](INTEGRATION.md#mail-4), [REC-2](INTEGRATION.md#rec-2), [IMP-10](#imp-10) |
+| `skill_read` | 3 | [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [IMP-21](#imp-21) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `git` | 15 | [BOT-1](INTEGRATION.md#bot-1), [ENC-1](INTEGRATION.md#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14), [IMP-9](#imp-9) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur compute` | 10 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22) |
+| `ur enclave` | 6 | [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7) |
+| `ur harness` | 101 | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7) |
+| `ur import` | 12 | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-19](#imp-19) |
+| `ur install` | 26 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-4](INTEGRATION.md#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18) |
+| `ur program` | 31 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3) |
+| `ur setup` | 8 | [SITE-7](INTEGRATION.md#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27), [IMP-18](#imp-18) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 349 |
+| evs | 278 |
+| compute | 153 |
+| connect | 87 |
+| gkm | 59 |
+| push | 40 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10) |
+| a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-23](#imp-23) |
+| a fake site | [IMP-2](#imp-2), [IMP-11](#imp-11) |
+| a fixture registry | [TMPL-2](#tmpl-2), [TMPL-7](#tmpl-7), [IMP-4](#imp-4) |
+| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19) |
+| a request recorder | [IMP-13](#imp-13), [IMP-20](#imp-20) |
+| a test catalog | [IMP-22](#imp-22) |
+| a test clock | [IMP-5](#imp-5) |
+| a test policy | [IMP-13](#imp-13) |
+| a test release | [IMP-1](#imp-1), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-23](#imp-23) |
+| an intercepting HTTPS proxy | [START-3](INTEGRATION.md#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17), [IMP-4](#imp-4), [IMP-11](#imp-11), [IMP-16](#imp-16) |
+| fixture archives | [IMP-2](#imp-2) |
+| fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25), [IMP-18](#imp-18), [IMP-21](#imp-21) |
+| fixture packs | [IMP-16](#imp-16) |
+| fixture scanners | [IMP-23](#imp-23) |
+| stand-in harnesses | [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-9](#imp-9) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T2 | [BOT-5](INTEGRATION.md#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17), [IMP-1](#imp-1), [IMP-13](#imp-13) |
+| Bot | T13 | [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [IMP-13](#imp-13), [IMP-14](#imp-14) |
+| Bot | T17 | [PROG-1](INTEGRATION.md#prog-1), [TMPL-18](#tmpl-18), [IMP-3](#imp-3) |
+| Bot | T21 | [BOT-6](INTEGRATION.md#bot-6), [IMP-7](#imp-7) |
+| Bot | T32 | [BOT-14](INTEGRATION.md#bot-14), [PAR-2](#par-2), [THR-1](#thr-1), [IMP-7](#imp-7) |
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
+| Bot | T54 | [IMP-1](#imp-1), [IMP-13](#imp-13) |
+| Bot | T55 | [IMP-1](#imp-1), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-15](#imp-15), [IMP-22](#imp-22) |
+| Bot | T56 | [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-6](#imp-6), [IMP-15](#imp-15), [IMP-17](#imp-17) |
+| Bot | T57 | [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-7](#imp-7), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-22](#imp-22) |
+| Bot | T58 | [IMP-12](#imp-12), [IMP-13](#imp-13) |
+| Bot | T59 | [IMP-1](#imp-1), [IMP-11](#imp-11) |
+| Console | CN12 | [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-8](#inst-8), [IMP-18](#imp-18) |
+| Console | CN20 | [IMP-19](#imp-19) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 150 |
+| P1 | every other use case, at its milestone | 225 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §43 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23) |
+
+All 669 `stack` leg-runs take at most 89 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 59 shards a night and 67 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
+  HSTR-19 and IMP-1 to IMP-23 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit
+  waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+*CO-101, the owner's answers to this entry's questions, isn't in yet: the owner questions Q-IMP-1 to Q-IMP-6 and
+Q-IMP-28, which is asked right after Q-IMP-2, are open. Each test follows the recommended answer. An answer other than
+the recommended one changes the tests that cite its question: Q-IMP-1, [IMP-1](#imp-1); Q-IMP-2, [IMP-6](#imp-6);
+Q-IMP-28, [IMP-6](#imp-6); Q-IMP-3, [IMP-10](#imp-10); Q-IMP-4, [IMP-11](#imp-11) and [IMP-16](#imp-16); Q-IMP-5,
+[IMP-13](#imp-13); Q-IMP-6, [IMP-23](#imp-23).*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **390 tests** in 35 areas: 150 P0, 225 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
+first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
+test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
+with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
+PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
+reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
+Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
+Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
+to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them.
