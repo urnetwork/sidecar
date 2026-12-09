@@ -199,6 +199,14 @@ func TestRestrictedRefusesCallsAndOpensOffItsList(t *testing.T) {
 		t.Fatalf("an open to a restricted peer: %v", err)
 	}
 
+	// a target nothing listens on answers as one that did not opt in, never RETRY, so the answer tells a restricted
+	// peer nothing of what b listens on
+	_, err = a.subprotocol.OpenStream(t.Context(), Id(b.clientId), &StreamOpenRequest{Target: "examplenet:unlistened"})
+	var unlistened *StreamRejectError
+	if !errors.As(err, &unlistened) || unlistened.Code != protocol.StreamRejectCode_SR_INVALID {
+		t.Fatalf("an open of a target nothing listens on: %v", err)
+	}
+
 	closed := testStreamAccepting(t, b, testStreamTarget)
 	open := make(chan *StreamIncoming, 4)
 	const openTarget = "examplenet:evs/store"

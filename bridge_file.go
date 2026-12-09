@@ -2398,10 +2398,11 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 	if pending != nil {
 		return self.postPendingInOrder(ctx, pending)
 	}
-	if self.sidecarApi == nil {
-		return nil, errors.New("no api to post the statement again")
+	logClient, err := self.storeLogClient()
+	if err != nil {
+		return nil, fmt.Errorf("no log to post the statement again: %w", err)
 	}
-	pin, err := self.sidecarApi.PostConfigDelta(ctx, signedBytes)
+	pin, err := logClient.PostConfigDelta(ctx, signedBytes)
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {

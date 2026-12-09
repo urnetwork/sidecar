@@ -1,7 +1,7 @@
 // POST /socket/find on evs/store (D-SOCK-17, namespace_store.go): holder required exactly there; of several holders
 // only the named one gets a ticket, with no backup; another network's caller and an edge are denied; no dial grant is
-// asked; the spent check stays; the ticket has policy_version 0 and no grant; and a store that ignores the holder in
-// its pick fails closed.
+// asked; the spent check stays, marking a spent network's ticket direct-only (QD-1573); the ticket has policy_version
+// 0 and no grant; and a store that ignores the holder in its pick fails closed.
 
 package socketsservice_test
 
@@ -77,7 +77,8 @@ func TestSocketStoreFindHolderRequired(t *testing.T) {
 }
 
 // Of several holders only the named one gets a ticket, with no backup, on a Community view and a Pro one alike, with
-// no dial grant; the ticket names evs/store with policy_version 0 and no grant. A holder not registered finds none.
+// no dial grant; the ticket names evs/store with policy_version 0 and no grant, and no {svc_} pair is written, since
+// neither end is an edge. A holder not registered finds none.
 func TestSocketStoreFindNamedHolderOnly(t *testing.T) {
 	for _, community := range []bool{true, false} {
 		scene := newTestSocketStoreScene(t, community)
@@ -98,6 +99,9 @@ func TestSocketStoreFindNamedHolderOnly(t *testing.T) {
 				}
 			}
 		}
+		if count := scene.world.fakeStore.OpCount("SetServicePair"); count != 0 {
+			t.Fatalf("community %v: %d {svc_} pairs written", community, count)
+		}
 		stranger := testSocketId()
 		code, result := scene.process.find(scene.dialer.token, scene.findArgs(&stranger))
 		if code != http.StatusOK || result.Error == nil || result.Error.Code != sidecar.SocketErrorCodeNoListener {
@@ -106,8 +110,8 @@ func TestSocketStoreFindNamedHolderOnly(t *testing.T) {
 	}
 }
 
-// Another network's caller and an edge are denied; a spent network answers quota.
-func TestSocketStoreFindDeniesOthersAndKeepsSpent(t *testing.T) {
+// Another network's caller and an edge are denied, and the edge still is once the store's network is spent.
+func TestSocketStoreFindDeniesOthers(t *testing.T) {
 	scene := newTestSocketStoreScene(t, true)
 	holder := scene.holders[0].sidecarId
 	stranger := scene.world.newSidecar(testSocketId())
@@ -122,8 +126,37 @@ func TestSocketStoreFindDeniesOthersAndKeepsSpent(t *testing.T) {
 		t.Fatalf("an edge's Find answered %d, %+v", code, result)
 	}
 	scene.process.gate.SetSpent(scene.networkId, true)
-	if code, result = scene.process.find(scene.dialer.token, scene.findArgs(&holder)); code != http.StatusOK || result.Error == nil || result.Error.Code != sidecar.SocketErrorCodeQuota {
-		t.Fatalf("a spent network's Find answered %d, %+v", code, result)
+	if code, result = scene.process.find(edge.token, args); code != http.StatusOK || result.Error == nil || result.Error.Code != sidecar.SocketErrorCodeDenied {
+		t.Fatalf("an edge's Find of a spent network answered %d, %+v", code, result)
+	}
+}
+
+// A spent network still reaches its store's holder, on a direct path alone (§20.6; storage-plan-spent-direct-path,
+// QD-1573): the spent check stays, and its Find answers the named holder's ticket marked direct-only, which its dialer
+// takes on no relay, where any other name answers quota with no ticket (TestSocketFindAnswersQuotaForASpentNetwork).
+// A network with room, before and after, gets its ticket unmarked, on a Community view and a Pro one alike.
+func TestSocketStoreFindMarksASpentNetworkDirectOnly(t *testing.T) {
+	for _, community := range []bool{true, false} {
+		scene := newTestSocketStoreScene(t, community)
+		holder := scene.holders[1]
+		holderId := holder.sidecarId
+		expect := func(label string, directOnly bool) {
+			t.Helper()
+			code, result := scene.process.find(scene.dialer.token, scene.findArgs(&holderId))
+			if code != http.StatusOK || result.Error != nil || result.Primary == nil || result.Backup != nil {
+				t.Fatalf("community %v, %s: answered %d, %+v %+v", community, label, code, result, result.Error)
+			}
+			ticket := scene.world.verifyTicket(result.Primary)
+			if string(ticket.GetListenerClientId()) != string(holder.clientId.Bytes()) || ticket.GetName() != sidecar.SocketStoreName ||
+				ticket.GetPolicyVersion() != 0 || len(ticket.GetGrantId()) != 0 || ticket.GetDirectOnly() != directOnly {
+				t.Fatalf("community %v, %s: the ticket is %+v", community, label, ticket)
+			}
+		}
+		expect("a network with room", false)
+		scene.process.gate.SetSpent(scene.networkId, true)
+		expect("a spent network", true)
+		scene.process.gate.SetSpent(scene.networkId, false)
+		expect("a network with room again", false)
 	}
 }
 

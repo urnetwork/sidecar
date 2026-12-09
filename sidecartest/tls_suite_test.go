@@ -1074,7 +1074,7 @@ func newTlsSuiteCerts(t *testing.T) *tlsSuiteCerts {
 	host := sidecartest.NewFakeHost(ctx, clock, nil, nil, nil)
 	sidecartest.RegisterCertsBudgetTwins(host.Redis)
 	store := sidecartest.NewFakeCertsStore(host.Redis.Faults())
-	accountKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	accountKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1121,7 +1121,7 @@ type tlsSuiteDeviceCertificate struct {
 // issued it.
 func (self *tlsSuiteCerts) issue(device *sidecartest.AdmissionDevice, networkId sidecar.Id, clientId sidecar.Id, identifierSet []string) *tlsSuiteDeviceCertificate {
 	self.t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		self.t.Fatal(err)
 	}

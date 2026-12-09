@@ -734,7 +734,7 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 		}
 		if !bytes.Equal(signed.GetSignerId(), self.writer.sidecarId[:]) ||
 			bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-				bridge.SignedKeyAlgEd25519, self.writer.identityPublicKey) != nil {
+				bridge.SignedKeyAlgSigning, self.writer.identityPublicKey) != nil {
 			return false, ErrRecordEntryRefused
 		}
 		node, err := self.pendingSessionWorkNode(header, entry)

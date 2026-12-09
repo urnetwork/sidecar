@@ -17,12 +17,13 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -51,7 +52,7 @@ type identityPinAdmission struct {
 
 // One sidecar_id's pin as stored: its identity key and the highest generation seen.
 type identityPin struct {
-	identityPublicKey [ed25519.PublicKeySize]byte
+	identityPublicKey [bridge.SigningPublicKeyByteCount]byte
 	generation        int64
 }
 
@@ -59,7 +60,7 @@ type identityPin struct {
 const (
 	identityPinMagic     = "URPIN"
 	identityPinVersion   = 1
-	identityPinByteCount = len(identityPinMagic) + 1 + ed25519.PublicKeySize + 8
+	identityPinByteCount = len(identityPinMagic) + 1 + bridge.SigningPublicKeyByteCount + 8
 )
 
 // The pin's file bytes.
@@ -78,8 +79,8 @@ func decodeIdentityPin(encoded []byte) (*identityPin, error) {
 	}
 	pin := &identityPin{}
 	keyStart := len(identityPinMagic) + 1
-	copy(pin.identityPublicKey[:], encoded[keyStart:keyStart+ed25519.PublicKeySize])
-	pin.generation = int64(binary.BigEndian.Uint64(encoded[keyStart+ed25519.PublicKeySize:]))
+	copy(pin.identityPublicKey[:], encoded[keyStart:keyStart+bridge.SigningPublicKeyByteCount])
+	pin.generation = int64(binary.BigEndian.Uint64(encoded[keyStart+bridge.SigningPublicKeyByteCount:]))
 	if pin.generation < 1 {
 		return nil, fmt.Errorf("%w: a pin below generation 1", ErrSidecarStoreFailed)
 	}
@@ -88,9 +89,12 @@ func decodeIdentityPin(encoded []byte) (*identityPin, error) {
 
 // M1's identityPinSource: first use per sidecar_id, in the Subprotocol's sealed store, one file a
 // sidecar_id under pins/. A read or write that fails refuses the binding, so a store fault never reads as
-// a first use.
+// a first use. D-PROTO-25's restricted peers are pinned by the same rules in files of their own,
+// restricted-pins/ (rpc_restricted.go).
 type firstUseIdentityPins struct {
 	store SidecarStore
+	// the file a sidecar_id's pin is kept in: identityPinName, or restrictedPinName
+	pinName func(sidecarId Id) string
 
 	// Serializes each check's read and write, so two first uses of one sidecar_id cannot both pin. It is
 	// held across the store's I/O, which is why it is its own lock and never stateLock: nothing a packet
@@ -102,8 +106,14 @@ type firstUseIdentityPins struct {
 
 // Pins kept in store, read as each sidecar_id first shows.
 func newFirstUseIdentityPins(store SidecarStore) *firstUseIdentityPins {
+	return newFirstUseIdentityPinsNamed(store, identityPinName)
+}
+
+// Pins kept in store in the files pinName names.
+func newFirstUseIdentityPinsNamed(store SidecarStore, pinName func(sidecarId Id) string) *firstUseIdentityPins {
 	return &firstUseIdentityPins{
 		store:         store,
+		pinName:       pinName,
 		sidecarIdPins: map[Id]*identityPin{},
 	}
 }
@@ -118,7 +128,7 @@ func (self *firstUseIdentityPins) loadWithLock(sidecarId Id) (*identityPin, erro
 	if pin, ok := self.sidecarIdPins[sidecarId]; ok {
 		return pin, nil
 	}
-	reader, err := self.store.Open(identityPinName(sidecarId))
+	reader, err := self.store.Open(self.pinName(sidecarId))
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, nil
 	}
@@ -142,7 +152,7 @@ func (self *firstUseIdentityPins) loadWithLock(sidecarId Id) (*identityPin, erro
 func (self *firstUseIdentityPins) storeWithLock(sidecarId Id, pin *identityPin) error {
 	testHookBarrier("rpc.hello_pin.before", sidecarId.String())
 	defer testHookBarrier("rpc.hello_pin.after", sidecarId.String())
-	writer, err := self.store.Create(identityPinName(sidecarId))
+	writer, err := self.store.Create(self.pinName(sidecarId))
 	if err != nil {
 		return err
 	}
@@ -161,7 +171,7 @@ func (self *firstUseIdentityPins) storeWithLock(sidecarId Id, pin *identityPin) 
 // key and no lower generation, and a higher generation is recorded before this answers. First use knows
 // no admission, so the answer's admission is always nil.
 func (self *firstUseIdentityPins) checkPin(ctx context.Context, sidecarId Id, identityPublicKey []byte, generation int64) (*identityPinAdmission, error) {
-	if len(identityPublicKey) != ed25519.PublicKeySize || generation < 1 {
+	if len(identityPublicKey) != bridge.SigningPublicKeyByteCount || generation < 1 {
 		return nil, errHelloPinMismatch
 	}
 	self.pinLock.Lock()

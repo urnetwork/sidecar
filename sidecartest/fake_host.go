@@ -126,13 +126,16 @@ func NewFakeHost(ctx context.Context, clock Clock, faults *FaultQueue, barriers 
 	if settings == nil {
 		settings = DefaultFakeHostSettings()
 	}
+	blobs := NewFakeBlobs(clock, faults, barriers, settings.Blobs)
+	// a local store's backends close with the world (local_store.go)
+	context.AfterFunc(ctx, blobs.Close)
 	return &FakeHost{
 		Authenticator: NewFakeAuthenticator(clock, faults),
 		Quota:         NewFakeQuota(clock, faults, settings.Quota),
 		Metrics:       NewFakeMetrics(settings.Metrics),
 		Tasks:         NewFakeTasks(clock, faults, settings.Tasks),
 		Redis:         NewFakeRedis(ctx, clock, faults, barriers, settings.Redis),
-		Blobs:         NewFakeBlobs(clock, faults, barriers, settings.Blobs),
+		Blobs:         blobs,
 		ClockCheck:    NewFakeClockCheck(settings.ClockCheck),
 		Push:          NewFakePushWithSettings(faults, settings.Push),
 		ServiceClient: NewFakeServiceClientSource(faults, settings.ServiceClient),

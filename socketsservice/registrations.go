@@ -38,7 +38,6 @@ package socketsservice
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -602,7 +601,7 @@ func (self *SocketsService) claimHolds(
 		return socketClaimBodyHolds(registration.Claim, networkId, registration, name)
 	}
 	publicKey, found := view.IdentityKey(*caller.principal.SidecarId)
-	if !found || len(publicKey) != ed25519.PublicKeySize {
+	if !found || len(publicKey) != bridge.SigningPublicKeyByteCount {
 		return false
 	}
 	memoKey := socketClaimMemoKey(caller.principal.ClientId, publicKey, networkId, registration, name)
@@ -614,7 +613,7 @@ func (self *SocketsService) claimHolds(
 	if err := proto.Unmarshal(registration.Claim, signed); err != nil {
 		return false
 	}
-	err := bridge.VerifySigned(signed, sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgEd25519, publicKey)
+	err := bridge.VerifySigned(signed, sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgSigning, publicKey)
 	if err != nil {
 		return false
 	}

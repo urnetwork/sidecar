@@ -211,10 +211,10 @@ func (self *FakeApi) LocalStore(networkId sidecar.Id) bool {
 	return self.core.localStoreNetworkIds[networkId]
 }
 
-// A fixture: a client of networkId bound to sidecarId at generation 1 under identityPublicKey, as an enrollment and a
-// bind leave it, without their wire: its id and token. What a schedule uses to give a store's devices clients at api
-// with no Sidecar running (fs139.go).
-func (self *FakeApi) AddSidecarClient(networkId sidecar.Id, sidecarId sidecar.Id, identityPublicKey ed25519.PublicKey) (sidecar.Id, string) {
+// A fixture: a client of networkId bound to sidecarId at generation 1 under identityPublicKey, a signing seam public key
+// (bridge.SigningSeamKey's), as an enrollment and a bind leave it, without their wire: its id and token. What a schedule
+// uses to give a store's devices clients at api with no Sidecar running (fs139.go).
+func (self *FakeApi) AddSidecarClient(networkId sidecar.Id, sidecarId sidecar.Id, identityPublicKey []byte) (sidecar.Id, string) {
 	clientId := sidecar.NewId()
 	func() {
 		self.stateLock.Lock()
@@ -875,7 +875,7 @@ func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) str
 	if identityPublicKey == nil {
 		return "The signer holds no active identity in the network."
 	}
-	if bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgEd25519, identityPublicKey) != nil {
+	if bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgSigning, identityPublicKey) != nil {
 		return "The removal does not verify."
 	}
 	revoke := &bridge.SidecarRevoke{}

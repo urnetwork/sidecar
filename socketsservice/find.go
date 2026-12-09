@@ -13,7 +13,7 @@
 //     own listen grant decides it at step 7 (§9.10, §15.4). Nor has §13.9's system publish, whose audience is
 //     public: each receiver's own smtp/25/mx listen grant decides it at step 7 (system_publish.go). denied
 //  4. the paying network, the listener's for an edge Find and else the caller's, spent in §20.7's over-limit
-//     snapshot: quota
+//     snapshot: quota, save on evs/store, where it marks the tickets direct-only (QD-1573)
 //  5. the failed tickets: each verified and held by the caller, else dropped (tickets.go)
 //  6. one Pick: no_listener, busy, or a primary and a backup, each with its stored lease
 //  7. the newest view S', and if it moved, step 3's verdicts again on S'. Then the listener check on each
@@ -31,8 +31,10 @@
 //     caller's sidecar as dialer_sidecar_id, its listener's subject (QD-989), and on no other name
 //
 // evs/store (D-SOCK-17, namespace_store.go): holder required exactly there, a sidecar of the name's own network
-// alone, no dial or listener check, the spent check kept, the named holder alone picked, and a ticket of
-// policy_version 0 with no grant and no {svc_} pair.
+// alone, no dial or listener check, the named holder alone picked, and a ticket of policy_version 0 with no grant and
+// no {svc_} pair. The spent check is kept, and on evs/store a spent network's tickets are marked direct-only rather
+// than refused, since its device still reaches its store's holder on a direct path, its dialer refusing a relayed one
+// (§20.6; storage-plan-spent-direct-path, QD-1573).
 //
 // Who may Find what (§9.4's table). tls/ and smtp/ names are their edges' to dial, so a sidecar's Find of one
 // is denied; a blinded name is dialed within its own network (§6.4), so an edge's Find of one, or a sidecar's
@@ -173,8 +175,14 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 	}
 
 	// 4
+	directOnly := false
 	if self.gate.Spent(payerNetworkId) {
-		return nil, socketRefusalOf(sidecar.SocketErrorCodeQuota, self.settings.QuotaRetryAfter)
+		if name.namespace != sidecar.SocketNamespaceStore {
+			return nil, socketRefusalOf(sidecar.SocketErrorCodeQuota, self.settings.QuotaRetryAfter)
+		}
+		// a spent network still reaches its own store's holder, on a direct path alone (§20.6; QD-1573): relays stay
+		// refused, as CreateContract refuses its relayed contracts, and the ticket tells the dialer so
+		directOnly = true
 	}
 
 	// 5
@@ -292,6 +300,7 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 			policyVersion:   policyVersion,
 			grant:           passed.grant,
 			backup:          0 < index,
+			directOnly:      directOnly,
 			now:             now,
 		})
 		if err != nil {

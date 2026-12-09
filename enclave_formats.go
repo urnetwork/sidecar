@@ -385,12 +385,12 @@ func (self *Sidecar) SignEnclaveSetupStatement(statement *protocol.EnclaveSetupS
 // B names, SHA-256 of B's bytes, the payload root hash, H of the keys, SHA-256 of the evidence and of the installed
 // keys. Whether signerId is one whose word members take (the incarnation's admitting Owner or Admin, the member a grant
 // accepted) is the caller's. Anything else is ErrEnclaveSetupStatementRefused.
-func VerifyEnclaveSetupStatement(signed *bridge.Signed, signerId Id, signerPublicKey ed25519.PublicKey, binding *EnclaveSetupBinding, settings *EnclaveFormatSettings) (*protocol.EnclaveSetupStatement, error) {
+func VerifyEnclaveSetupStatement(signed *bridge.Signed, signerId Id, signerPublicKey []byte, binding *EnclaveSetupBinding, settings *EnclaveFormatSettings) (*protocol.EnclaveSetupStatement, error) {
 	if signed == nil {
 		return nil, fmt.Errorf("%w: unsigned", ErrEnclaveSetupStatementRefused)
 	}
 	if err := bridge.VerifySigned(signed, EnclaveSetupStatementPurpose, bridge.SignedType_SIGNED_ENCLAVE_SETUP,
-		bridge.SignedKeyAlgEd25519, signerPublicKey); err != nil {
+		bridge.SignedKeyAlgSigning, signerPublicKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveSetupStatementRefused, err)
 	}
 	if !bytes.Equal(signed.GetSignerId(), signerId.Bytes()) {

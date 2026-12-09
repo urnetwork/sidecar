@@ -293,7 +293,7 @@ func checkSocketClaim(claimBytes []byte, identity *SubprotocolPeerIdentity, targ
 	if err := proto.Unmarshal(claimBytes, signed); err != nil {
 		return errClaim
 	}
-	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey)
+	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey)
 	if err != nil {
 		return errClaim
 	}
