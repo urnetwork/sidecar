@@ -282,7 +282,7 @@ func TestEnclaveGuestBootsToJoin(t *testing.T) {
 	if attested.SidecarId != world.device.sidecarId {
 		t.Errorf("the enrollment's sidecar id is not the device's")
 	}
-	identity := ed25519.NewKeyFromSeed(attested.IdentitySeed).Public().(ed25519.PublicKey)
+	identity := testConfigSigningKeyOfSeed(attested.IdentitySeed).PublicKey()
 	client := ed25519.NewKeyFromSeed(attested.ClientKeySeed).Public().(ed25519.PublicKey)
 	if !bytes.Equal(identity, answer.GetKeys().GetIdentityPublicKey()) || !bytes.Equal(client, answer.GetKeys().GetClientPublicKey()) {
 		t.Errorf("the enrollment's keys are not the ones the evidence bound")

@@ -74,7 +74,7 @@ func TestLoadTlsEdgeSettingsRefusals(t *testing.T) {
 // the root's own default, one place for api and tlsedge.
 func TestTlsEdgeSettingsChargeDefaults(t *testing.T) {
 	settings := DefaultTlsEdgeSettings()
-	if settings.ChargeBindMaxByteCount != 3*1024 || settings.ChargeKeysReloadInterval != 10*time.Minute ||
+	if settings.ChargeBindMaxByteCount != 9*1024 || settings.ChargeKeysReloadInterval != 10*time.Minute ||
 		settings.ChargeRevokedRecheckInterval != 60*time.Second || settings.ChargeRetryDelay != 1*time.Second {
 		t.Fatalf("charge settings %d, %v, %v, %v", settings.ChargeBindMaxByteCount, settings.ChargeKeysReloadInterval,
 			settings.ChargeRevokedRecheckInterval, settings.ChargeRetryDelay)

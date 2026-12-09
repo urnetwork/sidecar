@@ -117,8 +117,14 @@ func (self *urDaemonNetwork) recordExport(ctx context.Context, params *urRecordE
 	if err != nil {
 		return nil, err
 	}
+	// the reply holds every line whole, so a body past ReadBodyByteCount, which a follow job streams into its file,
+	// is written whole into its line here, never left out (RecordExported.WholeLines)
+	lines, err := exported.WholeLines()
+	if err != nil {
+		return nil, err
+	}
 	reply := &urRecordExportReply{Lines: []string{}, ReceiptsOnly: exported.ReceiptsOnly}
-	for _, line := range exported.Lines {
+	for _, line := range lines {
 		reply.Lines = append(reply.Lines, string(line))
 	}
 	return reply, nil

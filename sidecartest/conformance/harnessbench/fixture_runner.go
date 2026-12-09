@@ -53,8 +53,40 @@ func runFixturePairs(ctx context.Context, expected Provenance, controls []fixtur
 		return pairedComparison{}, err
 	}
 
-	accepted := make([]Round, 0, 2*pairedMaximumRounds)
 	request := fixtureBatchRequest{provenance: expected, firstRound: 1, roundCount: pairedInitialRounds}
+	return collectFixturePairs(ctx, request, len(taskIds), nil, source)
+}
+
+// Rechecks all retained pairs and controls before requesting the next pair. A terminal look needs no source.
+// The caller authenticates the retained rows and keeps them stable until the first request or return.
+func resumeFixturePairs(ctx context.Context, expected Provenance, controls []fixtureControlResult, retained []Round, source fixtureBatchSource) (pairedComparison, error) {
+	if err := ctx.Err(); err != nil {
+		return pairedComparison{}, err
+	}
+	taskIds := TaskIds(expected.Milestone)
+	if err := validateFixtureControls(expected, taskIds, controls); err != nil {
+		return pairedComparison{}, err
+	}
+	comparison, scoreErr := comparePaired(expected, retained)
+	if err := ctx.Err(); err != nil {
+		return pairedComparison{}, err
+	}
+	if scoreErr != nil {
+		return pairedComparison{}, fmt.Errorf("harness fixture runner: retained prefix: %w", scoreErr)
+	}
+	if comparison.nextRound == 0 {
+		return comparison, nil
+	}
+	if source == nil {
+		return pairedComparison{}, fmt.Errorf("harness fixture runner: a fixture source is required")
+	}
+	request := fixtureBatchRequest{provenance: expected, firstRound: comparison.nextRound, roundCount: 1}
+	return collectFixturePairs(ctx, request, len(taskIds), retained, source)
+}
+
+// Collects only requested pairs after an optional validated prefix, keeping the inputs of each completed look.
+func collectFixturePairs(ctx context.Context, request fixtureBatchRequest, taskCount int, retained []Round, source fixtureBatchSource) (pairedComparison, error) {
+	accepted := appendFixtureRounds(make([]Round, 0, 2*pairedMaximumRounds), retained)
 	for {
 		if err := ctx.Err(); err != nil {
 			return pairedComparison{}, err
@@ -66,21 +98,12 @@ func runFixturePairs(ctx context.Context, expected Provenance, controls []fixtur
 		if sourceErr != nil {
 			return pairedComparison{}, fmt.Errorf("harness fixture runner: source for round %d: %w", request.firstRound, sourceErr)
 		}
-		if err := validateFixtureBatch(request, batch, len(taskIds)); err != nil {
+		if err := validateFixtureBatch(request, batch, taskCount); err != nil {
 			return pairedComparison{}, err
 		}
-		for _, round := range batch {
-			round.Tasks = slices.Clone(round.Tasks)
-			for index := range round.Tasks {
-				task := &round.Tasks[index]
-				task.ChargeNanoUsd = copyFixtureObservation(task.ChargeNanoUsd)
-				task.Turns = copyFixtureObservation(task.Turns)
-				task.Elapsed = copyFixtureObservation(task.Elapsed)
-			}
-			accepted = append(accepted, round)
-		}
+		accepted = appendFixtureRounds(accepted, batch)
 
-		comparison, scoreErr := comparePaired(expected, accepted)
+		comparison, scoreErr := comparePaired(request.provenance, accepted)
 		if err := ctx.Err(); err != nil {
 			return pairedComparison{}, err
 		}
@@ -144,6 +167,21 @@ func validateFixtureBatch(request fixtureBatchRequest, batch []Round, taskCount 
 		}
 	}
 	return nil
+}
+
+// Appends independent copies of bounded rows and the observations they hold before calling the source again.
+func appendFixtureRounds(accepted []Round, rounds []Round) []Round {
+	for _, round := range rounds {
+		round.Tasks = slices.Clone(round.Tasks)
+		for index := range round.Tasks {
+			task := &round.Tasks[index]
+			task.ChargeNanoUsd = copyFixtureObservation(task.ChargeNanoUsd)
+			task.Turns = copyFixtureObservation(task.Turns)
+			task.Elapsed = copyFixtureObservation(task.Elapsed)
+		}
+		accepted = append(accepted, round)
+	}
+	return accepted
 }
 
 // Keeps absence distinct from a measured zero while giving the runner its own observation.

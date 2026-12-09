@@ -32,6 +32,15 @@
 // a loaded state of, SidecarNetwork answers which of them holds a sidecar's row, and AddInstallCallback's callbacks
 // run after each new snapshot is installed, so a follower woken by one reads the new state and never the one before.
 //
+// A network whose log lives in a local store, Community's (D-ACL-26, owner decision 816), has no log at api: its source
+// answers ErrAclGateLocalStore, which it gives only on api's definitive marker and the tier fact both (acl_gate_source.go,
+// acl_gate_api_source.go), and State then reports AclGateLocalStore with no snapshot, which a gate answers on membership
+// alone. The cache keeps no log or rows of it and asks for no load on a check: the poll asks again, so an upgrade's
+// adoption, which gives the network a log at api, replaces the status with a loaded state within PollInterval or at
+// the {acl_}v event of its first entry. A loaded network the source then calls local (a downgrade's grace ending, or a
+// gate outside evs and gkm in one, question storage-plan-gates-in-grace) drops its state and keeps its pin, so a later
+// adoption loads no lower. evs's and gkm's sources never answer local: they judge api's last state alone (§8.9).
+//
 // Close stops the poll and the loads and starts no load after; CloseAndWait also waits for every goroutine the cache
 // started, the poll and each network's loader, so nothing the cache calls (OnLoad, an install callback, the source)
 // runs once it returns. An owner that tears down what those touch, a test's world among them, waits there first.
@@ -65,7 +74,16 @@ const (
 	AclGateNotLoaded
 	// A verified state is loaded.
 	AclGateLoaded
+	// The network keeps its log in a local store, Community's (D-ACL-26): api holds no log of it, so a gate checks only
+	// that both ends are its clients, every check that is no policy still standing. Re-polled, and replaced by a loaded
+	// state once an adoption gives the network a log at api.
+	AclGateLocalStore
 )
+
+// What an AclGateSource answers for a network whose log lives in a local store, Community's (D-ACL-26): api's
+// definitive local_store marker, confirmed by the tier fact. Never a failure of the load: AclGateCache reports the
+// network AclGateLocalStore.
+var ErrAclGateLocalStore = errors.New("acl gate: the network's log is in a local store")
 
 // One network's verified state at one position, immutable.
 type AclGateSnapshot struct {
@@ -95,6 +113,8 @@ type aclGateNetwork struct {
 	snapshot  atomic.Pointer[AclGateSnapshot]
 	// the cache's epoch when a gate last read it, for the least-recently-read eviction
 	lastRead atomic.Uint64
+	// the source's last load answered ErrAclGateLocalStore and no state is installed since (AclGateLocalStore)
+	local atomic.Bool
 
 	stateLock sync.Mutex
 	// a load is running, and the network's loader owns log and byteCount until it stops
@@ -209,13 +229,17 @@ func (self *AclGateCache) State(networkId Id) (*AclGateSnapshot, AclGateStatus) 
 	network.lastRead.Store(self.epoch.Load())
 	snapshot := network.snapshot.Load()
 	if snapshot == nil {
+		if network.local.Load() {
+			return nil, AclGateLocalStore
+		}
 		return nil, AclGateNotLoaded
 	}
 	return snapshot, AclGateLoaded
 }
 
 // Returns the verified snapshot or queues a load and returns nil. Requests
-// requeue evicted networks and failed first loads because the periodic poll refreshes loaded networks only.
+// requeue evicted networks and failed first loads because the periodic poll refreshes loaded networks only. A network
+// the cache holds as a local store queues nothing: the poll asks for it again, so a request on it costs no load.
 func RequestAclGateSnapshot(source AclContractStateSource, networkId Id) *AclGateSnapshot {
 	if source == nil {
 		return nil
@@ -224,7 +248,9 @@ func RequestAclGateSnapshot(source AclContractStateSource, networkId Id) *AclGat
 	if status == AclGateLoaded && snapshot != nil {
 		return snapshot
 	}
-	source.Changed(networkId)
+	if status != AclGateLocalStore {
+		source.Changed(networkId)
+	}
 	return nil
 }
 
@@ -234,10 +260,11 @@ func (self *AclGateCache) Changed(networkId Id) {
 	self.trigger(self.track(networkId))
 }
 
-// Loads every network that holds a log again, as a resubscription asks: whatever was published in the gap is gone.
+// Loads every network that holds a log again, and every network held as a local store, as a resubscription asks:
+// whatever was published in the gap is gone, an adoption's first entry included.
 func (self *AclGateCache) Resync() {
 	for _, network := range *self.networks.Load() {
-		if network.snapshot.Load() != nil {
+		if network.snapshot.Load() != nil || network.local.Load() {
 			self.trigger(network)
 		}
 	}
@@ -408,10 +435,18 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 	log := network.log
 	if log == nil {
 		genesis, err := self.source.Genesis(ctx, networkId)
+		if errors.Is(err, ErrAclGateLocalStore) {
+			self.markLocal(network)
+			return nil
+		}
 		if err != nil {
 			return self.loadFailed(networkId, "genesis", err)
 		}
 		entries, err := self.source.Entries(ctx, networkId, nil)
+		if errors.Is(err, ErrAclGateLocalStore) {
+			self.markLocal(network)
+			return nil
+		}
 		if err != nil {
 			return self.loadFailed(networkId, "entries", err)
 		}
@@ -435,6 +470,10 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 		self.unloadedCount.Add(-1)
 	} else {
 		entries, err := self.source.Entries(ctx, networkId, log.Pin())
+		if errors.Is(err, ErrAclGateLocalStore) {
+			self.markLocal(network)
+			return nil
+		}
 		if err != nil {
 			return self.loadFailed(networkId, "entries", err)
 		}
@@ -489,6 +528,8 @@ func (self *AclGateCache) install(network *aclGateNetwork, state *ConfigState) e
 	snapshot := &AclGateSnapshot{Pin: pin, Config: state, Acl: acl}
 	testHookBarrier("acl_gate.install.before", barrierKey)
 	network.snapshot.Store(snapshot)
+	// an adoption's state replaces the local status; State reads the snapshot first, so no check sees neither
+	network.local.Store(false)
 	testHookBarrier("acl_gate.install", barrierKey)
 	func() {
 		network.stateLock.Lock()
@@ -501,6 +542,29 @@ func (self *AclGateCache) install(network *aclGateNetwork, state *ConfigState) e
 		installCallback.callback(network.networkId, snapshot)
 	}
 	return nil
+}
+
+// Holds the network as a local store (AclGateLocalStore): its loaded state, log and rows dropped, its sidecars out of
+// the index, and its pin kept as the floor a later adoption may not land below. Runs on the network's loader.
+func (self *AclGateCache) markLocal(network *aclGateNetwork) {
+	func() {
+		network.stateLock.Lock()
+		defer network.stateLock.Unlock()
+		if snapshot := network.snapshot.Load(); snapshot != nil {
+			network.floor = snapshot.Pin
+		}
+		if network.log != nil {
+			self.byteTotal.Add(-network.byteCount)
+			network.log = nil
+			network.byteCount = 0
+			self.unloadedCount.Add(1)
+		}
+		network.snapshot.Store(nil)
+	}()
+	self.sidecars.remove(network.networkId)
+	if !network.local.Swap(true) {
+		self.log.Infof("[acl_gate]%s keeps its log in a local store: gates check membership alone", network.networkId)
+	}
 }
 
 // A load that read nothing usable, the old state kept: err, logged and counted.
