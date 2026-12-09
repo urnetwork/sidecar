@@ -176,8 +176,7 @@ func TestStoreHandleMemberReplicaFollowsTheStore(t *testing.T) {
 	hostedGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
 	api := storeHandleTestGkm(t, StorageEndpoint{Url: "https://gkm.example", Transport: hostedGkm, Token: test.tokens.token})
 	replica := &MemberReplica{running: &Sidecar{log: NewNoopLogger()}}
-	replica.storeEvs.Store(test.client)
-	replica.storeGkm.Store(api)
+	replica.keepStoreClients(replica.storeMovesHeard(), api, test.client)
 
 	islandEvs := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusOK)}
 	islandGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
@@ -209,8 +208,76 @@ func TestStoreHandleMemberReplicaFollowsTheStore(t *testing.T) {
 	if storeHandleTestMinted(test.tokens) != minted {
 		t.Fatal("a token was minted for the island")
 	}
-	if moves := replica.storeMoves.Load(); moves != 2 {
+	if moves := replica.storeMovesHeard(); moves != 2 {
 		t.Fatalf("%d moves heard, not 2", moves)
+	}
+}
+
+// A move the listener hears while the replica's clients are built finds them unbuilt: each takes the newest store it
+// heard that this device can reach once kept, a store it cannot reach heard after that leaving them there, and a move
+// heard before the build counts for nothing, since the clients took their endpoints after it.
+func TestStoreHandleMemberReplicaTakesAMoveHeardWhileBuilt(t *testing.T) {
+	test := newEvsTestClient(t, storeHandleTestStatus(http.StatusOK), newEvsTestStore(t))
+	hostedGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
+	api := storeHandleTestGkm(t, StorageEndpoint{Url: "https://gkm.example", Transport: hostedGkm, Token: test.tokens.token})
+	replica := &MemberReplica{running: &Sidecar{log: NewNoopLogger()}}
+	holder := evsTestId("holder")
+	islandHandle := func(evs *storeHandleTestTransport, gkm *storeHandleTestTransport) *StorageStoreHandle {
+		return &StorageStoreHandle{
+			ref: StorageStoreRef{Mode: StorageModeIsland, HolderId: &holder},
+			evs: StorageEndpoint{Url: storeHandleTestIslandUrl, Transport: evs, PeerAuthenticated: true},
+			gkm: StorageEndpoint{Url: storeHandleTestIslandUrl, Transport: gkm, PeerAuthenticated: true},
+		}
+	}
+
+	// heard before the build: the clients' args already named it, so keeping them swaps nothing
+	earlierEvs := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusOK)}
+	earlierGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
+	replica.storeMoved(islandHandle(earlierEvs, earlierGkm))
+	moves := replica.storeMovesHeard()
+	// heard while the clients were built: neither is kept yet, so neither moves
+	islandEvs := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusOK)}
+	islandGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
+	replica.storeMoved(islandHandle(islandEvs, islandGkm))
+	replica.storeMoved(unreachableStoreHandle(StorageStoreRef{Mode: StorageModeNetwork}, nil))
+	replica.keepStoreClients(moves, api, nil)
+	replica.keepStoreClients(moves, nil, test.client)
+
+	minted := storeHandleTestMinted(test.tokens)
+	if err := test.client.http.callMessage(context.Background(), storeHandleTestReadCall(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := api.ReaderKey(context.Background(), evsTestId("sidecar")); err != nil || key != nil {
+		t.Fatalf("island gkm read: %v, %v", key, err)
+	}
+	for name, transport := range map[string]*storeHandleTestTransport{"evs": islandEvs, "gkm": islandGkm} {
+		if auth, urls := transport.seen(); len(auth) != 1 || auth[0] != "" || urls[0] != storeHandleTestIslandUrl {
+			t.Fatalf("the island's %s was sent %q to %q", name, auth, urls)
+		}
+	}
+	for name, transport := range map[string]*storeHandleTestTransport{"hosted gkm": hostedGkm, "earlier evs": earlierEvs, "earlier gkm": earlierGkm} {
+		if auth, _ := transport.seen(); len(auth) != 0 {
+			t.Fatalf("%s was sent %q after the move", name, auth)
+		}
+	}
+	if storeHandleTestMinted(test.tokens) != minted {
+		t.Fatal("a token was minted for the island")
+	}
+
+	// built with no move heard meanwhile: the clients stay on the store their args named
+	fresh := &MemberReplica{running: &Sidecar{log: NewNoopLogger()}}
+	fresh.storeMoved(islandHandle(earlierEvs, earlierGkm))
+	freshGkm := &storeHandleTestTransport{handler: storeHandleTestStatus(http.StatusNotFound)}
+	freshApi := storeHandleTestGkm(t, StorageEndpoint{Url: "https://gkm.example", Transport: freshGkm, Token: test.tokens.token})
+	fresh.keepStoreClients(fresh.storeMovesHeard(), freshApi, nil)
+	if _, err := freshApi.ReaderKey(context.Background(), evsTestId("sidecar")); err != nil {
+		t.Fatal(err)
+	}
+	if auth, _ := freshGkm.seen(); len(auth) != 1 || auth[0] != "Bearer "+evsTestServiceToken {
+		t.Fatalf("the api built after the move was sent %q", auth)
+	}
+	if auth, _ := earlierGkm.seen(); len(auth) != 0 {
+		t.Fatalf("a move heard before the build swapped the api: %q", auth)
 	}
 }
 
