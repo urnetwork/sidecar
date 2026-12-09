@@ -240,6 +240,7 @@ identity_keys.go
 identity_pending.go
 identity_readonly.go
 identity_recover.go
+identity_remove_api.go
 identity_revoke_device.go
 identity_revoke_plan.go
 identity_revoke_self.go
