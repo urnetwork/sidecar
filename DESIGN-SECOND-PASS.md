@@ -43,7 +43,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 7 | [ur.io/cli: "Secrets stay secret"](#7-uriocli-secrets-stay-secret-ui-47) | UI-47 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 6, whose human-only input and redaction it names | decided |
 | 8 | [Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`](#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | CO-77, CO-81, CO-79 | 2026-12-07 | DESIGN-COMPUTE.md: a new §38, 32 edits across the front matter, §2, §7, §8, §15, §18 to §20 and the registers, and 3 to Appendix K; DESIGN.md: 10 edits to §4.10, §5.8, §16.7 and §16.16; DESIGN-UI.md: 3 edits, and the site mockup's install box; INTEGRATION.md section 10: INST-1 to INST-27, with SITE-7's change for the install box's `ur setup`; its notes in research_notes/Getting started with ur install/. It folds in after entry 6, changes no earlier owner position, and records the owner's answers (CO-79) | decided |
 | 9 | [Files: names indexed, mentions linked, and `open`](#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | CO-78, UI-48, CO-80 | 2026-12-07 | DESIGN-COMPUTE.md: a new §39, 57 edits across the front matter, §2, §7, §15, §18 to §20, §24, §32, §33, §36, §37 and the registers, and 3 to Appendix K; DESIGN.md: 11 edits to §11.14, §16.5, §16.7, §16.10 and §18.5; RECORD.md: 7 edits to section 6.4's bodies and section 7's search text; DESIGN-UI.md: 8 edits; INTEGRATION.md section 10: FILE-1 to FILE-11 and OPEN-1 to OPEN-11. It folds in after entry 8, changes no earlier owner position, and records the owner's answers to its two questions (CO-80) | decided |
-| 10 | [TEE inference at launch: Partner P, and Chutes paid in USDC](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85) | CO-82, CO-84, CO-85, CO-83 | 2026-12-07 | DESIGN-COMPUTE.md: 155 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83) and CO-85 | decided; blocks the current build: built before the merge |
+| 10 | [TEE inference at launch: Partner P, and Chutes paid in gamma](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-gamma-co-82-co-84-co-85-co-97) | CO-82, CO-84, CO-85, CO-83, CO-97 | 2026-12-07, amended 2026-12-08 | DESIGN-COMPUTE.md: 159 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83), CO-85, and CO-97, which pays Chutes in gamma, as every Bittensor provider, with USDC a fallback once Chutes confirms it in writing | decided; blocks the current build: built before the merge |
 | 11 | [Burner mail: email-security records checked, with tap to fix](#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | CO-86, UI-49, CO-88, CO-87 | 2026-12-08 | DESIGN.md: a new §15.9.1, and 90 edits across the front matter, §2, §5, §7, §12 to §15, §18, §19, §22 and Appendices A, B and E; DESIGN-COMPUTE.md: 4 edits to the owner statements and Appendices D and F, and 2 rows to Appendix K; DESIGN-UI.md: 7 edits, among them B21, B22, TM10 and TM11; INTEGRATION.md section 10: MAILDNS-1 to MAILDNS-23; its notes in research_notes/Burner mail security records and checks/. It folds in after entry 10, changes two earlier owner positions, both accepted by the owner, records the owner's answers to its four questions (CO-87), and designs "Manage for me" for a Team's DMARC (CO-88) | decided |
 | 12 | [Model picker: recommended combinations with N× tags](#12-model-picker-recommended-combinations-with-n-tags-co-89-ui-50-co-90-co-91-co-92) | CO-89, UI-50, CO-90, CO-91, CO-92 | 2026-12-08 | DESIGN-COMPUTE.md: a new §40, 50 edits across the front matter, §2, §5 to §7, §15, §16, §18, §19, §30, §31 and Appendices A to I, and a row to Appendix K; DESIGN-UI.md: 17 edits, T4 rewritten as the picker, T47 to T49, CN18 and the CLI page's numbers among them; the CLI page's mock, FOCUS-SITE-HANDOFF.md, CONSOLE-HANDOFF.md, README.md and design/pitch6.html: the projected number, its local worker marked local and free, and "Fewer deviations" without one; INTEGRATION.md section 10: PICK-1 to PICK-18, with BOT-11's "also" and SITE-7 changed. It folds in after entry 11, changes two earlier owner positions, one by the owner's answers and one as the designer reads them, records the owner's answers to its six questions (CO-90), among them the projection's number on ur.io/cli, and puts the device's own local model in every listing, marked "Local · free" (CO-92) | decided |
 
@@ -17308,7 +17308,7 @@ SITE-7 changed a hold, its surfaces and its sources with them, for the install b
 joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
 OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests.
 
-## 10. TEE inference at launch: Partner P, and Chutes paid in USDC (CO-82, CO-84, CO-85)
+## 10. TEE inference at launch: Partner P, and Chutes paid in gamma (CO-82, CO-84, CO-85, CO-97)
 
 ### The owner's words
 
@@ -17316,20 +17316,22 @@ OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests.
 
 > CO-84: "can we add chutes also for lajunch?" (2026-12-07)
 
-> CO-85: "we can pay chutes with usdc. unblock it" (2026-12-07). It supersedes CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes.
+> CO-85: "we can pay chutes with usdc. unblock it" (2026-12-07). It supersedes CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes, and CO-97 supersedes its USDC-first route in turn, keeping USDC as the fallback.
 
 > CO-83: Asked how the public design should name the partner, the owner chose "Codename for now (Recommended)": "Add the provider, its gate and the gamma exception now under a neutral name such as "TEE partner P", so work starts in parallel. The real name goes in once they agree to be named." Then, asked this entry's questions one at a time: Q-TEEP-1, whether Partner P's gate waits for the external audit of §5 and §6.6, "Launch now, audit after (Recommended)"; Q-TEEP-2, whether its models launch at AP if its evidence proves only its base image, "Yes, launch at AP (Recommended)"; Q-TEEP-3, whether its models launch if it won't agree to be named by launch, "No, naming is required (Recommended)"; then, asked for CO-84 "To add Chutes' TEE models at launch, how should we pay them?", Q-TEEP-4, "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch.", over "Pay directly, gamma later", a dated exception like Cathedral's; then, asked "Entry 10 question 1 of 2. Every other second-pass entry is built after the current design lands. For Partner P's models to make launch, entry 10 has to be built before the merge, with the current build: the encrypted TEE path, attestation checks and Partner P's adapter move from milestone M15 to M12b. Is that OK?", Q-TEEP-9, "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs."; and, asked "Entry 10 question 2 of 2. Your earlier rule (Q-CPHASE-1) is that nothing gets built for a provider until it commits in writing, so no work is stranded if one declines. Chutes hasn't committed: it needs SN64 to turn on gamma and a signed agreement. Should Chutes' adapter be built now, alongside Partner P's?", Q-TEEP-10, "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits."; then, asked "Question 1 of 4. Launch (version 0) is set to wait until at least one TEE model provider passes its live test. Chutes is blocked on gamma. [Partner P] needs about 2.5 to 3.5 months of build by the design's estimates, counted from their answers. If neither is ready when the rest of the build is ready to merge, what should give?", Q-TEEP-11, "Launch waits for a TEE provider": "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months."; and, asked "Question 3 of 5. Chutes is now paid in USDC, so gamma no longer blocks it. Its terms still say standalone resale needs a written agreement (their §9.3), and our gate also asks for notice before suspension and an agreed rate on their evidence endpoint. Does Chutes still need that signed agreement before its models reach people?", Q-TEEP-13, "No, launch under their public terms": "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor.", over "Yes, keep the agreement (Recommended)" (2026-12-07)
 
-Drafted 2026-12-07 and decided the same day: the owner answered each of the eight questions put to it (CO-83), CO-84's about Chutes among them, and then unblocked Chutes, paid in USDC (CO-85). It is the first entry built before the merge rather than after it, as the owner agreed (Q-TEEP-9; When it lands, below): in HANDOFF.md section 11's words, it blocks the current build, since the launch can't go without it. Its fold into the documents keeps its place, after entry 9.
+> CO-97: Asked "Entry 10 (TEE inference at launch) pays Chutes in USDC, from your "we can pay chutes with usdc. unblock it". Chutes' own pages now say gamma went live on Chutes on 2026-11-27, and they list Stripe (cards and crypto), TAO, alpha and gamma, but never name USDC. The original design paid providers in gamma from the compute balance (CO-32). How should sidecar pay Chutes?", the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (2026-12-08). It supersedes CO-85's USDC-first route for Chutes, keeping USDC as the fallback.
+
+Drafted 2026-12-07 and decided the same day: the owner answered each of the eight questions put to it (CO-83), CO-84's about Chutes among them, and then unblocked Chutes, paid in USDC (CO-85). Amended 2026-12-08: Chutes' own pages had said since 2026-11-27 that gamma is live on Chutes, so the owner moved Chutes back to gamma, as every Bittensor provider is paid, and kept USDC as a fallback, used only if Chutes confirms it in writing (CO-97). It is the first entry built before the merge rather than after it, as the owner agreed (Q-TEEP-9; When it lands, below): in HANDOFF.md section 11's words, it blocks the current build, since the launch can't go without it. Its fold into the documents keeps its place, after entry 9.
 
 **The partner's name.** At the owner's choice (CO-83) its name is withheld until it agrees to be named: this document calls it Partner P, its adapter id `partner-p`, its gate `G-PROV-partner-p`, its binding scheme `partner-p-e2e-v1` and its disclosure `inference:partner-p`, and URnetwork's private notes hold its name. One rename swaps "Partner P" and `partner-p` for its name and slug everywhere this entry reaches. No person ever sees the codename: Partner P's models reach no one before it agrees to be named (Q-TEEP-3), and the production policy refuses a codename (D-TEEP-7).
 
 ### Summary
 
-Launch is version 0, released at the merge, and version 0 waits for one provider of models in verified hardware (INTEGRATION.md 10.9, decision 7). Under CO-32 none could come: Chutes, the one TEE provider, waited for SN64's gamma. The owner unblocked two. Partner P, a TEE inference provider with no Bittensor subnet, is paid directly in US dollars (CO-82), and Chutes in USDC through its own account (CO-85), each by a path whose usage URnetwork checks request by request (E5d). Neither exception is dated, as Cathedral's is. Launch holds until one of them passes its gate (Q-TEEP-11), and Chutes, whose gate needs only a USDC account and checks URnetwork runs itself, may well be first.
-Its gate, G-PROV-partner-p, is E1 to E4, E5d, E6 and E7, its evidence host open to URnetwork's tunnel, §18's vectors recorded from its staging endpoint, and its written agreement to be named in the catalog and its disclosure, since an honest disclosure names who can read what (CO-33, Q-TEEP-3). Its models launch at AP if its evidence proves only its base image, the label and the disclosure saying its own code is inside the boundary (Q-TEEP-2), and at A1 if its measurements cover the code that reads the plaintext. They don't wait for the external audit of the attestation code, which follows the merge as sidecar's own audit does; until it passes, the disclosure says it is pending (Q-TEEP-1). Chutes follows the same rule on the audit (Q-TEEP-5), and its gate needs no signed agreement: the owner took its public terms, read as embedding, with the risks that brings (Q-TEEP-13).
-§6.6's TEE path, written for Chutes, serves any TEE provider: each provider's endpoints, headers, envelope and binding scheme come from its line in the signed policy, and Chutes is its first instance. A TEE request goes only to the TEE route the policy pins, sealed to a key that verified evidence binds. The TEE path and §5's GPU check, through NRAS first, move from M15 to M12b with Chutes' adapter, and Partner P's adapter joins them there, so all are ready for the merge, as the owner agreed (Q-TEEP-9, Q-TEEP-10). Chutes joins once its gate passes, its USDC account and the gate's technical checks (Q-TEEP-4, Q-TEEP-13). Beacon nonces move to M12b too, since Chutes' evidence endpoint has no agreed rate (Q-TEEP-14).
-Every fact the design needs from Partner P is a wait with a date and a default (Appendix K's K-104 to K-110), one per area of the questionnaire URnetwork sent it, so nothing else waits on its answers. The audit after the merge (K-111) and Chutes' USDC account (K-112) are waits too.
+Launch is version 0, released at the merge, and version 0 waits for one provider of models in verified hardware (INTEGRATION.md 10.9, decision 7). Under CO-32 none could come: Chutes, the one TEE provider, waited for SN64's gamma. The owner unblocked two. Partner P, a TEE inference provider with no Bittensor subnet, is paid directly in US dollars (CO-82), by a path whose usage URnetwork checks request by request (E5d), an exception not dated, as Cathedral's is. Chutes was first paid in USDC through its own account (CO-85); then gamma went live on Chutes, by its statement of 2026-11-27, and the owner moved it back to gamma (CO-97): it is paid from the compute balance as every Bittensor provider is (E5, §10), and USDC is a fallback, used only if Chutes confirms in writing that it takes it (K-112). Launch holds until one of them passes its gate (Q-TEEP-11), and Chutes, whose gate needs only its gamma service and checks URnetwork runs itself, may well be first.
+Its gate, G-PROV-partner-p, is E1 to E4, E5d, E6 and E7, its evidence host open to URnetwork's tunnel, §18's vectors recorded from its staging endpoint, and its written agreement to be named in the catalog and its disclosure, since an honest disclosure names who can read what (CO-33, Q-TEEP-3). Its models launch at AP if its evidence proves only its base image, the label and the disclosure saying its own code is inside the boundary (Q-TEEP-2), and at A1 if its measurements cover the code that reads the plaintext. They don't wait for the external audit of the attestation code, which follows the merge as sidecar's own audit does; until it passes, the disclosure says it is pending (Q-TEEP-1). Chutes follows the same rule on the audit (Q-TEEP-5), and its gate needs no signed agreement: the owner took its public terms, read as embedding, with the risks that brings (Q-TEEP-13). Paying it in gamma doesn't change that (CO-97).
+§6.6's TEE path, written for Chutes, serves any TEE provider: each provider's endpoints, headers, envelope and binding scheme come from its line in the signed policy, and Chutes is its first instance. A TEE request goes only to the TEE route the policy pins, sealed to a key that verified evidence binds. The TEE path and §5's GPU check, through NRAS first, move from M15 to M12b with Chutes' adapter, and Partner P's adapter joins them there, so all are ready for the merge, as the owner agreed (Q-TEEP-9, Q-TEEP-10). Chutes joins once its gate passes: gamma that pays its TEE routes, and the gate's technical checks (Q-TEEP-4, Q-TEEP-13). Beacon nonces move to M12b too, since Chutes' evidence endpoint has no agreed rate (Q-TEEP-14).
+Every fact the design needs from Partner P is a wait with a date and a default (Appendix K's K-104 to K-110), one per area of the questionnaire URnetwork sent it, so nothing else waits on its answers. The audit after the merge (K-111) and Chutes' written word on taking USDC, its fallback (K-112), are waits too.
 
 ### When it lands
 
@@ -17378,7 +17380,7 @@ and for CO-72 to CO-81 2026-12-07, in the order given.
 with:
 
 ```text
-and for CO-72 to CO-85 2026-12-07, in the order given.
+and for CO-72 to CO-85 2026-12-07, in the order given. CO-97 is dated 2026-12-08.
 ```
 
 4. **Owner statements, the table** (entry 8's text). After the row that starts `` | CO-81 | "we also need `ur doctor` that fixes ``, add:
@@ -17386,8 +17388,9 @@ and for CO-72 to CO-85 2026-12-07, in the order given.
 ```text
 | CO-82 | "I also want to give a partner called [Partner P] the ability to get their tee models ready in time for our launch. What questions do we have for them to help them get ready?" Restated the same day: "… What questions do we have for them to help them get ready and integrated?" Then, on learning that the design drops from launch any provider without gamma (CO-32): "[Partner P] doesn't have a subnet so drop the gamma requirement for them" (2026-12-07; the partner's name withheld at the owner's choice, CO-83) | §4.1 to §4.11; Appendix K; §2.3 to §2.5, §2.8, §3.2, §5.3 to §5.8, §6.3, §6.6, §6.7, §6.12, §9.4, §9.6, §10.1, §10.3 to §10.5, §10.7, §10.10, §10.11, §10.14, §14, §18, §19, §34.5; Appendices A to I |
 | CO-83 | Asked how the public design should name the partner, the owner chose "Codename for now (Recommended)": "Add the provider, its gate and the gamma exception now under a neutral name such as "TEE partner P", so work starts in parallel. The real name goes in once they agree to be named." Then, asked entry 10's questions one at a time: Q-TEEP-1 "Launch now, audit after (Recommended)"; Q-TEEP-2 "Yes, launch at AP (Recommended)"; Q-TEEP-3 "No, naming is required (Recommended)"; then, asked for CO-84 "To add Chutes' TEE models at launch, how should we pay them?", Q-TEEP-4 "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch.", over "Pay directly, gamma later", a dated exception like Cathedral's; then, asked "Entry 10 question 1 of 2. Every other second-pass entry is built after the current design lands. For Partner P's models to make launch, entry 10 has to be built before the merge, with the current build: the encrypted TEE path, attestation checks and Partner P's adapter move from milestone M15 to M12b. Is that OK?", Q-TEEP-9, "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs."; and, asked "Entry 10 question 2 of 2. Your earlier rule (Q-CPHASE-1) is that nothing gets built for a provider until it commits in writing, so no work is stranded if one declines. Chutes hasn't committed: it needs SN64 to turn on gamma and a signed agreement. Should Chutes' adapter be built now, alongside Partner P's?", Q-TEEP-10, "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits."; then, asked "Question 1 of 4. Launch (version 0) is set to wait until at least one TEE model provider passes its live test. Chutes is blocked on gamma. [Partner P] needs about 2.5 to 3.5 months of build by the design's estimates, counted from their answers. If neither is ready when the rest of the build is ready to merge, what should give?", Q-TEEP-11, "Launch waits for a TEE provider": "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months."; and, asked "Question 3 of 5. Chutes is now paid in USDC, so gamma no longer blocks it. Its terms still say standalone resale needs a written agreement (their §9.3), and our gate also asks for notice before suspension and an agreed rate on their evidence endpoint. Does Chutes still need that signed agreement before its models reach people?", Q-TEEP-13, "No, launch under their public terms": "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor.", over "Yes, keep the agreement (Recommended)" (2026-12-07) | the questions named; §2.8, §4.3, §4.4, §4.7, §4.10, §4.11, §5.4, §5.6, §6.3, §19.1 to §19.3, §19.9, §19.10; Appendices B, F, G, H and I |
-| CO-84 | "can we add chutes also for lajunch?" (2026-12-07) | §4.4, §4.7, §4.9, §4.10, §6.6, §10.10, §19.1 to §19.4, §19.9, §19.10; Appendices A, B, F, G, H and K |
-| CO-85 | "we can pay chutes with usdc. unblock it" (2026-12-07), superseding CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes | §4.2 to §4.4, §4.7, §4.9 to §4.11, §10.1, §10.3, §10.5, §10.7, §10.10, §10.11, §19.2, §19.3, §19.6, §19.8 to §19.10; Appendices A to C, F to H and K |
+| CO-84 | "can we add chutes also for lajunch?" (2026-12-07) | §4.4, §4.7, §4.9, §4.10, §6.3, §6.6, §10.10, §19.1 to §19.4, §19.9, §19.10; Appendices A, B, F, G, H and K |
+| CO-85 | "we can pay chutes with usdc. unblock it" (2026-12-07), superseding CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes; since CO-97, USDC is Chutes' fallback alone | §4.2 to §4.4, §4.8 to §4.10, §10.3, §10.10, §10.11, §19.4, §19.6; Appendices B and F to I |
+| CO-97 | Asked "Entry 10 (TEE inference at launch) pays Chutes in USDC, from your "we can pay chutes with usdc. unblock it". Chutes' own pages now say gamma went live on Chutes on 2026-11-27, and they list Stripe (cards and crypto), TAO, alpha and gamma, but never name USDC. The original design paid providers in gamma from the compute balance (CO-32). How should sidecar pay Chutes?", the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (2026-12-08), superseding CO-85's USDC-first route for Chutes | §2.8, §4.2 to §4.4, §4.7 to §4.10, §10.1 to §10.3, §10.5, §10.6, §10.10, §10.11, §19.1 to §19.4, §19.6, §19.8 to §19.10; Appendices A to F, H, I and K |
 ```
 
 5. **How to read, Codes** (entry 9's text). Replace:
@@ -17478,7 +17481,7 @@ and on the TEE path the provider's code inside the boundary, Chutes' or Partner 
 
 ```text
 
-A second TEE provider (CO-82) adds nothing to these lists. A call to Partner P's models shows URnetwork's servers what a Chutes call shows (compute-1), and paying it directly adds URnetwork's own top-ups and the reads of its account's balance, which name no person, network or request (compute-7).
+A second TEE provider (CO-82) adds nothing to these lists. A call to Partner P's models shows URnetwork's servers what a Chutes call shows (compute-1), and paying it directly adds URnetwork's own top-ups and the reads of its account's balance, which name no person, network or request (compute-7). Chutes, paid in gamma since CO-97, adds what every gamma provider does: URnetwork's mints and spends, public on chain under its own hotkey, and the reads of its balance there, none naming a person, network or request (compute-7).
 ```
 
 13. **§2.8, the disclosures' table.** After the row that starts `` | `inference:chutes` | ``, add:
@@ -17597,7 +17600,7 @@ How the device checks the evidence is §5; how URnetwork pays is §10. The full 
 with:
 
 ```text
-| R-PROV-4 | The provider accepts Gamma, but a provider the owner excepts by name, which URnetwork pays directly by a path whose usage it checks request by request (E5d) | CO-10; CO-82, CO-85 |
+| R-PROV-4 | The provider accepts Gamma, but a provider the owner excepts by name, which URnetwork pays directly by a path whose usage it checks request by request (E5d): Partner P, and Chutes in its USDC fallback alone | CO-10; CO-82; CO-85, CO-97 |
 ```
 
 21. **§4.2, after R-PROV-7.** After the row that starts `| R-PROV-7 |`, add:
@@ -17607,7 +17610,7 @@ with:
 | R-TEEP-2 | URnetwork knows what to ask Partner P, and asks it, so that it gets ready and integrated | CO-82: "What questions do we have for them to help them get ready and integrated?" |
 | R-TEEP-3 | Partner P is not held to gamma: it has no subnet | CO-82: "[Partner P] doesn't have a subnet so drop the gamma requirement for them" |
 | R-TEEP-4 | The design names Partner P by a codename until it agrees to be named, and by its name from then | CO-83: "Codename for now (Recommended)" |
-| R-TEEP-5 | Chutes' TEE models can join at launch, paid in USDC | CO-84: "can we add chutes also for lajunch?"; CO-85: "we can pay chutes with usdc. unblock it" |
+| R-TEEP-5 | Chutes' TEE models can join at launch, paid in gamma, as every Bittensor provider is, with USDC a fallback used only if Chutes confirms it in writing | CO-84: "can we add chutes also for lajunch?"; CO-85: "we can pay chutes with usdc. unblock it"; CO-97: "Gamma first, USDC fallback (Recommended)" |
 | R-TEEP-6 | Launch holds until a TEE provider, Partner P or Chutes, passes its gate | CO-83: "Launch waits for a TEE provider" |
 | R-TEEP-7 | Chutes' models go live under its public terms, read as embedding, with no signed agreement | CO-83: "No, launch under their public terms" |
 ```
@@ -17621,13 +17624,13 @@ A TEE provider enters the catalog when it meets every eligibility rule E1-E7, an
 with:
 
 ```text
-A TEE provider enters the catalog when it meets every eligibility rule E1-E7, or, for a provider the owner excepts from E5 by name, E1-E4, E5d, E6 and E7 (CO-82, CO-85), and carries the label A1, A2 or AP.
+A TEE provider enters the catalog when it meets every eligibility rule E1-E7, or, for a provider the owner excepts from E5 by name, E1-E4, E5d, E6 and E7 (CO-82; Chutes in its USDC fallback alone, CO-97), and carries the label A1, A2 or AP.
 ```
 
 23. **§4.3, E5d.** After the row that starts `| E5 Gamma |`, add:
 
 ```text
-| E5d Direct payment | only for a provider the owner excepts from E5 by name: Partner P, which has no Bittensor subnet, paid in US dollars (CO-82), and Chutes, whose subnet takes no gamma, paid in USDC (CO-85). URnetwork pays into its own account at the provider, by a rail whose lead time is known, as the provider's agreement or account terms fix it; the usage is checked request by request, the usage inside the ciphertext against the charge (§6.7), and reconciled against the provider's own usage records (§10.7), Partner P's answering by URnetwork's request id, `unknown`, `in progress` or `finished` with the model, tokens and charge, as N2 has it; URnetwork reads the account's balance and its statements; a prepaid balance is sized as §10.10 says, and a credit limit on invoice is no larger |
+| E5d Direct payment | only for a provider the owner excepts from E5 by name: Partner P, which has no Bittensor subnet, paid in US dollars (CO-82), and Chutes, paid in gamma since SN64 took it, but in USDC as its fallback, once Chutes confirms in writing that it takes USDC from URnetwork, and only while gamma can't pay it (CO-85, CO-97; K-112). URnetwork pays into its own account at the provider, by a rail whose lead time is known, as the provider's agreement or account terms fix it; the usage is checked request by request, the usage inside the ciphertext against the charge (§6.7), and reconciled against the provider's own usage records (§10.7), Partner P's answering by URnetwork's request id, `unknown`, `in progress` or `finished` with the model, tokens and charge, as N2 has it; URnetwork reads the account's balance and its statements; a prepaid balance is sized as §10.10 says, and a credit limit on invoice is no larger |
 ```
 
 24. **§4.3, the exception's bounds.** Replace:
@@ -17639,7 +17642,7 @@ Every surface shows the label: the catalog, the badge on each message (§7.6), t
 with:
 
 ```text
-Every surface shows the label: the catalog, the badge on each message (§7.6), the enclave card and the record. E5d replaces E5 only for a provider the owner names, Partner P and Chutes today, and neither exception is dated: Partner P has no subnet to enable, and Chutes stays on USDC unless the owner moves it to gamma (Q-TEEP-12); any other provider with a subnet whose gamma is off stays out (CO-32). For Chutes, E6 is met by its public terms, read as embedding under their §9.1, and its DPA, which applies without a signature, with no signed agreement (CO-83, Q-TEEP-13).
+Every surface shows the label: the catalog, the badge on each message (§7.6), the enclave card and the record. E5d replaces E5 only for a provider the owner names: Partner P, whose exception is not dated, since it has no subnet to enable; and Chutes, in its USDC fallback alone, since SN64 now takes gamma and Chutes meets E5 (CO-97, Q-TEEP-12); any other provider with a subnet whose gamma is off stays out (CO-32). For Chutes, E6 is met by its public terms, read as embedding under their §9.1, and its DPA, which applies without a signature, with no signed agreement, however it is paid (CO-83, Q-TEEP-13).
 ```
 
 25. **§4.4, Chutes' gamma.** Replace:
@@ -17651,7 +17654,7 @@ Every surface shows the label: the catalog, the badge on each message (§7.6), t
 with:
 
 ```text
-| **no**: SN64's flag is off and no service is published (2026-11-23, and still on 2026-12-07); paid in USDC instead (CO-85) |
+| **yes**, by Chutes' statement of 2026-11-27, "Gamma is now live on Chutes": its service document lists gamma payment signed by btauth/1, a balance endpoint and its OpenAI-compatible routes, 1 gamma crediting $1 (read 2026-12-08); SN64's flag was off at this design's check on 2026-11-23; paid in gamma, USDC its fallback (CO-97) |
 ```
 
 26. **§4.4, Chutes' terms.** Replace:
@@ -17675,7 +17678,7 @@ with:
 with:
 
 ```text
-| **AP for inference** once its gate passes, paid in USDC (E5d; CO-85) and used under its public terms (E6; CO-83):
+| **AP for inference** once its gate passes, paid in gamma (E5; CO-97), USDC only a fallback Chutes confirms in writing (E5d; K-112), and used under its public terms (E6; CO-83):
 ```
 
 28. **§4.4, Partner P's row.** After the row that starts `| **Chutes** (SN64) |`, add:
@@ -17705,7 +17708,7 @@ and any of them without gamma at launch is dropped from launch (CO-32), which to
 with:
 
 ```text
-and any of them without gamma at launch is dropped from launch (CO-32), but for the two the owner excepted: Partner P, which has no subnet (CO-82), and Chutes, paid in USDC (CO-85).
+and any of them without gamma at launch is dropped from launch (CO-32), but for Partner P, which has no subnet and which the owner excepted (CO-82); Chutes is paid in gamma, which SN64 took after this design's check (CO-97).
 ```
 
 31. **§4.4, item 2, the launch.** Replace:
@@ -17717,7 +17720,7 @@ and any of them without gamma at launch is dropped from launch (CO-32), but for 
 with:
 
 ```text
-**Chutes fails E5 and E6 today, and the owner set both aside.** SN64 has not enabled gamma, so Chutes is paid in USDC (E5d; CO-85), and resale needs a written agreement, so Chutes is used under its public terms, read as embedding (CO-83). So remote TEE inference launches with Partner P or Chutes, whichever passes its gate first, and launch holds until one does (CO-83: "Launch waits for a TEE provider");
+**Chutes now meets E5, and the owner set E6 aside.** Gamma went live on Chutes after this design's check, by its statement of 2026-11-27, so Chutes is paid in gamma, as every Bittensor provider is, and in USDC only as a fallback it confirms in writing (CO-97; CO-85 had paid it in USDC); and resale needs a written agreement, so Chutes is used under its public terms, read as embedding (CO-83). So remote TEE inference launches with Partner P or Chutes, whichever passes its gate first, and launch holds until one does (CO-83: "Launch waits for a TEE provider");
 ```
 
 32. **§4.4, item 2, a TEE floor.** Replace:
@@ -17736,7 +17739,7 @@ until Partner P or Chutes passes its gate, a person or network whose floor is a 
 
 ```text
 6. Since CO-82, **Partner P: TEE inference at launch.** A TEE inference provider with no Bittensor subnet, which the owner added so that its TEE models are ready for the launch, its name withheld until it agrees to be named (CO-83). It takes no gamma, so it is paid directly (E5d), and its gate is G-PROV-partner-p (4.7). What the design needs from it was asked in writing on 2026-12-07, in 49 questions across seven areas, each the source of a wait in Appendix K (K-104 to K-110): its platform and models; attestation (E1, E2, E4); encryption (E3); its API and capacity (E7); usage, prices and payment (E5d); its terms (E6) and its agreement to be named; and testing, a staging endpoint and sample evidence as test vectors. Its label is AP while its evidence proves only its base image, and A1 once its measurements cover the code that reads the plaintext (Q-TEEP-2, Q-TEEP-6).
-7. Since CO-85, **Chutes: paid in USDC, under its public terms.** The owner unblocked Chutes: "we can pay chutes with usdc. unblock it". It is paid in USDC through its own account (E5d), and used under its public terms, read as embedding under their §9.1, with its DPA and no signed agreement (CO-83, Q-TEEP-13). So passing its gate needs nothing from Chutes but a USDC account and the gate's technical checks (K-112), and it may well be launch's first TEE provider. What its terms don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, the owner accepted (§4.11, Appendix I).
+7. Since CO-97, **Chutes: paid in gamma, under its public terms.** The owner first unblocked Chutes in USDC: "we can pay chutes with usdc. unblock it" (CO-85). Gamma then went live on Chutes, by its statement of 2026-11-27, and the owner chose "Gamma first, USDC fallback (Recommended)" (CO-97). So Chutes is paid in gamma from the compute balance, as every Bittensor provider is (E5, §10.4): its gamma service signs requests by btauth/1 under URnetwork's hotkey and opens the account at the first spend, with no sign-up or API key (§10.10). USDC is its fallback, used only if Chutes confirms in writing that it takes USDC from URnetwork (E5d; K-112), and only while gamma can't pay it (Q-TEEP-12). Chutes is used under its public terms, read as embedding under their §9.1, with its DPA and no signed agreement (CO-83, Q-TEEP-13), however it is paid. So passing its gate needs nothing new from Chutes once a test spend shows its gamma pays its TEE routes, besides the gate's technical checks, and it may well be launch's first TEE provider. What its terms don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, the owner accepted (§4.11, Appendix I).
 ```
 
 34. **§4.5, Partner P's gaps.** After the row that starts `| The live measurement list |`, add:
@@ -17779,7 +17782,7 @@ A provider that offers inference only answers `ErrComputeNotOffered` for the VM 
 with:
 
 ```text
-A provider that offers inference only answers `ErrComputeNotOffered` for the VM calls, and the reverse. A TEE provider's device half takes its endpoints, headers, envelope and binding scheme from its line in the signed policy (§5.4), so one TEE path serves every TEE provider (§6.6, D-TEEP-3). The code's `ComputeProviderPayment` already has a method for a provider paid on an API key's account, `ComputeProviderPaymentApiKey` (sidecar/computeservice/provider.go:500-502), written for Chutes; the direct form, E5d's, is that method: US dollars for Partner P, with no netuid since it has no subnet, and USDC for Chutes.
+A provider that offers inference only answers `ErrComputeNotOffered` for the VM calls, and the reverse. A TEE provider's device half takes its endpoints, headers, envelope and binding scheme from its line in the signed policy (§5.4), so one TEE path serves every TEE provider (§6.6, D-TEEP-3). The code's `ComputeProviderPayment` already has a method for a provider paid on an API key's account, `ComputeProviderPaymentApiKey` (sidecar/computeservice/provider.go:500-502), written for Chutes while it took no gamma; the direct form, E5d's, is that method: US dollars for Partner P, with no netuid since it has no subnet, and USDC for Chutes' fallback alone, Chutes otherwise taking the gamma form, as every Bittensor provider does (§10.10).
 ```
 
 38. **§4.7, Chutes' gate: when.** Replace:
@@ -17791,7 +17794,7 @@ A provider that offers inference only answers `ErrComputeNotOffered` for the VM 
 with:
 
 ```text
-| G-PROV-chutes | M12b's entry, Chutes joining once it passes, at launch if it passes by then (CO-84, CO-85) |
+| G-PROV-chutes | M12b's entry, Chutes joining once it passes, at launch if it passes by then (CO-84, CO-97) |
 ```
 
 39. **§4.7, Chutes' gate: payment and terms.** Replace:
@@ -17803,7 +17806,7 @@ SN64 `SubnetGammaEnabled` with a published service that credits URnetwork's API-
 with:
 
 ```text
-E5d in place of E5 (CO-85): a USDC account at Chutes that credits URnetwork's top-ups, its balance readable and its usage checked request by request as the TEE path checks it (§6.7, §10.10), Chutes' taking USDC confirmed, since it is the owner's word (§19.8); E6 met by its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which applies without a signature, with no signed agreement (CO-83, Q-TEEP-13): no training on what is sent (ToS §7.3, DPA §3.3), and nothing kept past the request in end-to-end mode (Privacy §6.3); they promise no notice before suspension, no SLA and no rate for the evidence endpoint, which the owner accepted (§4.11), and no bar on any person reading what is sent, so its models stay off the `limited_use` line;
+E5, as for every Bittensor provider (CO-97): SN64's `SubnetGammaEnabled` read on chain; Chutes' service document published with its gamma payment, signed by btauth/1, and a balance endpoint; a test spend from URnetwork's test hotkey at Chutes' service hotkey credited there; and the TEE path paid from that balance, Chutes' E2E routes (`/e2e/instances`, `/e2e/invoke`) taking btauth/1 under the hotkey or an API key on the account the spend opened, since its gamma API documents only its OpenAI-compatible routes, which a TEE model never takes (D-TEEP-4); the balance readable and the usage checked request by request as the TEE path checks it (§6.7, §10.10); E5d's USDC only as the fallback, once Chutes confirms in writing that it takes USDC from URnetwork, a deposit address named and a test top-up credited (K-112, Q-TEEP-12); E6 met by its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which apply without a signature to the account a gamma spend opens as to any, with no signed agreement (CO-83, Q-TEEP-13): no training on what is sent (ToS §7.3, DPA §3.3), and nothing kept past the request in end-to-end mode (Privacy §6.3); they promise no notice before suspension, no SLA and no rate for the evidence endpoint, which the owner accepted (§4.11), and no bar on any person reading what is sent, so its models stay off the `limited_use` line;
 ```
 
 40. **§4.7, Chutes' gate: the evidence endpoint.** Replace:
@@ -17851,19 +17854,20 @@ with:
 44. **§4.8, the pass-through.** Replace:
 
 ```text
-| asked of SayGM and Chutes (Q-PROV-1 (d)) |
+| Chutes' TEE models through SayGM, paid in SN28 gamma | gamma for Chutes' models, which SN64 does not take | today SayGM's gateway and miner read each request, and only the gateway is verifiable (Q-PROV-8); an end-to-end pass-through to Chutes' encrypted invoke would keep Chutes' AP label, but SayGM has not built one and Chutes must consent to the resale | asked of SayGM and Chutes (Q-PROV-1 (d)) |
 ```
 
 with:
 
 ```text
-| asked of SayGM and Chutes (Q-PROV-1 (d)), and moot since CO-85 pays Chutes in USDC |
+| Chutes' TEE models through SayGM, paid in SN28 gamma | gamma for Chutes' models, which SN64 did not take at this design's check (2026-11-23) | today SayGM's gateway and miner read each request, and only the gateway is verifiable (Q-PROV-8); an end-to-end pass-through to Chutes' encrypted invoke would keep Chutes' AP label, but SayGM has not built one and Chutes must consent to the resale | asked of SayGM and Chutes (Q-PROV-1 (d)), and moot since SN64 takes gamma itself (CO-97) |
 ```
 
 45. **§4.8, the alternatives.** After the row that starts `| Pay Chutes in TAO or alpha, which it accepts |`, add:
 
 ```text
-| Pay Chutes directly, gamma later: a dated exception, as Cathedral's (design/reports/Cathedral enclave integration.md, Q-CATH-5) | Chutes' TEE models at launch whatever SN64 does | against CO-10 and CO-32 for a provider whose subnet could take gamma | declined at first (CO-83: "Wait for gamma"), then taken, in USDC and with no date (CO-85: "we can pay chutes with usdc. unblock it") |
+| Pay Chutes directly, gamma later: a dated exception, as Cathedral's (design/reports/Cathedral enclave integration.md, Q-CATH-5) | Chutes' TEE models at launch whatever SN64 does | against CO-10 and CO-32 for a provider whose subnet could take gamma | declined at first (CO-83: "Wait for gamma"), then taken, in USDC and with no date (CO-85: "we can pay chutes with usdc. unblock it"), then kept as the fallback alone once SN64 took gamma (CO-97) |
+| Keep paying Chutes in USDC first, gamma unused (CO-85's route) | a rail already designed, with no TAO bought and no mint | against CO-10 now that SN64 takes gamma; Chutes' pages name Stripe, TAO, alpha and gamma, never USDC, so its taking USDC is unconfirmed | declined by the owner (CO-97: "Gamma first, USDC fallback (Recommended)"): USDC is the fallback, used only once Chutes confirms it in writing (K-112) |
 | Keep a signed agreement with Chutes (E6) | relay for its users in writing, notice before suspension, an agreed rate on its evidence endpoint | weeks of negotiation before Chutes can join | declined by the owner (CO-83: "No, launch under their public terms"), the risks accepted (§4.11) |
 | Hold Partner P to gamma, as every provider since CO-32 | one rail | it has no subnet, so no gamma can pay it, and version 0 would have no TEE provider | declined by the owner (CO-82): "drop the gamma requirement for them" |
 | Name Partner P in the design now | one name everywhere from the start | the repository is public, and the partner hasn't agreed to be named | not taken (CO-83): a codename until it agrees, its name then |
@@ -17878,7 +17882,7 @@ is the TEE inference provider, labeled AP, gated by G-PROV-chutes, which needs S
 with:
 
 ```text
-is a TEE inference provider, labeled AP, gated by G-PROV-chutes: paid in USDC through its own account, since SN64 takes no gamma (CO-85, E5d), and used under its public terms, read as embedding, with no signed agreement (CO-83); its adapter is built with the TEE path, so it joins the day its gate passes, at launch if by then (CO-84, D-TEEP-5).
+is a TEE inference provider, labeled AP, gated by G-PROV-chutes: paid in gamma, as every Bittensor provider is, since SN64 takes it, with USDC only a fallback Chutes confirms in writing (CO-97; E5d, K-112), and used under its public terms, read as embedding, with no signed agreement (CO-83); its adapter is built with the TEE path, so it joins the day its gate passes, at launch if by then (CO-84, D-TEEP-5).
 ```
 
 47. **§4.9, D-PROV-2's reason.** Replace:
@@ -17890,7 +17894,7 @@ is a TEE inference provider, labeled AP, gated by G-PROV-chutes: paid in USDC th
 with:
 
 ```text
-*Why:* §4.4: the only Bittensor provider meeting E1-E4; CO-84, CO-85 and CO-83.
+*Why:* §4.4: the only Bittensor provider meeting E1-E4; CO-84, CO-97 and CO-83.
 ```
 
 48. **§4.9 and Appendix A, D-PROV-7** (both places). Replace:
@@ -17911,21 +17915,21 @@ The providers are those CO-28 names, and Partner P, which the owner added (CO-82
 
 **D-TEEP-1 (proposed).** Partner P, a TEE inference provider with no Bittensor subnet, joins the catalog by G-PROV-partner-p: E1-E4, E5d in place of E5, E6 and E7; its evidence host open to URnetwork's tunnel; §18's vectors recorded from its staging endpoint; its written answer on keeping TEE requests off its other routes; and its written agreement to be named. Its models are labeled A1 if its measurements cover the code that reads the plaintext, else AP, and don't wait for the external audit. *Why:* CO-82; CO-83 (Q-TEEP-1 to Q-TEEP-3); CO-33's honest disclosure names who can read what.
 
-**D-TEEP-2 (proposed).** E5d: a provider the owner excepts from E5 by name is paid directly into URnetwork's account at it: Partner P, which has no subnet, in US dollars by the rail its agreement fixes (CO-82), and Chutes, whose subnet takes no gamma, in USDC from the treasury's Coinbase Prime account (CO-85); its usage is checked request by request, the usage inside the ciphertext against the charge, and reconciled against its own records, Partner P's by URnetwork's request id; its balance is read hourly; a prepaid balance is kept between the rail's lead time plus 1.5 days and plus 3 days of forecast; no other provider takes it, and any other provider with a subnet stays held to gamma (CO-32). *Why:* CO-82, CO-85; R-GAMMA-3's bounded loss and R-GAMMA-4's reconciliation; CO-10 for every other provider.
+**D-TEEP-2 (proposed).** E5d: a provider the owner excepts from E5 by name is paid directly into URnetwork's account at it: Partner P, which has no subnet, in US dollars by the rail its agreement fixes (CO-82); and Chutes, which is paid in gamma as every Bittensor provider is, in USDC from the treasury's Coinbase Prime account as its fallback alone, once Chutes confirms in writing that it takes USDC from URnetwork (K-112) and only while gamma can't pay it (CO-97, Q-TEEP-12); its usage is checked request by request, the usage inside the ciphertext against the charge, and reconciled against its own records, Partner P's by URnetwork's request id; its balance is read hourly; a prepaid balance is kept between the rail's lead time plus 1.5 days and plus 3 days of forecast; no other provider takes it, and any other provider with a subnet stays held to gamma (CO-32). *Why:* CO-82; CO-85 and CO-97 for Chutes' fallback; R-GAMMA-3's bounded loss and R-GAMMA-4's reconciliation; CO-10 for every other provider, Chutes included.
 
 **D-TEEP-3 (proposed).** One TEE path serves every TEE provider: the provider's line in the signed policy names its evidence and instance-list endpoints, the provider id each model is pinned to, its binding scheme, its E2E envelope and headers, and its TEE invoke route; the device's steps and the broker's are the same for each, and Chutes' are the first instance. *Why:* one verifier and one envelope check for every provider; the policy, not a broker, decides what passes (R-ATTEST-3).
 
 **D-TEEP-4 (proposed).** A TEE request is sealed only to a key that a listed instance's verified evidence binds, and sent only to the TEE route the policy pins for its provider; a provider whose API also serves models outside a TEE is reached for a TEE model on its TEE route alone, and a provider that can't keep TEE requests off its other routes fails E3. *Why:* R-INFER-3; IC-1; a misrouted envelope reaches no one who can open it.
 
-**D-TEEP-5 (proposed).** The TEE path, its E2E clients, §5's GPU check through NRAS first and the adapters of Partner P and Chutes are built at M12b, before the merge, from M12a's broker: Partner P's once Partner P commits in writing, and Chutes' with the path, tested on a development account that serves CI and staging alone until G-PROV-chutes passes; Chutes joins when its gate passes, its USDC account and the technical checks; beacon nonces come with the path (D-TEEP-10); M15 keeps GPU enclaves, the local GPU verifier, custody lists and A2. *Why:* CO-82; CO-83: "Yes, build before the merge (Recommended)" and "Build it now (Recommended)" (Q-TEEP-9, Q-TEEP-10); CO-84 and CO-85 for Chutes; version 0 waits for one provider of models in verified hardware (CO-53).
+**D-TEEP-5 (proposed).** The TEE path, its E2E clients, §5's GPU check through NRAS first and the adapters of Partner P and Chutes are built at M12b, before the merge, from M12a's broker: Partner P's once Partner P commits in writing, and Chutes' with the path, tested on a development account that serves CI and staging alone until G-PROV-chutes passes; Chutes joins when its gate passes, its gamma paying its TEE routes and the technical checks met; beacon nonces come with the path (D-TEEP-10); M15 keeps GPU enclaves, the local GPU verifier, custody lists and A2. *Why:* CO-82; CO-83: "Yes, build before the merge (Recommended)" and "Build it now (Recommended)" (Q-TEEP-9, Q-TEEP-10); CO-84, CO-85 and CO-97 for Chutes; version 0 waits for one provider of models in verified hardware (CO-53).
 
 **D-TEEP-6 (proposed).** Neither Partner P's models nor Chutes' wait for the external audit of §5 and §6.6: it is commissioned before the merge and runs within 90 days after it, as sidecar's own audit follows the merge, and each TEE provider's disclosure says it is pending until it passes, its findings fixed, when a new version drops the line; a finding that breaks the check is fixed in a release, and a new policy revokes what it let pass. *Why:* CO-83 (Q-TEEP-1) for Partner P; the designer's Q-TEEP-5 for Chutes, one rule on one path.
 
 **D-TEEP-7 (proposed).** Until Partner P agrees to be named, the design calls it by a codename, and its lines live in the staging policy alone; the production signer refuses any line, text, translation or name holding a codename on the pipeline's list, and each release's strings are scanned for them; once it is named, a rename swaps the codename for its name and slug everywhere. *Why:* CO-83: "Codename for now (Recommended)" and "No, naming is required (Recommended)"; CO-33.
 
-**D-TEEP-8 (proposed).** Every fact the design needs from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with the date it is needed by and what happens without it: one for each area of the questions sent to Partner P, one for the audit after the merge and one for Chutes' USDC account and its gate's technical checks (K-104 to K-112); each answer, dated, moves 19.6's row and, where a disclosure states the fact, its version; no code's `Wait` names these rows. *Why:* CO-67: nothing else waits on what they hold; §19.8.
+**D-TEEP-8 (proposed).** Every fact the design needs from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with the date it is needed by and what happens without it: one for each area of the questions sent to Partner P, one for the audit after the merge and one for Chutes' written word on taking USDC, its fallback to gamma (K-104 to K-112); each answer, dated, moves 19.6's row and, where a disclosure states the fact, its version; no code's `Wait` names these rows. *Why:* CO-67: nothing else waits on what they hold; §19.8.
 
-**D-TEEP-9 (proposed).** Chutes is used under its public terms, read as embedding under their §9.1, with its DPA of 2026-11-01 and no signed agreement. What they don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, is accepted, with Partner P, local and other models, each with its label, as the fallback. If Chutes objects to that reading, a policy takes its line out at once, and its gate runs again if terms are agreed later. *Why:* CO-83 (Q-TEEP-13): "No, launch under their public terms".
+**D-TEEP-9 (proposed).** Chutes is used under its public terms, read as embedding under their §9.1, with its DPA of 2026-11-01 and no signed agreement. Paying it in gamma changes none of this (CO-97): gamma changes how Chutes is paid, not what its terms allow, and G-PROV-chutes checks that they cover the account a gamma spend opens. What they don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, is accepted, with Partner P, local and other models, each with its label, as the fallback. If Chutes objects to that reading, a policy takes its line out at once, and its gate runs again if terms are agreed later. *Why:* CO-83 (Q-TEEP-13): "No, launch under their public terms".
 
 **D-TEEP-10 (proposed).** Beacon nonces move from M15 to M12b with the TEE path, for every TEE provider: every device's evidence fetches leave through URnetwork's addresses, and Chutes' endpoint has no agreed rate. A refused fetch backs off, a device keeps its 10-minute passes, and a call with no verified instance fails `capacity` with a retry time, never a lesser check. *Why:* CO-83 (Q-TEEP-13); §5.6; Q-TEEP-14.
 ```
@@ -17939,7 +17943,7 @@ So (a): Chutes, and with it every TEE model, is out of the launch unless SN64 ta
 with:
 
 ```text
-So (a) at first: Chutes, and with it every TEE model, was out of the launch unless SN64 took gamma by then. The owner then excepted two providers from gamma: Partner P, which has no subnet (CO-82), and Chutes, paid in USDC through its own account (CO-85: "we can pay chutes with usdc. unblock it"), which is (b) in USDC; each joins when its gate passes, at launch if by then. (c) is not taken.
+So (a) at first: Chutes, and with it every TEE model, was out of the launch unless SN64 took gamma by then. The owner then excepted Partner P, which has no subnet (CO-82), and paid Chutes in USDC through its own account (CO-85: "we can pay chutes with usdc. unblock it"), which is (b) in USDC; SN64 then took gamma, and Chutes is paid in it, as (a) planned, with USDC only its fallback (CO-97); each joins when its gate passes, at launch if by then. (c) is not taken.
 ```
 
 51. **§4.10 and Appendix B, Q-PROV-1's ask** (both places). Replace:
@@ -17951,7 +17955,7 @@ URnetwork asks Chutes for gamma now, with the E6 agreement, since Chutes was rep
 with:
 
 ```text
-URnetwork asked Chutes for gamma and the E6 agreement; since CO-85 it pays Chutes in USDC instead, and since CO-83 it uses Chutes under its public terms, read as embedding, with no signed agreement (Q-TEEP-13).
+URnetwork asked Chutes for gamma and the E6 agreement; SN64 has taken gamma, so since CO-97 URnetwork pays Chutes in it, USDC its fallback, and since CO-83 it uses Chutes under its public terms, read as embedding, with no signed agreement (Q-TEEP-13).
 ```
 
 52. **§4.10 and Appendix B, Q-PROV-5** (both places). Replace:
@@ -17975,7 +17979,7 @@ engy carries the launch, with Chutes once SN64 takes gamma (CO-32), while SayGM 
 with:
 
 ```text
-engy carries the launch's models without a TEE, and Partner P or Chutes its TEE models once a gate passes (CO-82, CO-85), while SayGM adds the two features G-PROV-saygm names.
+engy carries the launch's models without a TEE, and Partner P or Chutes its TEE models once a gate passes (CO-82, CO-84), while SayGM adds the two features G-PROV-saygm names.
 ```
 
 54. **§4.10, after Q-PROV-10.** After the paragraph that starts `**Q-PROV-10.**`, add:
@@ -17988,7 +17992,7 @@ engy carries the launch's models without a TEE, and Partner P or Chutes its TEE 
 
 **Q-TEEP-3.** If Partner P won't agree to be named by launch, do its models launch anyway? *Options:* (a) no: a disclosure must name who can read what (CO-33), so naming is part of its gate; (b) yes, under a neutral label. *Answer:* (a), decided by the owner (CO-83): "No, naming is required (Recommended)". Its agreement to be named is part of G-PROV-partner-p, and no person ever sees the codename (D-TEEP-7); without it, its models wait (K-109). *Decider:* owner, decided (CO-83).
 
-**Q-TEEP-4.** To add Chutes' TEE models at launch (CO-84), how should URnetwork pay Chutes? *Options:* (a) "Wait for gamma": Chutes joins only once SN64 turns gamma on; (b) "Pay directly, gamma later", a dated exception like Cathedral's. *Answer:* (a) at first, decided by the owner (CO-83): "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch." Then superseded the same day (CO-85): "we can pay chutes with usdc. unblock it". So Chutes is paid in USDC through its own account (E5d), much as (b) offered but with no date: whether it moves to gamma once SN64 enables it is the owner's call later, and nothing requires it (Q-TEEP-12). That Chutes takes USDC is the owner's word, confirmed at its gate (§19.8); SN64's flag was off at this design's check on 2026-11-23 and still off on 2026-12-07. *Decider:* owner, decided (CO-83, CO-85).
+**Q-TEEP-4.** To add Chutes' TEE models at launch (CO-84), how should URnetwork pay Chutes? *Options:* (a) "Wait for gamma": Chutes joins only once SN64 turns gamma on; (b) "Pay directly, gamma later", a dated exception like Cathedral's. *Answer:* (a) at first, decided by the owner (CO-83): "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch." Then superseded the same day (CO-85): "we can pay chutes with usdc. unblock it", which paid Chutes in USDC through its own account (E5d), much as (b) offered but with no date. Then, Chutes' own pages having said gamma went live on Chutes on 2026-11-27, which a search on 2026-12-07 missed, the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (CO-97). So Chutes is paid in gamma, E5 holding for SN64 as G-PROV-chutes confirms (§4.7, §10.10), which is (a)'s rule met; USDC is used only once Chutes confirms in writing that it takes it from URnetwork (K-112), and only while gamma can't pay it (Q-TEEP-12). Chutes' pages name Stripe, "including crypto", TAO, alpha and gamma, and never USDC (2026-12-08), so its taking USDC is unconfirmed until it says so. *Decider:* owner, decided (CO-83, CO-85, CO-97).
 
 **Q-TEEP-5.** Does Chutes' gate still wait for the external audit of §5 and §6.6? *Options:* (a) no, as Partner P's (Q-TEEP-1): its models are not held for it, and its disclosure says it is pending until it passes; (b) yes, since it joins later. *Answer:* (a). Both providers run on one TEE path and one verifier, so one audit covers both, and one rule keeps their disclosures alike; if Chutes joins after the audit has passed, its text carries no such line. The owner answered for Partner P alone, so this is the designer's. *Decider:* peer review.
 
@@ -18002,11 +18006,11 @@ engy carries the launch's models without a TEE, and Partner P or Chutes its TEE 
 
 **Q-TEEP-10.** Is Chutes' adapter built now, with the shared TEE path, though Chutes hasn't committed in writing (Q-CPHASE-1)? *Options:* (a) yes, built now, so Chutes can join the day SN64 turns on gamma and the agreement is signed; (b) no: it waits for Chutes' written commitment, as Q-CPHASE-1 has it. *Answer:* (a), decided by the owner (CO-83): "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits." What is stranded then is Chutes' own part, its evidence wrapper, envelope and instance listing; §19.4's line-by-line inference puts Chutes' adapter and envelope at 1 to 1.5 engineer-months, the TEE path serving Partner P either way. *Decider:* owner, decided (CO-83).
 
-**Q-TEEP-11.** If neither Partner P nor Chutes has passed its gate when the rest of the build is ready to merge, what gives? *Options:* (a) "Launch waits for a TEE provider": the gate as it is; (b) the merge goes ahead without TEE models, which join when a provider passes. *Answer:* (a), decided by the owner (CO-83): "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months." So each of K-104 to K-110 and K-112 ends at its deadline with its provider's models waiting, and the merge waiting with them until one provider passes, the owner hearing. *Decider:* owner, decided (CO-83).
+**Q-TEEP-11.** If neither Partner P nor Chutes has passed its gate when the rest of the build is ready to merge, what gives? *Options:* (a) "Launch waits for a TEE provider": the gate as it is; (b) the merge goes ahead without TEE models, which join when a provider passes. *Answer:* (a), decided by the owner (CO-83): "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months." So each of K-104 to K-110 ends at its deadline with Partner P's models waiting, and K-112 with Chutes' waiting where gamma can't pay its TEE routes, the merge waiting with them until one provider passes, the owner hearing. *Decider:* owner, decided (CO-83).
 
-**Q-TEEP-12.** Does Chutes move to gamma once SN64 enables it? *Answer:* nothing requires it. Chutes stays on USDC (CO-85), and a move to gamma, should SN64 take it, is the owner's call later, a configuration change and a new signed policy (§10.10), with nothing a person sees changing. *Decider:* peer review.
+**Q-TEEP-12.** When is Chutes paid in USDC, now that gamma pays it (CO-97)? *Options:* (a) only while gamma can't pay Chutes, and only once Chutes has confirmed in writing that it takes USDC from URnetwork (K-112); (b) USDC beside gamma, the spend split between them; (c) never. *Answer:* (a), as the owner's words have it: "Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." Gamma can fail Chutes at its gate, if its E2E routes can't be paid from the balance a spend opens, since its gamma API documents only its OpenAI-compatible routes, or later, if SN64's gamma stops, Chutes stops crediting spends or an upgrade breaks the path (§10.9). Then, with Chutes' confirmation on record, its `Payment()` moves to `direct`, and back once gamma pays again: configuration, with no release and nothing a person sees changing, the stop halting both rails (§10.10). Without the confirmation, no USDC is sent and no deposit address is whitelisted, and Chutes' models wait while gamma can't pay them. (b) would keep two rails and two balances at Chutes for no gain, against CO-10; (c) would drop the fallback the owner kept. *Decider:* peer review.
 
-**Q-TEEP-13.** Does Chutes still need a signed agreement (E6) before its models reach people? *Options:* (a) "Yes, keep the agreement (Recommended)"; (b) "No, launch under their public terms". *Answer:* (b), decided by the owner (CO-83), over the recommended (a): "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor." So E6 is met for Chutes by its public terms and its DPA of 2026-11-01, which applies without a signature (G-PROV-chutes). They bar training on what is sent (ToS §7.3, DPA §3.3) and keeping it past the request in end-to-end mode (Privacy §6.3). They don't promise notice before suspension, an SLA (ToS §18.3), a rate for the evidence endpoint, or that no person reads what is sent, and an unused prepaid balance is forfeitable (ToS §16.3). The owner accepted the risks (§4.11, Appendix I): Chutes may suspend or end URnetwork's account without notice, Partner P, local and other models being the fallback; its evidence endpoint may refuse fetches at scale, which beacon nonces answer (Q-TEEP-14); and if Chutes objects to the reading, its models stop at once (D-TEEP-9). *Decider:* owner, decided (CO-83).
+**Q-TEEP-13.** Does Chutes still need a signed agreement (E6) before its models reach people? *Options:* (a) "Yes, keep the agreement (Recommended)"; (b) "No, launch under their public terms". *Answer:* (b), decided by the owner (CO-83), over the recommended (a): "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor." So E6 is met for Chutes by its public terms and its DPA of 2026-11-01, which applies without a signature (G-PROV-chutes). They bar training on what is sent (ToS §7.3, DPA §3.3) and keeping it past the request in end-to-end mode (Privacy §6.3). They don't promise notice before suspension, an SLA (ToS §18.3), a rate for the evidence endpoint, or that no person reads what is sent, and an unused prepaid balance is forfeitable (ToS §16.3). The owner accepted the risks (§4.11, Appendix I): Chutes may suspend or end URnetwork's account without notice, Partner P, local and other models being the fallback; its evidence endpoint may refuse fetches at scale, which beacon nonces answer (Q-TEEP-14); and if Chutes objects to the reading, its models stop at once (D-TEEP-9). Paying Chutes in gamma (CO-97) leaves this answer as it is: gamma changes how Chutes is paid, not what its terms allow, and G-PROV-chutes checks that they cover the account a gamma spend opens. *Decider:* owner, decided (CO-83).
 
 **Q-TEEP-14.** With no agreed rate on Chutes' evidence endpoint, do beacon nonces move earlier than M15? *Options:* (a) yes, to M12b with the TEE path, for every TEE provider; (b) no: per-device nonces at launch, with §5.6's cache, backoff and `capacity`. *Answer:* (a). Every device's fetches leave through URnetwork's addresses, so Chutes' limits per caller apply to them all: per-device nonces mean a fetch per device per instance per 10 minutes, about 170 a second at 10,000 devices over 10 instances (§5.6), while a beacon makes it one fetch per instance per 2-minute window. Until a beacon round is fresh, a refused fetch backs off, a device keeps its 10-minute passes, and a call with no verified instance fails `capacity` with a retry time, never a lesser check. It moves about 0.25 to 0.5 engineer-months from M15 to M12b (§19.4), and enclaves keep their own nonces. *Decider:* peer review.
 ```
@@ -18020,7 +18024,7 @@ engy carries the launch's models without a TEE, and Partner P or Chutes its TEE 
 with:
 
 ```text
-| Chutes never enables gamma | medium | none since CO-85: Chutes is paid in USDC (E5d) | nothing needed; a move to gamma is the owner's call (Q-TEEP-12) |
+| Chutes' gamma stops or changes, or can't pay its TEE routes: live since 2026-11-27, its documents name only its OpenAI-compatible routes | medium | Chutes' models can't be paid in gamma, so they wait or stop | G-PROV-chutes's test spend on the TEE path (§4.7); §10.9's buffers, shape check and `capacity`; the USDC fallback once Chutes confirms it in writing (K-112, Q-TEEP-12); Partner P, local and other models meanwhile |
 ```
 
 56. **§4.11, a suspension.** Replace:
@@ -18038,7 +18042,7 @@ with:
 57. **§4.11, the risks.** After the row that starts `| A published measurement list itself is malicious |`, add:
 
 ```text
-| Partner P's answers come late, or show it can't meet E1-E4 by the merge | medium | the merge holds until Partner P or Chutes passes (CO-83, Q-TEEP-11) | its waits' dates and defaults (K-104 to K-110), the owner hearing at each; Chutes, paid in USDC and under its public terms, the other way through the gate (K-112); the TEE path built and tested meanwhile on Chutes' formats and fakes |
+| Partner P's answers come late, or show it can't meet E1-E4 by the merge | medium | the merge holds until Partner P or Chutes passes (CO-83, Q-TEEP-11) | its waits' dates and defaults (K-104 to K-110), the owner hearing at each; Chutes, paid in gamma and under its public terms, the other way through the gate; the TEE path built and tested meanwhile on Chutes' formats and fakes |
 | Chutes' evidence endpoint refuses URnetwork's fetches at scale, with no agreed rate (CO-83) | medium | calls to Chutes' models fail `capacity` | beacon nonces at M12b (Q-TEEP-14), §5.6's 10-minute passes, backoff and `capacity` with a retry time; accepted by the owner (Q-TEEP-13) |
 | Chutes objects to our reading of its terms as embedding | low | its models stop | a policy takes its line out at once; its gate runs again if terms are agreed later (D-TEEP-9); accepted by the owner (Q-TEEP-13) |
 | Partner P won't agree to be named by launch | low | its models wait (Q-TEEP-3) | asked first, with the agreement (K-109); no person ever sees a codename |
@@ -18221,7 +18225,7 @@ as a TEE floor does while no TEE provider has passed its gate (Chutes until SN64
 with:
 
 ```text
-as a TEE floor does while no TEE provider has passed its gate (Partner P until G-PROV-partner-p passes, Chutes until G-PROV-chutes does, CO-82, CO-85)
+as a TEE floor does while no TEE provider has passed its gate (Partner P until G-PROV-partner-p passes, Chutes until G-PROV-chutes does, CO-82, CO-84)
 ```
 
 74. **§6.3, Partner P's entries.** Before the paragraph that starts `**Plan entries** (CO-54).`, add:
@@ -18333,10 +18337,22 @@ This section designs the second half: the treasury that turns fiat into TAO and 
 with:
 
 ```text
-This section designs the second half, and since CO-82 and CO-85 the direct payment of the two providers the owner excepted from gamma, Partner P in US dollars and Chutes in USDC (10.10): the treasury that turns fiat into TAO and TAO into gamma,
+This section designs the second half, and since CO-82 the direct payment of Partner P, which the owner excepted from gamma, in US dollars, with Chutes' USDC fallback (CO-97; 10.10): the treasury that turns fiat into TAO and TAO into gamma,
 ```
 
-84. **§10.3, R-GAMMA-1.** Replace:
+84. **§10.2, who takes it.** Replace:
+
+```text
+| Who takes it (2026-11-23) | subnets 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103 and 117; **not 64 (Chutes) nor 4 (Targon)** |
+```
+
+with:
+
+```text
+| Who takes it (2026-11-23) | subnets 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103 and 117; **not 64 (Chutes) nor 4 (Targon)**; since then 64 too, by Chutes' statement of 2026-11-27 and its service document, read 2026-12-08 (10.10, CO-97) |
+```
+
+85. **§10.3, R-GAMMA-1.** Replace:
 
 ```text
 | R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma; Parallel, which is not one, per search in USDC (§21.8) | CO-10, CO-16, CO-28 |
@@ -18345,10 +18361,10 @@ This section designs the second half, and since CO-82 and CO-85 the direct payme
 with:
 
 ```text
-| R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma; Parallel, which is not one, per search in USDC (§21.8); Partner P, which has no subnet, directly in US dollars, and Chutes, whose subnet takes no gamma, in USDC (10.10) | CO-10, CO-16, CO-28; CO-82, CO-85 |
+| R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma, Chutes included; Parallel, which is not one, per search in USDC (§21.8); Partner P, which has no subnet, directly in US dollars, and Chutes in USDC only in its fallback, once it confirms in writing that it takes it (10.10) | CO-10, CO-16, CO-28; CO-82; CO-85, CO-97 |
 ```
 
-85. **§10.4, the use.** Replace:
+86. **§10.4, the use.** Replace:
 
 ```text
 (Chutes: its API key; gamma-native providers: btauth/1
@@ -18357,10 +18373,10 @@ with:
 with:
 
 ```text
-(Chutes: its API key; Partner P: as its agreement fixes, 10.10; gamma-native providers: btauth/1
+(Partner P: as its agreement fixes, 10.10; Chutes: btauth/1 on the broker's relayed TEE calls, signed by K_P, or an API key on the account K_P's gamma opened, as its gate records, 10.10; other gamma-native providers: btauth/1
 ```
 
-86. **§10.5, the credential.** Replace:
+87. **§10.5, the credential.** Replace:
 
 ```text
 For Chutes, which takes no gamma, the credential is its API key, held the same way.
@@ -18369,10 +18385,34 @@ For Chutes, which takes no gamma, the credential is its API key, held the same w
 with:
 
 ```text
-For Chutes, which takes no gamma, the credential is its API key, held the same way, and so is Partner P's; a leak of either can spend at most that provider's prepaid balance (10.10).
+For Chutes, paid in gamma since CO-97, the credential is K_P, as at every gamma-native provider, with any API key its TEE routes need on that account held the same way (10.10); for Partner P, and for Chutes in its USDC fallback, it is the account's API key, held the same way, and a leak of one can spend at most that provider's prepaid balance (10.10).
 ```
 
-87. **§10.7, what the provider billed.** Replace:
+88. **§10.6, SN64's pool.** Replace:
+
+```text
+~0.03% on SN64 should Chutes take gamma
+```
+
+with:
+
+```text
+~0.03% on SN64 (Chutes, paid in gamma since CO-97)
+```
+
+89. **§10.6, Chutes' rate.** Replace:
+
+```text
+| Provider premium | engy credits $1.05 a gamma; Lium, Cathedral and Hippius $1.00 |
+```
+
+with:
+
+```text
+| Provider premium | engy credits $1.05 a gamma; Lium, Cathedral and Hippius $1.00; Chutes $1.00, by its gamma API (2026-12-08) |
+```
+
+90. **§10.7, what the provider billed.** Replace:
 
 ```text
 | What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports`, `/users/me` usage; Lium, Hippius: their billing APIs) | what the provider says it served |
@@ -18381,10 +18421,10 @@ For Chutes, which takes no gamma, the credential is its API key, held the same w
 with:
 
 ```text
-| What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports`, `/users/me` usage; Lium, Hippius: their billing APIs; Partner P: its usage record per request, by URnetwork's request id, E5d) | what the provider says it served |
+| What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports` and `/users/me` usage where its gamma account offers them, else the fall of its balance at `/gamma/balance`; Lium, Hippius: their billing APIs; Partner P: its usage record per request, by URnetwork's request id, E5d) | what the provider says it served |
 ```
 
-88. **§10.7, what URnetwork paid.** Replace:
+91. **§10.7, what URnetwork paid.** Replace:
 
 ```text
 | What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs | what left the treasury |
@@ -18393,10 +18433,10 @@ with:
 with:
 
 ```text
-| What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs; for a provider paid directly, its top-ups, from the bank's records, and for Chutes' USDC from Coinbase Prime's and the chain's, with the provider's statements (10.10) | what left the treasury |
+| What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs; for a provider paid directly, its top-ups, from the bank's records, and in Chutes' USDC fallback from Coinbase Prime's and the chain's, with the provider's statements (10.10) | what left the treasury |
 ```
 
-89. **§10.7, request by request.** Replace:
+92. **§10.7, request by request.** Replace:
 
 ```text
 A gap over 1% between the first two opens a review;
@@ -18408,7 +18448,19 @@ with:
 A gap over 1% between the first two opens a review, and for a provider paid directly the two are matched request by request too: a charged request the provider has no record of a day later pages, and one it bills that URnetwork never charged opens a review;
 ```
 
-90. **§10.10, a subnet without gamma.** Replace:
+93. **§10.9, a spend not credited.** Replace:
+
+```text
+| A provider does not credit a spend | URnetwork paid, the provider will not serve | spends pause for that provider; raised under the E6 agreement; the provider leaves the catalog if unresolved in 48 h |
+```
+
+with:
+
+```text
+| A provider does not credit a spend | URnetwork paid, the provider will not serve | spends pause for that provider; raised under the E6 agreement, or with Chutes under its public terms; the provider leaves the catalog if unresolved in 48 h, unless Chutes' USDC fallback, once Chutes confirms it in writing, pays it meanwhile (10.10, K-112) |
+```
+
+94. **§10.10, a subnet without gamma.** Replace:
 
 ```text
 so it is not in the catalog: Chutes, today. The owner decided that case (CO-32, Q-PROV-1): such a provider is dropped from launch, with no payment in card, TAO or alpha in its place, and joins when its subnet takes gamma.
@@ -18417,10 +18469,10 @@ so it is not in the catalog: Chutes, today. The owner decided that case (CO-32, 
 with:
 
 ```text
-so it is not in the catalog unless the owner excepts it by name. The owner decided that case (CO-32, Q-PROV-1): such a provider is dropped from launch, with no payment in card, TAO or alpha in its place, and joins when its subnet takes gamma; and then excepted Chutes, paid in USDC (CO-85).
+so it is not in the catalog unless the owner excepts it by name. The owner decided that case (CO-32, Q-PROV-1): such a provider is dropped from launch, with no payment in card, TAO or alpha in its place, and joins when its subnet takes gamma, as Chutes has: paid in USDC while SN64 had no gamma (CO-85), it is paid in gamma since SN64 took it, USDC its fallback (CO-97; below).
 ```
 
-91. **§10.10, Chutes.** Replace:
+95. **§10.10, Chutes.** Replace:
 
 ```text
 The adapter's `Payment()` is configuration, `gamma` for every Bittensor provider, so admitting Chutes when SN64 enables gamma is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7).
@@ -18429,28 +18481,32 @@ The adapter's `Payment()` is configuration, `gamma` for every Bittensor provider
 with:
 
 ```text
-The adapter's `Payment()` is configuration: `gamma` for every Bittensor provider whose subnet takes it, and `direct` for the two the owner excepted, Partner P and Chutes (below). So admitting a provider, Chutes among them, is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7).
+The adapter's `Payment()` is configuration: `gamma` for every Bittensor provider whose subnet takes it, Chutes among them, and `direct` for Partner P, which the owner excepted, and for Chutes' USDC fallback (below). So admitting a provider, Chutes among them, is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7), and moving Chutes to its fallback and back is configuration alone.
 ```
 
-92. **§10.10, Partner P.** After the paragraph that starts `Parallel (§21) is not a Bittensor provider and takes no gamma;`, add:
+96. **§10.10, Partner P and Chutes.** After the paragraph that starts `Parallel (§21) is not a Bittensor provider and takes no gamma;`, add:
 
 ```text
 
 **Partner P** (CO-82) has no Bittensor subnet, so no gamma can pay it, and the owner dropped the gamma requirement for it by name: "[Partner P] doesn't have a subnet so drop the gamma requirement for them". The exception is not dated, as Cathedral's is (design/reports/Cathedral enclave integration.md, Q-CATH-5: USD at launch, gamma later), since there is no subnet to enable. URnetwork pays it directly, by E5d (§4.3, D-TEEP-2), on the path written for Chutes' API key (10.5), its adapter's `Payment()` saying `direct`:
-- **The rail.** US dollars into URnetwork's account at Partner P, by the transfer, card or other rail its agreement fixes, with its lead time (K-108); the account's API key in vault, held as Chutes' is (10.5).
+- **The rail.** US dollars into URnetwork's account at Partner P, by the transfer, card or other rail its agreement fixes, with its lead time (K-108); the account's API key in vault, held as 10.5 holds K_P.
 - **Sizing.** The forecast of 10.4, as for every provider. `compute_direct_topup`, a taskworker job, reads the account's balance hourly and, when it falls under the rail's lead time plus 1.5 days of forecast, asks for a transfer raising it to the lead time plus 3 days, which an operator on the treasury rota sends through the rail and records; the bank's own approvals bound a mistake. So a slow transfer stops nothing, and a provider that fails or leaves keeps at most that much. Where the agreement offers a monthly invoice instead, its credit limit is no larger (Q-TEEP-7).
 - **Use and the check.** The broker refuses a new call whose hold the account, as last read less what it has served since, cannot cover: `capacity`, with a retry time, as for any provider (10.4). Every call's usage is read by URnetwork's request id and reconciled request by request (10.7), and the device checks the usage inside the ciphertext (§6.7). A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and E6's notice clause is raised.
 - **The stop** (CO-53). Partner P's rail is no chain's, but the stop pauses paid models as the owner set it, Partner P's among them, as the designer reads CO-53, and clearing it resumes them.
 - **The closed loop.** Users still pay fiat for the compute balance and never see the rail (R-GAMMA-2), and Partner P sees URnetwork's account, never a user.
 
-**Chutes** (CO-85) has a subnet, SN64, whose gamma was off at this design's check on 2026-11-23 and still off on 2026-12-07, and the owner unblocked it: "we can pay chutes with usdc. unblock it". So Chutes is paid by E5d too, in USDC into URnetwork's account at Chutes, not in gamma: the second exception to E5 and CO-32 for inference, after Partner P's, and like it not dated.
-- **The rail.** USDC from the treasury's Coinbase Prime account (10.5), whose withdrawals are whitelisted to Chutes' deposit address for URnetwork's account, as they are to the mint coldkey for TAO. That Chutes takes USDC is the owner's word, confirmed at its gate (§19.8). A transfer lands in minutes, so the lead time is the treasury rota's.
-- **Sizing and the check.** As for Partner P: `compute_direct_topup` keeps the account between the lead time plus 1.5 and plus 3 days of forecast. Each call's usage is checked on the TEE path, the usage inside the ciphertext against the charge the broker makes from the clear usage (§6.7), and the day's charges are reconciled against Chutes' `/invocations/exports` and the balance it reports (10.7). Its terms make crypto payments final and an unused prepaid balance forfeitable (ToS §12.3, §16.3), so the cap is what a failure can cost.
-- **The stop** (CO-53). A USDC transfer is a chain payment, so the stop halts Chutes' top-ups, and its calls pause with every paid model's.
-- **Gamma later.** Chutes stays on USDC. Whether it moves to gamma, should SN64 take it, is the owner's call later; nothing requires it, and it would be configuration (Q-TEEP-12).
+**Chutes** (CO-85, CO-97) has a subnet, SN64, whose gamma was off at this design's check on 2026-11-23, and the owner first unblocked it in USDC: "we can pay chutes with usdc. unblock it" (CO-85). Gamma then went live on Chutes, by its statement of 2026-11-27, "Gamma is now live on Chutes. It can be used for everything on Chutes, natively on-chain", which a search on 2026-12-07 missed, and the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (CO-97). So Chutes is paid as 10.4 pays every Bittensor provider, its `Payment()` saying `gamma`, and E5d is its fallback alone:
+- **Its gamma service.** Chutes' service document (`api.chutes.ai/gamma/services.json`, read 2026-12-08) names SN64's publisher hotkey, its gamma API and a balance endpoint, `/gamma/balance`, and signs requests by btauth/1. The first gamma URnetwork's hotkey K_P spends at Chutes' service hotkey opens URnetwork's account there, with no sign-up or API key, credited within a few finalized blocks at 1 gamma to $1; a request the balance can't cover is answered 402, and no work is done.
+- **Paying it.** D_P = (64, K_P), and 10.4's mint, spend, forecast and buffers apply unchanged. The broker authorizes each call it relays on that account: by btauth/1 under K_P, naming Chutes' service hotkey as the receiver, or by the account's API key where Chutes' TEE routes take only that (below). So K_P is URnetwork's whole account at Chutes, bounded as 10.5 bounds every gamma-native provider's. The balance is read hourly at `/gamma/balance`, and a call whose hold it can't cover fails `capacity`, the spend job running at once (10.4).
+- **The TEE path.** Chutes' gamma API documents only its OpenAI-compatible routes, `/v1/chat/completions` and `/v1/completions`, which a TEE model never takes (§6.6, D-TEEP-4). G-PROV-chutes's test spend shows that its E2E routes, `/e2e/instances` and `/e2e/invoke`, are paid from the same balance, by btauth/1 under K_P or by an API key on the account the spend opened (§4.7).
+- **The check.** Each call's usage is checked on the TEE path, the usage inside the ciphertext against the charge the broker makes from the clear usage (§6.7), and the day's charges reconcile against what Chutes billed, its usage exports where its gamma account offers them, else the fall of its balance, and against `GammaSpent` (10.7).
+- **The fallback** (E5d). USDC, used only once Chutes confirms in writing that it takes USDC from URnetwork (K-112), and only while gamma can't pay it: at its gate, if its TEE routes can't be paid from gamma, or later, if SN64's gamma stops, Chutes stops crediting spends or an upgrade breaks the path (10.9; Q-TEEP-12). Then `Payment()` says `direct`, and `gamma` again once gamma pays: configuration, with no release. The USDC comes from the treasury's Coinbase Prime account (10.5), whose withdrawals are whitelisted to the deposit address Chutes names for URnetwork's account, as they are to the mint coldkey for TAO; `compute_direct_topup` keeps that account between the lead time plus 1.5 and plus 3 days of forecast, and a transfer lands in minutes, so the lead time is the treasury rota's; the checks stay as above, the top-ups read from Prime's and the chain's records. Without Chutes' confirmation no USDC is sent and no address is whitelisted, and Chutes' models wait while gamma can't pay them. Chutes' pages, read 2026-12-08, name Stripe, "including crypto", TAO, alpha and gamma, and never USDC.
+- **What a failure costs.** Chutes' terms make crypto payments final and an unused prepaid balance forfeitable (ToS §12.3, §16.3), so the caps are what a failure can cost: 10.4's 3 days of balance and 2 of deposit in gamma, or, in the fallback, the lead time plus 3 days in USDC.
+- **The stop** (CO-53). The stop halts Chutes' mints and spends, as every gamma provider's, and its USDC top-ups too, and its calls pause with every paid model's.
+- **Its terms.** Gamma changes how Chutes is paid, not what its terms allow: Chutes is used under its public terms, read as embedding, with no signed agreement, as before (CO-83, Q-TEEP-13, D-TEEP-9).
 ```
 
-93. **§10.11, the alternatives.** Replace:
+97. **§10.11, the alternatives.** Replace:
 
 ```text
 | Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1) |
@@ -18459,16 +18515,16 @@ The adapter's `Payment()` is configuration: `gamma` for every Bittensor provider
 with:
 
 ```text
-| Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1), and the owner excepted two instead: Partner P, paid in US dollars (CO-82), and Chutes, in USDC (CO-85; 10.10) |
+| Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1); the owner excepted Partner P, paid in US dollars (CO-82), and Chutes, paid in USDC while SN64 had no gamma (CO-85), is paid in gamma since it has, USDC its fallback (CO-97; 10.10) |
 ```
 
-94. **§10.14, the risks.** After the row that starts `| The week's USD at Coinbase Prime |`, add:
+98. **§10.14, the risks.** After the row that starts `| The week's USD at Coinbase Prime |`, add:
 
 ```text
 | A provider paid directly holds URnetwork's prepaid balance | low | at most the rail's lead time plus 3 days of its spend, if it fails or leaves | 10.10's sizing; E6's notice clause; the reconciliation request by request; a credit limit no larger on invoice |
 ```
 
-95. **§14.2, the adapters.** Replace:
+99. **§14.2, the adapters.** Replace:
 
 ```text
 | Adapters | Chutes, engy, SayGM, Hippius, Lium, Cathedral and, in development,
@@ -18480,13 +18536,13 @@ with:
 | Adapters | Chutes, Partner P, engy, SayGM, Hippius, Lium, Cathedral and, in development,
 ```
 
-96. **§14.5, the jobs.** After the row that starts `` | `compute_gamma_watch` | ``, add:
+100. **§14.5, the jobs.** After the row that starts `` | `compute_gamma_watch` | ``, add:
 
 ```text
-| `compute_direct_topup` | hourly | for a provider paid directly: its account's balance read, and a transfer, in US dollars or USDC, asked of the treasury rota when it falls under the rail's lead time plus 1.5 days of forecast (§10.10) |
+| `compute_direct_topup` | hourly | for a provider paid directly: its account's balance read, and a transfer, in US dollars, or in USDC in Chutes' fallback, asked of the treasury rota when it falls under the rail's lead time plus 1.5 days of forecast (§10.10) |
 ```
 
-97. **§14.6, compute-7.** Replace:
+101. **§14.6, compute-7.** Replace:
 
 ```text
 | compute-7 | URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain) | 7 years |
@@ -18498,7 +18554,7 @@ with:
 | compute-7 | URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain), and its top-ups to providers paid directly | 7 years |
 ```
 
-98. **§14.10, the operations.** Replace:
+102. **§14.10, the operations.** Replace:
 
 ```text
 | The provider adapters (Chutes, engy, SayGM, Hippius, Lium, Cathedral);
@@ -18512,7 +18568,7 @@ with:
 
 #### DESIGN-COMPUTE.md: §18 and §19
 
-99. **§18, the attestation vectors.** Replace:
+103. **§18, the attestation vectors.** Replace:
 
 ```text
 recorded evidence per provider (Chutes TDX quotes with SPDM GPU evidence,
@@ -18524,7 +18580,7 @@ with:
 recorded evidence per provider (Chutes TDX quotes with SPDM GPU evidence, Partner P's from its staging endpoint (K-110),
 ```
 
-100. **§18, the E2E client.** Replace:
+104. **§18, the E2E client.** Replace:
 
 ```text
 | The E2E client | Chutes' envelope round trips against its live E2E path per provider release,
@@ -18536,7 +18592,7 @@ with:
 | The E2E client | each TEE provider's envelope, Chutes' and Partner P's, round trips against its live E2E path per provider release,
 ```
 
-101. **§18, the disclosures.** Replace:
+105. **§18, the disclosures.** Replace:
 
 ```text
 and a local or Chutes model asks nothing
@@ -18548,13 +18604,13 @@ with:
 and a local, Chutes or Partner P model asks nothing
 ```
 
-102. **§18, the table** (entry 9's text). After the row that starts `| Files (CO-78) |`, add:
+106. **§18, the table** (entry 9's text). After the row that starts `| Files (CO-78) |`, add:
 
 ```text
-| TEE inference at launch (CO-82, CO-84) | INTEGRATION.md's TEEP-1 to TEEP-11: a second TEE provider's models answering attested; every refusal of §5.3 on its vectors; its binding scheme and envelope; the usage inside the ciphertext against the charge; paying it directly, checked request by request; its disclosure, the audit's line included; the 90-day recheck; no TEE request on another route; no codename reaching a person, the production signer refusing one and each release's strings scanned; and Chutes refused until its gate passes, its USDC account and technical checks, then joining with no agreement |
+| TEE inference at launch (CO-82, CO-84) | INTEGRATION.md's TEEP-1 to TEEP-11: a second TEE provider's models answering attested; every refusal of §5.3 on its vectors; its binding scheme and envelope; the usage inside the ciphertext against the charge; paying it directly, checked request by request; its disclosure, the audit's line included; the 90-day recheck; no TEE request on another route; no codename reaching a person, the production signer refusing one and each release's strings scanned; and Chutes refused until its gate passes, its gamma paying its TEE routes and its technical checks met, then joining with no agreement, its USDC fallback used only once Chutes confirms it in writing |
 ```
 
-103. **§19.1, M12b's scope.** Replace:
+107. **§19.1, M12b's scope.** Replace:
 
 ```text
 | **M12b Remote models without a TEE** (once engy commits in writing) | §6.6's direct path and the member's cache secret,
@@ -18563,10 +18619,10 @@ and a local, Chutes or Partner P model asks nothing
 with:
 
 ```text
-| **M12b Remote models** (the TEE path from M12a's broker, built before the merge; each provider's part once it commits in writing, Chutes' with the path) | §6.6's TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS (§5.3) and beacon nonces (§5.6), with the adapters of Partner P, once it commits in writing, and Chutes, and the direct payment of Partner P in US dollars and Chutes in USDC (CO-82, CO-84, CO-85; D-TEEP-5, D-TEEP-10); §6.6's direct path and the member's cache secret,
+| **M12b Remote models** (the TEE path from M12a's broker, built before the merge; each provider's part once it commits in writing, Chutes' with the path) | §6.6's TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS (§5.3) and beacon nonces (§5.6), with the adapters of Partner P, once it commits in writing, and Chutes, Chutes paid in gamma by §10's jobs, and the direct payment of Partner P in US dollars, with Chutes' USDC fallback (CO-82, CO-84, CO-97; D-TEEP-5, D-TEEP-10); §6.6's direct path and the member's cache secret,
 ```
 
-104. **§19.1, M12b's exit.** Replace:
+108. **§19.1, M12b's exit.** Replace:
 
 ```text
 | an engy model without a TEE answers through the Harness and Codex by the direct path,
@@ -18575,10 +18631,10 @@ with:
 with:
 
 ```text
-| a model of Partner P's answers through the Harness and Codex with a verified `AttestationResult` in the record, and a failed attestation refuses with nothing sent; two devices of one member and their agents' enclave send one cache salt to a TEE provider, and a tagged device its own; a TEE request reaches no route but the pinned one; a TEE provider's instances verify on beacon nonces as they do on a device's own; Chutes' adapter passes on its development account, its models refused to users until G-PROV-chutes passes; Partner P's models reach users after G-PROV-partner-p and Chutes' after G-PROV-chutes, neither waiting for the external audit of §5 and §6.6; an engy model without a TEE answers through the Harness and Codex by the direct path,
+| a model of Partner P's answers through the Harness and Codex with a verified `AttestationResult` in the record, and a failed attestation refuses with nothing sent; two devices of one member and their agents' enclave send one cache salt to a TEE provider, and a tagged device its own; a TEE request reaches no route but the pinned one; a TEE provider's instances verify on beacon nonces as they do on a device's own; Chutes' adapter passes on a development account that a test hotkey's gamma pays, its models refused to users until G-PROV-chutes passes; Partner P's models reach users after G-PROV-partner-p and Chutes' after G-PROV-chutes, neither waiting for the external audit of §5 and §6.6; an engy model without a TEE answers through the Harness and Codex by the direct path,
 ```
 
-105. **§19.1, M15.** Replace:
+109. **§19.1, M15.** Replace:
 
 ```text
 | **M15 TEE inference, GPUs, scale** (each part at its gate) | the Chutes path, once SN64 takes gamma and Chutes signs E6's agreement (D-CPHASE-3): the Chutes adapter, §6.6's TEE path and E2E client, GPU evidence through NRAS (§5); GPU enclaves and Lium's adapter (G-PROV-lium); beacon nonces (§5.6); the local GPU verifier; custody lists and A2 | a TEE model answers through the Harness and Codex with a verified `AttestationResult` in the record; two devices of one member and their agents' enclave send one cache salt to Chutes, and a tagged device its own; a failed attestation refuses; production use of Chutes waits on G-PROV-chutes, which includes the external audit of §5 and §6.6; a GPU enclave verifies its GPUs locally |
@@ -18590,14 +18646,14 @@ with:
 | **M15 GPUs and scale** (each part at its gate) | GPU enclaves and Lium's adapter (G-PROV-lium); the local GPU verifier; custody lists and A2. The TEE path and beacon nonces, which were here, are M12b's (D-TEEP-5, D-TEEP-10) | a GPU enclave verifies its GPUs locally |
 ```
 
-106. **§19.1, TEE inference at launch** (entry 9's text). After the paragraph that starts `**Files** (CO-78). In the second pass`, add:
+110. **§19.1, TEE inference at launch** (entry 9's text). After the paragraph that starts `**Files** (CO-78). In the second pass`, add:
 
 ```text
 
-**TEE inference at launch** (CO-82, CO-84). Not in the second pass: before the merge, with the current build (DESIGN-SECOND-PASS.md, entry 10). M12b builds the TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker; Partner P's adapter once Partner P commits in writing, and Chutes' with the path; and the direct payment, Partner P's in US dollars and Chutes' in USDC (§10.10). Partner P's models reach people after G-PROV-partner-p, Chutes' after G-PROV-chutes, and launch holds until one of them passes (CO-83); the external audit of §5 and §6.6 follows the merge (K-111). M12b's exit adds INTEGRATION.md's TEEP-1 to TEEP-11 passing.
+**TEE inference at launch** (CO-82, CO-84). Not in the second pass: before the merge, with the current build (DESIGN-SECOND-PASS.md, entry 10). M12b builds the TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker; Partner P's adapter once Partner P commits in writing, and Chutes' with the path; Chutes' payment in gamma, on §10's jobs; and the direct payment, Partner P's in US dollars, with Chutes' USDC fallback (§10.10). Partner P's models reach people after G-PROV-partner-p, Chutes' after G-PROV-chutes, and launch holds until one of them passes (CO-83); the external audit of §5 and §6.6 follows the merge (K-111). M12b's exit adds INTEGRATION.md's TEEP-1 to TEEP-11 passing.
 ```
 
-107. **§19.2, Chutes' gate: what it needs.** Replace:
+111. **§19.2, Chutes' gate: what it needs.** Replace:
 
 ```text
 G-PROV-chutes (gamma on SN64, the written agreement): SN64 must enable gamma, with a published service, and Chutes must sign E6's agreement.
@@ -18606,10 +18662,10 @@ G-PROV-chutes (gamma on SN64, the written agreement): SN64 must enable gamma, wi
 with:
 
 ```text
-G-PROV-chutes (a USDC account, Chutes' public terms): Chutes must take USDC into URnetwork's account there, which the owner says it does (CO-85), and its public terms and DPA must read as they did on 2026-11-01, by which URnetwork uses it with no signed agreement (CO-83).
+G-PROV-chutes (gamma on SN64, Chutes' public terms): Chutes' gamma service must credit URnetwork's hotkey and pay its TEE routes, as its statement of 2026-11-27 and its service document point to (CO-97), and its public terms and DPA must read as they did on 2026-11-01, by which URnetwork uses it with no signed agreement (CO-83); USDC only as the fallback Chutes confirms in writing (K-112).
 ```
 
-108. **§19.2, Chutes' gate.** Replace:
+112. **§19.2, Chutes' gate.** Replace:
 
 ```text
 Meanwhile Chutes is dropped from launch (CO-32): remote inference opens on engy's models, then SayGM's; a TEE floor leaves local models alone; the Chutes adapter and its E2E client wait for SN64's gamma and Chutes' signature (M15, 19.3), and are then tested on a development account that serves CI and staging only, never a user's call;
@@ -18618,10 +18674,10 @@ Meanwhile Chutes is dropped from launch (CO-32): remote inference opens on engy'
 with:
 
 ```text
-Meanwhile Chutes waits for its gate (CO-85: paid in USDC, not gamma; CO-83: under its public terms): remote TEE inference opens on Partner P's models or Chutes', whichever passes first, launch holding until one does (CO-83), remote inference without a TEE on engy's, then SayGM's, and a TEE floor leaves local models alone until a TEE provider passes; the Chutes adapter and its E2E client are built with the TEE path at M12b (CO-84, D-TEEP-5) and tested on a development account that serves CI and staging only, never a user's call; SN64's flag was off at this design's check on 2026-11-23 and still off on 2026-12-07, and no longer matters (19.8);
+Meanwhile Chutes waits for its gate (CO-97: paid in gamma, USDC its fallback; CO-83: under its public terms): remote TEE inference opens on Partner P's models or Chutes', whichever passes first, launch holding until one does (CO-83), remote inference without a TEE on engy's, then SayGM's, and a TEE floor leaves local models alone until a TEE provider passes; the Chutes adapter and its E2E client are built with the TEE path at M12b (CO-84, D-TEEP-5) and tested on a development account that serves CI and staging only, never a user's call; SN64's flag was off at this design's check on 2026-11-23, and gamma went live on Chutes by its statement of 2026-11-27 (19.8);
 ```
 
-109. **§19.2, Chutes' gate: the asks.** Replace:
+113. **§19.2, Chutes' gate: the asks.** Replace:
 
 ```text
 URnetwork asks Chutes for gamma and the agreement, and SayGM for Q-PROV-1 (d)'s pass-through; admitting Chutes later is configuration (§10.10)
@@ -18630,16 +18686,16 @@ URnetwork asks Chutes for gamma and the agreement, and SayGM for Q-PROV-1 (d)'s 
 with:
 
 ```text
-URnetwork opens a USDC account at Chutes and asks nothing more of it; admitting Chutes is configuration (§10.10)
+URnetwork spends a test gamma at Chutes' service, which opens its account there, asks Chutes in writing whether it takes USDC from URnetwork, for the fallback alone (K-112), and asks nothing more of it; admitting Chutes is configuration (§10.10)
 ```
 
-110. **§19.2, Partner P's gate.** After the row that starts `| G-PROV-chutes (a USDC account`, add:
+114. **§19.2, Partner P's gate.** After the row that starts `| G-PROV-chutes (gamma on SN64, Chutes' public terms)`, add:
 
 ```text
 | G-PROV-partner-p: Partner P's written answers to the questions URnetwork sent it on 2026-12-07, 49 in seven areas (K-104 to K-110), and its written commitment to its gate's asks; E1-E4, E5d, E6 and E7 shown; its agreement to be named (Q-TEEP-3). Meanwhile its adapter waits for the commitment, and the TEE path is built and tested on Chutes' formats and fakes | Partner P's models in production, by the merge (CO-82) | URnetwork business, then §4.7's checks |
 ```
 
-111. **§19.2, the audit.** Replace:
+115. **§19.2, the audit.** Replace:
 
 ```text
 | any user's remote inference: the direct path's part before a user's first direct call (G-PROV-engy), the verifier's and the E2E client's before a user's first TEE call (G-PROV-chutes), so a launch without Chutes (CO-32) waits on no audit of code it does not run | owner |
@@ -18651,7 +18707,7 @@ with:
 | any user's remote inference without a TEE: the direct path's part before a user's first direct call (G-PROV-engy). The verifier's and the E2E client's follow the merge, within 90 days of it, holding no TEE provider's models: each TEE provider's disclosure says the audit is pending until it passes, its findings fixed (CO-83, Q-TEEP-1, Q-TEEP-5; K-111) | owner |
 ```
 
-112. **§19.2, written commitments.** Replace:
+116. **§19.2, written commitments.** Replace:
 
 ```text
 SN64's gamma and Chutes' agreement (G-PROV-chutes);
@@ -18660,10 +18716,10 @@ SN64's gamma and Chutes' agreement (G-PROV-chutes);
 with:
 
 ```text
-none from Chutes, whose adapter is built with the TEE path and whose gate needs only a USDC account (Q-TEEP-10, Q-TEEP-13; G-PROV-chutes);
+none from Chutes, whose adapter is built with the TEE path and whose gate needs only its gamma service and public endpoints (Q-TEEP-10, Q-TEEP-13; G-PROV-chutes);
 ```
 
-113. **§19.3, the asks.** Replace:
+117. **§19.3, the asks.** Replace:
 
 ```text
 **Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); gamma on SN64 and E6's agreement from Chutes;
@@ -18672,10 +18728,10 @@ none from Chutes, whose adapter is built with the TEE path and whose gate needs 
 with:
 
 ```text
-**Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); a USDC account at Chutes, which since CO-85 is paid that way, under its public terms with no signed agreement (CO-83); Partner P's 49 questions (CO-82), sent on 2026-12-07, its answers wanted at least 8 weeks before the merge (K-104 to K-110);
+**Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); Chutes' written word on whether it takes USDC from URnetwork, for the fallback alone, since gamma pays it (CO-97; K-112), under its public terms with no signed agreement (CO-83); Partner P's 49 questions (CO-82), sent on 2026-12-07, its answers wanted at least 8 weeks before the merge (K-104 to K-110);
 ```
 
-114. **§19.3, M12b.** Replace:
+118. **§19.3, M12b.** Replace:
 
 ```text
 **M12b, once engy commits in writing.** A short paid trial against engy's live service first (D-CPHASE-4);
@@ -18684,10 +18740,10 @@ with:
 with:
 
 ```text
-**M12b: the TEE path, and each provider once it commits in writing.** The TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker and before the merge, with Chutes' adapter, Partner P's once Partner P commits in writing, and the direct payment of both (CO-82, CO-84, CO-85; D-TEEP-5, D-TEEP-10). Once engy commits in writing, a short paid trial against engy's live service first (D-CPHASE-4);
+**M12b: the TEE path, and each provider once it commits in writing.** The TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker and before the merge, with Chutes' adapter and its gamma, Partner P's once Partner P commits in writing, and Partner P's direct payment, with Chutes' USDC fallback (CO-82, CO-84, CO-97; D-TEEP-5, D-TEEP-10). Once engy commits in writing, a short paid trial against engy's live service first (D-CPHASE-4);
 ```
 
-115. **§19.3, M12b reaches people.** Replace:
+119. **§19.3, M12b reaches people.** Replace:
 
 ```text
 **Reaches people:** engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
@@ -18696,10 +18752,10 @@ with:
 with:
 
 ```text
-**Reaches people:** Partner P's TEE models after G-PROV-partner-p (CO-82), and Chutes', paid in USDC, after G-PROV-chutes (CO-85); launch holds until one of them passes (CO-83); engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
+**Reaches people:** Partner P's TEE models after G-PROV-partner-p (CO-82), and Chutes', paid in gamma, after G-PROV-chutes (CO-97); launch holds until one of them passes (CO-83); engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
 ```
 
-116. **§19.3, M15.** Replace:
+120. **§19.3, M15.** Replace:
 
 ```text
 **M15, at its gates.** The Chutes path once SN64 takes gamma and Chutes signs E6's agreement (D-CPHASE-3); GPU enclaves once Lium commits; beacon nonces, the local GPU verifier, custody lists and A2. **Reaches people:** TEE inference after G-PROV-chutes; GPU enclaves after G-PROV-lium.
@@ -18711,7 +18767,7 @@ with:
 **M15, at its gates.** GPU enclaves once Lium commits; the local GPU verifier, custody lists and A2. **Reaches people:** GPU enclaves after G-PROV-lium.
 ```
 
-117. **§19.3, a provider that declines.** Replace:
+121. **§19.3, a provider that declines.** Replace:
 
 ```text
 gets no adapter, and the owner hears, since CO-28 names the providers and only the owner replaces one (Q-CPHASE-1).
@@ -18723,7 +18779,7 @@ with:
 gets no adapter, and the owner hears, since CO-28 names the providers and only the owner replaces one (Q-CPHASE-1); but Chutes' adapter is built with the TEE path before Chutes commits, so that Chutes joins the day its gate passes (CO-84; the owner's "Build it now (Recommended)", Q-TEEP-10; D-TEEP-5).
 ```
 
-118. **§19.4, M12b's effort.** Replace:
+122. **§19.4, M12b's effort.** Replace:
 
 ```text
 | M12b | the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 5.5-7 | (M12) | the lookups and the provider canary added |
@@ -18732,10 +18788,10 @@ gets no adapter, and the owner hears, since CO-28 names the providers and only t
 with:
 
 ```text
-| M12b | the TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, 2-2.5; Chutes' adapter and envelope 1-1.5; Partner P's adapter, envelope and binding scheme 1-1.5; the direct payment, in US dollars for Partner P and USDC for Chutes, `compute_direct_topup` and the checks 0.75-1; beacon nonces 0.25-0.5; the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 10.5-13.5 | (M12) | the lookups and the provider canary added; the TEE path, Chutes' adapter and beacon nonces moved in from M15, and Partner P's adapter and the direct payment added (CO-82, CO-84, CO-85) |
+| M12b | the TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, 2-2.5; Chutes' adapter and envelope, btauth/1 on its routes among them, 1-1.5; Partner P's adapter, envelope and binding scheme 1-1.5; the direct payment, in US dollars for Partner P and USDC for Chutes' fallback, `compute_direct_topup` and the checks 0.75-1; beacon nonces 0.25-0.5; the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 10.5-13.5 | (M12) | the lookups and the provider canary added; the TEE path, Chutes' adapter and beacon nonces moved in from M15, and Partner P's adapter and the direct payment added (CO-82, CO-84, CO-85, CO-97) |
 ```
 
-119. **§19.4, M15's effort.** Replace:
+123. **§19.4, M15's effort.** Replace:
 
 ```text
 | M15 | the Chutes path 3-4; GPU enclaves and Lium's adapter 2-3; beacon nonces, the local GPU verifier, custody lists and A2 1-1.5 | 6-8.5 | 3-5 | the Chutes path moved in from M12 |
@@ -18747,14 +18803,14 @@ with:
 | M15 | GPU enclaves and Lium's adapter 2-3; the local GPU verifier, custody lists and A2 0.75-1 | 2.75-4 | 3-5 | the Chutes path moved in from M12, then out to M12b with the TEE path, and beacon nonces with it (CO-82, CO-84, Q-TEEP-14) |
 ```
 
-120. **§19.4, the effort** (entry 9's text). After the paragraph that starts `Files (CO-78) add about`, add:
+124. **§19.4, the effort** (entry 9's text). After the paragraph that starts `Files (CO-78) add about`, add:
 
 ```text
 
-TEE inference at launch (CO-82, CO-84, CO-85) moves the Chutes path's 3 to 4 engineer-months from M15 to M12b, as the TEE path for every TEE provider, 2 to 2.5, and Chutes' adapter, 1 to 1.5, and beacon nonces' 0.25 to 0.5 with them (Q-TEEP-14), and adds about 1.75 to 2.5 by inference: Partner P's adapter, envelope and binding scheme 1 to 1.5, and the direct payment, Partner P's in US dollars and Chutes' in USDC, with the checks 0.75 to 1, track E's and track C's. All of it is built before the merge, and only Partner P's adapter waits on another company, its written commitment and answers. So the whole goes from 163 to 235.25 to 164.75 to 237.75.
+TEE inference at launch (CO-82, CO-84, CO-85) moves the Chutes path's 3 to 4 engineer-months from M15 to M12b, as the TEE path for every TEE provider, 2 to 2.5, and Chutes' adapter, 1 to 1.5, and beacon nonces' 0.25 to 0.5 with them (Q-TEEP-14), and adds about 1.75 to 2.5 by inference: Partner P's adapter, envelope and binding scheme 1 to 1.5, and the direct payment, Partner P's in US dollars and Chutes' USDC fallback, with the checks 0.75 to 1, track E's and track C's. All of it is built before the merge, and only Partner P's adapter waits on another company, its written commitment and answers. So the whole goes from 163 to 235.25 to 164.75 to 237.75. Paying Chutes in gamma rather than USDC first (CO-97) changes no total: its deposit, mint and spend are §10's treasury jobs, configured for SN64, btauth/1 on its routes is part of its adapter, and the USDC leg stays, as its fallback.
 ```
 
-121. **§19.4, track E.** Replace:
+125. **§19.4, track E.** Replace:
 
 ```text
 | E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
@@ -18766,13 +18822,13 @@ with:
 | E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M12b's TEE path, with Chutes' adapter and Partner P's once it commits (CO-82, CO-84); M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
 ```
 
-122. **§19.4, the critical paths.** After the paragraph that starts `- **Remote models**: engy's written commitment,`, add:
+126. **§19.4, the critical paths.** After the paragraph that starts `- **Remote models**: engy's written commitment,`, add:
 
 ```text
-- **TEE models at launch**: the TEE path on track E from M12a's broker, about 1.5 to 2 months; then Partner P's adapter, its vectors and G-PROV-partner-p, about 1 to 1.5 months after its answers and written commitment, so its answers are wanted at least 8 weeks before the merge (K-104 to K-110); Chutes needs only its USDC account and the gate's technical checks once the path is done (K-112), so it may pass first, and launch holds until one of them passes (CO-83); no audit on the path.
+- **TEE models at launch**: the TEE path on track E from M12a's broker, about 1.5 to 2 months; then Partner P's adapter, its vectors and G-PROV-partner-p, about 1 to 1.5 months after its answers and written commitment, so its answers are wanted at least 8 weeks before the merge (K-104 to K-110); Chutes needs only its gamma, a test spend paying its TEE routes, and the gate's technical checks once the path is done, so it may pass first, and launch holds until one of them passes (CO-83); no audit on the path.
 ```
 
-123. **§19.6, TEE inference.** Replace:
+127. **§19.6, TEE inference.** Replace:
 
 ```text
 | TEE inference | CO-2, CO-28 | none: a TEE floor leaves local models (CO-32) | G-PROV-chutes | SN64 enables gamma with a published service; Chutes signs E6's agreement | — | — |
@@ -18781,10 +18837,10 @@ with:
 with:
 
 ```text
-| TEE inference | CO-2, CO-28, CO-82, CO-84, CO-85 | none: a TEE floor leaves local models until a TEE provider passes its gate | G-PROV-partner-p or G-PROV-chutes, whichever passes first; launch holds until one does (CO-83) | Partner P: its answers to the 49 questions (K-104 to K-110), a written commitment, a signed agreement and its agreement to be named. Chutes: a USDC account that credits URnetwork (CO-85), under its public terms (CO-83; K-112) | Partner P: 2026-12-07 | — |
+| TEE inference | CO-2, CO-28, CO-82, CO-84, CO-85, CO-97 | none: a TEE floor leaves local models until a TEE provider passes its gate | G-PROV-partner-p or G-PROV-chutes, whichever passes first; launch holds until one does (CO-83) | Partner P: its answers to the 49 questions (K-104 to K-110), a written commitment, a signed agreement and its agreement to be named. Chutes: nothing new, once a test spend shows its gamma pays its TEE routes (CO-97), under its public terms (CO-83); for its USDC fallback alone, its written word (K-112) | Partner P: 2026-12-07 | — |
 ```
 
-124. **§19.7, the Chutes path.** Replace:
+128. **§19.7, the Chutes path.** Replace:
 
 ```text
 The Chutes path still moves to M15 at its gate (D-CPHASE-3), which changes when it is built, not whether.
@@ -18796,15 +18852,15 @@ with:
 The Chutes path is built with the TEE path at M12b, before the merge, and Chutes joins at its gate (D-TEEP-5).
 ```
 
-125. **§19.8, SN64 and Partner P.** After the row that starts `| Providers' features, gamma services, endpoints and terms |`, add:
+129. **§19.8, SN64 and Partner P.** After the row that starts `| Providers' features, gamma services, endpoints and terms |`, add:
 
 ```text
-| Chutes' taking USDC into URnetwork's account, the owner's word (CO-85), and its public terms and DPA, by which URnetwork uses it with no agreement (CO-83) | §4.4, §4.7, §10.10, 19.6 | G-PROV-chutes's check, G-PROV-any's 90 days, and each change to its terms | the gate runs again; a change that bars embedding stops its models (D-TEEP-9; K-112) |
-| SN64's gamma (off at this design's check on 2026-11-23, and at a search on 2026-12-07) | §4.4 | G-PROV-any's 90 days | nothing required: a move to gamma is the owner's call (Q-TEEP-12) |
+| Chutes' public terms and DPA, by which URnetwork uses it with no agreement (CO-83), and the payment methods its pages name: Stripe, "including crypto", TAO, alpha and gamma, never USDC (2026-12-08) | §4.4, §4.7, §10.10, 19.6 | G-PROV-chutes's check, G-PROV-any's 90 days, and each change to its terms | the gate runs again; a change that bars embedding stops its models (D-TEEP-9); Chutes' written word on USDC closes K-112 |
+| SN64's gamma: off at this design's check on 2026-11-23; live on Chutes by its statement of 2026-11-27, which a search on 2026-12-07 missed; its service document and gamma API, read 2026-12-08: btauth/1, a balance endpoint, its OpenAI-compatible routes, 1 gamma to $1 | §4.4, §4.7, §10.2, §10.10 | G-PROV-chutes's flag read and test spend, G-PROV-any's 90 days, and each change to its service document | the gate runs again; while gamma can't pay Chutes' TEE routes, the USDC fallback if K-112 has cleared, else its models wait (CO-97, Q-TEEP-12) |
 | Partner P's answers, each dated | §4.4, §5.5, §10.10, 19.6, Appendix K | as each arrives, and at G-PROV-partner-p and G-PROV-any | its wait closes; 19.6's row and the gate move; a disclosure that states the fact takes a new version |
 ```
 
-126. **§19.9 and Appendix A, D-CPHASE-2** (both places). Replace:
+130. **§19.9 and Appendix A, D-CPHASE-2** (both places). Replace:
 
 ```text
 No provider's adapter is built before that provider commits in writing to its gate's asks;
@@ -18816,7 +18872,7 @@ with:
 No provider's adapter is built before that provider commits in writing to its gate's asks, but Chutes', which is built with the TEE path so that Chutes joins the day its gate passes (CO-84; Q-TEEP-10, D-TEEP-5);
 ```
 
-127. **§19.9 and Appendix A, D-CPHASE-3** (both places). Replace:
+131. **§19.9 and Appendix A, D-CPHASE-3** (both places). Replace:
 
 ```text
 The Chutes path, its adapter, the E2E client, §6.6's TEE path and GPU evidence through NRAS, moves to M15 and starts once SN64 takes gamma and Chutes signs E6's agreement; the policy pipeline stays in M12a, and the CPU verifier moves to M14, which needs it first.
@@ -18825,10 +18881,10 @@ The Chutes path, its adapter, the E2E client, §6.6's TEE path and GPU evidence 
 with:
 
 ```text
-The TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, with the adapters of Partner P and Chutes, is built at M12b, before the merge (CO-82, CO-84; D-TEEP-5); the policy pipeline stays in M12a, and the CPU verifier is built at M8 with the enclave platform ([owner decision 817](DESIGN.md#od-817)); Chutes joins once its gate passes, paid in USDC (CO-85) under its public terms (CO-83).
+The TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, with the adapters of Partner P and Chutes, is built at M12b, before the merge (CO-82, CO-84; D-TEEP-5); the policy pipeline stays in M12a, and the CPU verifier is built at M8 with the enclave platform ([owner decision 817](DESIGN.md#od-817)); Chutes joins once its gate passes, paid in gamma (CO-97) under its public terms (CO-83).
 ```
 
-128. **§19.9, D-CPHASE-3's reason.** Replace:
+132. **§19.9, D-CPHASE-3's reason.** Replace:
 
 ```text
 *Why:* CO-32 drops Chutes from launch, so until then nothing on the path reaches a user.
@@ -18837,10 +18893,10 @@ The TEE path for every TEE provider, its E2E clients and GPU evidence through NR
 with:
 
 ```text
-*Why:* CO-82: Partner P's TEE models at launch, and version 0 waits for one provider of models in verified hardware (CO-53); CO-84 and CO-85: Chutes joins when its gate passes, paid in USDC.
+*Why:* CO-82: Partner P's TEE models at launch, and version 0 waits for one provider of models in verified hardware (CO-53); CO-84 and CO-97: Chutes joins when its gate passes, paid in gamma.
 ```
 
-129. **§19.10, Q-CPHASE-2.** Replace:
+133. **§19.10, Q-CPHASE-2.** Replace:
 
 ```text
 *Answer:* (b). Until then no user can reach the path, and M12's exits then need no TEE call. *Decider:* owner.
@@ -18849,12 +18905,12 @@ with:
 with:
 
 ```text
-*Answer:* (a), as the designer reads CO-82 and CO-84, and as the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path is built at M12b, before the merge, for every TEE provider, Partner P's and Chutes' models reaching people when their gates pass, launch holding until one does (CO-83), Chutes paid in USDC (CO-85), and M12b's exit needs a TEE call; GPU enclaves and the local GPU verifier stay in M15. (b) held while Chutes was the only TEE provider. *Decider:* owner, decided (CO-82, CO-84; CO-83).
+*Answer:* (a), as the designer reads CO-82 and CO-84, and as the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path is built at M12b, before the merge, for every TEE provider, Partner P's and Chutes' models reaching people when their gates pass, launch holding until one does (CO-83), Chutes paid in gamma (CO-97), and M12b's exit needs a TEE call; GPU enclaves and the local GPU verifier stay in M15. (b) held while Chutes was the only TEE provider. *Decider:* owner, decided (CO-82, CO-84; CO-83).
 ```
 
 #### DESIGN-COMPUTE.md: §34 and the registers
 
-130. **§34.5, one register** (entry 1's text). Replace:
+134. **§34.5, one register** (entry 1's text). Replace:
 
 ```text
 each row with an id, `K-n`, that the code's `Row` names.
@@ -18866,7 +18922,7 @@ with:
 each row with an id, `K-n`, that the code's `Row` names, but its rows of cause `outside`, which hold the build rather than a run (D-TEEP-8).
 ```
 
-131. **Appendix A, the count** (entry 9's text). Replace:
+135. **Appendix A, the count** (entry 9's text). Replace:
 
 ```text
 Every D- item, 434 in all
@@ -18878,22 +18934,22 @@ with:
 Every D- item, 444 in all
 ```
 
-132. **Appendix A, after D-OPEN-8** (entry 9's text). After the row that starts `| D-OPEN-8 | §39 |`, add:
+136. **Appendix A, after D-OPEN-8** (entry 9's text). After the row that starts `| D-OPEN-8 | §39 |`, add:
 
 ```text
 | D-TEEP-1 | §4 | Partner P, a TEE provider with no Bittensor subnet, joins by G-PROV-partner-p: E1-E4, E5d for E5, E6, E7, the tunnel's access, §18's vectors, its answer on keeping TEE requests off other routes, and its agreement to be named; A1 if its measurements cover the code that reads the plaintext, else AP; not held for the audit. |
-| D-TEEP-2 | §4 | E5d: a provider the owner excepts from E5 by name is paid directly, Partner P in US dollars and Chutes in USDC, its usage checked request by request and against the ciphertext's, its balance read hourly and kept between the rail's lead time plus 1.5 and plus 3 days of forecast. |
+| D-TEEP-2 | §4 | E5d: a provider the owner excepts from E5 by name is paid directly, Partner P in US dollars, and Chutes in USDC only as its fallback to gamma, once it confirms USDC in writing; its usage checked request by request and against the ciphertext's, its balance read hourly and kept between the rail's lead time plus 1.5 and plus 3 days of forecast. |
 | D-TEEP-3 | §4 | One TEE path serves every TEE provider, each provider's endpoints, headers, envelope, binding scheme and TEE route from its policy line; Chutes' are the first instance. |
 | D-TEEP-4 | §4 | A TEE request is sealed only to a key verified evidence binds and sent only to the TEE route the policy pins; a provider that can't keep TEE requests off its other routes fails E3. |
 | D-TEEP-5 | §4 | The TEE path, its E2E clients, GPU checks through NRAS and the adapters of Partner P (once it commits) and Chutes are built at M12b, before the merge; Chutes joins when its gate passes; beacon nonces come with the path; M15 keeps GPU enclaves, the local GPU verifier and A2. |
 | D-TEEP-6 | §4 | No TEE provider's models wait for the external audit of §5 and §6.6, which runs within 90 days after the merge; each disclosure says it is pending until it passes. |
 | D-TEEP-7 | §4 | Until Partner P is named, the design calls it by a codename, kept to the staging policy; the production signer refuses a codename, each release's strings are scanned, and a rename swaps in its name once it agrees. |
 | D-TEEP-8 | §4 | Every fact needed from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with its date and its default (K-104 to K-112); each answer is dated, and no code names these rows. |
-| D-TEEP-9 | §4 | Chutes runs under its public terms, read as embedding, with its DPA and no signed agreement; no notice before suspension, no agreed evidence rate and no SLA are accepted; if Chutes objects, its models leave at once. |
+| D-TEEP-9 | §4 | Chutes runs under its public terms, read as embedding, with its DPA and no signed agreement, however it is paid; no notice before suspension, no agreed evidence rate and no SLA are accepted; if Chutes objects, its models leave at once. |
 | D-TEEP-10 | §4 | Beacon nonces move from M15 to M12b with the TEE path, for every TEE provider; a refused fetch backs off, and a call with no verified instance fails `capacity` with a retry time. |
 ```
 
-133. **Appendix B, the count** (entry 9's text). Replace:
+137. **Appendix B, the count** (entry 9's text). Replace:
 
 ```text
 Every Q- item, 378 in all
@@ -18905,7 +18961,7 @@ with:
 Every Q- item, 392 in all
 ```
 
-134. **Appendix B, Q-CPHASE-2.** Replace:
+138. **Appendix B, Q-CPHASE-2.** Replace:
 
 ```text
 | (b). Until then no user can reach the path, and M12's exits then need no TEE call. | owner |
@@ -18914,16 +18970,16 @@ Every Q- item, 392 in all
 with:
 
 ```text
-| (a), as the designer reads CO-82 and CO-84 and the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path at M12b, before the merge, for every TEE provider; Partner P's and Chutes' models when their gates pass, Chutes paid in USDC (CO-85). | owner, decided (CO-82, CO-84; CO-83) |
+| (a), as the designer reads CO-82 and CO-84 and the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path at M12b, before the merge, for every TEE provider; Partner P's and Chutes' models when their gates pass, Chutes paid in gamma (CO-97). | owner, decided (CO-82, CO-84; CO-83) |
 ```
 
-135. **Appendix B, after Q-OPEN-11** (entry 9's text). After the row that starts `| Q-OPEN-11 | §39 |`, add:
+139. **Appendix B, after Q-OPEN-11** (entry 9's text). After the row that starts `| Q-OPEN-11 | §39 |`, add:
 
 ```text
 | Q-TEEP-1 | §4 | Does Partner P's gate wait for the external audit of §5 and §6.6? | (a), decided by the owner (CO-83): "Launch now, audit after (Recommended)": the audit runs within 90 days after the merge (K-111), the disclosure saying it is pending until it passes. | owner, decided (CO-83) |
 | Q-TEEP-2 | §4 | If Partner P's evidence proves only its base image, do its models launch at AP? | (a), decided by the owner (CO-83): "Yes, launch at AP (Recommended)": the label and the disclosure say its own code is inside the boundary. | owner, decided (CO-83) |
 | Q-TEEP-3 | §4 | If Partner P won't agree to be named by launch, do its models launch anyway? | (a), decided by the owner (CO-83): "No, naming is required (Recommended)": naming is part of its gate. | owner, decided (CO-83) |
-| Q-TEEP-4 | §4 | To add Chutes' TEE models at launch, how is Chutes paid? | (a) at first (CO-83): "Wait for gamma"; then superseded (CO-85): "we can pay chutes with usdc. unblock it": in USDC through its own account, with no date. | owner, decided (CO-83, CO-85) |
+| Q-TEEP-4 | §4 | To add Chutes' TEE models at launch, how is Chutes paid? | (a) at first (CO-83): "Wait for gamma"; then (CO-85): "we can pay chutes with usdc. unblock it"; then, gamma live on Chutes since 2026-11-27 (CO-97): "Gamma first, USDC fallback (Recommended)": in gamma from the compute balance, USDC only if Chutes confirms it in writing (K-112). | owner, decided (CO-83, CO-85, CO-97) |
 | Q-TEEP-5 | §4 | Does Chutes' gate still wait for the external audit? | (a): no, as Partner P's; one path, one audit, one rule for the disclosures. | peer review |
 | Q-TEEP-6 | §4 | What would move Partner P to A1? | measurements covering the code that reads the plaintext, keys released by measurement, single tenancy or a key per tenant; then a re-gate and a new version of its disclosure. | peer review |
 | Q-TEEP-7 | §4 | How is Partner P paid: prepaid, or on invoice? | (a): prepaid US dollars sized by the forecast and the rail's lead time; an invoice's credit limit no larger; a card only as the rail's fallback. | peer review |
@@ -18931,12 +18987,12 @@ with:
 | Q-TEEP-9 | §4 | Is entry 10 built before the merge, its TEE path, attestation checks and Partner P's adapter moving from M15 to M12b? | (a), decided by the owner (CO-83): "Yes, build before the merge (Recommended)": a change the current build can't launch without, its tests gating launch. | owner, decided (CO-83) |
 | Q-TEEP-10 | §4 | Is Chutes' adapter built now, before Chutes commits in writing (Q-CPHASE-1)? | (a), decided by the owner (CO-83): "Build it now (Recommended)": built with the shared TEE path before the merge, so Chutes can join the day its gate passes. | owner, decided (CO-83) |
 | Q-TEEP-11 | §4 | If neither Partner P nor Chutes has passed its gate when the rest is ready to merge, what gives? | (a), decided by the owner (CO-83): "Launch waits for a TEE provider": launch holds until Partner P or Chutes passes. | owner, decided (CO-83) |
-| Q-TEEP-12 | §4 | Does Chutes move to gamma once SN64 enables it? | nothing requires it; a move is the owner's call later, a configuration change. | peer review |
-| Q-TEEP-13 | §4 | Does Chutes still need a signed agreement (E6) before its models reach people? | (b), decided by the owner (CO-83), over the recommended (a): "No, launch under their public terms": embedding under its §9.1, with its DPA; the risks accepted. | owner, decided (CO-83) |
+| Q-TEEP-12 | §4 | When is Chutes paid in USDC, now that gamma pays it (CO-97)? | (a): only while gamma can't pay it, and only once Chutes confirms in writing that it takes USDC (K-112); the move is configuration, with no release. | peer review |
+| Q-TEEP-13 | §4 | Does Chutes still need a signed agreement (E6) before its models reach people? | (b), decided by the owner (CO-83), over the recommended (a): "No, launch under their public terms": embedding under its §9.1, with its DPA; the risks accepted; unchanged by paying it in gamma (CO-97). | owner, decided (CO-83) |
 | Q-TEEP-14 | §4 | With no agreed rate on Chutes' evidence endpoint, do beacon nonces move earlier than M15? | (a): yes, to M12b with the TEE path, for every TEE provider. | peer review |
 ```
 
-136. **Appendix C, the labels.** Replace:
+140. **Appendix C, the labels.** Replace:
 
 ```text
 (Chutes' inference; Hippius', Lium's and Cathedral's enclaves)
@@ -18948,7 +19004,7 @@ with:
 (Chutes' inference, and Partner P's while its evidence proves only its base image; Hippius', Lium's and Cathedral's enclaves)
 ```
 
-137. **Appendix C, E2E path.** Replace:
+141. **Appendix C, E2E path.** Replace:
 
 ```text
 | E2E path | a provider's request encryption to a key generated inside its TEE (Chutes: ML-KEM-768) |
@@ -18960,7 +19016,7 @@ with:
 | E2E path | a provider's request encryption to a key generated inside its TEE (Chutes: ML-KEM-768; Partner P's as its answers give it), on the one TEE path every TEE provider takes (§6.6) |
 ```
 
-138. **Appendix C, First release.** Replace:
+142. **Appendix C, First release.** Replace:
 
 ```text
 | First release | M11, M13a, the listeners track and Codex on local models through M12a's gateway: what a person can use with no outside party's act (§19.3) |
@@ -18972,7 +19028,7 @@ with:
 | First release | M11, M13a, the listeners track and Codex on local models through M12a's gateway: what a person can use with no outside party's act (§19.3); not the launch (Launch) |
 ```
 
-139. **Appendix C, Written commitment.** Replace:
+143. **Appendix C, Written commitment.** Replace:
 
 ```text
 | Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2) |
@@ -18984,17 +19040,17 @@ with:
 | Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2), but Chutes', built with the TEE path (Q-TEEP-10, D-TEEP-5) |
 ```
 
-140. **Appendix C, after Turn document** (entry 9's text). After the row that starts `| Turn document |`, add:
+144. **Appendix C, after Turn document** (entry 9's text). After the row that starts `| Turn document |`, add:
 
 ```text
 | Codename | the name this design gives a provider until it agrees to be named, Partner P today: kept to the staging policy, refused by the production signer, never shown to a person (§5.4, D-TEEP-7) |
-| Direct payment (E5d) | paying a provider the owner excepted from gamma by name directly into URnetwork's account there: Partner P, with no subnet, in US dollars; Chutes in USDC; its usage checked request by request (§4.3, §10.10) |
+| Direct payment (E5d) | paying a provider the owner excepted from gamma by name directly into URnetwork's account there: Partner P, with no subnet, in US dollars; Chutes in USDC, only as its fallback to gamma, once it confirms USDC in writing (CO-97); its usage checked request by request (§4.3, §10.10) |
 | Launch | version 0's release at the merge, which waits for the two enclave providers the owner named and for one provider of models in verified hardware (INTEGRATION.md 10.7; CO-82) |
 | Partner P | the codename of the TEE inference provider with no subnet that the owner added for launch (CO-82), its name withheld until it agrees to be named (CO-83) |
 | `outside` (a wait's cause) | an Appendix K row that holds the build rather than a run: a fact needed from an outside party, with the date it is needed by and its default (D-TEEP-8) |
 ```
 
-141. **Appendix D, owner/DECISIONS.md** (entry 9's text). Replace:
+145. **Appendix D, owner/DECISIONS.md** (entry 9's text). Replace:
 
 ```text
 | CO-56 to CO-81 entered as numbered owner decisions | front matter |
@@ -19003,17 +19059,17 @@ with:
 with:
 
 ```text
-| CO-56 to CO-85 entered as numbered owner decisions | front matter |
+| CO-56 to CO-85 entered as numbered owner decisions, then CO-97 | front matter |
 ```
 
-142. **Appendix E, sources** (entry 9's text). After the paragraph that starts `**Finding and opening files (2026-12-07).**`, add:
+146. **Appendix E, sources** (entry 9's text). After the paragraph that starts `**Finding and opening files (2026-12-07).**`, add:
 
 ```text
 
-**A second TEE provider (2026-12-07).** For the changes of DESIGN-SECOND-PASS.md's entry 10: design/reports/Cathedral enclave integration.md's owner decisions, for the exception Cathedral's payment set (Q-CATH-5), and the questions URnetwork sent Partner P, which URnetwork's private notes keep with its answers, outside this repository.
+**A second TEE provider (2026-12-07).** For the changes of DESIGN-SECOND-PASS.md's entry 10: design/reports/Cathedral enclave integration.md's owner decisions, for the exception Cathedral's payment set (Q-CATH-5), and the questions URnetwork sent Partner P, which URnetwork's private notes keep with its answers, outside this repository. For CO-97, Chutes' own pages, read 2026-12-08: its statement of 2026-11-27 (`chutes.ai/news/chutes-team-statement`), its gamma service document and API (`api.chutes.ai/gamma/services.json`, `/gamma/openapi.json`), its pricing page and its llms.txt.
 ```
 
-143. **Appendix F, CO-2's steps.** Replace:
+147. **Appendix F, CO-2's steps.** Replace:
 
 ```text
 M15, once SN64 takes gamma (§19.1, §19.3)
@@ -19025,7 +19081,7 @@ with:
 M12b, before the merge (§19.1, §19.3; D-TEEP-5)
 ```
 
-144. **Appendix F, CO-10.** Replace:
+148. **Appendix F, CO-10.** Replace:
 
 ```text
 a provider without gamma is dropped from launch (§10.10, CO-32)
@@ -19034,10 +19090,10 @@ a provider without gamma is dropped from launch (§10.10, CO-32)
 with:
 
 ```text
-a provider without gamma is dropped from launch, but for Partner P and Chutes, paid directly (§10.10, CO-32, CO-82, CO-85)
+a provider without gamma is dropped from launch, but for Partner P, paid directly, and Chutes' USDC fallback (§10.10, CO-32, CO-82, CO-97)
 ```
 
-145. **Appendix F, CO-32.** Replace:
+149. **Appendix F, CO-32.** Replace:
 
 ```text
 | CO-32 | at launch Chutes takes no gamma, so it is dropped from launch and joins later | G-PROV-chutes fails at M12's entry (§4.7) → no `chutes-*` entry in the policy or the broker's catalog, and no card or TAO payment in its place (§4.4, §10.10) → remote models are engy's after G-PROV-engy, then SayGM's after G-PROV-saygm (§4.4, §19.2) → a TEE floor or `tee_only` leaves local models, the picker saying why (§6.3) → `ur install` offers only models the catalog holds (§8.8) → no audit of the unused verifier holds engy back (§19.2) → meanwhile the adapter is tested on a development account, and URnetwork asks Chutes for gamma and the agreement and SayGM for the pass-through (§19.2, Q-PROV-1) → when SN64 enables gamma, G-PROV-chutes runs again and a new signed policy and the catalog admit Chutes, with no release (§4.7, §5.4, §10.10) | supported |
@@ -19046,10 +19102,10 @@ a provider without gamma is dropped from launch, but for Partner P and Chutes, p
 with:
 
 ```text
-| CO-32 | a provider without gamma at launch is dropped from launch, but for the two the owner excepted: Partner P, which has no subnet, and Chutes, paid in USDC | G-PROV-partner-p and G-PROV-chutes take E5d in place of E5 (§4.3, §4.7) → no card or TAO payment for any other provider (§10.10) → remote models without a TEE are engy's after G-PROV-engy, then SayGM's after G-PROV-saygm (§4.4, §19.2) → a TEE floor or `tee_only` leaves local models until a TEE provider passes, the picker saying why (§6.3) → `ur install` offers only models the catalog holds (§8.8) → Chutes' adapter is built with the TEE path, and a new signed policy and the catalog admit Chutes when its gate passes, with no release (§4.7, §5.4, §10.10) | supported |
+| CO-32 | a provider without gamma at launch is dropped from launch, but for Partner P, which has no subnet and which the owner excepted; Chutes, whose SN64 took gamma after this design's check, is paid in it | G-PROV-partner-p takes E5d in place of E5, and G-PROV-chutes E5, with E5d for its USDC fallback alone (§4.3, §4.7) → no card or TAO payment for any other provider (§10.10) → remote models without a TEE are engy's after G-PROV-engy, then SayGM's after G-PROV-saygm (§4.4, §19.2) → a TEE floor or `tee_only` leaves local models until a TEE provider passes, the picker saying why (§6.3) → `ur install` offers only models the catalog holds (§8.8) → Chutes' adapter is built with the TEE path, and a new signed policy and the catalog admit Chutes when its gate passes, with no release (§4.7, §5.4, §10.10) | supported |
 ```
 
-146. **Appendix F, CO-2.** Replace:
+150. **Appendix F, CO-2.** Replace:
 
 ```text
 | supported once G-PROV-chutes |
@@ -19061,16 +19117,17 @@ with:
 | supported once G-PROV-partner-p or G-PROV-chutes, each for its own models (CO-82) |
 ```
 
-147. **Appendix F, after CO-80** (entry 9's text). After the row that starts `| CO-80 | the owner's answers to CO-78's questions`, add:
+151. **Appendix F, after CO-80** (entry 9's text). After the row that starts `| CO-80 | the owner's answers to CO-78's questions`, add:
 
 ```text
 | CO-82 | a TEE provider with no subnet gets its models ready for launch, and is paid directly; e.g. dana picks one of Partner P's models under its agreed name, her device checks its TEE before anything leaves, and URnetwork pays Partner P in US dollars and checks each call's usage | Partner P's gate (§4.7) → the TEE path for every provider (§6.6) → E5d's payment (§10.10) → its disclosure (§2.8) → its waits (Appendix K, K-104 to K-110); INTEGRATION.md's TEEP-1 to TEEP-10 | supported once G-PROV-partner-p |
 | CO-83 | the owner's answers on Partner P and Chutes: a codename until it agrees to be named; its models at launch, at AP if its evidence proves only its base image, not held for the audit, and never without its name; Chutes' adapter built now, and Chutes under its public terms with no signed agreement; this entry built before the merge, its tests gating launch, and launch holding until Partner P or Chutes passes | the gate's items (§4.7), the labels (§4.3), the disclosure's audit line (§2.8), the codename's refusal (§5.4), Chutes' gate (§4.7) | supported |
-| CO-84 | Chutes' TEE models can join at launch; e.g. once URnetwork's USDC account at Chutes is credited and the gate's technical checks pass, its models appear in dana's TEE-only list with no new release | Chutes' adapter built with the TEE path (§19.1, D-TEEP-5) → G-PROV-chutes (§4.7) → a new policy and catalog (§10.10); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes |
-| CO-85 | Chutes is paid in USDC, so gamma no longer blocks it; e.g. the treasury tops up URnetwork's account at Chutes in USDC, each call's usage is checked inside the ciphertext, and the day reconciles against Chutes' exports | E5d (§4.3) → `compute_direct_topup` and Coinbase Prime (§10.10) → the reconciliation (§10.7); INTEGRATION.md's TEEP-6, TEEP-11 | supported once G-PROV-chutes |
+| CO-84 | Chutes' TEE models can join at launch; e.g. once a test gamma spend at Chutes' service is credited to URnetwork's hotkey and pays its TEE routes, and the gate's technical checks pass, its models appear in dana's TEE-only list with no new release | Chutes' adapter built with the TEE path (§19.1, D-TEEP-5) → G-PROV-chutes (§4.7) → a new policy and catalog (§10.10); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes |
+| CO-85 | Chutes is paid in USDC, so gamma no longer blocks it; since CO-97, USDC is Chutes' fallback alone; e.g. once Chutes has confirmed USDC in writing and SN64's gamma stops, the treasury tops up URnetwork's account at Chutes in USDC, each call's usage is checked inside the ciphertext, and the day reconciles against Chutes' records | E5d (§4.3) → `compute_direct_topup` and Coinbase Prime (§10.10) → the reconciliation (§10.7); INTEGRATION.md's TEEP-6, TEEP-11 | supported as the fallback once G-PROV-chutes and K-112 |
+| CO-97 | Chutes is paid in gamma from the compute balance, as every Bittensor provider, USDC its fallback; e.g. the spend job keeps URnetwork's balance at Chutes between 1.5 and 3 days of forecast, each call the broker relays draws on the balance URnetwork's hotkey holds there, and if SN64's gamma stops, Chutes moves to USDC only if it has confirmed USDC in writing | G-PROV-chutes's E5 (§4.7) → §10.4's mint and spend, on Chutes' gamma service (§10.10) → the reconciliation (§10.7) → the fallback, E5d (§10.10, K-112); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes; the fallback once K-112 |
 ```
 
-148. **Appendix G, the counts** (entry 9's text). Replace:
+152. **Appendix G, the counts** (entry 9's text). Replace:
 
 ```text
 101 are open; the owner has already settled 106 others,
@@ -19082,7 +19139,7 @@ with:
 100 are open; the owner has already settled 115 others,
 ```
 
-149. **Appendix G, settled in** (entry 9's text). Replace:
+153. **Appendix G, settled in** (entry 9's text). Replace:
 
 ```text
 CO-73, CO-74, CO-75, CO-79 and CO-80 (
@@ -19094,7 +19151,7 @@ with:
 CO-73, CO-74, CO-75, CO-79, CO-80 and CO-82 to CO-85 (
 ```
 
-150. **Appendix G, the settled list** (entry 9's text). Replace:
+154. **Appendix G, the settled list** (entry 9's text). Replace:
 
 ```text
 Q-FILE-1, Q-OPEN-1). G.1 puts first
@@ -19106,7 +19163,7 @@ with:
 Q-FILE-1, Q-OPEN-1, Q-CPHASE-2, Q-TEEP-1, Q-TEEP-2, Q-TEEP-3, Q-TEEP-4, Q-TEEP-9, Q-TEEP-10, Q-TEEP-11, Q-TEEP-13). G.1 puts first
 ```
 
-151. **Appendix G.1, providers beyond Bittensor.** Replace:
+155. **Appendix G.1, providers beyond Bittensor.** Replace:
 
 ```text
 | Providers beyond Bittensor | M12a's catalog | not at launch; yes | not at launch | CO-10 pays providers in gamma; another rail is a new payment path | Q-PROV-5 |
@@ -19118,7 +19175,7 @@ with:
 | Providers beyond Bittensor | M12a's catalog | not at launch; yes | not at launch, but Partner P, which the owner added for launch (CO-82) | CO-10 pays providers in gamma; Partner P's rail, E5d, is a new payment path (§10.10) | Q-PROV-5 |
 ```
 
-152. **Appendix G.1, engineers** (entry 9's text). Replace:
+156. **Appendix G.1, engineers** (entry 9's text). Replace:
 
 ```text
 163 to 235.25 with files (CO-78); fewer engineers move every date
@@ -19130,7 +19187,7 @@ with:
 163 to 235.25 with files (CO-78), 164.75 to 237.75 with TEE inference at launch (CO-82, CO-84, CO-85); fewer engineers move every date
 ```
 
-153. **Appendix G.2, M11's entry** (entry 6's text). Replace:
+157. **Appendix G.2, M11's entry** (entry 6's text). Replace:
 
 ```text
 | M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3,
@@ -19142,14 +19199,14 @@ with:
 | M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-3,
 ```
 
-154. **Appendix H, after its last row** (entry 4's text). After the row that starts `| A harness's permission prompt comes to the person where they are:`, add the rows of "Changes to the owner's earlier positions", below.
+158. **Appendix H, after its last row** (entry 4's text). After the row that starts `| A harness's permission prompt comes to the person where they are:`, add the rows of "Changes to the owner's earlier positions", below.
 
-155. **Appendix I, after its last row** (entry 9's text). After the row that starts `| An attached harness's write to a file the person's editor has open in place`, add:
+159. **Appendix I, after its last row** (entry 9's text). After the row that starts `| An attached harness's write to a file the person's editor has open in place`, add:
 
 ```text
 | Partner P's own code inside the boundary reads every conversation sent to its models, at AP | Partner P | nothing | each request's plaintext, as the label and the disclosure say | §4.3, §2.8 | the owner (Q-TEEP-2; CO-83) |
 | The code that checks a TEE runs before its external audit, until the audit after the merge | whoever finds a flaw in the check | a flaw the audit would have found | a TEE model's requests sent to a machine that isn't what the check passed, until a release and a policy fix it | §5, §6.6, §19.2 | the owner (Q-TEEP-1; CO-83), and the designer for Chutes (Q-TEEP-5) |
-| A provider paid directly keeps URnetwork's prepaid balance when it fails or leaves; Chutes' terms make it forfeitable | the provider | nothing | at most the rail's lead time plus 3 days of its spend | §10.10 | the owner (CO-82, CO-85) |
+| A provider keeps URnetwork's prepaid balance when it fails or leaves: Partner P's, paid directly, and Chutes', which its terms make forfeitable | the provider | nothing | at most the rail's lead time plus 3 days of its spend; for Chutes in gamma, 3 days of its balance and 2 of its deposit (§10.4) | §10.10 | the owner (CO-82, CO-85, CO-97) |
 | Chutes suspends or ends URnetwork's account without notice, since no agreement promises notice | Chutes | its own decision, under its public terms | every call to its models stops at once; Partner P, or local and other models with their labels, carry on | §4.7, §4.11 | the owner (Q-TEEP-13; CO-83) |
 | Chutes' evidence endpoint, with no agreed rate, refuses URnetwork's fetches at scale | Chutes, by its per-caller limits | URnetwork's shared addresses | calls to Chutes' models fail `capacity` with a retry time until a beacon round or a 10-minute pass serves them | §5.6, §5.7 | the owner (Q-TEEP-13; CO-83) |
 | Chutes' terms read in URnetwork's favor, as embedding under their §9.1 | Chutes, if it objects | an objection | its models leave the catalog at once by a policy, its gate running again if terms are agreed later | §4.7, D-TEEP-9 | the owner (Q-TEEP-13; CO-83) |
@@ -19157,9 +19214,9 @@ with:
 
 ### Changes to Appendix K
 
-Appendix K is entry 1's, so every item here changes its text, as entries 3, 4, 6, 8 and 9 left it. The items continue the numbering above. Its nine new rows, K-104 to K-112, are of a new cause, `outside`: each holds the build rather than a run, a fact the design needs from an outside party, with the date it is needed by and what happens without it, so that nothing else waits on it (CO-67; D-TEEP-8). Seven are the areas of the questions URnetwork sent Partner P; one is the external audit after the merge, a dated follow-up (Q-TEEP-1); and one is Chutes' USDC account, with what its gate needs from Chutes now that there is no agreement (CO-85, CO-83). No runtime wait changes: K-4's attestation and K-6's stream hold a call to any TEE provider as they held one to Chutes.
+Appendix K is entry 1's, so every item here changes its text, as entries 3, 4, 6, 8 and 9 left it. The items continue the numbering above. Its nine new rows, K-104 to K-112, are of a new cause, `outside`: each holds the build rather than a run, a fact the design needs from an outside party, with the date it is needed by and what happens without it, so that nothing else waits on it (CO-67; D-TEEP-8). Seven are the areas of the questions URnetwork sent Partner P; one is the external audit after the merge, a dated follow-up (Q-TEEP-1); and one is Chutes' written word on whether it takes USDC from URnetwork, the fallback to gamma that the owner kept (CO-97). No runtime wait changes: K-4's attestation and K-6's stream hold a call to any TEE provider as they held one to Chutes.
 
-156. **Appendix K, the lead-in** (entry 9's text). Replace:
+160. **Appendix K, the lead-in** (entry 9's text). Replace:
 
 ```text
 Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree.
@@ -19171,7 +19228,7 @@ with:
 Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree, but for the rows of cause `outside`: they hold the build rather than a run, each a fact the design needs from an outside party, with the date it is needed by and what happens without it, so nothing else waits on it (CO-67; D-TEEP-8), and no code names them.
 ```
 
-157. **After K-103** (entry 9's text). After the row that starts `| K-103 |`, add:
+161. **After K-103** (entry 9's text). After the row that starts `| K-103 |`, add:
 
 ```text
 | K-104 | Partner P's answers on its platform and models: which models, their ids and weights, who runs the machines, and how a TEE request is kept off any other route | §4.4, §6.3, §6.6 | its catalog entries, the policy's model pins and its adapter's model list | the TEE path for every provider, built and tested on Chutes' formats and FakeInferenceProvider's TEE half; the rest of the build | 8 weeks before the merge, the time its adapter, vectors and gate need (§19.4) | its models wait, and so does the merge unless Chutes has passed, as the owner chose (CO-83: "Launch waits for a TEE provider"); nothing else of the build waits, and the owner hears | outside | new: D-TEEP-8 |
@@ -19182,14 +19239,14 @@ Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.
 | K-109 | Partner P's terms (E6) and its agreement to be named: the agreement (relay for URnetwork's users, a DPA, no training, notice before suspension), what it keeps outside the TEE, its subprocessors, how it answers legal requests, and its review of its disclosure | §2.8, §4.7 | its disclosure's text, E6 and its gate; its name in every string a person sees | as K-104; its disclosure drafted with its facts open | the merge | its models wait (Q-TEEP-3), the owner hearing as for K-104 | outside | new: D-TEEP-7, D-TEEP-8 |
 | K-110 | Partner P's testing: a staging endpoint, sample evidence as test vectors, contacts and dates | §18, §4.7 | §18's vectors, and the live legs of TEEP-1 and TEEP-4 | as K-104; the TEEP tests on fakes | as K-104 | as K-104 | outside | new: D-TEEP-8 |
 | K-111 | The external audit of §5 and §6.6, after the merge | §19.2, §2.8 | each TEE provider's disclosure line, "The external audit of the code on your device that checks the TEE is still pending." | Partner P's and Chutes' models serve, labeled and disclosed (Q-TEEP-1, Q-TEEP-5) | 90 days after the merge | the owner hears and sets a new date; the line stays until the audit passes, its findings fixed | outside | new: D-TEEP-6 |
-| K-112 | Chutes' USDC account: its taking USDC confirmed, a deposit address for URnetwork's account and a test top-up credited; and, with no agreement, what the gate still needs from Chutes, all from its public endpoints: its evidence answering URnetwork's tunnel, its `chute_id`s, its VM root CA, and vectors recorded on a development account | §4.7, §10.10 | Chutes' models (G-PROV-chutes) | Chutes' adapter, built and tested on a development account; Partner P's models | 8 weeks before the merge | Chutes' models wait, and so does the merge unless Partner P has passed (CO-83, Q-TEEP-11); the owner hears | outside | new: D-TEEP-5, D-TEEP-9 |
+| K-112 | Chutes' written confirmation that it takes USDC from URnetwork, for the fallback to gamma (CO-97): its word in writing, a deposit address for URnetwork's account and a test top-up credited; asked with it, should G-PROV-chutes's test spend show its E2E routes can't be paid from gamma, whether they will be | §4.7, §10.10 | the USDC fallback alone: Chutes' `Payment()` moves to `direct` only after it, and only while gamma can't pay Chutes (Q-TEEP-12) | Chutes paid in gamma, its gate and its models; the fallback's code, built with Partner P's direct payment and tested on NewFakeBase; Partner P's models | 8 weeks before the merge, where gamma can't pay Chutes' TEE routes; else none | no USDC is sent to Chutes; where gamma can't pay its TEE routes, Chutes' models wait, and so does the merge unless Partner P has passed (CO-83, Q-TEEP-11); the owner hears | outside | new: D-TEEP-2, D-TEEP-8 |
 ```
 
 ### Changes to the owner's earlier positions
 
-Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner approved the third and the fifth on 2026-12-07 (CO-83: Q-TEEP-10, Q-TEEP-9). The first follows from the owner's own words in CO-82 and CO-85, and the sixth from the owner's answer to Q-TEEP-13 (CO-83). The second and the fourth are the designer's reading of CO-82 and CO-84, and like every row of Appendix H they stand unless the owner refuses them. Appendix H gains a row for each (below).
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner approved the third and the fifth on 2026-12-07 (CO-83: Q-TEEP-10, Q-TEEP-9). The first follows from the owner's own words in CO-82, CO-85 and CO-97, and the sixth from the owner's answer to Q-TEEP-13 (CO-83). The second and the fourth are the designer's reading of CO-82 and CO-84, and like every row of Appendix H they stand unless the owner refuses them. Appendix H gains a row for each (below).
 
-1. **A provider without gamma at launch is dropped from launch** (CO-32, answering Q-PROV-1). The owner: "Any provider that does not accept gamma at launch will be dropped from launch." **What changes:** Partner P, which has no Bittensor subnet, launches without gamma, paid directly by E5d, and so does Chutes, whose subnet takes no gamma, paid in USDC, superseding the owner's "Wait for gamma" for it (CO-83, Q-TEEP-4); neither exception is dated. Every other provider with a subnet stays held to gamma. **Moved by the owner's words (CO-82):** "[Partner P] doesn't have a subnet so drop the gamma requirement for them", and (CO-85): "we can pay chutes with usdc. unblock it".
+1. **A provider without gamma at launch is dropped from launch** (CO-32, answering Q-PROV-1). The owner: "Any provider that does not accept gamma at launch will be dropped from launch." **What changes:** Partner P, which has no Bittensor subnet, launches without gamma, paid directly by E5d, an exception not dated. Chutes, which the owner first paid in USDC, superseding its "Wait for gamma" for it (CO-83, Q-TEEP-4; CO-85), is paid in gamma since SN64 took it, as CO-32 has it, and may be paid in USDC only as a fallback, once Chutes confirms it in writing (CO-97, K-112). Every other provider with a subnet stays held to gamma. **Moved by the owner's words (CO-82):** "[Partner P] doesn't have a subnet so drop the gamma requirement for them", (CO-85): "we can pay chutes with usdc. unblock it", and (CO-97): "Gamma first, USDC fallback (Recommended)".
 
 2. **No inference providers off Bittensor at launch** (CO-42, Q-PROV-5, with CO-1's "a bittensor subnet inference provider" and CO-10's gamma). The owner chose "Not at launch". **What changes:** Partner P, a TEE inference provider with no Bittensor subnet, is in the catalog at launch, paid in US dollars; every other provider off Bittensor still waits, and every Bittensor provider is still paid in gamma. **Moved by CO-82, as the designer reads it:** "the ability to get their tee models ready in time for our launch" needs Partner P, a provider with no Bittensor subnet, in the catalog at launch.
 
@@ -19199,36 +19256,38 @@ Each is a position the owner took or confirmed before that this entry changes, w
 
 5. **Design changes land after the current design** (the owner, 2026-12-06): "this design change will be implemented after the current design lands. Can we mark design changes going forward in an addendum of changes to land in the second pass?", and of fixes, "yes all fixes in design should go into the second pass design". **What changes:** this entry is built before the merge, with the current build, and its tests gate version 0; its fold into the documents keeps its place after entry 9, and every other entry still lands after the current design. **Moved by the owner's words (CO-82):** "ready in time for our launch", and **approved by the owner 2026-12-07 (CO-83, Q-TEEP-9):** "Yes, build before the merge (Recommended)".
 
-6. **Chutes signs an agreement (E6), as Q-PROV-1's answer plans it** (CO-32, answering Q-PROV-1): "URnetwork asks Chutes for gamma now, with the E6 agreement". **What changes:** Chutes is used under its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which applies without a signature, with no signed agreement. What they don't promise is accepted, each risk named in §4.11 and Appendix I: no notice before suspension, no agreed rate on its evidence endpoint, and the terms read in URnetwork's favor. **Moved by the owner's answer (CO-83, Q-TEEP-13):** "No, launch under their public terms", over the recommended "Yes, keep the agreement (Recommended)".
+6. **Chutes signs an agreement (E6), as Q-PROV-1's answer plans it** (CO-32, answering Q-PROV-1): "URnetwork asks Chutes for gamma now, with the E6 agreement". **What changes:** Chutes is used under its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which applies without a signature, with no signed agreement. What they don't promise is accepted, each risk named in §4.11 and Appendix I: no notice before suspension, no agreed rate on its evidence endpoint, and the terms read in URnetwork's favor. Paying Chutes in gamma since CO-97 doesn't change this: gamma changes how Chutes is paid, not what its terms allow. **Moved by the owner's answer (CO-83, Q-TEEP-13):** "No, launch under their public terms", over the recommended "Yes, keep the agreement (Recommended)".
 
 Appendix H's rows:
 
 ```text
-| A provider without gamma at launch is dropped from launch: "Any provider that does not accept gamma at launch will be dropped from launch." | CO-32 (Q-PROV-1); for Chutes, CO-83's "Wait for gamma" (Q-TEEP-4) | Partner P, which has no Bittensor subnet, launches without gamma, paid in US dollars, and Chutes, whose subnet takes no gamma, in USDC (E5d), neither exception dated; every other provider with a subnet stays held to gamma | CO-82; CO-85 | §4.3, §4.4, §4.7, §10.10 |
+| A provider without gamma at launch is dropped from launch: "Any provider that does not accept gamma at launch will be dropped from launch." | CO-32 (Q-PROV-1); for Chutes, CO-83's "Wait for gamma" (Q-TEEP-4) | Partner P, which has no Bittensor subnet, launches without gamma, paid in US dollars (E5d), an exception not dated; Chutes, paid in USDC while SN64 had no gamma, is paid in gamma since it has, with USDC a fallback once Chutes confirms it in writing; every other provider with a subnet stays held to gamma | CO-82; CO-85, CO-97 | §4.3, §4.4, §4.7, §10.10 |
 | No inference providers off Bittensor at launch: "Not at launch" | CO-42 (Q-PROV-5), with CO-1 and CO-10 | Partner P, a TEE provider with no Bittensor subnet, is in the catalog at launch; every other provider off Bittensor still waits | CO-82, as the designer reads it | §4.4, §4.10, Appendix G.1 |
 | No adapter before its provider commits in writing: "Reachable work first" | CO-42 (Q-CPHASE-1) | Chutes' adapter is built with the TEE path before Chutes commits, so that it joins the day its gate passes; every other adapter still waits for its provider's commitment | CO-84; approved by the owner, CO-83 (Q-TEEP-10) | §19.3, §19.9 |
 | The TEE path waits for Chutes, in M15 | Q-CPHASE-2, standing by CO-44 | built at M12b, before the merge, for every TEE provider | CO-82, CO-84, as the designer reads them; borne out by CO-83 (Q-TEEP-9) | §19.1, §19.3, §19.9 |
 | Design changes land after the current design: "this design change will be implemented after the current design lands" | the owner, 2026-12-06 (DESIGN-SECOND-PASS.md) | entry 10 is built before the merge and its tests gate version 0, its fold keeping its place after entry 9 | CO-82; approved by the owner, CO-83 (Q-TEEP-9) | How to read; §19.1 |
-| Chutes signs an agreement, as Q-PROV-1's answer plans it: "URnetwork asks Chutes for gamma now, with the E6 agreement" | CO-32 (Q-PROV-1); E6 | Chutes is used under its public terms, read as embedding, and its DPA, with no signed agreement; no notice before suspension, no agreed rate on its evidence endpoint and the terms read in URnetwork's favor are accepted | CO-83 (Q-TEEP-13) | §4.3, §4.7, §4.10, §4.11; Appendix I |
+| Chutes signs an agreement, as Q-PROV-1's answer plans it: "URnetwork asks Chutes for gamma now, with the E6 agreement" | CO-32 (Q-PROV-1); E6 | Chutes is used under its public terms, read as embedding, and its DPA, with no signed agreement; no notice before suspension, no agreed rate on its evidence endpoint and the terms read in URnetwork's favor are accepted, however Chutes is paid (CO-97) | CO-83 (Q-TEEP-13) | §4.3, §4.7, §4.10, §4.11; Appendix I |
 ```
 
 ### DESIGN-UI.md
 
 None now. Every place DESIGN-UI.md would change for Partner P shows its name, and its name waits on its agreement to be named (Q-TEEP-3; K-109). Once it agrees:
 - ur.io/cli's "Works with" group for private decentralized infrastructure, which UI-41 made for "cathedral, whatever model provider we are using in version 1", names Partner P beside Cathedral and engy, with the same plain-text rule;
-- the model lists (T4) and each of its models' badges show its name and label, as Chutes' do; the line "Chutes' TEE models join the group when SN64 takes gamma (CO-32)" becomes "Chutes' TEE models join the group when its gate passes" (CO-85), since Chutes is paid in USDC and may well be first.
+- the model lists (T4) and each of its models' badges show its name and label, as Chutes' do; the line "Chutes' TEE models join the group when SN64 takes gamma (CO-32)" becomes "Chutes' TEE models join the group when its gate passes" (CO-97), since SN64 now takes gamma, Chutes is paid in it, and it may well be first.
 
 No screen is new. This entry also carries out, for TEE models, the follow-on change DESIGN-UI.md records from Q-OB-10 ("all of these are in the first release"), whose row the fold may mark done.
 
 ### Tests
 
-*2026-12-07. TEEP-1 to TEEP-11: INTEGRATION.md section 10's tests for CO-82, CO-84 and CO-85, with the owner's answers
-in CO-83: TEE inference at launch, a second TEE provider, Partner P, and Chutes, paid in USDC, in section 10's format. Unlike the tests of entries 1 to 9, they gate version 0, not the second pass: this entry is built before the
-merge (its status, above), since version 0 waits for one provider of models in verified hardware (10.7; 10.9, decision
-7). So their milestone is M12b, where the TEE path now lands, and wave 5 orders them with the other models' tests. The
-stack runs them on fakes, a stand-in for Partner P among them, so none waits on Partner P's answers; their live legs,
-Partner P's and Chutes', hold only that provider's models. Links to the tests of entries 1 to 9 point to those entries'
-tests in this document, and links to other tests point to INTEGRATION.md.*
+*2026-12-07, amended 2026-12-08. TEEP-1 to TEEP-11: INTEGRATION.md section 10's tests for CO-82, CO-84 and CO-85, with
+the owner's answers in CO-83 and CO-97: TEE inference at launch, a second TEE provider, Partner P, and Chutes, paid in
+gamma with USDC its fallback, in section 10's format. Unlike the tests of entries 1 to 9, they gate version 0, not the
+second pass: this entry is built before the merge (its status, above), since version 0 waits for one provider of
+models in verified hardware (10.7; 10.9, decision 7). So their milestone is M12b, where the TEE path now lands, and
+wave 5 orders them with the other models' tests. The stack runs them on fakes, a stand-in for Partner P among them, so
+none waits on Partner P's answers; their live legs, Partner P's and Chutes', hold only that provider's models. Links
+to the tests of entries 1 to 9 point to those entries' tests in this document, and links to other tests point to
+INTEGRATION.md.*
 
 Each block goes into section 10 when entry 10 is folded in, after entries 1 to 9:
 
@@ -19237,7 +19296,7 @@ Each block goes into section 10 when entry 10 is folded in, after entries 1 to 9
 | The tests at a glance | 10.4: the TEEP area, after the OPEN area, and the milestones of MODEL-4, GATE-1, MAIL-6 and BOT-2 |
 | TEEP. TEE inference at launch | 10.10, a new area after OPEN |
 | MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14, changed at the fold | 10.10: MODEL-4's milestone, live leg, sources and people; the TEE parts of GATE-1, MAIL-6 and BOT-2 at M12b; PAR-14's first hold |
-| The map | 10.5: CO-82's and CO-84's new rows, and the rows the TEEP tests join |
+| The map | 10.5: CO-82's, CO-84's and CO-85's new rows, and the rows the TEEP tests join |
 | Coverage by surface | 10.6: the rows the TEEP tests add or change |
 | Order, cadence and gates | 10.7: the priorities' counts, waves 5 and 6, the leg-runs and the gates |
 | The owner's decisions | 10.9: decision 1 |
@@ -19293,7 +19352,7 @@ change.*
 | [TEEP-8](#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
 | [TEEP-9](#teep-9) | A TEE request never reaches a route outside the TEE | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
 | [TEEP-10](#teep-10) | No codename reaches a person | P0 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-11](#teep-11) | Chutes joins once its gate passes, paid in USDC, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, NewFakeBase, a fake provider account) |
+| [TEEP-11](#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
 
 #### TEEP. TEE inference at launch: a second TEE provider, and Chutes at its gate
 
@@ -19503,8 +19562,8 @@ land two days after they are sent, a recorded week of forecast, and dana with cr
 **Also:** A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and the
 agreement's notice clause is raised.
 
-**Also:** Chutes' USDC top-ups, from the treasury's account to Chutes' deposit address alone on NewFakeBase, reconcile
-the same way, and stop with the chain stop.
+**Also:** Chutes' USDC fallback, once Chutes confirms it in writing (K-112): its top-ups, from the treasury's account
+to Chutes' deposit address alone on NewFakeBase, reconcile the same way, and stop with the chain stop.
 
 *Uses* sdk: `Compute`, `NewHarness` (NewAgent, Prompt); CLI: `ur compute status`; services: compute, taskworker, api;
 outside: FakeInferenceProvider's TEE half, a fake provider account, NewFakeBase.
@@ -19656,37 +19715,50 @@ Q-TEEP-8.
 
 <a id="teep-11"></a>
 
-##### TEEP-11. Chutes joins once its gate passes, paid in USDC, with no agreement
+##### TEEP-11. Chutes joins once its gate passes, paid in gamma, with no agreement
 
-*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, NewFakeBase, a fake provider account) · from
-CO-84, CO-85, CO-28*
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider
+account) · from CO-84, CO-10, CO-28, CO-85*
 
 Chutes' adapter, built with the TEE path, runs against a development account in staging and CI alone; until
-G-PROV-chutes passes, no production policy or catalog lists Chutes' models; the gate needs a USDC account that credits
-URnetwork and the gate's technical checks, no gamma and no signed agreement; once it passes, a new policy and catalog
-admit Chutes, with no release.
+G-PROV-chutes passes, no production policy or catalog lists Chutes' models; the gate needs gamma that credits
+URnetwork's hotkey at Chutes' service and pays its TEE routes, and the gate's technical checks, no signed agreement;
+once it passes, a new policy and catalog admit Chutes, with no release; USDC is a fallback, sent only once Chutes
+confirms it in writing and only while gamma can't pay it.
 
-**Who:** the compute rota, Chutes' adapter on FakeInferenceProvider's TEE half with Chutes' evidence format and
-`chute_id`s, a fake Chutes account taking USDC on NewFakeBase, the treasury's top-up job, and dana with TEE only on.
+**Who:** the compute rota, Chutes' adapter on FakeInferenceProvider's TEE half with Chutes' evidence format,
+`chute_id`s and gamma service (btauth/1, a balance endpoint, 402 once the balance runs out), FakeGammaChain with
+SN64's gamma on, the treasury's mint and spend jobs, a fake Chutes account taking USDC on NewFakeBase for the
+fallback, and dana with TEE only on.
 
-1. The gate's check runs before the account exists: every technical check passes on the development account, and the
-   gate fails on E5d alone: no USDC account credits URnetwork.
+1. The gate's check runs before URnetwork's hotkey has spent at Chutes' service: every technical check passes on the
+   development account, and the gate fails on E5 alone: no gamma spent at SN64's service has credited URnetwork's
+   hotkey.
 2. The production catalog lists no `chutes-*` model; Dana's TEE-only list holds the stand-in provider's models; a call
    naming a Chutes model is refused `model_refused` with its reason.
-3. URnetwork's account at Chutes is opened, and a test top-up in USDC from the treasury's account lands on NewFakeBase
-   and is credited: the gate passes with no agreement on record, the signed policy gains Chutes' line, and the
-   broker's catalog lists its models at its next read.
-4. Dana calls a Chutes model: it answers attested, sealed with Chutes' envelope on the same TEE path; the day's
-   charges reconcile against the account's usage exports, and its balance, read hourly, stays above the lead time plus
-   1.5 days.
+3. The mint job fills URnetwork's deposit on SN64, and a test spend at Chutes' service hotkey is credited at its
+   balance endpoint; a call to its E2E routes, signed by btauth/1 under the hotkey, is paid from that balance: the
+   gate passes with no agreement on record, the signed policy gains Chutes' line, and the broker's catalog lists its
+   models at its next read.
+4. Dana calls a Chutes model: it answers attested, sealed with Chutes' envelope on the same TEE path; the spend job
+   keeps Chutes' balance, read hourly, between 1.5 and 3 days of forecast, and the day's charges reconcile against
+   `GammaSpent` and the fall of the balance; a call whose hold the balance can't cover fails `capacity` with a retry
+   time, and the spend job runs at once.
 5. Chutes' evidence endpoint answers 429 to URnetwork's addresses past a rate: the broker serves beacon-nonce evidence
    per instance per 2-minute window, devices keep their 10-minute passes, and a call that finds no verified instance
    fails `capacity` with a retry time, never a lesser check.
 
 **Holds**
 
-- No Chutes model reaches a person before its gate passes, and no gamma is minted or spent for it.
-- Joining takes a policy and a catalog, never a release.
+- No Chutes model reaches a person before its gate passes.
+- No USDC is sent to Chutes, and no deposit address is whitelisted, before Chutes' written confirmation is on record.
+- Joining takes a policy and a catalog, never a release; moving to the fallback and back takes configuration alone.
+
+**Also:** The fallback: FakeGammaChain stops crediting spends at Chutes' service; with Chutes' written confirmation on
+record (K-112), the configuration moves Chutes' payment to USDC, a test top-up from the treasury's account lands at
+the fake account's deposit address on NewFakeBase and is credited, and Dana's calls go on, the chain stop halting both
+rails; without it, Chutes' calls fail `capacity` once the balance runs out, its models leave the catalog for new work
+after 48 hours, and no USDC moves.
 
 **Also:** Chutes objects to the reading of its terms: a policy takes its line out at once, its running calls end, and
 its gate runs again only if terms are agreed.
@@ -19695,10 +19767,10 @@ its gate runs again only if terms are agreed.
 
 *Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt), `Compute`; CLI: `ur models`, `ur infer`,
 `ur compute status`; services: compute, taskworker, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
-NewFakeBase, a fake provider account.
+FakeGammaChain, NewFakeBase, a fake provider account.
 
-*In* `user_teep_test.go`, `TestE2eUserTeep11`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-chutes; D-PROV-2, D-TEEP-5,
-D-TEEP-9, D-TEEP-10), §10.10, §5.6, Q-TEEP-4, Q-TEEP-13, Q-TEEP-14.
+*In* `user_teep_test.go`, `TestE2eUserTeep11`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-chutes; D-PROV-2, D-TEEP-2,
+D-TEEP-5, D-TEEP-9, D-TEEP-10), §10.4, §10.10, §5.6, Q-TEEP-4, Q-TEEP-12, Q-TEEP-13, Q-TEEP-14.
 
 #### MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14, changed at the fold
 
@@ -19734,8 +19806,8 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 
 #### The map
 
-*Into 10.5: CO-82's and CO-84's rows are new; the TEEP tests join the others. Rows read as they will once entries 1 to
-10 are folded in.*
+*Into 10.5: CO-82's, CO-84's and CO-85's rows are new; the TEEP tests join the others. Rows read as they will once
+entries 1 to 10 are folded in.*
 
 **DESIGN-COMPUTE §3, the flows.**
 
@@ -19749,7 +19821,7 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 |---|---|---|
 | CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9) |
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](INTEGRATION.md#model-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [TEEP-5](#teep-5) |
-| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](INTEGRATION.md#pay-5), [TEEP-6](#teep-6) |
+| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](INTEGRATION.md#pay-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9) |
 | CO-22 | Where credits went | [PAY-1](INTEGRATION.md#pay-1), [TEEP-5](#teep-5) |
 | CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [TEEP-11](#teep-11) |
@@ -19757,7 +19829,7 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 | CO-34 | The first call to a model without a TEE asks | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7) |
 | CO-82 | A second TEE inference provider, Partner P, ready at launch, paid directly since it has no subnet | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10) |
 | CO-84 | Chutes for launch too, joining once its gate passes | [MODEL-4](INTEGRATION.md#model-4), [TEEP-11](#teep-11) |
-| CO-85 | Chutes paid in USDC, so gamma no longer blocks it | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| CO-85 | Chutes paid in USDC, the fallback to gamma since CO-97 | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 
 #### Coverage by surface
 
@@ -19794,6 +19866,7 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 
 | Party or fake | Tests |
 |---|---|
+| FakeGammaChain | [PAY-7](INTEGRATION.md#pay-7), [TEEP-11](#teep-11) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9) |
 | FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11) |
@@ -19826,7 +19899,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](INTEGRATION.md#net-6), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [PAY-1](INTEGRATION.md#pay-1), [PAY-4](INTEGRATION.md#pay-4), [BOT-1](INTEGRATION.md#bot-1), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-6](INTEGRATION.md#bot-6), [BOT-10](INTEGRATION.md#bot-10), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-6](INTEGRATION.md#model-6), [MODEL-8](INTEGRATION.md#model-8), [MODEL-10](INTEGRATION.md#model-10), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-2](INTEGRATION.md#safe-2), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](INTEGRATION.md#model-2), [SITE-7](INTEGRATION.md#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](INTEGRATION.md#enc-1), [SAFE-4](INTEGRATION.md#safe-4); **P1** [BOT-5](INTEGRATION.md#bot-5), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-7](INTEGRATION.md#enc-7); **P2** [BOT-12](INTEGRATION.md#bot-12) |
 
-All 436 `stack` leg-runs take at most 59 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+All 437 `stack` leg-runs take at most 59 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
 each shard inside the runner's own walls of 90 minutes and four hours: 39 shards a night and 44 a week at the bounds,
 and fewer once the first runs measure real times.
 
