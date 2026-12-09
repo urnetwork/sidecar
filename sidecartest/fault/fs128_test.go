@@ -31,7 +31,8 @@ func TestFs128TwinIsNamed(t *testing.T) {
 	}
 }
 
-// An island's own service on a fake disk, as a device's first use opens it, and its log's cluster.
+// An island's own service on a fake disk, as a device's first use opens it, and its log's cluster. The suites read its
+// log alone, so its engines are inert.
 type fs128SuiteIsland struct {
 	clock   *sidecartest.FakeClock
 	service *sidecar.StorageService
@@ -41,7 +42,7 @@ type fs128SuiteIsland struct {
 func openFs128SuiteIsland(t *testing.T) *fs128SuiteIsland {
 	t.Helper()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
-	service, err := openFs128Service(sidecar.NewId(), sidecartest.NewFakeFs(sidecartest.NewFaultQueue(), nil), clock)
+	service, err := openFs128Service(sidecar.NewId(), sidecartest.NewFakeFs(sidecartest.NewFaultQueue(), nil), clock, fs128InertEngines)
 	if err != nil {
 		t.Fatal(err)
 	}
