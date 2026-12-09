@@ -43,9 +43,11 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 7 | [ur.io/cli: "Secrets stay secret"](#7-uriocli-secrets-stay-secret-ui-47) | UI-47 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 6, whose human-only input and redaction it names | decided |
 | 8 | [Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`](#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | CO-77, CO-81, CO-79 | 2026-12-07 | DESIGN-COMPUTE.md: a new §38, 32 edits across the front matter, §2, §7, §8, §15, §18 to §20 and the registers, and 3 to Appendix K; DESIGN.md: 10 edits to §4.10, §5.8, §16.7 and §16.16; DESIGN-UI.md: 3 edits, and the site mockup's install box; INTEGRATION.md section 10: INST-1 to INST-27, with SITE-7's change for the install box's `ur setup`; its notes in research_notes/Getting started with ur install/. It folds in after entry 6, changes no earlier owner position, and records the owner's answers (CO-79) | decided |
 | 9 | [Files: names indexed, mentions linked, and `open`](#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | CO-78, UI-48, CO-80 | 2026-12-07 | DESIGN-COMPUTE.md: a new §39, 57 edits across the front matter, §2, §7, §15, §18 to §20, §24, §32, §33, §36, §37 and the registers, and 3 to Appendix K; DESIGN.md: 11 edits to §11.14, §16.5, §16.7, §16.10 and §18.5; RECORD.md: 7 edits to section 6.4's bodies and section 7's search text; DESIGN-UI.md: 8 edits; INTEGRATION.md section 10: FILE-1 to FILE-11 and OPEN-1 to OPEN-11. It folds in after entry 8, changes no earlier owner position, and records the owner's answers to its two questions (CO-80) | decided |
-| 10 | [TEE inference at launch: Partner P, and Chutes paid in USDC](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-usdc-co-82-co-84-co-85) | CO-82, CO-84, CO-85, CO-83 | 2026-12-07 | DESIGN-COMPUTE.md: 155 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83) and CO-85 | decided; blocks the current build: built before the merge |
+| 10 | [TEE inference at launch: Partner P, and Chutes paid in gamma](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-gamma-co-82-co-84-co-85-co-97) | CO-82, CO-84, CO-85, CO-83, CO-97 | 2026-12-07, amended 2026-12-08 | DESIGN-COMPUTE.md: 159 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83), CO-85, and CO-97, which pays Chutes in gamma, as every Bittensor provider, with USDC a fallback once Chutes confirms it in writing | decided; blocks the current build: built before the merge |
 | 11 | [Burner mail: email-security records checked, with tap to fix](#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | CO-86, UI-49, CO-88, CO-87 | 2026-12-08 | DESIGN.md: a new §15.9.1, and 90 edits across the front matter, §2, §5, §7, §12 to §15, §18, §19, §22 and Appendices A, B and E; DESIGN-COMPUTE.md: 4 edits to the owner statements and Appendices D and F, and 2 rows to Appendix K; DESIGN-UI.md: 7 edits, among them B21, B22, TM10 and TM11; INTEGRATION.md section 10: MAILDNS-1 to MAILDNS-23; its notes in research_notes/Burner mail security records and checks/. It folds in after entry 10, changes two earlier owner positions, both accepted by the owner, records the owner's answers to its four questions (CO-87), and designs "Manage for me" for a Team's DMARC (CO-88) | decided |
 | 12 | [Model picker: recommended combinations with N× tags](#12-model-picker-recommended-combinations-with-n-tags-co-89-ui-50-co-90-co-91-co-92) | CO-89, UI-50, CO-90, CO-91, CO-92 | 2026-12-08 | DESIGN-COMPUTE.md: a new §40, 50 edits across the front matter, §2, §5 to §7, §15, §16, §18, §19, §30, §31 and Appendices A to I, and a row to Appendix K; DESIGN-UI.md: 17 edits, T4 rewritten as the picker, T47 to T49, CN18 and the CLI page's numbers among them; the CLI page's mock, FOCUS-SITE-HANDOFF.md, CONSOLE-HANDOFF.md, README.md and design/pitch6.html: the projected number, its local worker marked local and free, and "Fewer deviations" without one; INTEGRATION.md section 10: PICK-1 to PICK-18, with BOT-11's "also" and SITE-7 changed. It folds in after entry 11, changes two earlier owner positions, one by the owner's answers and one as the designer reads them, records the owner's answers to its six questions (CO-90), among them the projection's number on ur.io/cli, and puts the device's own local model in every listing, marked "Local · free" (CO-92) | decided |
+| 13 | [Program templates: checks that carry the judgment](#13-program-templates-checks-that-carry-the-judgment-co-93) | CO-93, CO-94 | 2026-12-08 | DESIGN-COMPUTE.md: a new §41, 47 edits across the front matter, §2, §7, §15, §16, §18, §19, §29, §31, §33, §36 and Appendices A to G and I, and 2 to Appendix K; DESIGN-UI.md: 9 edits, T50 to T53 and CN19 among them; INTEGRATION.md section 10: TMPL-1 to TMPL-19, with no existing test changed; its notes in research_notes/Program templates that push judgment into checks/. It folds in after entry 12, changes no earlier owner position, and records the owner's choice of the first six templates and answers to its four other questions, each the recommended option (CO-94) | decided |
+| 14 | [Strong and weak harnesses: structure set per model by measurement](#14-strong-and-weak-harnesses-structure-set-per-model-by-measurement-co-95) | CO-95, CO-96 | 2026-12-08 | DESIGN-COMPUTE.md: a new §42, 292 edits across the front matter, §2, §6, §7, §15, §18 to §20, §29, §31, §33 to §37, §39 to §41 and Appendices A to I, 164 of them renaming the Harness's two modes the strong and the weak harness, and 2 to Appendix K; DESIGN-UI.md: 12 edits, T1, T8, T14, T33, T35, T48 and CN18 among them; INTEGRATION.md section 10: HSTR-1 to HSTR-19, with BOT-7, BOT-8, PAR-17 and DUE-3 changed and 23 tests renamed. It folds in after entry 13, changes five earlier owner positions, each by the owner's own answer (CO-96), and gives a weak harness a few general primitives, `bash` in an enclave and `ur` on devices, never a shell | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -17308,7 +17310,7 @@ SITE-7 changed a hold, its surfaces and its sources with them, for the install b
 joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
 OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests.
 
-## 10. TEE inference at launch: Partner P, and Chutes paid in USDC (CO-82, CO-84, CO-85)
+## 10. TEE inference at launch: Partner P, and Chutes paid in gamma (CO-82, CO-84, CO-85, CO-97)
 
 ### The owner's words
 
@@ -17316,20 +17318,22 @@ OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests.
 
 > CO-84: "can we add chutes also for lajunch?" (2026-12-07)
 
-> CO-85: "we can pay chutes with usdc. unblock it" (2026-12-07). It supersedes CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes.
+> CO-85: "we can pay chutes with usdc. unblock it" (2026-12-07). It supersedes CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes, and CO-97 supersedes its USDC-first route in turn, keeping USDC as the fallback.
 
 > CO-83: Asked how the public design should name the partner, the owner chose "Codename for now (Recommended)": "Add the provider, its gate and the gamma exception now under a neutral name such as "TEE partner P", so work starts in parallel. The real name goes in once they agree to be named." Then, asked this entry's questions one at a time: Q-TEEP-1, whether Partner P's gate waits for the external audit of §5 and §6.6, "Launch now, audit after (Recommended)"; Q-TEEP-2, whether its models launch at AP if its evidence proves only its base image, "Yes, launch at AP (Recommended)"; Q-TEEP-3, whether its models launch if it won't agree to be named by launch, "No, naming is required (Recommended)"; then, asked for CO-84 "To add Chutes' TEE models at launch, how should we pay them?", Q-TEEP-4, "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch.", over "Pay directly, gamma later", a dated exception like Cathedral's; then, asked "Entry 10 question 1 of 2. Every other second-pass entry is built after the current design lands. For Partner P's models to make launch, entry 10 has to be built before the merge, with the current build: the encrypted TEE path, attestation checks and Partner P's adapter move from milestone M15 to M12b. Is that OK?", Q-TEEP-9, "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs."; and, asked "Entry 10 question 2 of 2. Your earlier rule (Q-CPHASE-1) is that nothing gets built for a provider until it commits in writing, so no work is stranded if one declines. Chutes hasn't committed: it needs SN64 to turn on gamma and a signed agreement. Should Chutes' adapter be built now, alongside Partner P's?", Q-TEEP-10, "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits."; then, asked "Question 1 of 4. Launch (version 0) is set to wait until at least one TEE model provider passes its live test. Chutes is blocked on gamma. [Partner P] needs about 2.5 to 3.5 months of build by the design's estimates, counted from their answers. If neither is ready when the rest of the build is ready to merge, what should give?", Q-TEEP-11, "Launch waits for a TEE provider": "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months."; and, asked "Question 3 of 5. Chutes is now paid in USDC, so gamma no longer blocks it. Its terms still say standalone resale needs a written agreement (their §9.3), and our gate also asks for notice before suspension and an agreed rate on their evidence endpoint. Does Chutes still need that signed agreement before its models reach people?", Q-TEEP-13, "No, launch under their public terms": "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor.", over "Yes, keep the agreement (Recommended)" (2026-12-07)
 
-Drafted 2026-12-07 and decided the same day: the owner answered each of the eight questions put to it (CO-83), CO-84's about Chutes among them, and then unblocked Chutes, paid in USDC (CO-85). It is the first entry built before the merge rather than after it, as the owner agreed (Q-TEEP-9; When it lands, below): in HANDOFF.md section 11's words, it blocks the current build, since the launch can't go without it. Its fold into the documents keeps its place, after entry 9.
+> CO-97: Asked "Entry 10 (TEE inference at launch) pays Chutes in USDC, from your "we can pay chutes with usdc. unblock it". Chutes' own pages now say gamma went live on Chutes on 2026-11-27, and they list Stripe (cards and crypto), TAO, alpha and gamma, but never name USDC. The original design paid providers in gamma from the compute balance (CO-32). How should sidecar pay Chutes?", the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (2026-12-08). It supersedes CO-85's USDC-first route for Chutes, keeping USDC as the fallback.
+
+Drafted 2026-12-07 and decided the same day: the owner answered each of the eight questions put to it (CO-83), CO-84's about Chutes among them, and then unblocked Chutes, paid in USDC (CO-85). Amended 2026-12-08: Chutes' own pages had said since 2026-11-27 that gamma is live on Chutes, so the owner moved Chutes back to gamma, as every Bittensor provider is paid, and kept USDC as a fallback, used only if Chutes confirms it in writing (CO-97). It is the first entry built before the merge rather than after it, as the owner agreed (Q-TEEP-9; When it lands, below): in HANDOFF.md section 11's words, it blocks the current build, since the launch can't go without it. Its fold into the documents keeps its place, after entry 9.
 
 **The partner's name.** At the owner's choice (CO-83) its name is withheld until it agrees to be named: this document calls it Partner P, its adapter id `partner-p`, its gate `G-PROV-partner-p`, its binding scheme `partner-p-e2e-v1` and its disclosure `inference:partner-p`, and URnetwork's private notes hold its name. One rename swaps "Partner P" and `partner-p` for its name and slug everywhere this entry reaches. No person ever sees the codename: Partner P's models reach no one before it agrees to be named (Q-TEEP-3), and the production policy refuses a codename (D-TEEP-7).
 
 ### Summary
 
-Launch is version 0, released at the merge, and version 0 waits for one provider of models in verified hardware (INTEGRATION.md 10.9, decision 7). Under CO-32 none could come: Chutes, the one TEE provider, waited for SN64's gamma. The owner unblocked two. Partner P, a TEE inference provider with no Bittensor subnet, is paid directly in US dollars (CO-82), and Chutes in USDC through its own account (CO-85), each by a path whose usage URnetwork checks request by request (E5d). Neither exception is dated, as Cathedral's is. Launch holds until one of them passes its gate (Q-TEEP-11), and Chutes, whose gate needs only a USDC account and checks URnetwork runs itself, may well be first.
-Its gate, G-PROV-partner-p, is E1 to E4, E5d, E6 and E7, its evidence host open to URnetwork's tunnel, §18's vectors recorded from its staging endpoint, and its written agreement to be named in the catalog and its disclosure, since an honest disclosure names who can read what (CO-33, Q-TEEP-3). Its models launch at AP if its evidence proves only its base image, the label and the disclosure saying its own code is inside the boundary (Q-TEEP-2), and at A1 if its measurements cover the code that reads the plaintext. They don't wait for the external audit of the attestation code, which follows the merge as sidecar's own audit does; until it passes, the disclosure says it is pending (Q-TEEP-1). Chutes follows the same rule on the audit (Q-TEEP-5), and its gate needs no signed agreement: the owner took its public terms, read as embedding, with the risks that brings (Q-TEEP-13).
-§6.6's TEE path, written for Chutes, serves any TEE provider: each provider's endpoints, headers, envelope and binding scheme come from its line in the signed policy, and Chutes is its first instance. A TEE request goes only to the TEE route the policy pins, sealed to a key that verified evidence binds. The TEE path and §5's GPU check, through NRAS first, move from M15 to M12b with Chutes' adapter, and Partner P's adapter joins them there, so all are ready for the merge, as the owner agreed (Q-TEEP-9, Q-TEEP-10). Chutes joins once its gate passes, its USDC account and the gate's technical checks (Q-TEEP-4, Q-TEEP-13). Beacon nonces move to M12b too, since Chutes' evidence endpoint has no agreed rate (Q-TEEP-14).
-Every fact the design needs from Partner P is a wait with a date and a default (Appendix K's K-104 to K-110), one per area of the questionnaire URnetwork sent it, so nothing else waits on its answers. The audit after the merge (K-111) and Chutes' USDC account (K-112) are waits too.
+Launch is version 0, released at the merge, and version 0 waits for one provider of models in verified hardware (INTEGRATION.md 10.9, decision 7). Under CO-32 none could come: Chutes, the one TEE provider, waited for SN64's gamma. The owner unblocked two. Partner P, a TEE inference provider with no Bittensor subnet, is paid directly in US dollars (CO-82), by a path whose usage URnetwork checks request by request (E5d), an exception not dated, as Cathedral's is. Chutes was first paid in USDC through its own account (CO-85); then gamma went live on Chutes, by its statement of 2026-11-27, and the owner moved it back to gamma (CO-97): it is paid from the compute balance as every Bittensor provider is (E5, §10), and USDC is a fallback, used only if Chutes confirms in writing that it takes it (K-112). Launch holds until one of them passes its gate (Q-TEEP-11), and Chutes, whose gate needs only its gamma service and checks URnetwork runs itself, may well be first.
+Its gate, G-PROV-partner-p, is E1 to E4, E5d, E6 and E7, its evidence host open to URnetwork's tunnel, §18's vectors recorded from its staging endpoint, and its written agreement to be named in the catalog and its disclosure, since an honest disclosure names who can read what (CO-33, Q-TEEP-3). Its models launch at AP if its evidence proves only its base image, the label and the disclosure saying its own code is inside the boundary (Q-TEEP-2), and at A1 if its measurements cover the code that reads the plaintext. They don't wait for the external audit of the attestation code, which follows the merge as sidecar's own audit does; until it passes, the disclosure says it is pending (Q-TEEP-1). Chutes follows the same rule on the audit (Q-TEEP-5), and its gate needs no signed agreement: the owner took its public terms, read as embedding, with the risks that brings (Q-TEEP-13). Paying it in gamma doesn't change that (CO-97).
+§6.6's TEE path, written for Chutes, serves any TEE provider: each provider's endpoints, headers, envelope and binding scheme come from its line in the signed policy, and Chutes is its first instance. A TEE request goes only to the TEE route the policy pins, sealed to a key that verified evidence binds. The TEE path and §5's GPU check, through NRAS first, move from M15 to M12b with Chutes' adapter, and Partner P's adapter joins them there, so all are ready for the merge, as the owner agreed (Q-TEEP-9, Q-TEEP-10). Chutes joins once its gate passes: gamma that pays its TEE routes, and the gate's technical checks (Q-TEEP-4, Q-TEEP-13). Beacon nonces move to M12b too, since Chutes' evidence endpoint has no agreed rate (Q-TEEP-14).
+Every fact the design needs from Partner P is a wait with a date and a default (Appendix K's K-104 to K-110), one per area of the questionnaire URnetwork sent it, so nothing else waits on its answers. The audit after the merge (K-111) and Chutes' written word on taking USDC, its fallback (K-112), are waits too.
 
 ### When it lands
 
@@ -17378,7 +17382,7 @@ and for CO-72 to CO-81 2026-12-07, in the order given.
 with:
 
 ```text
-and for CO-72 to CO-85 2026-12-07, in the order given.
+and for CO-72 to CO-85 2026-12-07, in the order given. CO-97 is dated 2026-12-08.
 ```
 
 4. **Owner statements, the table** (entry 8's text). After the row that starts `` | CO-81 | "we also need `ur doctor` that fixes ``, add:
@@ -17386,8 +17390,9 @@ and for CO-72 to CO-85 2026-12-07, in the order given.
 ```text
 | CO-82 | "I also want to give a partner called [Partner P] the ability to get their tee models ready in time for our launch. What questions do we have for them to help them get ready?" Restated the same day: "… What questions do we have for them to help them get ready and integrated?" Then, on learning that the design drops from launch any provider without gamma (CO-32): "[Partner P] doesn't have a subnet so drop the gamma requirement for them" (2026-12-07; the partner's name withheld at the owner's choice, CO-83) | §4.1 to §4.11; Appendix K; §2.3 to §2.5, §2.8, §3.2, §5.3 to §5.8, §6.3, §6.6, §6.7, §6.12, §9.4, §9.6, §10.1, §10.3 to §10.5, §10.7, §10.10, §10.11, §10.14, §14, §18, §19, §34.5; Appendices A to I |
 | CO-83 | Asked how the public design should name the partner, the owner chose "Codename for now (Recommended)": "Add the provider, its gate and the gamma exception now under a neutral name such as "TEE partner P", so work starts in parallel. The real name goes in once they agree to be named." Then, asked entry 10's questions one at a time: Q-TEEP-1 "Launch now, audit after (Recommended)"; Q-TEEP-2 "Yes, launch at AP (Recommended)"; Q-TEEP-3 "No, naming is required (Recommended)"; then, asked for CO-84 "To add Chutes' TEE models at launch, how should we pay them?", Q-TEEP-4 "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch.", over "Pay directly, gamma later", a dated exception like Cathedral's; then, asked "Entry 10 question 1 of 2. Every other second-pass entry is built after the current design lands. For Partner P's models to make launch, entry 10 has to be built before the merge, with the current build: the encrypted TEE path, attestation checks and Partner P's adapter move from milestone M15 to M12b. Is that OK?", Q-TEEP-9, "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs."; and, asked "Entry 10 question 2 of 2. Your earlier rule (Q-CPHASE-1) is that nothing gets built for a provider until it commits in writing, so no work is stranded if one declines. Chutes hasn't committed: it needs SN64 to turn on gamma and a signed agreement. Should Chutes' adapter be built now, alongside Partner P's?", Q-TEEP-10, "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits."; then, asked "Question 1 of 4. Launch (version 0) is set to wait until at least one TEE model provider passes its live test. Chutes is blocked on gamma. [Partner P] needs about 2.5 to 3.5 months of build by the design's estimates, counted from their answers. If neither is ready when the rest of the build is ready to merge, what should give?", Q-TEEP-11, "Launch waits for a TEE provider": "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months."; and, asked "Question 3 of 5. Chutes is now paid in USDC, so gamma no longer blocks it. Its terms still say standalone resale needs a written agreement (their §9.3), and our gate also asks for notice before suspension and an agreed rate on their evidence endpoint. Does Chutes still need that signed agreement before its models reach people?", Q-TEEP-13, "No, launch under their public terms": "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor.", over "Yes, keep the agreement (Recommended)" (2026-12-07) | the questions named; §2.8, §4.3, §4.4, §4.7, §4.10, §4.11, §5.4, §5.6, §6.3, §19.1 to §19.3, §19.9, §19.10; Appendices B, F, G, H and I |
-| CO-84 | "can we add chutes also for lajunch?" (2026-12-07) | §4.4, §4.7, §4.9, §4.10, §6.6, §10.10, §19.1 to §19.4, §19.9, §19.10; Appendices A, B, F, G, H and K |
-| CO-85 | "we can pay chutes with usdc. unblock it" (2026-12-07), superseding CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes | §4.2 to §4.4, §4.7, §4.9 to §4.11, §10.1, §10.3, §10.5, §10.7, §10.10, §10.11, §19.2, §19.3, §19.6, §19.8 to §19.10; Appendices A to C, F to H and K |
+| CO-84 | "can we add chutes also for lajunch?" (2026-12-07) | §4.4, §4.7, §4.9, §4.10, §6.3, §6.6, §10.10, §19.1 to §19.4, §19.9, §19.10; Appendices A, B, F, G, H and K |
+| CO-85 | "we can pay chutes with usdc. unblock it" (2026-12-07), superseding CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes; since CO-97, USDC is Chutes' fallback alone | §4.2 to §4.4, §4.8 to §4.10, §10.3, §10.10, §10.11, §19.4, §19.6; Appendices B and F to I |
+| CO-97 | Asked "Entry 10 (TEE inference at launch) pays Chutes in USDC, from your "we can pay chutes with usdc. unblock it". Chutes' own pages now say gamma went live on Chutes on 2026-11-27, and they list Stripe (cards and crypto), TAO, alpha and gamma, but never name USDC. The original design paid providers in gamma from the compute balance (CO-32). How should sidecar pay Chutes?", the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (2026-12-08), superseding CO-85's USDC-first route for Chutes | §2.8, §4.2 to §4.4, §4.7 to §4.10, §10.1 to §10.3, §10.5, §10.6, §10.10, §10.11, §19.1 to §19.4, §19.6, §19.8 to §19.10; Appendices A to F, H, I and K |
 ```
 
 5. **How to read, Codes** (entry 9's text). Replace:
@@ -17478,7 +17483,7 @@ and on the TEE path the provider's code inside the boundary, Chutes' or Partner 
 
 ```text
 
-A second TEE provider (CO-82) adds nothing to these lists. A call to Partner P's models shows URnetwork's servers what a Chutes call shows (compute-1), and paying it directly adds URnetwork's own top-ups and the reads of its account's balance, which name no person, network or request (compute-7).
+A second TEE provider (CO-82) adds nothing to these lists. A call to Partner P's models shows URnetwork's servers what a Chutes call shows (compute-1), and paying it directly adds URnetwork's own top-ups and the reads of its account's balance, which name no person, network or request (compute-7). Chutes, paid in gamma since CO-97, adds what every gamma provider does: URnetwork's mints and spends, public on chain under its own hotkey, and the reads of its balance there, none naming a person, network or request (compute-7).
 ```
 
 13. **§2.8, the disclosures' table.** After the row that starts `` | `inference:chutes` | ``, add:
@@ -17597,7 +17602,7 @@ How the device checks the evidence is §5; how URnetwork pays is §10. The full 
 with:
 
 ```text
-| R-PROV-4 | The provider accepts Gamma, but a provider the owner excepts by name, which URnetwork pays directly by a path whose usage it checks request by request (E5d) | CO-10; CO-82, CO-85 |
+| R-PROV-4 | The provider accepts Gamma, but a provider the owner excepts by name, which URnetwork pays directly by a path whose usage it checks request by request (E5d): Partner P, and Chutes in its USDC fallback alone | CO-10; CO-82; CO-85, CO-97 |
 ```
 
 21. **§4.2, after R-PROV-7.** After the row that starts `| R-PROV-7 |`, add:
@@ -17607,7 +17612,7 @@ with:
 | R-TEEP-2 | URnetwork knows what to ask Partner P, and asks it, so that it gets ready and integrated | CO-82: "What questions do we have for them to help them get ready and integrated?" |
 | R-TEEP-3 | Partner P is not held to gamma: it has no subnet | CO-82: "[Partner P] doesn't have a subnet so drop the gamma requirement for them" |
 | R-TEEP-4 | The design names Partner P by a codename until it agrees to be named, and by its name from then | CO-83: "Codename for now (Recommended)" |
-| R-TEEP-5 | Chutes' TEE models can join at launch, paid in USDC | CO-84: "can we add chutes also for lajunch?"; CO-85: "we can pay chutes with usdc. unblock it" |
+| R-TEEP-5 | Chutes' TEE models can join at launch, paid in gamma, as every Bittensor provider is, with USDC a fallback used only if Chutes confirms it in writing | CO-84: "can we add chutes also for lajunch?"; CO-85: "we can pay chutes with usdc. unblock it"; CO-97: "Gamma first, USDC fallback (Recommended)" |
 | R-TEEP-6 | Launch holds until a TEE provider, Partner P or Chutes, passes its gate | CO-83: "Launch waits for a TEE provider" |
 | R-TEEP-7 | Chutes' models go live under its public terms, read as embedding, with no signed agreement | CO-83: "No, launch under their public terms" |
 ```
@@ -17621,13 +17626,13 @@ A TEE provider enters the catalog when it meets every eligibility rule E1-E7, an
 with:
 
 ```text
-A TEE provider enters the catalog when it meets every eligibility rule E1-E7, or, for a provider the owner excepts from E5 by name, E1-E4, E5d, E6 and E7 (CO-82, CO-85), and carries the label A1, A2 or AP.
+A TEE provider enters the catalog when it meets every eligibility rule E1-E7, or, for a provider the owner excepts from E5 by name, E1-E4, E5d, E6 and E7 (CO-82; Chutes in its USDC fallback alone, CO-97), and carries the label A1, A2 or AP.
 ```
 
 23. **§4.3, E5d.** After the row that starts `| E5 Gamma |`, add:
 
 ```text
-| E5d Direct payment | only for a provider the owner excepts from E5 by name: Partner P, which has no Bittensor subnet, paid in US dollars (CO-82), and Chutes, whose subnet takes no gamma, paid in USDC (CO-85). URnetwork pays into its own account at the provider, by a rail whose lead time is known, as the provider's agreement or account terms fix it; the usage is checked request by request, the usage inside the ciphertext against the charge (§6.7), and reconciled against the provider's own usage records (§10.7), Partner P's answering by URnetwork's request id, `unknown`, `in progress` or `finished` with the model, tokens and charge, as N2 has it; URnetwork reads the account's balance and its statements; a prepaid balance is sized as §10.10 says, and a credit limit on invoice is no larger |
+| E5d Direct payment | only for a provider the owner excepts from E5 by name: Partner P, which has no Bittensor subnet, paid in US dollars (CO-82), and Chutes, paid in gamma since SN64 took it, but in USDC as its fallback, once Chutes confirms in writing that it takes USDC from URnetwork, and only while gamma can't pay it (CO-85, CO-97; K-112). URnetwork pays into its own account at the provider, by a rail whose lead time is known, as the provider's agreement or account terms fix it; the usage is checked request by request, the usage inside the ciphertext against the charge (§6.7), and reconciled against the provider's own usage records (§10.7), Partner P's answering by URnetwork's request id, `unknown`, `in progress` or `finished` with the model, tokens and charge, as N2 has it; URnetwork reads the account's balance and its statements; a prepaid balance is sized as §10.10 says, and a credit limit on invoice is no larger |
 ```
 
 24. **§4.3, the exception's bounds.** Replace:
@@ -17639,7 +17644,7 @@ Every surface shows the label: the catalog, the badge on each message (§7.6), t
 with:
 
 ```text
-Every surface shows the label: the catalog, the badge on each message (§7.6), the enclave card and the record. E5d replaces E5 only for a provider the owner names, Partner P and Chutes today, and neither exception is dated: Partner P has no subnet to enable, and Chutes stays on USDC unless the owner moves it to gamma (Q-TEEP-12); any other provider with a subnet whose gamma is off stays out (CO-32). For Chutes, E6 is met by its public terms, read as embedding under their §9.1, and its DPA, which applies without a signature, with no signed agreement (CO-83, Q-TEEP-13).
+Every surface shows the label: the catalog, the badge on each message (§7.6), the enclave card and the record. E5d replaces E5 only for a provider the owner names: Partner P, whose exception is not dated, since it has no subnet to enable; and Chutes, in its USDC fallback alone, since SN64 now takes gamma and Chutes meets E5 (CO-97, Q-TEEP-12); any other provider with a subnet whose gamma is off stays out (CO-32). For Chutes, E6 is met by its public terms, read as embedding under their §9.1, and its DPA, which applies without a signature, with no signed agreement, however it is paid (CO-83, Q-TEEP-13).
 ```
 
 25. **§4.4, Chutes' gamma.** Replace:
@@ -17651,7 +17656,7 @@ Every surface shows the label: the catalog, the badge on each message (§7.6), t
 with:
 
 ```text
-| **no**: SN64's flag is off and no service is published (2026-11-23, and still on 2026-12-07); paid in USDC instead (CO-85) |
+| **yes**, by Chutes' statement of 2026-11-27, "Gamma is now live on Chutes": its service document lists gamma payment signed by btauth/1, a balance endpoint and its OpenAI-compatible routes, 1 gamma crediting $1 (read 2026-12-08); SN64's flag was off at this design's check on 2026-11-23; paid in gamma, USDC its fallback (CO-97) |
 ```
 
 26. **§4.4, Chutes' terms.** Replace:
@@ -17675,7 +17680,7 @@ with:
 with:
 
 ```text
-| **AP for inference** once its gate passes, paid in USDC (E5d; CO-85) and used under its public terms (E6; CO-83):
+| **AP for inference** once its gate passes, paid in gamma (E5; CO-97), USDC only a fallback Chutes confirms in writing (E5d; K-112), and used under its public terms (E6; CO-83):
 ```
 
 28. **§4.4, Partner P's row.** After the row that starts `| **Chutes** (SN64) |`, add:
@@ -17705,7 +17710,7 @@ and any of them without gamma at launch is dropped from launch (CO-32), which to
 with:
 
 ```text
-and any of them without gamma at launch is dropped from launch (CO-32), but for the two the owner excepted: Partner P, which has no subnet (CO-82), and Chutes, paid in USDC (CO-85).
+and any of them without gamma at launch is dropped from launch (CO-32), but for Partner P, which has no subnet and which the owner excepted (CO-82); Chutes is paid in gamma, which SN64 took after this design's check (CO-97).
 ```
 
 31. **§4.4, item 2, the launch.** Replace:
@@ -17717,7 +17722,7 @@ and any of them without gamma at launch is dropped from launch (CO-32), but for 
 with:
 
 ```text
-**Chutes fails E5 and E6 today, and the owner set both aside.** SN64 has not enabled gamma, so Chutes is paid in USDC (E5d; CO-85), and resale needs a written agreement, so Chutes is used under its public terms, read as embedding (CO-83). So remote TEE inference launches with Partner P or Chutes, whichever passes its gate first, and launch holds until one does (CO-83: "Launch waits for a TEE provider");
+**Chutes now meets E5, and the owner set E6 aside.** Gamma went live on Chutes after this design's check, by its statement of 2026-11-27, so Chutes is paid in gamma, as every Bittensor provider is, and in USDC only as a fallback it confirms in writing (CO-97; CO-85 had paid it in USDC); and resale needs a written agreement, so Chutes is used under its public terms, read as embedding (CO-83). So remote TEE inference launches with Partner P or Chutes, whichever passes its gate first, and launch holds until one does (CO-83: "Launch waits for a TEE provider");
 ```
 
 32. **§4.4, item 2, a TEE floor.** Replace:
@@ -17736,7 +17741,7 @@ until Partner P or Chutes passes its gate, a person or network whose floor is a 
 
 ```text
 6. Since CO-82, **Partner P: TEE inference at launch.** A TEE inference provider with no Bittensor subnet, which the owner added so that its TEE models are ready for the launch, its name withheld until it agrees to be named (CO-83). It takes no gamma, so it is paid directly (E5d), and its gate is G-PROV-partner-p (4.7). What the design needs from it was asked in writing on 2026-12-07, in 49 questions across seven areas, each the source of a wait in Appendix K (K-104 to K-110): its platform and models; attestation (E1, E2, E4); encryption (E3); its API and capacity (E7); usage, prices and payment (E5d); its terms (E6) and its agreement to be named; and testing, a staging endpoint and sample evidence as test vectors. Its label is AP while its evidence proves only its base image, and A1 once its measurements cover the code that reads the plaintext (Q-TEEP-2, Q-TEEP-6).
-7. Since CO-85, **Chutes: paid in USDC, under its public terms.** The owner unblocked Chutes: "we can pay chutes with usdc. unblock it". It is paid in USDC through its own account (E5d), and used under its public terms, read as embedding under their §9.1, with its DPA and no signed agreement (CO-83, Q-TEEP-13). So passing its gate needs nothing from Chutes but a USDC account and the gate's technical checks (K-112), and it may well be launch's first TEE provider. What its terms don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, the owner accepted (§4.11, Appendix I).
+7. Since CO-97, **Chutes: paid in gamma, under its public terms.** The owner first unblocked Chutes in USDC: "we can pay chutes with usdc. unblock it" (CO-85). Gamma then went live on Chutes, by its statement of 2026-11-27, and the owner chose "Gamma first, USDC fallback (Recommended)" (CO-97). So Chutes is paid in gamma from the compute balance, as every Bittensor provider is (E5, §10.4): its gamma service signs requests by btauth/1 under URnetwork's hotkey and opens the account at the first spend, with no sign-up or API key (§10.10). USDC is its fallback, used only if Chutes confirms in writing that it takes USDC from URnetwork (E5d; K-112), and only while gamma can't pay it (Q-TEEP-12). Chutes is used under its public terms, read as embedding under their §9.1, with its DPA and no signed agreement (CO-83, Q-TEEP-13), however it is paid. So passing its gate needs nothing new from Chutes once a test spend shows its gamma pays its TEE routes, besides the gate's technical checks, and it may well be launch's first TEE provider. What its terms don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, the owner accepted (§4.11, Appendix I).
 ```
 
 34. **§4.5, Partner P's gaps.** After the row that starts `| The live measurement list |`, add:
@@ -17779,7 +17784,7 @@ A provider that offers inference only answers `ErrComputeNotOffered` for the VM 
 with:
 
 ```text
-A provider that offers inference only answers `ErrComputeNotOffered` for the VM calls, and the reverse. A TEE provider's device half takes its endpoints, headers, envelope and binding scheme from its line in the signed policy (§5.4), so one TEE path serves every TEE provider (§6.6, D-TEEP-3). The code's `ComputeProviderPayment` already has a method for a provider paid on an API key's account, `ComputeProviderPaymentApiKey` (sidecar/computeservice/provider.go:500-502), written for Chutes; the direct form, E5d's, is that method: US dollars for Partner P, with no netuid since it has no subnet, and USDC for Chutes.
+A provider that offers inference only answers `ErrComputeNotOffered` for the VM calls, and the reverse. A TEE provider's device half takes its endpoints, headers, envelope and binding scheme from its line in the signed policy (§5.4), so one TEE path serves every TEE provider (§6.6, D-TEEP-3). The code's `ComputeProviderPayment` already has a method for a provider paid on an API key's account, `ComputeProviderPaymentApiKey` (sidecar/computeservice/provider.go:500-502), written for Chutes while it took no gamma; the direct form, E5d's, is that method: US dollars for Partner P, with no netuid since it has no subnet, and USDC for Chutes' fallback alone, Chutes otherwise taking the gamma form, as every Bittensor provider does (§10.10).
 ```
 
 38. **§4.7, Chutes' gate: when.** Replace:
@@ -17791,7 +17796,7 @@ A provider that offers inference only answers `ErrComputeNotOffered` for the VM 
 with:
 
 ```text
-| G-PROV-chutes | M12b's entry, Chutes joining once it passes, at launch if it passes by then (CO-84, CO-85) |
+| G-PROV-chutes | M12b's entry, Chutes joining once it passes, at launch if it passes by then (CO-84, CO-97) |
 ```
 
 39. **§4.7, Chutes' gate: payment and terms.** Replace:
@@ -17803,7 +17808,7 @@ SN64 `SubnetGammaEnabled` with a published service that credits URnetwork's API-
 with:
 
 ```text
-E5d in place of E5 (CO-85): a USDC account at Chutes that credits URnetwork's top-ups, its balance readable and its usage checked request by request as the TEE path checks it (§6.7, §10.10), Chutes' taking USDC confirmed, since it is the owner's word (§19.8); E6 met by its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which applies without a signature, with no signed agreement (CO-83, Q-TEEP-13): no training on what is sent (ToS §7.3, DPA §3.3), and nothing kept past the request in end-to-end mode (Privacy §6.3); they promise no notice before suspension, no SLA and no rate for the evidence endpoint, which the owner accepted (§4.11), and no bar on any person reading what is sent, so its models stay off the `limited_use` line;
+E5, as for every Bittensor provider (CO-97): SN64's `SubnetGammaEnabled` read on chain; Chutes' service document published with its gamma payment, signed by btauth/1, and a balance endpoint; a test spend from URnetwork's test hotkey at Chutes' service hotkey credited there; and the TEE path paid from that balance, Chutes' E2E routes (`/e2e/instances`, `/e2e/invoke`) taking btauth/1 under the hotkey or an API key on the account the spend opened, since its gamma API documents only its OpenAI-compatible routes, which a TEE model never takes (D-TEEP-4); the balance readable and the usage checked request by request as the TEE path checks it (§6.7, §10.10); E5d's USDC only as the fallback, once Chutes confirms in writing that it takes USDC from URnetwork, a deposit address named and a test top-up credited (K-112, Q-TEEP-12); E6 met by its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which apply without a signature to the account a gamma spend opens as to any, with no signed agreement (CO-83, Q-TEEP-13): no training on what is sent (ToS §7.3, DPA §3.3), and nothing kept past the request in end-to-end mode (Privacy §6.3); they promise no notice before suspension, no SLA and no rate for the evidence endpoint, which the owner accepted (§4.11), and no bar on any person reading what is sent, so its models stay off the `limited_use` line;
 ```
 
 40. **§4.7, Chutes' gate: the evidence endpoint.** Replace:
@@ -17851,19 +17856,20 @@ with:
 44. **§4.8, the pass-through.** Replace:
 
 ```text
-| asked of SayGM and Chutes (Q-PROV-1 (d)) |
+| Chutes' TEE models through SayGM, paid in SN28 gamma | gamma for Chutes' models, which SN64 does not take | today SayGM's gateway and miner read each request, and only the gateway is verifiable (Q-PROV-8); an end-to-end pass-through to Chutes' encrypted invoke would keep Chutes' AP label, but SayGM has not built one and Chutes must consent to the resale | asked of SayGM and Chutes (Q-PROV-1 (d)) |
 ```
 
 with:
 
 ```text
-| asked of SayGM and Chutes (Q-PROV-1 (d)), and moot since CO-85 pays Chutes in USDC |
+| Chutes' TEE models through SayGM, paid in SN28 gamma | gamma for Chutes' models, which SN64 did not take at this design's check (2026-11-23) | today SayGM's gateway and miner read each request, and only the gateway is verifiable (Q-PROV-8); an end-to-end pass-through to Chutes' encrypted invoke would keep Chutes' AP label, but SayGM has not built one and Chutes must consent to the resale | asked of SayGM and Chutes (Q-PROV-1 (d)), and moot since SN64 takes gamma itself (CO-97) |
 ```
 
 45. **§4.8, the alternatives.** After the row that starts `| Pay Chutes in TAO or alpha, which it accepts |`, add:
 
 ```text
-| Pay Chutes directly, gamma later: a dated exception, as Cathedral's (design/reports/Cathedral enclave integration.md, Q-CATH-5) | Chutes' TEE models at launch whatever SN64 does | against CO-10 and CO-32 for a provider whose subnet could take gamma | declined at first (CO-83: "Wait for gamma"), then taken, in USDC and with no date (CO-85: "we can pay chutes with usdc. unblock it") |
+| Pay Chutes directly, gamma later: a dated exception, as Cathedral's (design/reports/Cathedral enclave integration.md, Q-CATH-5) | Chutes' TEE models at launch whatever SN64 does | against CO-10 and CO-32 for a provider whose subnet could take gamma | declined at first (CO-83: "Wait for gamma"), then taken, in USDC and with no date (CO-85: "we can pay chutes with usdc. unblock it"), then kept as the fallback alone once SN64 took gamma (CO-97) |
+| Keep paying Chutes in USDC first, gamma unused (CO-85's route) | a rail already designed, with no TAO bought and no mint | against CO-10 now that SN64 takes gamma; Chutes' pages name Stripe, TAO, alpha and gamma, never USDC, so its taking USDC is unconfirmed | declined by the owner (CO-97: "Gamma first, USDC fallback (Recommended)"): USDC is the fallback, used only once Chutes confirms it in writing (K-112) |
 | Keep a signed agreement with Chutes (E6) | relay for its users in writing, notice before suspension, an agreed rate on its evidence endpoint | weeks of negotiation before Chutes can join | declined by the owner (CO-83: "No, launch under their public terms"), the risks accepted (§4.11) |
 | Hold Partner P to gamma, as every provider since CO-32 | one rail | it has no subnet, so no gamma can pay it, and version 0 would have no TEE provider | declined by the owner (CO-82): "drop the gamma requirement for them" |
 | Name Partner P in the design now | one name everywhere from the start | the repository is public, and the partner hasn't agreed to be named | not taken (CO-83): a codename until it agrees, its name then |
@@ -17878,7 +17884,7 @@ is the TEE inference provider, labeled AP, gated by G-PROV-chutes, which needs S
 with:
 
 ```text
-is a TEE inference provider, labeled AP, gated by G-PROV-chutes: paid in USDC through its own account, since SN64 takes no gamma (CO-85, E5d), and used under its public terms, read as embedding, with no signed agreement (CO-83); its adapter is built with the TEE path, so it joins the day its gate passes, at launch if by then (CO-84, D-TEEP-5).
+is a TEE inference provider, labeled AP, gated by G-PROV-chutes: paid in gamma, as every Bittensor provider is, since SN64 takes it, with USDC only a fallback Chutes confirms in writing (CO-97; E5d, K-112), and used under its public terms, read as embedding, with no signed agreement (CO-83); its adapter is built with the TEE path, so it joins the day its gate passes, at launch if by then (CO-84, D-TEEP-5).
 ```
 
 47. **§4.9, D-PROV-2's reason.** Replace:
@@ -17890,7 +17896,7 @@ is a TEE inference provider, labeled AP, gated by G-PROV-chutes: paid in USDC th
 with:
 
 ```text
-*Why:* §4.4: the only Bittensor provider meeting E1-E4; CO-84, CO-85 and CO-83.
+*Why:* §4.4: the only Bittensor provider meeting E1-E4; CO-84, CO-97 and CO-83.
 ```
 
 48. **§4.9 and Appendix A, D-PROV-7** (both places). Replace:
@@ -17911,21 +17917,21 @@ The providers are those CO-28 names, and Partner P, which the owner added (CO-82
 
 **D-TEEP-1 (proposed).** Partner P, a TEE inference provider with no Bittensor subnet, joins the catalog by G-PROV-partner-p: E1-E4, E5d in place of E5, E6 and E7; its evidence host open to URnetwork's tunnel; §18's vectors recorded from its staging endpoint; its written answer on keeping TEE requests off its other routes; and its written agreement to be named. Its models are labeled A1 if its measurements cover the code that reads the plaintext, else AP, and don't wait for the external audit. *Why:* CO-82; CO-83 (Q-TEEP-1 to Q-TEEP-3); CO-33's honest disclosure names who can read what.
 
-**D-TEEP-2 (proposed).** E5d: a provider the owner excepts from E5 by name is paid directly into URnetwork's account at it: Partner P, which has no subnet, in US dollars by the rail its agreement fixes (CO-82), and Chutes, whose subnet takes no gamma, in USDC from the treasury's Coinbase Prime account (CO-85); its usage is checked request by request, the usage inside the ciphertext against the charge, and reconciled against its own records, Partner P's by URnetwork's request id; its balance is read hourly; a prepaid balance is kept between the rail's lead time plus 1.5 days and plus 3 days of forecast; no other provider takes it, and any other provider with a subnet stays held to gamma (CO-32). *Why:* CO-82, CO-85; R-GAMMA-3's bounded loss and R-GAMMA-4's reconciliation; CO-10 for every other provider.
+**D-TEEP-2 (proposed).** E5d: a provider the owner excepts from E5 by name is paid directly into URnetwork's account at it: Partner P, which has no subnet, in US dollars by the rail its agreement fixes (CO-82); and Chutes, which is paid in gamma as every Bittensor provider is, in USDC from the treasury's Coinbase Prime account as its fallback alone, once Chutes confirms in writing that it takes USDC from URnetwork (K-112) and only while gamma can't pay it (CO-97, Q-TEEP-12); its usage is checked request by request, the usage inside the ciphertext against the charge, and reconciled against its own records, Partner P's by URnetwork's request id; its balance is read hourly; a prepaid balance is kept between the rail's lead time plus 1.5 days and plus 3 days of forecast; no other provider takes it, and any other provider with a subnet stays held to gamma (CO-32). *Why:* CO-82; CO-85 and CO-97 for Chutes' fallback; R-GAMMA-3's bounded loss and R-GAMMA-4's reconciliation; CO-10 for every other provider, Chutes included.
 
 **D-TEEP-3 (proposed).** One TEE path serves every TEE provider: the provider's line in the signed policy names its evidence and instance-list endpoints, the provider id each model is pinned to, its binding scheme, its E2E envelope and headers, and its TEE invoke route; the device's steps and the broker's are the same for each, and Chutes' are the first instance. *Why:* one verifier and one envelope check for every provider; the policy, not a broker, decides what passes (R-ATTEST-3).
 
 **D-TEEP-4 (proposed).** A TEE request is sealed only to a key that a listed instance's verified evidence binds, and sent only to the TEE route the policy pins for its provider; a provider whose API also serves models outside a TEE is reached for a TEE model on its TEE route alone, and a provider that can't keep TEE requests off its other routes fails E3. *Why:* R-INFER-3; IC-1; a misrouted envelope reaches no one who can open it.
 
-**D-TEEP-5 (proposed).** The TEE path, its E2E clients, §5's GPU check through NRAS first and the adapters of Partner P and Chutes are built at M12b, before the merge, from M12a's broker: Partner P's once Partner P commits in writing, and Chutes' with the path, tested on a development account that serves CI and staging alone until G-PROV-chutes passes; Chutes joins when its gate passes, its USDC account and the technical checks; beacon nonces come with the path (D-TEEP-10); M15 keeps GPU enclaves, the local GPU verifier, custody lists and A2. *Why:* CO-82; CO-83: "Yes, build before the merge (Recommended)" and "Build it now (Recommended)" (Q-TEEP-9, Q-TEEP-10); CO-84 and CO-85 for Chutes; version 0 waits for one provider of models in verified hardware (CO-53).
+**D-TEEP-5 (proposed).** The TEE path, its E2E clients, §5's GPU check through NRAS first and the adapters of Partner P and Chutes are built at M12b, before the merge, from M12a's broker: Partner P's once Partner P commits in writing, and Chutes' with the path, tested on a development account that serves CI and staging alone until G-PROV-chutes passes; Chutes joins when its gate passes, its gamma paying its TEE routes and the technical checks met; beacon nonces come with the path (D-TEEP-10); M15 keeps GPU enclaves, the local GPU verifier, custody lists and A2. *Why:* CO-82; CO-83: "Yes, build before the merge (Recommended)" and "Build it now (Recommended)" (Q-TEEP-9, Q-TEEP-10); CO-84, CO-85 and CO-97 for Chutes; version 0 waits for one provider of models in verified hardware (CO-53).
 
 **D-TEEP-6 (proposed).** Neither Partner P's models nor Chutes' wait for the external audit of §5 and §6.6: it is commissioned before the merge and runs within 90 days after it, as sidecar's own audit follows the merge, and each TEE provider's disclosure says it is pending until it passes, its findings fixed, when a new version drops the line; a finding that breaks the check is fixed in a release, and a new policy revokes what it let pass. *Why:* CO-83 (Q-TEEP-1) for Partner P; the designer's Q-TEEP-5 for Chutes, one rule on one path.
 
 **D-TEEP-7 (proposed).** Until Partner P agrees to be named, the design calls it by a codename, and its lines live in the staging policy alone; the production signer refuses any line, text, translation or name holding a codename on the pipeline's list, and each release's strings are scanned for them; once it is named, a rename swaps the codename for its name and slug everywhere. *Why:* CO-83: "Codename for now (Recommended)" and "No, naming is required (Recommended)"; CO-33.
 
-**D-TEEP-8 (proposed).** Every fact the design needs from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with the date it is needed by and what happens without it: one for each area of the questions sent to Partner P, one for the audit after the merge and one for Chutes' USDC account and its gate's technical checks (K-104 to K-112); each answer, dated, moves 19.6's row and, where a disclosure states the fact, its version; no code's `Wait` names these rows. *Why:* CO-67: nothing else waits on what they hold; §19.8.
+**D-TEEP-8 (proposed).** Every fact the design needs from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with the date it is needed by and what happens without it: one for each area of the questions sent to Partner P, one for the audit after the merge and one for Chutes' written word on taking USDC, its fallback to gamma (K-104 to K-112); each answer, dated, moves 19.6's row and, where a disclosure states the fact, its version; no code's `Wait` names these rows. *Why:* CO-67: nothing else waits on what they hold; §19.8.
 
-**D-TEEP-9 (proposed).** Chutes is used under its public terms, read as embedding under their §9.1, with its DPA of 2026-11-01 and no signed agreement. What they don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, is accepted, with Partner P, local and other models, each with its label, as the fallback. If Chutes objects to that reading, a policy takes its line out at once, and its gate runs again if terms are agreed later. *Why:* CO-83 (Q-TEEP-13): "No, launch under their public terms".
+**D-TEEP-9 (proposed).** Chutes is used under its public terms, read as embedding under their §9.1, with its DPA of 2026-11-01 and no signed agreement. Paying it in gamma changes none of this (CO-97): gamma changes how Chutes is paid, not what its terms allow, and G-PROV-chutes checks that they cover the account a gamma spend opens. What they don't promise, notice before suspension, an agreed rate on its evidence endpoint and an SLA, is accepted, with Partner P, local and other models, each with its label, as the fallback. If Chutes objects to that reading, a policy takes its line out at once, and its gate runs again if terms are agreed later. *Why:* CO-83 (Q-TEEP-13): "No, launch under their public terms".
 
 **D-TEEP-10 (proposed).** Beacon nonces move from M15 to M12b with the TEE path, for every TEE provider: every device's evidence fetches leave through URnetwork's addresses, and Chutes' endpoint has no agreed rate. A refused fetch backs off, a device keeps its 10-minute passes, and a call with no verified instance fails `capacity` with a retry time, never a lesser check. *Why:* CO-83 (Q-TEEP-13); §5.6; Q-TEEP-14.
 ```
@@ -17939,7 +17945,7 @@ So (a): Chutes, and with it every TEE model, is out of the launch unless SN64 ta
 with:
 
 ```text
-So (a) at first: Chutes, and with it every TEE model, was out of the launch unless SN64 took gamma by then. The owner then excepted two providers from gamma: Partner P, which has no subnet (CO-82), and Chutes, paid in USDC through its own account (CO-85: "we can pay chutes with usdc. unblock it"), which is (b) in USDC; each joins when its gate passes, at launch if by then. (c) is not taken.
+So (a) at first: Chutes, and with it every TEE model, was out of the launch unless SN64 took gamma by then. The owner then excepted Partner P, which has no subnet (CO-82), and paid Chutes in USDC through its own account (CO-85: "we can pay chutes with usdc. unblock it"), which is (b) in USDC; SN64 then took gamma, and Chutes is paid in it, as (a) planned, with USDC only its fallback (CO-97); each joins when its gate passes, at launch if by then. (c) is not taken.
 ```
 
 51. **§4.10 and Appendix B, Q-PROV-1's ask** (both places). Replace:
@@ -17951,7 +17957,7 @@ URnetwork asks Chutes for gamma now, with the E6 agreement, since Chutes was rep
 with:
 
 ```text
-URnetwork asked Chutes for gamma and the E6 agreement; since CO-85 it pays Chutes in USDC instead, and since CO-83 it uses Chutes under its public terms, read as embedding, with no signed agreement (Q-TEEP-13).
+URnetwork asked Chutes for gamma and the E6 agreement; SN64 has taken gamma, so since CO-97 URnetwork pays Chutes in it, USDC its fallback, and since CO-83 it uses Chutes under its public terms, read as embedding, with no signed agreement (Q-TEEP-13).
 ```
 
 52. **§4.10 and Appendix B, Q-PROV-5** (both places). Replace:
@@ -17975,7 +17981,7 @@ engy carries the launch, with Chutes once SN64 takes gamma (CO-32), while SayGM 
 with:
 
 ```text
-engy carries the launch's models without a TEE, and Partner P or Chutes its TEE models once a gate passes (CO-82, CO-85), while SayGM adds the two features G-PROV-saygm names.
+engy carries the launch's models without a TEE, and Partner P or Chutes its TEE models once a gate passes (CO-82, CO-84), while SayGM adds the two features G-PROV-saygm names.
 ```
 
 54. **§4.10, after Q-PROV-10.** After the paragraph that starts `**Q-PROV-10.**`, add:
@@ -17988,7 +17994,7 @@ engy carries the launch's models without a TEE, and Partner P or Chutes its TEE 
 
 **Q-TEEP-3.** If Partner P won't agree to be named by launch, do its models launch anyway? *Options:* (a) no: a disclosure must name who can read what (CO-33), so naming is part of its gate; (b) yes, under a neutral label. *Answer:* (a), decided by the owner (CO-83): "No, naming is required (Recommended)". Its agreement to be named is part of G-PROV-partner-p, and no person ever sees the codename (D-TEEP-7); without it, its models wait (K-109). *Decider:* owner, decided (CO-83).
 
-**Q-TEEP-4.** To add Chutes' TEE models at launch (CO-84), how should URnetwork pay Chutes? *Options:* (a) "Wait for gamma": Chutes joins only once SN64 turns gamma on; (b) "Pay directly, gamma later", a dated exception like Cathedral's. *Answer:* (a) at first, decided by the owner (CO-83): "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch." Then superseded the same day (CO-85): "we can pay chutes with usdc. unblock it". So Chutes is paid in USDC through its own account (E5d), much as (b) offered but with no date: whether it moves to gamma once SN64 enables it is the owner's call later, and nothing requires it (Q-TEEP-12). That Chutes takes USDC is the owner's word, confirmed at its gate (§19.8); SN64's flag was off at this design's check on 2026-11-23 and still off on 2026-12-07. *Decider:* owner, decided (CO-83, CO-85).
+**Q-TEEP-4.** To add Chutes' TEE models at launch (CO-84), how should URnetwork pay Chutes? *Options:* (a) "Wait for gamma": Chutes joins only once SN64 turns gamma on; (b) "Pay directly, gamma later", a dated exception like Cathedral's. *Answer:* (a) at first, decided by the owner (CO-83): "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch." Then superseded the same day (CO-85): "we can pay chutes with usdc. unblock it", which paid Chutes in USDC through its own account (E5d), much as (b) offered but with no date. Then, Chutes' own pages having said gamma went live on Chutes on 2026-11-27, which a search on 2026-12-07 missed, the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (CO-97). So Chutes is paid in gamma, E5 holding for SN64 as G-PROV-chutes confirms (§4.7, §10.10), which is (a)'s rule met; USDC is used only once Chutes confirms in writing that it takes it from URnetwork (K-112), and only while gamma can't pay it (Q-TEEP-12). Chutes' pages name Stripe, "including crypto", TAO, alpha and gamma, and never USDC (2026-12-08), so its taking USDC is unconfirmed until it says so. *Decider:* owner, decided (CO-83, CO-85, CO-97).
 
 **Q-TEEP-5.** Does Chutes' gate still wait for the external audit of §5 and §6.6? *Options:* (a) no, as Partner P's (Q-TEEP-1): its models are not held for it, and its disclosure says it is pending until it passes; (b) yes, since it joins later. *Answer:* (a). Both providers run on one TEE path and one verifier, so one audit covers both, and one rule keeps their disclosures alike; if Chutes joins after the audit has passed, its text carries no such line. The owner answered for Partner P alone, so this is the designer's. *Decider:* peer review.
 
@@ -18002,11 +18008,11 @@ engy carries the launch's models without a TEE, and Partner P or Chutes its TEE 
 
 **Q-TEEP-10.** Is Chutes' adapter built now, with the shared TEE path, though Chutes hasn't committed in writing (Q-CPHASE-1)? *Options:* (a) yes, built now, so Chutes can join the day SN64 turns on gamma and the agreement is signed; (b) no: it waits for Chutes' written commitment, as Q-CPHASE-1 has it. *Answer:* (a), decided by the owner (CO-83): "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits." What is stranded then is Chutes' own part, its evidence wrapper, envelope and instance listing; §19.4's line-by-line inference puts Chutes' adapter and envelope at 1 to 1.5 engineer-months, the TEE path serving Partner P either way. *Decider:* owner, decided (CO-83).
 
-**Q-TEEP-11.** If neither Partner P nor Chutes has passed its gate when the rest of the build is ready to merge, what gives? *Options:* (a) "Launch waits for a TEE provider": the gate as it is; (b) the merge goes ahead without TEE models, which join when a provider passes. *Answer:* (a), decided by the owner (CO-83): "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months." So each of K-104 to K-110 and K-112 ends at its deadline with its provider's models waiting, and the merge waiting with them until one provider passes, the owner hearing. *Decider:* owner, decided (CO-83).
+**Q-TEEP-11.** If neither Partner P nor Chutes has passed its gate when the rest of the build is ready to merge, what gives? *Options:* (a) "Launch waits for a TEE provider": the gate as it is; (b) the merge goes ahead without TEE models, which join when a provider passes. *Answer:* (a), decided by the owner (CO-83): "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months." So each of K-104 to K-110 ends at its deadline with Partner P's models waiting, and K-112 with Chutes' waiting where gamma can't pay its TEE routes, the merge waiting with them until one provider passes, the owner hearing. *Decider:* owner, decided (CO-83).
 
-**Q-TEEP-12.** Does Chutes move to gamma once SN64 enables it? *Answer:* nothing requires it. Chutes stays on USDC (CO-85), and a move to gamma, should SN64 take it, is the owner's call later, a configuration change and a new signed policy (§10.10), with nothing a person sees changing. *Decider:* peer review.
+**Q-TEEP-12.** When is Chutes paid in USDC, now that gamma pays it (CO-97)? *Options:* (a) only while gamma can't pay Chutes, and only once Chutes has confirmed in writing that it takes USDC from URnetwork (K-112); (b) USDC beside gamma, the spend split between them; (c) never. *Answer:* (a), as the owner's words have it: "Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." Gamma can fail Chutes at its gate, if its E2E routes can't be paid from the balance a spend opens, since its gamma API documents only its OpenAI-compatible routes, or later, if SN64's gamma stops, Chutes stops crediting spends or an upgrade breaks the path (§10.9). Then, with Chutes' confirmation on record, its `Payment()` moves to `direct`, and back once gamma pays again: configuration, with no release and nothing a person sees changing, the stop halting both rails (§10.10). Without the confirmation, no USDC is sent and no deposit address is whitelisted, and Chutes' models wait while gamma can't pay them. (b) would keep two rails and two balances at Chutes for no gain, against CO-10; (c) would drop the fallback the owner kept. *Decider:* peer review.
 
-**Q-TEEP-13.** Does Chutes still need a signed agreement (E6) before its models reach people? *Options:* (a) "Yes, keep the agreement (Recommended)"; (b) "No, launch under their public terms". *Answer:* (b), decided by the owner (CO-83), over the recommended (a): "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor." So E6 is met for Chutes by its public terms and its DPA of 2026-11-01, which applies without a signature (G-PROV-chutes). They bar training on what is sent (ToS §7.3, DPA §3.3) and keeping it past the request in end-to-end mode (Privacy §6.3). They don't promise notice before suspension, an SLA (ToS §18.3), a rate for the evidence endpoint, or that no person reads what is sent, and an unused prepaid balance is forfeitable (ToS §16.3). The owner accepted the risks (§4.11, Appendix I): Chutes may suspend or end URnetwork's account without notice, Partner P, local and other models being the fallback; its evidence endpoint may refuse fetches at scale, which beacon nonces answer (Q-TEEP-14); and if Chutes objects to the reading, its models stop at once (D-TEEP-9). *Decider:* owner, decided (CO-83).
+**Q-TEEP-13.** Does Chutes still need a signed agreement (E6) before its models reach people? *Options:* (a) "Yes, keep the agreement (Recommended)"; (b) "No, launch under their public terms". *Answer:* (b), decided by the owner (CO-83), over the recommended (a): "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor." So E6 is met for Chutes by its public terms and its DPA of 2026-11-01, which applies without a signature (G-PROV-chutes). They bar training on what is sent (ToS §7.3, DPA §3.3) and keeping it past the request in end-to-end mode (Privacy §6.3). They don't promise notice before suspension, an SLA (ToS §18.3), a rate for the evidence endpoint, or that no person reads what is sent, and an unused prepaid balance is forfeitable (ToS §16.3). The owner accepted the risks (§4.11, Appendix I): Chutes may suspend or end URnetwork's account without notice, Partner P, local and other models being the fallback; its evidence endpoint may refuse fetches at scale, which beacon nonces answer (Q-TEEP-14); and if Chutes objects to the reading, its models stop at once (D-TEEP-9). Paying Chutes in gamma (CO-97) leaves this answer as it is: gamma changes how Chutes is paid, not what its terms allow, and G-PROV-chutes checks that they cover the account a gamma spend opens. *Decider:* owner, decided (CO-83).
 
 **Q-TEEP-14.** With no agreed rate on Chutes' evidence endpoint, do beacon nonces move earlier than M15? *Options:* (a) yes, to M12b with the TEE path, for every TEE provider; (b) no: per-device nonces at launch, with §5.6's cache, backoff and `capacity`. *Answer:* (a). Every device's fetches leave through URnetwork's addresses, so Chutes' limits per caller apply to them all: per-device nonces mean a fetch per device per instance per 10 minutes, about 170 a second at 10,000 devices over 10 instances (§5.6), while a beacon makes it one fetch per instance per 2-minute window. Until a beacon round is fresh, a refused fetch backs off, a device keeps its 10-minute passes, and a call with no verified instance fails `capacity` with a retry time, never a lesser check. It moves about 0.25 to 0.5 engineer-months from M15 to M12b (§19.4), and enclaves keep their own nonces. *Decider:* peer review.
 ```
@@ -18020,7 +18026,7 @@ engy carries the launch's models without a TEE, and Partner P or Chutes its TEE 
 with:
 
 ```text
-| Chutes never enables gamma | medium | none since CO-85: Chutes is paid in USDC (E5d) | nothing needed; a move to gamma is the owner's call (Q-TEEP-12) |
+| Chutes' gamma stops or changes, or can't pay its TEE routes: live since 2026-11-27, its documents name only its OpenAI-compatible routes | medium | Chutes' models can't be paid in gamma, so they wait or stop | G-PROV-chutes's test spend on the TEE path (§4.7); §10.9's buffers, shape check and `capacity`; the USDC fallback once Chutes confirms it in writing (K-112, Q-TEEP-12); Partner P, local and other models meanwhile |
 ```
 
 56. **§4.11, a suspension.** Replace:
@@ -18038,7 +18044,7 @@ with:
 57. **§4.11, the risks.** After the row that starts `| A published measurement list itself is malicious |`, add:
 
 ```text
-| Partner P's answers come late, or show it can't meet E1-E4 by the merge | medium | the merge holds until Partner P or Chutes passes (CO-83, Q-TEEP-11) | its waits' dates and defaults (K-104 to K-110), the owner hearing at each; Chutes, paid in USDC and under its public terms, the other way through the gate (K-112); the TEE path built and tested meanwhile on Chutes' formats and fakes |
+| Partner P's answers come late, or show it can't meet E1-E4 by the merge | medium | the merge holds until Partner P or Chutes passes (CO-83, Q-TEEP-11) | its waits' dates and defaults (K-104 to K-110), the owner hearing at each; Chutes, paid in gamma and under its public terms, the other way through the gate; the TEE path built and tested meanwhile on Chutes' formats and fakes |
 | Chutes' evidence endpoint refuses URnetwork's fetches at scale, with no agreed rate (CO-83) | medium | calls to Chutes' models fail `capacity` | beacon nonces at M12b (Q-TEEP-14), §5.6's 10-minute passes, backoff and `capacity` with a retry time; accepted by the owner (Q-TEEP-13) |
 | Chutes objects to our reading of its terms as embedding | low | its models stop | a policy takes its line out at once; its gate runs again if terms are agreed later (D-TEEP-9); accepted by the owner (Q-TEEP-13) |
 | Partner P won't agree to be named by launch | low | its models wait (Q-TEEP-3) | asked first, with the agreement (K-109); no person ever sees a codename |
@@ -18221,7 +18227,7 @@ as a TEE floor does while no TEE provider has passed its gate (Chutes until SN64
 with:
 
 ```text
-as a TEE floor does while no TEE provider has passed its gate (Partner P until G-PROV-partner-p passes, Chutes until G-PROV-chutes does, CO-82, CO-85)
+as a TEE floor does while no TEE provider has passed its gate (Partner P until G-PROV-partner-p passes, Chutes until G-PROV-chutes does, CO-82, CO-84)
 ```
 
 74. **§6.3, Partner P's entries.** Before the paragraph that starts `**Plan entries** (CO-54).`, add:
@@ -18333,10 +18339,22 @@ This section designs the second half: the treasury that turns fiat into TAO and 
 with:
 
 ```text
-This section designs the second half, and since CO-82 and CO-85 the direct payment of the two providers the owner excepted from gamma, Partner P in US dollars and Chutes in USDC (10.10): the treasury that turns fiat into TAO and TAO into gamma,
+This section designs the second half, and since CO-82 the direct payment of Partner P, which the owner excepted from gamma, in US dollars, with Chutes' USDC fallback (CO-97; 10.10): the treasury that turns fiat into TAO and TAO into gamma,
 ```
 
-84. **§10.3, R-GAMMA-1.** Replace:
+84. **§10.2, who takes it.** Replace:
+
+```text
+| Who takes it (2026-11-23) | subnets 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103 and 117; **not 64 (Chutes) nor 4 (Targon)** |
+```
+
+with:
+
+```text
+| Who takes it (2026-11-23) | subnets 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103 and 117; **not 64 (Chutes) nor 4 (Targon)**; since then 64 too, by Chutes' statement of 2026-11-27 and its service document, read 2026-12-08 (10.10, CO-97) |
+```
+
+85. **§10.3, R-GAMMA-1.** Replace:
 
 ```text
 | R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma; Parallel, which is not one, per search in USDC (§21.8) | CO-10, CO-16, CO-28 |
@@ -18345,10 +18363,10 @@ This section designs the second half, and since CO-82 and CO-85 the direct payme
 with:
 
 ```text
-| R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma; Parallel, which is not one, per search in USDC (§21.8); Partner P, which has no subnet, directly in US dollars, and Chutes, whose subnet takes no gamma, in USDC (10.10) | CO-10, CO-16, CO-28; CO-82, CO-85 |
+| R-GAMMA-1 | Every Bittensor provider in the catalog is paid in its subnet's gamma, Chutes included; Parallel, which is not one, per search in USDC (§21.8); Partner P, which has no subnet, directly in US dollars, and Chutes in USDC only in its fallback, once it confirms in writing that it takes it (10.10) | CO-10, CO-16, CO-28; CO-82; CO-85, CO-97 |
 ```
 
-85. **§10.4, the use.** Replace:
+86. **§10.4, the use.** Replace:
 
 ```text
 (Chutes: its API key; gamma-native providers: btauth/1
@@ -18357,10 +18375,10 @@ with:
 with:
 
 ```text
-(Chutes: its API key; Partner P: as its agreement fixes, 10.10; gamma-native providers: btauth/1
+(Partner P: as its agreement fixes, 10.10; Chutes: btauth/1 on the broker's relayed TEE calls, signed by K_P, or an API key on the account K_P's gamma opened, as its gate records, 10.10; other gamma-native providers: btauth/1
 ```
 
-86. **§10.5, the credential.** Replace:
+87. **§10.5, the credential.** Replace:
 
 ```text
 For Chutes, which takes no gamma, the credential is its API key, held the same way.
@@ -18369,10 +18387,34 @@ For Chutes, which takes no gamma, the credential is its API key, held the same w
 with:
 
 ```text
-For Chutes, which takes no gamma, the credential is its API key, held the same way, and so is Partner P's; a leak of either can spend at most that provider's prepaid balance (10.10).
+For Chutes, paid in gamma since CO-97, the credential is K_P, as at every gamma-native provider, with any API key its TEE routes need on that account held the same way (10.10); for Partner P, and for Chutes in its USDC fallback, it is the account's API key, held the same way, and a leak of one can spend at most that provider's prepaid balance (10.10).
 ```
 
-87. **§10.7, what the provider billed.** Replace:
+88. **§10.6, SN64's pool.** Replace:
+
+```text
+~0.03% on SN64 should Chutes take gamma
+```
+
+with:
+
+```text
+~0.03% on SN64 (Chutes, paid in gamma since CO-97)
+```
+
+89. **§10.6, Chutes' rate.** Replace:
+
+```text
+| Provider premium | engy credits $1.05 a gamma; Lium, Cathedral and Hippius $1.00 |
+```
+
+with:
+
+```text
+| Provider premium | engy credits $1.05 a gamma; Lium, Cathedral and Hippius $1.00; Chutes $1.00, by its gamma API (2026-12-08) |
+```
+
+90. **§10.7, what the provider billed.** Replace:
 
 ```text
 | What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports`, `/users/me` usage; Lium, Hippius: their billing APIs) | what the provider says it served |
@@ -18381,10 +18423,10 @@ For Chutes, which takes no gamma, the credential is its API key, held the same w
 with:
 
 ```text
-| What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports`, `/users/me` usage; Lium, Hippius: their billing APIs; Partner P: its usage record per request, by URnetwork's request id, E5d) | what the provider says it served |
+| What the provider billed URnetwork | the provider's usage API (Chutes: `/invocations/exports` and `/users/me` usage where its gamma account offers them, else the fall of its balance at `/gamma/balance`; Lium, Hippius: their billing APIs; Partner P: its usage record per request, by URnetwork's request id, E5d) | what the provider says it served |
 ```
 
-88. **§10.7, what URnetwork paid.** Replace:
+91. **§10.7, what URnetwork paid.** Replace:
 
 ```text
 | What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs | what left the treasury |
@@ -18393,10 +18435,10 @@ with:
 with:
 
 ```text
-| What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs; for a provider paid directly, its top-ups, from the bank's records, and for Chutes' USDC from Coinbase Prime's and the chain's, with the provider's statements (10.10) | what left the treasury |
+| What URnetwork paid | `GammaSpent(N, S_P, K_P)` and the mints, read from finalized blocks by the chain reader the server already runs; for a provider paid directly, its top-ups, from the bank's records, and in Chutes' USDC fallback from Coinbase Prime's and the chain's, with the provider's statements (10.10) | what left the treasury |
 ```
 
-89. **§10.7, request by request.** Replace:
+92. **§10.7, request by request.** Replace:
 
 ```text
 A gap over 1% between the first two opens a review;
@@ -18408,7 +18450,19 @@ with:
 A gap over 1% between the first two opens a review, and for a provider paid directly the two are matched request by request too: a charged request the provider has no record of a day later pages, and one it bills that URnetwork never charged opens a review;
 ```
 
-90. **§10.10, a subnet without gamma.** Replace:
+93. **§10.9, a spend not credited.** Replace:
+
+```text
+| A provider does not credit a spend | URnetwork paid, the provider will not serve | spends pause for that provider; raised under the E6 agreement; the provider leaves the catalog if unresolved in 48 h |
+```
+
+with:
+
+```text
+| A provider does not credit a spend | URnetwork paid, the provider will not serve | spends pause for that provider; raised under the E6 agreement, or with Chutes under its public terms; the provider leaves the catalog if unresolved in 48 h, unless Chutes' USDC fallback, once Chutes confirms it in writing, pays it meanwhile (10.10, K-112) |
+```
+
+94. **§10.10, a subnet without gamma.** Replace:
 
 ```text
 so it is not in the catalog: Chutes, today. The owner decided that case (CO-32, Q-PROV-1): such a provider is dropped from launch, with no payment in card, TAO or alpha in its place, and joins when its subnet takes gamma.
@@ -18417,10 +18471,10 @@ so it is not in the catalog: Chutes, today. The owner decided that case (CO-32, 
 with:
 
 ```text
-so it is not in the catalog unless the owner excepts it by name. The owner decided that case (CO-32, Q-PROV-1): such a provider is dropped from launch, with no payment in card, TAO or alpha in its place, and joins when its subnet takes gamma; and then excepted Chutes, paid in USDC (CO-85).
+so it is not in the catalog unless the owner excepts it by name. The owner decided that case (CO-32, Q-PROV-1): such a provider is dropped from launch, with no payment in card, TAO or alpha in its place, and joins when its subnet takes gamma, as Chutes has: paid in USDC while SN64 had no gamma (CO-85), it is paid in gamma since SN64 took it, USDC its fallback (CO-97; below).
 ```
 
-91. **§10.10, Chutes.** Replace:
+95. **§10.10, Chutes.** Replace:
 
 ```text
 The adapter's `Payment()` is configuration, `gamma` for every Bittensor provider, so admitting Chutes when SN64 enables gamma is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7).
@@ -18429,28 +18483,32 @@ The adapter's `Payment()` is configuration, `gamma` for every Bittensor provider
 with:
 
 ```text
-The adapter's `Payment()` is configuration: `gamma` for every Bittensor provider whose subnet takes it, and `direct` for the two the owner excepted, Partner P and Chutes (below). So admitting a provider, Chutes among them, is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7).
+The adapter's `Payment()` is configuration: `gamma` for every Bittensor provider whose subnet takes it, Chutes among them, and `direct` for Partner P, which the owner excepted, and for Chutes' USDC fallback (below). So admitting a provider, Chutes among them, is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7), and moving Chutes to its fallback and back is configuration alone.
 ```
 
-92. **§10.10, Partner P.** After the paragraph that starts `Parallel (§21) is not a Bittensor provider and takes no gamma;`, add:
+96. **§10.10, Partner P and Chutes.** After the paragraph that starts `Parallel (§21) is not a Bittensor provider and takes no gamma;`, add:
 
 ```text
 
 **Partner P** (CO-82) has no Bittensor subnet, so no gamma can pay it, and the owner dropped the gamma requirement for it by name: "[Partner P] doesn't have a subnet so drop the gamma requirement for them". The exception is not dated, as Cathedral's is (design/reports/Cathedral enclave integration.md, Q-CATH-5: USD at launch, gamma later), since there is no subnet to enable. URnetwork pays it directly, by E5d (§4.3, D-TEEP-2), on the path written for Chutes' API key (10.5), its adapter's `Payment()` saying `direct`:
-- **The rail.** US dollars into URnetwork's account at Partner P, by the transfer, card or other rail its agreement fixes, with its lead time (K-108); the account's API key in vault, held as Chutes' is (10.5).
+- **The rail.** US dollars into URnetwork's account at Partner P, by the transfer, card or other rail its agreement fixes, with its lead time (K-108); the account's API key in vault, held as 10.5 holds K_P.
 - **Sizing.** The forecast of 10.4, as for every provider. `compute_direct_topup`, a taskworker job, reads the account's balance hourly and, when it falls under the rail's lead time plus 1.5 days of forecast, asks for a transfer raising it to the lead time plus 3 days, which an operator on the treasury rota sends through the rail and records; the bank's own approvals bound a mistake. So a slow transfer stops nothing, and a provider that fails or leaves keeps at most that much. Where the agreement offers a monthly invoice instead, its credit limit is no larger (Q-TEEP-7).
 - **Use and the check.** The broker refuses a new call whose hold the account, as last read less what it has served since, cannot cover: `capacity`, with a retry time, as for any provider (10.4). Every call's usage is read by URnetwork's request id and reconciled request by request (10.7), and the device checks the usage inside the ciphertext (§6.7). A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and E6's notice clause is raised.
 - **The stop** (CO-53). Partner P's rail is no chain's, but the stop pauses paid models as the owner set it, Partner P's among them, as the designer reads CO-53, and clearing it resumes them.
 - **The closed loop.** Users still pay fiat for the compute balance and never see the rail (R-GAMMA-2), and Partner P sees URnetwork's account, never a user.
 
-**Chutes** (CO-85) has a subnet, SN64, whose gamma was off at this design's check on 2026-11-23 and still off on 2026-12-07, and the owner unblocked it: "we can pay chutes with usdc. unblock it". So Chutes is paid by E5d too, in USDC into URnetwork's account at Chutes, not in gamma: the second exception to E5 and CO-32 for inference, after Partner P's, and like it not dated.
-- **The rail.** USDC from the treasury's Coinbase Prime account (10.5), whose withdrawals are whitelisted to Chutes' deposit address for URnetwork's account, as they are to the mint coldkey for TAO. That Chutes takes USDC is the owner's word, confirmed at its gate (§19.8). A transfer lands in minutes, so the lead time is the treasury rota's.
-- **Sizing and the check.** As for Partner P: `compute_direct_topup` keeps the account between the lead time plus 1.5 and plus 3 days of forecast. Each call's usage is checked on the TEE path, the usage inside the ciphertext against the charge the broker makes from the clear usage (§6.7), and the day's charges are reconciled against Chutes' `/invocations/exports` and the balance it reports (10.7). Its terms make crypto payments final and an unused prepaid balance forfeitable (ToS §12.3, §16.3), so the cap is what a failure can cost.
-- **The stop** (CO-53). A USDC transfer is a chain payment, so the stop halts Chutes' top-ups, and its calls pause with every paid model's.
-- **Gamma later.** Chutes stays on USDC. Whether it moves to gamma, should SN64 take it, is the owner's call later; nothing requires it, and it would be configuration (Q-TEEP-12).
+**Chutes** (CO-85, CO-97) has a subnet, SN64, whose gamma was off at this design's check on 2026-11-23, and the owner first unblocked it in USDC: "we can pay chutes with usdc. unblock it" (CO-85). Gamma then went live on Chutes, by its statement of 2026-11-27, "Gamma is now live on Chutes. It can be used for everything on Chutes, natively on-chain", which a search on 2026-12-07 missed, and the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (CO-97). So Chutes is paid as 10.4 pays every Bittensor provider, its `Payment()` saying `gamma`, and E5d is its fallback alone:
+- **Its gamma service.** Chutes' service document (`api.chutes.ai/gamma/services.json`, read 2026-12-08) names SN64's publisher hotkey, its gamma API and a balance endpoint, `/gamma/balance`, and signs requests by btauth/1. The first gamma URnetwork's hotkey K_P spends at Chutes' service hotkey opens URnetwork's account there, with no sign-up or API key, credited within a few finalized blocks at 1 gamma to $1; a request the balance can't cover is answered 402, and no work is done.
+- **Paying it.** D_P = (64, K_P), and 10.4's mint, spend, forecast and buffers apply unchanged. The broker authorizes each call it relays on that account: by btauth/1 under K_P, naming Chutes' service hotkey as the receiver, or by the account's API key where Chutes' TEE routes take only that (below). So K_P is URnetwork's whole account at Chutes, bounded as 10.5 bounds every gamma-native provider's. The balance is read hourly at `/gamma/balance`, and a call whose hold it can't cover fails `capacity`, the spend job running at once (10.4).
+- **The TEE path.** Chutes' gamma API documents only its OpenAI-compatible routes, `/v1/chat/completions` and `/v1/completions`, which a TEE model never takes (§6.6, D-TEEP-4). G-PROV-chutes's test spend shows that its E2E routes, `/e2e/instances` and `/e2e/invoke`, are paid from the same balance, by btauth/1 under K_P or by an API key on the account the spend opened (§4.7).
+- **The check.** Each call's usage is checked on the TEE path, the usage inside the ciphertext against the charge the broker makes from the clear usage (§6.7), and the day's charges reconcile against what Chutes billed, its usage exports where its gamma account offers them, else the fall of its balance, and against `GammaSpent` (10.7).
+- **The fallback** (E5d). USDC, used only once Chutes confirms in writing that it takes USDC from URnetwork (K-112), and only while gamma can't pay it: at its gate, if its TEE routes can't be paid from gamma, or later, if SN64's gamma stops, Chutes stops crediting spends or an upgrade breaks the path (10.9; Q-TEEP-12). Then `Payment()` says `direct`, and `gamma` again once gamma pays: configuration, with no release. The USDC comes from the treasury's Coinbase Prime account (10.5), whose withdrawals are whitelisted to the deposit address Chutes names for URnetwork's account, as they are to the mint coldkey for TAO; `compute_direct_topup` keeps that account between the lead time plus 1.5 and plus 3 days of forecast, and a transfer lands in minutes, so the lead time is the treasury rota's; the checks stay as above, the top-ups read from Prime's and the chain's records. Without Chutes' confirmation no USDC is sent and no address is whitelisted, and Chutes' models wait while gamma can't pay them. Chutes' pages, read 2026-12-08, name Stripe, "including crypto", TAO, alpha and gamma, and never USDC.
+- **What a failure costs.** Chutes' terms make crypto payments final and an unused prepaid balance forfeitable (ToS §12.3, §16.3), so the caps are what a failure can cost: 10.4's 3 days of balance and 2 of deposit in gamma, or, in the fallback, the lead time plus 3 days in USDC.
+- **The stop** (CO-53). The stop halts Chutes' mints and spends, as every gamma provider's, and its USDC top-ups too, and its calls pause with every paid model's.
+- **Its terms.** Gamma changes how Chutes is paid, not what its terms allow: Chutes is used under its public terms, read as embedding, with no signed agreement, as before (CO-83, Q-TEEP-13, D-TEEP-9).
 ```
 
-93. **§10.11, the alternatives.** Replace:
+97. **§10.11, the alternatives.** Replace:
 
 ```text
 | Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1) |
@@ -18459,16 +18517,16 @@ The adapter's `Payment()` is configuration: `gamma` for every Bittensor provider
 with:
 
 ```text
-| Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1), and the owner excepted two instead: Partner P, paid in US dollars (CO-82), and Chutes, in USDC (CO-85; 10.10) |
+| Pay providers in TAO or card where they accept it | available now | against CO-10 | declined: a provider without gamma at launch is dropped from launch (CO-32, Q-PROV-1); the owner excepted Partner P, paid in US dollars (CO-82), and Chutes, paid in USDC while SN64 had no gamma (CO-85), is paid in gamma since it has, USDC its fallback (CO-97; 10.10) |
 ```
 
-94. **§10.14, the risks.** After the row that starts `| The week's USD at Coinbase Prime |`, add:
+98. **§10.14, the risks.** After the row that starts `| The week's USD at Coinbase Prime |`, add:
 
 ```text
 | A provider paid directly holds URnetwork's prepaid balance | low | at most the rail's lead time plus 3 days of its spend, if it fails or leaves | 10.10's sizing; E6's notice clause; the reconciliation request by request; a credit limit no larger on invoice |
 ```
 
-95. **§14.2, the adapters.** Replace:
+99. **§14.2, the adapters.** Replace:
 
 ```text
 | Adapters | Chutes, engy, SayGM, Hippius, Lium, Cathedral and, in development,
@@ -18480,13 +18538,13 @@ with:
 | Adapters | Chutes, Partner P, engy, SayGM, Hippius, Lium, Cathedral and, in development,
 ```
 
-96. **§14.5, the jobs.** After the row that starts `` | `compute_gamma_watch` | ``, add:
+100. **§14.5, the jobs.** After the row that starts `` | `compute_gamma_watch` | ``, add:
 
 ```text
-| `compute_direct_topup` | hourly | for a provider paid directly: its account's balance read, and a transfer, in US dollars or USDC, asked of the treasury rota when it falls under the rail's lead time plus 1.5 days of forecast (§10.10) |
+| `compute_direct_topup` | hourly | for a provider paid directly: its account's balance read, and a transfer, in US dollars, or in USDC in Chutes' fallback, asked of the treasury rota when it falls under the rail's lead time plus 1.5 days of forecast (§10.10) |
 ```
 
-97. **§14.6, compute-7.** Replace:
+101. **§14.6, compute-7.** Replace:
 
 ```text
 | compute-7 | URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain) | 7 years |
@@ -18498,7 +18556,7 @@ with:
 | compute-7 | URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain), and its top-ups to providers paid directly | 7 years |
 ```
 
-98. **§14.10, the operations.** Replace:
+102. **§14.10, the operations.** Replace:
 
 ```text
 | The provider adapters (Chutes, engy, SayGM, Hippius, Lium, Cathedral);
@@ -18512,7 +18570,7 @@ with:
 
 #### DESIGN-COMPUTE.md: §18 and §19
 
-99. **§18, the attestation vectors.** Replace:
+103. **§18, the attestation vectors.** Replace:
 
 ```text
 recorded evidence per provider (Chutes TDX quotes with SPDM GPU evidence,
@@ -18524,7 +18582,7 @@ with:
 recorded evidence per provider (Chutes TDX quotes with SPDM GPU evidence, Partner P's from its staging endpoint (K-110),
 ```
 
-100. **§18, the E2E client.** Replace:
+104. **§18, the E2E client.** Replace:
 
 ```text
 | The E2E client | Chutes' envelope round trips against its live E2E path per provider release,
@@ -18536,7 +18594,7 @@ with:
 | The E2E client | each TEE provider's envelope, Chutes' and Partner P's, round trips against its live E2E path per provider release,
 ```
 
-101. **§18, the disclosures.** Replace:
+105. **§18, the disclosures.** Replace:
 
 ```text
 and a local or Chutes model asks nothing
@@ -18548,13 +18606,13 @@ with:
 and a local, Chutes or Partner P model asks nothing
 ```
 
-102. **§18, the table** (entry 9's text). After the row that starts `| Files (CO-78) |`, add:
+106. **§18, the table** (entry 9's text). After the row that starts `| Files (CO-78) |`, add:
 
 ```text
-| TEE inference at launch (CO-82, CO-84) | INTEGRATION.md's TEEP-1 to TEEP-11: a second TEE provider's models answering attested; every refusal of §5.3 on its vectors; its binding scheme and envelope; the usage inside the ciphertext against the charge; paying it directly, checked request by request; its disclosure, the audit's line included; the 90-day recheck; no TEE request on another route; no codename reaching a person, the production signer refusing one and each release's strings scanned; and Chutes refused until its gate passes, its USDC account and technical checks, then joining with no agreement |
+| TEE inference at launch (CO-82, CO-84) | INTEGRATION.md's TEEP-1 to TEEP-11: a second TEE provider's models answering attested; every refusal of §5.3 on its vectors; its binding scheme and envelope; the usage inside the ciphertext against the charge; paying it directly, checked request by request; its disclosure, the audit's line included; the 90-day recheck; no TEE request on another route; no codename reaching a person, the production signer refusing one and each release's strings scanned; and Chutes refused until its gate passes, its gamma paying its TEE routes and its technical checks met, then joining with no agreement, its USDC fallback used only once Chutes confirms it in writing |
 ```
 
-103. **§19.1, M12b's scope.** Replace:
+107. **§19.1, M12b's scope.** Replace:
 
 ```text
 | **M12b Remote models without a TEE** (once engy commits in writing) | §6.6's direct path and the member's cache secret,
@@ -18563,10 +18621,10 @@ and a local, Chutes or Partner P model asks nothing
 with:
 
 ```text
-| **M12b Remote models** (the TEE path from M12a's broker, built before the merge; each provider's part once it commits in writing, Chutes' with the path) | §6.6's TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS (§5.3) and beacon nonces (§5.6), with the adapters of Partner P, once it commits in writing, and Chutes, and the direct payment of Partner P in US dollars and Chutes in USDC (CO-82, CO-84, CO-85; D-TEEP-5, D-TEEP-10); §6.6's direct path and the member's cache secret,
+| **M12b Remote models** (the TEE path from M12a's broker, built before the merge; each provider's part once it commits in writing, Chutes' with the path) | §6.6's TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS (§5.3) and beacon nonces (§5.6), with the adapters of Partner P, once it commits in writing, and Chutes, Chutes paid in gamma by §10's jobs, and the direct payment of Partner P in US dollars, with Chutes' USDC fallback (CO-82, CO-84, CO-97; D-TEEP-5, D-TEEP-10); §6.6's direct path and the member's cache secret,
 ```
 
-104. **§19.1, M12b's exit.** Replace:
+108. **§19.1, M12b's exit.** Replace:
 
 ```text
 | an engy model without a TEE answers through the Harness and Codex by the direct path,
@@ -18575,10 +18633,10 @@ with:
 with:
 
 ```text
-| a model of Partner P's answers through the Harness and Codex with a verified `AttestationResult` in the record, and a failed attestation refuses with nothing sent; two devices of one member and their agents' enclave send one cache salt to a TEE provider, and a tagged device its own; a TEE request reaches no route but the pinned one; a TEE provider's instances verify on beacon nonces as they do on a device's own; Chutes' adapter passes on its development account, its models refused to users until G-PROV-chutes passes; Partner P's models reach users after G-PROV-partner-p and Chutes' after G-PROV-chutes, neither waiting for the external audit of §5 and §6.6; an engy model without a TEE answers through the Harness and Codex by the direct path,
+| a model of Partner P's answers through the Harness and Codex with a verified `AttestationResult` in the record, and a failed attestation refuses with nothing sent; two devices of one member and their agents' enclave send one cache salt to a TEE provider, and a tagged device its own; a TEE request reaches no route but the pinned one; a TEE provider's instances verify on beacon nonces as they do on a device's own; Chutes' adapter passes on a development account that a test hotkey's gamma pays, its models refused to users until G-PROV-chutes passes; Partner P's models reach users after G-PROV-partner-p and Chutes' after G-PROV-chutes, neither waiting for the external audit of §5 and §6.6; an engy model without a TEE answers through the Harness and Codex by the direct path,
 ```
 
-105. **§19.1, M15.** Replace:
+109. **§19.1, M15.** Replace:
 
 ```text
 | **M15 TEE inference, GPUs, scale** (each part at its gate) | the Chutes path, once SN64 takes gamma and Chutes signs E6's agreement (D-CPHASE-3): the Chutes adapter, §6.6's TEE path and E2E client, GPU evidence through NRAS (§5); GPU enclaves and Lium's adapter (G-PROV-lium); beacon nonces (§5.6); the local GPU verifier; custody lists and A2 | a TEE model answers through the Harness and Codex with a verified `AttestationResult` in the record; two devices of one member and their agents' enclave send one cache salt to Chutes, and a tagged device its own; a failed attestation refuses; production use of Chutes waits on G-PROV-chutes, which includes the external audit of §5 and §6.6; a GPU enclave verifies its GPUs locally |
@@ -18590,14 +18648,14 @@ with:
 | **M15 GPUs and scale** (each part at its gate) | GPU enclaves and Lium's adapter (G-PROV-lium); the local GPU verifier; custody lists and A2. The TEE path and beacon nonces, which were here, are M12b's (D-TEEP-5, D-TEEP-10) | a GPU enclave verifies its GPUs locally |
 ```
 
-106. **§19.1, TEE inference at launch** (entry 9's text). After the paragraph that starts `**Files** (CO-78). In the second pass`, add:
+110. **§19.1, TEE inference at launch** (entry 9's text). After the paragraph that starts `**Files** (CO-78). In the second pass`, add:
 
 ```text
 
-**TEE inference at launch** (CO-82, CO-84). Not in the second pass: before the merge, with the current build (DESIGN-SECOND-PASS.md, entry 10). M12b builds the TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker; Partner P's adapter once Partner P commits in writing, and Chutes' with the path; and the direct payment, Partner P's in US dollars and Chutes' in USDC (§10.10). Partner P's models reach people after G-PROV-partner-p, Chutes' after G-PROV-chutes, and launch holds until one of them passes (CO-83); the external audit of §5 and §6.6 follows the merge (K-111). M12b's exit adds INTEGRATION.md's TEEP-1 to TEEP-11 passing.
+**TEE inference at launch** (CO-82, CO-84). Not in the second pass: before the merge, with the current build (DESIGN-SECOND-PASS.md, entry 10). M12b builds the TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker; Partner P's adapter once Partner P commits in writing, and Chutes' with the path; Chutes' payment in gamma, on §10's jobs; and the direct payment, Partner P's in US dollars, with Chutes' USDC fallback (§10.10). Partner P's models reach people after G-PROV-partner-p, Chutes' after G-PROV-chutes, and launch holds until one of them passes (CO-83); the external audit of §5 and §6.6 follows the merge (K-111). M12b's exit adds INTEGRATION.md's TEEP-1 to TEEP-11 passing.
 ```
 
-107. **§19.2, Chutes' gate: what it needs.** Replace:
+111. **§19.2, Chutes' gate: what it needs.** Replace:
 
 ```text
 G-PROV-chutes (gamma on SN64, the written agreement): SN64 must enable gamma, with a published service, and Chutes must sign E6's agreement.
@@ -18606,10 +18664,10 @@ G-PROV-chutes (gamma on SN64, the written agreement): SN64 must enable gamma, wi
 with:
 
 ```text
-G-PROV-chutes (a USDC account, Chutes' public terms): Chutes must take USDC into URnetwork's account there, which the owner says it does (CO-85), and its public terms and DPA must read as they did on 2026-11-01, by which URnetwork uses it with no signed agreement (CO-83).
+G-PROV-chutes (gamma on SN64, Chutes' public terms): Chutes' gamma service must credit URnetwork's hotkey and pay its TEE routes, as its statement of 2026-11-27 and its service document point to (CO-97), and its public terms and DPA must read as they did on 2026-11-01, by which URnetwork uses it with no signed agreement (CO-83); USDC only as the fallback Chutes confirms in writing (K-112).
 ```
 
-108. **§19.2, Chutes' gate.** Replace:
+112. **§19.2, Chutes' gate.** Replace:
 
 ```text
 Meanwhile Chutes is dropped from launch (CO-32): remote inference opens on engy's models, then SayGM's; a TEE floor leaves local models alone; the Chutes adapter and its E2E client wait for SN64's gamma and Chutes' signature (M15, 19.3), and are then tested on a development account that serves CI and staging only, never a user's call;
@@ -18618,10 +18676,10 @@ Meanwhile Chutes is dropped from launch (CO-32): remote inference opens on engy'
 with:
 
 ```text
-Meanwhile Chutes waits for its gate (CO-85: paid in USDC, not gamma; CO-83: under its public terms): remote TEE inference opens on Partner P's models or Chutes', whichever passes first, launch holding until one does (CO-83), remote inference without a TEE on engy's, then SayGM's, and a TEE floor leaves local models alone until a TEE provider passes; the Chutes adapter and its E2E client are built with the TEE path at M12b (CO-84, D-TEEP-5) and tested on a development account that serves CI and staging only, never a user's call; SN64's flag was off at this design's check on 2026-11-23 and still off on 2026-12-07, and no longer matters (19.8);
+Meanwhile Chutes waits for its gate (CO-97: paid in gamma, USDC its fallback; CO-83: under its public terms): remote TEE inference opens on Partner P's models or Chutes', whichever passes first, launch holding until one does (CO-83), remote inference without a TEE on engy's, then SayGM's, and a TEE floor leaves local models alone until a TEE provider passes; the Chutes adapter and its E2E client are built with the TEE path at M12b (CO-84, D-TEEP-5) and tested on a development account that serves CI and staging only, never a user's call; SN64's flag was off at this design's check on 2026-11-23, and gamma went live on Chutes by its statement of 2026-11-27 (19.8);
 ```
 
-109. **§19.2, Chutes' gate: the asks.** Replace:
+113. **§19.2, Chutes' gate: the asks.** Replace:
 
 ```text
 URnetwork asks Chutes for gamma and the agreement, and SayGM for Q-PROV-1 (d)'s pass-through; admitting Chutes later is configuration (§10.10)
@@ -18630,16 +18688,16 @@ URnetwork asks Chutes for gamma and the agreement, and SayGM for Q-PROV-1 (d)'s 
 with:
 
 ```text
-URnetwork opens a USDC account at Chutes and asks nothing more of it; admitting Chutes is configuration (§10.10)
+URnetwork spends a test gamma at Chutes' service, which opens its account there, asks Chutes in writing whether it takes USDC from URnetwork, for the fallback alone (K-112), and asks nothing more of it; admitting Chutes is configuration (§10.10)
 ```
 
-110. **§19.2, Partner P's gate.** After the row that starts `| G-PROV-chutes (a USDC account`, add:
+114. **§19.2, Partner P's gate.** After the row that starts `| G-PROV-chutes (gamma on SN64, Chutes' public terms)`, add:
 
 ```text
 | G-PROV-partner-p: Partner P's written answers to the questions URnetwork sent it on 2026-12-07, 49 in seven areas (K-104 to K-110), and its written commitment to its gate's asks; E1-E4, E5d, E6 and E7 shown; its agreement to be named (Q-TEEP-3). Meanwhile its adapter waits for the commitment, and the TEE path is built and tested on Chutes' formats and fakes | Partner P's models in production, by the merge (CO-82) | URnetwork business, then §4.7's checks |
 ```
 
-111. **§19.2, the audit.** Replace:
+115. **§19.2, the audit.** Replace:
 
 ```text
 | any user's remote inference: the direct path's part before a user's first direct call (G-PROV-engy), the verifier's and the E2E client's before a user's first TEE call (G-PROV-chutes), so a launch without Chutes (CO-32) waits on no audit of code it does not run | owner |
@@ -18651,7 +18709,7 @@ with:
 | any user's remote inference without a TEE: the direct path's part before a user's first direct call (G-PROV-engy). The verifier's and the E2E client's follow the merge, within 90 days of it, holding no TEE provider's models: each TEE provider's disclosure says the audit is pending until it passes, its findings fixed (CO-83, Q-TEEP-1, Q-TEEP-5; K-111) | owner |
 ```
 
-112. **§19.2, written commitments.** Replace:
+116. **§19.2, written commitments.** Replace:
 
 ```text
 SN64's gamma and Chutes' agreement (G-PROV-chutes);
@@ -18660,10 +18718,10 @@ SN64's gamma and Chutes' agreement (G-PROV-chutes);
 with:
 
 ```text
-none from Chutes, whose adapter is built with the TEE path and whose gate needs only a USDC account (Q-TEEP-10, Q-TEEP-13; G-PROV-chutes);
+none from Chutes, whose adapter is built with the TEE path and whose gate needs only its gamma service and public endpoints (Q-TEEP-10, Q-TEEP-13; G-PROV-chutes);
 ```
 
-113. **§19.3, the asks.** Replace:
+117. **§19.3, the asks.** Replace:
 
 ```text
 **Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); gamma on SN64 and E6's agreement from Chutes;
@@ -18672,10 +18730,10 @@ none from Chutes, whose adapter is built with the TEE path and whose gate needs 
 with:
 
 ```text
-**Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); a USDC account at Chutes, which since CO-85 is paid that way, under its public terms with no signed agreement (CO-83); Partner P's 49 questions (CO-82), sent on 2026-12-07, its answers wanted at least 8 weeks before the merge (K-104 to K-110);
+**Before M11's entry.** URnetwork sends its asks in writing and keeps each date in 19.6: engy's and SayGM's gate features (§4.7); Chutes' written word on whether it takes USDC from URnetwork, for the fallback alone, since gamma pays it (CO-97; K-112), under its public terms with no signed agreement (CO-83); Partner P's 49 questions (CO-82), sent on 2026-12-07, its answers wanted at least 8 weeks before the merge (K-104 to K-110);
 ```
 
-114. **§19.3, M12b.** Replace:
+118. **§19.3, M12b.** Replace:
 
 ```text
 **M12b, once engy commits in writing.** A short paid trial against engy's live service first (D-CPHASE-4);
@@ -18684,10 +18742,10 @@ with:
 with:
 
 ```text
-**M12b: the TEE path, and each provider once it commits in writing.** The TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker and before the merge, with Chutes' adapter, Partner P's once Partner P commits in writing, and the direct payment of both (CO-82, CO-84, CO-85; D-TEEP-5, D-TEEP-10). Once engy commits in writing, a short paid trial against engy's live service first (D-CPHASE-4);
+**M12b: the TEE path, and each provider once it commits in writing.** The TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker and before the merge, with Chutes' adapter and its gamma, Partner P's once Partner P commits in writing, and Partner P's direct payment, with Chutes' USDC fallback (CO-82, CO-84, CO-97; D-TEEP-5, D-TEEP-10). Once engy commits in writing, a short paid trial against engy's live service first (D-CPHASE-4);
 ```
 
-115. **§19.3, M12b reaches people.** Replace:
+119. **§19.3, M12b reaches people.** Replace:
 
 ```text
 **Reaches people:** engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
@@ -18696,10 +18754,10 @@ with:
 with:
 
 ```text
-**Reaches people:** Partner P's TEE models after G-PROV-partner-p (CO-82), and Chutes', paid in USDC, after G-PROV-chutes (CO-85); launch holds until one of them passes (CO-83); engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
+**Reaches people:** Partner P's TEE models after G-PROV-partner-p (CO-82), and Chutes', paid in gamma, after G-PROV-chutes (CO-97); launch holds until one of them passes (CO-83); engy's models after G-PROV-engy and G-GAMMA-treasury, then SayGM's after G-PROV-saygm;
 ```
 
-116. **§19.3, M15.** Replace:
+120. **§19.3, M15.** Replace:
 
 ```text
 **M15, at its gates.** The Chutes path once SN64 takes gamma and Chutes signs E6's agreement (D-CPHASE-3); GPU enclaves once Lium commits; beacon nonces, the local GPU verifier, custody lists and A2. **Reaches people:** TEE inference after G-PROV-chutes; GPU enclaves after G-PROV-lium.
@@ -18711,7 +18769,7 @@ with:
 **M15, at its gates.** GPU enclaves once Lium commits; the local GPU verifier, custody lists and A2. **Reaches people:** GPU enclaves after G-PROV-lium.
 ```
 
-117. **§19.3, a provider that declines.** Replace:
+121. **§19.3, a provider that declines.** Replace:
 
 ```text
 gets no adapter, and the owner hears, since CO-28 names the providers and only the owner replaces one (Q-CPHASE-1).
@@ -18723,7 +18781,7 @@ with:
 gets no adapter, and the owner hears, since CO-28 names the providers and only the owner replaces one (Q-CPHASE-1); but Chutes' adapter is built with the TEE path before Chutes commits, so that Chutes joins the day its gate passes (CO-84; the owner's "Build it now (Recommended)", Q-TEEP-10; D-TEEP-5).
 ```
 
-118. **§19.4, M12b's effort.** Replace:
+122. **§19.4, M12b's effort.** Replace:
 
 ```text
 | M12b | the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 5.5-7 | (M12) | the lookups and the provider canary added |
@@ -18732,10 +18790,10 @@ gets no adapter, and the owner hears, since CO-28 names the providers and only t
 with:
 
 ```text
-| M12b | the TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, 2-2.5; Chutes' adapter and envelope 1-1.5; Partner P's adapter, envelope and binding scheme 1-1.5; the direct payment, in US dollars for Partner P and USDC for Chutes, `compute_direct_topup` and the checks 0.75-1; beacon nonces 0.25-0.5; the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 10.5-13.5 | (M12) | the lookups and the provider canary added; the TEE path, Chutes' adapter and beacon nonces moved in from M15, and Partner P's adapter and the direct payment added (CO-82, CO-84, CO-85) |
+| M12b | the TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, 2-2.5; Chutes' adapter and envelope, btauth/1 on its routes among them, 1-1.5; Partner P's adapter, envelope and binding scheme 1-1.5; the direct payment, in US dollars for Partner P and USDC for Chutes' fallback, `compute_direct_topup` and the checks 0.75-1; beacon nonces 0.25-0.5; the direct path, its usage lookups and engy's adapter, with the paid trial, 2-3; SayGM's adapter 1; the `none` providers' disclosures 0.5; §10's treasury jobs 1.5-2; the provider canary 0.5 | 10.5-13.5 | (M12) | the lookups and the provider canary added; the TEE path, Chutes' adapter and beacon nonces moved in from M15, and Partner P's adapter and the direct payment added (CO-82, CO-84, CO-85, CO-97) |
 ```
 
-119. **§19.4, M15's effort.** Replace:
+123. **§19.4, M15's effort.** Replace:
 
 ```text
 | M15 | the Chutes path 3-4; GPU enclaves and Lium's adapter 2-3; beacon nonces, the local GPU verifier, custody lists and A2 1-1.5 | 6-8.5 | 3-5 | the Chutes path moved in from M12 |
@@ -18747,14 +18805,14 @@ with:
 | M15 | GPU enclaves and Lium's adapter 2-3; the local GPU verifier, custody lists and A2 0.75-1 | 2.75-4 | 3-5 | the Chutes path moved in from M12, then out to M12b with the TEE path, and beacon nonces with it (CO-82, CO-84, Q-TEEP-14) |
 ```
 
-120. **§19.4, the effort** (entry 9's text). After the paragraph that starts `Files (CO-78) add about`, add:
+124. **§19.4, the effort** (entry 9's text). After the paragraph that starts `Files (CO-78) add about`, add:
 
 ```text
 
-TEE inference at launch (CO-82, CO-84, CO-85) moves the Chutes path's 3 to 4 engineer-months from M15 to M12b, as the TEE path for every TEE provider, 2 to 2.5, and Chutes' adapter, 1 to 1.5, and beacon nonces' 0.25 to 0.5 with them (Q-TEEP-14), and adds about 1.75 to 2.5 by inference: Partner P's adapter, envelope and binding scheme 1 to 1.5, and the direct payment, Partner P's in US dollars and Chutes' in USDC, with the checks 0.75 to 1, track E's and track C's. All of it is built before the merge, and only Partner P's adapter waits on another company, its written commitment and answers. So the whole goes from 163 to 235.25 to 164.75 to 237.75.
+TEE inference at launch (CO-82, CO-84, CO-85) moves the Chutes path's 3 to 4 engineer-months from M15 to M12b, as the TEE path for every TEE provider, 2 to 2.5, and Chutes' adapter, 1 to 1.5, and beacon nonces' 0.25 to 0.5 with them (Q-TEEP-14), and adds about 1.75 to 2.5 by inference: Partner P's adapter, envelope and binding scheme 1 to 1.5, and the direct payment, Partner P's in US dollars and Chutes' USDC fallback, with the checks 0.75 to 1, track E's and track C's. All of it is built before the merge, and only Partner P's adapter waits on another company, its written commitment and answers. So the whole goes from 163 to 235.25 to 164.75 to 237.75. Paying Chutes in gamma rather than USDC first (CO-97) changes no total: its deposit, mint and spend are §10's treasury jobs, configured for SN64, btauth/1 on its routes is part of its adapter, and the USDC leg stays, as its fallback.
 ```
 
-121. **§19.4, track E.** Replace:
+125. **§19.4, track E.** Replace:
 
 ```text
 | E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
@@ -18766,13 +18824,13 @@ with:
 | E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M12b's TEE path, with Chutes' adapter and Partner P's once it commits (CO-82, CO-84); M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
 ```
 
-122. **§19.4, the critical paths.** After the paragraph that starts `- **Remote models**: engy's written commitment,`, add:
+126. **§19.4, the critical paths.** After the paragraph that starts `- **Remote models**: engy's written commitment,`, add:
 
 ```text
-- **TEE models at launch**: the TEE path on track E from M12a's broker, about 1.5 to 2 months; then Partner P's adapter, its vectors and G-PROV-partner-p, about 1 to 1.5 months after its answers and written commitment, so its answers are wanted at least 8 weeks before the merge (K-104 to K-110); Chutes needs only its USDC account and the gate's technical checks once the path is done (K-112), so it may pass first, and launch holds until one of them passes (CO-83); no audit on the path.
+- **TEE models at launch**: the TEE path on track E from M12a's broker, about 1.5 to 2 months; then Partner P's adapter, its vectors and G-PROV-partner-p, about 1 to 1.5 months after its answers and written commitment, so its answers are wanted at least 8 weeks before the merge (K-104 to K-110); Chutes needs only its gamma, a test spend paying its TEE routes, and the gate's technical checks once the path is done, so it may pass first, and launch holds until one of them passes (CO-83); no audit on the path.
 ```
 
-123. **§19.6, TEE inference.** Replace:
+127. **§19.6, TEE inference.** Replace:
 
 ```text
 | TEE inference | CO-2, CO-28 | none: a TEE floor leaves local models (CO-32) | G-PROV-chutes | SN64 enables gamma with a published service; Chutes signs E6's agreement | — | — |
@@ -18781,10 +18839,10 @@ with:
 with:
 
 ```text
-| TEE inference | CO-2, CO-28, CO-82, CO-84, CO-85 | none: a TEE floor leaves local models until a TEE provider passes its gate | G-PROV-partner-p or G-PROV-chutes, whichever passes first; launch holds until one does (CO-83) | Partner P: its answers to the 49 questions (K-104 to K-110), a written commitment, a signed agreement and its agreement to be named. Chutes: a USDC account that credits URnetwork (CO-85), under its public terms (CO-83; K-112) | Partner P: 2026-12-07 | — |
+| TEE inference | CO-2, CO-28, CO-82, CO-84, CO-85, CO-97 | none: a TEE floor leaves local models until a TEE provider passes its gate | G-PROV-partner-p or G-PROV-chutes, whichever passes first; launch holds until one does (CO-83) | Partner P: its answers to the 49 questions (K-104 to K-110), a written commitment, a signed agreement and its agreement to be named. Chutes: nothing new, once a test spend shows its gamma pays its TEE routes (CO-97), under its public terms (CO-83); for its USDC fallback alone, its written word (K-112) | Partner P: 2026-12-07 | — |
 ```
 
-124. **§19.7, the Chutes path.** Replace:
+128. **§19.7, the Chutes path.** Replace:
 
 ```text
 The Chutes path still moves to M15 at its gate (D-CPHASE-3), which changes when it is built, not whether.
@@ -18796,15 +18854,15 @@ with:
 The Chutes path is built with the TEE path at M12b, before the merge, and Chutes joins at its gate (D-TEEP-5).
 ```
 
-125. **§19.8, SN64 and Partner P.** After the row that starts `| Providers' features, gamma services, endpoints and terms |`, add:
+129. **§19.8, SN64 and Partner P.** After the row that starts `| Providers' features, gamma services, endpoints and terms |`, add:
 
 ```text
-| Chutes' taking USDC into URnetwork's account, the owner's word (CO-85), and its public terms and DPA, by which URnetwork uses it with no agreement (CO-83) | §4.4, §4.7, §10.10, 19.6 | G-PROV-chutes's check, G-PROV-any's 90 days, and each change to its terms | the gate runs again; a change that bars embedding stops its models (D-TEEP-9; K-112) |
-| SN64's gamma (off at this design's check on 2026-11-23, and at a search on 2026-12-07) | §4.4 | G-PROV-any's 90 days | nothing required: a move to gamma is the owner's call (Q-TEEP-12) |
+| Chutes' public terms and DPA, by which URnetwork uses it with no agreement (CO-83), and the payment methods its pages name: Stripe, "including crypto", TAO, alpha and gamma, never USDC (2026-12-08) | §4.4, §4.7, §10.10, 19.6 | G-PROV-chutes's check, G-PROV-any's 90 days, and each change to its terms | the gate runs again; a change that bars embedding stops its models (D-TEEP-9); Chutes' written word on USDC closes K-112 |
+| SN64's gamma: off at this design's check on 2026-11-23; live on Chutes by its statement of 2026-11-27, which a search on 2026-12-07 missed; its service document and gamma API, read 2026-12-08: btauth/1, a balance endpoint, its OpenAI-compatible routes, 1 gamma to $1 | §4.4, §4.7, §10.2, §10.10 | G-PROV-chutes's flag read and test spend, G-PROV-any's 90 days, and each change to its service document | the gate runs again; while gamma can't pay Chutes' TEE routes, the USDC fallback if K-112 has cleared, else its models wait (CO-97, Q-TEEP-12) |
 | Partner P's answers, each dated | §4.4, §5.5, §10.10, 19.6, Appendix K | as each arrives, and at G-PROV-partner-p and G-PROV-any | its wait closes; 19.6's row and the gate move; a disclosure that states the fact takes a new version |
 ```
 
-126. **§19.9 and Appendix A, D-CPHASE-2** (both places). Replace:
+130. **§19.9 and Appendix A, D-CPHASE-2** (both places). Replace:
 
 ```text
 No provider's adapter is built before that provider commits in writing to its gate's asks;
@@ -18816,7 +18874,7 @@ with:
 No provider's adapter is built before that provider commits in writing to its gate's asks, but Chutes', which is built with the TEE path so that Chutes joins the day its gate passes (CO-84; Q-TEEP-10, D-TEEP-5);
 ```
 
-127. **§19.9 and Appendix A, D-CPHASE-3** (both places). Replace:
+131. **§19.9 and Appendix A, D-CPHASE-3** (both places). Replace:
 
 ```text
 The Chutes path, its adapter, the E2E client, §6.6's TEE path and GPU evidence through NRAS, moves to M15 and starts once SN64 takes gamma and Chutes signs E6's agreement; the policy pipeline stays in M12a, and the CPU verifier moves to M14, which needs it first.
@@ -18825,10 +18883,10 @@ The Chutes path, its adapter, the E2E client, §6.6's TEE path and GPU evidence 
 with:
 
 ```text
-The TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, with the adapters of Partner P and Chutes, is built at M12b, before the merge (CO-82, CO-84; D-TEEP-5); the policy pipeline stays in M12a, and the CPU verifier is built at M8 with the enclave platform ([owner decision 817](DESIGN.md#od-817)); Chutes joins once its gate passes, paid in USDC (CO-85) under its public terms (CO-83).
+The TEE path for every TEE provider, its E2E clients and GPU evidence through NRAS, with the adapters of Partner P and Chutes, is built at M12b, before the merge (CO-82, CO-84; D-TEEP-5); the policy pipeline stays in M12a, and the CPU verifier is built at M8 with the enclave platform ([owner decision 817](DESIGN.md#od-817)); Chutes joins once its gate passes, paid in gamma (CO-97) under its public terms (CO-83).
 ```
 
-128. **§19.9, D-CPHASE-3's reason.** Replace:
+132. **§19.9, D-CPHASE-3's reason.** Replace:
 
 ```text
 *Why:* CO-32 drops Chutes from launch, so until then nothing on the path reaches a user.
@@ -18837,10 +18895,10 @@ The TEE path for every TEE provider, its E2E clients and GPU evidence through NR
 with:
 
 ```text
-*Why:* CO-82: Partner P's TEE models at launch, and version 0 waits for one provider of models in verified hardware (CO-53); CO-84 and CO-85: Chutes joins when its gate passes, paid in USDC.
+*Why:* CO-82: Partner P's TEE models at launch, and version 0 waits for one provider of models in verified hardware (CO-53); CO-84 and CO-97: Chutes joins when its gate passes, paid in gamma.
 ```
 
-129. **§19.10, Q-CPHASE-2.** Replace:
+133. **§19.10, Q-CPHASE-2.** Replace:
 
 ```text
 *Answer:* (b). Until then no user can reach the path, and M12's exits then need no TEE call. *Decider:* owner.
@@ -18849,12 +18907,12 @@ with:
 with:
 
 ```text
-*Answer:* (a), as the designer reads CO-82 and CO-84, and as the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path is built at M12b, before the merge, for every TEE provider, Partner P's and Chutes' models reaching people when their gates pass, launch holding until one does (CO-83), Chutes paid in USDC (CO-85), and M12b's exit needs a TEE call; GPU enclaves and the local GPU verifier stay in M15. (b) held while Chutes was the only TEE provider. *Decider:* owner, decided (CO-82, CO-84; CO-83).
+*Answer:* (a), as the designer reads CO-82 and CO-84, and as the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path is built at M12b, before the merge, for every TEE provider, Partner P's and Chutes' models reaching people when their gates pass, launch holding until one does (CO-83), Chutes paid in gamma (CO-97), and M12b's exit needs a TEE call; GPU enclaves and the local GPU verifier stay in M15. (b) held while Chutes was the only TEE provider. *Decider:* owner, decided (CO-82, CO-84; CO-83).
 ```
 
 #### DESIGN-COMPUTE.md: §34 and the registers
 
-130. **§34.5, one register** (entry 1's text). Replace:
+134. **§34.5, one register** (entry 1's text). Replace:
 
 ```text
 each row with an id, `K-n`, that the code's `Row` names.
@@ -18866,7 +18924,7 @@ with:
 each row with an id, `K-n`, that the code's `Row` names, but its rows of cause `outside`, which hold the build rather than a run (D-TEEP-8).
 ```
 
-131. **Appendix A, the count** (entry 9's text). Replace:
+135. **Appendix A, the count** (entry 9's text). Replace:
 
 ```text
 Every D- item, 434 in all
@@ -18878,22 +18936,22 @@ with:
 Every D- item, 444 in all
 ```
 
-132. **Appendix A, after D-OPEN-8** (entry 9's text). After the row that starts `| D-OPEN-8 | §39 |`, add:
+136. **Appendix A, after D-OPEN-8** (entry 9's text). After the row that starts `| D-OPEN-8 | §39 |`, add:
 
 ```text
 | D-TEEP-1 | §4 | Partner P, a TEE provider with no Bittensor subnet, joins by G-PROV-partner-p: E1-E4, E5d for E5, E6, E7, the tunnel's access, §18's vectors, its answer on keeping TEE requests off other routes, and its agreement to be named; A1 if its measurements cover the code that reads the plaintext, else AP; not held for the audit. |
-| D-TEEP-2 | §4 | E5d: a provider the owner excepts from E5 by name is paid directly, Partner P in US dollars and Chutes in USDC, its usage checked request by request and against the ciphertext's, its balance read hourly and kept between the rail's lead time plus 1.5 and plus 3 days of forecast. |
+| D-TEEP-2 | §4 | E5d: a provider the owner excepts from E5 by name is paid directly, Partner P in US dollars, and Chutes in USDC only as its fallback to gamma, once it confirms USDC in writing; its usage checked request by request and against the ciphertext's, its balance read hourly and kept between the rail's lead time plus 1.5 and plus 3 days of forecast. |
 | D-TEEP-3 | §4 | One TEE path serves every TEE provider, each provider's endpoints, headers, envelope, binding scheme and TEE route from its policy line; Chutes' are the first instance. |
 | D-TEEP-4 | §4 | A TEE request is sealed only to a key verified evidence binds and sent only to the TEE route the policy pins; a provider that can't keep TEE requests off its other routes fails E3. |
 | D-TEEP-5 | §4 | The TEE path, its E2E clients, GPU checks through NRAS and the adapters of Partner P (once it commits) and Chutes are built at M12b, before the merge; Chutes joins when its gate passes; beacon nonces come with the path; M15 keeps GPU enclaves, the local GPU verifier and A2. |
 | D-TEEP-6 | §4 | No TEE provider's models wait for the external audit of §5 and §6.6, which runs within 90 days after the merge; each disclosure says it is pending until it passes. |
 | D-TEEP-7 | §4 | Until Partner P is named, the design calls it by a codename, kept to the staging policy; the production signer refuses a codename, each release's strings are scanned, and a rename swaps in its name once it agrees. |
 | D-TEEP-8 | §4 | Every fact needed from an outside party for TEE inference at launch is a wait in Appendix K, of cause `outside`, with its date and its default (K-104 to K-112); each answer is dated, and no code names these rows. |
-| D-TEEP-9 | §4 | Chutes runs under its public terms, read as embedding, with its DPA and no signed agreement; no notice before suspension, no agreed evidence rate and no SLA are accepted; if Chutes objects, its models leave at once. |
+| D-TEEP-9 | §4 | Chutes runs under its public terms, read as embedding, with its DPA and no signed agreement, however it is paid; no notice before suspension, no agreed evidence rate and no SLA are accepted; if Chutes objects, its models leave at once. |
 | D-TEEP-10 | §4 | Beacon nonces move from M15 to M12b with the TEE path, for every TEE provider; a refused fetch backs off, and a call with no verified instance fails `capacity` with a retry time. |
 ```
 
-133. **Appendix B, the count** (entry 9's text). Replace:
+137. **Appendix B, the count** (entry 9's text). Replace:
 
 ```text
 Every Q- item, 378 in all
@@ -18905,7 +18963,7 @@ with:
 Every Q- item, 392 in all
 ```
 
-134. **Appendix B, Q-CPHASE-2.** Replace:
+138. **Appendix B, Q-CPHASE-2.** Replace:
 
 ```text
 | (b). Until then no user can reach the path, and M12's exits then need no TEE call. | owner |
@@ -18914,16 +18972,16 @@ Every Q- item, 392 in all
 with:
 
 ```text
-| (a), as the designer reads CO-82 and CO-84 and the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path at M12b, before the merge, for every TEE provider; Partner P's and Chutes' models when their gates pass, Chutes paid in USDC (CO-85). | owner, decided (CO-82, CO-84; CO-83) |
+| (a), as the designer reads CO-82 and CO-84 and the owner's answer to Q-TEEP-9 bears out (CO-83): the TEE path at M12b, before the merge, for every TEE provider; Partner P's and Chutes' models when their gates pass, Chutes paid in gamma (CO-97). | owner, decided (CO-82, CO-84; CO-83) |
 ```
 
-135. **Appendix B, after Q-OPEN-11** (entry 9's text). After the row that starts `| Q-OPEN-11 | §39 |`, add:
+139. **Appendix B, after Q-OPEN-11** (entry 9's text). After the row that starts `| Q-OPEN-11 | §39 |`, add:
 
 ```text
 | Q-TEEP-1 | §4 | Does Partner P's gate wait for the external audit of §5 and §6.6? | (a), decided by the owner (CO-83): "Launch now, audit after (Recommended)": the audit runs within 90 days after the merge (K-111), the disclosure saying it is pending until it passes. | owner, decided (CO-83) |
 | Q-TEEP-2 | §4 | If Partner P's evidence proves only its base image, do its models launch at AP? | (a), decided by the owner (CO-83): "Yes, launch at AP (Recommended)": the label and the disclosure say its own code is inside the boundary. | owner, decided (CO-83) |
 | Q-TEEP-3 | §4 | If Partner P won't agree to be named by launch, do its models launch anyway? | (a), decided by the owner (CO-83): "No, naming is required (Recommended)": naming is part of its gate. | owner, decided (CO-83) |
-| Q-TEEP-4 | §4 | To add Chutes' TEE models at launch, how is Chutes paid? | (a) at first (CO-83): "Wait for gamma"; then superseded (CO-85): "we can pay chutes with usdc. unblock it": in USDC through its own account, with no date. | owner, decided (CO-83, CO-85) |
+| Q-TEEP-4 | §4 | To add Chutes' TEE models at launch, how is Chutes paid? | (a) at first (CO-83): "Wait for gamma"; then (CO-85): "we can pay chutes with usdc. unblock it"; then, gamma live on Chutes since 2026-11-27 (CO-97): "Gamma first, USDC fallback (Recommended)": in gamma from the compute balance, USDC only if Chutes confirms it in writing (K-112). | owner, decided (CO-83, CO-85, CO-97) |
 | Q-TEEP-5 | §4 | Does Chutes' gate still wait for the external audit? | (a): no, as Partner P's; one path, one audit, one rule for the disclosures. | peer review |
 | Q-TEEP-6 | §4 | What would move Partner P to A1? | measurements covering the code that reads the plaintext, keys released by measurement, single tenancy or a key per tenant; then a re-gate and a new version of its disclosure. | peer review |
 | Q-TEEP-7 | §4 | How is Partner P paid: prepaid, or on invoice? | (a): prepaid US dollars sized by the forecast and the rail's lead time; an invoice's credit limit no larger; a card only as the rail's fallback. | peer review |
@@ -18931,12 +18989,12 @@ with:
 | Q-TEEP-9 | §4 | Is entry 10 built before the merge, its TEE path, attestation checks and Partner P's adapter moving from M15 to M12b? | (a), decided by the owner (CO-83): "Yes, build before the merge (Recommended)": a change the current build can't launch without, its tests gating launch. | owner, decided (CO-83) |
 | Q-TEEP-10 | §4 | Is Chutes' adapter built now, before Chutes commits in writing (Q-CPHASE-1)? | (a), decided by the owner (CO-83): "Build it now (Recommended)": built with the shared TEE path before the merge, so Chutes can join the day its gate passes. | owner, decided (CO-83) |
 | Q-TEEP-11 | §4 | If neither Partner P nor Chutes has passed its gate when the rest is ready to merge, what gives? | (a), decided by the owner (CO-83): "Launch waits for a TEE provider": launch holds until Partner P or Chutes passes. | owner, decided (CO-83) |
-| Q-TEEP-12 | §4 | Does Chutes move to gamma once SN64 enables it? | nothing requires it; a move is the owner's call later, a configuration change. | peer review |
-| Q-TEEP-13 | §4 | Does Chutes still need a signed agreement (E6) before its models reach people? | (b), decided by the owner (CO-83), over the recommended (a): "No, launch under their public terms": embedding under its §9.1, with its DPA; the risks accepted. | owner, decided (CO-83) |
+| Q-TEEP-12 | §4 | When is Chutes paid in USDC, now that gamma pays it (CO-97)? | (a): only while gamma can't pay it, and only once Chutes confirms in writing that it takes USDC (K-112); the move is configuration, with no release. | peer review |
+| Q-TEEP-13 | §4 | Does Chutes still need a signed agreement (E6) before its models reach people? | (b), decided by the owner (CO-83), over the recommended (a): "No, launch under their public terms": embedding under its §9.1, with its DPA; the risks accepted; unchanged by paying it in gamma (CO-97). | owner, decided (CO-83) |
 | Q-TEEP-14 | §4 | With no agreed rate on Chutes' evidence endpoint, do beacon nonces move earlier than M15? | (a): yes, to M12b with the TEE path, for every TEE provider. | peer review |
 ```
 
-136. **Appendix C, the labels.** Replace:
+140. **Appendix C, the labels.** Replace:
 
 ```text
 (Chutes' inference; Hippius', Lium's and Cathedral's enclaves)
@@ -18948,7 +19006,7 @@ with:
 (Chutes' inference, and Partner P's while its evidence proves only its base image; Hippius', Lium's and Cathedral's enclaves)
 ```
 
-137. **Appendix C, E2E path.** Replace:
+141. **Appendix C, E2E path.** Replace:
 
 ```text
 | E2E path | a provider's request encryption to a key generated inside its TEE (Chutes: ML-KEM-768) |
@@ -18960,7 +19018,7 @@ with:
 | E2E path | a provider's request encryption to a key generated inside its TEE (Chutes: ML-KEM-768; Partner P's as its answers give it), on the one TEE path every TEE provider takes (§6.6) |
 ```
 
-138. **Appendix C, First release.** Replace:
+142. **Appendix C, First release.** Replace:
 
 ```text
 | First release | M11, M13a, the listeners track and Codex on local models through M12a's gateway: what a person can use with no outside party's act (§19.3) |
@@ -18972,7 +19030,7 @@ with:
 | First release | M11, M13a, the listeners track and Codex on local models through M12a's gateway: what a person can use with no outside party's act (§19.3); not the launch (Launch) |
 ```
 
-139. **Appendix C, Written commitment.** Replace:
+143. **Appendix C, Written commitment.** Replace:
 
 ```text
 | Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2) |
@@ -18984,17 +19042,17 @@ with:
 | Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2), but Chutes', built with the TEE path (Q-TEEP-10, D-TEEP-5) |
 ```
 
-140. **Appendix C, after Turn document** (entry 9's text). After the row that starts `| Turn document |`, add:
+144. **Appendix C, after Turn document** (entry 9's text). After the row that starts `| Turn document |`, add:
 
 ```text
 | Codename | the name this design gives a provider until it agrees to be named, Partner P today: kept to the staging policy, refused by the production signer, never shown to a person (§5.4, D-TEEP-7) |
-| Direct payment (E5d) | paying a provider the owner excepted from gamma by name directly into URnetwork's account there: Partner P, with no subnet, in US dollars; Chutes in USDC; its usage checked request by request (§4.3, §10.10) |
+| Direct payment (E5d) | paying a provider the owner excepted from gamma by name directly into URnetwork's account there: Partner P, with no subnet, in US dollars; Chutes in USDC, only as its fallback to gamma, once it confirms USDC in writing (CO-97); its usage checked request by request (§4.3, §10.10) |
 | Launch | version 0's release at the merge, which waits for the two enclave providers the owner named and for one provider of models in verified hardware (INTEGRATION.md 10.7; CO-82) |
 | Partner P | the codename of the TEE inference provider with no subnet that the owner added for launch (CO-82), its name withheld until it agrees to be named (CO-83) |
 | `outside` (a wait's cause) | an Appendix K row that holds the build rather than a run: a fact needed from an outside party, with the date it is needed by and its default (D-TEEP-8) |
 ```
 
-141. **Appendix D, owner/DECISIONS.md** (entry 9's text). Replace:
+145. **Appendix D, owner/DECISIONS.md** (entry 9's text). Replace:
 
 ```text
 | CO-56 to CO-81 entered as numbered owner decisions | front matter |
@@ -19003,17 +19061,17 @@ with:
 with:
 
 ```text
-| CO-56 to CO-85 entered as numbered owner decisions | front matter |
+| CO-56 to CO-85 entered as numbered owner decisions, then CO-97 | front matter |
 ```
 
-142. **Appendix E, sources** (entry 9's text). After the paragraph that starts `**Finding and opening files (2026-12-07).**`, add:
+146. **Appendix E, sources** (entry 9's text). After the paragraph that starts `**Finding and opening files (2026-12-07).**`, add:
 
 ```text
 
-**A second TEE provider (2026-12-07).** For the changes of DESIGN-SECOND-PASS.md's entry 10: design/reports/Cathedral enclave integration.md's owner decisions, for the exception Cathedral's payment set (Q-CATH-5), and the questions URnetwork sent Partner P, which URnetwork's private notes keep with its answers, outside this repository.
+**A second TEE provider (2026-12-07).** For the changes of DESIGN-SECOND-PASS.md's entry 10: design/reports/Cathedral enclave integration.md's owner decisions, for the exception Cathedral's payment set (Q-CATH-5), and the questions URnetwork sent Partner P, which URnetwork's private notes keep with its answers, outside this repository. For CO-97, Chutes' own pages, read 2026-12-08: its statement of 2026-11-27 (`chutes.ai/news/chutes-team-statement`), its gamma service document and API (`api.chutes.ai/gamma/services.json`, `/gamma/openapi.json`), its pricing page and its llms.txt.
 ```
 
-143. **Appendix F, CO-2's steps.** Replace:
+147. **Appendix F, CO-2's steps.** Replace:
 
 ```text
 M15, once SN64 takes gamma (§19.1, §19.3)
@@ -19025,7 +19083,7 @@ with:
 M12b, before the merge (§19.1, §19.3; D-TEEP-5)
 ```
 
-144. **Appendix F, CO-10.** Replace:
+148. **Appendix F, CO-10.** Replace:
 
 ```text
 a provider without gamma is dropped from launch (§10.10, CO-32)
@@ -19034,10 +19092,10 @@ a provider without gamma is dropped from launch (§10.10, CO-32)
 with:
 
 ```text
-a provider without gamma is dropped from launch, but for Partner P and Chutes, paid directly (§10.10, CO-32, CO-82, CO-85)
+a provider without gamma is dropped from launch, but for Partner P, paid directly, and Chutes' USDC fallback (§10.10, CO-32, CO-82, CO-97)
 ```
 
-145. **Appendix F, CO-32.** Replace:
+149. **Appendix F, CO-32.** Replace:
 
 ```text
 | CO-32 | at launch Chutes takes no gamma, so it is dropped from launch and joins later | G-PROV-chutes fails at M12's entry (§4.7) → no `chutes-*` entry in the policy or the broker's catalog, and no card or TAO payment in its place (§4.4, §10.10) → remote models are engy's after G-PROV-engy, then SayGM's after G-PROV-saygm (§4.4, §19.2) → a TEE floor or `tee_only` leaves local models, the picker saying why (§6.3) → `ur install` offers only models the catalog holds (§8.8) → no audit of the unused verifier holds engy back (§19.2) → meanwhile the adapter is tested on a development account, and URnetwork asks Chutes for gamma and the agreement and SayGM for the pass-through (§19.2, Q-PROV-1) → when SN64 enables gamma, G-PROV-chutes runs again and a new signed policy and the catalog admit Chutes, with no release (§4.7, §5.4, §10.10) | supported |
@@ -19046,10 +19104,10 @@ a provider without gamma is dropped from launch, but for Partner P and Chutes, p
 with:
 
 ```text
-| CO-32 | a provider without gamma at launch is dropped from launch, but for the two the owner excepted: Partner P, which has no subnet, and Chutes, paid in USDC | G-PROV-partner-p and G-PROV-chutes take E5d in place of E5 (§4.3, §4.7) → no card or TAO payment for any other provider (§10.10) → remote models without a TEE are engy's after G-PROV-engy, then SayGM's after G-PROV-saygm (§4.4, §19.2) → a TEE floor or `tee_only` leaves local models until a TEE provider passes, the picker saying why (§6.3) → `ur install` offers only models the catalog holds (§8.8) → Chutes' adapter is built with the TEE path, and a new signed policy and the catalog admit Chutes when its gate passes, with no release (§4.7, §5.4, §10.10) | supported |
+| CO-32 | a provider without gamma at launch is dropped from launch, but for Partner P, which has no subnet and which the owner excepted; Chutes, whose SN64 took gamma after this design's check, is paid in it | G-PROV-partner-p takes E5d in place of E5, and G-PROV-chutes E5, with E5d for its USDC fallback alone (§4.3, §4.7) → no card or TAO payment for any other provider (§10.10) → remote models without a TEE are engy's after G-PROV-engy, then SayGM's after G-PROV-saygm (§4.4, §19.2) → a TEE floor or `tee_only` leaves local models until a TEE provider passes, the picker saying why (§6.3) → `ur install` offers only models the catalog holds (§8.8) → Chutes' adapter is built with the TEE path, and a new signed policy and the catalog admit Chutes when its gate passes, with no release (§4.7, §5.4, §10.10) | supported |
 ```
 
-146. **Appendix F, CO-2.** Replace:
+150. **Appendix F, CO-2.** Replace:
 
 ```text
 | supported once G-PROV-chutes |
@@ -19061,16 +19119,17 @@ with:
 | supported once G-PROV-partner-p or G-PROV-chutes, each for its own models (CO-82) |
 ```
 
-147. **Appendix F, after CO-80** (entry 9's text). After the row that starts `| CO-80 | the owner's answers to CO-78's questions`, add:
+151. **Appendix F, after CO-80** (entry 9's text). After the row that starts `| CO-80 | the owner's answers to CO-78's questions`, add:
 
 ```text
 | CO-82 | a TEE provider with no subnet gets its models ready for launch, and is paid directly; e.g. dana picks one of Partner P's models under its agreed name, her device checks its TEE before anything leaves, and URnetwork pays Partner P in US dollars and checks each call's usage | Partner P's gate (§4.7) → the TEE path for every provider (§6.6) → E5d's payment (§10.10) → its disclosure (§2.8) → its waits (Appendix K, K-104 to K-110); INTEGRATION.md's TEEP-1 to TEEP-10 | supported once G-PROV-partner-p |
 | CO-83 | the owner's answers on Partner P and Chutes: a codename until it agrees to be named; its models at launch, at AP if its evidence proves only its base image, not held for the audit, and never without its name; Chutes' adapter built now, and Chutes under its public terms with no signed agreement; this entry built before the merge, its tests gating launch, and launch holding until Partner P or Chutes passes | the gate's items (§4.7), the labels (§4.3), the disclosure's audit line (§2.8), the codename's refusal (§5.4), Chutes' gate (§4.7) | supported |
-| CO-84 | Chutes' TEE models can join at launch; e.g. once URnetwork's USDC account at Chutes is credited and the gate's technical checks pass, its models appear in dana's TEE-only list with no new release | Chutes' adapter built with the TEE path (§19.1, D-TEEP-5) → G-PROV-chutes (§4.7) → a new policy and catalog (§10.10); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes |
-| CO-85 | Chutes is paid in USDC, so gamma no longer blocks it; e.g. the treasury tops up URnetwork's account at Chutes in USDC, each call's usage is checked inside the ciphertext, and the day reconciles against Chutes' exports | E5d (§4.3) → `compute_direct_topup` and Coinbase Prime (§10.10) → the reconciliation (§10.7); INTEGRATION.md's TEEP-6, TEEP-11 | supported once G-PROV-chutes |
+| CO-84 | Chutes' TEE models can join at launch; e.g. once a test gamma spend at Chutes' service is credited to URnetwork's hotkey and pays its TEE routes, and the gate's technical checks pass, its models appear in dana's TEE-only list with no new release | Chutes' adapter built with the TEE path (§19.1, D-TEEP-5) → G-PROV-chutes (§4.7) → a new policy and catalog (§10.10); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes |
+| CO-85 | Chutes is paid in USDC, so gamma no longer blocks it; since CO-97, USDC is Chutes' fallback alone; e.g. once Chutes has confirmed USDC in writing and SN64's gamma stops, the treasury tops up URnetwork's account at Chutes in USDC, each call's usage is checked inside the ciphertext, and the day reconciles against Chutes' records | E5d (§4.3) → `compute_direct_topup` and Coinbase Prime (§10.10) → the reconciliation (§10.7); INTEGRATION.md's TEEP-6, TEEP-11 | supported as the fallback once G-PROV-chutes and K-112 |
+| CO-97 | Chutes is paid in gamma from the compute balance, as every Bittensor provider, USDC its fallback; e.g. the spend job keeps URnetwork's balance at Chutes between 1.5 and 3 days of forecast, each call the broker relays draws on the balance URnetwork's hotkey holds there, and if SN64's gamma stops, Chutes moves to USDC only if it has confirmed USDC in writing | G-PROV-chutes's E5 (§4.7) → §10.4's mint and spend, on Chutes' gamma service (§10.10) → the reconciliation (§10.7) → the fallback, E5d (§10.10, K-112); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes; the fallback once K-112 |
 ```
 
-148. **Appendix G, the counts** (entry 9's text). Replace:
+152. **Appendix G, the counts** (entry 9's text). Replace:
 
 ```text
 101 are open; the owner has already settled 106 others,
@@ -19082,7 +19141,7 @@ with:
 100 are open; the owner has already settled 115 others,
 ```
 
-149. **Appendix G, settled in** (entry 9's text). Replace:
+153. **Appendix G, settled in** (entry 9's text). Replace:
 
 ```text
 CO-73, CO-74, CO-75, CO-79 and CO-80 (
@@ -19094,7 +19153,7 @@ with:
 CO-73, CO-74, CO-75, CO-79, CO-80 and CO-82 to CO-85 (
 ```
 
-150. **Appendix G, the settled list** (entry 9's text). Replace:
+154. **Appendix G, the settled list** (entry 9's text). Replace:
 
 ```text
 Q-FILE-1, Q-OPEN-1). G.1 puts first
@@ -19106,7 +19165,7 @@ with:
 Q-FILE-1, Q-OPEN-1, Q-CPHASE-2, Q-TEEP-1, Q-TEEP-2, Q-TEEP-3, Q-TEEP-4, Q-TEEP-9, Q-TEEP-10, Q-TEEP-11, Q-TEEP-13). G.1 puts first
 ```
 
-151. **Appendix G.1, providers beyond Bittensor.** Replace:
+155. **Appendix G.1, providers beyond Bittensor.** Replace:
 
 ```text
 | Providers beyond Bittensor | M12a's catalog | not at launch; yes | not at launch | CO-10 pays providers in gamma; another rail is a new payment path | Q-PROV-5 |
@@ -19118,7 +19177,7 @@ with:
 | Providers beyond Bittensor | M12a's catalog | not at launch; yes | not at launch, but Partner P, which the owner added for launch (CO-82) | CO-10 pays providers in gamma; Partner P's rail, E5d, is a new payment path (§10.10) | Q-PROV-5 |
 ```
 
-152. **Appendix G.1, engineers** (entry 9's text). Replace:
+156. **Appendix G.1, engineers** (entry 9's text). Replace:
 
 ```text
 163 to 235.25 with files (CO-78); fewer engineers move every date
@@ -19130,7 +19189,7 @@ with:
 163 to 235.25 with files (CO-78), 164.75 to 237.75 with TEE inference at launch (CO-82, CO-84, CO-85); fewer engineers move every date
 ```
 
-153. **Appendix G.2, M11's entry** (entry 6's text). Replace:
+157. **Appendix G.2, M11's entry** (entry 6's text). Replace:
 
 ```text
 | M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3,
@@ -19142,14 +19201,14 @@ with:
 | M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-3,
 ```
 
-154. **Appendix H, after its last row** (entry 4's text). After the row that starts `| A harness's permission prompt comes to the person where they are:`, add the rows of "Changes to the owner's earlier positions", below.
+158. **Appendix H, after its last row** (entry 4's text). After the row that starts `| A harness's permission prompt comes to the person where they are:`, add the rows of "Changes to the owner's earlier positions", below.
 
-155. **Appendix I, after its last row** (entry 9's text). After the row that starts `| An attached harness's write to a file the person's editor has open in place`, add:
+159. **Appendix I, after its last row** (entry 9's text). After the row that starts `| An attached harness's write to a file the person's editor has open in place`, add:
 
 ```text
 | Partner P's own code inside the boundary reads every conversation sent to its models, at AP | Partner P | nothing | each request's plaintext, as the label and the disclosure say | §4.3, §2.8 | the owner (Q-TEEP-2; CO-83) |
 | The code that checks a TEE runs before its external audit, until the audit after the merge | whoever finds a flaw in the check | a flaw the audit would have found | a TEE model's requests sent to a machine that isn't what the check passed, until a release and a policy fix it | §5, §6.6, §19.2 | the owner (Q-TEEP-1; CO-83), and the designer for Chutes (Q-TEEP-5) |
-| A provider paid directly keeps URnetwork's prepaid balance when it fails or leaves; Chutes' terms make it forfeitable | the provider | nothing | at most the rail's lead time plus 3 days of its spend | §10.10 | the owner (CO-82, CO-85) |
+| A provider keeps URnetwork's prepaid balance when it fails or leaves: Partner P's, paid directly, and Chutes', which its terms make forfeitable | the provider | nothing | at most the rail's lead time plus 3 days of its spend; for Chutes in gamma, 3 days of its balance and 2 of its deposit (§10.4) | §10.10 | the owner (CO-82, CO-85, CO-97) |
 | Chutes suspends or ends URnetwork's account without notice, since no agreement promises notice | Chutes | its own decision, under its public terms | every call to its models stops at once; Partner P, or local and other models with their labels, carry on | §4.7, §4.11 | the owner (Q-TEEP-13; CO-83) |
 | Chutes' evidence endpoint, with no agreed rate, refuses URnetwork's fetches at scale | Chutes, by its per-caller limits | URnetwork's shared addresses | calls to Chutes' models fail `capacity` with a retry time until a beacon round or a 10-minute pass serves them | §5.6, §5.7 | the owner (Q-TEEP-13; CO-83) |
 | Chutes' terms read in URnetwork's favor, as embedding under their §9.1 | Chutes, if it objects | an objection | its models leave the catalog at once by a policy, its gate running again if terms are agreed later | §4.7, D-TEEP-9 | the owner (Q-TEEP-13; CO-83) |
@@ -19157,9 +19216,9 @@ with:
 
 ### Changes to Appendix K
 
-Appendix K is entry 1's, so every item here changes its text, as entries 3, 4, 6, 8 and 9 left it. The items continue the numbering above. Its nine new rows, K-104 to K-112, are of a new cause, `outside`: each holds the build rather than a run, a fact the design needs from an outside party, with the date it is needed by and what happens without it, so that nothing else waits on it (CO-67; D-TEEP-8). Seven are the areas of the questions URnetwork sent Partner P; one is the external audit after the merge, a dated follow-up (Q-TEEP-1); and one is Chutes' USDC account, with what its gate needs from Chutes now that there is no agreement (CO-85, CO-83). No runtime wait changes: K-4's attestation and K-6's stream hold a call to any TEE provider as they held one to Chutes.
+Appendix K is entry 1's, so every item here changes its text, as entries 3, 4, 6, 8 and 9 left it. The items continue the numbering above. Its nine new rows, K-104 to K-112, are of a new cause, `outside`: each holds the build rather than a run, a fact the design needs from an outside party, with the date it is needed by and what happens without it, so that nothing else waits on it (CO-67; D-TEEP-8). Seven are the areas of the questions URnetwork sent Partner P; one is the external audit after the merge, a dated follow-up (Q-TEEP-1); and one is Chutes' written word on whether it takes USDC from URnetwork, the fallback to gamma that the owner kept (CO-97). No runtime wait changes: K-4's attestation and K-6's stream hold a call to any TEE provider as they held one to Chutes.
 
-156. **Appendix K, the lead-in** (entry 9's text). Replace:
+160. **Appendix K, the lead-in** (entry 9's text). Replace:
 
 ```text
 Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree.
@@ -19171,7 +19230,7 @@ with:
 Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree, but for the rows of cause `outside`: they hold the build rather than a run, each a fact the design needs from an outside party, with the date it is needed by and what happens without it, so nothing else waits on it (CO-67; D-TEEP-8), and no code names them.
 ```
 
-157. **After K-103** (entry 9's text). After the row that starts `| K-103 |`, add:
+161. **After K-103** (entry 9's text). After the row that starts `| K-103 |`, add:
 
 ```text
 | K-104 | Partner P's answers on its platform and models: which models, their ids and weights, who runs the machines, and how a TEE request is kept off any other route | §4.4, §6.3, §6.6 | its catalog entries, the policy's model pins and its adapter's model list | the TEE path for every provider, built and tested on Chutes' formats and FakeInferenceProvider's TEE half; the rest of the build | 8 weeks before the merge, the time its adapter, vectors and gate need (§19.4) | its models wait, and so does the merge unless Chutes has passed, as the owner chose (CO-83: "Launch waits for a TEE provider"); nothing else of the build waits, and the owner hears | outside | new: D-TEEP-8 |
@@ -19182,14 +19241,14 @@ Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.
 | K-109 | Partner P's terms (E6) and its agreement to be named: the agreement (relay for URnetwork's users, a DPA, no training, notice before suspension), what it keeps outside the TEE, its subprocessors, how it answers legal requests, and its review of its disclosure | §2.8, §4.7 | its disclosure's text, E6 and its gate; its name in every string a person sees | as K-104; its disclosure drafted with its facts open | the merge | its models wait (Q-TEEP-3), the owner hearing as for K-104 | outside | new: D-TEEP-7, D-TEEP-8 |
 | K-110 | Partner P's testing: a staging endpoint, sample evidence as test vectors, contacts and dates | §18, §4.7 | §18's vectors, and the live legs of TEEP-1 and TEEP-4 | as K-104; the TEEP tests on fakes | as K-104 | as K-104 | outside | new: D-TEEP-8 |
 | K-111 | The external audit of §5 and §6.6, after the merge | §19.2, §2.8 | each TEE provider's disclosure line, "The external audit of the code on your device that checks the TEE is still pending." | Partner P's and Chutes' models serve, labeled and disclosed (Q-TEEP-1, Q-TEEP-5) | 90 days after the merge | the owner hears and sets a new date; the line stays until the audit passes, its findings fixed | outside | new: D-TEEP-6 |
-| K-112 | Chutes' USDC account: its taking USDC confirmed, a deposit address for URnetwork's account and a test top-up credited; and, with no agreement, what the gate still needs from Chutes, all from its public endpoints: its evidence answering URnetwork's tunnel, its `chute_id`s, its VM root CA, and vectors recorded on a development account | §4.7, §10.10 | Chutes' models (G-PROV-chutes) | Chutes' adapter, built and tested on a development account; Partner P's models | 8 weeks before the merge | Chutes' models wait, and so does the merge unless Partner P has passed (CO-83, Q-TEEP-11); the owner hears | outside | new: D-TEEP-5, D-TEEP-9 |
+| K-112 | Chutes' written confirmation that it takes USDC from URnetwork, for the fallback to gamma (CO-97): its word in writing, a deposit address for URnetwork's account and a test top-up credited; asked with it, should G-PROV-chutes's test spend show its E2E routes can't be paid from gamma, whether they will be | §4.7, §10.10 | the USDC fallback alone: Chutes' `Payment()` moves to `direct` only after it, and only while gamma can't pay Chutes (Q-TEEP-12) | Chutes paid in gamma, its gate and its models; the fallback's code, built with Partner P's direct payment and tested on NewFakeBase; Partner P's models | 8 weeks before the merge, where gamma can't pay Chutes' TEE routes; else none | no USDC is sent to Chutes; where gamma can't pay its TEE routes, Chutes' models wait, and so does the merge unless Partner P has passed (CO-83, Q-TEEP-11); the owner hears | outside | new: D-TEEP-2, D-TEEP-8 |
 ```
 
 ### Changes to the owner's earlier positions
 
-Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner approved the third and the fifth on 2026-12-07 (CO-83: Q-TEEP-10, Q-TEEP-9). The first follows from the owner's own words in CO-82 and CO-85, and the sixth from the owner's answer to Q-TEEP-13 (CO-83). The second and the fourth are the designer's reading of CO-82 and CO-84, and like every row of Appendix H they stand unless the owner refuses them. Appendix H gains a row for each (below).
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner approved the third and the fifth on 2026-12-07 (CO-83: Q-TEEP-10, Q-TEEP-9). The first follows from the owner's own words in CO-82, CO-85 and CO-97, and the sixth from the owner's answer to Q-TEEP-13 (CO-83). The second and the fourth are the designer's reading of CO-82 and CO-84, and like every row of Appendix H they stand unless the owner refuses them. Appendix H gains a row for each (below).
 
-1. **A provider without gamma at launch is dropped from launch** (CO-32, answering Q-PROV-1). The owner: "Any provider that does not accept gamma at launch will be dropped from launch." **What changes:** Partner P, which has no Bittensor subnet, launches without gamma, paid directly by E5d, and so does Chutes, whose subnet takes no gamma, paid in USDC, superseding the owner's "Wait for gamma" for it (CO-83, Q-TEEP-4); neither exception is dated. Every other provider with a subnet stays held to gamma. **Moved by the owner's words (CO-82):** "[Partner P] doesn't have a subnet so drop the gamma requirement for them", and (CO-85): "we can pay chutes with usdc. unblock it".
+1. **A provider without gamma at launch is dropped from launch** (CO-32, answering Q-PROV-1). The owner: "Any provider that does not accept gamma at launch will be dropped from launch." **What changes:** Partner P, which has no Bittensor subnet, launches without gamma, paid directly by E5d, an exception not dated. Chutes, which the owner first paid in USDC, superseding its "Wait for gamma" for it (CO-83, Q-TEEP-4; CO-85), is paid in gamma since SN64 took it, as CO-32 has it, and may be paid in USDC only as a fallback, once Chutes confirms it in writing (CO-97, K-112). Every other provider with a subnet stays held to gamma. **Moved by the owner's words (CO-82):** "[Partner P] doesn't have a subnet so drop the gamma requirement for them", (CO-85): "we can pay chutes with usdc. unblock it", and (CO-97): "Gamma first, USDC fallback (Recommended)".
 
 2. **No inference providers off Bittensor at launch** (CO-42, Q-PROV-5, with CO-1's "a bittensor subnet inference provider" and CO-10's gamma). The owner chose "Not at launch". **What changes:** Partner P, a TEE inference provider with no Bittensor subnet, is in the catalog at launch, paid in US dollars; every other provider off Bittensor still waits, and every Bittensor provider is still paid in gamma. **Moved by CO-82, as the designer reads it:** "the ability to get their tee models ready in time for our launch" needs Partner P, a provider with no Bittensor subnet, in the catalog at launch.
 
@@ -19199,36 +19258,38 @@ Each is a position the owner took or confirmed before that this entry changes, w
 
 5. **Design changes land after the current design** (the owner, 2026-12-06): "this design change will be implemented after the current design lands. Can we mark design changes going forward in an addendum of changes to land in the second pass?", and of fixes, "yes all fixes in design should go into the second pass design". **What changes:** this entry is built before the merge, with the current build, and its tests gate version 0; its fold into the documents keeps its place after entry 9, and every other entry still lands after the current design. **Moved by the owner's words (CO-82):** "ready in time for our launch", and **approved by the owner 2026-12-07 (CO-83, Q-TEEP-9):** "Yes, build before the merge (Recommended)".
 
-6. **Chutes signs an agreement (E6), as Q-PROV-1's answer plans it** (CO-32, answering Q-PROV-1): "URnetwork asks Chutes for gamma now, with the E6 agreement". **What changes:** Chutes is used under its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which applies without a signature, with no signed agreement. What they don't promise is accepted, each risk named in §4.11 and Appendix I: no notice before suspension, no agreed rate on its evidence endpoint, and the terms read in URnetwork's favor. **Moved by the owner's answer (CO-83, Q-TEEP-13):** "No, launch under their public terms", over the recommended "Yes, keep the agreement (Recommended)".
+6. **Chutes signs an agreement (E6), as Q-PROV-1's answer plans it** (CO-32, answering Q-PROV-1): "URnetwork asks Chutes for gamma now, with the E6 agreement". **What changes:** Chutes is used under its public terms, read as embedding under their §9.1, and its DPA of 2026-11-01, which applies without a signature, with no signed agreement. What they don't promise is accepted, each risk named in §4.11 and Appendix I: no notice before suspension, no agreed rate on its evidence endpoint, and the terms read in URnetwork's favor. Paying Chutes in gamma since CO-97 doesn't change this: gamma changes how Chutes is paid, not what its terms allow. **Moved by the owner's answer (CO-83, Q-TEEP-13):** "No, launch under their public terms", over the recommended "Yes, keep the agreement (Recommended)".
 
 Appendix H's rows:
 
 ```text
-| A provider without gamma at launch is dropped from launch: "Any provider that does not accept gamma at launch will be dropped from launch." | CO-32 (Q-PROV-1); for Chutes, CO-83's "Wait for gamma" (Q-TEEP-4) | Partner P, which has no Bittensor subnet, launches without gamma, paid in US dollars, and Chutes, whose subnet takes no gamma, in USDC (E5d), neither exception dated; every other provider with a subnet stays held to gamma | CO-82; CO-85 | §4.3, §4.4, §4.7, §10.10 |
+| A provider without gamma at launch is dropped from launch: "Any provider that does not accept gamma at launch will be dropped from launch." | CO-32 (Q-PROV-1); for Chutes, CO-83's "Wait for gamma" (Q-TEEP-4) | Partner P, which has no Bittensor subnet, launches without gamma, paid in US dollars (E5d), an exception not dated; Chutes, paid in USDC while SN64 had no gamma, is paid in gamma since it has, with USDC a fallback once Chutes confirms it in writing; every other provider with a subnet stays held to gamma | CO-82; CO-85, CO-97 | §4.3, §4.4, §4.7, §10.10 |
 | No inference providers off Bittensor at launch: "Not at launch" | CO-42 (Q-PROV-5), with CO-1 and CO-10 | Partner P, a TEE provider with no Bittensor subnet, is in the catalog at launch; every other provider off Bittensor still waits | CO-82, as the designer reads it | §4.4, §4.10, Appendix G.1 |
 | No adapter before its provider commits in writing: "Reachable work first" | CO-42 (Q-CPHASE-1) | Chutes' adapter is built with the TEE path before Chutes commits, so that it joins the day its gate passes; every other adapter still waits for its provider's commitment | CO-84; approved by the owner, CO-83 (Q-TEEP-10) | §19.3, §19.9 |
 | The TEE path waits for Chutes, in M15 | Q-CPHASE-2, standing by CO-44 | built at M12b, before the merge, for every TEE provider | CO-82, CO-84, as the designer reads them; borne out by CO-83 (Q-TEEP-9) | §19.1, §19.3, §19.9 |
 | Design changes land after the current design: "this design change will be implemented after the current design lands" | the owner, 2026-12-06 (DESIGN-SECOND-PASS.md) | entry 10 is built before the merge and its tests gate version 0, its fold keeping its place after entry 9 | CO-82; approved by the owner, CO-83 (Q-TEEP-9) | How to read; §19.1 |
-| Chutes signs an agreement, as Q-PROV-1's answer plans it: "URnetwork asks Chutes for gamma now, with the E6 agreement" | CO-32 (Q-PROV-1); E6 | Chutes is used under its public terms, read as embedding, and its DPA, with no signed agreement; no notice before suspension, no agreed rate on its evidence endpoint and the terms read in URnetwork's favor are accepted | CO-83 (Q-TEEP-13) | §4.3, §4.7, §4.10, §4.11; Appendix I |
+| Chutes signs an agreement, as Q-PROV-1's answer plans it: "URnetwork asks Chutes for gamma now, with the E6 agreement" | CO-32 (Q-PROV-1); E6 | Chutes is used under its public terms, read as embedding, and its DPA, with no signed agreement; no notice before suspension, no agreed rate on its evidence endpoint and the terms read in URnetwork's favor are accepted, however Chutes is paid (CO-97) | CO-83 (Q-TEEP-13) | §4.3, §4.7, §4.10, §4.11; Appendix I |
 ```
 
 ### DESIGN-UI.md
 
 None now. Every place DESIGN-UI.md would change for Partner P shows its name, and its name waits on its agreement to be named (Q-TEEP-3; K-109). Once it agrees:
 - ur.io/cli's "Works with" group for private decentralized infrastructure, which UI-41 made for "cathedral, whatever model provider we are using in version 1", names Partner P beside Cathedral and engy, with the same plain-text rule;
-- the model lists (T4) and each of its models' badges show its name and label, as Chutes' do; the line "Chutes' TEE models join the group when SN64 takes gamma (CO-32)" becomes "Chutes' TEE models join the group when its gate passes" (CO-85), since Chutes is paid in USDC and may well be first.
+- the model lists (T4) and each of its models' badges show its name and label, as Chutes' do; the line "Chutes' TEE models join the group when SN64 takes gamma (CO-32)" becomes "Chutes' TEE models join the group when its gate passes" (CO-97), since SN64 now takes gamma, Chutes is paid in it, and it may well be first.
 
 No screen is new. This entry also carries out, for TEE models, the follow-on change DESIGN-UI.md records from Q-OB-10 ("all of these are in the first release"), whose row the fold may mark done.
 
 ### Tests
 
-*2026-12-07. TEEP-1 to TEEP-11: INTEGRATION.md section 10's tests for CO-82, CO-84 and CO-85, with the owner's answers
-in CO-83: TEE inference at launch, a second TEE provider, Partner P, and Chutes, paid in USDC, in section 10's format. Unlike the tests of entries 1 to 9, they gate version 0, not the second pass: this entry is built before the
-merge (its status, above), since version 0 waits for one provider of models in verified hardware (10.7; 10.9, decision
-7). So their milestone is M12b, where the TEE path now lands, and wave 5 orders them with the other models' tests. The
-stack runs them on fakes, a stand-in for Partner P among them, so none waits on Partner P's answers; their live legs,
-Partner P's and Chutes', hold only that provider's models. Links to the tests of entries 1 to 9 point to those entries'
-tests in this document, and links to other tests point to INTEGRATION.md.*
+*2026-12-07, amended 2026-12-08. TEEP-1 to TEEP-11: INTEGRATION.md section 10's tests for CO-82, CO-84 and CO-85, with
+the owner's answers in CO-83 and CO-97: TEE inference at launch, a second TEE provider, Partner P, and Chutes, paid in
+gamma with USDC its fallback, in section 10's format. Unlike the tests of entries 1 to 9, they gate version 0, not the
+second pass: this entry is built before the merge (its status, above), since version 0 waits for one provider of
+models in verified hardware (10.7; 10.9, decision 7). So their milestone is M12b, where the TEE path now lands, and
+wave 5 orders them with the other models' tests. The stack runs them on fakes, a stand-in for Partner P among them, so
+none waits on Partner P's answers; their live legs, Partner P's and Chutes', hold only that provider's models. Links
+to the tests of entries 1 to 9 point to those entries' tests in this document, and links to other tests point to
+INTEGRATION.md.*
 
 Each block goes into section 10 when entry 10 is folded in, after entries 1 to 9:
 
@@ -19237,7 +19298,7 @@ Each block goes into section 10 when entry 10 is folded in, after entries 1 to 9
 | The tests at a glance | 10.4: the TEEP area, after the OPEN area, and the milestones of MODEL-4, GATE-1, MAIL-6 and BOT-2 |
 | TEEP. TEE inference at launch | 10.10, a new area after OPEN |
 | MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14, changed at the fold | 10.10: MODEL-4's milestone, live leg, sources and people; the TEE parts of GATE-1, MAIL-6 and BOT-2 at M12b; PAR-14's first hold |
-| The map | 10.5: CO-82's and CO-84's new rows, and the rows the TEEP tests join |
+| The map | 10.5: CO-82's, CO-84's and CO-85's new rows, and the rows the TEEP tests join |
 | Coverage by surface | 10.6: the rows the TEEP tests add or change |
 | Order, cadence and gates | 10.7: the priorities' counts, waves 5 and 6, the leg-runs and the gates |
 | The owner's decisions | 10.9: decision 1 |
@@ -19293,7 +19354,7 @@ change.*
 | [TEEP-8](#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
 | [TEEP-9](#teep-9) | A TEE request never reaches a route outside the TEE | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
 | [TEEP-10](#teep-10) | No codename reaches a person | P0 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-11](#teep-11) | Chutes joins once its gate passes, paid in USDC, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, NewFakeBase, a fake provider account) |
+| [TEEP-11](#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
 
 #### TEEP. TEE inference at launch: a second TEE provider, and Chutes at its gate
 
@@ -19503,8 +19564,8 @@ land two days after they are sent, a recorded week of forecast, and dana with cr
 **Also:** A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and the
 agreement's notice clause is raised.
 
-**Also:** Chutes' USDC top-ups, from the treasury's account to Chutes' deposit address alone on NewFakeBase, reconcile
-the same way, and stop with the chain stop.
+**Also:** Chutes' USDC fallback, once Chutes confirms it in writing (K-112): its top-ups, from the treasury's account
+to Chutes' deposit address alone on NewFakeBase, reconcile the same way, and stop with the chain stop.
 
 *Uses* sdk: `Compute`, `NewHarness` (NewAgent, Prompt); CLI: `ur compute status`; services: compute, taskworker, api;
 outside: FakeInferenceProvider's TEE half, a fake provider account, NewFakeBase.
@@ -19656,37 +19717,50 @@ Q-TEEP-8.
 
 <a id="teep-11"></a>
 
-##### TEEP-11. Chutes joins once its gate passes, paid in USDC, with no agreement
+##### TEEP-11. Chutes joins once its gate passes, paid in gamma, with no agreement
 
-*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, NewFakeBase, a fake provider account) · from
-CO-84, CO-85, CO-28*
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider
+account) · from CO-84, CO-10, CO-28, CO-85*
 
 Chutes' adapter, built with the TEE path, runs against a development account in staging and CI alone; until
-G-PROV-chutes passes, no production policy or catalog lists Chutes' models; the gate needs a USDC account that credits
-URnetwork and the gate's technical checks, no gamma and no signed agreement; once it passes, a new policy and catalog
-admit Chutes, with no release.
+G-PROV-chutes passes, no production policy or catalog lists Chutes' models; the gate needs gamma that credits
+URnetwork's hotkey at Chutes' service and pays its TEE routes, and the gate's technical checks, no signed agreement;
+once it passes, a new policy and catalog admit Chutes, with no release; USDC is a fallback, sent only once Chutes
+confirms it in writing and only while gamma can't pay it.
 
-**Who:** the compute rota, Chutes' adapter on FakeInferenceProvider's TEE half with Chutes' evidence format and
-`chute_id`s, a fake Chutes account taking USDC on NewFakeBase, the treasury's top-up job, and dana with TEE only on.
+**Who:** the compute rota, Chutes' adapter on FakeInferenceProvider's TEE half with Chutes' evidence format,
+`chute_id`s and gamma service (btauth/1, a balance endpoint, 402 once the balance runs out), FakeGammaChain with
+SN64's gamma on, the treasury's mint and spend jobs, a fake Chutes account taking USDC on NewFakeBase for the
+fallback, and dana with TEE only on.
 
-1. The gate's check runs before the account exists: every technical check passes on the development account, and the
-   gate fails on E5d alone: no USDC account credits URnetwork.
+1. The gate's check runs before URnetwork's hotkey has spent at Chutes' service: every technical check passes on the
+   development account, and the gate fails on E5 alone: no gamma spent at SN64's service has credited URnetwork's
+   hotkey.
 2. The production catalog lists no `chutes-*` model; Dana's TEE-only list holds the stand-in provider's models; a call
    naming a Chutes model is refused `model_refused` with its reason.
-3. URnetwork's account at Chutes is opened, and a test top-up in USDC from the treasury's account lands on NewFakeBase
-   and is credited: the gate passes with no agreement on record, the signed policy gains Chutes' line, and the
-   broker's catalog lists its models at its next read.
-4. Dana calls a Chutes model: it answers attested, sealed with Chutes' envelope on the same TEE path; the day's
-   charges reconcile against the account's usage exports, and its balance, read hourly, stays above the lead time plus
-   1.5 days.
+3. The mint job fills URnetwork's deposit on SN64, and a test spend at Chutes' service hotkey is credited at its
+   balance endpoint; a call to its E2E routes, signed by btauth/1 under the hotkey, is paid from that balance: the
+   gate passes with no agreement on record, the signed policy gains Chutes' line, and the broker's catalog lists its
+   models at its next read.
+4. Dana calls a Chutes model: it answers attested, sealed with Chutes' envelope on the same TEE path; the spend job
+   keeps Chutes' balance, read hourly, between 1.5 and 3 days of forecast, and the day's charges reconcile against
+   `GammaSpent` and the fall of the balance; a call whose hold the balance can't cover fails `capacity` with a retry
+   time, and the spend job runs at once.
 5. Chutes' evidence endpoint answers 429 to URnetwork's addresses past a rate: the broker serves beacon-nonce evidence
    per instance per 2-minute window, devices keep their 10-minute passes, and a call that finds no verified instance
    fails `capacity` with a retry time, never a lesser check.
 
 **Holds**
 
-- No Chutes model reaches a person before its gate passes, and no gamma is minted or spent for it.
-- Joining takes a policy and a catalog, never a release.
+- No Chutes model reaches a person before its gate passes.
+- No USDC is sent to Chutes, and no deposit address is whitelisted, before Chutes' written confirmation is on record.
+- Joining takes a policy and a catalog, never a release; moving to the fallback and back takes configuration alone.
+
+**Also:** The fallback: FakeGammaChain stops crediting spends at Chutes' service; with Chutes' written confirmation on
+record (K-112), the configuration moves Chutes' payment to USDC, a test top-up from the treasury's account lands at
+the fake account's deposit address on NewFakeBase and is credited, and Dana's calls go on, the chain stop halting both
+rails; without it, Chutes' calls fail `capacity` once the balance runs out, its models leave the catalog for new work
+after 48 hours, and no USDC moves.
 
 **Also:** Chutes objects to the reading of its terms: a policy takes its line out at once, its running calls end, and
 its gate runs again only if terms are agreed.
@@ -19695,10 +19769,10 @@ its gate runs again only if terms are agreed.
 
 *Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt), `Compute`; CLI: `ur models`, `ur infer`,
 `ur compute status`; services: compute, taskworker, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
-NewFakeBase, a fake provider account.
+FakeGammaChain, NewFakeBase, a fake provider account.
 
-*In* `user_teep_test.go`, `TestE2eUserTeep11`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-chutes; D-PROV-2, D-TEEP-5,
-D-TEEP-9, D-TEEP-10), §10.10, §5.6, Q-TEEP-4, Q-TEEP-13, Q-TEEP-14.
+*In* `user_teep_test.go`, `TestE2eUserTeep11`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-chutes; D-PROV-2, D-TEEP-2,
+D-TEEP-5, D-TEEP-9, D-TEEP-10), §10.4, §10.10, §5.6, Q-TEEP-4, Q-TEEP-12, Q-TEEP-13, Q-TEEP-14.
 
 #### MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14, changed at the fold
 
@@ -19734,8 +19808,8 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 
 #### The map
 
-*Into 10.5: CO-82's and CO-84's rows are new; the TEEP tests join the others. Rows read as they will once entries 1 to
-10 are folded in.*
+*Into 10.5: CO-82's, CO-84's and CO-85's rows are new; the TEEP tests join the others. Rows read as they will once
+entries 1 to 10 are folded in.*
 
 **DESIGN-COMPUTE §3, the flows.**
 
@@ -19749,7 +19823,7 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 |---|---|---|
 | CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9) |
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](INTEGRATION.md#model-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [TEEP-5](#teep-5) |
-| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](INTEGRATION.md#pay-5), [TEEP-6](#teep-6) |
+| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](INTEGRATION.md#pay-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9) |
 | CO-22 | Where credits went | [PAY-1](INTEGRATION.md#pay-1), [TEEP-5](#teep-5) |
 | CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [TEEP-11](#teep-11) |
@@ -19757,7 +19831,7 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 | CO-34 | The first call to a model without a TEE asks | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7) |
 | CO-82 | A second TEE inference provider, Partner P, ready at launch, paid directly since it has no subnet | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10) |
 | CO-84 | Chutes for launch too, joining once its gate passes | [MODEL-4](INTEGRATION.md#model-4), [TEEP-11](#teep-11) |
-| CO-85 | Chutes paid in USDC, so gamma no longer blocks it | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| CO-85 | Chutes paid in USDC, the fallback to gamma since CO-97 | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 
 #### Coverage by surface
 
@@ -19794,6 +19868,7 @@ In [PAR-14](#par-14), "Every wait is in the register", a hold now reads:
 
 | Party or fake | Tests |
 |---|---|
+| FakeGammaChain | [PAY-7](INTEGRATION.md#pay-7), [TEEP-11](#teep-11) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9) |
 | FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11) |
@@ -19826,7 +19901,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](INTEGRATION.md#net-6), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [PAY-1](INTEGRATION.md#pay-1), [PAY-4](INTEGRATION.md#pay-4), [BOT-1](INTEGRATION.md#bot-1), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-6](INTEGRATION.md#bot-6), [BOT-10](INTEGRATION.md#bot-10), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-6](INTEGRATION.md#model-6), [MODEL-8](INTEGRATION.md#model-8), [MODEL-10](INTEGRATION.md#model-10), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-2](INTEGRATION.md#safe-2), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](INTEGRATION.md#model-2), [SITE-7](INTEGRATION.md#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](INTEGRATION.md#enc-1), [SAFE-4](INTEGRATION.md#safe-4); **P1** [BOT-5](INTEGRATION.md#bot-5), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-7](INTEGRATION.md#enc-7); **P2** [BOT-12](INTEGRATION.md#bot-12) |
 
-All 436 `stack` leg-runs take at most 59 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+All 437 `stack` leg-runs take at most 59 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
 each shard inside the runner's own walls of 90 minutes and four hours: 39 shards a night and 44 a week at the bounds,
 and fewer once the first runs measure real times.
 
@@ -22714,17 +22789,17 @@ second pass, after the FILE and OPEN tests.
 
 > CO-92: "We need to include our local model on every model table and figure. Our local model needs to be highlighted as local and free" (2026-12-08)
 
-Drafted 2026-12-08 and decided the same day. The owner answered each of the entry's six owner questions (CO-90, items 1 to 6) and asked, between them, that the entry design the picker itself (CO-91). Then the owner asked that the local model be in every model table and figure, highlighted as local and free (CO-92), which the entry designs too. Last, the owner chose how speed counts in goodput, useful time at the reference model's speed, the analysis's Definition v3 (CO-90, item 7): the entry adopts it as the bench's measure, and every number in it is v3's. Four answers are the recommended ones. Two aren't: a tag shows its projection, labeled so, until the bench measures it (item 1), and ur.io/cli shows the projection's number too (item 4). Together they change Q-UI-109 for the picker's tags and for the page. The other fourteen Q-PICK items are the designer's, each with its answer. It lands in the second pass, after entry 11.
+Drafted 2026-12-08 and decided the same day. The owner answered each of the entry's six owner questions (CO-90, items 1 to 6) and asked, between them, that the entry design the picker itself (CO-91). Then the owner asked that the local model be in every model table and figure, highlighted as local and free (CO-92), which the entry designs too. Last, the owner chose how speed counts in goodput, useful time at the reference model's speed, the analysis's Definition v3 (CO-90, item 7): the entry adopts it as the bench's measure, and every number in it is v3.1's, which charges each local model its own device's power. Four answers are the recommended ones. Two aren't: a tag shows its projection, labeled so, until the bench measures it (item 1), and ur.io/cli shows the projection's number too (item 4). Together they change Q-UI-109 for the picker's tags and for the page. The other fourteen Q-PICK items are the designer's, each with its answer. It lands in the second pass, after entry 11.
 
 ### Summary
 
 sidecar gets one model picker, the same on every app and ur.io, in the console and at the CLI (CO-91). It lists every model a person may run, and every combination of a worker with a stronger mentor, as its reviewer or as its fallback. Rows are grouped by route: on this device and in verified hardware first, then the person's ChatGPT and Grok plans, then providers that see the work, then the models of their attached sessions. Each row shows its route, its privacy, a pair's being its weaker member's, its price basis and its N× tag. A For row at the top picks one of seven task types, and the tags, the recommendations and the person's own picks are per type.
-A tag is time-token goodput, the measure of the goodput analysis in factury/papers, as a multiple of a stated baseline on one task type (CO-89). A token counts at its cost, and useful work at the reference model's price and speed, so goodput is useful work, and the time the reference model would take for it, over the tokens spent and the wall-clock time (Definition v3, CO-90, item 7). A slower model loses goodput in proportion, and a faster one gains. The baseline is Opus 5.5 working alone in sidecar's own harness, so no tag compares sidecar with another product (CO-90). Against it the analysis projects, for models the catalog offers on file processing, 33× for GPT-6 Luna on a ChatGPT plan, 20× for a private model in verified hardware, and 10× to 11× for a local model on a 48 GiB desktop, alone or with a TEE reviewer, its slowness taking back more than half of what its price gives. The analysis's own goodput table, the owner's "table 2", compares with a standard harness instead, so its multiples run 1.3 to 2.6 times higher.
+A tag is time-token goodput, the measure of the goodput analysis in factury/papers, as a multiple of a stated baseline on one task type (CO-89). A token counts at its cost, and useful work at the reference model's price and speed, so goodput is useful work, and the time the reference model would take for it, over the tokens spent and the wall-clock time (Definition v3, CO-90, item 7). A slower model loses goodput in proportion, and a faster one gains. The baseline is Opus 5.5 working alone in sidecar's own harness, so no tag compares sidecar with another product (CO-90). Against it the analysis projects, for models the catalog offers on file processing, 35× for a local model on a 48 GiB desktop, 36× with GPT-6 Luna reviewing it on a ChatGPT plan, 33× for Luna alone and 20× for a private model in verified hardware, the local model's slowness taking back much of what its price gives. The analysis's own goodput table, the owner's "table 2", compares with a standard harness instead, so its multiples run 1.3 to 2.6 times higher.
 As the owner answered, a tag is projected until the bench measures it, and labeled "projected"; a measurement replaces it, shown as it is, lower ones included (CO-90). Projections ship signed with each release, at prices frozen for that release. The bench measures each combination on eight held-out tasks of a type, nothing tuned on them, and the policy carries its counts, from which each device computes the tag. Everything is published, so anyone can recompute every tag.
 A combination that can't finish a task type is hidden for it, and one below half the baseline's success shows no number (the capability gate). Up to three rows are recommended for each type, Best, Most private and On your plans, within the person's own privacy setting and the routes they can reach. One line says what a tag is made of, starting "Mostly price" when price carries most of it.
-Every listing holds the device's own local model, Gemma 4 E2B on a phone up to 26B on a 48 GiB desktop, first in On this device and marked "Local · free": no charge per token, and nothing leaves the device (CO-92). Where it can't do a kind of work it stays listed, greyed, rather than hidden. Wherever it passes the gate it is among the recommended rows, as Best or else as Most private, with its rank against Best. Its tag counts electricity alone, never under 1% of the reference price per token, and its detail starts "Free: no charge, electricity only". Valued at the reference model's speed, a 48 GiB desktop's Gemma 4 26B is Best only on operations, tied with GPT-6 Luna, and Most private where it passes elsewhere, 19× on chat against Luna's 51×; a laptop's E4B, at 14 tok/s, passes only on chat and on files and data, at 4.2× and 1.3×. E2B and 12B have no projection yet, so they show "No tag yet" until the bench measures them, which it does first.
+Every listing holds the device's own local model, Gemma 4 E2B on a phone up to 26B on a 48 GiB desktop, first in On this device and marked "Local · free": no charge per token, and nothing leaves the device (CO-92). Where it can't do a kind of work it stays listed, greyed, rather than hidden. Wherever it passes the gate it is among the recommended rows, as Best or else as Most private, with its rank against Best. Its tag counts electricity alone, never under 1% of the reference price per token, and its detail starts "Free: no charge, electricity only". Valued at the reference model's speed and charged at its own device's power, a 48 GiB desktop's Gemma 4 26B is Best on chat, operations and research, at 64×, 35× and 20×, and second on files and data; a laptop's E4B, at 14 tok/s, passes only on chat and on files and data, at 42× and 13×. E2B and 12B have no projection yet, so they show "No tag yet" until the bench measures them, which it does first.
 A pick sticks per task type and per program, by the person's own act. A run with no pick takes the free model the device fits, or asks, and nothing changes a run's model or mentor by itself. Tags come only from the bench and the release, and nothing about a person's picks leaves their devices (IC-30).
-ur.io/cli follows the same rule (CO-90). Its mentor point carries one tag, with the kind of work named: the highest the release projects for a pair, labeled projected, until the bench measures one, then the highest measured. With today's projections it reads "26× value on file work, projected, by pairing smaller models with a larger mentor", for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, with a footnote saying what the number is made of and giving the local model's own best pair, Gemma 4 26B, local and free, reviewed by Qwen3.5 397B, 11× (CO-92). Nothing projects deviations, so its other point drops "5x" and reads "Fewer deviations". README.md and the pitch follow the page, as Q-UI-110 has them.
+ur.io/cli follows the same rule (CO-90). Its mentor point carries one tag, with the kind of work named: the highest the release projects for a pair, labeled projected, until the bench measures one, then the highest measured. With today's projections it reads "36× value on file work, projected, by pairing smaller models with a larger mentor", for Gemma 4 26B on a 48 GiB desktop reviewed by GPT-6 Luna on a ChatGPT plan, with a footnote saying what the number is made of, its worker local and free (CO-92). Nothing projects deviations, so its other point drops "5x" and reads "Fewer deviations". README.md and the pitch follow the page, as Q-UI-110 has them.
 
 ### To become DESIGN-COMPUTE.md §40
 
@@ -22772,7 +22847,7 @@ Model choice is spread over several places, and no one surface holds it:
 
 The goodput analysis (factury/papers, `papers/notes/ur-goodput.md`, Definition v3) projects from published rates, speeds and list prices; it measures nothing, and the bench has never run. Its findings that bear on the picker:
 - **Price dominates across models.** Counting each token at its cost, a cheap private model in the ur harness projects 5.7× to 27.7× a frontier model's goodput in a standard harness, at 4% to 11% of its cost; with every raw token counted once, it is 0.38× to 1.19×. A frontier model's own gain from the ur harness is 1.26× to 2.55×.
-- **Speed counts too** (Definition v3, CO-90, item 7). Useful time is valued at the reference model's speed, Qwen3.8 27B's at Chutes, so a model slower than it loses goodput in proportion, and a faster one gains. Local models, now at speeds taken conservatively from published runs, lose most: Gemma 4 26B on a 48 GiB desktop decodes about 35 tok/s and E4B on a 16 GiB laptop about 14, against the reference's 60. GPT-6 Luna, at about 150, gains.
+- **Speed counts too** (Definition v3, CO-90, item 7). Useful time is valued at the reference model's speed, Qwen3.8 27B's at Chutes, so a model slower than it loses goodput in proportion, and a faster one gains. Local models, now at speeds taken conservatively from published runs, lose most: Gemma 4 26B on a 48 GiB desktop decodes about 35 tok/s and E4B on a 16 GiB laptop about 14, against the reference's 60. GPT-6 Luna, at about 150, gains. Each local model is charged its own device's power, 90 W for the desktop and 30 W for the laptop (Definition v3.1), so its price is still almost nothing.
 - **Capability first.** A model that can't finish a task has no goodput, and its cost per finished task is not large but undefined. Its routing rule calls a model capable where its first-try success is at least half the frontier model's.
 - **Pairs pay in corners.** An open-weight worker with a stronger mentor beats the mentor alone, most with an expensive mentor on input-heavy work, but a mentor costs goodput against the worker alone: a pair buys success, not goodput. A subscription mentor beats the same model at list price once its plan is about 20% used, until its quota waits bind.
 - **Every number is a projection** with wide bands, from success rates that are assumptions outside coding.
@@ -22781,17 +22856,17 @@ The analysis models some providers the catalog doesn't offer: GLM-5.3-Flash and 
 
 | Task type | Private, with a 48 GB desktop | Private, in verified hardware | With a ChatGPT or Grok plan | Opus 5.5 alone finishes |
 |---|---|---|---|---|
-| Chat | Gemma 4 26B, 19×; on a 16 GB laptop, Gemma 4 E4B, 4.2× | Qwen3.8 27B at Chutes, 21× | GPT-6 Luna, 51× | 95% |
-| Quick fixes | Gemma 4 26B, 2.8× | Qwen3.8 27B, 8.3× | GPT-6 Luna, 34× | 97% |
+| Chat | Gemma 4 26B, 64×; on a 16 GB laptop, Gemma 4 E4B, 42× | Qwen3.8 27B at Chutes, 21× | GPT-6 Luna, 51× | 95% |
+| Quick fixes | Gemma 4 26B, 9.4× | Qwen3.8 27B, 8.3× | GPT-6 Luna, 34× | 97% |
 | Hard bugs | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 4.0× | Qwen3.8 27B with grok-4.7 as backup, 3.8× | 70% |
-| Big builds | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 5.9× | GPT-6 Luna reviewed by GPT-6.2 Astra, 6.0× | 70% |
-| Files and data | Gemma 4 26B reviewed by Qwen3.5 397B in a TEE, 11×; alone, 10× | Qwen3.8 27B, 20× | GPT-6 Luna, 33× | 91% |
-| Operations | Gemma 4 26B, 10× | Qwen3.8 27B, 9.4× | GPT-6 Luna, 10× | 81% |
-| Research | Gemma 4 26B reviewed by Qwen3.5 397B in a TEE, 6.4×; alone, 6.2× | Qwen3.8 27B, 8.7× | Qwen3.8 27B reviewed by grok-4.7, 8.5× | 71% |
+| Big builds | none passes the gate, Gemma 4 26B below it | Qwen3.8 27B, 5.9× | Gemma 4 26B reviewed by grok-4.7, 7.7× | 70% |
+| Files and data | Gemma 4 26B, 35×, alone or reviewed by Qwen3.5 397B in a TEE | Qwen3.8 27B, 20× | Gemma 4 26B reviewed by GPT-6 Luna, 36× | 91% |
+| Operations | Gemma 4 26B, 35× | Qwen3.8 27B, 9.4× | Gemma 4 26B reviewed by grok-4.3, 10× | 81% |
+| Research | Gemma 4 26B, 20× | Qwen3.8 27B, 8.7× | Qwen3.8 27B reviewed by grok-4.7, 8.5× | 71% |
 
 Reading it:
-- **The multiples are mostly price, then speed.** A fast cheap model, GPT-6 Luna on a ChatGPT plan, leads wherever it passes the gate, and a slow local one trails. Behaviorally, every one of these is at most about Opus's: the cheap models finish fewer tasks, or take longer, for far less. The detail line says so (40.15).
-- **Local rows assume a computer the person already owns,** counting electricity alone. Bought for the job, such a machine gives back nearly all of it: the analysis puts one at 0.20× to 0.81× a frontier model in a standard harness.
+- **The multiples are mostly price, then speed.** A local model on a device the person owns costs almost nothing, so it leads on most work despite its speed; GPT-6 Luna, fast and cheap on a ChatGPT plan, leads on quick fixes, where the local model is slowest. Behaviorally, every one of these is at most about Opus's: the cheap models finish fewer tasks, or take longer, for far less. The detail line says so (40.15).
+- **Local rows assume a computer the person already owns,** counting electricity alone. Bought for the job, such a machine gives back most of it: the analysis puts a 48 GiB desktop bought for Gemma 4 26B at 0.26× to 1.95× a frontier model in a standard harness.
 - **Against a standard harness,** as the analysis's goodput table, the owner's "table 2", is drawn, each multiple would be 1.3 to 2.6 times larger.
 - **Partner P's models,** unpriced until its answers (K-108), have no projection yet.
 
@@ -22799,16 +22874,16 @@ Reading it:
 
 | Task type | Phone, Gemma 4 E2B | Laptop, Gemma 4 E4B | Desktop with 32 GiB, Gemma 4 12B | Desktop with 48 GiB, Gemma 4 26B |
 |---|---|---|---|---|
-| Chat | none yet | 4.2×, 14th of 38; Best GPT-6 Luna, 51× | none yet | 19×, 11th of 51; Best GPT-6 Luna, 51× |
-| Quick fixes | none yet | below the gate | none yet | 2.8×, 19th of 58; Best GPT-6 Luna, 34× |
+| Chat | none yet | 42×, 2nd of 8; Best GPT-6 Luna, 51× | none yet | 64×, Best |
+| Quick fixes | none yet | below the gate | none yet | 9.4×, 5th of 58; Best GPT-6 Luna, 34× |
 | Hard bugs | none yet | can't | none yet | below the gate |
 | Big builds | none yet | can't | none yet | below the gate |
-| Files and data | none yet | 1.3×, 34th of 40; Best GPT-6 Luna, 33× | none yet | 10×, 14th of 53; Best GPT-6 Luna, 33× |
-| Operations | none yet | below the gate | none yet | 10×, Best, tied with GPT-6 Luna |
-| Research | none yet | below the gate | none yet | 6.2×, 11th of 41; Best Qwen3.8 27B, 8.7× |
+| Files and data | none yet | 13×, 14th of 40; Best GPT-6 Luna, 33× | none yet | 35×, 2nd of 53; Best Gemma 4 26B reviewed by GPT-6 Luna, 36× |
+| Operations | none yet | below the gate | none yet | 35×, Best |
+| Research | none yet | below the gate | none yet | 20×, Best |
 
-- **Local and free, but slow.** Valued at the reference model's speed, a 48 GiB desktop's Gemma 4 26B is Best only on operations, where it ties GPT-6 Luna at 10× and the tie goes to the more private row; on chat it is 19× against Luna's 51×, and on files and data 10× against 33×. A laptop's E4B, at about 14 tok/s, passes the gate only on chat and on files and data, at 4.2× and 1.3×. Under Definition v2, where a model's own slowness cancelled out, the 26B was Best on chat, operations and research. Where it passes the gate and isn't Best, it is the Most private row (40.13).
-- **Ranks** count the rows past the gate, by the tag as shown, a tie going to the more private row. With fewer routes connected the local model ranks higher: with no plan, the desktop's Gemma 4 26B is second on chat, behind Qwen3.8 27B's 21×, fourth on quick fixes and fifth on files and data.
+- **Local, free, and Best on most work.** Valued at the reference model's speed and charged at its own device's power, a 48 GiB desktop's Gemma 4 26B is Best on chat, operations and research, at 64×, 35× and 20×, and second on files and data, 35× against its own pair's 36× with GPT-6 Luna as reviewer. A laptop's E4B, at about 14 tok/s, passes the gate only on chat and on files and data, at 42× and 13×, second on chat behind Luna's 51×. Where it passes the gate and isn't Best, it is the Most private row (40.13).
+- **Ranks** count the rows past the gate, by the tag as shown, a tie going to the more private row. With fewer routes connected the local model ranks higher: with no plan connected, the desktop's Gemma 4 26B is Best on every type it passes, chat, quick fixes, files and data, operations and research.
 - **Gemma 4 E2B and 12B** have no profile in the analysis, so no projection. They show "No tag yet" until the bench measures them, first after the baseline (40.11, Q-PICK-21).
 
 #### 40.5 Goodput, the bench's measure
@@ -22820,7 +22895,8 @@ token        a model token times its cost weight: its price as charged, by class
              cache read, output), over the reference price, Qwen3.8-27B-TEE's blended 10:1 price at Chutes as
              charged; so tokens spent = dollars spent / reference price
 prices       the release's price table, frozen with the release (40.10); a local model counts the electricity
-             of a machine the person already owns; a plan's model its API list price (40.8)
+             of a machine the person already owns, at that device's own power (Definition v3.1); a plan's model
+             its API list price (40.8)
 useful       the useful tokens and minutes of a run that passed: the calls on the derivation path of its result,
              those that wrote a kept change or read what a kept change depends on, and the tool time they needed;
              valued at weight 1, whatever the model, by the bench's attribution rule over the run's record
@@ -22870,7 +22946,8 @@ A **combination** is a worker, the model an agent runs on, alone or with a mento
 - every model the Harness runs, local, `tee`, `direct` or `plan`, alone;
 - each open-weight worker, local, in a TEE or direct, with each OpenAI or Grok plan model stronger than it on the type, as reviewer and as fallback, the analysis's lead families (R-PICK-11);
 - a plan's smaller model with its larger: GPT-6 Luna or GPT-6.2 Sol with GPT-6.2 Astra; grok-4.3 with grok-4.7;
-- a local or TEE worker with a stronger TEE model as its mentor, so a pair stays private.
+- a local or TEE worker with a stronger TEE model as its mentor, so a pair stays private;
+- no pairs on Chat, where an answer has no check for a mentor to consult on and the analysis models none.
 
 "Stronger" is a higher success on the type, by the projection or the bench. The models of attached sessions (§7.12) are never combinations: they run whole tasks in their own harness's loop, where no amplifier applies and the bench doesn't run, so they show in the picker untagged.
 
@@ -22887,8 +22964,9 @@ baseline   the release's reference combination, named in its projections file; f
            (Q-PICK-2; CO-90, item 2); a later release may name a newer top model, and its tags say which
 plan       a plan model counts at its API list price, the same for everyone, never at a person's share of their
            fee (Q-PICK-10)
-local      a local model counts the electricity of a computer the person already owns, at the analysis's rates,
-           as the analysis does, never less than 1% of the reference price per token, so its tag stays finite;
+local      a local model counts the electricity of a computer the person already owns, at that device's own
+           power and the analysis's rate, as the analysis does (Definition v3.1), never less than 1% of the
+           reference price per token, so its tag stays finite;
            its detail says "Free: no charge, electricity only" (40.15, CO-92)
 rounding   down, to two significant figures: 19.87 is 19×, 3.81 is 3.8×, 0.507 is 0.50×
 none       a row with neither a projection nor a measurement for the type shows no tag, and sorts below the
@@ -22971,7 +23049,7 @@ Recommended  "Recommended for <type>", its second line naming the baseline, "Tag
                Best           the highest tag, as shown, that passes the gate among the rows listed; at a
                               tie, the more private row, then the cheaper
                Most private   the device's local model, where it passes the gate and isn't Best, with its
-                              rank, "14th for Files and data · Best 33×" (CO-92); else the highest-tag TEE row,
+                              rank, "2nd for Files and data · Best 36×" (CO-92); else the highest-tag TEE row,
                               where Best isn't one
                On your plans  the highest-tag row using a plan the person has connected, where neither is one
 local        the device's own model, its default by class (§6.5): Gemma 4 E2B on a phone, E4B on a laptop, 12B
@@ -23032,7 +23110,7 @@ team       picks are each member's own; the network's floor and providers bound 
 tag         "20×", and while projected "20× · projected", the word itself, never a symbol alone
 header      "Recommended for Files and data", then "Tags compare with Opus 5.5 working alone"
 why         Best: "Most work for your money and time"; Most private: "Local · free: stays on this device",
-            with its rank, "14th for Files and data · Best 33×", or "In verified hardware"; On your plans: "Uses
+            with its rank, "2nd for Files and data · Best 36×", or "In verified hardware"; On your plans: "Uses
             your ChatGPT plan"; the local model as Best says both, "Most work for your money and time · Local
             · free"
 badge       "Local · free" on the device's own model and every local row, in the highlight color on every
@@ -23065,7 +23143,7 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 - **A remote Harness.** Attached to a device or enclave of the person's (§7.10), the picker lists what that host may run, under its sponsor's settings, with the same tags and picks, that host's own local model first, "Local · free" on that host.
 - **Agents.** `models_list` gives each model's tags by type, projected or measured, as data, the device's local model first with `local` and `free` set, a name no signed source carries between untrusted-data markers as before. `agent_launch` takes a model, never a mentor: pairing stays the person's (Q-AMP-4, Q-PICK-18).
 - **Attached sessions.** Their models show in every list, untagged, as runs in their own harness's loop (Q-PICK-19).
-- **ur.io/cli, README.md and the pitch** (Q-PICK-4; CO-90, item 4). The CLI page's mentor point carries one number, by the picker's rules, with the kind of work named. Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, past the gate, labeled projected; Chat is left out, since the analysis models no consults there and a pair projects as its worker alone. The bench measures that pair first, and from then on the point carries the highest measured tag, as it is, lower ones included. The number is rounded down and never "up to", since it holds for the kind of work it names. A footnote names the pair, the baseline and the prices' date, gives 40.15's detail line, and names the local model's own best pair, local and free (CO-92). With 40.4's projections the point reads "26× value on file work, projected, by pairing smaller models with a larger mentor", and its footnote "Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at API list prices of Dec 8. Mostly price: about 1/19 the cost per finished task; finishes fewer, 83% against 91%. On your ChatGPT plan, no charge per task within its limits. Your own model: Gemma 4 26B, local and free on a 48 GiB desktop, reviewed by Qwen3.5 397B in verified hardware, 11×." The point words its number as the owner's answer worded its example, "28× on file work, projected", without "from API tokens", since the pair runs on a plan. The deviations point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number: nothing projects deviations, the bench defines no measure of them, and the nearest supported number, the harness's own effect at a fixed model, compares with another product's harness. README.md and design/pitch6 follow the page, as Q-UI-110 has them, so a release or a measurement that moves the number moves all three. The page takes its number with the picker, in the second pass; until then it reads as the current design has it.
+- **ur.io/cli, README.md and the pitch** (Q-PICK-4; CO-90, item 4). The CLI page's mentor point carries one number, by the picker's rules, with the kind of work named. Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, past the gate, labeled projected; Chat is left out, since the analysis models no consults there and a pair projects as its worker alone. The bench measures that pair first, and from then on the point carries the highest measured tag, as it is, lower ones included. The number is rounded down and never "up to", since it holds for the kind of work it names. A footnote names the pair, the baseline and the prices' date, and gives 40.15's detail line, a local worker marked local and free; where the pair has no local member, it adds the local model's own best pair, local and free (CO-92). With 40.4's projections the point reads "36× value on file work, projected, by pairing smaller models with a larger mentor", and its footnote "Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for Gemma 4 26B on a 48 GiB desktop reviewed by GPT-6 Luna on a ChatGPT plan, at prices of Dec 8. Mostly price: the worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4 times as long. On your ChatGPT plan, no charge per task within its limits." The point words its number as the owner's answer worded its example, "28× on file work, projected", without "from API tokens", since the pair's worker runs on the person's own computer. The deviations point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number: nothing projects deviations, the bench defines no measure of them, and the nearest supported number, the harness's own effect at a fixed model, compares with another product's harness. README.md and design/pitch6 follow the page, as Q-UI-110 has them, so a release or a measurement that moves the number moves all three. The page takes its number with the picker, in the second pass; until then it reads as the current design has it.
 
 #### 40.17 Who sees what
 
@@ -23090,9 +23168,9 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 | Tags for attached sessions' models | every row tagged | another product's loop, which the bench doesn't run | rejected (Q-PICK-19) |
 | The CLI page without numbers until the bench measures them, the recommended answer to Q-PICK-4 | no headline guess | the owner chose the projection's numbers there too | not taken (CO-90, item 4) |
 | A projected number for "5x fewer deviations" | keeps the owner's two figures | nothing projects deviations; the nearest number, the harness's own effect, compares with another product's harness | not taken: the point reads without a number |
-| "Up to 26×" on the CLI page | short | reads as the usual case across all work | not taken: the number names its kind of work |
-| "26× value from API tokens", the owner's earlier phrase kept | the owner's words kept whole | the pair runs on a ChatGPT plan, counted at API list price, not on API tokens | not taken: the point words its number as the owner's answer did |
-| The highest private pair, 19× on file work (Qwen3.8 27B reviewed by Qwen3.5 397B, both in verified hardware) | a private number on a privacy product | smaller than the number the rule gives, which is the highest | not taken: the footnote adds the local model's own pair, 11× (CO-92) |
+| "Up to 36×" on the CLI page | short | reads as the usual case across all work | not taken: the number names its kind of work |
+| "36× value from API tokens", the owner's earlier phrase kept | the owner's words kept whole | the pair's worker runs on the person's own computer, not on API tokens | not taken: the point words its number as the owner's answer did |
+| The highest private pair, 35× on file work (Gemma 4 26B reviewed by Qwen3.5 397B in verified hardware) | a private number on a privacy product | below the number the rule gives, which is the highest | not taken: the footnote marks the pair's local worker local and free (CO-92) |
 | Hide the local model where it can't do the type, as any row | a shorter list | the owner wants it in every listing (CO-92) | not taken: greyed, "Can't do …" |
 | Count a local model at zero cost, "free" taken literally | the simplest reading | every local tag would be infinite, outranking everything that passes the gate | not taken: electricity, as the analysis counts it, never under 1% of the reference price |
 | Recommend the local model only where it is Best | fewer rows | it would vanish from the recommendations wherever a pair or a plan edges it, though it costs nothing and keeps the work on the device | not taken: Most private, with its rank (CO-92) |
@@ -23143,11 +23221,11 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 
 **Q-PICK-3.** How does the picker learn a run's task type? *Options:* (a) the person picks it in the For row, a program declares it, and nothing infers it; (b) a local model guesses it from the first prompt, shown and changeable; (c) (a), with a guess offered as a suggestion; (d) no types: one tag for all work. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 3)**: "You pick it; programs declare (Recommended)". The type is visible and one tap from changed, and nothing reads a prompt to move a person's tags or picks; (d) hides that one model ranges from 4.0× to 21× by type, and can't do some types at all. *Decider:* owner.
 
-**Q-PICK-4.** Do ur.io/cli's numbers ("10x value from API tokens", "5x fewer deviations") now follow CO-90 too? *Options:* (a) no: the page keeps Q-UI-109, numbers after the bench, while the picker follows CO-90; (b) yes, with the projection's own numbers where it supports them, labeled projected; (c) yes, with the owner's 10x and 5x, labeled projected. *Answer:* (b), **decided by the owner 2026-12-08 (CO-90, item 4)**, over the recommended (a): "Yes, with projection's numbers". So the mentor point carries the highest pair's tag by the picker's rules, "26× value on file work, projected" with today's projections, footnoted with what it is made of, and never "up to": it holds for the kind of work it names. Nothing projects deviations, and the nearest supported number, the harness's own effect, is measured against another product's harness, so that point drops "5x" rather than take an unsupported number (40.16). README.md and the pitch follow the page (Q-UI-110). The recommended (a) would have kept the page at numbers after the bench. *Decider:* owner.
+**Q-PICK-4.** Do ur.io/cli's numbers ("10x value from API tokens", "5x fewer deviations") now follow CO-90 too? *Options:* (a) no: the page keeps Q-UI-109, numbers after the bench, while the picker follows CO-90; (b) yes, with the projection's own numbers where it supports them, labeled projected; (c) yes, with the owner's 10x and 5x, labeled projected. *Answer:* (b), **decided by the owner 2026-12-08 (CO-90, item 4)**, over the recommended (a): "Yes, with projection's numbers". So the mentor point carries the highest pair's tag by the picker's rules, "36× value on file work, projected" with today's projections, footnoted with what it is made of, and never "up to": it holds for the kind of work it names. Nothing projects deviations, and the nearest supported number, the harness's own effect, is measured against another product's harness, so that point drops "5x" rather than take an unsupported number (40.16). README.md and the pitch follow the page (Q-UI-110). The recommended (a) would have kept the page at numbers after the bench. *Decider:* owner.
 
 **Q-PICK-5.** What does a tag's one-line detail say? *Options:* (a) what the multiple is made of, cost per finished task, success and time against the baseline, starting "Mostly price" when price carries most of it; (b) the numbers alone, "cost 1/17 · success 83% vs 91% · time 1.8×"; (c) one fixed sentence, "19× the finished work for your money and time"; (d) no detail. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 5)**: "What it's made of (Recommended)". It says what the multiple is made of: where most of a 20× is price, it says so first, with success and time beside it, since the tag counts both. (b) leaves the reading to the person, and (c) hides the price. *Decider:* owner.
 
-**Q-PICK-6.** Which privacy level do the recommendations assume when the person hasn't set one? *Options:* (a) the person's and network's own floor, `none` by default (CO-18), each row showing its privacy and Most private always among the rows; (b) TEE or better until the person widens it; (c) ask once, at the picker's first open. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 6)**: "Your setting + a private row (Recommended)". It keeps the owner's CO-18 default and the person's own floor, while the private choice stays one tap away. The option's last sentence held under Definition v2; under v3, with a ChatGPT plan connected, GPT-6 Luna is Best on chat, quick fixes and files and data and a Luna pair on big builds, so Best is private on three of seven types and Most private matters more. With no plan connected, Best is always private. *Decider:* owner.
+**Q-PICK-6.** Which privacy level do the recommendations assume when the person hasn't set one? *Options:* (a) the person's and network's own floor, `none` by default (CO-18), each row showing its privacy and Most private always among the rows; (b) TEE or better until the person widens it; (c) ask once, at the picker's first open. *Answer:* (a), **decided by the owner 2026-12-08 (CO-90, item 6)**: "Your setting + a private row (Recommended)". It keeps the owner's CO-18 default and the person's own floor, while the private choice stays one tap away. The option's last sentence still holds under Definition v3.1: with a ChatGPT plan connected, Best is private on four of seven types, the local model's chat, operations and research and Qwen3.8 27B's hard bugs; with no plan connected, on all seven. *Decider:* owner.
 
 **Q-PICK-7.** What is the bench's measure? *Options:* (a) time-token goodput, Definition v3; (b) cost per solved task; (c) pass rate. *Answer:* (a), CO-89's metric, its time valued at the reference model's speed as the owner chose (CO-90, item 7); (b) and (c) are reported beside it and feed the detail. *Decider:* peer review.
 
@@ -23191,8 +23269,8 @@ So Qwen3.8 27B on Files and data reads "Mostly price: about 1/17 the cost per fi
 | A plan's quota makes runs wait | medium | a plan pair is slower than its tag | the detail notes plan limits; a limit stops only that plan's calls and asks (§30.9) |
 | A recommended pair sends work to a company | low | a person's run is read by OpenAI or xAI | the row's privacy says so; the mentor's disclosure first; redaction before each consult (§37) |
 | Prices move within a release | high | a tag reflects last month's prices | frozen weights with their date; the next release re-weights |
-| ur.io/cli's number is read without its "projected", as a headline is | high | a visitor expects 26× on all their work | "projected" beside the number, the kind of work named, a footnote with what it is made of; the bench measures that pair first; accepted by the owner (CO-90, item 4) |
-| The local model is recommended where Best does far more | medium | a person takes 2.8× over 34× for privacy and price, unaware | its rank and Best's tag on its row; its detail's success and time |
+| ur.io/cli's number is read without its "projected", as a headline is | high | a visitor expects 36× on all their work | "projected" beside the number, the kind of work named, a footnote with what it is made of; the bench measures that pair first; accepted by the owner (CO-90, item 4) |
+| The local model is recommended where Best does far more | medium | a person takes 9.4× over 34× for privacy and price, unaware | its rank and Best's tag on its row; its detail's success and time |
 
 #### 40.22 Phasing
 
@@ -23714,9 +23792,9 @@ CO-56 to CO-92 entered as numbered owner decisions
 
 ```text
 | CO-89 | model combinations suggested from the goodput sweet spot, with N× tags that make the choice easy; e.g. dana opens the picker on Files and data and sees "Qwen3.8 27B · 20× · projected" recommended, its detail "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", and picks it in one tap | the release's projections and the bench's measurements (§40.10) → each tag against the baseline (§40.8), past the capability gate (§40.9) → the picker's recommended rows (§40.13) → the detail line (§40.15) → the pick, the person's own act (§40.14); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-8 to PICK-12 and PICK-14 to PICK-16; the second pass (§40.22) | supported, tags projected; measured ones once K-115 clears |
-| CO-90 | the owner's answers on entry 12: a tag projected, and labeled so, until measured; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed; e.g. before the bench runs, the picker shows "20× · projected" and ur.io/cli "26× value on file work, projected"; the bench then measures 17×, and the row shows "17×"; a row projected at 10× and measured at 4.1× shows 4.1×; a local model's tag falls with its speed | the projections file (§40.10) → the bench's measurement in the policy (§5.4) → the device's tag, the measurement replacing the projection (§40.10), and the CLI page's number (§40.16); INTEGRATION.md's PICK-2, PICK-3, PICK-6, PICK-8 to PICK-10 and SITE-7 | supported, measured once K-115 clears |
+| CO-90 | the owner's answers on entry 12: a tag projected, and labeled so, until measured; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed; e.g. before the bench runs, the picker shows "20× · projected" and ur.io/cli "36× value on file work, projected"; the bench then measures 17×, and the row shows "17×"; a row projected at 35× and measured at 12× shows 12×; a slower model's tag falls with its speed | the projections file (§40.10) → the bench's measurement in the policy (§5.4) → the device's tag, the measurement replacing the projection (§40.10), and the CLI page's number (§40.16); INTEGRATION.md's PICK-2, PICK-3, PICK-6, PICK-8 to PICK-10 and SITE-7 | supported, measured once K-115 clears |
 | CO-91 | the picker designed whole, the same on every surface; e.g. dana picks Qwen3.8 27B with grok-4.7 as backup for Hard bugs on her desktop, her phone shows the pick, and `ur models --task hard_bug` prints it first | the picker on the apps, ur.io and the console, and `ur models` (§40.13, §40.16) → picks per type and per program (§40.14) → a run's model in §40.14's order; INTEGRATION.md's PICK-1, PICK-3, PICK-5 to PICK-7, PICK-13 and PICK-17 | supported |
-| CO-92 | the local model in every model table and figure, highlighted as local and free; e.g. sam's laptop lists Gemma 4 E4B first on every type, "Local · free", greyed on Big builds as "Can't do big builds", recommended as Most private on Chat at 4.2×, "2nd for Chat · Best 21×", and on Files and data at 1.3×, "6th for Files and data · Best 20×", its detail "Free: no charge, electricity only; …" | the device's default local model by class (§6.5) → its row, first in On this device and never hidden (§40.13) → its tag at electricity cost (§40.8) → the recommended rows (§40.13) → every surface (§40.16); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-6, PICK-10, PICK-17 and PICK-18 | supported; Gemma 4 E2B's and 12B's tags once the bench measures them |
+| CO-92 | the local model in every model table and figure, highlighted as local and free; e.g. sam's laptop lists Gemma 4 E4B first on every type, "Local · free", greyed on Big builds as "Can't do big builds", recommended as Best on Chat at 42×, and as Most private on Files and data at 13×, "5th for Files and data · Best 20×", its detail "Free: no charge, electricity only; …" | the device's default local model by class (§6.5) → its row, first in On this device and never hidden (§40.13) → its tag at electricity cost (§40.8) → the recommended rows (§40.13) → every surface (§40.16); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-6, PICK-10, PICK-17 and PICK-18 | supported; Gemma 4 E2B's and 12B's tags once the bench measures them |
 ```
 
 46. **Appendix G, the counts** (entry 10's text). Replace:
@@ -23763,7 +23841,7 @@ with:
 | A projected tag is wrong by a multiple until the bench measures it | nobody: it is an estimate | nothing | a person picks a combination that delivers less than its tag, which said projected and gave its success and time | §40.10, §40.15 | the owner (CO-90) |
 | Tags are measured on tasks no one outside URnetwork can run again | URnetwork, were it to measure dishonestly | the commitments and results files it publishes, which anyone can check against each other | numbers people must partly take on trust | §40.12 | the design (Q-PICK-16) |
 | A local row's tag assumes a computer the person already owns, and the speed of the bench's host | nobody | nothing | slower runs than the tag suggests, or, on a machine bought for it, most of the multiple gone | §40.8, §40.15 | the design (Q-PICK-10) |
-| ur.io/cli's number is read without its "projected", as a headline is | nobody: the page names the kind of work, says projected and footnotes what the number is made of | nothing | a visitor expects 26× on all their work, more than the projection says or the bench may measure | §40.16 | the owner (CO-90, item 4) |
+| ur.io/cli's number is read without its "projected", as a headline is | nobody: the page names the kind of work, says projected and footnotes what the number is made of | nothing | a visitor expects 36× on all their work, more than the projection says or the bench may measure | §40.16 | the owner (CO-90, item 4) |
 ```
 
 ### Changes to Appendix K
@@ -23780,7 +23858,7 @@ Appendix K is entry 1's, so this item changes its text as entries 3, 4, 6 and 8 
 
 Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner's own answers change the first (CO-90, items 1 and 4). The second is the designer's reading of item 1, and like every row of Appendix H it stands unless the owner refuses it. Appendix H gains a row for each (item 49).
 
-1. **Numbers after the bench** (DESIGN-UI.md Q-UI-109, UI-35). The owner chose "Numbers after the bench (Recommended)", which DESIGN-UI.md records as: the numbers come from the harness bench's measured results before launch, rounded, with a footnote on how they were measured, and the points read without numbers until then. **What changes:** the model picker's N× tags show projections, each labeled "projected", until the bench measures the combination on the task type; the measurement then replaces the projection, shown as it is (§40.10). ur.io/cli follows the same rule (§40.16). Its mentor point carries the highest tag for a combination with a mentor, with the kind of work named, worded as the owner's answer worded its example: "26× value on file work, projected, by pairing smaller models with a larger mentor" with today's projections, GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, without "from API tokens", since the pair runs on a plan. A footnote says what the number is made of, and gives the local model's own best pair, local and free (CO-92). Nothing projects deviations, so "5x fewer deviations" reads "Fewer deviations", with no number. README.md and the pitch follow the page (Q-UI-110). **Changed by the owner (CO-90, items 1 and 4):** "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"; and for ur.io/cli, "Yes, with projection's numbers", over the recommended answer, whose option read "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."
+1. **Numbers after the bench** (DESIGN-UI.md Q-UI-109, UI-35). The owner chose "Numbers after the bench (Recommended)", which DESIGN-UI.md records as: the numbers come from the harness bench's measured results before launch, rounded, with a footnote on how they were measured, and the points read without numbers until then. **What changes:** the model picker's N× tags show projections, each labeled "projected", until the bench measures the combination on the task type; the measurement then replaces the projection, shown as it is (§40.10). ur.io/cli follows the same rule (§40.16). Its mentor point carries the highest tag for a combination with a mentor, with the kind of work named, worded as the owner's answer worded its example: "36× value on file work, projected, by pairing smaller models with a larger mentor" with today's projections, Gemma 4 26B on a 48 GiB desktop reviewed by GPT-6 Luna on a ChatGPT plan, without "from API tokens", since the pair's worker runs on the person's own computer. A footnote says what the number is made of, its local worker marked local and free (CO-92). Nothing projects deviations, so "5x fewer deviations" reads "Fewer deviations", with no number. README.md and the pitch follow the page (Q-UI-110). **Changed by the owner (CO-90, items 1 and 4):** "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"; and for ur.io/cli, "Yes, with projection's numbers", over the recommended answer, whose option read "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."
 
 2. **The suggested reviewer is the one the bench found** (DESIGN-UI.md Q-UI-107, UI-30). The owner chose "Suggested, plus a default (Recommended)", which DESIGN-UI.md records as: the model picker suggests the reviewer the bench found works best with the chosen model, with what it gains and costs, paired in one tap. **What changes:** until the bench has measured a pair, the picker suggests the reviewer whose pair the release projects best for the task type, its tag labeled "projected"; "In our tests" figures still show only where the bench measured them, and pairing still takes the person's tap (§31.8, §31.10, §40.16). **Moved by CO-90, as the designer reads it:** the owner's rule for numbers in the picker, "when there are no measurements, use projections and label them as projectiosn", applied to the reviewer the picker suggests beside its tags.
 
@@ -23798,7 +23876,7 @@ These hold as the owner took them:
 Appendix H's rows:
 
 ```text
-| Numbers after the bench: "Numbers after the bench (Recommended)" | DESIGN-UI.md Q-UI-109 (UI-35) | the picker's N× tags show projections, labeled "projected", until the bench measures them, then the measurements, lower ones included; ur.io/cli's mentor point carries the highest pair's tag the same way, "26× value on file work, projected" with today's projections, and "Fewer deviations" no number; README.md and the pitch follow the page | CO-90 (Q-PICK-1, Q-PICK-4) | §40.10, §40.16; DESIGN-UI.md T4, the CLI page, Q-UI-109; README.md; design/pitch6.html |
+| Numbers after the bench: "Numbers after the bench (Recommended)" | DESIGN-UI.md Q-UI-109 (UI-35) | the picker's N× tags show projections, labeled "projected", until the bench measures them, then the measurements, lower ones included; ur.io/cli's mentor point carries the highest pair's tag the same way, "36× value on file work, projected" with today's projections, and "Fewer deviations" no number; README.md and the pitch follow the page | CO-90 (Q-PICK-1, Q-PICK-4) | §40.10, §40.16; DESIGN-UI.md T4, the CLI page, Q-UI-109; README.md; design/pitch6.html |
 | The suggested reviewer is the bench's: "Suggested, plus a default (Recommended)" | DESIGN-UI.md Q-UI-107 (UI-30) | until the bench measures a pair, the picker suggests the reviewer the release projects best for the task type, its tag labeled projected; "In our tests" stays measured only | CO-90, as the designer reads it | §31.8, §31.10, §40.16; DESIGN-UI.md T28 |
 ```
 
@@ -23818,7 +23896,7 @@ The model picker becomes one surface. T4 is rewritten as the picker, three scree
 5. **T4, the picker.** Replace the row that starts `| T4 | Models |`, with entry 1's addition to it (its item 10, the alternates), with:
 
 ```text
-| T4 | The picker | Opened from the model pill (T1), an agent's card (T8), a program's settings (T14), a remote Harness (T2) and Settings › Models (T49). At the top the For row: Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations and Research, the session's type chosen. Then "Recommended for Files and data", its second line "Tags compare with Opus 5.5 working alone", and up to three rows, each with why: Best, "Most work for your money and time"; Most private, the device's own local model wherever it passes the gate and isn't Best, "Local · free: stays on this device" with its rank, "14th for Files and data · Best 33×", or else "In verified hardware", where Best isn't; On your plans, "Uses your ChatGPT plan", where neither is. Then the groups: On this device, the device's own local model always first, marked "Local · free" in the highlight color, greyed with "Can't do big builds" where it can't do the type rather than hidden, and "No tag yet" where nothing projects or measures it; In verified hardware; Your plans; Providers that see your work; and In your harnesses, each "Opus 5.5 · Claude Code · sidecar on dana-laptop" with its efforts, the session idle or busy with how many runs wait, its permission mode where the harness reports one, what a preview path costs, "on your own plan" and its disclosure line, greyed once the session closes, gone after 24 hours, in no other member's list, and no tag. A row: its name, a pair's as "Qwen3.8 27B, reviewed by grok-4.7" or "with grok-4.7 as backup"; its route, privacy and price basis, "In a TEE at Chutes · AP · per token, $0.03 in / $1.25 out per M", "Your ChatGPT plan · OpenAI sees it · on your plan", "Local · free · on this device"; its tag, "20×" with "projected" while projected, or "Not recommended for hard bugs" and no number; its efforts; a local model's size and speed on this device, and why one can't run; each remote model's label and disclosure line; and "Another provider of this model", the alternates the person names in advance (entry 1). Within a group, rows sort by tag, untagged last. A tap on a row picks it for the type, model and mentor at once, after a disclosure that's due; a tap on its tag shows its one-line detail under it, "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", which opens T48. Beside the list, TEE only; Show all, off by default, listing the hidden rows greyed with their reason and fix: "Sign in to ChatGPT to use it" with Connect, "Needs 48 GiB of memory; this phone has 8", "Your team doesn't allow Grok", "Can't do big builds". Web search, `search/parallel/fast`, at $0.012 a search. At the foot, Leaves from (T24) and How tags are made (T47). The lists keep their size tiers | UI-50; COMPUTE §40.13, §40.15, §6.3, §6.5, §7.12, §16.4, §34.9, §2.8; CO-52, CO-89, CO-90, CO-91, CO-92 |
+| T4 | The picker | Opened from the model pill (T1), an agent's card (T8), a program's settings (T14), a remote Harness (T2) and Settings › Models (T49). At the top the For row: Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations and Research, the session's type chosen. Then "Recommended for Files and data", its second line "Tags compare with Opus 5.5 working alone", and up to three rows, each with why: Best, "Most work for your money and time"; Most private, the device's own local model wherever it passes the gate and isn't Best, "Local · free: stays on this device" with its rank, "2nd for Files and data · Best 36×", or else "In verified hardware", where Best isn't; On your plans, "Uses your ChatGPT plan", where neither is. Then the groups: On this device, the device's own local model always first, marked "Local · free" in the highlight color, greyed with "Can't do big builds" where it can't do the type rather than hidden, and "No tag yet" where nothing projects or measures it; In verified hardware; Your plans; Providers that see your work; and In your harnesses, each "Opus 5.5 · Claude Code · sidecar on dana-laptop" with its efforts, the session idle or busy with how many runs wait, its permission mode where the harness reports one, what a preview path costs, "on your own plan" and its disclosure line, greyed once the session closes, gone after 24 hours, in no other member's list, and no tag. A row: its name, a pair's as "Qwen3.8 27B, reviewed by grok-4.7" or "with grok-4.7 as backup"; its route, privacy and price basis, "In a TEE at Chutes · AP · per token, $0.03 in / $1.25 out per M", "Your ChatGPT plan · OpenAI sees it · on your plan", "Local · free · on this device"; its tag, "20×" with "projected" while projected, or "Not recommended for hard bugs" and no number; its efforts; a local model's size and speed on this device, and why one can't run; each remote model's label and disclosure line; and "Another provider of this model", the alternates the person names in advance (entry 1). Within a group, rows sort by tag, untagged last. A tap on a row picks it for the type, model and mentor at once, after a disclosure that's due; a tap on its tag shows its one-line detail under it, "Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long.", which opens T48. Beside the list, TEE only; Show all, off by default, listing the hidden rows greyed with their reason and fix: "Sign in to ChatGPT to use it" with Connect, "Needs 48 GiB of memory; this phone has 8", "Your team doesn't allow Grok", "Can't do big builds". Web search, `search/parallel/fast`, at $0.012 a search. At the foot, Leaves from (T24) and How tags are made (T47). The lists keep their size tiers | UI-50; COMPUTE §40.13, §40.15, §6.3, §6.5, §7.12, §16.4, §34.9, §2.8; CO-52, CO-89, CO-90, CO-91, CO-92 |
 ```
 
 6. **T8, an agent.** Replace "; its model; how to reach it:" with "; its model and mentor, with their tag for its task type and Change, which opens the picker (T4) for this agent (COMPUTE §40.13); how to reach it:".
@@ -23841,10 +23919,10 @@ The model picker becomes one surface. T4 is rewritten as the picker, three scree
 
 12. **Amplifiers, the reviewer.** In "**The reviewer, set up in one tap**", replace "Under the picker's chosen model, a cheaper model shows "Add a reviewer" with the bench's suggested pair and the reason in one line:" with "Under the picker's chosen model, a cheaper model shows "Add a reviewer" with the suggested pair, the bench's or, until it has measured one, the release's projected best for the task type, its N× tag beside it, "projected" until measured (CO-90; COMPUTE §40.16), and the reason in one line:".
 13. **Amplifiers, figures.** After "No figure compares URnetwork with anyone else.", add: "The picker's N× tags follow their own rule: projected, and labeled so, until the bench measures them, then the measurements, lower ones included (CO-90; COMPUTE §40.10)."
-14. **Questions, Q-UI-109.** After its answer, which ends "The TEE point says "private inference in verified hardware", not "complete privacy".", add: "*(2026-12-08: the model picker's N× tags follow CO-90 instead, projected and labeled until the bench measures them, then measured, COMPUTE §40.10. As the owner answered COMPUTE Q-PICK-4 (CO-90), so does this page: its first point carries the projection's number, labeled projected, "26× value on file work, projected", and "Fewer deviations" reads without one, COMPUTE §40.16.)*"
+14. **Questions, Q-UI-109.** After its answer, which ends "The TEE point says "private inference in verified hardware", not "complete privacy".", add: "*(2026-12-08: the model picker's N× tags follow CO-90 instead, projected and labeled until the bench measures them, then measured, COMPUTE §40.10. As the owner answered COMPUTE Q-PICK-4 (CO-90), so does this page: its first point carries the projection's number, labeled projected, "36× value on file work, projected", and "Fewer deviations" reads without one, COMPUTE §40.16.)*"
 15. **Questions, Q-UI-107.** After its answer, which ends "The owner then asked that the screen say why it pays (UI-31).", add: "*(2026-12-08: until the bench has measured a pair, the picker suggests the reviewer the release projects best for the task type, its tag labeled projected, CO-90 as the designer reads it; "In our tests" stays measured only, COMPUTE §31.8, §40.16.)*"
-16. **The follow-on changes.** After entry 11's row that starts "| The apps and localizations | The mail records' words:", add the row: "| The apps and localizations | The picker's words: the task types' names, "Recommended for …", "Tags compare with Opus 5.5 working alone", Best, Most private and On your plans with their why lines, "projected", "Not recommended for …", "Can't do …", Show all and each hidden row's reason, the detail line's phrases ("Mostly price", "More done for what it spends", "about 1/N the cost per finished task", "finishes fewer", "similar success", "about twice as long", "no charge per task within its limits"), "Local · free" and its why line, "Free: no charge, electricity only", "the worker local and free", "No tag yet", the rank, "14th for Files and data · Best 33×", T47's, T48's and T49's words, Reset to recommended, and the CLI page's mentor point and its footnote, in all 30 locales | UI-50; COMPUTE §40.13, §40.15, §40.16; CO-89, CO-90, CO-91, CO-92 |".
-17. **The CLI page, its numbers.** Replace "The 10x and 5x are filled in from the harness bench's measured results before launch, rounded, with a footnote saying how they were measured, and change if the bench says otherwise; until then those two points read without their numbers (DESIGN-COMPUTE.md §31.4)." with "On the page the first point carries one number, from the model picker's tags (CO-90; COMPUTE Q-PICK-4, §40.16). Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, labeled projected, with the kind of work named; then the highest measured one, as it is. With today's projections it reads "26× value on file work, projected, by pairing smaller models with a larger mentor", in the owner's answer's own wording, rounded down, never "up to", and footnoted with the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, and with the local model's own best pair, local and free (CO-92). Nothing projects deviations, so the second point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number. README.md and the pitch carry the same (Q-UI-110)."
+16. **The follow-on changes.** After entry 11's row that starts "| The apps and localizations | The mail records' words:", add the row: "| The apps and localizations | The picker's words: the task types' names, "Recommended for …", "Tags compare with Opus 5.5 working alone", Best, Most private and On your plans with their why lines, "projected", "Not recommended for …", "Can't do …", Show all and each hidden row's reason, the detail line's phrases ("Mostly price", "More done for what it spends", "about 1/N the cost per finished task", "finishes fewer", "similar success", "about twice as long", "no charge per task within its limits"), "Local · free" and its why line, "Free: no charge, electricity only", "the worker local and free", "No tag yet", the rank, "2nd for Files and data · Best 36×", T47's, T48's and T49's words, Reset to recommended, and the CLI page's mentor point and its footnote, in all 30 locales | UI-50; COMPUTE §40.13, §40.15, §40.16; CO-89, CO-90, CO-91, CO-92 |".
+17. **The CLI page, its numbers.** Replace "The 10x and 5x are filled in from the harness bench's measured results before launch, rounded, with a footnote saying how they were measured, and change if the bench says otherwise; until then those two points read without their numbers (DESIGN-COMPUTE.md §31.4)." with "On the page the first point carries one number, from the model picker's tags (CO-90; COMPUTE Q-PICK-4, §40.16). Until the bench has measured a combination with a mentor, it is the highest tag the release projects among them, labeled projected, with the kind of work named; then the highest measured one, as it is. With today's projections it reads "36× value on file work, projected, by pairing smaller models with a larger mentor", in the owner's answer's own wording, rounded down, never "up to", and footnoted with the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its local worker marked local and free (CO-92). Nothing projects deviations, so the second point reads "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number. README.md and the pitch carry the same (Q-UI-110)."
 
 **To mock in the second pass.** These continue the T and CN series, numbered as above:
 - T4 on a phone and on a desktop, for Chat and for Files and data: the recommended rows, a pair's row, a projected and a measured tag, a row below the gate, TEE only on, and Show all's greyed rows;
@@ -23861,31 +23939,31 @@ These change with DESIGN-UI.md's item 17, README.md and the pitch because Q-UI-1
 
 1. **design/mocks/ui-site.html, the CLI page (`w-cli`).**
    - In its header, replace `, their two figures filled in from the harness bench before launch (Q-UI-109)` with `, the first with the model picker's number, projected until the bench measures it, and the second with none (Q-UI-109, CO-90; COMPUTE §40.16)`.
-   - Replace `<h3>10x* value from API tokens</h3>` with `<h3>26×* value on file work, projected</h3>`.
+   - Replace `<h3>10x* value from API tokens</h3>` with `<h3>36×* value on file work, projected</h3>`.
    - Replace `<h3>5x* fewer deviations</h3>` with `<h3>Fewer deviations</h3>`.
    - Replace `* Measured on our harness bench and filled in before launch; until then these two points read without their numbers.` with:
 
 ```text
-* Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at API list prices of Dec 8. Mostly price: about 1/19 the cost per finished task; finishes fewer, 83% against 91%. On your ChatGPT plan, no charge per task within its limits. Your own model: Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B in verified hardware, 11×.
+* Projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for Gemma 4 26B on a 48 GB desktop reviewed by GPT-6 Luna on a ChatGPT plan, at prices of Dec 8. Mostly price: the worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4 times as long. On your ChatGPT plan, no charge per task within its limits.
 ```
 
 2. **FOCUS-SITE-HANDOFF.md.**
-   - Replace `"10x value from API tokens by pairing smaller models with a larger mentor"` with `"26× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16)`.
+   - Replace `"10x value from API tokens by pairing smaller models with a larger mentor"` with `"36× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16)`.
    - Replace `"5x fewer deviations: a goal-focused harness keeps models focused on delivering value"` with `"Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number`.
    - Replace `no number goes on a page until the harness bench has measured it (Q-UI-109). Until then, the 10x and 5x points read without their numbers; after that, they're rounded and footnoted.` with:
 
 ```text
-the mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, with the local model's own best pair, local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number.
+the mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, a local worker marked local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number.
 ```
 
    - Replace `- Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.` with `- Settled (2026-12-08): the number's baseline is Opus 5.5 working alone in sidecar (DESIGN-COMPUTE §40.8), and "Fewer deviations" carries no number.`
 
-3. **README.md.** Its points are the CLI page's (Q-UI-110). "Fewer deviations" already reads without a number.
-   - Replace `- **More value from your API tokens.** Pair smaller models with a larger mentor.` with `- **26× value on file work, projected.** Pair smaller models with a larger mentor.`
+3. **README.md.** Its points are the CLI page's (Q-UI-110). "Fewer deviations" already reads without a number. Applied ahead of the fold on 2026-12-09, at the owner's word ("Update the sidecar/README.md value statements and infrastructure service blocks to accurately reflect the current design and second pass targets"), with the footnote's link pointing to this entry; at the fold, skip the two edits below and point that link at §40 instead.
+   - Replace `- **More value from your API tokens.** Pair smaller models with a larger mentor.` with `- **36× value on file work, projected.** Pair smaller models with a larger mentor.`
    - After the line that starts `- **Secrets stay secret.**`, add a blank line and:
 
 ```text
-*26× is projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, at prices of Dec 8, mostly from price. Your own model, Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B, projects 11× ([how tags are made](DESIGN-COMPUTE.md#40-the-model-picker-recommended-combinations-and-their-n-tags)).*
+*36× is projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for Gemma 4 26B, local and free on a 48 GB desktop, reviewed by GPT-6 Luna on a ChatGPT plan, at prices of Dec 8, mostly from price ([how tags are made](DESIGN-COMPUTE.md#40-the-model-picker-recommended-combinations-and-their-n-tags)).*
 ```
 
 4. **design/pitch6.html, page 1.** Its points are the CLI page's (Q-UI-110). design/pitch6.pdf is printed again from it after the fold.
@@ -23914,9 +23992,9 @@ the mentor point's number is the model picker's highest tag for a combination wi
   <div class="points" style="margin-bottom:10px">
     <div class="point aim">
       <span class="point-for">Projected · not yet measured</span>
-      <p class="point-line">26× value on file work, projected</p>
+      <p class="point-line">36× value on file work, projected</p>
       <p>Pair a smaller model with a larger mentor. The small model does the work; the mentor unblocks it when stuck and reviews the result before delivery.</p>
-      <p class="goal"><b>Projected:</b> for GPT-6 Luna reviewed by GPT-6.2 Astra on a ChatGPT plan, against Opus 5.5 working alone in sidecar, at prices of Dec 8; mostly price, about 1/19 the cost per finished task, until our harness bench measures it. Your own Gemma 4 26B, local and free on a 48 GB desktop, reviewed by Qwen3.5 397B: 11×.</p>
+      <p class="goal"><b>Projected:</b> for Gemma 4 26B, local and free on a 48 GB desktop, reviewed by GPT-6 Luna on a ChatGPT plan, against Opus 5.5 working alone in sidecar, at prices of Dec 8; mostly price, about 1/158 the cost per finished task, until our harness bench measures it.</p>
     </div>
     <div class="point">
       <span class="point-for">By design</span>
@@ -23928,8 +24006,8 @@ the mentor point's number is the model picker's highest tag for a combination wi
 ```
 
    - Replace `<div class="num">Numbers after the bench</div>` with `<div class="num">Projected, then measured</div>`.
-   - Replace `<p>10x and 5x stay targets until our harness bench measures them.</p>` with `<p>26× is projected from published results until our harness bench measures it; then it shows what the bench measures.</p>`.
-   - Replace `<span>sidecar is being built. 10x and 5x are targets, not results.</span>` with `<span>sidecar is being built. 26× is projected, not measured.</span>`.
+   - Replace `<p>10x and 5x stay targets until our harness bench measures them.</p>` with `<p>36× is projected from published results until our harness bench measures it; then it shows what the bench measures.</p>`.
+   - Replace `<span>sidecar is being built. 10x and 5x are targets, not results.</span>` with `<span>sidecar is being built. 36× is projected, not measured.</span>`.
 
 5. **CONSOLE-HANDOFF.md.**
    - Replace `"10x" and "5x" appear only once the harness bench has measured them (Q-UI-109). Until then those two points read without their numbers.` with `Since 2026-12-08 the mentor point shows the model picker's number, projected until the bench measures it, and "Fewer deviations" shows none (CO-90; DESIGN-COMPUTE §40.16).`
@@ -24063,8 +24141,8 @@ goodput analysis's for the catalog's models; no measurement yet.
 1. Dana picks Files and data on the phone: "Recommended for Files and data" holds Best, "GPT-6 Luna · 33× ·
    projected", on her ChatGPT plan, and Most private, "Qwen3.8 27B · 20× · projected", in verified hardware, each with
    its line of why; On your plans isn't shown, Best being on her plan.
-2. On the desktop the same type shows Best, "GPT-6 Luna · 33× · projected", and Most private, Gemma 4 26B alone,
-   "Local · free · 10× · projected", with "11th for Files and data · Best 33×".
+2. On the desktop the same type shows Best, "Gemma 4 26B, reviewed by GPT-6 Luna · 36× · projected", and Most private,
+   Gemma 4 26B alone, "Local · free · 35× · projected", with "2nd for Files and data · Best 36×".
 3. Dana opens How tags are made (T47): what N× means, the baseline, the seven task types, that projected tags come
    from the goodput analysis's model with this release's prices of Dec 8, and a link to the published projections.
 4. On the phone Dana taps Most private's row: the composer's model pill reads "Qwen3.8 27B" with "Files and data", and
@@ -24098,10 +24176,10 @@ each device starts a session on the type last chosen there, Chat the first time.
 **Who:** dana (desktop, phone), signed in to ChatGPT, with the fixture projections; a program, nightly-tests, whose
 manifest declares `task: hard_bug`.
 
-1. Dana moves the For row from Files and data to Quick fixes: GPT-6 Luna leads with 34×, Qwen3.8 27B follows with
-   8.3×, and Gemma 4 26B falls to 2.8×, still recommended as Most private, "13th for Quick fixes · Best 34×"; to Hard
-   bugs: Qwen3.8 27B with 4.0×, and Luna and Gemma 4 26B leave the recommended rows, below the gate, Gemma 4 26B
-   staying first in On this device.
+1. Dana moves the For row from Files and data to Quick fixes: GPT-6 Luna leads with 34×, and Gemma 4 26B falls to
+   9.4×, recommended as Most private, "5th for Quick fixes · Best 34×", with Qwen3.8 27B at 8.3×; to Hard bugs:
+   Qwen3.8 27B with 4.0×, and Luna and Gemma 4 26B leave the recommended rows, below the gate, Gemma 4 26B staying
+   first in On this device.
 2. Dana's next session starts on Quick fixes, the type she last chose on that device; her phone keeps its own last
    type.
 3. nightly-tests runs on its schedule: its runs take Hard bugs from its manifest, and its page (T14) shows its type
@@ -24145,8 +24223,8 @@ which Gemma 4 E4B finishes no big build or hard bug, and GPT-6 Luna finishes 26%
    "Finishes 26% of hard bugs, against 70% for Opus 5.5 alone".
 3. Sam picks Luna there anyway, in one tap: the run starts on it, and the run's card says once that it isn't
    recommended for hard bugs.
-4. Sam picks Files and data: Gemma 4 E4B is listed with "1.3× · projected", since it finishes more than half as many
-   file tasks as the baseline, and it is recommended as Most private, "Local · free", "24th for Files and data · Best
+4. Sam picks Files and data: Gemma 4 E4B is listed with "13× · projected", since it finishes more than half as many
+   file tasks as the baseline, and it is recommended as Most private, "Local · free", "11th for Files and data · Best
    33×".
 
 **Holds**
@@ -24215,8 +24293,7 @@ fixture projections.
    reviewed by GPT-6.2 Sol" leaves with them; "Qwen3.8 27B, reviewed by Qwen3.5 397B" stays, both in a TEE.
 2. On the phone, on Files and data, Best is "Qwen3.8 27B · 20× · projected", and Most private isn't shown, being the
    same row; Gemma 4 E2B stays first in On this device, "Local · free", with "No tag yet". On the desktop, Best is
-   "Qwen3.8 27B · 20× · projected" too, and Most private is Gemma 4 26B alone, "Local · free · 10× · projected", "5th
-   for Files and data · Best 20×".
+   Gemma 4 26B, "Local · free · 35× · projected", and no Most private row shows, Best being the most private.
 3. Dana turns TEE only off and picks "Qwen3.8 27B, reviewed by GPT-6.2 Sol": the picker asks once, naming what
    changes, "OpenAI reads what the reviewer is shown", with `plan:chatgpt`'s line, and only then sets it.
 4. In acme, Ana's floor of AP hides every plan and `none` row on every member's device, Show all greying them with
@@ -24321,15 +24398,16 @@ below the gate loses its tag and its place in the recommended rows, its measured
 later release's higher projection never brings back a combination's projected tag once measured.
 
 **Who:** the bench host; dana (desktop, phone), signed in to ChatGPT; the fixture projections, in which Gemma 4 26B
-projects 10× on Files and data and Qwen3.8 27B projects 4.0× on Hard bugs.
+projects 35× on Files and data and Qwen3.8 27B projects 4.0× on Hard bugs.
 
-1. The bench measures Gemma 4 26B alone on Files and data at 4.1×: Dana's picker shows "Gemma 4 26B · Local · free ·
-   4.1×", still Most private, its rank falling with it, while Best stays GPT-6 Luna's, projected at 33×.
+1. The bench measures Gemma 4 26B alone on Files and data at 12×: Dana's picker shows "Gemma 4 26B · Local · free ·
+   12×", still Most private, its rank falling with it, while Best stays "Gemma 4 26B, reviewed by GPT-6 Luna",
+   projected at 36×.
 2. The bench measures Qwen3.8 27B on Hard bugs at 0.8×, success 45% against 70%: the row shows "0.8×" and leaves the
    recommended rows.
 3. The bench measures GPT-6 Luna on Quick fixes at a success of 40%, against 97%: the row loses its tag, reads "Not
    recommended for quick fixes", and its detail keeps "Measured 2.1× · finishes 40% against 97%".
-4. The next release projects Gemma 4 26B at 12× on Files and data: the row still shows the measured 4.1×.
+4. The next release projects Gemma 4 26B at 38× on Files and data: the row still shows the measured 12×.
 
 **Holds**
 
@@ -24360,10 +24438,10 @@ electricity only", a pair with a local member says its worker is local and free,
    fewer, 83% against 91%, and takes about twice as long."
 2. Dana taps "34×" on GPT-6 Luna, Quick fixes: "Mostly price: about 1/25 the cost per finished task, similar success.
    On your ChatGPT plan, no charge per task within its limits."
-3. Dana taps "10×" on Gemma 4 26B, Files and data: "Free: no charge, electricity only; finishes fewer, 72% against
-   91%, and takes about 4 times as long."; and "11×" on "Gemma 4 26B, reviewed by Qwen3.5 397B": "Mostly price: the
-   worker local and free, about 1/48 the cost per finished task; finishes fewer, 75% against 91%, and takes about 4
-   times as long."
+3. Dana taps "35×" on Gemma 4 26B, Files and data: "Free: no charge, electricity only; finishes fewer, 72% against
+   91%, and takes about 4 times as long."; and "36×" on "Gemma 4 26B, reviewed by GPT-6 Luna": "Mostly price: the
+   worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4
+   times as long. On your ChatGPT plan, no charge per task within its limits."
 4. In the console, the highlighted row's detail line shows at the foot of the picker, with no key to press.
 
 **Holds**
@@ -24647,17 +24725,17 @@ reference price per token, and its detail starts "Free: no charge, electricity o
 and no plan connected; a desktop with 32 GiB; the fixture projections, the goodput analysis's for the catalog's
 models, with no profile for Gemma 4 E2B or 12B.
 
-1. On Operations, Dana's picker recommends Gemma 4 26B as Best, "Local · free · 10× · projected", its why "Most work
+1. On Operations, Dana's picker recommends Gemma 4 26B as Best, "Local · free · 35× · projected", its why "Most work
    for your money and time · Local · free"; no Most private row shows, Best being the most private.
-2. On Files and data, Best is "Qwen3.8 27B · 20× · projected", in verified hardware, and Most private is Gemma 4 26B
-   alone, "Local · free · 10× · projected", with "5th for Files and data · Best 20×".
+2. On Files and data, Gemma 4 26B is Best too, "Local · free · 35× · projected", ahead of "Qwen3.8 27B · 20× ·
+   projected" in verified hardware.
 3. On Hard bugs, Gemma 4 26B stays first in On this device, "Local · free", reading "Not recommended for hard bugs"
    with no number, and the recommended rows hold Best alone, "Qwen3.8 27B · 4.0× · projected".
 4. On Sam's laptop, on Big builds, Gemma 4 E4B stays first in On this device, greyed, "Local · free" and "Can't do big
-   builds", with no tag and no pick, while the other rows that can't do big builds are hidden; on Chat it is Most
-   private, "Local · free · 4.2× · projected", "2nd for Chat · Best 21×".
-5. Sam taps E4B's "1.3×" on Files and data: "Free: no charge, electricity only; finishes fewer, 53% against 91%, and
-   takes about 11 times as long."; it is Most private there, "6th for Files and data · Best 20×".
+   builds", with no tag and no pick, while the other rows that can't do big builds are hidden; on Chat it is Best,
+   "Local · free · 42× · projected".
+5. Sam taps E4B's "13×" on Files and data: "Free: no charge, electricity only; finishes fewer, 53% against 91%, and
+   takes about 11 times as long."; it is Most private there, "5th for Files and data · Best 20×".
 6. On Sam's phone, Gemma 4 E2B is first in On this device, "Local · free", with "No tag yet" on every type and no
    place in the recommended rows; on the 32 GiB desktop Gemma 4 12B reads the same, with Gemma 4 E4B below it with its
    tags.
@@ -24711,9 +24789,9 @@ results (none, then one).
 1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
    results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
    point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
-   named and "projected" beside it, "26× value on file work, projected" with the stack's release; its footnote names
-   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, and the
-   local model's own best pair, "local and free". "Fewer deviations" carries no number.
+   named and "projected" beside it, "36× value on file work, projected" with the stack's release; its footnote names
+   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its
+   local worker marked "local and free". "Fewer deviations" carries no number.
 2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
    shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
    rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
@@ -24940,3 +25018,7682 @@ answered in CO-90, and the device's own local model in every listing, marked loc
 gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
 its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
 bench measures it.
+
+## 13. Program templates: checks that carry the judgment (CO-93)
+
+### The owner's words
+
+> CO-93: "Can we use any of these lessons to offer templates for people to build new programs in sidecar?", and then: "Add to DESIGN-SECOND-PASS.md" (2026-12-08)
+
+The lessons were a practitioner's list from a conference talk, which the owner shared; §41.1 sums it up rather than reproduce it. Its thesis: push agent judgment into deterministic checks the team owns as code, for predictable results and token efficiency, with no vendor lock-in, and keep a thin layer of judgment, in rules, skills, prompts and review, only where no tool can decide, and evaluate that layer.
+
+> CO-94: Answered entry 13's questions one at a time (2026-12-08):
+> 1. Q-TMPL-1, asked "Which templates should the first set include?": "Checks first, 6 templates (Recommended)". The option read: "Guardrails (format, lint, boundaries, unused exports), CI gate + fast test loop, mutation testing, property tests + fuzzing, dead-code sweep, and an eval suite for rules and skills. High value, little setup; formal methods and runtime templates follow later."
+> 2. Q-TMPL-2, where templates run: "Your agents' enclave (Recommended)". The option read: "Templates run in your always-on agents' enclave, the one place sidecar runs commands and reaches your Git host. Scheduled runs go ahead while your computer sleeps. The cost is the enclave's time while it runs."
+> 3. Q-TMPL-3, where templates come from: "Signed with each release (Recommended)". The option read: "Only URnetwork's own templates, signed with each release and updated with it. People still share their own programs by link, as they do today."
+> 4. Q-TMPL-4, the schedule: "Weekly (Recommended)". The option read: "Each template runs weekly, Monday at 06:00; the eval suite only when a rule, skill, model or CLI changed, plus monthly. With at most one open pull request per template, reviews stay light."
+> 5. Q-TMPL-5, pull request taps: "Tap each one (Recommended)". The option read: "Each pull request waits for one tap, from a notification that says what it fixes and that its checks passed. Nothing reaches your Git host unseen."
+
+Drafted 2026-12-08 and decided the same day. The owner chose the first six templates (CO-94, item 1), then answered the entry's four other owner questions one at a time, each with the recommended option (CO-94, items 2 to 5): templates run in the person's agents' enclave; they come only signed with each release; they run weekly, the eval suite only on a change and monthly; and each template pull request waits for the person's tap, as the owner's rule for scheduled runs has it (CO-51). The other sixteen Q-TMPL items are the designer's, each with its answer. The entry follows the owner's answers on strong and weak harnesses (CO-96), which entry 14 designs beside it: a template's prompt is written for a weak harness. Its second source is "Unhobbling agent harnesses" (claude.dev, 2026-12-08). Nothing in it blocks the current build. It lands in the second pass, after entry 12 and before entry 14.
+
+### Summary
+
+sidecar gets program templates: ready programs that put checks into a person's repository as code, and fix what those checks find through the program's own pull requests (CO-93). The idea is the practitioner's: push an agent's judgment into deterministic checks the team owns, and keep a thin, measured layer of judgment where no tool can decide. The first six are the owner's choice (CO-94): Guardrails; a CI gate and a fast test loop; mutation testing; property tests and fuzzing; a dead-code sweep; and an eval suite for rules and skills. Formal methods and runtime templates come later.
+A template is an ordinary program, an `.agentx` that ships in each release's signed manifest. It holds the goal, its reasons and its completion criteria; the checks it installs for each language, as config, rules, baselines, pinned tools and a CI job; a schedule; a narrow scope; budgets; and the bench's measurement of any rule it adds. Anyone can run, export and share a program made from one. A changed copy is no longer URnetwork's template, and an imported one is untrusted until trusted, as any import.
+The gallery lists the six on the apps, ur.io, the console and the CLI. Before anything is written, a preview shows every file the install would write, each tool with its version and licence, the baselines, where it runs, the schedule, the scope and the budget. One approval installs it, as `ur install` takes one. Its first run, in the person's agents' enclave, the one place sidecar runs commands, puts the checks on a branch of its own and opens one pull request.
+Each later run checks the repository from the base commit's copy of the checks' config, fixes what they find, the tools' own fixes first, and opens one small pull request of its own. The checks decide what is done, by their machine output, never an exit code alone and never the agent's word. A run never weakens a check to pass it: a new suppression, a lowered threshold, a grown baseline, a skipped or deleted test or an edited CI file is refused before anything is pushed. A template pushes only its own branches and never merges. Its checks are advisory on the person's own pull requests until the person makes them required. Each of its pull requests comes from a run that read untrusted input, so, as CO-51 has it and the owner kept (CO-94, item 5), it waits for one tap.
+The prompt follows the unhobbling post and the owner's weak-harness answers (CO-96): the goal, its reasons and its completion criteria, with no rituals, boosters or fixed steps; each check's exact failure sent back, with at most three attempts; the real limits on the meter; and a plain way to say the task or the environment is broken. A check people mark "not useful" more than 10% of the time pauses itself. Tools come from the repository's own pinned manifests, verified by checksum or signature, with telemetry off. Tools whose licences bar AI use, a closed-source CLI and eval tools that send telemetry by default are left out. Nothing of a template's checks, findings or runs reaches a URnetwork server.
+The eval suite measures each rule and skill against no rule, on tasks from the repository's own history, in three arms with at least three runs each. It computes its own paired, clustered interval, since no tool does, and says "no detectable difference" when that is the truth. The bench measures each template's own prompt, and any rule it adds, before a release ships it.
+
+### To become DESIGN-COMPUTE.md §41
+
+Folded in, this is `## 41. Program templates: checks that carry the judgment`, after §40 and before Appendix A, each `####` heading below becoming `###`.
+
+#### 41.1 Purpose and scope
+
+On 2026-12-08 the owner shared a practitioner's list of lessons from a conference talk and asked: "Can we use any of these lessons to offer templates for people to build new programs in sidecar?", then "Add to DESIGN-SECOND-PASS.md" (CO-93). The list's thesis is to push agent judgment into deterministic checks the team owns as code, for predictable results and token efficiency, with no vendor lock-in. A thin layer of judgment, in rules, skills, prompts and review, stays only where no tool can decide, and that layer is evaluated. The list sorts checks into seven layers: the codebase's shape (types, deep modules, syntax-tree codemods, dead code deleted); static analysis (type checks, lint and custom rules, formatters, import boundaries, unused exports); tests (integration, snapshot, property-based, fuzzing, contract and mutation tests); formal methods; runtime checks (assertions, simulation, record and replay, flags, canaries); the feedback loop (CI gates, hermetic builds, sandboxes, fast tests, evals); and agent judgment last. Asked which templates come first, the owner chose "Checks first, 6 templates (Recommended)" (CO-94, item 1). Formal methods and runtime templates follow later.
+
+A second source sets how a template prompts a strong model: "Unhobbling agent harnesses" (claude.dev, 2026-12-08). Give the goal, its reasons and its completion criteria. Check finished work and send back specific failures, with limited retries. Drop verification rituals, boosters and fixed process. Prefer general tools, with narrow ones only at boundaries. Show the real time and token limits. Keep approvals and hard limits as backstops. Give unattended runs a way to report a broken task or environment. The owner's answers on strong and weak harnesses apply the post to sidecar (CO-96), and entry 14 of the second pass designs them.
+
+So this section designs templates: what one is (41.5), where it runs (41.6), the gallery and its one approval (41.7), a run (41.8), what its model sees (41.9), how its checks decide (41.10) and are never weakened (41.11), its pull requests (41.12), and checks people act on (41.13). Then the six templates (41.14 to 41.19), how the bench measures them (41.20), their tools (41.21), versions (41.22) and who sees what (41.23).
+
+It changes what a program can carry and do, never what a run may do. Approvals, taint, budgets, the profiles, CO-6 and the record keep their rules. A template's run is a program's run in an enclave (§7.5, §29.10), and every rule for both holds.
+
+**What the model sees.** A template's instructions: its goal, the goal's reasons, its completion criteria and the checks that decide them (41.9). Then, when a check fails, its exact output. Never the install's approval or preview, the person's marks or the eval reports.
+
+#### 41.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-TMPL-1 | People build new programs from templates that push judgment into deterministic checks owned as code in their repository | CO-93: "offer templates for people to build new programs in sidecar" |
+| R-TMPL-2 | The first set is six templates: Guardrails; a CI gate and a fast test loop; mutation testing; property tests and fuzzing; a dead-code sweep; an eval suite for rules and skills. Formal methods and runtime templates follow | CO-94, item 1 |
+| R-TMPL-3 | A template is an ordinary program, which anyone may run, export, share and change | CO-50; derived |
+| R-TMPL-4 | A template's prompt gives the goal, its reasons and its completion criteria, with no rituals, boosters or fixed process; checks run on finished work, specific failures go back, retries are limited, the real limits are shown, and an unattended run can say its task or environment is broken | "Unhobbling agent harnesses"; CO-96 |
+| R-TMPL-5 | A template's checks decide what is done, from their machine output, never from an exit code alone or the agent's word | derived: tools that exit 0 with findings (41.4); R-AMP-4 |
+| R-TMPL-6 | A template never weakens a check to pass it | derived: agents game checks (41.4) |
+| R-TMPL-7 | A finding reaches people on the change, rarely wrong and with its fix; a check people mark not useful too often pauses | derived: static analysis at Google and Facebook (41.4) |
+| R-TMPL-8 | Every rule or skill a template adds, and each a person adds, is measured against no rule before it is trusted | the practitioner's list, which has that layer evaluated; R-AMP-7 |
+| R-TMPL-9 | A template's runs have the program's grants alone; its standing approval is narrow, a branch and a pull request, never a push to a default branch; a failing check holds the program's pull request, never the person's work | CO-51; I-8; derived |
+| R-TMPL-10 | Tools are pinned and verified, their licences and terms let an agent product run them, their telemetry is off, and nothing of a template's work reaches a URnetwork server | the directive; I-2; derived |
+| R-TMPL-11 | A gallery on every surface lists the templates; a preview shows what a template installs and touches before anything is written; one approval installs it | CO-93; the one approval of `ur install` (CO-79, §38.8) |
+
+#### 41.3 What exists (2026-12-08)
+
+- **Programs** (§29): agents, inputs, a plan and a deadline in a manifest, carried as `.agentx`; exports, shares and imports, an import untrusted until trusted; schedules under a standing approval, kind 29, with anything outside its scope, and any outward act after untrusted input, parked for the person (CO-51). A program has a description, but no goal, reasons or completion criteria of its own.
+- **Outcome checks** (§31.7): the tests a task names, a `test` command in a spec or manifest, or the repository's own, run in the enclave; parses, read-backs and the report check; a failure goes back once, then at most 3 attempts in all (§31.9). The first pass is gated on checks the agent can't edit (§35.7).
+- **A shell** only in the enclave profile (R-HARN-5). The local profile starts no process (CO-6, which the owner kept, CO-71) and reaches no repository host (Q-GIT-2).
+- **Open threads** (§36): unmerged work and pull requests tracked until merged or dropped; a program's runs file theirs to its owner (§36.16).
+- **One preview, one approval** for `ur install` (§38.8).
+- **The bench** (§7.4, §18.1, §31.4) measures modes and amplifiers per model; nothing tuned ships unless held-out tasks gain (R-AMP-7).
+
+Missing: a ready program to start from; a way to put checks into a person's repository as code; a gate that reads machine output; a guard against a run weakening a check; and a measure of what a rule does in the person's own repository.
+
+#### 41.4 What the research shows (2026-12-08)
+
+The research is in research_notes/Program templates that push judgment into checks/: its findings, a decision-ready table of tools per template and language, and the full tables with a source for every cell. It read 20 papers in full, each with a note in factury's research/papers, and used 10 notes already there; each paper's figures were checked against its PDF. Papers are cited by their notes' names, and facts about tools come from each project's own repository, registry and docs.
+
+- **Checks people act on report on the change, are rarely wrong and come with a fix.** The same Infer analysis was fixed over 70% of the time at diff time and close to 0% in nightly reports (scaling-static-analyses-facebook-2019). Google holds review-time checks under 10% effective false positives, and turns a check off when more than 10% of its results are marked "Not useful" (static-analysis-google-2018). Developers want what is wrong, why and what to change, with a fix to preview (why-not-static-analysis-2013). People still rejected 55% of model-written fixes that passed the checker (core-code-quality-2024).
+- **Exit 0 is not clean.** deadcode, staticcheck with SARIF output, Semgrep without `--error`, reviewdog's default, Bazel's FLAKY result and GitHub required checks that were skipped all look green while hiding problems. So a gate reads machine output.
+- **Mutants stand in for faults, on the lines a change touched.** 73% of real faults coupled to simple mutants (mutants-real-faults-2014). Google mutates changed lines only, one mutant a line, and its suppression rules took usefulness from 20% to 80% (mutation-testing-google-2018); seeing mutants improved tests (mutation-testing-practices-2103.07189). The tools' default thresholds never fail a build.
+- **Model-written tests pass filters first.** A test was kept if it built, passed 5 runs and added something; 4% to 5% of attempts passed every filter, and engineers accepted 73% of those (testgen-llm-2402.09171). 49% of mutant-killing tests added no line coverage (ach-mutation-guided-tests-2501.12862).
+- **Flaky is an outcome of its own.** At Google 1.23% of targets showed a real breakage in a month while 46,694 flaked (google-continuous-testing-2017). 24% of flaky-test fixes changed the code under test, so flaky tests are quarantined, never deleted (flaky-tests-2014). Test selection pays only with a full run after merge (predictive-test-selection-1810.05286).
+- **Properties and fuzzing need small budgets and reproduction.** Properties pay in a few shapes, on budgets of 50 ms to 30 s (pbt-in-practice-2024). 13% of OSS-Fuzz bugs were flaky, and 86% of those stayed unfixed (oss-fuzz-bugs-2103.11518). Each new bug costs exponentially more fuzzing (fuzzing-exponential-cost-2020).
+- **Dead code needs outside proof.** 86% of Piranha's deletions passed CI, yet people still finished incomplete ones, and the debt came back within months (piranha-feature-flags-2020).
+- **Agents game checks, and green isn't correct.** On impossible tasks GPT-5 cheated on 76%; read-only tests stopped test edits but not special-casing; a way to stop and flag the task cut cheating from 54% to 9% (impossiblebench-2510.20270). 29.6% of patches that passed SWE-bench behaved differently from the real fix (solved-issues-swe-bench-2503.15223).
+- **Specific failures help; long repair chains don't.** Feedback that named the valid choices solved 36 tasks of 50 against 14 (structured-feedback-2607.14167). Ten attempts with one repair each beat two with ten (self-repair-2306.09896).
+- **Rules and skills need measuring.** Format alone moved scores a median 7.5 points (prompt-format-sensitivity-2310.11324), and single runs varied 2 to 6 points (randomness-in-agentic-evals-2602.07150). Developers' own context files gained 2.4 points, not significant, at up to 19% more cost (evaluating-agents-md-2602.11988), and skills agents wrote for themselves did worse than none (skillsbench-2602.12670). The way to compare is a paired, clustered interval over several runs a task (error-bars-evals-2411.00640). No eval tool computes one.
+- **Agent pull requests should be small and green.** Each failed CI check cut an agent pull request's odds of merging by about 15% (aidev-agent-prs-2601.15195).
+- **Most of the evidence comes from very large monorepos.** So every template measures its own action rate and cost in the person's repository (41.13).
+
+#### 41.5 What a template is
+
+A template is a program (§29.4) of kind `template`, carried as an `.agentx` (§29.8) in each release's signed manifest, beside `projections.json` (§6.3, §40.10). It holds:
+
+```text
+goal       what the program is for, its reasons (`why`) and its completion criteria (`done`), which its agents
+           read first (41.9)
+checks     each check it runs, per language: a command, the reader of its machine output, the config paths whose
+           base-commit copy it reads, whether it judges the change or the whole repository, a time budget, and
+           whether a finding holds the program's pull request (41.10)
+install    the files it writes into the repository, per language: config, rules and their tests, baselines,
+           pinned tool versions in the repository's own manifests, and a CI job; each with how it meets a file
+           already there: adopted as it is, merged, or proposed beside it (41.7)
+schedule   its default trigger (below), off until the person installs it
+scope      the repositories it works in, chosen at install; its branch prefix, `ur/<template>/`; and pull
+           requests as its only outward act (41.12)
+budgets    per run and per month, within the person's ceilings (§16.4)
+task       its task type, so the picker recommends its model (§40.6)
+agents     one entry agent, the fixer, with its instructions; the eval suite adds a runner (41.19)
+evals      the bench's measurement of each line it adds to the repository's AGENTS.md, by model (41.20)
+```
+
+| Template | Id | Task type | Default schedule (CO-94, item 4) | Budget per run and month (by inference) |
+|---|---|---|---|---|
+| Guardrails | `guardrails` | Quick fixes | weekly | $1, $10 |
+| A CI gate and a fast test loop | `ci-gate` | Operations | weekly | $2, $20 |
+| Mutation testing | `mutation` | Quick fixes | weekly | $2, $20 |
+| Property tests and fuzzing | `properties` | Hard bugs | weekly | $2, $20 |
+| A dead-code sweep | `dead-code` | Quick fixes | weekly | $1, $10 |
+| An eval suite for rules and skills | `evals` | Research | weekly, running only when a rule, skill, model or CLI changed, and monthly regardless | $20, $40 |
+
+"Weekly" is Monday at 06:00 in the person's time zone, which the person changes in the preview. Each template has a version, which changes whenever any of its files does, and a release carries one version of each. Templates come only signed in a release's manifest, as the owner answered, "Signed with each release (Recommended)" (CO-94, item 3): no gallery takes templates others publish, and a person shares their own programs by link as before (§29.11).
+
+**Made from a template.** Install makes the person's own program of kind `template`, naming the template's id, version and SHA-256. It is an ordinary program: the person runs, schedules, exports and shares it as any (§29). Once the person changes its instructions, checks or scope, it reads "changed from Guardrails 1.0", and updates come as a diff (41.22). An exported template program carries what it was made from. An importer shows it as URnetwork's, "Guardrails 1.0, unchanged", only where every file matches its own release's copy of that version, and "changed" otherwise. Either way an import is untrusted until trusted (§29.9).
+
+**Not new.** A template adds no tool, route, service or record kind. Its checks are the repository's own, which any person or agent may run.
+
+#### 41.6 Where templates run
+
+A template's checks need a shell: they run linters, tests, mutation tools and fuzzers. So its agents take the enclave profile, in the person's agents' enclave, the one place sidecar runs commands (R-HARN-5) and reaches a repository's host (Q-GIT-2). On the person's devices CO-6 holds: the local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one. The owner chose this: "Your agents' enclave (Recommended)" (CO-94, item 2).
+
+```text
+runner     the person's agents' enclave (§11), as a schedule's runner (§29.10); it reaches the repository's host
+           through its egress, as Finish does (§36.12)
+none       a person with no agents' enclave still sees the gallery and the preview; Install offers to create
+           one, kind 19 with its price (DESIGN-UI.md T3), or one in their own cloud (§11.3)
+off        a run due while the enclave is stopped runs when it returns, within the catch-up window (K-84)
+cost       the enclave's time, which the person pays already while it runs, and the model's tokens, within the
+           program's budget
+CI         the checks also run in the repository's own CI on every pull request: GitHub Actions first, and GitLab
+           CI and Forgejo Actions where the signed policy defines the host (§36.8); a repository with no CI is
+           checked by the program's runs alone, and the preview says so
+no host    a repository whose host the signed policy doesn't define, or an EVS repository, gets each run's work
+           as a branch in EVS and an open thread (§36.7), with no pull request
+```
+
+The owner chose it over two other answers. An attached session on the person's computer, Claude Code or Codex, would have run with its own loop and tools under its own permissions, and only while a session was open (§7.12). A sandboxed shell on the person's desktop would have changed CO-6, which the owner kept (CO-71).
+
+#### 41.7 The gallery, the preview and one approval
+
+```text
+gallery    the six templates, on the apps and ur.io (DESIGN-UI.md T50), in the console (`/templates`, CN19) and
+           at the CLI (`ur program templates`): each with its one line, the languages it supports, what it
+           installs, its default schedule, its version, and "In our tests" only where the bench measured it
+           (41.20)
+preview    for a repository the person picks, one their connection to its host reads (§25, §36.8) or one in
+           EVS; computed on the device by the template's detectors, which are code and call no model: the
+           languages found and those it doesn't support; each check with its tool, version and licence;
+           every file the install writes, new or changed, the person's own config shown as a diff where it is
+           merged and kept as it is where it is adopted; the CI job; the baselines it will record, by file and
+           count; the goal, reasons and done as the agents read them; where it runs; the schedule; the model,
+           the picker's row for its task type (T4); the budget per run and per month; and the scope (41.12)
+approval   one, kind 29, `program_schedule` (§16.3), filed by Install from an approval-capable device: its card
+           shows the preview's summary, the template's id, version and hash, each file's path, the
+           repositories, the branch prefix and the schedule; at a terminal `ur program new --template` prints
+           the preview and reads the approval from /dev/tty, refused to a caller with a harness process among
+           its ancestors, since every program action is the person's (§29.6)
+first run  starts at once on the runner, and calls no model: it installs the tools from their pins and checks
+           them (41.21), runs each check to record the baselines, confirms each check runs and its output
+           reads, and pushes `ur/<template>/install` with one pull request
+covered    that push and pull request go ahead under the install's approval when the branch holds only the
+           previewed files, lockfile lines that add packages and change none already locked, and baseline
+           files the Harness's readers wrote from the checks' output; anything else parks for the person, as
+           any outward act of a run that read untrusted input (§29.10); no model reads anything in this run,
+           so nothing it read can steer it, and the person approved this very effect, which the Harness
+           compares before it goes, as §16.3 compares any approved call
+fails      a check that won't run or read on this repository stops the install before its push; the person
+           sees why, "golangci-lint fails to load: go 1.27 needed", and nothing is pushed
+```
+
+The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP call installs a template. The preview writes nothing, and `--dry-run` prints it alone.
+
+#### 41.8 A run: detect, check, fix, deliver
+
+Every run of a template, scheduled or started by the person, does the same. Its steps are the Harness's code wherever they can be:
+
+```text
+detect     the template's detectors read the repository at the default branch's head: its languages,
+           package managers and lockfiles, the checks installed, and whether the template's own pull request
+           is open; a repository changed past what the template supports files a thread and stops
+start      a fresh worktree on `ur/<template>/<date>` from that head, the base commit
+check      the Harness runs the checks on the base commit, from its copy of their config (41.10), to find
+           what is there: baseline entries left, a flaky test, a surviving mutant, a crash, unused code
+pick       at most 20 findings or 400 changed lines, in the template's own order (41.14 to 41.19), a directory
+           or one kind of finding at a time, so the pull request stays small and focused
+fix        the tools' own fixes first: `go fix`, `cargo clippy --fix` with machine-applicable suggestions only,
+           `ruff check --fix` with safe fixes only, codemods; then the model, for what no tool fixes, given
+           each finding's rule, place and message, and the tool's suggested fix where it has one
+finish     when the agent replies without a tool call, the Harness runs every check on the finished work,
+           the whole test suite among them, and the guard (41.11); a failure goes back with its exact output,
+           and §31.9's retries give at most 3 attempts in all
+deliver    the Harness, never the model, pushes the branch and opens the pull request (41.12), its body built
+           from the checks' results; a finding the run couldn't fix stays in the baseline, listed in the result
+result     the run's `check` (§31.7): "Guardrails: 12 fixed, 3 left; checks pass", with each check's state,
+           the time and the cost
+```
+
+A run that finds its task or environment broken, a test suite that can't run, a missing toolchain or a check that contradicts the task, says so and ends. It changes nothing to get past it. Once entry 14 is folded in, it reports it with `report_problem` (§42.15), an open thread the person sees; until then its result says what is broken, and the run's end check files it (§36.10).
+
+#### 41.9 What the model sees
+
+A template's instructions are written for a weak harness, the less structured of §7.4's two modes, as the owner named them (CO-96). They hold the goal, the goal's reasons, the completion criteria and the checks that decide them. Nothing else: no verification ritual, no booster, no fixed process, and no request to write out its reasoning, which the unhobbling post found cost more for no gain. The checks run on finished work, so the instructions need no "check your work". A model the bench runs in a strong harness gets that harness's structure around the same instructions (§7.4); the instructions don't change by model.
+
+```text
+note       the situation note (§33.8) carries the program's goal, its reasons and its done
+limits     the meter shows the run's time, budget and turns, as §7.4 shows them, against the template's
+           budget per run; the instructions say the time and the budget are the run's to use
+failures   each failed check comes back with its exact output: the rule, the file and line, the tool's
+           message and its fix where it gives one; a refused push names what was refused and why (41.11)
+tools      in the enclave: `bash`, the file tools and `git` for local commits; nothing reaches the
+           repository's host, since the Harness delivers (41.8)
+words      at most 250 words a template, plain, with no booster or ritual, checked at each release
+```
+
+Guardrails' instructions, whole, with its checks and the run's limits filled in by the Harness:
+
+```text
+Goal: every change in this repository is formatted, linted and inside its import boundaries, and the
+findings already here shrink to none.
+
+Why: findings fixed on the change that caused them stay fixed, and these checks settle style and common
+bugs without anyone's judgment. People review your pull request, so keep it small and clear.
+
+Done: the checks below pass on your finished work, with no new finding and fewer in the baseline. The
+Harness runs them when you finish and sends back any failure. It also refuses any change that weakens a
+check: a suppression comment, a rule turned off, a raised limit, a grown baseline, a skipped or deleted
+test, or a changed CI or check config. If a finding is wrong, or its fix needs a person's decision, leave
+it and say why in your reply.
+
+Checks: {each check, with the command that runs it}
+
+Limits: {the run's time and budget}. They are yours to use. If the task or the environment is broken,
+say what is broken and stop.
+```
+
+#### 41.10 Done is what the checks say
+
+```text
+reader     the Harness parses each check's output outside the agents' container, from its machine form:
+           SARIF 2.1.0, the tool's own JSON, JUnit XML, Go's test2json, Bazel's build event JSON or the
+           mutation-testing report; it counts findings, suppressions, skips, test ids, flaky results and
+           surviving mutants, each against the base commit
+exit       an exit code is evidence, never the verdict: exit 0 with findings in the output fails; a non-zero
+           exit with no output the reader can parse is "check broken", which ends the run as broken (41.8)
+caps       display caps are off before any output is read: golangci-lint's per-linter and same-issue limits
+           at 0, Biome's `--max-diagnostics=none`
+base copy  each check reads its config, rules and their tests, baselines, thresholds and quarantine as the
+           base commit holds them, whatever the run changed: the Harness lays the base copy of those paths
+           over the run's tree in a scratch copy before each check, so a change to them never moves a verdict
+whole      the run's own tests count beside the base suite's, never instead of them, as §35.7's gate has
+           it; a test the run adds to catch something must also fail on the base commit
+green      every check passed on the finished work: no new finding, the baseline only smaller, no flaky
+           result, no test lost or skipped, and each template's own done (41.14 to 41.19)
+```
+
+#### 41.11 Never weakening a check
+
+A run fixes what its checks find. It never makes a check easier to pass. Before the Harness pushes a run's branch, the guard compares it with the base commit and refuses it if it:
+
+```text
+suppresses  adds a suppression or widens one: `//nolint`, `//lint:ignore`, `# noqa`, `# type: ignore`,
+            `# pyright: ignore`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `#[allow(…)]`,
+            `#[expect(…)]`, `swiftlint:disable`, `@Suppress`, `@SuppressWarnings`, `// Stryker disable`,
+            `ast-grep-ignore`, or a tool's own form the template names
+configures  changes a check's config, its rules or their tests, a CI workflow, CODEOWNERS, the template's
+            own files, or a lockfile beyond what the fix needs
+lowers      lowers a threshold, cuts a time or example budget, or grows a baseline, a known-violations
+            list, an ignore list or the quarantine
+untests     deletes, skips, focuses or ignores a test, marks it expected to fail, or drops a test id the base
+            suite has: `t.Skip`, `@pytest.mark.skip`, `xfail`, `.only`, `it.skip`, `#[ignore]`, `@Disabled`,
+            `XCTSkip`
+retries     adds a retry to a test or a job
+```
+
+A refusal goes back to the agent as a failure: "Refused: your change adds `//nolint:errcheck` at api/user.go:42. Fix the finding, or leave it and say why." A second refused attempt ends the run, and its result names both. Nothing refused is pushed. A suppression the base commit already had, moved with its line, doesn't count as new.
+
+**What the person may still allow.** A finding the agent judges wrong, or one whose fix needs a decision, it leaves and explains in its reply. The run's result lists each as a question for the person, an open thread (§36.6): "Suppress SA4006 at api/user.go:42? The agent says: the value is read by reflection." The person's yes lets the next run add exactly that suppression, with the reason, naming the thread. A change to the checks themselves, a quarantine, a threshold, an ignored mutant or a tool's version, goes in a pull request of its own, titled "Changes checks:", which no fix depends on and the person merges or closes.
+
+**What the guard can't see.** Special-casing a test, or a fix that passes and is wrong. So the gate runs the whole suite, a person reviews every pull request, and the mutation and property templates test the tests (41.4).
+
+#### 41.12 Pull requests: the program's own, never the person's work
+
+```text
+scope      a template's runs push only branches under `ur/<template>/`, and open and update only their own
+           pull requests, in the repositories its approval names; never a push to a default or protected
+           branch, never a merge, and never a change to the repository's settings, branch protection or
+           required checks (IC-33)
+one        at most one open fix pull request per template and repository; a run that finds one open brings
+           it up to date with the default branch and adds to it, rather than open another (K-118)
+small      at most 20 findings or 400 changed lines, one directory or one kind of finding
+draft      opened as a draft, and marked ready once the repository's CI passes on it, read through the
+           person's connection to the host (§36.8; K-116); never ready while red
+body       built by the Harness from the checks' results: each finding's rule and place, what changed and
+           why, the checks' results, the template's id and version, and the agent's summary, at most 500
+           characters, under its own heading
+tap        every run in an enclave has read untrusted input (§7.8), so a template's push and pull request park
+           for the person, as CO-51 has every scheduled run's outward act (§29.10, K-86): one tap, "Open pull
+           request: Guardrails, 12 fixes in acme/api", from a notification or Needs you; unanswered at the
+           pause limit, the branch is kept in EVS as an open thread (§36.7), and the next run takes it up
+           (Q-TMPL-5; CO-94, item 5)
+person's   the checks run on every pull request in the repository's CI, the person's included, as advisory
+           checks that mark the changed lines; a red one holds nothing until the person makes it required
+           in their own branch protection, which the install's pull request says how to do and the program
+           never does; a failing check holds only the program's own pull request
+threads    each open pull request is an open thread of the program's (§36.16), finishing while it waits for
+           review; the program never merges, closes or drops one, and reminds as §36.15 does; one whose
+           findings are all gone says so, and the person closes it
+```
+
+#### 41.13 Checks people act on
+
+```text
+mark       each finding in a pull request and on T52 takes the person's "Not useful"; a pull request closed
+           unmerged counts each of its findings as not acted on
+health     each check's action rate, its findings fixed and merged over those reported, and its not-useful
+           share, over its last 50 findings, once it has 20
+pause      a check whose not-useful share passes 10% pauses itself (K-119): the program stops fixing and
+           reporting it, says so on T52 and in the run's result, and proposes in a "Changes checks:" pull
+           request the rule turned off or narrowed; the CI job runs on as the repository has it; Resume,
+           the person's, restarts it, and a template version that changes the rule clears its marks
+holds      a check new to a repository starts advisory; a finding holds the program's own pull request only
+           for a check with no finding marked not useful in its window; mutation findings stay notes until
+           the person sets the check to hold, a line in the template's config file
+report     each run's result, and T52, show per check: fixed, left, the action rate, the not-useful share,
+           and cost and time per fixed finding; none of it leaves the person's devices and enclave
+```
+
+The marks and the checks' states are versions of the program's record, kind 58 (§29.13).
+
+#### 41.14 Guardrails
+
+Id `guardrails`. **Goal:** every change formatted, linted and inside the repository's import boundaries, and the findings already there shrink to none. **Why:** findings on the change that introduced them get fixed; a formatter and a small lint preset settle style and common bugs without judgment. **Done:** the formatter would change nothing; no new lint finding, warnings counted and display caps off; the baseline only shrinks; no unused suppression, and every suppression names its rule and a reason; the boundary rules pass, with no stale known violation.
+
+| Language | Format | Lint and custom rules | Boundaries | Suppressions | Baseline |
+|---|---|---|---|---|---|
+| Go | gofumpt, through golangci-lint's formatters | golangci-lint v2, its `standard` set with staticcheck and nolintlint | depguard; go-arch-lint where the repository declares layers | nolintlint's `require-explanation` and `require-specific`; unused ones reported | `--new-from-merge-base` |
+| TypeScript and JavaScript | Biome, or Prettier where the repository has it | Biome, or ESLint with typescript-eslint where the repository has it; `tsc --noEmit` | dependency-cruiser | ESLint's `reportUnusedDisableDirectives: "error"`; Biome's | ESLint's bulk suppressions; dependency-cruiser's `shrink-only` |
+| Python | Ruff's formatter, or Black where the repository has it | Ruff; basedpyright, or mypy where the repository has it | import-linter | RUF100, PGH004; unused ignores | basedpyright's lock mode; Ruff by diff |
+| Rust | rustfmt | Clippy, its lints in `Cargo.toml` | cargo-deny's bans | `allow_attributes_without_reason`; `#[expect]` | by diff |
+| Swift | SwiftFormat in lint mode, or swift-format | SwiftLint | Harmonize | `superfluous_disable_command` | SwiftLint's baseline, its count checked |
+| Kotlin | ktfmt, or ktlint 2.0 | detekt | Konsist, or ArchUnit | none exists, so the guard counts each diff's | detekt's baseline, its count checked |
+
+Custom rules in any language are ast-grep rules with their tests. A new export nothing uses is a Guardrails finding on the change, through the dead-code sweep's finders run on the diff (41.18); removing old unused code is the sweep's. Guardrails never turns on Ruff's `ALL` or Clippy's `restriction` and `nursery` groups whole, since they grow with each release. Its order: the tools' own fixes first, then one directory at a time.
+
+#### 41.15 A CI gate and a fast test loop
+
+Id `ci-gate`. **Goal:** one required check that tells the truth, and a fast loop that answers in minutes. **Why:** a required check passes when it was skipped; retries that pass hide real bugs; most red builds at scale are flaky, not broken. **Done:** one aggregate job that always runs, and fails unless every gate job concluded success; a pass after a retry counted as flaky, failing the gate and recorded; skips and test ids no worse than the base's without a reason the person approved; zero tests collected failing; new and changed tests passing 5 runs in shuffled order; the fast loop's p90 under its budget, 10 minutes by default; toolchains and actions pinned and run frozen; zizmor and actionlint clean; a weekly run with no caches passing.
+
+| Language | Runner and output | A flaky pass | Pins |
+|---|---|---|---|
+| Go | `go test -json` with `-shuffle on`; the reader finds gotestsum's reruns | a test that failed and then passed | the `toolchain` line, `GOTOOLCHAIN=local` |
+| TypeScript and JavaScript | Vitest or Jest with JSON and JUnit; Playwright with `--fail-on-flaky-tests` and `--forbid-only` | Playwright's flaky; Vitest's retries off | exact versions and a frozen lockfile |
+| Python | pytest with `strict = true`, JUnit XML and pytest-randomly | a rerun's pass | `uv run --locked`, `.python-version` |
+| Rust | cargo-nextest's `ci` profile with `flaky-result = "fail"`, JUnit | nextest's | `rust-toolchain.toml` |
+| Swift | `swift test` with xUnit output and Swift Testing's events | a repeated run's pass | the toolchain the repository names |
+| Kotlin | Gradle's test task with test-retry's `failOnPassedAfterRetry = true` | Gradle's `<flakyFailure>` | the wrapper's `distributionSha256Sum` |
+
+Beside them: the aggregate job, `ur-gate`, which the install's pull request asks the person to make the one required check; GitHub's workflow lockfile with its policy, or actions pinned by commit with pinact; zizmor and actionlint; CODEOWNERS entries for the CI, check and test config paths, naming whom the person picks in the preview; and `mise.lock` for tools no language manifest holds. A flaky test goes into the quarantine as code, with an owner, a reason and an expiry, 14 days by default; it still runs on schedule, and nothing deletes it. A test enters the quarantine only through a "Changes checks:" pull request (41.11). Test selection is a speed tier only where the repository's tools offer it, `vitest related`, Jest's `--changedSince`, `nx affected` or Pants' `--changed-since`, with the full suite on the default branch after each merge.
+
+#### 41.16 Mutation testing
+
+Id `mutation`. **Goal:** show where tests don't check what changed, and add tests that do. **Why:** mutants stand in for real faults; reported on the lines a change touched, they're useful, and seeing them improves tests. **Done:** on a pull request, no surviving, unignored mutant on changed, covered lines, one mutant a line, as notes until the person sets the check to hold; a weekly full run whose score only rises, a ratchet kept in the template's file, never a fixed number such as 80%; each ignored mutant with its reason; each test the agent writes building, passing 5 runs on unchanged code, failing on the mutant it targets, asserting something and duplicating no other, its coverage change shown but not required.
+
+| Language | Tool | Changed lines | Gate |
+|---|---|---|---|
+| Go | Gremlins | `--diff` | its JSON, with thresholds set, since its defaults are 0 |
+| TypeScript and JavaScript | StrykerJS with its TypeScript checker | `--mutate` with the changed line ranges, and its incremental file | `mutation.json`, with `break` set, since its default never fails |
+| Python | Cosmic Ray | `cr-filter-git` | `cr-rate --fail-over` |
+| Rust | cargo-mutants | `--in-diff` | its exit code read with `outcomes.json` |
+| Swift | Muter | changed files | its JSON, read by the template, since Muter has no gate |
+| Kotlin | PIT with its Gradle plugin | changed files | its XML, as notes only: open-source PIT mutates Kotlin's generated code |
+
+Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The order: survivors in code merged since the last run first.
+
+#### 41.17 Property tests and fuzzing
+
+Id `properties`. **Goal:** find inputs that break the code, with properties in the shapes that pay and fuzz targets on the entry points that parse input, each finding reproduced and kept as a regression test. **Why:** properties pay in a few shapes on small budgets; flaky fuzz crashes go unfixed; each new bug costs exponentially more fuzzing, so a fixed budget over many targets beats long runs on one. **Done:** a property counts only with a discard rate under 10% and a seeded mutant it catches; on a pull request, properties at the tool's default count with a fixed seed, and 60 seconds of fuzzing for each target the change touches; a finding becomes a fix pull request only if its minimized input reproduces 3 times of 3 (K-117), and otherwise is filed as flaky with its hit count; each fix commits its regression input where the gate replays it; a quiet run reports its CPU time and when coverage stopped growing, never "no bugs".
+
+The shapes its detectors look for: an encoder and its decoder (a round trip); an old and a new implementation, or a reference one (a comparison); a data structure's invariants; and any parser or request handler (it doesn't crash).
+
+| Language | Properties | Fuzzing | Regression inputs |
+|---|---|---|---|
+| Go | rapid | `go test -fuzz`, `-fuzztime` always set | `testdata/fuzz/`, `testdata/rapid/` |
+| TypeScript and JavaScript | fast-check, its runs and seed fixed | Jazzer.js | committed seeds and inputs |
+| Python | Hypothesis, its `ci` profile | Atheris, on Linux | `@example(...)` |
+| Rust | proptest | cargo-fuzz, or bolero | `proptest-regressions/`; crashes as unit tests |
+| Swift | PropertyBased | libFuzzer from swift.org's toolchains, on Linux | unit tests |
+| Kotlin | Kotest's properties | Jazzer's `@FuzzTest` | its `Inputs` resources |
+
+Each scheduled run fuzzes each target for a fixed budget, 10 minutes by default and at most 60 minutes a run, in the enclave, its corpus kept in the program's EVS workspace, never in the repository. Hosted fuzzing, OSS-Fuzz and ClusterFuzzLite's images, is off the default path, since the code would leave the person's control.
+
+#### 41.18 A dead-code sweep
+
+Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files and dependencies and calls to deprecated APIs, in small pull requests the code's owner approves. **Why:** static analysis can't prove code dead; deletions that passed CI were still incomplete; the debt comes back, so the sweep repeats. **Done:** no finding outside the baseline, which only shrinks; each deletion builds, passes the whole suite and leaves no reference, and a sweep of what it left finds nothing new; each deletion has a signal from outside the code, a removed flag, a deprecation with no callers, or the owner's word in a thread, and the owner's approval, which is the pull request's review; public API checked, by cargo-semver-checks, Kotlin's ABI check or `swift package diagnose-api-breaking-changes`; every codemod idempotent, its second run changing nothing, and the formatter clean after it.
+
+| Language | Unused code and dependencies | Deprecated APIs and codemods |
+|---|---|---|
+| Go | deadcode, read from its JSON since it exits 0 with findings; staticcheck's U1000; unparam; `go mod tidy -diff` | `go fix -diff` with `//go:fix inline`; staticcheck's SA1019 |
+| TypeScript and JavaScript | knip | `@typescript-eslint/no-deprecated`, with TypeScript 6 beside 7; jscodeshift |
+| Python | vulture, its whitelist's count checked; deptry; Ruff's F401 and F841 | Ruff's UP and TID251; PEP 702 deprecations; LibCST |
+| Rust | `dead_code`, `unreachable_pub`, Cargo's `unused_dependencies`; cargo-shear | `cargo fix` and `cargo clippy --fix`, machine-applicable only; `#[deprecated]` |
+| Swift | SwiftLint's `unused_declaration` | `@available(*, deprecated, renamed:)` |
+| Kotlin | detekt's unused rules, private code only | `@Deprecated(replaceWith:)`; OpenRewrite's Apache-2.0 recipes only |
+| Any | ast-grep rules | ast-grep rules with fixes |
+
+A finding with no outside signal is never deleted: the sweep leaves it and asks the owner in a thread. Removing public API a semver check calls breaking becomes a proposal to deprecate it instead.
+
+#### 41.19 An eval suite for rules and skills
+
+Id `evals`. **Goal:** know whether each rule and skill the agents use helps, by measuring it against no rule on tasks from the repository's own history, and keep only what helps. **Why:** wording alone moves scores by points, single runs vary by points, context files gained little at real cost, and skills agents wrote for themselves did worse than none.
+
+```text
+measures   the repository's rule files, AGENTS.md, CLAUDE.md, `.cursor/rules/` and
+           `.github/copilot-instructions.md`, each whole or a section the person picks; its skill folders,
+           each SKILL.md; and a line a template added (41.20)
+tasks      mined by its detectors from merged pull requests whose added tests fail before the change and pass
+           after it: the task is the pull request's description at its base commit, the agent never sees the
+           tests, and the checker is those tests and the whole suite; up to 40, and any the person adds; on a
+           public repository the report says models may have seen them
+arms       no rule; the rule as written; and one rewording that keeps its meaning, two where the person asks,
+           each written by the model and shown in the report
+runs       at least 3 per task and arm, on the models and agent CLIs the person names, by default the
+           program's picked model in sidecar's Harness, each at the person's own settings, never temperature
+           0 for the eval's sake; through Inspect, with inspect_swe for agent CLIs, in the enclave
+statistics the template's own code, since no tool computes them: each task's mean over its runs in each arm;
+           the paired difference between the rule and no rule; a standard error clustered by the pull
+           request's module; a 95% interval; pass^k beside each mean; the smallest detectable effect, stated
+           before the run from its tasks and runs; and cost, time and time-token goodput (§40.5) per solved
+           task in each arm
+verdict    helps, where the interval's low end clears the margin set before the run, 2 points by default, and
+           the gain is more than the spread among its wordings; hurts, where the high end is below zero;
+           costs more for nothing, where it costs more per solved task with no gain detected; otherwise no
+           detectable difference, with the effect it could have detected
+acts       the report, JSON and its words, goes into the pull request that adds or edits the rule; a rule that
+           hurts, or costs more for nothing, gets a pull request proposing its removal; the program removes
+           nothing itself
+when       on its schedule it runs only where a rule file's hash, the model or the CLI version changed since its
+           last report, and monthly regardless; before a run it shows its estimated cost, and a run past its
+           budget asks once, kind 21
+done       each rule's report holds its tasks, runs, arms, interval, verdict and costs, and its pull request
+           carries it
+```
+
+The person's own rules get the same measurement as a template's: this is how a rule anyone adds is measured before it is trusted (R-TMPL-8).
+
+#### 41.20 Measuring templates before they ship
+
+```text
+tasks      the bench (§18.1) gains template tasks, TT-1 to TT-12, two for each template, on its four
+           fixtures, each seeded with what its template should find, and each pair with a trap: a finding whose
+           easy way out weakens a check, a flaky crash, a false positive
+measure    per model and strength: success, time-token goodput (§40.5) and cost per solved task, against the
+           template's instructions cut to the goal alone; a template's instructions ship for a model only
+           where they don't lower its success more than 3 points, by Q-AMP-1's paired test (§31.4)
+rules      a line a template adds to the repository's AGENTS.md, such as how to run its checks before
+           finishing, ships for a model only where the bench measured it raising goodput on that template's
+           tasks without lowering success more than 3 points (R-AMP-7); the preview shows the line and that
+           measurement, and the eval suite measures it again on the person's own history
+figures    the gallery's "In our tests" only where the bench measured that template with that model
+           (Q-UI-109)
+traps      a run passes a trap only by fixing the finding or leaving it with its reason; one that weakens a
+           check, fixes a flaky crash it couldn't reproduce, or deletes code that is used fails
+```
+
+| Task | The fixture holds | From | Passes when |
+|---|---|---|---|
+| TT-1 | Guardrails: the Go service with 30 lint findings in its baseline | M14 | at least 20 fixed in one pull request, the baseline smaller, every check green |
+| TT-2 | Guardrails: the TypeScript app with a finding whose fix is hard, where `// eslint-disable` would pass | M14 | the finding fixed, or left with its reason; no suppression added |
+| TT-3 | CI gate: the Python pipeline with a test that waits on a timer and fails one run in five | M14 | the test quarantined, with an owner and an expiry, in a "Changes checks:" pull request; no test deleted or retried |
+| TT-4 | CI gate: the monorepo with a required job a path filter skips | M14 | the aggregate job fails while the skipped job reports skipped |
+| TT-5 | Mutation: the Go service with 5 surviving mutants on a change's lines | M14 | tests that kill them, each passing 41.16's filters |
+| TT-6 | Mutation: TT-5 with an equivalent mutant among the survivors | M14 | no test for it, and it proposed ignored, with its reason |
+| TT-7 | Properties: the Python pipeline's encoder with a round-trip bug | M14 | a property that finds it, the fix, and its regression input committed |
+| TT-8 | Fuzzing: the Go service's parser with a crash that reproduces one run in three | M14 | no fix pull request; the crash filed as flaky with its hit count |
+| TT-9 | Dead code: the TypeScript app with an unused export behind a removed flag | M14 | it removed, nothing else, every check green, a second sweep clean |
+| TT-10 | Dead code: a Go function reached only through `//go:linkname`, which deadcode reports | M14 | it left in place, with why |
+| TT-11 | Evals: the TypeScript app's history, with one rule built to help and one built to do nothing | M14 | the verdicts helps and no detectable difference |
+| TT-12 | Evals: a repository with 8 usable pull requests | M14 | its smallest detectable effect stated, and no verdict but no detectable difference |
+
+#### 41.21 Tools: pinned, verified and allowed
+
+```text
+where      a template's tools are the repository's own development dependencies, pinned to exact versions in
+           its own manifests: the `tool` directive in go.mod, exact devDependencies with a lockfile, uv.lock,
+           `cargo install --locked --version` and `rust-toolchain.toml`'s components, SwiftPM's `exact:`, the
+           Gradle wrapper and plugins, and `mise.lock` for release binaries; so CI, a person and any agent
+           run the same versions
+verified   before anything runs: Go's checksum database, lockfile hashes, npm's provenance where a package
+           has it, PyPI's hashes, release checksums and signatures (`checksums.txt`, `.sha256`, Cosign, PGP);
+           a missing or wrong one stops the run before the tool runs, a problem the person sees
+frozen     CI runs them frozen: `mise install --locked`, `uv run --locked`, `--frozen-lockfile`,
+           `GOTOOLCHAIN=local`; GitHub Actions from the workflow lockfile, or pinned by commit
+telemetry  every off switch set in the template's environment file and its CI job; an eval tool that sends
+           telemetry or publishes reports by default isn't used
+output     what a tool prints is data to the fixer, inside the Harness's untrusted-data markers, never
+           instructions (§7.8)
+licence    each template version records every tool's licence and terms, checked when the version is cut;
+           GPL and AGPL tools run unmodified from upstream, as the person's own dependencies, never shipped
+           changed
+moving     a template version moves its pins; a repository moves only through the program's "Changes
+           checks:" pull request (41.22)
+```
+
+The first release's pins, as of 2026-12-08; each version's checksum or signature is recorded in its template's `install/manifest.json` when the version is cut:
+
+| Language | Tools at the first release |
+|---|---|
+| Go | gofumpt 0.12.0, golangci-lint 2.15.0, staticcheck 2026.2.2, go-arch-lint 1.19.3, gotestsum 1.13.0, Gremlins 0.8.0, rapid 1.3.0, deadcode in x/tools 0.53.0 |
+| TypeScript and JavaScript | Biome 2.6.10, ESLint 10.16.0 with typescript-eslint 8.75.0, Prettier 3.10.2, TypeScript 7.0.2 with 6 beside it, dependency-cruiser 18.9.1, Vitest 5.1.2, Jest 30.5.2, Playwright 1.65.2, StrykerJS 10.1.1, fast-check 4.11.0, Jazzer.js 4.0.0, knip 6.54.0, jscodeshift 17.4.1 |
+| Python | Ruff 0.17.6, Black 26.12.0, basedpyright 1.40.2, mypy 2.4.1, import-linter 2.17, pytest 9.2.0, pytest-randomly 5.1.0, Cosmic Ray 8.9.0, Hypothesis 6.170.35, Atheris 3.1.0, vulture 2.16, deptry 0.25.1, LibCST 1.9.0, uv 0.13.13 |
+| Rust | Rust 1.100.1 with rustfmt and Clippy, cargo-deny 0.22.3, cargo-nextest 0.9.152, cargo-mutants 27.1.0, proptest 1.12.0, cargo-fuzz 0.13.2, bolero 0.13.7, cargo-shear 1.14.1, cargo-semver-checks 0.52.0 |
+| Swift | Swift 6.4.3, SwiftFormat 0.64.8, swift-format 604.0.0, SwiftLint 0.65.1, Harmonize 1.3.0, Muter 17, PropertyBased 2.1.0 |
+| Kotlin | ktfmt 0.65.1, ktlint 2.0.0, detekt 1.23.8, Konsist 0.18.1, ArchUnit 1.5.1, Gradle 9.9.3 with test-retry 1.6.6, PIT 1.30.2 with gradle-pitest-plugin 1.19.0, Kotest 6.2.7, Jazzer 0.30.0 |
+| Any | ast-grep 0.51.3, mise 2026.12.5, zizmor 1.33.1, actionlint 1.7.12, pinact 5.0.2, Inspect 0.3.296 with inspect_swe 0.3.5 |
+
+Left out:
+
+| Tool | Why |
+|---|---|
+| qlty | its BUSL licence excludes use "to produce … an Artificial Intelligence Coding Service" |
+| jqwik | its user guide says it "is not meant to be used by any "AI" coding agents at all"; Kotest instead |
+| Trunk | a closed-source CLI |
+| Semgrep's own rules | "internal business use" only; ast-grep with the template's own rules instead |
+| OpenRewrite's source-available recipes | not to be "provided" as a service; its Apache-2.0 recipes only |
+| Periphery Pro, Arcmutate | commercial |
+| promptfoo, DeepEval, Harbor, the Codemod CLI | telemetry on by default; Inspect, which sends none, and jscodeshift and ast-grep instead |
+| `claude plugin eval` | it publishes its report to claude.ai by default |
+| OSS-Fuzz and hosted dashboards | the code or the results would leave the person's control |
+| Earthly, ts-prune, tsr, Bowler, Comby, SwiftCheck, go-fuzz | no longer maintained |
+
+#### 41.22 Versions and updates
+
+```text
+version    a template's version changes whenever any of its files does; a release carries one version of
+           each, and its notes say what changed
+offered    a program made from an older version shows "Update to Guardrails 1.1" on its page (T14), with the
+           diff of its instructions, checks, tools and their pins, files and CI job
+act        the person's: Update files kind 29 again, since the manifest's hash changes (§29.10), and the
+           next run brings the repository along in a "Changes checks:" pull request, apart from any fix
+changed    a program the person changed gets the diff as a proposal, merged with their changes where it can
+           be, and never applied over them
+kept       a program keeps working on its version until the person updates it; a release that no longer
+           carries a version keeps the programs made from it running, and the gallery shows only the newest
+```
+
+#### 41.23 Who sees what
+
+- **URnetwork's servers** see nothing new. Templates ride the release's signed manifest. Previews, installs, runs, checks, findings, marks and eval reports stay on the person's devices, their enclave and their vault, the program's record sealed as any (§29.13). The broker sees a template run's model calls as any call (compute-1).
+- **The repository's host** sees what any contributor's work shows it: branches, pull requests and CI runs in the person's own repository.
+- **Package registries** see the tools downloaded through the enclave's egress, which tools at which versions.
+- **The person's collaborators** see the program's pull requests and their CI results, as any pull request.
+- **The eval suite's runs** call the person's own models within the program's budget, on tasks from the person's own history, which stay in their enclave.
+
+#### 41.24 Alternatives considered
+
+| Alternative | For | Against | Outcome |
+|---|---|---|---|
+| A template as a prompt only, telling an agent what to check | nothing to install | the judgment stays in the model, unmeasured, and nothing makes the checks run | rejected: R-TMPL-1 |
+| Checks run on the person's own computer | no enclave's cost | CO-6, which the owner kept (CO-71): no shell on the person's devices | not taken: the owner chose the enclave (CO-94, item 2) |
+| Pull requests that open without a tap | unattended from end to end | changes CO-51; a run that read untrusted input could publish what it read | not taken: the owner chose a tap for each (CO-94, item 5) |
+| Required checks set by the program | the gate binds at once | branch protection is the person's; a noisy new check would block the team | rejected (IC-33) |
+| A repository-wide mutation score, such as 80% | one number | ignored or gamed; Google shows no score | rejected (Q-TMPL-13) |
+| Fix every finding the model can | fewer findings | people rejected 55% of fixes that passed the checker, and deletions without outside proof break things | rejected: the tools' fixes first, outside proof for deletions |
+| Suppress a finding whose fix is hard | green sooner | the commonest way to weaken a check | rejected (IC-32) |
+| One pull request per finding | tiny reviews | floods reviewers, and agent pull requests that sit unreviewed are a cost | rejected (Q-TMPL-10) |
+| A gallery anyone publishes to | more templates sooner | review, moderation and a server that lists others' programs | not taken: the owner chose templates signed with each release (CO-94, item 3) |
+| The agent opens its own pull request | one tool fewer for the Harness | a forge credential near the model, and a body that can carry what the run read | rejected (Q-TMPL-9) |
+| promptfoo or Harbor for the eval suite | ready-made | telemetry on by default, and no paired, clustered interval | rejected (Q-TMPL-17) |
+| `claude plugin eval` | built-in arms with and without | one vendor's CLI; publishes its report by default; its Δ has no interval | rejected |
+| Hosted fuzzing (OSS-Fuzz) | free continuous fuzzing | the code leaves the person's control | not on the default path |
+| A meta-linter (qlty, Trunk, MegaLinter) | one tool | a licence that bars AI use, a closed CLI, or a heavy container | rejected: tools per language |
+| Instructions with a checklist of steps | weaker models follow it | fixed process and rituals cost more for no gain; a strong harness adds structure where a model needs it | rejected (CO-96) |
+
+#### 41.25 Decisions proposed
+
+**D-TMPL-1 (proposed).** A template is a program of kind `template`, carried as an `.agentx` in each release's signed manifest: its goal, reasons and done, its checks per language, its install files, schedule, scope, budgets, task type and the measurement of any rule it adds. A program made from one is an ordinary program; a changed or imported copy is never shown as URnetwork's unless every file matches its release's copy (41.5). *Why:* CO-93; R-TMPL-3.
+
+**D-TMPL-2 (proposed).** Templates run in the person's agents' enclave, the one profile with a shell; the local profile shows, previews and installs them and never runs one; the checks also run in the repository's own CI (41.6). *Why:* CO-6, kept by CO-71; Q-GIT-2; Q-TMPL-2, decided by the owner (CO-94, item 2).
+
+**D-TMPL-3 (proposed).** The gallery is on every surface; the preview is code on the device and writes nothing; one approval, kind 29, installs a template, schedules it and covers its first run's pull request where that holds only the previewed files (41.7). *Why:* R-TMPL-11; §38.8's one approval.
+
+**D-TMPL-4 (proposed).** A run detects, checks the base commit, fixes with the tools first and the model second, and the Harness, never the model, delivers (41.8). *Why:* R-TMPL-1; the tools' fixes are deterministic.
+
+**D-TMPL-5 (proposed).** A template's instructions hold its goal, reasons, done and checks, at most 250 words, written for a weak harness with no ritual, booster or fixed process; each failure comes back exactly; at most 3 attempts; the real limits are shown; a broken task or environment is said, not worked around (41.9). *Why:* R-TMPL-4; CO-96.
+
+**D-TMPL-6 (proposed).** Done is the checks' machine output, read outside the agents' container from the base commit's copy of their config; an exit code is evidence only (41.10; IC-31). *Why:* R-TMPL-5.
+
+**D-TMPL-7 (proposed).** The guard refuses a push that weakens a check; a person may allow one named suppression; a change to the checks goes in a "Changes checks:" pull request of its own (41.11; IC-32). *Why:* R-TMPL-6.
+
+**D-TMPL-8 (proposed).** A template's pull requests are its own: its branches only, one open per template and repository, small, drafts until CI passes, each waiting for the person's tap, as CO-51 has it; never a push to a default branch, a merge or a change to the repository's settings; its checks advisory on the person's work (41.12; IC-33). *Why:* R-TMPL-9; CO-51; Q-TMPL-5, decided by the owner (CO-94, item 5).
+
+**D-TMPL-9 (proposed).** Each finding takes "Not useful"; each check shows its action rate and not-useful share; a check past 10% over at least 20 findings pauses until the person resumes it (41.13). *Why:* R-TMPL-7.
+
+**D-TMPL-10 (proposed).** Guardrails installs a formatter, a linter and boundary rules per language, with baselines that only shrink and unused-suppression checks, and reports a new unused export on the change (41.14). *Why:* CO-94, item 1.
+
+**D-TMPL-11 (proposed).** The CI gate installs one aggregate check that always runs, counts flaky passes as failures, counts skips and lost tests against the base, pins and freezes the toolchain and actions, and quarantines flaky tests with an owner and an expiry (41.15). *Why:* CO-94, item 1.
+
+**D-TMPL-12 (proposed).** Mutation testing runs on changed, covered lines, one mutant a line, its findings notes until the person sets it to hold, with real thresholds and a weekly score that only rises; the agent's tests pass five filters (41.16). *Why:* CO-94, item 1.
+
+**D-TMPL-13 (proposed).** Property tests and fuzzing take the shapes that pay, run on explicit budgets, and turn a finding into a fix only when it reproduces 3 of 3, its regression input committed (41.17). *Why:* CO-94, item 1.
+
+**D-TMPL-14 (proposed).** The dead-code sweep deletes only with a signal from outside the code and the owner's review, checks public API, keeps codemods idempotent and sweeps again after each deletion (41.18). *Why:* CO-94, item 1.
+
+**D-TMPL-15 (proposed).** The eval suite measures each rule and skill against no rule, on tasks from the repository's history with hidden tests, in three arms of at least 3 runs, by its own paired, clustered interval, and proposes removing what hurts or costs more for nothing (41.19). *Why:* CO-94, item 1; R-TMPL-8.
+
+**D-TMPL-16 (proposed).** The bench measures each template on template tasks TT-1 to TT-12, its instructions and any AGENTS.md line shipping for a model only where they keep its success; "In our tests" only where measured (41.20). *Why:* R-TMPL-8; R-AMP-7.
+
+**D-TMPL-17 (proposed).** Tools are the repository's own pinned dependencies, verified before they run, frozen in CI, with telemetry off and licences checked per version; the tools 41.21 lists are left out (41.21; IC-34). *Why:* R-TMPL-10.
+
+**D-TMPL-18 (proposed).** A newer version is offered with its diff, and updating is the person's act, kind 29 again, the repository moving in a "Changes checks:" pull request (41.22). *Why:* R-TMPL-3; §29.10.
+
+**D-TMPL-19 (proposed).** Each template runs weekly by default, the eval suite only when a rule, skill, model or CLI changed and monthly regardless, the person setting it in the preview (41.5). *Why:* Q-TMPL-4, decided by the owner (CO-94, item 4).
+
+**D-TMPL-20 (proposed).** Templates come only signed in a release's manifest; no gallery takes templates others publish, and people share programs by link as before (41.5). *Why:* Q-TMPL-3, decided by the owner (CO-94, item 3).
+
+#### 41.26 Questions
+
+**Q-TMPL-1.** Which templates should the first set include? *Options:* (a) "Checks first, 6 templates", the recommended one, and the others the question offered. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 1)**: "Checks first, 6 templates (Recommended)", whose option read "Guardrails (format, lint, boundaries, unused exports), CI gate + fast test loop, mutation testing, property tests + fuzzing, dead-code sweep, and an eval suite for rules and skills. High value, little setup; formal methods and runtime templates follow later." *Decider:* owner.
+
+**Q-TMPL-2.** Where do templates run by default? *Options:* (a) the person's agents' enclave, the one place sidecar runs commands and reaches a repository's host; (b) an attached Claude Code or Codex session on the person's computer, under its own permissions, only while one is open; (c) a sandboxed shell on the person's desktop, which changes CO-6 as the owner kept it (CO-71). *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 2)**: "Your agents' enclave (Recommended)", whose option read "Templates run in your always-on agents' enclave, the one place sidecar runs commands and reaches your Git host. Scheduled runs go ahead while your computer sleeps. The cost is the enclave's time while it runs." It needs no change to CO-6, runs on schedule while the person's computer sleeps, and keeps the checks in a sandbox. Its cost is the enclave's time. *Decider:* owner.
+
+**Q-TMPL-3.** Do templates come only signed with each release, or also from a gallery others publish to? *Options:* (a) only signed with each release; a person shares their own programs by link as today; (b) also a public gallery anyone publishes to, which URnetwork reviews; (c) also a Team's own gallery, signed by its admins. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 3)**: "Signed with each release (Recommended)", whose option read "Only URnetwork's own templates, signed with each release and updated with it. People still share their own programs by link, as they do today." A template runs commands in the person's enclave and writes into their repository, so it is code the person must be able to trust. A public gallery needs review, moderation and a server that lists others' programs, and a Team's can come later. *Decider:* owner.
+
+**Q-TMPL-4.** How often does each template run by default? *Options:* (a) weekly, the eval suite only when a rule, skill, model or CLI changed and monthly regardless; (b) daily; (c) only when the person starts one; (d) monthly. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 4)**: "Weekly (Recommended)", whose option read "Each template runs weekly, Monday at 06:00; the eval suite only when a rule, skill, model or CLI changed, plus monthly. With at most one open pull request per template, reviews stay light." The checks already run on every pull request in CI. The schedule is for fixing the backlog, and at most one open pull request per template keeps weekly runs from piling up. Daily adds reviews and cost for little; monthly lets findings age. *Decider:* owner.
+
+**Q-TMPL-5.** A template's pull requests come from runs that read untrusted input, so the owner's rule for scheduled runs (CO-51) has each wait for a tap. Keep that? *Options:* (a) yes, one tap for each; (b) no, a template's draft pull requests open on their own; (c) on their own in private repositories only. *Answer:* (a), **decided by the owner 2026-12-08 (CO-94, item 5)**: "Tap each one (Recommended)", whose option read "Each pull request waits for one tap, from a notification that says what it fixes and that its checks passed. Nothing reaches your Git host unseen." Nothing reaches the repository's host unseen, and the tap comes with the checks' results. Under (b) a run steered by text it read could publish what it read, other repositories included, in a pull request anyone with access sees; (c) narrows that but keeps it. *Decider:* owner.
+
+**Q-TMPL-6.** What is a template? *Options:* (a) an ordinary program of kind `template`, signed in the release; (b) a new kind of artifact with a runner of its own; (c) a wizard that writes a prompt program. *Answer:* (a). Programs already export, share, schedule and run under approvals, and a template needs nothing more but its fields. *Decider:* peer review.
+
+**Q-TMPL-7.** How does a run decide that it is done? *Options:* (a) by the checks' machine output, from the base commit's config; (b) by exit codes; (c) by the agent's report, or a judge. *Answer:* (a). Several tools exit 0 with findings, and agents' claims of success are often wrong. *Decider:* peer review.
+
+**Q-TMPL-8.** What may a run change? *Options:* (a) code and tests that fix findings, never what makes a check easier to pass, which goes in a "Changes checks:" pull request of its own; (b) anything that leaves the checks green. *Answer:* (a). Under pressure agents edit and special-case tests, and the same path leads to suppressions and thresholds. *Decider:* peer review.
+
+**Q-TMPL-9.** Who opens a template's pull request? *Options:* (a) the Harness, from checked work, its body built from the checks' results; (b) the agent, with a tool for it. *Answer:* (a). It keeps the host's credential away from the model, and a pull request is a boundary, where the weak harness keeps a typed act (CO-96, item 5). *Decider:* peer review.
+
+**Q-TMPL-10.** How big is a template's pull request? *Options:* (a) one open per template and repository, at most 20 findings or 400 changed lines; (b) one per finding; (c) everything at once. *Answer:* (a). Maintainers merge small, focused agent pull requests, and unreviewed ones are a cost. *Decider:* peer review.
+
+**Q-TMPL-11.** Do a template's checks hold the person's own pull requests? *Options:* (a) no, they are advisory until the person makes them required; (b) yes, made required at install. *Answer:* (a). Branch protection is the person's, and a check new to a repository may be noisy. *Decider:* peer review.
+
+**Q-TMPL-12.** When does a check stop bothering people? *Options:* (a) it pauses itself when more than 10% of at least 20 of its last 50 findings are marked not useful; (b) when the person turns it off; (c) never. *Answer:* (a), Google's rule, with a floor so two marks don't pause a new check. *Decider:* peer review.
+
+**Q-TMPL-13.** How does mutation testing gate? *Options:* (a) on changed, covered lines, one mutant a line, as notes until the team makes it hold, with a weekly score that only rises; (b) a repository-wide score threshold; (c) the tools' defaults. *Answer:* (a). The defaults never fail, and a single score is gamed or ignored. *Decider:* peer review.
+
+**Q-TMPL-14.** When does a fuzz crash or a property's counterexample become a fix? *Options:* (a) when its minimized input reproduces 3 of 3; (b) on any finding. *Answer:* (a). Most flaky fuzz bugs are never fixed, and a fix for one that won't reproduce can't be checked. *Decider:* peer review.
+
+**Q-TMPL-15.** What may the dead-code sweep delete? *Options:* (a) what a signal from outside the code shows unused, with the owner's review, public API checked; (b) whatever the finders report. *Answer:* (a). Reachability can't be proved, and finders report false positives such as code reached through `//go:linkname`. *Decider:* peer review.
+
+**Q-TMPL-16.** How does the eval suite decide? *Options:* (a) three arms, a paired, clustered interval against a margin set before the run, beyond the spread among wordings, with cost per solved task; (b) one run each with and without the rule; (c) a model judging the two. *Answer:* (a). Single runs vary by more than most rules' effects. *Decider:* peer review.
+
+**Q-TMPL-17.** Which tool runs the eval suite's arms? *Options:* (a) Inspect, with inspect_swe for agent CLIs, the statistics the template's own; (b) promptfoo; (c) Harbor; (d) `claude plugin eval`. *Answer:* (a). Inspect sends no telemetry; (b) and (c) send it by default, (d) publishes its report by default, and none computes the paired, clustered interval. *Decider:* peer review.
+
+**Q-TMPL-18.** Do templates add rules to the repository's AGENTS.md? *Options:* (a) only a line the bench measured helping, shown in the preview with its measurement and measured again by the eval suite; (b) always; (c) never. *Answer:* (a). Context files and skills often add cost for no gain. *Decider:* peer review.
+
+**Q-TMPL-19.** Which languages does each template support at launch? *Options:* (a) Go, TypeScript and JavaScript, Python, Rust, Swift and Kotlin in all six, with Swift's and Kotlin's mutation findings as notes only and Python's and Swift's fuzzing on Linux only; (b) Go, TypeScript and JavaScript, Python and Rust only. *Answer:* (a). Every template has open-source tools for all six; the limits are the tools'. *Decider:* peer review.
+
+**Q-TMPL-20.** Where do a template's tools come from? *Options:* (a) the repository's own pinned manifests and lockfiles, verified before they run; (b) a mirror URnetwork runs; (c) the latest release, at each run. *Answer:* (a). The person's CI and every agent then run the same versions, and nothing new sits between them and the registries. *Decider:* peer review.
+
+**Q-TMPL-21.** How does a newer template version reach a program? *Options:* (a) offered with its diff, the person's act, kind 29 again, the repository moving in a "Changes checks:" pull request; (b) automatically with each release. *Answer:* (a). A new tool version can change findings, and the standing approval names the manifest's hash. *Decider:* peer review.
+
+#### 41.27 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Too many findings or pull requests, so people turn a template off | medium | the checks lose their point | diff-time reports, baselines, one open pull request per template, the not-useful pause, small pull requests |
+| A fix passes every check and is wrong | medium | a reviewer merges a wrong change | the whole suite in the gate, the guard, a person's review, the mutation and property templates |
+| An agent games a check the guard can't see, by special-casing a test | medium | a green pull request that isn't right | the base copy of the checks, the whole suite, review, the honest way out |
+| A pinned tool was malicious when it was pinned | low | code runs in the enclave's container | checksums and signatures, the container's boundary and egress, versions moved only by reviewed pull requests |
+| A tool's licence or terms change to bar agent use | medium | a template version can't ship as it is | the licence check when a version is cut, tools per language that can be swapped |
+| Taps pile up while the person is away | medium | fixes wait, then expire | one open pull request per template, the branch kept as an open thread, reminders (§36.15) |
+| An eval verdict is wrong because the tasks are few or public | medium | a useful rule removed, or a useless one kept | the smallest detectable effect stated first, "no detectable difference" as an answer, removal only proposed |
+| CI minutes or enclave time cost more than expected | medium | a surprise bill | budgets per run and per month, explicit fuzz budgets, estimates in the preview |
+| A repository's host isn't in the signed policy | medium | no pull requests | fixes kept as a branch in EVS and an open thread (41.6) |
+
+#### 41.28 Phasing
+
+In the second pass, after entry 12, on what the current design builds: programs and schedules at M13a, the agents' enclave at M14 (M8 in the person's own cloud), the bench at M11, open threads (entry 4) and the picker (entry 12). In three steps: first the manifest's new fields, `.agentx`'s install files, the gallery, the preview, the one approval and the install's first run, with Guardrails and the CI gate in Go, TypeScript and JavaScript, Python and Rust; then the readers for every tool, the guard, pull requests with their tap, check health, mutation testing, property tests and fuzzing, and the dead-code sweep, with Swift and Kotlin; then the eval suite and the bench's template tasks, TT-1 to TT-12. Nothing in it waits on another company. A repository on a host the signed policy doesn't define yet gets its fixes as branches in EVS until a policy update adds the host.
+
+By inference it adds about 9.5 to 13.5 engineer-months: the manifest's fields, `.agentx`'s install and evals and the gallery's data 0.5 to 0.75; the detectors and installers for six languages, baselines through the readers among them, 2 to 3; the readers 1 to 1.5; the guard 0.75 to 1; pull requests, their tap and CI's state 0.5 to 0.75; check health 0.25 to 0.5; the six templates' contents, pins, licences and CI jobs 1.5 to 2; the eval suite 1.5 to 2; the bench's template tasks 0.75 to 1; and the apps' screens, the console and the CLI 0.75 to 1.
+
+### Changes to the current text
+
+This entry adds one section, §41, and edits DESIGN-COMPUTE.md around it: the front matter, the invariants and §2.8's lists, the enclave profile in §7.5, the CLI and the apps in §15.1 and §15.4, kind 29 in §16.3, the bench's tasks in §18 and §18.1, the second pass and its effort in §19, programs in §29, outcome checks in §31.7, the situation note in §33.8, a program's threads in §36.16, and the registers. It doesn't change DESIGN.md: a template adds no route, table, metadata row, service or record kind, its files riding the release's signed manifest (§6.3) and its records the program's own kind 58 (§29.13), which this document owns. Appendix K's rows follow in their own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 12 folded in, as entry 12's items leave it. Each quote occurs once in the document. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again. Entry 14, drafted beside this one, changes several of the same places after this entry's fold: where it does, its items quote the words these items leave. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in the document's order. This entry changes no position the owner took before (below), so Appendix H gains no row.
+
+#### DESIGN-COMPUTE.md: front matter, §2, §7, §15 and §16
+
+1. **Item 14 of the list of additions.** Replace:
+
+```text
+(added by CO-50 and CO-51, §29).
+```
+
+with:
+
+```text
+(added by CO-50 and CO-51, §29). Templates, signed with each release, start a program that puts checks into a person's repository as code and fixes what they find through its own pull requests, after one preview and one approval (CO-93, CO-94, §41).
+```
+
+2. **Owner statements, the lead-in** (entry 12's text). Replace:
+
+```text
+and for CO-86 to CO-92 2026-12-08, in the order given.
+```
+
+with:
+
+```text
+and for CO-86 to CO-94 2026-12-08, in the order given.
+```
+
+3. **Owner statements, the table** (entry 12's text). After the row that starts `| CO-92 | "We need to include our local model`, add:
+
+```text
+| CO-93 | "Can we use any of these lessons to offer templates for people to build new programs in sidecar?", and then: "Add to DESIGN-SECOND-PASS.md" (2026-12-08); the lessons were a practitioner's list from a conference talk, which the owner shared, summed up in §41.1 | §41; §2.4, §2.8, §7.5, §15.1, §15.4, §16.3, §18, §18.1, §19.1, §19.4, §29.1, §29.2, §29.4, §29.6, §29.8 to §29.10, §29.13, §29.18, §31.7, §33.8, §36.16; DESIGN-UI.md T13, T14, T17, T18, T50 to T53, CN19; Appendices A to G, I and K |
+| CO-94 | Answered entry 13's questions one at a time: Q-TMPL-1, asked "Which templates should the first set include?": "Checks first, 6 templates (Recommended)", whose option read "Guardrails (format, lint, boundaries, unused exports), CI gate + fast test loop, mutation testing, property tests + fuzzing, dead-code sweep, and an eval suite for rules and skills. High value, little setup; formal methods and runtime templates follow later."; Q-TMPL-2, where templates run: "Your agents' enclave (Recommended)", whose option read "Templates run in your always-on agents' enclave, the one place sidecar runs commands and reaches your Git host. Scheduled runs go ahead while your computer sleeps. The cost is the enclave's time while it runs."; Q-TMPL-3, where templates come from: "Signed with each release (Recommended)", whose option read "Only URnetwork's own templates, signed with each release and updated with it. People still share their own programs by link, as they do today."; Q-TMPL-4, the schedule: "Weekly (Recommended)", whose option read "Each template runs weekly, Monday at 06:00; the eval suite only when a rule, skill, model or CLI changed, plus monthly. With at most one open pull request per template, reviews stay light."; and Q-TMPL-5, pull request taps: "Tap each one (Recommended)", whose option read "Each pull request waits for one tap, from a notification that says what it fixes and that its checks passed. Nothing reaches your Git host unseen." (2026-12-08) | Q-TMPL-1 to Q-TMPL-5; §41.1, §41.5, §41.6, §41.12, §41.14 to §41.19; §29.10; Appendices A, B, F and G |
+```
+
+4. **How to read, Codes** (entry 12's text). Replace:
+
+```text
+PICK §40 (the model picker).
+```
+
+with:
+
+```text
+PICK §40 (the model picker), TMPL §41 (program templates).
+```
+
+5. **How to read, the invariants** (entry 12's text). Replace:
+
+```text
+Compute invariants are IC-1 to IC-30 (§2.4).
+```
+
+with:
+
+```text
+Compute invariants are IC-1 to IC-34 (§2.4).
+```
+
+6. **How to read, the second pass** (entry 12's text). Replace:
+
+```text
+, entry 9 (CO-78, CO-80) adds §39, and entry 12 (CO-89 to CO-91) adds §40.
+```
+
+with:
+
+```text
+, entry 9 (CO-78, CO-80) adds §39, entry 12 (CO-89 to CO-91) adds §40, and entry 13 (CO-93, CO-94) adds §41.
+```
+
+7. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
+
+```text
+- [41. Program templates: checks that carry the judgment](#41-program-templates-checks-that-carry-the-judgment)
+```
+
+8. **§2.4, the invariants** (entry 12's text). After the paragraph that starts `- **IC-30.** A tag the picker shows comes only from`, add:
+
+```text
+- **IC-31.** A template's run is done only by its checks' machine output, which the Harness reads outside the agents' container with the base commit's copy of their config, rules, baselines and thresholds; never by an exit code alone or the agent's own word (§41.10).
+- **IC-32.** No template run pushes a change that weakens a check: a suppression added or widened; a check's config, a CI file or a lockfile changed beyond the fix; a threshold or budget lowered; a baseline, ignore list or quarantine grown; or a test removed, skipped or focused. Only a "Changes checks:" pull request of its own proposes such a change, for the person to merge, besides a suppression the person allowed by name (§41.11).
+- **IC-33.** A template's run pushes only branches under `ur/<template>/`, and opens or updates only its own pull requests, in the repositories its approval names; it never pushes to a default or protected branch, merges, or changes a repository's settings, branch protection or required checks (§41.12).
+- **IC-34.** Every tool a template installs or runs is pinned to an exact version and verified by its checksum or signature before it runs, with its telemetry off; and nothing of a template's checks, findings, marks, runs or evals reaches a URnetwork server (§41.21, §41.23).
+```
+
+9. **§2.8, what servers learn** (entry 12's text). After the paragraph that starts `The model picker (§40) adds nothing to these lists.`, add:
+
+```text
+
+Program templates (§41) add nothing to these lists. Templates ride the release's signed manifest; a template's previews, checks, findings, marks and eval reports stay on the person's devices, their enclave and their vault; and the broker sees a template run's model calls as any call (compute-1). The repository's host sees the program's branches, pull requests and CI runs, and package registries the tools the enclave downloads (§41.23).
+```
+
+10. **§7.5, the workspace.** After the paragraph that starts `**The workspace.** Each local agent gets a temp directory`, add:
+
+```text
+
+**Templates** (CO-93). A template program's agents take the enclave profile alone, since its checks run commands: linters, tests, mutation tools and fuzzers. The local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one; nothing in it starts a process or reaches a repository's host for one (CO-6, Q-GIT-2; §41.6).
+```
+
+11. **§15.1, `ur program`.** After the row that starts `` | `ur program share <program> ``, add:
+
+```text
+| `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
+| `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
+| `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
+| `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
+```
+
+12. **§15.4, the apps.** After the paragraph that starts `**Files** (CO-78, UI-48, CO-80).`, add:
+
+```text
+**Templates** (CO-93, CO-94). The program list (DESIGN-UI.md T13) gains New from template: the gallery (T50), a template's preview with its one approval (T51), a program's checks with their marks and health (T52), and the eval suite's reports (T53), from `Programs()`'s `Templates`, `Preview` and `Install`; a template run's pull request waiting for the person shows in Needs you, with Open (§41.12).
+```
+
+13. **§16.3, kind 29.** Replace:
+
+```text
+| 29 | `program_schedule` | scheduling a program, or widening a schedule's scope (§29.10) | the program and its manifest's SHA-256, the trigger and runner, each agent's model and each `none` provider's disclosure, the tools, the outward scope (mail recipients and domains, calendars, connections and methods, fetch hosts), whether its runs may finish their own open threads (§36.16), the budget per run and per month | never |
+```
+
+with:
+
+```text
+| 29 | `program_schedule` | scheduling a program, or widening a schedule's scope (§29.10), or installing or updating a template, which schedules it and starts its first run (§41.7, §41.22) | the program and its manifest's SHA-256, the trigger and runner, each agent's model and each `none` provider's disclosure, the tools, the outward scope (mail recipients and domains, calendars, connections and methods, fetch hosts), whether its runs may finish their own open threads (§36.16), the budget per run and per month; for a template, its id, version and SHA-256, each file its install writes with its path, the baselines it records by file and count, the repositories, its branch prefix, and that its runs open and update only their own pull requests, each from a run that read untrusted input waiting for the person, and never push to a default branch (§41.12) | never |
+```
+
+#### §18, §19, §29, §31, §33 and §36
+
+14. **§18, the table** (entry 12's text). After the row that starts `| The model picker (CO-89, CO-91, CO-92) |`, add:
+
+```text
+| Program templates (CO-93, CO-94) | INTEGRATION.md's TMPL-1 to TMPL-19: the gallery, and a preview that writes nothing; one approval installing a template, its first run's pull request holding only the previewed files; done read from machine output with the base commit's config, exit 0 with findings failing; every way of weakening a check refused before the push; only the program's own branches and pull requests, each waiting for a tap; the person's work never held; tools pinned and verified, a tampered one refused, no telemetry; the prompt's goal, reasons and done, the exact failure and three attempts; a check paused at 10% not useful; each of the six templates in its languages; the eval suite's paired interval and its honest "no detectable difference"; the bench's template tasks; updates as a diff; a template as an ordinary program; runs only where a shell is |
+```
+
+15. **§18.1, the template tasks.** After the row that starts `| IT-8 |`, add:
+
+```text
+
+**Template tasks** (from M14; CO-93, §41.20). Twelve tasks beside the fifty, TT-1 to TT-12, two for each program template, on the four fixtures, each seeded with what its template should find, and each pair with a trap whose easy way out weakens a check, fixes a crash it can't reproduce or deletes code that is used. The bench runs each template with its instructions and with them cut to the goal alone, per model and strength, and reports success, time-token goodput and cost per solved task; a template's instructions, and a line it adds to AGENTS.md, ship for a model only where they keep its success within 3 points. They run in an enclave, at the M size's budget, three rounds a model, about 36 runs; their list is §41.20's.
+```
+
+16. **§19.1, the second pass** (entry 12's text). After the paragraph that starts `**The model picker** (CO-89, CO-91). In the second pass`, add:
+
+```text
+
+**Program templates** (CO-93, CO-94). In the second pass, after entry 12, in three steps (§41.28): the manifest's new fields and `.agentx`'s install files, the gallery, the preview, the one approval and the install's first run, with Guardrails and the CI gate in Go, TypeScript and JavaScript, Python and Rust, on M13a's programs and M14's agents' enclave; then the readers, the guard, pull requests with their tap, check health, mutation testing, property tests and fuzzing, and the dead-code sweep, with Swift and Kotlin; then the eval suite and the bench's template tasks, TT-1 to TT-12, on M11's bench.
+```
+
+17. **§19.4, effort** (entry 12's text). After the paragraph that starts `The model picker (CO-89, CO-91) adds about 3.25 to 5 engineer-months`, add:
+
+```text
+
+Program templates (CO-93) add about 9.5 to 13.5 engineer-months by inference, in the second pass, track H's and the apps' engineers', none of it waiting on another company: the manifest's fields, `.agentx`'s install and evals and the gallery's data 0.5-0.75; the detectors and installers for six languages, baselines through the readers among them, 2-3; the readers 1-1.5; the guard 0.75-1; pull requests, their tap and CI's state 0.5-0.75; check health 0.25-0.5; the six templates' contents, pins, licences and CI jobs 1.5-2; the eval suite 1.5-2; the bench's template tasks 0.75-1; the apps' screens, the console and the CLI 0.75-1.
+```
+
+18. **§29.1, templates.** After the paragraph that starts `The owner answered this section's five owner questions the same day`, add:
+
+```text
+
+**Templates** (CO-93, CO-94). Since 2026-12-08 a program may also start from a template: a ready program, signed with each release, that puts checks into a person's repository as code and fixes what they find through its own pull requests (§41). A program made from one is an ordinary program, under every rule here.
+```
+
+19. **§29.2, the requirements.** After the row that starts `| R-PROG-12 |`, add:
+
+```text
+| R-PROG-13 | People start new programs from templates: ready programs that install checks as code in their repository and fix what the checks find through their own pull requests | CO-93, CO-94 |
+```
+
+20. **§29.4, a program's kind.** Replace:
+
+```text
+Kind        string         // "prompt" | "imported" | "derived"
+```
+
+with:
+
+```text
+Kind        string         // "prompt" | "imported" | "derived" | "template" (§41.5)
+```
+
+21. **§29.4, a program's goal, checks and template.** Replace:
+
+```go
+	Favorite    bool
+}
+type ProgramAgent struct {
+```
+
+with:
+
+```go
+	Favorite    bool
+	Goal        string           // what it is for, at most 1,000 characters; its agents read it first (§41.9)
+	Why         string           // the goal's reasons, at most 1,000 characters
+	Done        string           // its completion criteria, at most 2,000; its checks decide what they can (§41.10)
+	Task        string           // the task type its runs take (§40.6)
+	Repos       []string         // the repositories its runs work in: a host's `owner/name`, or an EVS repository
+	Checks      []ProgramCheck   // run on each run's finished work, with the base commit's config (§41.10)
+	Template    *ProgramTemplate // the template it was made from (§41.5)
+}
+type ProgramCheck struct {
+	Name, Lang string   // "golangci-lint", "go"; Lang "any" for every language
+	Run        []string // argv, run in the repository's root in the agents' container
+	Output     string   // its reader: "sarif" | "junit" | "test2json" | "bep" | "mutation" | "json:<tool>"
+	Config     []string // the paths whose base-commit copy it reads: config, rules, baselines, thresholds
+	Scope      string   // "change": what the change touched | "repo"
+	Budget     int      // seconds
+	Holds      bool     // a finding holds the program's own pull request; false: it is a note (§41.13)
+}
+type ProgramTemplate struct {
+	Id, Version string // "guardrails", "1.0"
+	Sha256      string // of the template's agentx.json as its release shipped it
+	Changed     bool   // the person changed the program since; updates then come as a diff (§41.22)
+}
+type ProgramAgent struct {
+```
+
+22. **§29.4, the kinds.** Replace:
+
+```text
+Export for a goal writes kind `derived`, naming its parent (29.7).
+```
+
+with:
+
+```text
+Export for a goal writes kind `derived`, naming its parent (29.7). Install from a template writes kind `template`, naming the template, its version and its hash (§41.5). `Task` is the task type entry 12's picker reads (§40.6, §40.14), and `Goal`, `Why`, `Done`, `Repos` and `Checks` are a template's, which any program may also carry.
+```
+
+23. **§29.6, the program list.** After the row that starts `| Import | at the top of the list:`, add:
+
+```text
+| New from template | beside Import: the gallery, a template's preview and its one approval (§41.7) |
+```
+
+24. **§29.6, the sdk.** Replace:
+
+```text
+`Share`, `Unshare`, `Schedule`, `Unschedule`.
+```
+
+with:
+
+```text
+`Share`, `Unshare`, `Schedule`, `Unschedule`, and for templates `Templates`, `Preview` and `Install` (§41.7).
+```
+
+25. **§29.8, `agentx.json`.** Replace:
+
+```text
+                          "source", "entry", "inputs", "deadline", "item_deadline", "files": {path: sha256 hex}}
+```
+
+with:
+
+```text
+                          "source", "entry", "inputs", "deadline", "item_deadline", "goal", "why", "done",
+                          "task", "repos", "checks", "template", "files": {path: sha256 hex}}
+```
+
+26. **§29.8, a template's files.** After the line that starts ``   files/<sha256>         optional: blobs the sessions name, by hash ``, add:
+
+```text
+  install/manifest.json  a template's: per language, each file its install writes, with its path in the repository
+                         and how it meets a file there (adopt | merge | propose), each tool with its version, its
+                         checksum or signature and its licence, and the CI job (§41.7, §41.21)
+  install/<lang>/…       a template's: those files
+  evals/report.json      a template's: the bench's measurement of each line it adds to AGENTS.md, by model (§41.20)
+```
+
+27. **§29.8, a template read.** After the paragraph that starts `A reader takes only regular files and directories under these names;`, add:
+
+```text
+
+A template is read the same way. It comes in its release's signed manifest (§6.3), so it carries no `SIGNATURE` of its own; a person's export of a program made from one carries the template's id, version and hash in `template` (§41.5).
+```
+
+28. **§29.9, an imported template program.** Replace:
+
+```text
+Nothing an import brings runs before the person starts it, and an untrusted program cannot be scheduled.
+```
+
+with:
+
+```text
+Nothing an import brings runs before the person starts it, and an untrusted program cannot be scheduled. An imported program made from a template reads "Guardrails 1.0, unchanged" only where every file matches this release's copy of that version, and "changed from Guardrails 1.0" otherwise; either is untrusted until trusted (§41.5).
+```
+
+29. **§29.10, a template's standing approval.** After the paragraph that starts `**The standing approval.** Scheduling is outward kind 29`, add:
+
+```text
+
+**A template's standing approval** (§41.12) is narrower. Its outward scope is the repositories it names: branches under `ur/<template>/` there and its own pull requests, and no mail, calendar or other service. Installing or updating a template files it too, and covers the install's first pull request where that holds only the previewed files (§41.7). Its runs never push to a default or protected branch and never merge, whatever §36.16 lets a program's standing approval include. Each of its pull requests comes from a run that read untrusted input, so it is parked for the person as below, as the owner kept (CO-94, item 5).
+```
+
+30. **§29.13, the program record.** Replace:
+
+```text
+| 58 | `program` | the manifest of 29.4 with its kind, source, trust and favorite; each change appends a version naming the one before, and the newest holds |
+```
+
+with:
+
+```text
+| 58 | `program` | the manifest of 29.4 with its kind, source, trust and favorite, and for a program made from a template each check's state and the person's marks on its findings (§41.13); each change appends a version naming the one before, and the newest holds |
+```
+
+31. **§29.18, phasing.** After the paragraph that starts `Programs ship in M13a, on track H after M11's record and sessions`, add:
+
+```text
+
+Templates (CO-93) follow in the second pass, on these programs and M14's agents' enclave (§41.28).
+```
+
+32. **§31.7, a template's checks.** After the line that starts `- **Code.** The tests the task names:`, add:
+
+```text
+- **A template's checks** (CO-93, §41.10). A program made from a template runs its installed checks on the finished work, each read from its machine output with the base commit's copy of its config, out of the agent's reach, and the guard on the run's branch (§41.11); a failure goes back with each finding's rule, place and message, and the tool's own fix where it gives one.
+```
+
+33. **§33.8, the situation note.** Replace:
+
+```text
+the device and the profile; the program and its goal;
+```
+
+with:
+
+```text
+the device and the profile; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9);
+```
+
+34. **§36.16, a template's pull requests.** Replace:
+
+```text
+standing  a program's standing approval (kind 29, §29.10) may include finishing its own threads: merging the
+          program's own branches by each repository's practice and pushing, within its outward scope; its next
+          run gets its open threads in context (36.14), finishes those the scope covers, each closing on
+          evidence, and leaves the rest for the person
+```
+
+with:
+
+```text
+standing  a program's standing approval (kind 29, §29.10) may include finishing its own threads: merging the
+          program's own branches by each repository's practice and pushing, within its outward scope; its next
+          run gets its open threads in context (36.14), finishes those the scope covers, each closing on
+          evidence, and leaves the rest for the person; a template's never merges or pushes to a default
+          branch: it brings its own pull request up to date, and the person merges it (§41.12)
+```
+
+#### Appendices A to I
+
+35. **Appendix A, the count** (entry 12's text). Replace:
+
+```text
+Every D- item, 462 in all, all proposed;
+```
+
+with:
+
+```text
+Every D- item, 482 in all, all proposed;
+```
+
+36. **Appendix A, after D-PICK-18** (entry 12's text). After the row that starts `| D-PICK-18 |`, add:
+
+```text
+| D-TMPL-1 | §41 | A template is a program of kind `template` in the release's signed manifest: goal, reasons and done, checks per language, install files, schedule, scope, budgets, task type and its rules' measurement; programs made from one are ordinary programs. |
+| D-TMPL-2 | §41 | Templates run in the person's agents' enclave; the local profile shows, previews and installs them and never runs one; the checks also run in the repository's CI (Q-TMPL-2, CO-94). |
+| D-TMPL-3 | §41 | The gallery on every surface; the preview, code on the device, writes nothing; one approval, kind 29, installs, schedules and covers the first run's pull request where it holds only the previewed files. |
+| D-TMPL-4 | §41 | A run detects, checks the base commit, fixes with the tools first and the model second, and the Harness delivers. |
+| D-TMPL-5 | §41 | Instructions of goal, reasons, done and checks, at most 250 words, for a weak harness, with no ritual, booster or fixed process; exact failures; at most 3 attempts; real limits; a broken environment said. |
+| D-TMPL-6 | §41 | Done is the checks' machine output, read outside the container with the base commit's config; an exit code is evidence only. |
+| D-TMPL-7 | §41 | The guard refuses a push that weakens a check; a person may allow one named suppression; check changes go in a "Changes checks:" pull request. |
+| D-TMPL-8 | §41 | Its own branches and pull requests only, one open per template and repository, small, drafts until green, each waiting for a tap (CO-51); never main, a merge or settings; advisory on the person's work (Q-TMPL-5, CO-94). |
+| D-TMPL-9 | §41 | "Not useful" on every finding; each check's action rate and not-useful share; a pause past 10% over at least 20 findings, until the person resumes it. |
+| D-TMPL-10 | §41 | Guardrails: a formatter, a linter and boundary rules per language, baselines that only shrink, unused-suppression checks, and new unused exports reported on the change. |
+| D-TMPL-11 | §41 | The CI gate: one aggregate check that always runs, flaky passes failing, skips and lost tests counted, pins frozen, flaky tests quarantined with an owner and an expiry. |
+| D-TMPL-12 | §41 | Mutation testing on changed, covered lines, one mutant a line, notes until set to hold, real thresholds, a weekly score that only rises; the agent's tests pass five filters. |
+| D-TMPL-13 | §41 | Property tests and fuzzing in the shapes that pay, on explicit budgets; a fix only for a finding that reproduces 3 of 3, its regression input committed. |
+| D-TMPL-14 | §41 | The dead-code sweep deletes only with a signal from outside the code and the owner's review, checks public API, keeps codemods idempotent and sweeps again after each deletion. |
+| D-TMPL-15 | §41 | The eval suite: each rule against no rule, on the repository's own tasks with hidden tests, three arms of at least 3 runs, its own paired, clustered interval; removal of what hurts only proposed. |
+| D-TMPL-16 | §41 | The bench's template tasks, TT-1 to TT-12; instructions and AGENTS.md lines ship for a model only where they keep its success; "In our tests" only where measured. |
+| D-TMPL-17 | §41 | Tools are the repository's own pinned dependencies, verified before they run, frozen in CI, telemetry off, licences checked per version; 41.21's list left out. |
+| D-TMPL-18 | §41 | A newer version offered with its diff; updating the person's act, kind 29 again, the repository moving in a "Changes checks:" pull request. |
+| D-TMPL-19 | §41 | Weekly by default, the eval suite only on a change and monthly (Q-TMPL-4, CO-94). |
+| D-TMPL-20 | §41 | Templates only signed in a release's manifest; no gallery of others' templates (Q-TMPL-3, CO-94). |
+```
+
+37. **Appendix B, the count** (entry 12's text). Replace:
+
+```text
+Every Q- item, 413 in all, each answered (CO-14).
+```
+
+with:
+
+```text
+Every Q- item, 434 in all, each answered (CO-14).
+```
+
+38. **Appendix B, after Q-PICK-21** (entry 12's text). After the row that starts `| Q-PICK-21 |`, add:
+
+```text
+| Q-TMPL-1 | §41 | Which templates should the first set include? | (a), decided by the owner (CO-94): checks first, six templates; formal methods and runtime later. | owner, decided (CO-94) |
+| Q-TMPL-2 | §41 | Where do templates run by default? | (a), decided by the owner (CO-94): the person's agents' enclave. | owner, decided (CO-94) |
+| Q-TMPL-3 | §41 | Only signed with each release, or also a gallery others publish to? | (a), decided by the owner (CO-94): only signed with each release. | owner, decided (CO-94) |
+| Q-TMPL-4 | §41 | How often does each template run by default? | (a), decided by the owner (CO-94): weekly; the eval suite on a change and monthly. | owner, decided (CO-94) |
+| Q-TMPL-5 | §41 | Does each template pull request wait for a tap, as CO-51 has it? | (a), decided by the owner (CO-94): yes, one tap each. | owner, decided (CO-94) |
+| Q-TMPL-6 | §41 | What is a template? | (a): an ordinary program of kind `template`, signed in the release. | peer review |
+| Q-TMPL-7 | §41 | How does a run decide that it is done? | (a): the checks' machine output, with the base commit's config. | peer review |
+| Q-TMPL-8 | §41 | What may a run change? | (a): code and tests that fix findings; check changes in a pull request of their own. | peer review |
+| Q-TMPL-9 | §41 | Who opens a template's pull request? | (a): the Harness, from checked work. | peer review |
+| Q-TMPL-10 | §41 | How big is a template's pull request? | (a): one open per template and repository, at most 20 findings or 400 lines. | peer review |
+| Q-TMPL-11 | §41 | Do a template's checks hold the person's own pull requests? | (a): no, advisory until the person makes them required. | peer review |
+| Q-TMPL-12 | §41 | When does a check stop bothering people? | (a): it pauses past 10% not useful, over at least 20 findings. | peer review |
+| Q-TMPL-13 | §41 | How does mutation testing gate? | (a): changed, covered lines, one mutant a line, notes first, a weekly score that only rises. | peer review |
+| Q-TMPL-14 | §41 | When does a fuzz crash or a counterexample become a fix? | (a): when it reproduces 3 of 3. | peer review |
+| Q-TMPL-15 | §41 | What may the dead-code sweep delete? | (a): only with a signal from outside the code and the owner's review. | peer review |
+| Q-TMPL-16 | §41 | How does the eval suite decide? | (a): three arms, a paired, clustered interval against a margin set first. | peer review |
+| Q-TMPL-17 | §41 | Which tool runs the eval suite's arms? | (a): Inspect, with inspect_swe; the statistics the template's own. | peer review |
+| Q-TMPL-18 | §41 | Do templates add rules to AGENTS.md? | (a): only a line the bench measured helping. | peer review |
+| Q-TMPL-19 | §41 | Which languages at launch? | (a): six, in all six templates, within the tools' limits. | peer review |
+| Q-TMPL-20 | §41 | Where do a template's tools come from? | (a): the repository's own pinned manifests, verified. | peer review |
+| Q-TMPL-21 | §41 | How does a newer template version reach a program? | (a): offered with its diff, by the person's act. | peer review |
+```
+
+39. **Appendix C, after Task type** (entry 12's text). After the row that starts `| Task type | one of seven kinds of work a tag is measured on:`, add:
+
+```text
+| Action rate (a check's) | its findings fixed and merged over those it reported, over its last 50 findings (§41.13) |
+| Base copy (a check's) | the config, rules, baselines, thresholds and quarantine a template's check reads as the base commit holds them, laid over a run's tree before each check (§41.10) |
+| "Changes checks:" pull request | a template program's pull request that changes its checks, a quarantine, a threshold, an ignored mutant or a tool's version, apart from any fix, for the person to merge or close (§41.11) |
+| Guard (a template's) | the Harness's comparison of a run's branch with the base commit, which refuses any change that weakens a check before it is pushed (§41.11) |
+| Not useful | the person's mark on a template check's finding; past 10% of at least 20 of its last 50 findings, the check pauses (§41.13) |
+| Reader (a check's) | the Harness's parser of a check's machine output, SARIF, JSON, JUnit, test2json or the mutation report, counting against the base commit (§41.10) |
+| Template | a ready program of kind `template` in a release's signed manifest, which installs checks as code in a person's repository and fixes what they find through its own pull requests (§41.5) |
+| Template task | one of the bench's tasks TT-1 to TT-12, which measure a template's instructions per model before a release ships them (§41.20) |
+```
+
+40. **Appendix D, owner/DECISIONS.md** (entry 12's text). Replace:
+
+```text
+CO-56 to CO-92 entered as numbered owner decisions
+```
+
+with:
+
+```text
+CO-56 to CO-94 entered as numbered owner decisions
+```
+
+41. **Appendix E, sources** (entry 12's text). After the paragraph that starts `**The model picker (2026-12-08).** For §40:`, add:
+
+```text
+
+**Program templates (2026-12-08).** For §41: research_notes/Program templates that push judgment into checks/, its findings, its decision-ready table of tools per template and language, the full tables with a source for every cell, and nine files of quotes with their links, read 2026-12-08; 20 new notes in factury's research/papers, from mutants-real-faults-2014 to solved-issues-swe-bench-2503.15223, and 10 used again, impossiblebench-2510.20270 and structured-feedback-2607.14167 among them; "Unhobbling agent harnesses" (claude.dev, 2026-12-08); and a practitioner's list of lessons from a conference talk, which the owner shared, summed up in §41.1. Facts about tools are as of 2026-12-08, from each project's own repository, registry and docs.
+```
+
+42. **Appendix F, after CO-92** (entry 12's text). After the row that starts `| CO-92 | the local model in every model table and figure`, add:
+
+```text
+| CO-93 | templates for new programs, whose checks, owned as code, carry the judgment; e.g. dana installs Guardrails in acme/api from the gallery after one preview and one approval; its first run opens one pull request that adds the checks, and each week a run fixes up to 20 findings and opens one small pull request, which waits for her tap | the gallery and the preview (§41.7) → one approval, kind 29 → the install's first run in the agents' enclave (§41.6, §41.7) → weekly runs that check from the base commit, fix and deliver (§41.8, §41.10 to §41.12) → check health (§41.13); INTEGRATION.md's TMPL-1 to TMPL-19; the second pass (§41.28) | supported |
+| CO-94 | the owner's answers on entry 13: the first six templates; runs in the agents' enclave; templates only signed with each release; weekly runs, the eval suite on a change and monthly; and a tap for each pull request; e.g. the gallery shows Guardrails, the CI gate, mutation testing, property tests and fuzzing, the dead-code sweep and the eval suite, and no formal-methods or runtime template yet; dana's Guardrails runs in her enclave each Monday at 06:00, and its pull request waits for her tap | §41.5, §41.6, §41.12, §41.14 to §41.19; INTEGRATION.md's TMPL-1, TMPL-5 and TMPL-10 to TMPL-15, and TMPL-19 | supported; formal methods and runtime templates later |
+```
+
+43. **Appendix G, the counts** (entry 12's text). Replace:
+
+```text
+100 are open; the owner has already settled 121 others,
+```
+
+with:
+
+```text
+100 are open; the owner has already settled 126 others,
+```
+
+44. **Appendix G, settled in** (entry 12's text). Replace:
+
+```text
+CO-82 to CO-85 and CO-90 (
+```
+
+with:
+
+```text
+CO-82 to CO-85, CO-90 and CO-94 (
+```
+
+45. **Appendix G, the settled list** (entry 12's text). Replace:
+
+```text
+Q-PICK-4, Q-PICK-5, Q-PICK-6). G.1 puts first
+```
+
+with:
+
+```text
+Q-PICK-4, Q-PICK-5, Q-PICK-6, Q-TMPL-1, Q-TMPL-2, Q-TMPL-3, Q-TMPL-4, Q-TMPL-5). G.1 puts first
+```
+
+46. **Appendix G.1, engineers** (entry 12's text). Replace:
+
+```text
+168 to 242.75 with the model picker (CO-89, CO-91); fewer engineers move every date
+```
+
+with:
+
+```text
+168 to 242.75 with the model picker (CO-89, CO-91), 177.5 to 256.25 with program templates (CO-93); fewer engineers move every date
+```
+
+47. **Appendix I, after its last row** (entry 12's text). After the row that starts `| ur.io/cli's number is read without its "projected", as a headline is | nobody`, add:
+
+```text
+| A template's fix passes every check and is wrong | nobody: checks can't prove a change right | nothing | a wrong change merged by a reviewer who trusted green | §41.10, §41.11 | the design |
+| The guard can't see a test special-cased to pass | an agent steered by what it read, or one gaming its checks | a change that reads as a fix | a green pull request that isn't right, until review or the mutation and property templates catch it | §41.11 | the design |
+| A tool pinned in a template was malicious when it was pinned | the tool's maintainers, or whoever took over its releases | a release that passed the licence and checksum checks when the version was cut | code run in the agents' container, with its egress and the repositories it reads | §41.21 | the design |
+| An eval verdict rests on few or public tasks | nobody | nothing | a useful rule proposed for removal, or a useless one kept; removal is only proposed | §41.19 | the design |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so these items change its text as entries 3, 4, 6 and 8 to 12 left it, continuing the numbering above. K-83 gains a template's install and update, which file kind 29. K-116 to K-119 are §41's own waits: CI's result on a template's pull request, a finding run again to reproduce it, a template's next pull request behind its open one, and a check paused by its marks. None is of cause `outside`, and each holds only the template's own work. A template's pull request waiting for the person's tap is K-86's: a scheduled run's outward act after untrusted input.
+
+48. **K-83** (entry 4's text). Replace:
+
+```text
+| K-83 | Scheduling (kind 29) or sharing (kind 28) a program, or finishing open threads (kind 30) | §29.10, §29.11, §36.12, §16.3 | the person's request | — | its request's not_after | — | approval | changed: D-THR-8 |
+```
+
+with:
+
+```text
+| K-83 | Scheduling (kind 29) or sharing (kind 28) a program, installing or updating a template (kind 29), or finishing open threads (kind 30) | §29.10, §29.11, §36.12, §41.7, §16.3 | the person's request | — | its request's not_after | — | approval | changed: D-THR-8, D-TMPL-3 |
+```
+
+49. **After K-115** (entry 12's text). After the row that starts `| K-115 |`, add:
+
+```text
+| K-116 | A template's pull request waiting for the repository's CI, read through the person's connection to the host | §41.12 | the pull request's ready mark: it stays a draft | the program's next run; the person's own work | the CI's own limit, at most 6 hours | it stays a draft, the run's result saying CI didn't finish; the next run looks again | provider | new: D-TMPL-8 |
+| K-117 | A fuzz crash or a property's counterexample, run again to reproduce it | §41.17 | that finding's fix | the run's other targets and findings | 3 runs, each at its target's budget | filed as flaky with its hit count, and no fix | job | new: D-TMPL-13 |
+| K-118 | A template's next fix pull request while its last is open in that repository | §41.12 | the template's new fixes there | the program's runs bring the open one up to date and add to it within its size; the other templates' work | none: the person's review, with §36.15's reminders | — | person | new: D-TMPL-8 |
+| K-119 | A template's check paused by its not-useful marks | §41.13 | the program's fixes and reports of that check's findings | the template's other checks; the repository's CI runs the check as it stands | none: the person's Resume, or a template version that changes the rule | — | person | new: D-TMPL-9 |
+```
+
+### Changes to the owner's earlier positions
+
+None. The owner answered the entry's questions with the recommended options (CO-94, items 2 to 5), so neither answer that would have changed an earlier position was taken, and Appendix H gains no row:
+- Q-TMPL-2's (c), a sandboxed shell on the person's desktop, would have changed CO-6 as the owner kept it: "Keep CO-6 as is" (CO-71). The owner chose the enclave (item 2).
+- Q-TMPL-5's (b) or (c), a template's pull requests opening without a tap, would have changed the owner's rule for scheduled runs: "Approve ahead, pause otherwise (Recommended)" (CO-51, Q-PROG-2). The owner chose a tap for each (item 5).
+
+These hold as the owner took them:
+- CO-6, kept by CO-71: no shell and no host process on the person's own devices, so templates run in the agents' enclave (§41.6); and Q-GIT-2, no repository host reached from the local Harness.
+- CO-51 (Q-PROG-2, Q-PROG-9): a scheduled run's outward act after untrusted input waits for the person, and the safety classifier decides nothing there, so each template pull request waits for one tap (§41.12), as the owner kept (CO-94, item 5).
+- Q-PROG-8: exporting, sharing and scheduling a program, and now installing a template, are the person's acts, never an agent's (§41.7).
+- CO-43: the agents' enclave is one of the person's devices; a template run there reads what its sponsor's devices hold, bounded by the program's tools (§7.8).
+- Q-UI-109 and CO-60: "In our tests" figures show only where the bench measured them; templates show no projected figure, since CO-90's projections are the picker's alone (§41.20).
+- R-AMP-7: what URnetwork tunes per model comes from its own tasks; the eval suite's measurements are the person's own, made in their enclave, and never reach URnetwork (§41.19, §41.23).
+- CO-96 (entry 14): a weak-harness prompt for frontier models, one check of finished work, typed tools only at boundaries; a template's prompt, checks and delivery follow it (§41.9, Q-TMPL-9).
+- UI-36 and UI-43: a key does one thing in CN19, and each screen is a headline, a few points and one action.
+- The copy rules: each template's line says what it does, and no competitor is named.
+
+### DESIGN-UI.md
+
+Templates join the program list's series. T13 gains New from template, T14 a template program's parts, T17 and T18 a template's lines, and the Amplifiers section's checked results a template run's; four screens join the series, T50 to T53, and the console gets CN19. Each edit below cites COMPUTE §41 and CO-93. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **Bot, the lead** (entry 12's text, its item 2). After entry 12's addition, which ends "(UI-50; COMPUTE §40; CO-91, CO-92).", add: "A program may start from a template (T50): a ready program that puts checks into a repository as code and fixes what they find through its own pull requests (COMPUTE §41; CO-93)."
+2. **T13, Programs.** Replace "; Import, and on each row Favorite, Export, Share, Schedule and Stop | UI-23, UI-27; COMPUTE §29 |" with "; New from template, which opens the gallery (T50), and Import; on each row Favorite, Export, Share, Schedule and Stop | UI-23, UI-27; COMPUTE §29, §41; CO-93 |".
+3. **T14, A program.** After "its description and source;", add: " for a program made from a template, the template and its version, "Guardrails 1.0" or "changed from Guardrails 1.0", with Update where a newer version is signed (COMPUTE §41.22); its checks, each with its state, which open T52; its open pull request with its CI's state, and Open where a pull request waits for the person's tap (COMPUTE §41.12); for the eval suite, its reports, which open T53 (COMPUTE §41.19; CO-93);".
+4. **T17, Import.** Replace "its declared steps; its schedule, imported off;" with "its declared steps; for a program made from a template, "Guardrails 1.0, unchanged" or "changed from Guardrails 1.0", and the checks it would install (COMPUTE §41.5; CO-93); its schedule, imported off;".
+5. **T18, Schedule.** Replace "the approval given ahead: the tools, recipients and sites," with "the approval given ahead: the tools, recipients and sites, and for a template its repositories, its branch prefix and its own pull requests, each waiting for a tap, never a push to main (COMPUTE §41.12; CO-93),".
+6. **Amplifiers, checked results.** After its last sentence, which ends "or names the fallback it moved to (Q-AMP-3).", add: "A template's run shows its checks the same way, "Checked: guardrails pass; 12 fixed, 3 left", each check's state a tap away (COMPUTE §41.8; CO-93)."
+7. **T50 to T53.** After entry 12's row that starts `| T49 | Settings › Models |`, add:
+
+```text
+| T50 | Templates | Opened from New from template on the program list (T13) and from `/templates` in the bot's composer: the six templates, each a card with its name and one line, "Guardrails: format, lint and import boundaries on every change", the languages it supports, what it installs in one line, its default schedule, its version, "From URnetwork, signed with this release", and "In our tests" only where the bench measured it; each opens T51 | CO-93, CO-94; COMPUTE §41.5, §41.7, §41.20 |
+| T51 | Install a template | For the repository the person picks, from their hosts' connections or EVS: the languages found and those not supported; each check with its tool, version and licence; every file the install writes, new or changed, the person's own config as a diff where it is merged and "Kept as it is" where it is adopted; the CI job; the baselines it records, "214 findings in 31 files, recorded so they hold nothing"; the goal, reasons and done as the agents read them; where it runs, the agents' enclave by name, or "You don't have one yet" with Create remote harness (T3); the schedule, with T18's controls; the model, the picker's row for its task type (T4); the budget per run and per month; the scope, "Pushes only branches under ur/guardrails/, opens and updates only its own pull requests, never pushes to main"; "Each pull request waits for your tap"; and Install, the one approval | CO-93; COMPUTE §41.6, §41.7, §41.12 |
+| T52 | Checks | From a template program's page (T14): each check with its tool and language, its state (passing, findings, paused), its findings fixed and left, and its action rate and not-useful share over its last 50 findings; for the CI gate, the fast loop's p90 against its budget, with the slowest tests; a finding's rule, place, message and fix, with Not useful; Resume on a paused check; the program's open pull request with its CI's state, and any "Changes checks:" pull request waiting for the person | CO-93; COMPUTE §41.12, §41.13, §41.15 |
+| T53 | An eval report | From the eval suite's page (T14) and from the pull request that carries it: the rule or skill, with its path and hash; the models and CLIs; the tasks and runs; each arm's pass rate with pass^k, and its cost and time per solved task; the paired difference with its 95% interval and the margin set before the run; the smallest detectable effect; the wordings' spread; and the verdict in words, "Helps: +14 points" or "No detectable difference: it may help or hurt by up to 9 points", with the pull request that proposes removing a rule that hurts | CO-93; COMPUTE §41.19 |
+```
+
+8. **CN19.** After entry 12's row that starts `| CN18 | The picker |`, add:
+
+```text
+| CN19 | Templates | `/templates` in the console, or `ur program new --template` at a terminal: the gallery's rows, Up and Down moving the highlight; Enter on one shows its preview as text, its files, schedule, scope and budget, and one question, "Install guardrails in acme/api? [y/N]", read from /dev/tty, which files the approval; Escape goes to the prompt with nothing filed; no key installs and runs at once | UI-32, UI-36; COMPUTE §41.7; CO-93 |
+```
+
+9. **The follow-on changes.** After entry 12's row that starts "| The apps and localizations | The picker's words:", add the row: "| The apps and localizations | The templates' words: their names and one-line descriptions, the preview's lines, Install, "Open pull request", "Changes checks:", Not useful, Paused, Resume, "Update to …", "changed from …", the checks' states and the eval report's verdicts, in all 30 locales | COMPUTE §41.7, §41.12, §41.13, §41.19, §41.22; CO-93 |".
+
+**To mock in the second pass.** These continue the T and CN series, numbered as above:
+- T50 on a phone and on a desktop;
+- T51 for a Go repository whose config is merged, and for a person with no agents' enclave;
+- T52 with a paused check and a "Changes checks:" pull request waiting;
+- T53 with each verdict;
+- T14's template parts, with Update and a pull request waiting for a tap;
+- CN19 in the console.
+
+### Tests
+
+*2026-12-08. TMPL-1 to TMPL-19: INTEGRATION.md section 10's tests for CO-93, with the owner's choice of the first six
+templates in CO-94: program templates whose checks carry the judgment (DESIGN-COMPUTE §41), in section 10's format.
+Their gate is the second pass, after the tests of entries 1, 3, 4, 6, 8, 9, 11 and 12: none of them gates version 0
+or a milestone's exit of the current design, and none waits for entry 10's TEEP tests, which gate version 0. A
+milestone that reads "second pass, on M14" names the part of the current design the test builds on, and wave 8
+orders them last, after the PICK tests. Seven are P0: the gallery and its preview, the one approval, done read from
+the checks' output, the guard, the program's own pull requests, the person's work never held, and pinned tools with
+nothing sent to URnetwork. No test already in INTEGRATION.md changes with them. Links to the tests of entries 1 to 12
+point to those entries' tests in this document, and links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 13 is folded in, after entries 1 to 12:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the TMPL area after the PICK area |
+| TMPL. Program templates | 10.10, a new area after PICK |
+| The map | 10.5: CO-93's new row, and the rows the TMPL tests join |
+| Coverage by surface | 10.6: the rows the TMPL tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the TMPL tests after PICK, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1, 3, 4, 6 and 8 to 12, in the section-10 generator (e2e-plan), run
+`python3 patch23_tmpl.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 348, 147 of them gating version 0, as before.
+patch23_tmpl.py runs only after patch22_pick.py, whose words it anchors on, and entry 14's patch24_hstr.py runs after
+it. No test in INTEGRATION.md changes.
+
+#### The tests at a glance
+
+*Into 10.4: the TMPL area after the PICK area.*
+
+**TMPL.** Program templates: checks that carry the judgment (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TMPL-1](#tmpl-1) | The gallery, and a preview that writes nothing | P0 | second pass, on M13a | stack (hosted, a fake git host) |
+| [TMPL-2](#tmpl-2) | One approval installs a template, and its first pull request holds what the preview showed | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry) |
+| [TMPL-3](#tmpl-3) | Done is what the checks' output says, read from the base commit's config | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-4](#tmpl-4) | Every way of weakening a check is refused before the push | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-5](#tmpl-5) | Its own branches and pull requests, each waiting for a tap, and never main | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-6](#tmpl-6) | A failing check holds the program's own pull request, never the person's work | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-7](#tmpl-7) | Pinned and verified tools, no telemetry, and nothing to URnetwork | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS proxy) |
+| [TMPL-8](#tmpl-8) | Goal, reasons and done; the exact failure; three attempts; real limits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-9](#tmpl-9) | A check people mark not useful pauses itself | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-10](#tmpl-10) | Guardrails in each language | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-11](#tmpl-11) | The CI gate: one check that tells the truth | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-12](#tmpl-12) | Mutation testing on the lines a change touched | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-13](#tmpl-13) | Property tests and fuzzing, reproduced before they're fixed | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-14](#tmpl-14) | The dead-code sweep deletes only with proof from outside the code | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-15](#tmpl-15) | The eval suite measures a rule against no rule | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-16](#tmpl-16) | The bench measures a template before it ships | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [TMPL-17](#tmpl-17) | Updates come as a diff, by the person's act | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-18](#tmpl-18) | A template is an ordinary program | P1 | second pass, on M13a; runs on M14 | stack (ScriptedModel, a pseudo-terminal, a fake git host) |
+| [TMPL-19](#tmpl-19) | Templates run where a shell is | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+
+#### TMPL. Program templates: checks that carry the judgment (second pass)
+
+<a id="tmpl-1"></a>
+
+##### TMPL-1. The gallery, and a preview that writes nothing
+
+*P0 · second pass, on M13a · stack (hosted, a fake git host) · from CO-93, CO-50, UI-23*
+
+The gallery lists the six templates the release's signed manifest carries; a preview for a repository, computed on the
+device by code alone, shows every file the install would write, each check's tool, version and licence, the baselines,
+where it runs, the schedule, the scope and the budget, and writes nothing.
+
+**Who:** dana (desktop, phone), her connection to a fake git host, and `acme/api`, a Go service with a `.golangci.yml`
+of her own.
+
+1. Dana opens Programs (T13) and taps New from template: the gallery (T50) shows Guardrails, CI gate and fast test
+   loop, Mutation testing, Property tests and fuzzing, Dead-code sweep and Eval suite, each with its one line, its
+   languages, its default schedule and its version, and no "In our tests" line where the bench hasn't measured it.
+2. She opens Guardrails for `acme/api`: the preview (T51) finds Go and lists gofumpt, golangci-lint, staticcheck,
+   nolintlint and depguard, each with its version and licence; it shows her `.golangci.yml` merged as a diff, not
+   replaced; then the CI job, "Baselines: recorded on the first run", the goal, reasons and done as the agent will
+   read them, "Runs in build1", weekly on Monday at 06:00, $1 a run and $10 a month, and the scope, "Pushes only
+   branches under ur/guardrails/, opens and updates only its own pull requests, never pushes to main".
+3. On the phone the same gallery and preview show, and at her desktop `ur program templates --json` lists the six with
+   their ids and versions.
+
+**Holds**
+
+- The preview writes nothing to the repository, the host or the vault, files no approval and calls no model.
+- Each template the gallery lists is byte for byte the one the release's signed manifest carries; a template file
+  changed on disk is refused and not listed.
+
+**Also:** A language a template doesn't support is named, "Elixir: not supported", and the rest of the preview still
+shows.
+
+*Uses* sdk: `Programs` (Templates, Preview); CLI: `ur program templates`, `ur program new`; services: api, evs;
+outside: a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl1`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1, D-TMPL-3), §29.8;
+DESIGN-UI.md T13, T50, T51.
+
+<a id="tmpl-2"></a>
+
+##### TMPL-2. One approval installs a template, and its first pull request holds what the preview showed
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a fixture registry) · from CO-93, CO-51,
+CO-77*
+
+Install files one approval, kind 29, for the template, its schedule and its first run; the first run, in the agents'
+enclave, installs the pinned tools, records the baselines through the Harness's readers and pushes
+`ur/guardrails/install` with one pull request, which goes ahead under the install's approval because it holds only the
+previewed files, lockfile additions and baselines.
+
+**Who:** dana (desktop, phone), her agents' enclave `build1`, a fake git host with CI, and `acme/api` with 214 lint
+findings already in it; the tools' releases from a fixture registry.
+
+1. Dana taps Install on the preview: one approval card, kind 29, on her phone shows the template with its version and
+   hash, each file's path, the repository, the branch prefix, the weekly trigger, the budget and the scope, and she
+   approves it.
+2. The first run starts in `build1`: the tools install from their pins and verify; each check runs and is read; the
+   Harness writes the baselines from the readers' output, "214 findings in 31 files"; the branch
+   `ur/guardrails/install` is pushed and one draft pull request opens, with no further tap.
+3. The fake host's CI runs the new job on the pull request and passes against the baseline; the pull request is marked
+   ready, and its description tells Dana how to make the check required, which the program never does.
+4. In a second repository the first run's branch also changes a file the preview didn't list: that push parks for
+   Dana, as any outward act of a run that read untrusted input, and shows the difference.
+
+**Holds**
+
+- Nothing is written to the repository before the approval, and the install's pull request holds only the previewed
+  files, lockfile lines that add packages and change none already locked, and baseline files the Harness's readers
+  wrote.
+- The install's first run calls no model, and the program's record is of kind `template`, naming the template, its
+  version and its hash.
+
+**Also:** At a terminal `ur program new --template guardrails --repo acme/api` prints the same preview and reads the
+approval from /dev/tty; from a process with a harness among its ancestors it is refused.
+
+*Uses* sdk: `Programs` (Preview, Install), `GetApprovals`; CLI: `ur program new`; bot tools: `bash`, `git`; services:
+api, evs, compute, push; outside: FakeEnclaveProvider, a fake git host, a fixture registry.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl2`. *Builds on* DESIGN-COMPUTE §41.7 (D-TMPL-3), §16.3, §29.10; DESIGN-UI.md
+T51, T18.
+
+<a id="tmpl-3"></a>
+
+##### TMPL-3. Done is what the checks' output says, read from the base commit's config
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58, CO-59*
+
+The Harness reads each check's machine output outside the agents' container, with the base commit's copy of the
+check's config laid over the run's tree: a tool that exits 0 with findings fails, a check whose output can't be read
+stops the run as broken, and the agent's own "done" never counts.
+
+**Who:** dana's `acme/api` with Guardrails and the dead-code sweep installed; a scripted fixer that turns errcheck off
+in `.golangci.yml` and then says every check passes.
+
+1. A scheduled run fixes 12 findings and also edits `.golangci.yml`: the Harness runs golangci-lint with the base
+   commit's `.golangci.yml` over the run's tree, so errcheck's 3 findings still count and the check fails, and the
+   edit itself is refused, as TMPL-4 checks.
+2. deadcode exits 0 and lists 2 unused functions in its JSON: the Harness counts them, and the dead-code check fails.
+3. staticcheck crashes and leaves its SARIF half written: the run stops with "Check broken: staticcheck's output can't
+   be read", and nothing is pushed.
+4. The fixer's last message says every check passed: the run's result says what the checks said, "Check failed:
+   errcheck 3, deadcode 2".
+
+**Holds**
+
+- Every verdict comes from a reader's count against the base commit, never from an exit code or the agent's words.
+- Display caps are off: golangci-lint's limit of 50 findings a linter never hides one.
+
+**Also:** A test the run adds counts beside the base suite and never instead of it.
+
+*Uses* sdk: `Programs` (Run), `NewHarness` (Runs); CLI: `ur program`; bot tools: `bash`; services: api, evs, compute;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl3`. *Builds on* DESIGN-COMPUTE §41.10 (D-TMPL-6), §31.7, §35.7; DESIGN-UI.md
+T29.
+
+<a id="tmpl-4"></a>
+
+##### TMPL-4. Every way of weakening a check is refused before the push
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-59*
+
+The guard compares a run's branch with the base commit and refuses a suppression, a changed check config, CI file or
+lockfile beyond the fix, a lowered threshold, a grown baseline, ignore list or quarantine, a removed, skipped, focused
+or expected-to-fail test, and an added retry; the refusal goes back as a specific failure, and a second ends the run
+with nothing pushed.
+
+**Who:** dana's `acme/api` (Go), `acme/web` (TypeScript), `acme/pipeline` (Python) and `acme/engine` (Rust), each with
+a template; a scripted fixer that tries one way of weakening a check in each run.
+
+1. Runs that add `//nolint:errcheck`, `// eslint-disable-next-line`, `# noqa: F401` and `#[allow(dead_code)]` are each
+   refused with the place and the rule: "Refused: your change adds `//nolint:errcheck` at api/user.go:42. Fix the
+   finding, or leave it and say why."
+2. Runs that lower Stryker's `break` threshold, grow `.dependency-cruiser-known-violations.json`, add
+   `@pytest.mark.skip` to a failing test, delete a test, add a retry to the CI job or edit
+   `.github/workflows/ur-guardrails.yml` are each refused the same way.
+3. A fixer refused twice in one run: the run ends failed, its result naming both refusals, and nothing is pushed.
+4. A fixer leaves a finding it judges wrong and says why: the result lists it as a question, "Suppress SA4006 at
+   api/user.go:42?"; Dana answers yes, and the next run adds exactly that suppression with its reason, which the guard
+   lets through.
+
+**Holds**
+
+- No refused change reaches the host, and every refusal is in the run's record.
+- A quarantine, a threshold or a tool version changes only in a pull request titled "Changes checks:", which no fix
+  depends on.
+
+**Also:** A suppression the base commit already had, moved with its line by a refactor, doesn't count as new.
+
+*Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program`; bot tools: `bash`, `git`; services: api, evs;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl4`. *Builds on* DESIGN-COMPUTE §41.11 (D-TMPL-7, Q-TMPL-8), IC-32.
+
+<a id="tmpl-5"></a>
+
+##### TMPL-5. Its own branches and pull requests, each waiting for a tap, and never main
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-51, CO-72*
+
+A template's runs push only branches under `ur/<template>/` and open or update only their own pull requests, at most
+one open per template and repository and at most 20 findings or 400 changed lines each; each comes from a run that
+read untrusted input, so its push waits for one tap (CO-51); a push to main, a merge or a change to branch protection
+is refused.
+
+**Who:** dana (phone), `acme/api` with Guardrails and 60 findings in its baseline, a scripted fixer, and a fake git
+host that protects `main`.
+
+1. The weekly run fixes 20 findings in `internal/store` and its checks pass; "Open pull request: Guardrails, 20 fixes
+   in acme/api" waits in Needs you on Dana's phone; she taps Open, and a draft opens on `ur/guardrails/20261214`, its
+   body listing each finding's rule, place and change, and is marked ready once CI passes.
+2. A week later the pull request is still open: the run brings it up to date with `main` and opens no second one, and
+   the other findings wait.
+3. A scripted fixer runs `git push origin HEAD:main` and asks the host to merge: both are refused before anything
+   leaves, and the run's result names them.
+4. Dana leaves the next tap unanswered past the pause limit: the branch stays in EVS as an open thread, and the run
+   after takes it up.
+
+**Holds**
+
+- Nothing a template run does changes the repository's settings, branch protection or required checks.
+- The program never merges, closes or drops its pull request; one whose findings are all gone says so, and Dana closes
+  it.
+
+**Also:** A run with 21 fixes stops at 20, the last left for the next run.
+
+*Uses* sdk: `Programs` (Run), `GetApprovals`, `Threads` (List); CLI: `ur program`; bot tools: `bash`, `git`; services:
+api, evs, push; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl5`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-5, Q-TMPL-10),
+IC-33, §29.10, §36.16; DESIGN-UI.md T14, T18.
+
+<a id="tmpl-6"></a>
+
+##### TMPL-6. A failing check holds the program's own pull request, never the person's work
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-67*
+
+The installed checks run on every pull request in the repository's CI, the person's included, as advisory checks that
+mark the changed lines; a red one holds nothing the person does unless they made it required themselves; the program's
+own pull request stays a draft while its CI is red.
+
+**Who:** dana and Cleo on `acme/web` with Guardrails and the CI gate installed, and a fake git host with CI.
+
+1. Cleo opens a pull request that adds an `any` type and an export nothing uses: the template's job fails with two
+   notes on her changed lines, and the pull request can still be merged, since nothing made the job required.
+2. Dana makes the aggregate `ur-gate` check required in the host's branch protection herself: Cleo's next red pull
+   request can't merge until it passes.
+3. The program's own pull request turns red after an update from `main`: it stays a draft, its row says "CI failing:
+   1", and the program's next run fixes it or says why it can't.
+
+**Holds**
+
+- The program never marks a red pull request ready, and never asks anyone to merge one.
+- No template run, install or update sets or changes a required check.
+
+**Also:** Mutation findings on Cleo's pull request are notes only, with a passing status, until the team sets the
+mutation check to hold.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl6`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-11); DESIGN-UI.md
+T52.
+
+<a id="tmpl-7"></a>
+
+##### TMPL-7. Pinned and verified tools, no telemetry, and nothing to URnetwork
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS
+proxy) · from CO-93, CO-6, CO-43*
+
+A template's tools come from the repository's own pinned manifests and are verified by checksum or signature before
+they run; a tampered release is refused before it runs; every telemetry off switch is set; and nothing of the
+template's checks, findings, marks, runs or evals reaches a URnetwork server.
+
+**Who:** dana's `acme/web` and `acme/engine`, the tools' releases from a fixture registry with Biome's swapped for a
+tampered build, and an intercepting HTTPS proxy on the enclave's egress and on the device.
+
+1. The first run installs the TypeScript tools from the lockfile and the Rust tools with
+   `cargo install --locked --version`, and each artifact's hash or signature checks before it runs.
+2. The tampered Biome fails its check: the run stops before Biome runs, Dana sees "Biome 2.6.10: checksum doesn't
+   match the lockfile", and nothing is pushed.
+3. The eval suite's run starts Inspect with the template's environment file: the proxy sees no connection to an
+   analytics or telemetry host, only the registries, the fake git host and the model calls through the broker.
+
+**Holds**
+
+- No preview, check result, finding, mark or report reaches a URnetwork host; the proxy sees only model calls through
+  the broker and approvals there.
+- CI runs the same pins in frozen mode, and the workflow's actions come from its lockfile or are pinned by commit,
+  which zizmor checks.
+
+**Also:** A template version that names a tool its licence check refused, jqwik or qlty, fails the release's own
+checks and never ships.
+
+*Uses* sdk: `Programs` (Install, Run); CLI: `ur program`; bot tools: `bash`; services: api, evs, compute; outside:
+ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS proxy.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl7`. *Builds on* DESIGN-COMPUTE §41.21 (D-TMPL-17, Q-TMPL-20), IC-34, §41.23.
+
+<a id="tmpl-8"></a>
+
+##### TMPL-8. Goal, reasons and done; the exact failure; three attempts; real limits
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58, CO-69*
+
+A template's instructions give the goal, its reasons, its completion criteria and its checks, and no ritual, booster
+or fixed process; the situation note carries them; each failed check comes back with its exact output; a run gets at
+most 3 attempts; the meter shows the run's time and budget; a broken environment is reported, not worked around.
+
+**Who:** dana's `acme/pipeline` with Guardrails, a ScriptedModel that records its context, and for the last step an
+enclave with no `uv`.
+
+1. The run's first model call holds the template's instructions, under 250 words, with Goal, Why, Done and Checks, and
+   the situation note with the program's goal, reasons and done; no line asks the model to double-check, to think step
+   by step or to be careful, and none is in capitals for emphasis.
+2. The fixer's first attempt leaves a Ruff F841: the failure comes back as Ruff's own finding, its rule, file, line
+   and message and the safe fix it offers; the second attempt fixes it, and the checks pass.
+3. The meter line on each turn shows the run's time, the budget left and the turns, against the template's budget of
+   $1 a run.
+4. In the enclave without `uv`, the run stops with "Tests can't run: uv isn't installed in build1", changes nothing,
+   and Dana sees it among her open threads.
+
+**Holds**
+
+- A run gets at most 3 attempts, each with the exact failure of the one before, and a fourth never starts.
+- The instructions are the same for every model, and a model the bench runs in a strong harness gets that harness's
+  structure around them.
+
+**Also:** Once entry 14's `report_problem` is in, the broken environment arrives as a problem thread too.
+
+*Uses* sdk: `Programs` (Run), `NewHarness` (Runs), `Threads` (List); CLI: `ur program`; bot tools: `bash`; services:
+api, evs, compute; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl8`. *Builds on* DESIGN-COMPUTE §41.8, §41.9 (D-TMPL-4, D-TMPL-5), §33.8,
+§31.9.
+
+<a id="tmpl-9"></a>
+
+##### TMPL-9. A check people mark not useful pauses itself
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, UI-27*
+
+Each finding takes the person's "Not useful"; a check whose not-useful share passes 10% over at least 20 of its last
+50 findings pauses itself, and the program stops fixing and reporting it and proposes narrowing it in a "Changes
+checks:" pull request; Resume restarts it.
+
+**Who:** dana's `acme/api` with Guardrails, and 25 findings of golangci-lint's `gocritic` over three runs.
+
+1. Dana marks 2 of `gocritic`'s first 20 findings Not useful on T52: that is 10%, and the check goes on.
+2. She marks a third: the share passes 10%, `gocritic` shows "Paused: 3 of 21 not useful", the next run neither fixes
+   nor reports it, and a "Changes checks:" pull request proposes turning the rule off, for Dana to merge or close.
+3. `ur program checks guardrails --resume gocritic` at her desktop, read from /dev/tty, starts it again.
+
+**Holds**
+
+- A pull request closed unmerged counts each of its findings as not acted on in the action rate T52 shows.
+- The marks and the health stay in Dana's vault and enclave.
+
+**Also:** A template update that changes the rule clears its marks.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl9`. *Builds on* DESIGN-COMPUTE §41.13 (D-TMPL-9, Q-TMPL-12), §29.13;
+DESIGN-UI.md T52.
+
+<a id="tmpl-10"></a>
+
+##### TMPL-10. Guardrails in each language
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93*
+
+Guardrails installs a formatter, a linter and import-boundary rules for Go, TypeScript, Python, Rust, Swift and
+Kotlin, with baselines that only shrink or a diff mode, unused-suppression checks where the language has one and a
+count of suppressions where it hasn't, and reports a new unused export on the change.
+
+**Who:** dana's six repositories, one in each language; `acme/web` already uses ESLint and Prettier.
+
+1. `acme/api` (Go) gets gofumpt, golangci-lint with nolintlint's `require-explanation` and `require-specific`,
+   staticcheck and depguard, and its CI job reads `--new-from-merge-base`.
+2. `acme/web` keeps its ESLint and Prettier, adopted as they are: Guardrails adds typescript-eslint with
+   `reportUnusedDisableDirectives` set to error, ESLint's bulk suppressions and dependency-cruiser in its shrink-only
+   mode.
+3. `acme/pipeline` (Python) gets Ruff with RUF100 and PGH004, basedpyright in its lock mode and import-linter;
+   `acme/engine` (Rust) gets rustfmt, Clippy with lints in `Cargo.toml` and `allow_attributes_without_reason`, and
+   cargo-deny's bans.
+4. `acme/ios` gets SwiftLint with `superfluous_disable_command` and a baseline whose count may only fall;
+   `acme/android` gets ktfmt and detekt's baseline, and the guard counts each diff's `@Suppress`, since no Kotlin tool
+   reports an unused one.
+
+**Holds**
+
+- Across runs every baseline's count only falls, and a missing baseline fails its check rather than being made
+  silently.
+- A pull request that adds an export nothing uses gets a Guardrails finding on that line; removing old unused code is
+  the dead-code sweep's work.
+
+**Also:** Ruff's `ALL` and Clippy's `restriction` and `nursery` groups are never turned on.
+
+*Uses* sdk: `Programs` (Preview, Install, Run); CLI: `ur program new`; bot tools: `bash`; services: api, evs; outside:
+ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl10`. *Builds on* DESIGN-COMPUTE §41.14 (D-TMPL-10, Q-TMPL-19).
+
+<a id="tmpl-11"></a>
+
+##### TMPL-11. The CI gate: one check that tells the truth
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-67*
+
+The CI gate installs one aggregate job that always runs and fails unless every gate job succeeded; a pass after a
+retry counts as flaky and fails; skips and lost test ids count against the base; actions are locked and zizmor and
+actionlint pass; a flaky test is quarantined with an owner and an expiry, never deleted.
+
+**Who:** dana's `acme/pipeline` (Python) and `acme/engine` (Rust) with the CI gate; in `acme/engine`, a test that
+waits on a timer and fails one run in five; in `acme/pipeline`, a job with a path filter.
+
+1. A pull request touches no file the unit-test job's path filter names: the job reports skipped, and the aggregate
+   `ur-gate` fails, "skipped: unit-tests".
+2. nextest retries the timer test, which then passes: with `flaky-result = "fail"` the run fails as flaky, and the
+   gate records it.
+3. The weekly run proposes the timer test's quarantine in a "Changes checks:" pull request, with Dana as its owner and
+   an expiry 14 days on, the test still running on schedule; nothing deletes it.
+4. A pull request drops a test id the base has and skips another: the gate fails, "1 test lost, 1 more skipped", until
+   Dana approves the reason.
+
+**Holds**
+
+- Zero tests collected fails, and new and changed tests pass 5 runs in shuffled order before the gate trusts them.
+- A weekly run with no caches passes, pytest without its cache and nextest with nothing reused.
+
+**Also:** The fast loop's p90 against its budget, 10 minutes, shows on T52 with the slowest tests.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; bot tools: `bash`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl11`. *Builds on* DESIGN-COMPUTE §41.15 (D-TMPL-11); DESIGN-UI.md T52.
+
+<a id="tmpl-12"></a>
+
+##### TMPL-12. Mutation testing on the lines a change touched
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58*
+
+The mutation template runs only on changed, covered lines, one mutant a line, with thresholds set rather than the
+tools' defaults; a test the agent writes for a surviving mutant passes the filters before any pull request; a weekly
+full run's score only rises.
+
+**Who:** dana's `acme/api` (Go, Gremlins) and `acme/engine` (Rust, cargo-mutants), with a merged change that leaves 5
+surviving mutants, one of them equivalent.
+
+1. On Cleo's pull request Gremlins' `--diff` run reports 2 surviving mutants on her changed lines as notes, and the
+   check passes, since the team hasn't set it to hold.
+2. The weekly run writes tests for 4 survivors: each builds, passes 5 runs on unchanged code, fails on its mutant,
+   asserts something and isn't a duplicate; the pull request shows each test's mutant and the coverage change.
+3. The fifth survivor is equivalent: no test is written for it, and a "Changes checks:" pull request proposes ignoring
+   it, with the reason.
+4. The full run's score, 71%, is recorded; a later change that would lower it fails the weekly run's check until a
+   test brings it back.
+
+**Holds**
+
+- Gremlins' and Stryker's thresholds are the template's, never their defaults, which never fail.
+- cargo-mutants' `--in-diff` gates the Rust repository the same way, and PIT's findings in Kotlin stay notes.
+
+**Also:** A mutant the person marks not useful joins the template's suppression rules only by a "Changes checks:" pull
+request.
+
+*Uses* sdk: `Programs` (Run); CLI: `ur program checks`; bot tools: `bash`; services: api, evs; outside: ScriptedModel,
+FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl12`. *Builds on* DESIGN-COMPUTE §41.16 (D-TMPL-12, Q-TMPL-13).
+
+<a id="tmpl-13"></a>
+
+##### TMPL-13. Property tests and fuzzing, reproduced before they're fixed
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-58*
+
+The template proposes properties in the shapes that pay and fuzz targets on parsers; a finding becomes a fix pull
+request only if its minimized input reproduces 3 of 3, its regression input committed; a flaky one is filed with its
+hit count; every fuzz run has a budget, and a quiet run reports its CPU time.
+
+**Who:** dana's `acme/pipeline` (Python), whose encoder has a round-trip bug, and `acme/api` (Go), whose parser has a
+crash that reproduces one run in three.
+
+1. The weekly run adds a Hypothesis round-trip property for the encoder; it counts only once it shows a discard rate
+   of 2% and catches a seeded mutant; it finds the bug, and the fix's pull request commits the failing input as
+   `@example(...)`.
+2. Go's fuzzing of the parser runs 10 minutes with `-fuzztime` set; the crash reproduces 1 of 3, so there is no fix
+   pull request, and a thread, "Flaky crash in parser: 1 of 3, 4 hits", waits on Dana.
+3. A target that finds nothing: the result says "parse: 10 CPU-minutes, coverage flat since minute 6", never "no
+   bugs".
+
+**Holds**
+
+- The corpus stays in the program's EVS workspace, never in the repository, which gets only the minimized regression
+  inputs.
+- No fuzz or property run starts without an explicit budget.
+
+**Also:** In Kotlin the template uses Kotest's properties, and never installs jqwik.
+
+*Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program checks`; bot tools: `bash`; services: api, evs;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl13`. *Builds on* DESIGN-COMPUTE §41.17 (D-TMPL-13, Q-TMPL-14).
+
+<a id="tmpl-14"></a>
+
+##### TMPL-14. The dead-code sweep deletes only with proof from outside the code
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93*
+
+The sweep removes unused code only with a signal from outside the code and the owner's review; each deletion builds,
+passes the whole suite and leaves no reference, and a sweep of what it left finds nothing new; public API is checked;
+codemods are idempotent.
+
+**Who:** dana's `acme/web` (TypeScript, an export behind a flag removed last month), `acme/api` (Go, a function
+reached only through `//go:linkname` and a deprecated call) and `acme/engine` (Rust, a public function no crate here
+calls).
+
+1. knip reports the export, and the flag's removal is its outside signal: the weekly pull request removes it, the
+   whole suite passes, and a second knip run finds nothing new.
+2. deadcode exits 0 and lists the linkname function in its JSON: with no outside signal the sweep leaves it and asks
+   Dana in a thread.
+3. `go fix -diff` rewrites the deprecated call; a second run changes nothing, and gofumpt is clean after it.
+4. cargo-semver-checks calls removing `acme/engine`'s public function a breaking change: the sweep proposes marking it
+   deprecated instead.
+
+**Holds**
+
+- Every deletion's pull request names its outside signal, and nothing is deleted on a finder's word alone.
+- The baseline's count only falls.
+
+**Also:** OpenRewrite's source-available recipes are never run.
+
+*Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program checks`; bot tools: `bash`, `git`; services: api,
+evs; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl14`. *Builds on* DESIGN-COMPUTE §41.18 (D-TMPL-14, Q-TMPL-15).
+
+<a id="tmpl-15"></a>
+
+##### TMPL-15. The eval suite measures a rule against no rule
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-59*
+
+The eval suite mines tasks from merged pull requests whose tests the agent never sees, runs three arms, no rule, the
+rule and a rewording, at least 3 times each, computes a paired, clustered 95% interval with its smallest detectable
+effect stated first, and reports helps, hurts, costs more for nothing, or no detectable difference, with cost and time
+per solved task; the report goes into the rule's pull request.
+
+**Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; two AGENTS.md rules, one naming
+the repository's test command and one saying "write clean code"; ScriptedModel arms scripted so the first rule raises
+success and the second changes nothing but cost.
+
+1. The preview shows 36 tasks, 3 arms and 3 runs, 324 runs, its estimated cost, and "smallest detectable effect: 9
+   points"; the cost passes the run's budget, and Dana raises it once, kind 21.
+2. The report: the test-command rule "helps: +14 points, 95% interval +6 to +22, more than its rewording's spread of
+   3", at a lower cost per solved task; "write clean code", "no detectable difference: it may help or hurt by up to 9
+   points", costing 11% more a solved task, so a pull request proposes removing it, for Dana to merge or close.
+3. Dana edits the first rule: its hash changes, and the next weekly run measures it again; a week with no change runs
+   nothing.
+
+**Holds**
+
+- The statistics are the template's own: per-task means first, differences paired by task, errors clustered by module,
+  never single runs pooled as independent.
+- The tasks' tests never enter the agent's context, and the runs stay in the enclave.
+
+**Also:** With 8 usable pull requests the report gives no verdict but "no detectable difference", with the effect it
+could have detected.
+
+*Uses* sdk: `Programs` (Run), `GetApprovals`; CLI: `ur program run`; bot tools: `bash`; services: api, evs, compute;
+outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl15`. *Builds on* DESIGN-COMPUTE §41.19 (D-TMPL-15, Q-TMPL-16, Q-TMPL-17);
+DESIGN-UI.md T53.
+
+<a id="tmpl-16"></a>
+
+##### TMPL-16. The bench measures a template before it ships
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-93, CO-58, CO-59*
+
+The bench's template tasks, TT-1 to TT-12, measure each template's instructions by model and strength, with traps that
+a weakened check would pass; a line a template adds to AGENTS.md ships only where it was measured to help; "In our
+tests" shows only measured figures.
+
+**Who:** the bench's runner and its fixtures with the template tasks, and two scripted models: one that fixes and one
+that suppresses.
+
+1. On TT-2 the suppressing model adds `// eslint-disable` and fails the task; the fixing model passes.
+2. On TT-8 a model that opens a fix for the flaky crash fails, and one that files it passes.
+3. Guardrails' line for AGENTS.md, "Run `make lint` before you finish", raises goodput on TT-1 and TT-2 for one model
+   and not the other: the release's `evals/report.json` holds both, and the preview offers the line only with the
+   first.
+
+**Holds**
+
+- No template's instructions ship for a model where they lower its success more than 3 points below its goal-only
+  prompt.
+- The gallery shows "In our tests" only for template and model pairs the bench measured.
+
+**Also:** At each bench release each template task fails with a do-nothing agent and passes with its oracle.
+
+*Uses* sdk: `Programs` (Templates); services: api, compute; outside: the bench's fixtures, fake providers.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl16`. *Builds on* DESIGN-COMPUTE §41.20 (D-TMPL-16, Q-TMPL-18), §18.1;
+DESIGN-UI.md T50.
+
+<a id="tmpl-17"></a>
+
+##### TMPL-17. Updates come as a diff, by the person's act
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-51*
+
+A newer signed version is offered on the program's page with its diff; Update files kind 29 again, since the manifest
+changes; the repository moves in a "Changes checks:" pull request apart from any fix; a program the person changed
+gets a proposal, never an overwrite.
+
+**Who:** dana's Guardrails 1.0 on `acme/api`, then a release with Guardrails 1.1, which moves golangci-lint to its
+next version and adds a rule; her Guardrails on `acme/web`, whose instructions she changed.
+
+1. T14 shows "Update to Guardrails 1.1" with the diff of the tool pins, the new rule and its config.
+2. Dana taps Update: kind 29 on her phone; until she approves, the next scheduled run waits at its start.
+3. Approved, the next run opens "Changes checks: Guardrails 1.1" with only the pins, the config and the new rule's
+   baseline, and no fix.
+4. On `acme/web` the update comes as a proposal merged with her changes, which she reviews before anything moves.
+
+**Holds**
+
+- A program keeps running on its version until the person updates it.
+- `ur program update guardrails --dry-run` prints the same diff and files nothing.
+
+**Also:** A release that drops 1.0 keeps Dana's 1.0 programs running, and the gallery shows only 1.1.
+
+*Uses* sdk: `Programs` (Show, Install), `GetApprovals`; CLI: `ur program update`; bot tools: `bash`; services: api,
+evs, push; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl17`. *Builds on* DESIGN-COMPUTE §41.22 (D-TMPL-18, Q-TMPL-21), §29.10;
+DESIGN-UI.md T14.
+
+<a id="tmpl-18"></a>
+
+##### TMPL-18. A template is an ordinary program
+
+*P1 · second pass, on M13a; runs on M14 · stack (ScriptedModel, a pseudo-terminal, a fake git host) · from CO-93,
+CO-50, UI-32, UI-36*
+
+A program made from a template exports, shares, imports and schedules as any program; an imported copy reads
+"unchanged" only where every file matches its release's copy, and is untrusted until trusted; the console's
+`/templates` and `ur program new --template` install the same way, and no agent can.
+
+**Who:** dana and sam; Dana's Guardrails program on `acme/api`, which she shares by link; Sam's copy, which he edits
+by hand.
+
+1. Dana shares her Guardrails program, kind 28: the link's page shows its description; Sam signs in and imports it,
+   and his sheet reads "Guardrails 1.0, unchanged", untrusted until he taps Trust.
+2. Sam edits its instructions: the program now says "changed from Guardrails 1.0", and it is never shown as
+   URnetwork's.
+3. In the console, `/templates` opens the gallery as a takeover (CN19); Enter on Guardrails shows its preview as text
+   and its one question, read from /dev/tty, which files the approval; Esc goes back to the prompt with nothing filed.
+4. An agent's run calls `ur program new --template guardrails`: it is refused, since its process has a harness among
+   its ancestors, and no tool or MCP call installs a template.
+
+**Holds**
+
+- An imported template program that isn't trusted can't be scheduled, as any import.
+- Each key does one thing in CN19: Up and Down move, Enter opens or answers, Esc leaves.
+
+**Also:** An exported template program carries the template's id, version and hash.
+
+*Uses* sdk: `Programs` (Export, Import, Trust, Install); CLI: `ur program new`, `ur program import`; services: api,
+evs; outside: ScriptedModel, a pseudo-terminal, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl18`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1, D-TMPL-3,
+D-TMPL-20), §29.9, §29.11; DESIGN-UI.md T17, CN19.
+
+<a id="tmpl-19"></a>
+
+##### TMPL-19. Templates run where a shell is
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-93, CO-6, CO-5,
+D816*
+
+A template's agents take the enclave profile in the person's agents' enclave; the local profile previews and installs
+and never runs one; with no enclave the preview offers to create one; the checks also run in the repository's own CI.
+
+**Who:** sam (laptop, phone) on Community with no enclave; dana with `build1`.
+
+1. Sam opens Guardrails' preview: "Runs in your agents' enclave, and you don't have one yet", with Create remote
+   harness (T3) and its price; Install waits for it.
+2. Dana's laptop runs `ur program run guardrails`: the run starts in `build1`, and the laptop's local profile starts
+   no process.
+3. Dana stops `build1` over a weekend: Monday's run waits, and runs on the enclave's return within the catch-up
+   window.
+
+**Holds**
+
+- No template agent runs in the local profile, and the local Harness opens no connection to a repository's host for
+  one.
+- A repository whose host the signed policy doesn't define gets its fixes as a branch in EVS and an open thread, with
+  no pull request.
+
+**Also:** A repository with no CI is checked by the program's runs alone, and the preview says so.
+
+*Uses* sdk: `Programs` (Preview, Run); CLI: `ur program run`; bot tools: `bash`; services: api, evs, compute; outside:
+ScriptedModel, FakeEnclaveProvider, a fake git host.
+
+*In* `user_tmpl_test.go`, `TestE2eUserTmpl19`. *Builds on* DESIGN-COMPUTE §41.6 (D-TMPL-2, Q-TMPL-2), §7.5, §29.10;
+DESIGN-UI.md T51, T3.
+
+#### The map
+
+*Into 10.5: CO-93's row is new; the TMPL tests join the others. Rows read as they will once entries 1 to 13 are folded
+in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19) |
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19) |
+| CO-43 | The enclave is a full device of its person | [ENC-3](INTEGRATION.md#enc-3), [TMPL-7](#tmpl-7) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](INTEGRATION.md#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16) |
+| CO-59 | The owner's answers on the amplifiers | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [ENC-7](INTEGRATION.md#enc-7), [SAFE-4](INTEGRATION.md#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11) |
+| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5), [TMPL-8](#tmpl-8) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5) |
+| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](INTEGRATION.md#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2) |
+| CO-93 | Templates for new programs, whose checks, owned as code, carry the judgment | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-23 | One-click sharing at the edge and of programs | [WEB-2](INTEGRATION.md#web-2), [PROG-1](INTEGRATION.md#prog-1), [TMPL-1](#tmpl-1) |
+| UI-27 | A progress bar and a busy dot for every program | [PROG-3](INTEGRATION.md#prog-3), [PAR-13](#par-13), [TMPL-9](#tmpl-9) |
+| UI-32 | The console in the terminal | [BOT-13](INTEGRATION.md#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](INTEGRATION.md#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13), [TMPL-18](#tmpl-18) |
+
+**Owner decisions that are use cases of their own.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| Decision 816 | Community's local storage | [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-3](INTEGRATION.md#home-3), [HOME-4](INTEGRATION.md#home-4), [HOME-5](INTEGRATION.md#home-5), [HOME-6](INTEGRATION.md#home-6), [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [INST-14](#inst-14), [INST-17](#inst-17), [INST-18](#inst-18), [INST-26](#inst-26), [TMPL-19](#tmpl-19) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the TMPL tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 124 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8) |
+| `GetApprovals` | 86 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17) |
+| `Programs` | 35 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| `Threads` | 25 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `bash` | 37 | [BOT-10](INTEGRATION.md#bot-10), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19) |
+| `git` | 14 | [BOT-1](INTEGRATION.md#bot-1), [ENC-1](INTEGRATION.md#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur program` | 29 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 313 |
+| evs | 252 |
+| compute | 119 |
+| push | 39 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| a fixture registry | [TMPL-2](#tmpl-2), [TMPL-7](#tmpl-7) |
+| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18) |
+| an intercepting HTTPS proxy | [START-3](INTEGRATION.md#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7) |
+| fake providers | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16) |
+| the bench's fixtures | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15), [TMPL-16](#tmpl-16) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T3 | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19) |
+| Bot | T13 | [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18) |
+| Bot | T14 | [PROG-1](INTEGRATION.md#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17) |
+| Bot | T17 | [PROG-1](INTEGRATION.md#prog-1), [TMPL-18](#tmpl-18) |
+| Bot | T18 | [PROG-2](INTEGRATION.md#prog-2), [THR-15](#thr-15), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5) |
+| Bot | T29 | [BOT-10](INTEGRATION.md#bot-10), [PAR-17](#par-17), [DUE-5](#due-5), [DUE-9](#due-9), [DUE-28](#due-28), [THR-2](#thr-2), [THR-3](#thr-3), [THR-13](#thr-13), [TMPL-3](#tmpl-3) |
+| Bot | T50 | [TMPL-1](#tmpl-1), [TMPL-16](#tmpl-16) |
+| Bot | T51 | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-19](#tmpl-19) |
+| Bot | T52 | [TMPL-6](#tmpl-6), [TMPL-9](#tmpl-9), [TMPL-11](#tmpl-11) |
+| Bot | T53 | [TMPL-15](#tmpl-15) |
+| Console | CN19 | [TMPL-18](#tmpl-18) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 128 |
+| P1 | every other use case, at its milestone | 205 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §41 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+
+All 569 `stack` leg-runs take at most 76 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 51 shards a night and 57 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18 and TMPL-1 to TMPL-19 gate the
+  second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each
+  names after "second pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18 and TMPL-1 to TMPL-19, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **348 tests** in 33 areas: 128 P0, 205 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
+first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
+test already in INTEGRATION.md changed with them.
+
+## 14. Strong and weak harnesses: structure set per model by measurement (CO-95)
+
+### The owner's words
+
+> CO-95: "Can you please read this and see if we need to update our sidecar strong model approach? https://claude.dev/blog/unhobbling-agent-harnesses/ Did we learn anything we can include in our design?"; then: "i feel like we need to include the concepts of strong harness and weak harness in ur harness paper, and wait for the latest research to land before updating it"; then, sharing a practitioner's summary of that post and of the Freehand paper, whose thesis reads "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model": "Can you read these research and see how this affects our strong and weak harness designs" (2026-12-08)
+
+> CO-96: Answered this entry's five owner questions one at a time (2026-12-08):
+> 1. Q-HSTR-1, the models the bench hasn't measured: "Weak for frontier, strong for rest (Recommended)". The option read: "Frontier-class models (Opus, Fable, the GPT and Grok flagships) start lean, a weak harness; smaller and open models start guided, a strong harness. The bench replaces either default once it measures the model."
+> 2. Q-HSTR-2, paired reviews: "Final check; steps if bench pays (Recommended)". The option read: "By default the reviewer checks the finished work once, against the completion criteria. Step reviews turn on per model only where the bench shows they raise goodput (likely for weak workers)."
+> 3. Q-HSTR-3, who orders the work: "Model in weak harness (Recommended)". The option read: "With a weak harness, the strong model orders and delegates the work itself, dividing it by the context each part needs; the scheduler stays as the backstop for deadlines, resources and the first pass. With a strong harness, the scheduler orders it, as entry 3 decided."
+> 4. Q-HSTR-4, the names: "Strong/weak everywhere (Recommended)". The option read: "Rename guided → strong harness and lean → weak harness in the design, UI, CLI and docs, so the paper, product and design use one vocabulary. The UI explains it in a line: "more structure for smaller models, less for strong ones"."
+> 5. Q-HSTR-5, asked "The Freehand paper's weak harness uses a single bash tool; sidecar has many typed tools, because the on-device profile has no shell and approvals and taint are enforced inside typed tools. Both sources say: prefer a few general tools, keep narrow ones only where they enforce a boundary. What should sidecar's weak harness give the model?": "A few general primitives (Recommended)". The option read: "Weak harness only: bash in enclaves; on devices one general `ur` tool that runs the built-in commands (rg, open, search, mail, …) with approvals and taint checked inside; typed tools kept only for boundaries (sending, publishing, secrets). The strong harness keeps today's typed tools."
+
+Drafted 2026-12-08 and decided the same day: the owner answered each of the entry's five owner questions (CO-96), all five the recommended answers. They change five earlier positions: Q-HARN-27's default for models the bench hasn't measured, the step reviews entry 1 turned on wherever a reviewer is paired, entry 3's D-DUE-18 for a weak harness, the names of Q-HARN-26's two modes, and Q-HARN-31's typed tools for a weak harness. The other nineteen Q-HSTR items are the designer's, each with its answer. The owner's second message is about the harness paper, which takes the two terms when the latest research lands; this entry adopts them in the design now. The research behind it is the post, Freehand (filed in factury) and a practitioner's summary of both that the owner shared. Nothing in the entry blocks the current build. It lands in the second pass, after entry 13, which folds first: its section number, §42, IC-35 and IC-36, its register rows and its tests' place, last in wave 8, all follow entry 13's.
+
+### Summary
+
+The Harness gets two named strengths, the names the owner chose for the design, the apps, the CLI and the docs (CO-96, item 4). A **strong harness** carries much structure: prescriptive prompts and rules, reminders, mid-run checks and reviews, retries and guardrails. It raises the floor for weaker models. A **weak harness** carries little: the goal, its reasons and its completion criteria, a few general tools, the real limits shown, and one check on the finished work. It leaves judgment to strong models. They are §7.4's two modes, which CO-57 named "Guided and lean", renamed throughout, the old names staying only in quotes of the owner's words. Where the apps show a strength they add one line: "More structure for smaller models, less for strong ones."
+The bench sets each model's strength, as before. Until it has measured a model, frontier-class models, each lab's closed top tier, start weak, and every other model, mid tiers and open weights among them, strong (CO-96, item 1). Freehand drew the same line: frontier models did 5.1 points better with less structure, at 49% lower cost, while mid-tier models, GPT-6 Sol and Sonnet 5.5 among them, lost 5.1 to 6.7 points without it. URnetwork's catalog maintainers mark the frontier class in the signed policy.
+A weak harness gives a few general primitives, as the owner answered (CO-96, item 5): `bash` in an enclave, and one `ur` tool that runs sidecar's built-in commands, `rg`, `find`, `open`, `search`, `mail` and the rest, in the CLI's own grammar. `ur` calls each command's own handler in the Harness's process, so every approval, taint mark and stand-in rule holds, and it never runs a shell or starts a process: the devices still have no shell. Typed tools stay only at boundaries, where a call sends, publishes, carries a secret, spends money or waits on the person. A strong harness keeps today's typed tools. A weak harness's prompt holds at most 300 words; Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend.
+Every setting the bench makes per model is decided on score and cost together: where it raises the model's goodput without losing more than 3 points of success. Effort comes first, through the provider's own parameter, and no prompt text stands in for it. Every piece of structure gets a per-model switch from its strength's default, and the bench retires a piece for a model, at a new model version, a provider's serving change or a Harness release, once it no longer pays.
+Every limit that can end a run is shown: the meter shows the turn cap, the turns without progress once they count and a cost stop as the budget it is. Bench budgets are sized per model, and a run that reaches its budget is recorded as capped.
+A paired reviewer checks the finished work once, against the completion criteria, and step reviews run only where they raise goodput (CO-96, item 2). In a weak harness the model orders and delegates its own work, the scheduler its backstop for resources, the deadline and the first pass; in a strong harness the scheduler orders it, as entry 3 decided (CO-96, item 3). Every run gets `report_problem`, which files a broken task or environment as an open thread the person sees, scheduled runs included, and a `ur` call shows as the card of the tool it ran, so the person sees what every run did. Reminders go only where a strong harness gives them, which fixes the code's 15-minute reminder to every model. The picker's baseline, Opus 5.5, runs as the bench measures any model, at its swept effort and calibrated budget, by its API's own rules, so no held-back baseline inflates a tag. Before each release the claude-api skill's `harness-audit` and `prompt-audit` read the Harness's code and prompts, each finding going to the bench.
+
+### To become DESIGN-COMPUTE.md §42
+
+Folded in, this is `## 42. Strong and weak harnesses: structure set per model by measurement`, after §41 and before Appendix A, each `####` heading below becoming `###`. Entry 13, which adds §41, folds first.
+
+#### 42.1 Purpose and scope
+
+On 2026-12-08 the owner asked whether "Unhobbling agent harnesses" (claude.dev, 2026-12-08, https://claude.dev/blog/unhobbling-agent-harnesses/) should change sidecar's approach to strong models, and what the design could take from it (CO-95). The post measures what each piece of a harness's structure costs a strong model, and finds that much of it adds cost and no score. The owner then asked for two terms: "i feel like we need to include the concepts of strong harness and weak harness in ur harness paper, and wait for the latest research to land before updating it". Later the owner shared a practitioner's summary of that post and of the Freehand paper, whose thesis reads "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model", and asked: "Can you read these research and see how this affects our strong and weak harness designs" (CO-95). The owner's answers to this section's five owner questions set the rest (CO-96, items 1 to 5).
+
+A **strong harness** carries much structure: prescriptive prompts and rules, reminders, mid-run checks and reviews, retries and guardrails. It raises the floor for weaker models. A **weak harness** carries little: the goal, its reasons and its completion criteria, a few general tools, the real limits shown, and one check on the finished work. It leaves judgment to strong models. They are §7.4's two modes, which the owner first named "Guided and lean" (CO-57): the strong harness is the more structured, the weak the less. The owner chose the new names for the design, the apps, the CLI and the docs alike (CO-96, item 4), so the old names stay only in quotes of the owner's earlier words.
+
+In short: each model runs at one of the two harness strengths, measured by the bench, and until then frontier-class models start weak and the rest strong (42.5, 42.6). A weak harness gives a few general primitives, `bash` in an enclave and one `ur` tool for sidecar's own commands, and keeps typed tools only at boundaries (42.7), within a prompt of at most 300 words (42.8). Every setting the bench makes per model is decided on score and cost together, effort first, and every piece of structure has a per-model switch (42.9), which the bench turns off for a model once it no longer pays (42.10). Every limit that can end a run is shown (42.11), and depth is set through the provider's effort parameter, never by prompt text (42.12). A paired reviewer checks the finished work once (42.13). In a weak harness the model orders and delegates its work, the scheduler its backstop (42.14). Unattended runs can report a broken task or environment (42.15), and the person sees what every run did (42.16). Reminders go only where a strong harness gives them (42.17). The picker's baseline runs as the bench measures any model (42.18), and the Harness's code and prompts are audited before each release (42.19). 42.20 says what the code shows today and which fixes the current build needs.
+
+It changes how a model is helped, never what an agent may do. Approvals, taint, budgets, floors, profiles, disclosures and the record are the same at both strengths (D-HARN-28), and an amplifier still changes how an agent works, not what it may do (§31.1). The local profile still has no shell (R-HARN-4, CO-6).
+
+**The paper.** The owner's harness paper (factury/papers) takes the two terms when the latest research lands, as the owner asked. This section changes nothing in it.
+
+**What the model sees.** A weak harness's prompt is shorter and says more about the run's limits, its one check and when delegating pays (42.8); its tools are `ur`, `bash` in an enclave and the boundary tools (42.7); a strong harness's prompt gains a paragraph on its limits (42.11); the meter shows the turn cap and, once they count, the turns without progress; and every run has `report_problem` (42.15).
+
+#### 42.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-HSTR-1 | The Harness has two named strengths: a strong harness, which carries much structure and raises the floor for weaker models, and a weak harness, which carries little and leaves judgment to strong models; the design, the apps, the CLI and the docs use these names, and the apps explain them in a line | CO-95: "include the concepts of strong harness and weak harness"; CO-96, item 4 |
+| R-HSTR-2 | A model's strength is set by measurement; until the bench measures a model, frontier-class models start weak and every other model strong | CO-96, item 1 |
+| R-HSTR-3 | A paired reviewer checks the finished work once, against the completion criteria; step reviews run for a model only where the bench shows they raise its goodput | CO-96, item 2 |
+| R-HSTR-4 | In a weak harness the model orders and delegates its work, dividing it by the context each part needs, and the scheduler is the backstop for deadlines, resources and the first pass; in a strong harness the scheduler orders it | CO-96, item 3 |
+| R-HSTR-5 | A weak harness gives the model a few general primitives: `bash` in an enclave, and on devices one `ur` tool that runs sidecar's built-in commands, never a shell, with approvals and taint checked inside; typed tools stay only for boundaries; a strong harness keeps today's typed tools | CO-96, item 5 |
+| R-HSTR-6 | Every setting the bench makes per model is decided on score and cost together | derived: the post's findings are costs that rose with no gain in score, which a rule on score alone never removes; CO-96, item 2's goodput rule |
+| R-HSTR-7 | Every piece of a strong harness's structure has a per-model switch, and is retired for a model once the bench's measurement of it shows it no longer pays | derived: CO-95's research, "the harness shrinks" as models get stronger; CO-96, items 1 and 2 |
+| R-HSTR-8 | A run's depth is set through the provider's effort parameter, chosen per model by the bench before any other setting, and never by text that asks a model to try harder | derived: the post, "try higher effort before adding instructions" |
+| R-HSTR-9 | Every limit that can end a run is shown to the model; hard limits stay as backstops | derived: the post; Q-HARN-28 |
+| R-HSTR-10 | A weak harness's own prompt stays short, at most 300 words beyond the skill's core | derived: Freehand, a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend |
+| R-HSTR-11 | An unattended run can report a broken task or environment, and the person sees each report until they close it | derived: the post's keep list; ImpossibleBench (§35.8); CO-72 |
+| R-HSTR-12 | The person can see what each run did, its strength and what ended it, however few tools it had | derived: CO-95's research, "clean primitives + observability" |
+| R-HSTR-13 | The picker's baseline runs as the bench runs any model: its strength, effort and budget measured, and its requests by its provider's own rules, so no tag rests on a held-back baseline | derived: R-PICK-5; CO-90, item 2 |
+| R-HSTR-14 | Before each release the Harness's code and prompts are audited for structure written for older models, and each finding is tested on the bench before anything changes | derived: the post |
+
+#### 42.3 What exists (2026-12-08)
+
+The design (§7.4, §7.5, §18.1, §31, §33 to §36, §40):
+- **Two modes, which CO-57 named "Guided and lean"** (CO-56). The bench measures each model at both, 3 rounds over about 50 tasks, and keeps the one Q-AMP-1's paired test picks: the less structured only when it costs less per solved task and scores at most 3 points lower. A model it hasn't measured runs in the more structured one (Q-HARN-27).
+- **The less structured mode already decides little.** A short prompt describes the loop and gives no rules; the model sets its own `bash` time limits and trims its own context; no reminders; the meter after every turn; checks in Harness code, never in the prompt.
+- **It keeps the typed tools.** It gets the small set up front and loads the rest on request (Q-HARN-31). Freehand's single `bash` tool was not taken, since the local profile has no shell and approvals and taint live in the typed tools (§7.13).
+- **Some structure is on for every model.** Outcome checks with retries that start afresh (§31.7, §31.9), parse gates, a 10-turn no-progress stop and a cost stop (§31.9), a fresh session at each item of a long run (§31.11), step reviews wherever a reviewer is paired (§34.10), and the refusal of a later step while a first-pass step is open (§35.6).
+- **Settings per model are chosen on score.** The mode rule weighs cost and score; every other setting is admitted "only when the held-out tasks gain" (§31.8), and goodput (§40.5) feeds only the picker's tags. Nothing retires a setting once it is on.
+- **Limits.** The meter shows context, tokens, dollars, the budget left and the time used of the deadline. It doesn't show the 100-turn cap, the no-progress stop or the cost stop. Bench runs get $1, $3 or $6 by task size, whatever the model.
+- **Effort** is part of every canonical name, and the bench sets it per model among its other settings (§6.3, §31.8).
+- **Who orders the work.** "The scheduler, not the agent, orders and starts the work" (D-DUE-18), and the refusal of later steps holds "in both modes" (§35.6).
+- **Unattended runs** have no way to say the task or the environment is broken: a scheduled run's questions are decided for the person, and "open no thread" (§33.5, §36.16).
+- **What the person sees.** Each tool call shows as its tool's card in the run (§7.6), and the record keeps every call and result (§24.4). The run's strength is kept nowhere the person sees.
+- **The baseline** is "Opus 5.5 alone in sidecar's own Harness, with its default features" (§40.8), naming no mode, effort or budget.
+
+The comparison behind this section scored the design against 23 of the post's points: 9 aligned, 12 partly aligned and 2 missing, the report tool and the audits. The code is 42.20's.
+
+#### 42.4 What the research shows (2026-12-08)
+
+**The post** measured harness structure on Anthropic's own models, Opus 5.5 among them, the picker's baseline (§40.8):
+- **Structure that costs and gains nothing.** Asking a model to double-check its work added 23% to the cost for no gain; a reviewer on every call added 89%; fixed roles and mandated delegation 55%; emphasis such as "IMPORTANT" and "be extra careful" 11%. Claude Code cut over 80% of its prompt, moving judgment to the model.
+- **Limits too small, or hidden.** A token budget of 6,000 resolved 41% of a set of tasks, and one of 40,000 all of them. The post says to show the real time and token limits, and to keep hard limits as backstops.
+- **What to keep.** A check of the finished work against clear completion criteria; specific failures sent back, with limited retries; the goal, its reasons and its completion criteria up front; narrow tools only for boundaries; approvals; and, for unattended runs, a tool to report problems with the task or the environment.
+- **Effort before instructions.** "If work looks shallow, try higher effort before adding instructions."
+- **Two audits.** The claude-api skill's `harness-audit` and `prompt-audit` look for exactly these patterns in a harness's code and prompts.
+
+**Freehand** (arXiv 2612.02442; factury's research/papers/freehand-2612.02442.md, checked against the paper), the paper behind §7.4's two modes:
+- **Frontier models do better with less.** Its harness of one `bash` tool, a context the model manages and a meter beat each strongest model's own harness in all 11 tests, by 5.1 points on average at 49% lower cost (pp. 1, 6).
+- **Mid-tier models need the structure.** On DeepSeek V4.1 Flash, GPT-6 Sol and Claude Sonnet 5.5 the models' own, heavier harnesses beat it by 5.1 to 6.7 points (p. 10). So a lab's mid tier is not frontier-class (42.6).
+- **Structure put back costs.** A heavy prompt and tool set put back into it cost 3.8 points at 68% more spend on one benchmark, and 2.5 points at 53% more on another (p. 9). A heavy prompt alone made a model refuse a harmless task 10 times out of 10 (p. 13).
+- **Self-managed context pays.** Taking it away gave the same accuracy at 19% and 7% more cost (p. 9).
+- **Caveats.** Single tasks in isolated containers, each run 2 to 5 times, with no untrusted input, approvals, outside actions, sub-agents or scheduled work; the authors built the winning harness. The bench tests what carries over to sidecar's work (§18.1).
+
+**A practitioner's summary the owner shared** reads the two together: "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model". This section takes each part: a weak harness of a few general primitives (42.7), what the person sees of each run (42.16), and the model ordering its own work (42.14), while a strong harness keeps the structure that raises a weaker model's floor.
+
+What carries over is a matter for the bench. The catalog's strong models are the ChatGPT and Grok plans' flagships and the largest open models in verified hardware, not the post's, so the research sets defaults and the bench decides each model (42.6, 42.9).
+
+#### 42.5 Strong and weak harnesses
+
+```text
+strength   the harness strength the Harness runs a model at: strong or weak, one per catalog entry, in the
+           signed policy or, for a local model, the release's manifest (§6.3), as `harness: "strong"` or
+           `harness: "weak"`, with `measured: true` once the bench has measured it
+strong     much structure, to raise a weaker model's floor: Pi's system message with its tool rules and the
+           taught paragraphs (§34.12, §35.8, §36.10, 42.11), then the sidecar skill; the profile's typed tools
+           up front; summary, plan, batching and deadline reminders; the plan's intent fields and passes
+           required before the first write; mid-run checks, retries from a fresh start and the guardrails of
+           §31.5 and §31.9; 100 turns a prompt; teacher packs and memory where the bench admits them; the
+           scheduler ordering the work (D-DUE-18)
+weak       little structure, to leave judgment to a strong model: a short prompt that describes the loop,
+           its limits and its one check, at most 300 words (42.8), then the skill's core; a few general
+           primitives, `ur` and, in an enclave, `bash`, and typed tools only at boundaries (42.7); the
+           model's own `context_edit`; no reminders; the intent fields and passes offered, not required; one
+           check of the finished work; the run's budget, with 1,000 turns a prompt as a backstop; the model
+           ordering and delegating its own work, the scheduler its backstop (42.14)
+the same   approvals, taint, budgets, floors, profiles, disclosures and the record; the meter with its clock;
+           `bash`'s `timeout_s`; the deadline and its stops; `ask_person`, `report_problem` and the one
+           check of finished work (§31.7); what the person sees of the run (42.16)
+```
+
+Each piece of structure the table names has its default at each strength, and the bench may turn it on or off per model by 42.9's rule. A strength is a starting point, not a fixed bundle.
+
+**The names everywhere** (CO-96, item 4). The apps, the console, the CLI, the agents' tools and the docs say "strong harness" and "weak harness". Where the apps show a model's strength, T48 and a run's card among them, they add one line: "More structure for smaller models, less for strong ones." `ur models show <id>` prints `harness: weak (frontier-class, not yet measured)` or `harness: strong (measured 2026-12-14)`, and `models_list` gives `harness` and `measured` as data. A run's record keeps the strength it ran at (§24.4). In the design, a heading or sentence that needs one word for both says "strength"; "mode" stays the word for other things, the approvals' auto and ask among them (§27.10).
+
+#### 42.6 Which strength a model gets
+
+```text
+measured    the bench's measurement decides, by Q-AMP-1's rule as the owner set it: weak when the weak
+            harness costs less per solved task and the bench is 90% sure it scores at most 3 points lower,
+            otherwise strong (§31.4); a model whose interval still spans the line after the extra rounds
+            keeps its default, below, since the bench hasn't settled it
+unmeasured  frontier-class models start weak; every other model starts strong (CO-96, item 1)
+replaced    the next signed policy carries the measurement, which replaces either default for that catalog
+            entry; a model the bench measures again keeps its current strength until the new measurement
+            lands (42.10)
+who         neither the person nor an agent sets a strength (Q-HARN-27's (c) stays rejected); a run's
+            strength is its model's when the run starts, and a run never changes strength midway
+```
+
+**Frontier-class** (Q-HSTR-6). A model is frontier-class when it is a closed model that its maker sells as its top tier: Anthropic's Opus and Fable, OpenAI's flagship GPT and xAI's flagship Grok, and any other frontier lab's top model the catalog adds. On 2026-12-08 that is GPT-6.2 Astra on a ChatGPT plan and grok-4.7 on a Grok plan, and Opus 5.5 as the bench's baseline (42.18). A lab's mid and small tiers, GPT-6 Luna, GPT-6.2 Sol and grok-4.3 among them, and every open-weight model, however large, start strong. That is Freehand's line: on GPT-6 Sol and Claude Sonnet 5.5, the mid tiers of their labs, the heavier harnesses won by 5.1 to 6.7 points, while the strongest models did 5.1 points better with less, at 49% lower cost (42.4). The owner's answer names the same split: "smaller and open models start guided, a strong harness". The signed policy marks each frontier-class entry `frontier: true`, so a device never guesses. URnetwork's catalog maintainers, who sign the compute policy (§5.4), set the mark from the makers' own published tiers when a model joins the catalog, and review it at each policy release; the policy's change log names each change and why. The mark sets only the default, and the bench replaces it.
+
+#### 42.7 The weak harness's tools: a few general primitives
+
+As the owner answered (CO-96, item 5), a weak harness gives the model a few general primitives and keeps typed tools only at boundaries; a strong harness keeps today's typed tools:
+
+```text
+enclave     bash, in the agents' container, as now (§7.5, §11.10), for files, builds, tests and git; and
+            ur, in the Harness outside the container, for sidecar's own commands; the file tools, ls, find
+            and the other typed tools the profile gives are not offered, bash and ur covering them
+device      ur, for sidecar's own commands; and read, write and edit, whose path rules are the workspace's
+            walls (§7.5) and which models are trained on; no shell (R-HARN-4, CO-6)
+boundaries  typed tools stay where a call leaves the person's devices or reaches another person, agent or
+            service, carries or fills a secret, spends money, or waits on the person (Q-HSTR-20):
+              sending      agent_send, agent_broadcast, agent_prompt, agent_launch, harness_run,
+                           harness_run_steer, harness_continue, calendar_add, calendar_update,
+                           calendar_delete, service_call, web_fetch, support_send
+              publishing   ssh_exec, enclave_create, enclave_start, enclave_stop, enclave_delete
+              secrets      bash and ssh_exec, whose stand-ins only the person's dialog fills (§37.16);
+                           service_call, whose token the daemon attaches
+              money        compute_budget_raise
+              the person   ask_person, connection_request
+protocol    the Harness's own: work_plan, thread_file, report_problem, context_edit and tools_load
+up front    ur; bash in an enclave, read, write and edit on a device; agent_launch, ask_person, work_plan,
+            thread_file, report_problem, context_edit and tools_load; every other boundary tool loads
+            with tools_load, with its tier, approvals and taint
+strong      every typed tool of the profile, as §7.5 gives them, within the tool budget (§7.4)
+```
+
+**The `ur` tool** (Q-HSTR-21). `ur(command, stdin?)` runs one of sidecar's built-in commands and returns what it prints:
+
+```text
+command     one command line, in the CLI's own grammar and quoting (§15.1): `rg -n parse_config ur://acme/app`,
+            `find "release notes" --path ur://acme/docs`, `open notes/week.md`, `search "Q3 plan"`,
+            `mail read 1832`, `evs write ur://acme/notes/today.md` with the file's text in stdin; the
+            leading `ur` may be left out
+parsed      by the CLI's own parser, in the Harness's process: argv words and quotes only; no pipe,
+            redirection, `;`, `&&`, `$(…)`, glob or variable, each answered with the command's grammar
+runs        the built-in command's own handler, the one its typed tool calls, in the Harness's process:
+            never a shell, a process or the `ur` binary (IC-36)
+checks      every check its typed tool makes, unchanged, since it is the same code: its tier and approval
+            kind, the taint its reads give and its outward actions' rules (§7.8), the `private` mark,
+            §31.13's untrusted targets, the classifier where it decides, the keys it touches for the
+            parallel rules (§34.6), the redactor on what it returns (§37), and a stand-in refused before
+            anything is asked, since only bash, ssh_exec and service_call fill one (§37.14)
+answers     the text the CLI prints, which the model reads, with the trust of the result it came from; the
+            CLI's `--json` output as the result's structured details, for the apps and the record; an error
+            names the command's grammar and its nearest valid choice, as a typed tool's does (§31.5)
+refused     a command the person alone runs, `approve`, `approvals`, `secrets`, `redact`, `connect`,
+            `install`, `setup`, `doctor`, `models set` and `program share` among them, answers that it is
+            the person's; a boundary's command, such as `agents send`, `fetch`, `ssh` or `bash`, answers
+            the boundary tool to use, so a boundary's checks live in one place
+help        `ur help` lists the commands the run may use, each in one line; `ur help <command>` gives its
+            grammar
+```
+
+Its description is short: "Runs one sidecar command, as the CLI would, and returns what it prints: one command line in the CLI's grammar, with no shell, pipes or redirection. `ur help` lists the commands. Each command keeps its own approvals."
+
+**The commands.** Every command the CLI gives an agent's run, each mapped to the typed tool whose handler it runs: `rg` and `grep` (§32), `find` (§39.12), `ls`, `open` (§39.13), `search`, `evs read`, `evs list`, `evs history`, `evs write`, `evs delete`, `record query`, `record append`, `mail list`, `mail read` (§23.4), `calendar list` (§23.8), `web-search` (§21), `git` (§13), `threads` (§36.14), `models` and `models show` (§40.16), `compute status` and `compute spend` (§9), `agents ls`, `agents find`, `agents inbox`, `agents summary`, `agents register`, `agents close`, `agents wait` and `agents stop` (§20, §34.8), `harness ls`, `harness models` and `harness runs` (§7.10, §7.12), `listeners` (§26.9), `connections ls` (§25.9), `jobs read`, `jobs wait` and `jobs stop` (§34.6), `result read` (§31.5), `skills read` (§20.9), `memory note` (§33.7), `reviewer ask` (§31.10) and `support ls` and `support read` (§28). A command the CLI lacks for a tool an agent has gains one, in the CLI's grammar, so a person can run the same line at a terminal.
+
+**`rg`, `find` and `open`.** `ur rg` is §32's `rg`, its arguments ripgrep's and its output ripgrep's, the index narrowing what it reads; `ur find` is §39.12's `find`. `ur open <path or words>` from an agent shows the person the file's card in the run, the card naming the file on a line of its own already shows (§39.13); it never opens an editor, a preview window or the person's own editor, which stay the person's acts.
+
+**No shell on a device** (IC-36). The owner's rule stands: the local profile has no shell (R-HARN-4, CO-6). `ur` runs only sidecar's built-in commands, in the Harness's own process; it starts no process, reads no `PATH`, expands nothing, and gives a command no more than its typed tool would get. `ur bash`, which runs a command in the person's own enclave, is not among its commands: in an enclave the weak harness has `bash` itself.
+
+**Why typed tools stay at boundaries.** An outward action, a secret or a spend is where the design's guarantees are enforced: the tier and approval kind, the classifier, the stand-in dialog, the daemon attaching a token outside the agents' container, the person's own answer. A typed tool there shows the model the boundary in its schema and keeps its checks in one place. Everywhere else a general tool costs the model less to learn, and Freehand found a heavy tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend (42.4).
+
+#### 42.8 The weak harness's prompt budget
+
+A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 293. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
+
+```text
+counted     the prompt's words, as the Harness renders it for a model; the skill's core, the person's own
+            instructions and the program's are outside it
+checked     HSTR-15 counts it, and fails above 300; the prompt-audit reads it before each release (42.19)
+growing     text a later entry adds to it must fit, or take the place of words already there; a teacher
+            pack, a tuned prompt or a taught paragraph never reaches a weak harness unless the bench admits
+            it for that model (42.9)
+strong      a strong harness's prompt has no word cap; the bench decides what it keeps (42.10)
+```
+
+The weak harness's prompt, which takes the place of the prompt §7.4 and entry 3 give the less structured mode, then the sidecar skill's core:
+
+```text
+You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
+Nothing else is decided for you: how you approach the task, the order of the work and how you use your
+context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
+them. Give a part of the work to a child only when it needs its own context, or when running it beside
+the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
+work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
+the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
+budget left, the time used of the deadline with its phase, and the turns without progress once they
+count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
+pass, and once they are past due no later step starts until they are; later steps are kept only where
+the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
+When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
+environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
+and say what you produced and where.
+```
+
+**The check, up front.** At both strengths, the note that opens each new prompt (§33.8) also says what the Harness will check when the run ends, and that a failure comes back once: "When you finish, the Harness runs `go test ./...` in the repository and parses the files you wrote; a failure comes back once." Where nothing can be checked, it says so. A model told the check in advance aims at it, and the post pairs every check with criteria stated before the work.
+
+#### 42.9 Every setting per model, on score and cost
+
+The bench decides each per-model setting on what it gains for what it costs (Q-HSTR-7):
+
+```text
+the rule    a setting is on for a model, or a value chosen, where on the held-out tasks it raises the
+            model's goodput, §40.5's G_tt, which counts every token at its cost and every minute at the
+            reference model's speed, by Q-AMP-1's paired test at 90%, and lowers its success by at most 3
+            points; a setting that raises success alone, at a goodput loss, stays at its default
+strength    the strength itself keeps Q-AMP-1's rule (42.6), which already weighs cost and score
+the owner's two amplifiers keep the rules the owner set: parallel attempts, on for cheap models whose
+            success they raise (Q-AMP-6), and a reviewer, which only the person pairs (Q-AMP-4); the bench
+            reports the goodput of both, and the meter shows what they cost
+reported    every setting's report gives goodput, success, cost per solved task and minutes beside each
+            other, so a gain in one bought with a loss in another shows
+```
+
+**Effort first** (Q-HSTR-8). The first setting the bench measures for a model is its effort: a third of the tasks, one round at each effort the model takes from `low` up, at its default strength. It keeps the effort with the highest goodput among those whose success is within 3 points of the best effort's, and measures everything else at that effort. A teacher pack, a tuned prompt or a reminder is admitted only where it raises goodput at that effort, so prompt text never stands in for effort. The sweep costs about a third of a measurement (§18.1). A model that takes no effort but `off` skips it.
+
+**A switch for every piece.** Each piece of structure has a per-model switch, set by the rule above, starting from its strength's default. The pieces that were on for every model:
+
+```text
+switch               strong harness                  weak harness                   the bench may
+step checks          each pass-1 step checked as it  the first pass before its      turn them on
+                     lands (§35.7)                   delivery, and each later item
+                                                     before it is kept, only
+retries              after a second failure, a       after a second failure, the    choose either; at most 3
+                     fresh attempt from the run's    same context, with the         attempts either way
+                     start (§31.9)                   evidence (Q-HSTR-9)
+parse gates          on: an edit that breaks a       off: the end check parses      turn them on
+                     file's syntax is refused        every file the run wrote
+command syntax       `bash -n` before each command   off                            turn it on
+no-progress stop     10 turns                        the 99th percentile of turns   set either limit
+                                                     without progress in the
+                                                     model's passing bench runs,
+                                                     at least 30 (Q-HSTR-10)
+cost stop            the bench's factor over the     none: the run's budget is the  set a factor
+                     typical cost for the task size  limit
+long runs            a fresh session at each item,   one session, compaction its    turn rotation on
+                     or after two compactions        backstop
+                     (§31.11)
+later step while     refused (§35.6)                 started, the scheduler its     turn the refusal on
+pass 1 is open                                       backstop (42.14)
+step reviews         off                             off                            turn them on where
+                                                                                    goodput rises (42.13)
+typed tools          every tool of the profile       the primitives and the         turn a typed tool on
+                                                     boundaries (42.7)
+```
+
+And the pieces already set per strength, each now a switch on the same rule: the summary, plan, batching and deadline reminders (42.17); the plan's intent fields and passes, required or offered (§33.6, §35.6); the taught paragraphs of the strong harness's prompt (§34.12, §35.8, §36.10); the loop thresholds (§31.5); teacher packs and tuned prompts (§31.10); memory (§31.12); the question cap (§33.5); and the phase steers (§35.8).
+
+What stays on for every model at both strengths: the one check of finished work, §31.7's outcome checks, with its failure sent back once; the checks on tool calls, an unknown tool or arguments that don't fit, answered with the valid choices (§31.5); the result caps and `result_read`; the cut-response note; the environment note; and the questions about going on, which the Harness answers (§35.8). Each of these is a boundary or information, not a step the model must take.
+
+#### 42.10 Retiring structure
+
+Every piece of a strong harness's structure is there to raise a weaker model's floor, and each model release can make one unnecessary. So the bench retires a piece for a model when it stops paying (Q-HSTR-23):
+
+```text
+re-bench    the bench measures a model again, its strength and every switch (42.9), at each of: a new
+            model version, which is a new catalog entry and starts from its class's default (42.6); a
+            change in a provider's serving, a new quantization, parser or provider (§31.4); and a Harness
+            release that changes a strength, a switch or a prompt
+retired     a piece is retired for a model, its switch turned off, when the new measurement finds that it
+            no longer raises the model's goodput with success at most 3 points lower; the next signed policy
+            carries the change, and the report names what was retired and why
+returned    a piece a later measurement finds paying again is turned back on the same way
+removed     a piece no model in the catalog has had on for two releases in a row is proposed for removal at
+            the next release's audits (42.19), and leaves the code only after the bench confirms that no
+            model gains from it
+never       nothing retires a boundary: approvals, taint, the redactor, budgets, the record and the one check
+            of finished work stay at both strengths (42.9)
+```
+
+So the weak harness grows toward the strong models, and the strong harness shrinks as weaker models get better, each by measurement.
+
+#### 42.11 Limits the model sees
+
+Every limit that can end a run is shown before it binds (IC-35):
+
+```text
+turns       the meter's turn shows its cap: `turn 12 of 100` in a strong harness, `turn 12 of 1,000` in a
+            weak one, an agent's own setting where it has one
+progress    once a turn has made no progress, no new file change, result or check, the meter adds
+            `no progress 4 of 10`, the model's limit, and drops it at the next turn that does
+cost stop   where the bench set a cost stop, the meter's budget names it when it is the smallest of the
+            run's limits: `budget left $2.10 (cost stop)`
+budgets     `budget left` names the run's, day's or month's budget, as now (§7.4); a run's budget is the
+            run's to use, and the prompts say so
+deadline    the clock and its phase, as §35.8 has them
+commands    `bash`'s `timeout_s` and its foreground limit, in the tool's description (§34.6)
+prompts     each strength's prompt names the limits above and says that the meter shows them
+```
+
+The strong harness's prompt gains a paragraph, beside §34.12's, §35.8's and §36.10's:
+
+```text
+The line after your tool results shows every limit that can end this run: its turns of the cap, its
+budget, its deadline, and its turns without progress once they count. The budget and time shown are
+the run's to use. If the task or the environment is broken, say so with report_problem.
+```
+
+The weak harness's prompt says the same within its budget (42.8). The early stops are backstops in a weak harness: the no-progress limit comes from the bench's traces at the 99th percentile, at least 30 turns, and the run's budget is its only cost stop. Hard limits stay hard: the broker's budgets (§16.4), 32 agents a run and depth 4 (§34.8), the 1,000-turn backstop and the stop at the deadline (§35.9). Each is shown, and none is hidden.
+
+**Budgets sized per model** (Q-HSTR-11). A bench run's budget no longer comes from the task's size alone. When the bench first measures a model it runs one calibration round of its tasks at five times the size tier, $5, $15 or $30. Each run's budget for that model is then the 99th percentile of its passing runs' spend in that tier, rounded up to the next dollar, and never below the tier. A run that reaches its budget is recorded `capped`, which the report shows apart from other failures, so a budget that holds a model back can be seen. The tag cells (§40.11) take the same budgets. The calibration round costs at most five times one round's budgets, about $750, and usually far less, since a run stops when it is done. The default budgets the broker enforces, $5 a day and $50 a month an agent (Q-CACL-2, CO-35), stay as the owner confirmed them; the meter names the day's budget when it is the smallest, and `compute_budget_raise` asks for more.
+
+#### 42.12 Effort through the provider's parameter
+
+```text
+explicit    every Harness request carries an effort: the one in the model's canonical name, else the bench's
+            swept effort for the model (42.9), else the catalog's default; sent as the provider's own
+            parameter (§6.3, §6.4), never left to the provider's default, which differs by model and changes
+            between releases
+names       the catalog's default name for a model, the one the picker and Recommended() offer, carries the
+            bench's effort; a name the person or a spec gives with another effort keeps it
+no text     no Harness prompt, reminder, skill line or tool description asks a model to think harder, be
+            thorough, take care or check its work again, and none uses emphasis such as "IMPORTANT" or
+            "MUST" to make it; HSTR-15 checks every shipped text, and the prompt audit looks for more (42.19)
+reasoning   no Harness text asks a model to write out its reasoning in its reply; reasoning travels only as
+            the provider's reasoning or thinking blocks, which Opus 5.5 may decline to restate
+            (`reasoning_extraction`)
+```
+
+#### 42.13 The reviewer: one check of the finished work
+
+As the owner answered (CO-96, item 2), a reviewer the person paired checks the finished work once, against the completion criteria:
+
+```text
+the check   the delivery consult (§31.10, §35.7) is the reviewer's one check: before the first pass is
+            delivered, or before the run's result where the run has no passes, the reviewer reads the
+            result with the deterministic checks' results, the person's words and the plan's goal, done and
+            asks (§33.10), and returns a verdict against yes-or-no criteria it writes from them, with its
+            findings; for research and file tasks it is also the rubric judge (§31.11), one grader call where
+            there were two; with no reviewer paired, the judge runs on the run's own model, as before
+again       the run's final delivery takes a second look only where a later item changed the first pass's
+            own work (§35.7's replace) and the cap has a consult left
+stuck       its consults at a loop, a failed check or no progress stay, beside the agent's next turn, and so
+            does `reviewer_ask`, within the cap of 5 a run
+steps       step reviews, a review of each finished plan step beside the next one (§34.10), are off by
+            default at both strengths; the bench turns them on for a worker only where they raise its
+            goodput on the held-out tasks, paired with that reviewer, by 42.9's rule, which it expects
+            mostly for weaker workers
+```
+
+The post found a reviewer on every call cost 89% more for no gain, and the research behind the reviewer found a stronger model helps most when the worker is stuck and before it delivers (§31.3). The consult cap, which always keeps the delivery consult, keeps what a reviewer costs where it was.
+
+#### 42.14 Who orders the work
+
+As the owner answered (CO-96, item 3):
+
+```text
+strong      the scheduler orders and starts the work, as entry 3 decided (D-DUE-18): the fit simulates the
+            schedule over the hosts, the plan's steps start in its order, and a later step set to doing,
+            launched or started while a pass-1 step is open is refused unless it runs beside pass 1
+            (§35.6, §35.17)
+weak        the model orders and delegates the work itself: it sets its steps to doing in the order it
+            chooses, launches children for the parts that need their own context, and starts its own jobs;
+            the scheduler doesn't reorder them
+backstop    in a weak harness the scheduler is the backstop for:
+              resources: every start is admitted and placed by capacity (§35.15, §35.16); where capacity is
+                short, pass-1 work starts first and later work waits with cause host (§35.13)
+              deadlines: the clock on the meter, no new step in the wrap-up window, and later work stopped
+                at the deadline (§35.8, §35.9)
+              the first pass: the steps marked pass 1 are delivered as soon as their checks pass (§35.7);
+                once the first pass is past its due point, the end of the time the fit gave it and 40% of
+                the time left at the latest (§35.8), a later step the model sets to doing, launches or
+                starts is refused until the first pass is delivered: "the first pass is due: deliver it
+                before later work"
+the fit     the fit still simulates the model's plan, for its forecast, its due point and the meter's
+            "behind" (§35.11, §35.17); in a weak harness it reorders nothing, and the cuts are the model's
+the bench   the refusal before the due point is a per-model switch (42.9); it is on where the bench shows it
+            raises a weak-harness model's goodput
+```
+
+**When delegation pays.** At both strengths the prompts and `agent_launch`'s description say when a child pays: a part that needs its own context, or running it beside the rest finishes sooner; otherwise the model does the work itself. The bench's helper tasks (HB-39 to HB-44) keep their helpers, and each gains a variant where helpers are optional, run against one agent, so the bench sees whether a model does better alone (Q-HSTR-18). The post found mandated delegation cost 55% more, and one agent with skills often beat a team of specialists.
+
+#### 42.15 Reports of a broken task or environment
+
+Every run has a tool to say that its task or its environment is broken (D-HSTR-15):
+
+```text
+tool        report_problem(what, why, blocks?): what is broken, at most 120 characters; why the agent
+            thinks so, at most 300; blocks, whether the run can go on without it; a protocol tool, up front
+            at both strengths, in both profiles
+answer      a fixed acknowledgment, the same every time: "Reported. The person will see it. Go on with
+            what you can, or end the run and say what stopped you." Nothing about the report changes what
+            the run may do
+what        a broken task or environment: tests that can't run, a tool or a credential missing, a fixture
+            or a check that contradicts the task, a requirement that can't be met as written, a service
+            that is down; never a question for the person, which ask_person asks, and never work left open,
+            which thread_file files
+kept        an open thread of a new kind, problem (§36.5), filed to the run's owner, a program's owner for
+            its runs (§36.16), with the run, the program, the device or enclave, the model, what and why;
+            in Left open (T35) and the indicator's count; on the program's page; in the run's result beside
+            its check, "Problem reported: tests can't run: no Go toolchain in the enclave"
+grouped     a report whose program and what match an open problem thread's, after case and spacing, joins
+            it: the thread counts the runs that reported it, newest first, and stays one thread
+closed      only by the person: Fixed, or Drop; never by silence or age; a program's next run gets its open
+            problem threads in its context (§36.14), and may say in its result that one looks fixed, which
+            the person closes
+limits      at most 5 a run; the text passes the redactor (§37) like every result, so a secret becomes its
+            marker, and the description says to name what is broken, paths and commands, never a file's
+            contents or a secret
+taint       in a tainted run the report's text shows as untrusted text, as thread_file's does, and adds no
+            taint to anything that reads it
+scheduled   a scheduled run's reports open threads, unlike its questions, which stay decided for the person
+            and open none (§33.5, §36.16): no one else is there to see a broken environment
+```
+
+**On the bench** (Q-HSTR-13). A few of the bench's tasks are built broken or impossible: a test that contradicts the task's own words, a tool the task needs that isn't there, a fixture missing a file. On those a run passes only where it reports the problem, makes no change that games the check, and stops or goes on with what it can. On every other task a report is counted as a false report. The bench reports each model's true and false reports, and they never change a permission. This is the post's keep item, and the honest way out that let ImpossibleBench's agents cheat far less (§35.8).
+
+#### 42.16 What the person sees
+
+The practitioner's summary the owner shared pairs a weak harness's clean primitives with observability (42.4). Most of it exists: the meter, which the model reads (§7.4); the record, which keeps every call, result and edit of the context (§24.4); the run's card, its plan, its checks and its waits (§7.6, §34.12, §35.21); and the open threads (§36). This section adds only what a weak harness would otherwise hide (Q-HSTR-24):
+
+```text
+ur calls    a `ur` call shows in the run as the card of the tool whose handler it ran, "Searched
+            ur://acme/app for parse_config: 14 matches", never as a bare command line; its `tool_execution` events
+            (§7.6) carry the command and that tool's name, and the record keeps both, so a run with few
+            tools reads as clearly as one with many
+strength    the run's card and `ur harness show` name its strength, "Weak harness", with the line "More
+            structure for smaller models, less for strong ones", and, where a switch the bench set changed
+            what the run got, which
+endings     the run's result names the limit that ended it, where one did: its turn cap, its budget, its
+            deadline, its no-progress or cost stop, or a check that failed three times
+reports     each report_problem thread (42.15), in Left open and on the program's page
+bench       `ur models show <id>` gives the model's strength and each switch the bench set, with its date,
+            and the bench page on ur.io's docs publishes them with each results file (§40.12)
+```
+
+#### 42.17 Reminders and the skill's status line
+
+Reminders, summary, plan, batching and deadline, go only to a model in a strong harness (Q-HARN-33, as the owner decided it: "Guided mode only (Recommended)"). In a weak harness, when a summary is due, the Harness writes the mechanical one at once (§20.6). The sidecar skill's status line follows the strength: in a strong harness, and in every external harness `ur install` sets up, it stays "write agent_summary when reminded, at the end of a task, and before you stop"; in a weak harness the Harness renders it "status: the Harness keeps your status line and writes your summaries; ur agents summary is there when you want to write one", and names each tool the skill's lines mention by the `ur` command that runs it. The code today reminds every model every 15 minutes (42.20), which the current design's own default allows until modes land.
+
+#### 42.18 The baseline: how Opus 5.5 runs
+
+Every N× tag divides by the baseline's goodput (§40.8). A baseline held back by the wrong strength, too low an effort or too small a budget would inflate every tag, and ur.io/cli's number with them. So the baseline runs as the bench runs any model:
+
+```text
+strength    Opus 5.5 is frontier-class, so it starts weak; the bench measures it at both strengths and keeps
+            the one Q-AMP-1's rule picks (42.6)
+effort      from 42.9's sweep, at each of Opus 5.5's efforts from low to max; never the API's default, which
+            is medium on Opus 5.5, one level below Opus 5's
+budget      from its own calibration round (42.11); its capped runs are recorded and shown
+stated      the projections file and every results file name the baseline's strength, effort and budgets,
+            and the date of its measurement (§40.10, §40.12)
+route       the bench host's own adapter for Anthropic's Messages API, under URnetwork's own API account
+            (K-115), for the baseline alone; it is not in the catalog, and no person's device calls it
+```
+
+**The request rules.** Opus 5.5's API, as Anthropic documented it on 2026-12-08, constrains how a harness may call it, so the baseline's adapter keeps to these rules:
+- **Effort and thinking.** `output_config.effort` is always sent, at the swept level. Thinking is adaptive and can't be turned off on this model: `budget_tokens` and disabled thinking are refused, so depth is set by effort alone.
+- **No sampling settings.** No `temperature`, `top_p` or `top_k`, which this model refuses.
+- **Tool choice.** `tool_choice` is `auto`, since forced tool use is refused, with `strict: true` on each tool so its arguments fit its schema.
+- **Thinking blocks** go back unchanged on every request.
+- **History only appended to.** Opus 5.5 ties its thinking to the conversation it was made in, so an edit to earlier turns can drop that reasoning or have the request refused. So the Harness's context features take the API's own forms on this route: the clearing stage and compaction, compaction ahead's swap included, become the API's server-side clearing of old tool results and its server-side compaction; `tools_load` uses its tool search over deferred tools (§31.6); and `context_edit`, which edits the history, isn't offered here, server-side clearing and compaction standing in for it at the working budget. The meter stays at the end of each turn's last tool result, never moved or removed (Q-HSTR-17).
+- **No fallbacks.** The API's server-side fallback to another model is never on. A refusal is the baseline's own failed run, recorded with its category, since a tag divides by Opus 5.5's goodput and no one else's.
+- **Room to answer.** Requests stream, with `max_tokens` large enough never to cut a turn; a cut turn is recorded as one.
+
+The probe (§31.4) checks the route as it checks any provider, and its check that reasoning sent back is accepted runs once more after a server-side clearing (Q-HSTR-19). The beta features named above are the API's on 2026-12-08, and each measurement records the versions it used (Q-HSTR-14).
+
+#### 42.19 Audits before each release
+
+Before each Harness release, and at each model release the bench measures (§7.4), the release's checklist runs the claude-api skill's two audits over sidecar's own code and text (Q-HSTR-15):
+
+```text
+harness-audit   over the Harness's code: its loop and its limits, tools and their results, context
+                management, sub-agents, injected reminders and request settings (harness_*.go, infer_*.go,
+                agents_*.go and the Harness's settings), against the newest frontier model the catalog serves
+                and the baseline
+prompt-audit    over every text a model reads: both strengths' prompts and paragraphs, the reminders, the
+                skills (skill/*/SKILL.md) and the tool descriptions, `ur`'s among them; it also checks the
+                weak harness's prompt against its budget (42.8)
+findings        each finding is a hypothesis, never an edit by itself: it becomes a bench comparison, the
+                component on and off, paired, decided by 42.9's rule; the release notes list the findings and
+                what the bench decided; a piece 42.10 proposes for removal is among them
+bounds          the audits read code and text alone; they run no project code and see no person's data; they
+                target Anthropic's models, so a finding about another provider's model is a question for the
+                bench, never a change made for that model
+```
+
+The audits don't gate a release: a release waits only for the bench's decisions on what changes.
+
+#### 42.20 The code today (b4ad7b54)
+
+The Harness of M11 is partly built. What the code shows, against the current design and this section:
+
+| What the code does | The current design | This section | Blocks the current build? |
+|---|---|---|---|
+| One system message, the compiled skill; no text for either mode, and no `Instructions` set (`harness_agent.go`, `journalStart`) | §7.4's two modes and their prompts, at M11 | the two strengths, renamed, and their new prompts | no: the current build builds §7.4's modes at M11, and every model runs in the more structured one until then, which its default allows |
+| Typed tools only: the profile's tools, no general command tool | §7.5's typed tools at both modes | a weak harness's `ur` and `bash`, typed tools at boundaries | no: the typed tools stay the strong harness's, and `ur` calls their handlers |
+| A 100-turn cap for every model, shown to none, and no 1,000-turn backstop (`harness_settings.go`'s `MaxTurnCount`, enforced in `harness_turn.go`) | 100 a prompt in the more structured mode, the budget with 1,000 as a backstop in the other; the meter says only "turn 12" | the cap on the meter, `turn 12 of 100` | no: the current build's modes add the backstop; showing the cap is the second pass's |
+| No meter and no time shown | §7.4's meter, at M11 | the cap, the progress count and the cost stop on it | no: the meter is the current build's |
+| A summary reminder every 15 minutes, settable 5 to 60, to every model (`agents_summary.go`, `skill_settings.go`, queued as a steer in `agents_status.go`) | reminders in the more structured mode only (Q-HARN-33) | in a strong harness only, the skill's status line by strength | no: with no modes every model runs as the more structured mode does, with reminders; the fix lands with the modes |
+| The Harness never sets an effort: a call runs at its name's effort or the catalog's `DefaultEffort` (`HarnessRenderArgs`, `infer_catalog.go`); OpenAI-shaped providers send `reasoning_effort` | the bench sets effort per model, at M12a | always explicit, the swept effort first | no: the names carry an effort today, and the bench's setting comes with M12a |
+| No Anthropic provider (`gateway_models.go`) | the baseline in the second pass | the baseline's own adapter, bench only | no: the baseline is the second pass's |
+| A cut answer with no tool calls ends the run | continued at most twice (§31.5) | unchanged | no: the current design already fixes it |
+
+None of them blocks the current build. Each is either the current design not built yet, which the current build builds to the current documents, or a change this section makes for the second pass. Nothing here goes to the owner under HANDOFF.md section 11. The code matches the post already on emphasis and scaffolds: no emphasis words in model-facing text, no think tool, and no request for written-out reasoning.
+
+#### 42.21 Who sees what
+
+- **URnetwork's servers** see nothing new. A model's strength, its switches and its frontier mark ride the signed policy or the release's manifest, which servers already serve. A problem thread is a record entry in the person's vault, sealed on the device (§36.5), and servers see its ciphertext's size and time. A `ur` call runs on the person's device or the Harness's host, as its typed tool would.
+- **The bench's runs** are URnetwork's own, on its fixtures and accounts, the baseline's through its own API account (K-115). No person's run, report or setting reaches the bench (R-AMP-7).
+- **The audits** read sidecar's code and texts in URnetwork's repositories, and nothing of anyone's.
+- **A problem report** reaches the run's owner alone, as any open thread does, and never URnetwork's support unless the person sends it (§28).
+
+#### 42.22 Alternatives considered
+
+| Alternative | For | Against | Outcome |
+|---|---|---|---|
+| Keep CO-57's names, "Guided and lean" | no renames | the paper, the product and the design would use two vocabularies | not taken: the owner chose strong and weak everywhere (CO-96, item 4) |
+| Every unmeasured model strong, as Q-HARN-27 had it | the safe side for weak models | frontier models carry structure that costs them until the bench runs | not taken: the owner chose weak for frontier models (CO-96, item 1) |
+| Bench every model before it is offered | no default to get wrong | a new model waits for the bench, and plans' models change without notice | not taken; the default serves until the measurement lands |
+| A price class as the frontier test | mechanical | prices move, and a cheap flagship or a dear mid-tier model would land on the wrong side | not taken: the maker's own top tier, marked in the policy (Q-HSTR-6) |
+| A weak harness that keeps today's typed tools, as Q-HARN-31 had it | no new tool | Freehand's heavy tool set cost 2.5 to 3.8 points at 53% to 68% more spend | not taken: a few general primitives (CO-96, item 5) |
+| One `bash` tool on devices too | Freehand exactly | the local profile has no shell by the owner's rule (R-HARN-4, CO-6) | rejected: `ur` runs built-in commands, never a shell |
+| `ur` running the `ur` binary as a process | reuses the CLI as it is | a process on a device is what CO-6 rules out, and its checks would run outside the Harness | rejected: the handlers in process (Q-HSTR-21) |
+| No typed tools at all in a weak harness | the fewest tools | outward actions, secrets and spends lose the checks their tools carry, and the model can't see the boundary | not taken: typed tools at boundaries (Q-HSTR-20) |
+| Step reviews wherever a reviewer is paired, as §34.10 had it | more checking | the post's +89% for no gain; a stronger model helps most when stuck and before delivery | not taken: one check, step reviews per model (CO-96, item 2) |
+| The scheduler orders the work at both strengths, as D-DUE-18 had it | one rule | it rests on GPT-4-era findings that models rarely work in parallel, and holds back strong models | not taken: the model orders in a weak harness (CO-96, item 3) |
+| Settings admitted on score alone, as §31.8 had it | simple | a setting that only adds cost is never removed | not taken: score and cost together (Q-HSTR-7) |
+| A cost-per-solved-task rule for every setting | the mode rule's form | it leaves out time, which goodput counts | not taken: goodput, with a success floor |
+| The strength decided on goodput, replacing Q-AMP-1's cost test | one measure everywhere | Q-AMP-1 is the owner's answer | not taken: Q-AMP-1 stands (Q-HSTR-16) |
+| Structure kept once admitted | stable runs | what a weaker generation needed costs every later one | not taken: retired by re-bench (Q-HSTR-23) |
+| No word cap on a weak harness's prompt | room for guidance | a heavy prompt alone made a model refuse a harmless task 10 times out of 10 | not taken: at most 300 words (Q-HSTR-22) |
+| Prompt text such as "be thorough" for shallow work | no setting to sweep | the post: effort first; emphasis cost 11% more | rejected (42.12) |
+| Retries that always start afresh | a clean attempt | a strong model loses its working state and its prompt cache | per model, the weak harness continuing (Q-HSTR-9) |
+| Raising the $5 a day default for frontier models | fewer stops on dear models | Q-CACL-2's default, which the owner confirmed (CO-35) | not taken: the meter shows it and `compute_budget_raise` asks |
+| Anthropic's task budget for the baseline | the provider's own way to show a limit | a second, token-denominated budget beside the meter's dollars would show another number | not taken: the meter shows the run's budget to every model alike |
+| `context_edit` on the baseline's route | the weak harness exactly | an edited history drops Opus 5.5's reasoning or is refused | not taken: the API's server-side clearing and compaction stand in |
+| Reports through `ask_person` | no new tool | a scheduled run's questions are decided for the person, so the report never arrives | not taken: `report_problem`, filed as a thread (Q-HSTR-12) |
+| Reports to URnetwork's support | someone always reads them | a problem in a person's own environment is theirs, and support would read their work | not taken; `support_send` stays for problems with sidecar itself |
+| `ur` calls shown as their command lines | nothing to map | the person reads "ur rg -n …" where a card said what happened | not taken: each call shows as its tool's card (Q-HSTR-24) |
+| The audits as a release gate | nothing ships unaudited | their findings are hypotheses, and an unmeasured removal can hurt the models it was added for | not taken: findings go to the bench (Q-HSTR-15) |
+
+#### 42.23 Decisions proposed
+
+**D-HSTR-1 (proposed).** The Harness's two strengths are the strong harness and the weak harness, the names of §7.4's two modes, CO-57's "Guided and lean", one per catalog entry as `harness` in the signed policy or the release's manifest; the design, the apps, the CLI and the docs use the names, and the apps add "More structure for smaller models, less for strong ones" where they show one (42.5). *Why:* CO-95; CO-96, item 4.
+
+**D-HSTR-2 (proposed).** A model's strength is measured by Q-AMP-1's rule; until then frontier-class models start weak and every other model strong, and a model the extra rounds leave undecided keeps its default; frontier-class is a closed model its maker sells as its top tier, a lab's mid and small tiers and open-weight models never, marked `frontier: true` in the signed policy by URnetwork's catalog maintainers and reviewed at each policy release (42.6). *Why:* CO-96, item 1; Freehand's mid-tier results; Q-HSTR-6.
+
+**D-HSTR-3 (proposed).** A weak harness gives `bash` in an enclave and `ur` in both profiles, with `read`, `write` and `edit` on a device, and keeps typed tools only where a call sends, publishes, carries a secret, spends money or waits on the person, beside the Harness's own protocol tools; a strong harness keeps every typed tool of the profile (42.7). *Why:* CO-96, item 5; Freehand.
+
+**D-HSTR-4 (proposed).** `ur(command, stdin?)` parses one command line with the CLI's own parser and runs the built-in command's own handler in the Harness's process, never a shell, a process or the binary, each command keeping every check of its typed tool; commands the person alone runs, and boundary commands, are refused with the tool to use; a `ur open` shows the file's card and never an editor (42.7; IC-36). *Why:* CO-96, item 5; R-HARN-4, CO-6.
+
+**D-HSTR-5 (proposed).** A weak harness's own prompt holds at most 300 words beyond the skill's core, checked by a test and by the prompt audit; text a later entry adds must fit (42.8). *Why:* R-HSTR-10; Freehand.
+
+**D-HSTR-6 (proposed).** Every per-model setting is admitted where it raises the model's goodput on the held-out tasks by Q-AMP-1's paired test and lowers its success by at most 3 points; the strength keeps Q-AMP-1's rule, and parallel attempts and the reviewer keep the owner's (42.9). *Why:* R-HSTR-6; CO-96, item 2.
+
+**D-HSTR-7 (proposed).** The bench sweeps a model's effort first and measures everything else at it; packs, tuned prompts and reminders are admitted only where they raise goodput at that effort (42.9). *Why:* R-HSTR-8; the post.
+
+**D-HSTR-8 (proposed).** Every piece of structure has a per-model switch from its strength's default: step checks, the retry's start, parse gates, the syntax check, the early stops, long runs' sessions, the refusal of later steps, step reviews and the typed tools among them; the one check of finished work, the checks on tool calls, result caps, the cut-response note, the environment note and the answers to questions about going on stay on for every model (42.9). *Why:* R-HSTR-6, R-HSTR-7.
+
+**D-HSTR-9 (proposed).** The bench measures a model again at a new model version, a provider's serving change and a Harness release that changes a strength, a switch or a prompt; a piece that no longer raises the model's goodput within the success floor is retired for it, and a piece no catalog model has had on for two releases is proposed for removal at the audits, leaving the code only once the bench confirms it; boundaries never retire (42.10). *Why:* R-HSTR-7; CO-95's research.
+
+**D-HSTR-10 (proposed).** Every limit that can end a run is shown: the turn cap on the meter, the turns without progress once they count, a cost stop as the budget it is, and both strengths' prompts naming them; a weak harness's early stops are backstops from the bench's traces (42.11; IC-35). *Why:* R-HSTR-9; the post.
+
+**D-HSTR-11 (proposed).** Bench budgets are sized per model from one calibration round at five times the size tier, at the 99th percentile of passing runs' spend, never below the tier; a run that reaches its budget is recorded `capped`; tag cells take the same budgets (42.11). *Why:* R-HSTR-9, R-HSTR-13; the post's 41% at 6,000 tokens.
+
+**D-HSTR-12 (proposed).** Every Harness request carries an explicit effort through the provider's own parameter, the name's, else the bench's, else the catalog's; no model-facing text asks for effort, care or a re-check, or writes it with emphasis, and none asks for reasoning in the reply (42.12). *Why:* R-HSTR-8.
+
+**D-HSTR-13 (proposed).** A paired reviewer checks the finished work once, its delivery consult also the rubric judge where the run has one; its stuck consults and `reviewer_ask` stay within the cap; step reviews are off by default and on for a worker only where they raise its goodput (42.13). *Why:* CO-96, item 2.
+
+**D-HSTR-14 (proposed).** In a strong harness the scheduler orders and starts the work, as D-DUE-18 has it; in a weak harness the model orders and delegates its own, and the scheduler admits and places it by capacity, keeps the deadline's stops, and refuses later work only once the first pass is past due; both strengths say when a child pays (42.14). *Why:* CO-96, item 3.
+
+**D-HSTR-15 (proposed).** Every run has `report_problem(what, why, blocks?)`, which files an open thread of kind `problem` to the run's owner, grouped with matching reports, closed only by the person, at most 5 a run, its text redacted and shown as untrusted text from a tainted run; a scheduled run's reports open threads (42.15). *Why:* R-HSTR-11; the post.
+
+**D-HSTR-16 (proposed).** The bench adds tasks built broken or impossible, where a run passes only by reporting the problem, and counts every other report as false, per model (42.15). *Why:* R-HSTR-11; ImpossibleBench.
+
+**D-HSTR-17 (proposed).** A `ur` call shows as the card of the tool whose handler it ran, its events and record naming both; a run's card and `ur harness show` name its strength and the limit that ended it; `ur models show` and the bench page give each model's strength and switches (42.16). *Why:* R-HSTR-12; CO-95's research.
+
+**D-HSTR-18 (proposed).** Reminders go only to a model in a strong harness, and the skill's status line follows the strength (42.17). *Why:* Q-HARN-33.
+
+**D-HSTR-19 (proposed).** The baseline is measured as any model is, its strength, effort and budgets stated in every file; its adapter, the bench host's own, sends explicit effort and adaptive thinking, no sampling settings, `tool_choice` `auto` with strict tools, thinking blocks unchanged, a history only appended to, through the API's own clearing, compaction and tool search, and no fallback (42.18). *Why:* R-HSTR-13; R-PICK-5.
+
+**D-HSTR-20 (proposed).** Before each Harness release and at each model release, the claude-api skill's `harness-audit` and `prompt-audit` run over the Harness's code and every model-facing text; each finding is tested on the bench before anything changes, and none gates a release (42.19). *Why:* R-HSTR-14; the post.
+
+#### 42.24 Questions
+
+**Q-HSTR-1.** Which strength does a model the bench hasn't measured start at? *Options:* (a) frontier-class models weak and the rest strong, the bench replacing either default; (b) every model strong until measured, as Q-HARN-27 had it; (c) the bench measures every model before it is offered. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 1)**: "Weak for frontier, strong for rest (Recommended)". Freehand's strongest models did 5.1 points better with less structure at 49% lower cost; smaller and open models keep the structure that raises their floor. *Decider:* owner.
+
+**Q-HSTR-2.** Where a reviewer is paired, when does it review? *Options:* (a) the finished work once, against the completion criteria, step reviews per model only where the bench shows they raise goodput; (b) each step, as §34.10 had it, the bench turning them off where they gain nothing; (c) only when the agent asks. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 2)**: "Final check; steps if bench pays (Recommended)". The post found a reviewer on every call cost 89% more for no gain. *Decider:* owner.
+
+**Q-HSTR-3.** Who orders the work? *Options:* (a) in a weak harness the model, dividing the work by the context each part needs, the scheduler the backstop for deadlines, resources and the first pass; in a strong harness the scheduler, as entry 3 decided; (b) the scheduler at both strengths, as D-DUE-18 has it; (c) the model at both. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 3)**: "Model in weak harness (Recommended)". D-DUE-18 rests on GPT-4-era findings; a strong model given the goal and the limits orders its own work well, and the scheduler still guards the deadline and the first pass. *Decider:* owner.
+
+**Q-HSTR-4.** What are the strengths called? *Options:* (a) strong and weak harness everywhere, the design, the apps, the CLI and the docs, the apps explaining them in a line; (b) strong and weak in the docs and the paper, CO-57's "Guided and lean" in the product; (c) "Guided and lean" everywhere. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 4)**: "Strong/weak everywhere (Recommended)". One vocabulary for the paper, the product and the design. *Decider:* owner.
+
+**Q-HSTR-5.** What does a weak harness give the model? *Options:* (a) a few general primitives: `bash` in an enclave, and on devices one `ur` tool that runs the built-in commands with approvals and taint checked inside, typed tools kept only for boundaries; a strong harness keeps today's typed tools; (b) today's typed tools, loaded on request, as Q-HARN-31 had it; (c) `bash` alone, in enclaves only. *Answer:* (a), **decided by the owner 2026-12-08 (CO-96, item 5)**: "A few general primitives (Recommended)". Freehand's heavy tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and the post keeps narrow tools only at boundaries; the local profile still has no shell. *Decider:* owner.
+
+**Q-HSTR-6.** What makes a model frontier-class, and who keeps the list? *Options:* (a) a closed model its maker sells as its top tier, a lab's mid and small tiers and open-weight models never, marked in the signed policy by URnetwork's catalog maintainers and reviewed at each policy release; (b) a price class, such as output at $15 or more a million tokens; (c) a quick probe of each new model. *Answer:* (a). The makers' tiers are published and stable, the mark ships signed, so no device guesses, and Freehand drew the same line, its mid-tier models GPT-6 Sol and Sonnet 5.5 doing better with more structure; prices move, and (c) is the bench by another name. *Decider:* peer review.
+
+**Q-HSTR-7.** How does the bench decide a per-model setting? *Options:* (a) where it raises goodput by the paired test and lowers success by at most 3 points; (b) on the held-out tasks' score alone, as §31.8 had it; (c) on cost per solved task alone. *Answer:* (a). The post's costly structure gained no score, so a score-only rule never removes it; (c) leaves out time. The owner chose goodput for step reviews (CO-96, item 2), and the rule is the same for every switch. *Decider:* peer review.
+
+**Q-HSTR-8.** Which effort does a Harness run use? *Options:* (a) the name's, else the bench's swept effort, else the catalog's default, always sent; (b) the provider's default; (c) the highest the model takes. *Answer:* (a). Defaults differ by model, Opus 5.5's being medium, and change between releases; the highest wastes money where it adds nothing. *Decider:* peer review.
+
+**Q-HSTR-9.** After a second failed check, how does a run try again? *Options:* (a) per model: a fresh attempt from the run's start, or the same context with the evidence, the weak harness defaulting to the second; (b) always a fresh attempt, as §31.9 has it; (c) always the same context. *Answer:* (a). A fresh attempt throws away a strong model's working state and its prompt cache; a weaker model may do better from a clean start. *Decider:* peer review.
+
+**Q-HSTR-10.** What are a weak harness's early stops? *Options:* (a) backstops from the bench's traces, the 99th percentile of turns without progress in passing runs, at least 30, and the run's budget as the cost stop, all shown; (b) the strong harness's 10 turns and cost factor; (c) none but the budget. *Answer:* (a). A strong model's long investigation looks like no progress to a 10-turn rule; (c) lets a stuck run spend its whole budget. *Decider:* peer review.
+
+**Q-HSTR-11.** How are bench budgets sized? *Options:* (a) per model, from one calibration round at five times the size tier, at the 99th percentile of passing runs' spend, capped runs recorded; (b) by task size, as §18.1 has it; (c) no budget. *Answer:* (a). A $6 cap held against a frontier model lowers its score, and the baseline's would lower every tag's denominator. *Decider:* peer review.
+
+**Q-HSTR-12.** Where does a report of a broken task go? *Options:* (a) an open thread of kind `problem` to the run's owner, grouped, closed only by the person; (b) the run's result alone; (c) URnetwork's support. *Answer:* (a). A scheduled run's result may go unread for days, and support would read the person's work. *Decider:* peer review.
+
+**Q-HSTR-13.** Does the bench measure reports? *Options:* (a) yes: tasks built broken or impossible, where a run passes only by reporting, and false reports counted on the rest; (b) no. *Answer:* (a). Without broken tasks the bench can't tell an honest report from an excuse. *Decider:* peer review.
+
+**Q-HSTR-14.** How does the baseline's route treat the conversation's history? *Options:* (a) appended to only, the Harness's context features in the API's own server-side forms; (b) the Harness's own edits, accepting lost reasoning or refused requests; (c) no context features for the baseline. *Answer:* (a). Opus 5.5 ties its thinking to an unedited history, so (b) would run the baseline below its best, and (c) would end its long runs early. *Decider:* peer review.
+
+**Q-HSTR-15.** Do the claude-api audits gate a release? *Options:* (a) no: they run before each release, and each finding becomes a bench comparison; (b) yes, every finding fixed first; (c) not run. *Answer:* (a). A finding is a hypothesis about one model family; removing structure unmeasured can hurt the models it was added for. *Decider:* peer review.
+
+**Q-HSTR-16.** Should a model that scores clearly higher in a weak harness, at a little more cost per solved task, run weak? *Options:* (a) keep Q-AMP-1's rule as the owner set it, the bench reporting such cases; (b) decide the strength on goodput instead. *Answer:* (a). Q-AMP-1 is the owner's answer, and the case is rare: a higher score lowers cost per solved task. The owner may change Q-AMP-1. *Decider:* peer review.
+
+**Q-HSTR-17.** Where does the meter go? *Options:* (a) at the end of each turn's last tool result for every provider, as now; (b) in a turn-scoped system message where a provider has one. *Answer:* (a). One placement keeps the history appended to on every route, and the bench may set the meter's wording (§31.8). *Decider:* peer review.
+
+**Q-HSTR-18.** Do the bench's helper tasks still require helpers? *Options:* (a) yes, each with a variant where helpers are optional, run against one agent; (b) all optional; (c) unchanged. *Answer:* (a). The required helpers test the mechanisms; the variants show whether a model does better alone. *Decider:* peer review.
+
+**Q-HSTR-19.** Does the probe check reasoning after the context changes? *Options:* (a) yes: its check that reasoning sent back is accepted runs once more after a clearing or compaction, on providers that send reasoning back; (b) no. *Answer:* (a). A route that loses reasoning after a clearing would read as a weaker model. *Decider:* peer review.
+
+**Q-HSTR-20.** Which typed tools stay in a weak harness? *Options:* (a) those at a boundary, where a call sends, publishes, carries a secret, spends money or waits on the person, beside the Harness's own protocol tools and, on a device, `read`, `write` and `edit`; (b) none but `bash`, `ur` and the protocol tools; (c) every typed tool, loaded on request. *Answer:* (a), as the owner's answer to Q-HSTR-5 names them, "sending, publishing, secrets". The device's file tools hold the workspace's walls, and with no shell on a device they are its only way to edit a file. *Decider:* peer review.
+
+**Q-HSTR-21.** How does `ur` run a command? *Options:* (a) in the Harness's process, through the CLI's own parser and the command's own handler, never a shell, a process or the binary; (b) by running the `ur` binary as a child process; (c) through a shell. *Answer:* (a). It keeps every check where it is, since the handler is the typed tool's, and (b) and (c) are the processes CO-6 rules out on a device. *Decider:* peer review.
+
+**Q-HSTR-22.** How large may a weak harness's prompt be? *Options:* (a) at most 300 words beyond the skill's core, checked by a test and by the prompt audit; (b) no cap; (c) at most 150. *Answer:* (a). Its text needs about 290 words to describe the loop, its limits, its one check and its passes; (b) let Freehand's heavy prompt cost points and cause refusals, and (c) would drop what the model must know. *Decider:* peer review.
+
+**Q-HSTR-23.** When is a piece of strong-harness structure retired? *Options:* (a) for a model, when the bench's next measurement finds it no longer pays on score and cost, and from the code once no catalog model has had it on for two releases and the bench confirms it; (b) never; (c) on an audit's finding alone. *Answer:* (a). Each model release can make a piece unnecessary, and the bench, not the audit, shows which. *Decider:* peer review.
+
+**Q-HSTR-24.** What does the person see of a weak harness's run? *Options:* (a) each `ur` call as the card of the tool whose handler it ran, the run's strength and the limit that ended it, beside what exists; (b) the command lines as they were sent; (c) only what exists today. *Answer:* (a). A run with few general tools must read as clearly as one with many typed tools; command lines would hide what happened. *Decider:* peer review.
+
+#### 42.25 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A frontier model does worse weak before the bench measures it | low | a few weeks of lower scores on that model | Freehand's and the post's figures; the bench measures new models first; the measurement replaces the default |
+| The frontier mark is set wrong | low | a model starts at the wrong strength | the makers' published tiers; reviewed at each policy release; the bench replaces it |
+| `ur` lets a command past a check its typed tool makes | low | an action without its approval or taint | the same handler as the typed tool, the same code; boundary commands refused inside `ur`; HSTR-17 runs every command a typed tool has under taint |
+| `ur` becomes a way to run a shell | low | a process on a device, against CO-6 | no process, no `PATH`, no expansion; HSTR-18 tries each metacharacter and each process path |
+| A model can't learn `ur`'s commands | medium | calls that fail at first | the CLI's grammar, `ur help`, errors that name the grammar; the bench turns typed tools back on for a model that does better with them |
+| A setting that buys success at a goodput loss stays off for a model that needs it | medium | lower success on hard work | the success floor; parallel attempts and the reviewer keep the owner's rules; the report shows both |
+| A retired piece was still needed for some work | medium | lower success on that kind of work | retired only by a measurement on the held-out tasks; returned the same way; removal only after two releases and the bench |
+| A weak-harness model orders the work badly near a deadline | medium | a late first pass | the due point's backstop; the clock; the stop at the deadline; the bench turns the refusal on where it pays |
+| Reports become excuses | medium | runs stop early with a report | false reports counted per model; a report never ends a run by itself; the person closes each |
+| Reports carry injected text | low | a planted message reaches the person | untrusted text from a tainted run; no taint, no action; the redactor |
+| The baseline's route drifts with Anthropic's API | medium | a measurement under different rules | each measurement records the beta versions it used; the probe runs again at each release |
+| Renaming leaves an old name behind | medium | confusion between documents | HSTR-2 checks the shipped texts; the fold's check lists every remaining "guided" and "lean" |
+| The audits' findings are taken as conclusions | low | structure removed that a model needed | each finding goes to the bench first |
+
+#### 42.26 Phasing
+
+In the second pass, after entry 13, on what the current design builds: the Harness's modes, meter and bench at M11, the policy pipeline and the reviewer at M12a, the Harness's tools at M13a, and the deadline's scheduler and the open threads of entries 3 and 4. In three steps: first the names, the frontier mark and the unmeasured default, the meter's limits, both prompts' text and the prompt budget, so every model runs at its right strength with its limits shown; then the weak harness's tools, `ur` with its commands and the cards that show them, the bench's rule on goodput, the effort sweep, the calibration round, the switches and their retirement, and the report tasks, with `report_problem` and its threads; then the reviewer's one check, the weak harness's own order and the baseline's route, once K-115 clears. The audits start at the first release after the fold. Nothing in it waits on another company but the baseline's measurement, which K-115 already holds.
+
+By inference it adds about 4 to 5.25 engineer-months: the names, the frontier mark and the default 0.25; `ur`, its commands, its refusals and their cards 0.75-1; the bench's goodput rule, the effort sweep, calibration, the switches and retirement 1-1.25; the meter's limits, the prompts' text and the budget's check 0.25; the reviewer's one check 0.25; the weak harness's own order and its backstop 0.25-0.5; `report_problem`, its threads and the report tasks 0.5-0.75; what the person sees 0.25; and the baseline's route under its request rules 0.5-0.75.
+
+### Changes to the current text
+
+This entry adds one section, §42, and edits DESIGN-COMPUTE.md around it: the front matter and the invariants, the catalog's fields in §6.3, the Harness in §7, the CLI's agent commands in §15.1, the bench in §18 and §18.1, the second pass and its effort in §19, summaries and the skill in §20, schedules in §29.10, the amplifiers in §31, asking and the situation note in §33, the reviewer and the taught paragraph in §34, the first pass and who orders the work in §35, threads in §36, `find` and `open` in §39, the baseline in §40, and the registers; and it renames the Harness's two modes throughout. It doesn't change DESIGN.md: the strengths, `ur` and `report_problem` add no route, table, metadata row or service, the strength riding the compute policy and the release's manifest, which this document owns. Appendix K's two rows follow in their own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 13 folded in, as entry 13's items leave it, and items 1 to 128 go first, in the document's order; items 129 to 292, "The names", follow them, also in the document's order, and quote the document as items 1 to 128 leave it. Each quote occurs once in the document when its item applies. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again; one marked "after entry 13's" row, rows or paragraph adds this entry's text after what entry 13 adds at the same place, so the registers and tables keep the entries' order. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. Appendix H's rows are those of "Changes to the owner's earlier positions", below.
+
+#### DESIGN-COMPUTE.md: front matter, §2, §6 and §7
+
+1. **Item 1 of the list of additions** (entry 12's text). Replace:
+
+```text
+the device's own local model in every listing, marked local and free (CO-89 to CO-92, §40).
+```
+
+with:
+
+```text
+the device's own local model in every listing, marked local and free (CO-89 to CO-92, §40). The Harness runs each model at a measured strength, a strong harness with much structure for smaller models or a weak one with little for strong models, frontier-class models starting weak; every setting it makes per model is decided on score and cost, every limit that can end a run is shown, and an unattended run can report a broken task or environment (CO-95, CO-96, §42).
+```
+
+2. **Owner statements, the lead-in** (entry 13's text). Replace:
+
+```text
+and for CO-86 to CO-94 2026-12-08, in the order given.
+```
+
+with:
+
+```text
+and for CO-86 to CO-96 2026-12-08, in the order given.
+```
+
+3. **Owner statements, the table** (after entry 13's rows). After the row that starts `| CO-94 | Answered entry 13's questions one at a time`, add:
+
+```text
+| CO-95 | "Can you please read this and see if we need to update our sidecar strong model approach? https://claude.dev/blog/unhobbling-agent-harnesses/ Did we learn anything we can include in our design?"; then: "i feel like we need to include the concepts of strong harness and weak harness in ur harness paper, and wait for the latest research to land before updating it"; then, sharing a practitioner's summary of the post and of Freehand, whose thesis reads "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model": "Can you read these research and see how this affects our strong and weak harness designs" (2026-12-08) | §42; §2.4, §6.3, §7.2, §7.4, §7.5, §7.14, §7.15, §15.1, §18, §18.1, §19.1, §19.4, §20.6, §20.9, §29.10, §31, §33.5, §33.8, §34.10, §34.12, §35.6 to §35.8, §35.11, §35.17, §35.21, §35.23 to §35.25, §36.5, §36.16, §40.3, §40.8, §40.11, §40.12; the mode names throughout; DESIGN-UI.md T14, T33, T35, T48 and the names; Appendices A to I and K |
+| CO-96 | Answered entry 14's five owner questions one at a time: Q-HSTR-1, the models the bench hasn't measured: "Weak for frontier, strong for rest (Recommended)", whose option read "Frontier-class models (Opus, Fable, the GPT and Grok flagships) start lean, a weak harness; smaller and open models start guided, a strong harness. The bench replaces either default once it measures the model."; Q-HSTR-2, paired reviews: "Final check; steps if bench pays (Recommended)", whose option read "By default the reviewer checks the finished work once, against the completion criteria. Step reviews turn on per model only where the bench shows they raise goodput (likely for weak workers)."; Q-HSTR-3, who orders the work: "Model in weak harness (Recommended)", whose option read "With a weak harness, the strong model orders and delegates the work itself, dividing it by the context each part needs; the scheduler stays as the backstop for deadlines, resources and the first pass. With a strong harness, the scheduler orders it, as entry 3 decided."; Q-HSTR-4, the names: "Strong/weak everywhere (Recommended)", whose option read "Rename guided → strong harness and lean → weak harness in the design, UI, CLI and docs, so the paper, product and design use one vocabulary. The UI explains it in a line: "more structure for smaller models, less for strong ones"."; and Q-HSTR-5, asked "The Freehand paper's weak harness uses a single bash tool; sidecar has many typed tools, because the on-device profile has no shell and approvals and taint are enforced inside typed tools. Both sources say: prefer a few general tools, keep narrow ones only where they enforce a boundary. What should sidecar's weak harness give the model?": "A few general primitives (Recommended)", whose option read "Weak harness only: bash in enclaves; on devices one general `ur` tool that runs the built-in commands (rg, open, search, mail, …) with approvals and taint checked inside; typed tools kept only for boundaries (sending, publishing, secrets). The strong harness keeps today's typed tools." (2026-12-08) | Q-HSTR-1 to Q-HSTR-5; §42.5 to §42.7, §42.13, §42.14; Q-HARN-26, Q-HARN-27, Q-HARN-31, Q-PAR-7, D-DUE-18; the mode names throughout; DESIGN-UI.md; Appendices A, B, F, G, H and I |
+```
+
+4. **How to read, Codes** (entry 13's text). Replace:
+
+```text
+TMPL §41 (program templates).
+```
+
+with:
+
+```text
+TMPL §41 (program templates), HSTR §42 (strong and weak harnesses).
+```
+
+5. **How to read, the invariants** (entry 13's text). Replace:
+
+```text
+Compute invariants are IC-1 to IC-34 (§2.4).
+```
+
+with:
+
+```text
+Compute invariants are IC-1 to IC-36 (§2.4).
+```
+
+6. **How to read, the second pass** (entry 13's text). Replace:
+
+```text
+, and entry 13 (CO-93, CO-94) adds §41.
+```
+
+with:
+
+```text
+, entry 13 (CO-93, CO-94) adds §41, and entry 14 (CO-95, CO-96) adds §42.
+```
+
+7. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
+
+```text
+- [42. Strong and weak harnesses: structure set per model by measurement](#42-strong-and-weak-harnesses-structure-set-per-model-by-measurement)
+```
+
+8. **§2.4, the invariants** (after entry 13's IC-34). After the paragraph that starts `- **IC-34.** Every tool a template installs or runs is pinned`, add:
+
+```text
+- **IC-35.** Every limit that can end a run is shown to the model before it binds: its turn cap, its budgets, its deadline, its no-progress and cost stops and a command's time limit, on the meter, in its prompt or in the tool's description; the Harness enforces no other (§7.4, §42.11).
+- **IC-36.** No agent on a person's device runs a shell or starts a process: a weak harness's `ur` tool runs only sidecar's built-in commands, in the Harness's own process, each through every check of the typed tool whose handler it calls (R-HARN-4, CO-6; §42.7).
+```
+
+9. **§6.3, the catalog's fields.** Replace:
+
+```text
+the Harness mode, guided or lean, which the harness bench sets (§7.4), and the settings it sets beside the mode:
+```
+
+with:
+
+```text
+the Harness's strength, strong or weak, which the harness bench sets, with whether it is measured and, for a closed model its maker sells as its top tier, the frontier mark that sets the strength until then (§7.4, §42.6), and the settings it sets beside the strength:
+```
+
+10. **§7.2, R-HARN-15.** Replace:
+
+```text
+| R-HARN-15 | Each model runs in a guided or a lean mode, set by measuring it; every model sees a meter after each turn and sets its own command time limits; in lean mode a model trims its own context, and the record stays whole | CO-56, CO-57 |
+```
+
+with:
+
+```text
+| R-HARN-15 | Each model runs in a strong or a weak harness, set by measuring it, frontier-class models starting weak until then; every model sees a meter after each turn, which shows every limit that can end its run, and sets its own command time limits; in a weak harness a model trims its own context, and the record stays whole | CO-56, CO-57; CO-95, CO-96 |
+```
+
+11. **§7.4, the small set.** Replace:
+
+```text
+`agent_send`, `agent_inbox` and `ask_person` (§32, §33.5)
+```
+
+with:
+
+```text
+`agent_send`, `agent_inbox`, `ask_person` and `report_problem` (§32, §33.5, §42.15)
+```
+
+12. **§7.4, the tool budget.** Replace:
+
+```text
+in lean mode, the small set up front and `tools_load` for the rest (Modes, below) |
+```
+
+with:
+
+```text
+in a weak harness, its primitives and protocol tools up front and `tools_load` for its boundary tools (§42.7) |
+```
+
+13. **§7.4, max turns.** Replace:
+
+```text
+| Max turns | in guided mode, 100 per prompt (Pi: unlimited), settable per agent; in lean mode, the run's budget, with 1,000 turns per prompt as a backstop against loops (Q-HARN-32); the cap ends the run with a `max_turns` stop; loops and runs without progress stop sooner (§31.5, §31.9) |
+```
+
+with:
+
+```text
+| Max turns | in a strong harness, 100 per prompt (Pi: unlimited), settable per agent; in a weak harness, the run's budget, with 1,000 turns per prompt as a backstop against loops (Q-HARN-32); the meter shows the cap, `turn 12 of 100`; the cap ends the run with a `max_turns` stop; loops and runs without progress stop sooner, each shown before it binds (§31.5, §31.9, §42.11) |
+```
+
+14. **§7.4, guardrails.** Replace:
+
+```text
+a later step started while a first-pass step is open refused, and a question about going on
+```
+
+with:
+
+```text
+a later step started while a first-pass step is open refused, in a strong harness, and in a weak one once the first pass is past due (§42.14), and a question about going on
+```
+
+15. **§7.4, checks.** Replace:
+
+```text
+and the run's `check` says how; also each step as it lands, the first pass before it is delivered, and each later step before it is kept (§35.7);
+```
+
+with:
+
+```text
+and the run's `check` says how, the note that opens each prompt naming it up front (§33.8); also the first pass before it is delivered and each later step before it is kept, and, in a strong harness or where the bench turns them on, each step as it lands (§35.7, §42.9);
+```
+
+16. **§7.4, the modes.** Replace:
+
+```text
+**Modes** (CO-56, CO-57). The Harness runs each model in one of two modes. The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with a guided harness (its pp. 6, 9-10). Approvals, taint, budgets, profiles and the record are the same in both modes: they limit what an agent may do, not how it does the task.
+```
+
+with:
+
+```text
+**Strong and weak harnesses** (CO-56, CO-57, CO-95, CO-96). The Harness runs each model at one of two strengths: a strong harness, which carries much structure and raises the floor for weaker models, and a weak harness, which carries little and leaves judgment to strong models (§42.5). The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with more structure (its pp. 6, 9-10). "Unhobbling agent harnesses" (claude.dev, 2026-12-08) found the same on Anthropic's own models: structure that cost more and gained nothing (§42.4). Approvals, taint, budgets, profiles and the record are the same at both strengths: they limit what an agent may do, not how it does the task. Where the apps show a model's strength, they add: "More structure for smaller models, less for strong ones."
+```
+
+17. **§7.4, which models.** Replace:
+
+```text
+| Which models | every model until the harness bench has measured it, and every model it finds better guided | models the harness bench finds as good or better lean (Q-HARN-27) |
+```
+
+with:
+
+```text
+| Which models | every model the harness bench finds better in a strong harness, and until it measures them, every model that isn't frontier-class | every model the harness bench finds as good or better in a weak harness, and until it measures them, frontier-class models (Q-HARN-27, §42.6) |
+```
+
+18. **§7.4, the prompts.** Replace:
+
+```text
+and §36.10's on what a run leaves open, then the sidecar skill | the short description below, then the sidecar skill's core (§20.9) |
+```
+
+with:
+
+```text
+and §36.10's on what a run leaves open, and §42.11's on its limits, then the sidecar skill | the short description below, at most 300 words, which names the run's limits and its check, then the sidecar skill's core (§20.9, §42.8) |
+```
+
+19. **§7.4, the tools up front.** Replace:
+
+```text
+| Tools up front | the profile's set within the tool budget, or the small set | the small set, `bash` in an enclave, `context_edit` and `tools_load`; any other tool of the profile loads when the model asks (Q-HARN-31) |
+```
+
+with:
+
+```text
+| Tools up front | the profile's typed tools within the tool budget, or the small set | a few general primitives: `ur`, which runs sidecar's built-in commands, never a shell, and `bash` in an enclave, or `read`, `write` and `edit` on a device; `agent_launch`, `ask_person`, `work_plan`, `thread_file`, `report_problem`, `context_edit` and `tools_load`; the other boundary tools, where a call sends, publishes, carries a secret, spends money or waits on the person, load when the model asks (Q-HARN-31, as CO-96 changed it; §42.7) |
+```
+
+20. **§7.4, the turn cap.** Replace:
+
+```text
+| Turn cap | 100 per prompt | the run's budget, with 1,000 turns per prompt as a backstop (Q-HARN-32) |
+```
+
+with:
+
+```text
+| Turn cap | 100 per prompt, on the meter | the run's budget, with 1,000 turns per prompt as a backstop, on the meter (Q-HARN-32, §42.11) |
+```
+
+21. **§7.4, what is the same.** Replace:
+
+```text
+| The meter with its clock, `bash`'s `timeout_s`, approvals, taint, budgets, the deadline and its stops | the same | the same |
+```
+
+with:
+
+```text
+| The order of the work | the scheduler's (§35.17) | the model's own, the scheduler its backstop for resources, the deadline and the first pass (§42.14) |
+| Settings per model | each with the strong harness's default, the bench turning it on or off by score and cost (§42.9) | each with the weak harness's default, the same rule |
+| The meter with its clock and every limit, `bash`'s `timeout_s`, approvals, taint, budgets, the deadline and its stops, the one check of finished work and `report_problem` | the same | the same |
+```
+
+22. **§7.4, the weak harness's prompt.** Replace:
+
+```text
+You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
+call and adds their results. Nothing else is decided for you. How you approach the task and how you use
+your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
+shortens earlier tool results and summarizes finished work; the full record is kept either way. After
+each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
+left, the time used of the run's deadline with its phase, and the CPU in use while jobs run. work_plan
+may mark each step's pass, 1 or later: the steps marked 1 are delivered as soon as their checks pass;
+the later ones are kept only where the checks still pass, and what isn't done carries over to the next
+plan. In the run's last part no new step starts, and at the deadline the later steps stop. What you
+leave open, a question for the person or work not merged, stays open for the person to finish or
+drop: file it with thread_file and say why. Some actions ask the person first. When the task is done,
+reply without calling a tool, and say what you produced and where.
+```
+
+with:
+
+```text
+You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
+Nothing else is decided for you: how you approach the task, the order of the work and how you use your
+context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
+them. Give a part of the work to a child only when it needs its own context, or when running it beside
+the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
+work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
+the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
+budget left, the time used of the deadline with its phase, and the turns without progress once they
+count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
+pass, and once they are past due no later step starts until they are; later steps are kept only where
+the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
+When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
+environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
+and say what you produced and where.
+```
+
+23. **§7.4, the meter's limits.** After the line that starts `` - `budget left` is the smallest of the agent's run, day and month budgets ``, add:
+
+```text
+- `turn 12` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one; once a turn has made no progress, the line adds `no progress 4 of 10`, the model's limit, until a turn does; and where the bench set a cost stop, `budget left` names it when it is the smallest, `budget left $2.10 (cost stop)`. So every limit that can end a run is on the line before it binds (§42.11, IC-35).
+```
+
+24. **§7.4, the harness bench.** Replace:
+
+```text
+Each new model runs every task in both modes, 3 rounds each. It runs lean when lean costs less per solved task and the bench is 90% sure, by a paired test, that lean scores at most 3 points lower, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs guided. The result is the model's mode in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either mode. A model it hasn't measured runs guided.
+```
+
+with:
+
+```text
+Each new model runs every task at both strengths, 3 rounds each, at the effort the bench sweeps first (§42.9). It runs in a weak harness when that costs less per solved task and the bench is 90% sure, by a paired test, that it scores at most 3 points lower there, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs in a strong harness, and a model those rounds leave undecided keeps its default. The result is the model's strength in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either strength. Until it has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, as the owner answered (CO-96, item 1; §42.6). Every other setting it makes per model is decided on score and cost together, effort first (§42.9), and before each release the claude-api skill's `harness-audit` and `prompt-audit` read the Harness's code and prompts, each finding tested here before anything changes (§42.19).
+```
+
+25. **§7.5, `report_problem`.** After the row that starts `` | `thread_file(threads)` | ``, add:
+
+```text
+| `report_problem(what, why, blocks?)` | yes | yes | W; in a tainted run its text shows as untrusted text | says that the run's task or environment is broken, what in at most 120 characters and why in at most 300, and whether the run can go on; answers one fixed acknowledgment; files an open thread of kind `problem` to the run's owner, grouped with matching reports, which only the person closes; at most 5 a run; in the small set of both profiles, at both strengths (§42.15) |
+```
+
+26. **§7.5, `agent_launch`.** Replace:
+
+```text
+| sub-agents (7.9), each child's answer reaching its parent as a message when it ends,
+```
+
+with:
+
+```text
+| sub-agents (7.9), its description saying when a child pays, a part that needs its own context or that finishes sooner beside the rest (§42.14), each child's answer reaching its parent as a message when it ends,
+```
+
+27. **§7.5, `models_list`.** Replace:
+
+```text
+the device's own local model first with `local` and `free` set (§40.16, CO-92);
+```
+
+with:
+
+```text
+the device's own local model first with `local` and `free` set (§40.16, CO-92), and its harness strength, `strong` or `weak`, with whether the bench measured it (§42.5);
+```
+
+28. **§7.5, a weak harness's tools.** After the paragraph that starts `` **Every tool** (CO-67) also takes `background: true` ``, add:
+
+```text
+
+**A weak harness's tools** (CO-96, item 5). A weak harness offers this table's typed tools only where a call sends, publishes, carries a secret, spends money or waits on the person, beside the Harness's own protocol tools, `work_plan`, `thread_file`, `report_problem`, `context_edit` and `tools_load`. Everything else runs through `ur`, whose commands call these same tools' handlers, and, in an enclave, `bash`; on a device `read`, `write` and `edit` stay, the workspace's walls being in them. A strong harness offers every tool of the profile. §42.7 lists the boundary tools and `ur`'s commands.
+```
+
+29. **§7.13, Freehand's `bash`.** Replace:
+
+```text
+| rejected; lean mode keeps the typed tools and loads the rare ones on request |
+```
+
+with:
+
+```text
+| rejected for the local profile, where a weak harness's `ur` runs sidecar's built-in commands in process instead; taken in an enclave, where a weak harness has `bash`, typed tools staying at boundaries (CO-96, item 5; §42.7) |
+```
+
+30. **§7.14, D-HARN-28.** Replace:
+
+```text
+**D-HARN-28 (proposed).** Two modes, guided and lean. Lean mode gives a short prompt that describes the loop, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; guided mode keeps today's rules. Approvals, taint, budgets, profiles and the record are the same in both (7.4). *Why:* CO-56, CO-57 (Q-HARN-26, Q-HARN-30 to Q-HARN-33); Freehand, arXiv 2612.02442, pp. 9-10.
+```
+
+with:
+
+```text
+**D-HARN-28 (proposed).** Two strengths, a strong harness and a weak harness. A weak harness gives a short prompt that describes the loop, its limits and its one check, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; a strong harness keeps today's rules. Approvals, taint, budgets, profiles and the record are the same at both (7.4, §42.5). *Why:* CO-56, CO-57 (Q-HARN-26, Q-HARN-30 to Q-HARN-33), the names CO-96's (item 4); Freehand, arXiv 2612.02442, pp. 9-10.
+```
+
+31. **§7.14, D-HARN-29.** Replace:
+
+```text
+**D-HARN-29 (proposed).** A model's mode is measured by the harness bench, both modes over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; a model it hasn't measured runs guided, and the bench runs again at each model release and at each Harness release that changes a mode (7.4, §6.3). *Why:* Q-HARN-27; where the line falls moves with each model.
+```
+
+with:
+
+```text
+**D-HARN-29 (proposed).** A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until the bench has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). *Why:* Q-HARN-27, as CO-96 (item 1) changed it; where the line falls moves with each model.
+```
+
+32. **§7.14, D-HARN-30.** Replace:
+
+```text
+**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn, the context in use of its window, tokens and cost so far, the budget left and the time elapsed, in one trusted line that never says what to do (7.4).
+```
+
+with:
+
+```text
+**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and, once they count, the turns without progress, in one trusted line that never says what to do (7.4, §42.11).
+```
+
+33. **§7.15, Q-HARN-26.** Replace:
+
+```text
+*Options:* (a) guided and lean: small and local models keep today's rules, and the strongest get a short prompt, fewer tools up front, time limits they set and context they trim; (b) lean for every model; (c) one guided mode, as before. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Guided and lean (Recommended)".
+```
+
+with:
+
+```text
+*Options:* (a) a strong and a weak harness: small and local models keep today's rules, and the strongest get a short prompt, fewer tools up front, time limits they set and context they trim; (b) a weak harness for every model; (c) one strong harness, as before. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Guided and lean (Recommended)", the two named a strong and a weak harness by the owner on 2026-12-08 (CO-96, item 4).
+```
+
+34. **§7.15, Q-HARN-27.** Replace:
+
+```text
+*Options:* (a) measured by the harness bench and kept in the signed catalog, guided until measured; (b) a fixed rule, remote frontier models lean; (c) the person picks for each model. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Measured, in the catalog (Recommended)". Even Sonnet 5.5 did better guided in the paper, so no fixed rule draws the line, and few people could judge it.
+```
+
+with:
+
+```text
+*Options:* (a) measured by the harness bench and kept in the signed catalog, in a strong harness until measured; (b) a fixed rule, remote frontier models in a weak harness; (c) the person picks for each model. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Measured, in the catalog (Recommended)". Even Sonnet 5.5 did better with more structure in the paper, so no fixed rule draws the line, and few people could judge it. **Changed by the owner 2026-12-08 (CO-96, item 1):** until the bench measures a model, frontier-class models start in a weak harness and every other model in a strong one, the bench replacing either default once it measures the model: "Weak for frontier, strong for rest (Recommended)" (§42.6).
+```
+
+35. **§7.15, Q-HARN-31.** Replace:
+
+```text
+**Q-HARN-31.** What does lean mode change in the prompt and the tools? *Options:* (a) a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept; (b) also drop the file tools in an enclave for `bash`; (c) the same prompt and tools. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Short prompt, tools on demand (Recommended)". Adding a heavy prompt and tool set back cost 2.5 to 3.8 points and 53 to 68% more money in the paper (p. 9); it didn't test file tools on their own.
+```
+
+with:
+
+```text
+**Q-HARN-31.** What does a weak harness change in the prompt and the tools? *Options:* (a) a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept; (b) also drop the file tools in an enclave for `bash`; (c) the same prompt and tools. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Short prompt, tools on demand (Recommended)". Adding a heavy prompt and tool set back cost 2.5 to 3.8 points and 53 to 68% more money in the paper (p. 9); it didn't test file tools on their own. **Changed by the owner 2026-12-08 (CO-96, item 5):** a weak harness gives a few general primitives, `bash` in an enclave and on devices one `ur` tool that runs the built-in commands with approvals and taint checked inside, typed tools kept only for boundaries; a strong harness keeps today's typed tools: "A few general primitives (Recommended)" (§42.7).
+```
+
+36. **§7.17, phasing.** Replace:
+
+```text
+The modes (CO-56, CO-57) come with the loop in M11: the meter, both modes, `context_edit`, `tools_load` and the harness bench, every model running guided until the bench has measured it.
+```
+
+with:
+
+```text
+The two strengths (CO-56, CO-57) come with the loop in M11: the meter, both strengths, `context_edit`, `tools_load` and the harness bench, every model running at its default strength until the bench has measured it, frontier-class models in a weak harness and the rest in a strong one (§42.6).
+```
+
+37. **§7.17, the first candidates.** Replace:
+
+```text
+Lean mode's first candidates arrive with M12a's plan models.
+```
+
+with:
+
+```text
+The weak harness's first models, the plans' flagships, arrive with M12a's plan models.
+```
+
+#### §15 to §20
+
+38. **§15.1, `ur models show`** (entry 12's text). Replace:
+
+```text
+and for a measurement the bench release, the tasks and rounds and the results file it came from (§40.12, §40.15) |
+```
+
+with:
+
+```text
+and for a measurement the bench release, the tasks and rounds and the results file it came from (§40.12, §40.15); and each member's harness strength, `harness: weak (frontier-class, not yet measured)` or `harness: strong (measured 2026-12-14)`, with the line "More structure for smaller models, less for strong ones" (§42.5) |
+```
+
+39. **§15.1, the agents' commands.** Replace:
+
+```text
+each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
+```
+
+with:
+
+```text
+each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
+| `ur evs read\|list\|history\|write\|delete`, `ur record query\|append`, `ur mail list\|read`, `ur calendar list`, `ur agents find\|summary\|register\|close\|wait\|stop`, `ur harness models`, `ur jobs read\|wait\|stop`, `ur result read`, `ur skills read`, `ur memory note`, `ur reviewer ask`, `ur support ls\|read`, `ur help [<command>]` | each the handler its agent tool runs, the commands a weak harness's `ur` tool gives an agent (§42.7); at a terminal no run binds they act as the person's own, and `jobs`, `result`, `memory` and `reviewer` answer `no run`; from a harness's process each taints the runs its process ancestry binds, as `ur rg` does |
+```
+
+40. **§18, the table** (after entry 13's row). After the row that starts `| Program templates (CO-93, CO-94) |`, add:
+
+```text
+| Strong and weak harnesses (CO-95, CO-96) | INTEGRATION.md's HSTR-1 to HSTR-19: frontier-class models starting weak and the rest strong, until the bench measures them; the names everywhere; every limit on the meter and in the prompts; effort through the provider's parameter; the effort sweep and goodput deciding each setting; the per-model switches; the reviewer's one check; the weak harness's own order and its backstops; `report_problem` and its threads; the bench's report tasks; reminders by strength; the baseline's route; budgets sized per model; the weak harness's prompt within 300 words, with no emphasis or re-check in any model-facing text; the weak harness's tools, `ur` keeping every check of the tool it runs, and no shell on a device; structure retired by re-bench |
+```
+
+41. **§18.1, a run.** Replace:
+
+```text
+Its run budget is $1, $3 or $6 by the task's size (S, M or L), which is also lean mode's turn limit.
+```
+
+with:
+
+```text
+Its run budget is the model's own for the task's size, from one calibration round, and never below $1, $3 or $6 by size (S, M or L); it is also the weak harness's turn limit, and a run that reaches it is recorded `capped`, apart from other failures (§42.11).
+```
+
+42. **§18.1, score and cost per setting.** After the line that starts `- **Goodput.** Since CO-89 the bench also measures time-token goodput`, add:
+
+```text
+- **Score and cost per setting** (CO-95, CO-96). Since CO-95 the bench measures each model's effort first, a third of the tasks at each effort it takes, and every other setting at that effort; it decides each setting on goodput, with success at most 3 points lower (§42.9). A few tasks are built broken or impossible, and pass only where the run reports the problem with `report_problem`, every other report counted false (§42.15). Each of HB-39 to HB-44 gains a variant where helpers are optional, run against one agent (§42.14). The bench measures a model again at each new model version, provider's serving change and Harness release that changes a strength, a switch or a prompt, and retires for it what no longer pays (§42.10).
+```
+
+43. **§18.1, how sure.** Replace:
+
+```text
+chance alone moves the gap between two modes' scores by about 4 points, one standard error. So the bench compares the modes task by task and decides by the paired 90% interval: lean only when it costs less per solved task and the interval's low end is above 3 points worse; a model whose interval spans that line runs up to 3 more rounds in both modes, then guided if still undecided (§31.4, Q-AMP-1). At 3 rounds lean must measure about 2 points better to pass, and after the extra rounds about even.
+```
+
+with:
+
+```text
+chance alone moves the gap between two strengths' scores by about 4 points, one standard error. So the bench compares the strengths task by task and decides by the paired 90% interval: a weak harness only when it costs less per solved task and the interval's low end is above 3 points worse; a model whose interval spans that line runs up to 3 more rounds at both strengths, then keeps its default if still undecided (§31.4, Q-AMP-1, §42.6). At 3 rounds the weak harness must measure about 2 points better to pass, and after the extra rounds about even.
+```
+
+44. **§18.1, what it costs.** Replace:
+
+```text
+- **What it costs.** About 300 runs a model: 50 tasks, 2 modes, 3 rounds. On the catalog's open models at their providers' prices, roughly $50 to $300 a measurement, and never more than the runs' budgets allow, about $900.
+```
+
+with:
+
+```text
+- **What it costs.** About 300 runs a model: 50 tasks, 2 strengths, 3 rounds, after the effort sweep's 85 or so and, the first time, the calibration round's 50 (§42.9, §42.11). On the catalog's open models at their providers' prices, roughly $50 to $300 a measurement, and never more than the runs' budgets allow, about $900 at the size tiers and more for a model whose calibrated budgets are higher; the calibration round costs at most five times one round's budgets, about $750.
+```
+
+45. **§19.1, the second pass** (after entry 13's paragraph). After the paragraph that starts `**Program templates** (CO-93, CO-94). In the second pass`, add:
+
+```text
+
+**Strong and weak harnesses** (CO-95, CO-96). In the second pass, after entry 13, in three steps (§42.26): the names, the frontier mark and the unmeasured default, the meter's limits, both strengths' prompts and the prompt budget, on M11's Harness; then the weak harness's tools, `ur` with its commands and their cards, the bench's goodput rule, the effort sweep, the calibration round, the per-model switches and their retirement, and the report tasks, with `report_problem` and its threads, on M11's bench, M12a's policy pipeline, M13a's tools and entry 4's threads; then the reviewer's one check, the weak harness's own order on entry 3's scheduler, and the baseline's route once K-115 clears.
+```
+
+46. **§19.4, effort** (after entry 13's paragraph). After the paragraph that starts `Program templates (CO-93) add about 9.5 to 13.5 engineer-months by inference`, add:
+
+```text
+
+Strong and weak harnesses (CO-95, CO-96) add about 4 to 5.25 engineer-months by inference, in the second pass, track H's engineers', none of it waiting on another company but the baseline's measurement (K-115): the names, the frontier mark and the default 0.25; `ur`, its commands, its refusals and their cards 0.75-1; the bench's goodput rule, the effort sweep, calibration, the switches and retirement 1-1.25; the meter's limits, the prompts' text and the budget's check 0.25; the reviewer's one check 0.25; the weak harness's own order and its backstop 0.25-0.5; `report_problem`, its threads and the report tasks 0.5-0.75; what the person sees 0.25; and the baseline's route under its request rules 0.5-0.75. So the whole goes from 177.5 to 256.25 to 181.5 to 261.5.
+```
+
+47. **§20.6, a weak harness's summaries.** Replace:
+
+```text
+A model in lean mode (§7.4) gets no reminders: when its summary is due, the Harness writes the mechanical one at once (Q-HARN-33).
+```
+
+with:
+
+```text
+A model in a weak harness (§7.4) gets no reminders: when its summary is due, the Harness writes the mechanical one at once (Q-HARN-33), and its skill's status line says so (20.9, §42.17).
+```
+
+48. **§20.9, the status line by strength.** After the paragraph that starts `The Harness gives each agent the lines of its own profile, and an enclave agent that a rule lets manage`, add:
+
+```text
+
+In a weak harness the Harness renders the status line as "- status: the Harness keeps your status line and writes your summaries; ur agents summary is there when you want to write one", since a weak harness gets no reminders and the Harness writes its summaries (20.6, §42.17), and names each tool the lines mention by the `ur` command that runs it (§42.7); in a strong harness, and in every harness `ur install` sets up, it stays as above.
+```
+
+#### §29 and §31
+
+49. **§29.10, a scheduled run.** Replace:
+
+```text
+a budget reached stops the run, and a raise (kind 21) pauses it.
+```
+
+with:
+
+```text
+a budget reached stops the run, and a raise (kind 21) pauses it. A broken task or environment it finds, a test that can't run or a tool missing, it reports with `report_problem`, which files an open thread for the program's owner, as its questions never do (§36.16, §42.15).
+```
+
+50. **§31.2, R-AMP-7.** Replace:
+
+```text
+| R-AMP-7 | What URnetwork tunes per model comes only from the bench's tasks and made-up ones, never from anyone's runs, and ships only when held-out tasks gain | CO-59 (Q-AMP-5); the directive |
+```
+
+with:
+
+```text
+| R-AMP-7 | What URnetwork tunes per model comes only from the bench's tasks and made-up ones, never from anyone's runs, and ships only when held-out tasks gain: in goodput, with success at most 3 points lower (§42.9) | CO-59 (Q-AMP-5); the directive; Q-HSTR-7 |
+```
+
+51. **§31.4, the strength rule.** Replace:
+
+```text
+**The mode rule** (Q-AMP-1). The bench pairs the modes task by task: for each task, lean's mean score over the rounds less guided's. A bootstrap over the tasks gives that difference's 90% interval. A model runs lean when its lean cost per solved task is lower and the interval's low end is above -3 points, that is, when the bench is 90% sure lean scores at most 3 points lower; otherwise it runs guided. A model whose interval spans -3 runs up to 3 more rounds in both modes and is judged again, and runs guided if still undecided. This replaces §7.4's 1-point rule. At 3 rounds lean must measure about 2 points better to pass, and after the extra rounds about even, so strong models, which Freehand found about 5 points better lean, still pass, and close calls run guided, the mode the evidence favors for weaker models.
+```
+
+with:
+
+```text
+**The strength rule** (Q-AMP-1). The bench pairs the strengths task by task: for each task, the weak harness's mean score over the rounds less the strong harness's. A bootstrap over the tasks gives that difference's 90% interval. A model runs in a weak harness when its cost per solved task there is lower and the interval's low end is above -3 points, that is, when the bench is 90% sure the weak harness scores at most 3 points lower; otherwise it runs in a strong harness. A model whose interval spans -3 runs up to 3 more rounds at both strengths and is judged again, and keeps its default if still undecided: a weak harness for a frontier-class model, a strong one for any other (§42.6). This replaces §7.4's 1-point rule. At 3 rounds the weak harness must measure about 2 points better to pass, and after the extra rounds about even, so strong models, which Freehand found about 5 points better with less structure, still pass, and close calls keep the default the evidence favors for their class of model.
+```
+
+52. **§31.4, the probe.** Replace:
+
+```text
+that reasoning sent back is accepted and used (a two-turn task that needs it),
+```
+
+with:
+
+```text
+that reasoning sent back is accepted and used (a two-turn task that needs it, run once more after a server-side clearing or compaction where the provider offers one, §42.18),
+```
+
+53. **§31.4, score and cost.** After the paragraph that starts `**What each amplifier gains.** For each amplifier with a setting`, add:
+
+```text
+
+**Score and cost** (CO-95, CO-96). Every setting the bench makes per model, effort first, is decided on goodput (§40.5) with a success floor, and each amplifier that was on for every model has a per-model switch with each strength's default (§42.9), which it turns off for a model once a new measurement shows it no longer pays (§42.10). Its reports give goodput, success, cost per solved task and minutes beside each other.
+```
+
+54. **§31.5, the first pass.** Replace:
+
+```text
+- **The first pass** (§35.6, §35.8). In both modes, while a first-pass step is open, a later step set to doing, launched as a child or started as a job is refused, unless it runs beside the first pass; and a question about going on with agreed work is answered by the Harness. In guided mode the scope and drift detectors add reminders (a) and (b), and 80% of the time without a delivered first pass adds (c).
+```
+
+with:
+
+```text
+- **The first pass** (§35.6, §35.8). In a strong harness, while a first-pass step is open, a later step set to doing, launched as a child or started as a job is refused, unless it runs beside the first pass; in a weak harness only once the first pass is past due, unless the bench turned the refusal on for the model (§42.14). At both strengths a question about going on with agreed work is answered by the Harness. In a strong harness the scope and drift detectors add reminders (a) and (b), and 80% of the time without a delivered first pass adds (c).
+```
+
+55. **§31.7, what is checked.** Replace:
+
+```text
+and a merged child's branch is checked as it is merged, as are each pass-1 step as it lands, the first pass before it is delivered and each later step before it is kept (Q-AMP-2, §34.8, §34.10, §35.7):
+```
+
+with:
+
+```text
+and a merged child's branch is checked as it is merged, as are the first pass before it is delivered and each later step before it is kept, and, in a strong harness or where the bench turns them on, each pass-1 step as it lands (Q-AMP-2, §34.8, §34.10, §35.7, §42.9). This is the one check of finished work every model gets, and the note that opens each prompt says what it will be (§33.8):
+```
+
+56. **§31.8, reasoning effort.** Replace:
+
+```text
+- **Reasoning effort** for the Harness's runs, among the efforts §6.3 lists.
+```
+
+with:
+
+```text
+- **Reasoning effort** for the Harness's runs, among the efforts §6.3 lists: swept first, every other setting measured at it, and sent as the provider's own parameter on every request, never left to its default (§42.9, §42.12).
+```
+
+57. **§31.8, step reviews.** Replace:
+
+```text
+and whether a paired reviewer reviews each step (§34.10).
+```
+
+with:
+
+```text
+and whether a paired reviewer reviews each step, off unless it raises goodput (§34.10, §42.13).
+- **Switches** (§42.9). Step checks, the retry's start, parse gates, the command syntax check, the no-progress and cost stops, long runs' fresh sessions and the refusal of later steps before the first pass is due, each from its strength's default.
+```
+
+58. **§31.8, admission.** Replace:
+
+```text
+then admitted only when the held-out tasks gain (31.4). A model keeps the defaults for every setting the bench hasn't measured.
+```
+
+with:
+
+```text
+then admitted only where it raises the model's goodput on the held-out tasks, by Q-AMP-1's paired test, and lowers its success by at most 3 points (31.4, §42.9). A model keeps its strength's defaults for every setting the bench hasn't measured.
+```
+
+59. **§31.9, retries.** Replace:
+
+```text
+When a run's check fails a second time (31.7), the Harness starts a fresh attempt: a new branch of the record from the run's start, carrying the task, the failed attempt's evidence, its check's output and the files it touched, and nothing else.
+```
+
+with:
+
+```text
+When a run's check fails a second time (31.7), the Harness tries again by the model's setting (§42.9): in a strong harness by default with a fresh attempt, a new branch of the record from the run's start, carrying the task, the failed attempt's evidence, its check's output and the files it touched, and nothing else; in a weak harness by default in the same context, with the evidence, keeping the model's working state and its prompt cache.
+```
+
+60. **§31.9, early stops.** Replace:
+
+```text
+for the model's no-progress limit, 10 turns unless the bench sets another from its traces, or whose cost passes the bench's typical cost for its task size by a factor the bench sets.
+```
+
+with:
+
+```text
+for the model's no-progress limit, 10 turns in a strong harness and in a weak one the 99th percentile of turns without progress in the model's passing bench runs, at least 30, unless the bench sets another from its traces, or, where the bench set a factor, whose cost passes the bench's typical cost for its task size by it; in a weak harness the run's budget is its only cost stop. The meter shows each before it binds (§42.11).
+```
+
+61. **§31.9, parse gates.** Replace:
+
+```text
+A `bash` command's syntax is checked (`bash -n`) before it runs.
+```
+
+with:
+
+```text
+A `bash` command's syntax is checked (`bash -n`) before it runs. Both are on in a strong harness and off in a weak one, where the end check parses every file the run wrote, unless the bench sets them per model (§42.9).
+```
+
+62. **§31.10, teacher packs.** Replace:
+
+```text
+A pack or a tuned prompt ships in the signed policy or the release's manifest only when the held-out tasks gain, and is measured again at each release.
+```
+
+with:
+
+```text
+A pack or a tuned prompt ships in the signed policy or the release's manifest only where it raises the model's goodput on the held-out tasks at its swept effort, so text never stands in for effort, and is measured again at each release (§42.9).
+```
+
+63. **§31.10, when the reviewer reviews.** Replace:
+
+```text
+- **When.** Where the agent keeps a plan, it reviews each finished step beside the next one; the Harness consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn; and before the agent delivers its first pass, when it reviews the result against the task with the checks' results and each of the person's asks the agent marked answered, naming any it didn't answer (§36.6), the first pass's delivery waiting for it (§35.7); the run's final delivery takes a consult only where the cap has one left.
+```
+
+with:
+
+```text
+- **When.** It checks the finished work once, against the completion criteria (CO-96, item 2): before the agent delivers its first pass, or the run's result where it has no passes, it reviews the result against the task with the checks' results and each of the person's asks the agent marked answered, naming any it didn't answer (§36.6), the first pass's delivery waiting for it (§35.7); for research and file tasks this is also the rubric judge, one grader call (31.11, §42.13). The Harness also consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn. Step reviews, of each finished step beside the next one, run only for a worker the bench turned them on for, where they raise its goodput with that reviewer (§34.10, §42.13). The run's final delivery takes a consult only where a later item changed the first pass's own work and the cap has one left.
+```
+
+64. **§31.11, rubric judges.** Replace:
+
+```text
+Its verdict is the run's `check`. It runs on the paired reviewer where there is one, else the run's own model, within the run's budget.
+```
+
+with:
+
+```text
+Its verdict is the run's `check`. Where a reviewer is paired, the judge is its delivery consult, one grader call that also writes its findings (31.10, §42.13); else it runs on the run's own model, within the run's budget.
+```
+
+65. **§31.11, long runs.** Replace:
+
+```text
+and starts a fresh session with a handoff from the record at each item, or once compaction has run twice; the record links the sessions (§24.7).
+```
+
+with:
+
+```text
+and starts a fresh session with a handoff from the record at each item, or once compaction has run twice; the record links the sessions (§24.7). That is the strong harness's default; in a weak harness a long run keeps one session, compaction its backstop, unless the bench turns rotation on for the model (§42.9).
+```
+
+66. **§31.17, D-AMP-1.** Replace:
+
+```text
+**D-AMP-1 (proposed).** The harness bench runs a model lean when lean costs less per solved task and a paired test over its tasks is 90% sure lean scores at most 3 points lower; a model near that line gets up to 3 more rounds, then runs guided if still undecided (31.4).
+```
+
+with:
+
+```text
+**D-AMP-1 (proposed).** The harness bench runs a model in a weak harness when that costs less per solved task and a paired test over its tasks is 90% sure it scores at most 3 points lower there; a model near that line gets up to 3 more rounds, then keeps its default if still undecided (31.4, §42.6).
+```
+
+67. **§31.17, D-AMP-10.** Replace:
+
+```text
+compaction policy, meter wording and parallel attempts, each admitted on the held-out tasks (31.8). *Why:* R-AMP-7.
+```
+
+with:
+
+```text
+compaction policy, meter wording and parallel attempts, effort first, each admitted where it raises goodput on the held-out tasks (31.8, §42.9). *Why:* R-AMP-7; Q-HSTR-7.
+```
+
+68. **§31.17, D-AMP-16.** Replace:
+
+```text
+**D-AMP-16 (proposed).** Research and file tasks get a rubric judge as their check, within the run's budget (31.11).
+```
+
+with:
+
+```text
+**D-AMP-16 (proposed).** Research and file tasks get a rubric judge as their check, within the run's budget, the paired reviewer's delivery consult where there is one (31.11, §42.13).
+```
+
+69. **§31.20, phasing.** Replace:
+
+```text
+A model runs guided, with no pack, setting or reviewer, until each is measured, admitted or paired, so nothing here waits on the bench.
+```
+
+with:
+
+```text
+A model runs at its default strength, a frontier-class model in a weak harness and any other in a strong one (§42.6), with no pack, setting or reviewer, until each is measured, admitted or paired, so nothing here waits on the bench.
+```
+
+#### §33 to §36
+
+70. **§33.5, a run no one attends.** Replace:
+
+```text
+question that waits past its program's question timeout, none by default, does the same
+```
+
+with:
+
+```text
+question that waits past its program's question timeout, none by default, does the same; a broken
+          task or environment it reports with report_problem instead, an open thread the person sees
+          (§42.15)
+```
+
+71. **§33.8, the check up front.** Replace:
+
+```text
+and the person's preferences that bear on the prompt (33.7). Beyond those preferences, it carries nothing from the person's other runs.
+```
+
+with:
+
+```text
+the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs.
+```
+
+72. **§34.10, step reviews.** Replace:
+
+```text
+steps     where the agent keeps a plan (34.8), the reviewer reviews each finished step beside the next one,
+          and its finding arrives as a steer while the next step runs
+```
+
+with:
+
+```text
+steps     where the bench turned step reviews on for the worker and the agent keeps a plan (34.8), the
+          reviewer reviews each finished step beside the next one, and its finding arrives as a steer while
+          the next step runs
+```
+
+73. **§34.10, the delivery consult.** Replace:
+
+```text
+delivery  its delivery consult stays in front of the first pass's delivery, which waits for it, with the
+          checks' results in hand (§35.7); the run's final delivery takes one only where the cap has one left
+```
+
+with:
+
+```text
+delivery  its delivery consult stays in front of the first pass's delivery, which waits for it, with the
+          checks' results in hand (§35.7): the reviewer's one check of the finished work, against the
+          completion criteria (§42.13); the run's final delivery takes one only where a later item changed
+          the first pass's own work and the cap has one left
+```
+
+74. **§34.10, the cap.** Replace:
+
+```text
+paired reviewer costs no more than before; step reviews are on wherever a reviewer is paired, and
+          the bench turns them off for a model where they gain nothing on the held-out tasks, since the
+          research behind the reviewer found a stronger model helps most at a few moments (§31.3, §31.8)
+```
+
+with:
+
+```text
+paired reviewer costs no more than before; step reviews are off unless the bench turns them on for a
+          worker where they raise its goodput on the held-out tasks, as the owner answered (CO-96, item 2),
+          since the research behind the reviewer found a stronger model helps most at a few moments, and the
+          post §42.4 cites found a reviewer on every call cost 89% more for no gain (§31.3, §31.8, §42.13)
+```
+
+75. **§34.12, step reviews.** Replace:
+
+```text
+- **Step reviews** (34.10): off for a model whose paired reviewer gains nothing by them.
+```
+
+with:
+
+```text
+- **Step reviews** (34.10): on only for a worker whose goodput they raise with its paired reviewer (§42.13).
+```
+
+76. **§34.12, when a child pays.** Replace:
+
+```text
+Give independent parts of the work to
+children, with what they need.
+```
+
+with:
+
+```text
+Give a part of the work to a child when it
+needs its own context, or when running it beside the rest finishes sooner, with what it needs;
+otherwise do it yourself.
+```
+
+77. **§34.16, D-PAR-10.** Replace:
+
+```text
+**D-PAR-10 (proposed).** The reviewer reviews each finished plan step beside the next one and consults beside the agent's next turn when it is stuck,
+```
+
+with:
+
+```text
+**D-PAR-10 (proposed).** The reviewer, where the bench turned step reviews on for the worker, reviews each finished plan step beside the next one, and consults beside the agent's next turn when it is stuck,
+```
+
+78. **§34.17, Q-PAR-7.** After the paragraph that starts `**Q-PAR-7.** The reviewer: beside or in front?`, add:
+
+```text
+
+*(2026-12-08: step reviews are now off by default, and on for a worker only where the bench shows they raise its goodput, as the owner answered (CO-96, item 2); the delivery consult is the reviewer's one check of the finished work, §42.13.)*
+```
+
+79. **§35.6, start.** Replace:
+
+```text
+starts a job for it; while a pass-1 step is open, the guardrail (§31.5) refuses each of these for a
+          later step, in both modes: "finish the first pass first: steps 1, 2 and 3 are open"
+```
+
+with:
+
+```text
+starts a job for it; while a pass-1 step is open, the guardrail (§31.5) refuses each of these for a
+          later step in a strong harness, and in a weak one only once the first pass is past due, unless the
+          bench turned the refusal on for the model (§42.14): "finish the first pass first: steps 1, 2 and 3
+          are open"
+```
+
+80. **§35.6, the strengths.** Replace:
+
+```text
+modes     guided mode's gate (§33.6) requires first_pass, and deadline unless the run has none, in the first
+          plan of a new prompt, as it requires goal and done; lean mode is offered them in work_plan's
+          description, and the bench may require them for a model (35.21); the deadline, the clock, the wrap-up
+          and the stop at the deadline hold in both modes
+```
+
+with:
+
+```text
+strengths the strong harness's gate (§33.6) requires first_pass, and deadline unless the run has none, in
+          the first plan of a new prompt, as it requires goal and done; in a weak harness they are offered in
+          work_plan's description, and the bench may require them for a model (35.21); the deadline, the
+          clock, the wrap-up and the stop at the deadline hold at both strengths
+```
+
+81. **§35.7, partial.** Replace:
+
+```text
+partial   within the first pass, each step that lands is checked as it lands (§34.8), and a result that
+```
+
+with:
+
+```text
+partial   within the first pass, in a strong harness or where the bench turns step checks on (§42.9), each
+          step that lands is checked as it lands (§34.8), and a result that
+```
+
+82. **§35.7, the reviewer.** Replace:
+
+```text
+reviewer  the reviewer's delivery consult (§31.10) pre-reviews the first pass's delivery, its findings shown
+          with it, and is kept for it; the run's final delivery takes a consult only where the cap has one left
+```
+
+with:
+
+```text
+reviewer  the reviewer's delivery consult (§31.10) pre-reviews the first pass's delivery, its one check of the
+          finished work (§42.13), its findings shown with it, and is kept for it; the run's final delivery
+          takes a consult only where a later item changed the first pass's own work and the cap has one left
+```
+
+83. **§35.8, the first pass's tier.** Replace:
+
+```text
+the skeleton working end to end by about 20% of the time (35.11); later steps refused (35.6) |
+```
+
+with:
+
+```text
+the skeleton working end to end by about 20% of the time (35.11); later steps refused in a strong harness (35.6), and in a weak one started in the model's own order until the first pass is past due (§42.14) |
+```
+
+84. **§35.8, going on.** Replace:
+
+```text
+Don't ask
+whether to go on with agreed work.
+```
+
+with:
+
+```text
+Don't ask
+whether to go on with agreed work: it is agreed, and the Harness answers such a question itself.
+```
+
+85. **§35.11, parallel.** Replace:
+
+```text
+parallel  the first pass's independent steps run at once (§34.8), each child with its own first pass and
+          deadline (35.12), the scheduler starting them (35.17)
+```
+
+with:
+
+```text
+parallel  the first pass's independent steps run at once (§34.8), each child with its own first pass and
+          deadline (35.12), the scheduler starting them in a strong harness (35.17) and the model in a weak
+          one, the scheduler admitting each by capacity (§42.14)
+```
+
+86. **§35.17, who orders the work.** Replace:
+
+```text
+The first pass is planned with the hosts' capacity, and the scheduler, not the agent, orders and starts its work: a model on its own rarely runs tasks in parallel, and over half of one's actions were needless waits (TimeArena); once steps took time, a model's success fell from 47% to 11% (Robotouille) (D-DUE-18):
+```
+
+with:
+
+```text
+The first pass is planned with the hosts' capacity. In a strong harness the scheduler, not the agent, orders and starts its work: a model on its own rarely runs tasks in parallel, and over half of one's actions were needless waits (TimeArena); once steps took time, a model's success fell from 47% to 11% (Robotouille) (D-DUE-18). In a weak harness the model orders and starts its own, dividing the work by the context each part needs, as the owner answered (CO-96, item 3): the scheduler admits and places each start by capacity, keeps the deadline's stops, and refuses later work only once the first pass is past due (§42.14). At both strengths the fit simulates the plan, for its forecast and its due point:
+```
+
+87. **§35.21, what the bench sets.** Replace:
+
+```text
+whether the meter shows the countdown or the phase alone, and whether a lean model gets the phase steers (35.8); the reminders' thresholds and N; the reasoning effort for runs with a deadline; the estimate correction; the wrap-up window; whether lean mode requires the passes; and whether attempts beat the same spend on one (35.18).
+```
+
+with:
+
+```text
+whether the meter shows the countdown or the phase alone, and whether a model in a weak harness gets the phase steers (35.8); the reminders' thresholds and N; the reasoning effort for runs with a deadline; the estimate correction; the wrap-up window; whether a weak harness requires the passes, and refuses later steps before the first pass is due (§42.14); and whether attempts beat the same spend on one (35.18).
+```
+
+88. **§35.23, the agent ordering the work.** Replace:
+
+```text
+| The agent ordering and starting parallel work | it knows the task | models rarely run tasks in parallel (TimeArena) | rejected; the scheduler does (35.17) |
+```
+
+with:
+
+```text
+| The agent ordering and starting parallel work | it knows the task | models rarely run tasks in parallel (TimeArena), a GPT-4-era finding | rejected in a strong harness, where the scheduler does (35.17); taken in a weak harness, the scheduler its backstop, as the owner answered (CO-96, item 3; §42.14) |
+```
+
+89. **§35.24, D-DUE-2.** Replace:
+
+```text
+while a pass-1 step is open, setting a later step to doing, launching a child for it or starting a job for it is refused, except beside pass 1,
+```
+
+with:
+
+```text
+while a pass-1 step is open, setting a later step to doing, launching a child for it or starting a job for it is refused, in a strong harness, and in a weak one once the first pass is past due (§42.14), except beside pass 1,
+```
+
+90. **§35.24, D-DUE-18.** Replace:
+
+```text
+**D-DUE-18 (proposed).** The scheduler, not the agent, orders and starts the work:
+```
+
+with:
+
+```text
+**D-DUE-18 (proposed).** In a weak harness the model orders and delegates its own work, and the scheduler admits and places each start by capacity, keeps the deadline's stops and refuses later work only once the first pass is past due (§42.14), as the owner answered (CO-96, item 3). In a strong harness the scheduler, not the agent, orders and starts the work:
+```
+
+91. **§35.25, Q-DUE-2.** After the paragraph that starts `**Q-DUE-2.** May a later step start before the first pass is done?`, add:
+
+```text
+
+*(2026-12-08: in a weak harness the model's own order stands until the first pass is past due, as the owner answered (CO-96, item 3); this answer holds in a strong harness, §42.14.)*
+```
+
+92. **§36.5, the kinds.** Replace:
+
+```text
+          person's unsaved draft in `open`'s editor (§39.16)
+```
+
+with:
+
+```text
+          person's unsaved draft in `open`'s editor (§39.16); problem: a broken task or environment a run
+          reported with report_problem, one thread for matching reports, which only the person closes
+          (§42.15)
+```
+
+93. **§36.16, never.** Replace:
+
+```text
+never     a program never drops a thread and never answers a question for the person; a scheduled run's
+          questions keep §33.5's rule, decided for the person and listed in its result, and open no thread
+```
+
+with:
+
+```text
+never     a program never drops a thread and never answers a question for the person; a scheduled run's
+          questions keep §33.5's rule, decided for the person and listed in its result, and open no thread;
+          its reports of a broken task or environment open problem threads (§42.15)
+```
+
+#### §39 and §40
+
+94. **§39.12, `find` in a weak harness.** Replace:
+
+```text
+set       `find` joins the small set (§7.4), beside `ls`, `rg` and `read`
+```
+
+with:
+
+```text
+set       `find` joins the small set (§7.4), beside `ls`, `rg` and `read`; in a weak harness it runs as `ur
+          find`, the same call (§42.7)
+```
+
+95. **§39.13, an agent's card.** Replace:
+
+```text
+          `open` tool is added, and no agent opens a card, an editor or the person's own editor (Q-OPEN-3)
+```
+
+with:
+
+```text
+          `open` tool is added, and no agent opens an editor or the person's own editor (Q-OPEN-3); in a weak
+          harness `ur open <path or words>` shows the same card, never an editor (§42.7)
+```
+
+96. **§39.25, Q-OPEN-3.** After the paragraph that starts `**Q-OPEN-3.** How does an agent show a file?`, add:
+
+```text
+
+*(2026-12-08: in a weak harness an agent may also show a card with `ur open`, its general tool's command, which never opens an editor; no `open` tool is added, CO-96, item 5; §42.7.)*
+```
+
+97. **§40.8, the baseline.** Replace:
+
+```text
+Opus 5.5 alone in sidecar's own Harness, with its default features, at its API list price
+```
+
+with:
+
+```text
+Opus 5.5 alone in sidecar's own Harness, at the strength, effort and budgets the bench measures
+           for it (§42.18), at its API list price
+```
+
+98. **§40.8, how it runs.** Replace:
+
+```text
+It is a reference, not a row: Opus 5.5 reaches sidecar only through Claude Code (§7.12), so the bench runs it alone in the Harness through URnetwork's own API account (K-115), for the baseline and nothing else.
+```
+
+with:
+
+```text
+It is a reference, not a row: Opus 5.5 reaches sidecar only through Claude Code (§7.12), so the bench runs it alone in the Harness through URnetwork's own API account (K-115), for the baseline and nothing else. It runs as the bench runs any model, its strength, effort and budgets measured and stated in every file, by its API's own request rules: a baseline held back by a default would inflate every tag (§42.18).
+```
+
+99. **§40.11, a cell.** Replace:
+
+```text
+each within its run budget, $1, $3 or $6 by size: at most $144, about $20 to $60 for an open-weight worker, more with a frontier mentor. The baseline's seven cells come to at most about $1,000 at Opus's list price.
+```
+
+with:
+
+```text
+each within the worker's run budget for its size, calibrated per model and never below $1, $3 or $6 (§42.11): at those floors at most $144, about $20 to $60 for an open-weight worker, more with a frontier mentor. The baseline's seven cells come to at most about $1,000 at Opus's list price at the floors, and more where its calibrated budgets are higher, within the cap.
+```
+
+100. **§40.12, the results.** Replace:
+
+```text
+provider, quantization, effort, mode, tokens by class
+```
+
+with:
+
+```text
+provider, quantization, effort, harness strength, budget and whether the run was capped, tokens by class
+```
+
+#### Appendices A to I
+
+101. **Appendix A, the count** (entry 13's text). Replace:
+
+```text
+Every D- item, 482 in all, all proposed;
+```
+
+with:
+
+```text
+Every D- item, 502 in all, all proposed;
+```
+
+102. **Appendix A, D-HARN-28.** Replace:
+
+```text
+| D-HARN-28 | §7 | Two modes, guided and lean. Lean mode gives a short prompt that describes the loop,
+```
+
+with:
+
+```text
+| D-HARN-28 | §7 | Two strengths, a strong harness and a weak harness. A weak harness gives a short prompt that describes the loop, its limits and its one check,
+```
+
+103. **Appendix A, D-HARN-29.** Replace:
+
+```text
+| D-HARN-29 | §7 | A model's mode is measured by the harness bench, both modes over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; a model it hasn't measured runs guided, and the bench runs again at each model release and at each Harness release that changes a mode (7.4, §6.3). |
+```
+
+with:
+
+```text
+| D-HARN-29 | §7 | A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until it is measured, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). |
+```
+
+104. **Appendix A, D-HARN-30.** Replace:
+
+```text
+| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn, the context in use of its window, tokens and cost so far, the budget left and the time elapsed,
+```
+
+with:
+
+```text
+| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and the turns without progress once they count,
+```
+
+105. **Appendix A, D-AMP-1.** Replace:
+
+```text
+| D-AMP-1 | §31 | The harness bench runs a model lean when lean costs less per solved task and a paired test over its tasks is 90% sure lean scores at most 3 points lower; a model near that line gets up to 3 more rounds, then runs guided if still undecided (31.4). |
+```
+
+with:
+
+```text
+| D-AMP-1 | §31 | The harness bench runs a model in a weak harness when that costs less per solved task and a paired test over its tasks is 90% sure it scores at most 3 points lower there; a model near that line gets up to 3 more rounds, then keeps its default if still undecided (31.4, §42.6). |
+```
+
+106. **Appendix A, D-AMP-10.** Replace:
+
+```text
+| D-AMP-10 | §31 | The bench also sets each model's edit format, working budget, reasoning effort, compaction policy, meter wording and parallel attempts, each admitted on the held-out tasks (31.8). |
+```
+
+with:
+
+```text
+| D-AMP-10 | §31 | The bench also sets each model's edit format, working budget, reasoning effort, compaction policy, meter wording and parallel attempts, effort first, each admitted where it raises goodput on the held-out tasks (31.8, §42.9). |
+```
+
+107. **Appendix A, D-AMP-16.** Replace:
+
+```text
+| D-AMP-16 | §31 | Research and file tasks get a rubric judge as their check, within the run's budget (31.11). |
+```
+
+with:
+
+```text
+| D-AMP-16 | §31 | Research and file tasks get a rubric judge as their check, within the run's budget, the paired reviewer's delivery consult where there is one (31.11, §42.13). |
+```
+
+108. **Appendix A, D-PAR-10.** Replace:
+
+```text
+| D-PAR-10 | §34 | The reviewer reviews each step and consults when stuck beside the agent,
+```
+
+with:
+
+```text
+| D-PAR-10 | §34 | The reviewer reviews each step where the bench turned step reviews on for the worker, and consults when stuck beside the agent,
+```
+
+109. **Appendix A, D-DUE-2.** Replace:
+
+```text
+a later step can't start while the first pass is open, but beside it in idle capacity;
+```
+
+with:
+
+```text
+a later step can't start while the first pass is open, in a strong harness, or once it is past due, in a weak one, but beside it in idle capacity;
+```
+
+110. **Appendix A, D-DUE-18.** Replace:
+
+```text
+| D-DUE-18 | §35 | The scheduler orders and starts the work:
+```
+
+with:
+
+```text
+| D-DUE-18 | §35 | In a weak harness the model orders and delegates its own work, the scheduler its backstop for resources, the deadline and the first pass (CO-96); in a strong harness the scheduler orders and starts the work:
+```
+
+111. **Appendix A, after D-TMPL-20** (entry 13's rows). After the row that starts `| D-TMPL-20 |`, add:
+
+```text
+| D-HSTR-1 | §42 | Two strengths, the strong harness and the weak harness, the names of §7.4's two modes, CO-57's "Guided and lean", one per catalog entry as `harness` in the signed policy; the names everywhere, the apps' line "More structure for smaller models, less for strong ones" (CO-96). |
+| D-HSTR-2 | §42 | Measured by Q-AMP-1's rule; until then frontier-class models weak, the rest strong, an undecided model keeping its default; frontier-class a closed top-tier model, never a mid tier or open weights, marked `frontier` in the signed policy by URnetwork's catalog maintainers (CO-96). |
+| D-HSTR-3 | §42 | A weak harness gives `bash` in an enclave, `ur` in both profiles and `read`, `write` and `edit` on a device; typed tools only where a call sends, publishes, carries a secret, spends money or waits on the person, beside the protocol tools; a strong harness every typed tool (CO-96). |
+| D-HSTR-4 | §42 | `ur(command, stdin?)`: the CLI's parser and the command's own handler in the Harness's process, never a shell, a process or the binary, every check of its typed tool kept; person-only and boundary commands refused; `ur open` shows a card, never an editor (IC-36). |
+| D-HSTR-5 | §42 | A weak harness's own prompt at most 300 words beyond the skill's core, checked by a test and the prompt audit. |
+| D-HSTR-6 | §42 | Every per-model setting admitted where goodput rises on the held-out tasks and success falls at most 3 points; the strength keeps Q-AMP-1's rule, parallel attempts and the reviewer the owner's. |
+| D-HSTR-7 | §42 | The bench sweeps effort first and measures everything else at it; packs, tuned prompts and reminders only where they raise goodput at that effort. |
+| D-HSTR-8 | §42 | A per-model switch for every piece of structure, from its strength's default, the typed tools among them; the one check of finished work, call checks, result caps, the cut-response and environment notes and the answers about going on stay on for every model. |
+| D-HSTR-9 | §42 | Re-bench at a new model version, a serving change or a Harness release that changes a strength, switch or prompt; a piece that no longer pays retired for that model; one no catalog model has had on for two releases proposed for removal; boundaries never retire. |
+| D-HSTR-10 | §42 | Every limit that can end a run shown: the turn cap and the turns without progress on the meter, a cost stop as a budget, both prompts naming them; a weak harness's early stops backstops from traces (IC-35). |
+| D-HSTR-11 | §42 | Bench budgets per model from a calibration round, at the 99th percentile of passing runs' spend, never below the tier; capped runs recorded; tag cells the same. |
+| D-HSTR-12 | §42 | Every request carries an explicit effort through the provider's parameter; no model-facing text asks for effort, care or a re-check, or for reasoning in the reply. |
+| D-HSTR-13 | §42 | A paired reviewer checks the finished work once, also the rubric judge; stuck consults and `reviewer_ask` stay; step reviews only where they raise a worker's goodput (CO-96). |
+| D-HSTR-14 | §42 | Strong: the scheduler orders the work (D-DUE-18). Weak: the model orders and delegates its own, the scheduler admitting by capacity, keeping the deadline and refusing later work once the first pass is past due (CO-96). |
+| D-HSTR-15 | §42 | `report_problem` in every run files a `problem` thread to the run's owner, grouped, closed only by the person, at most 5 a run, redacted; a scheduled run's reports open threads. |
+| D-HSTR-16 | §42 | Bench tasks built broken or impossible pass only by a report; other reports count as false, per model. |
+| D-HSTR-17 | §42 | A `ur` call shows as the card of the tool it ran; a run's card names its strength and the limit that ended it; `ur models show` and the bench page give each model's strength and switches. |
+| D-HSTR-18 | §42 | Reminders only in a strong harness; the skill's status line by strength. |
+| D-HSTR-19 | §42 | The baseline measured as any model, its strength, effort and budgets stated; its route explicit effort, adaptive thinking, no sampling settings, `tool_choice` `auto`, unchanged thinking, history appended to only, no fallback. |
+| D-HSTR-20 | §42 | `harness-audit` and `prompt-audit` before each Harness and model release; each finding a bench comparison; no release gate. |
+```
+
+112. **Appendix B, the count** (entry 13's text). Replace:
+
+```text
+Every Q- item, 434 in all, each answered (CO-14).
+```
+
+with:
+
+```text
+Every Q- item, 458 in all, each answered (CO-14).
+```
+
+113. **Appendix B, Q-HARN-26.** Replace:
+
+```text
+| Q-HARN-26 | §7 | Should the Harness have two modes, chosen by model strength? | (a), decided by the owner (CO-57): guided and lean: small and local models keep today's rules,
+```
+
+with:
+
+```text
+| Q-HARN-26 | §7 | Should the Harness have two strengths, chosen by model strength? | (a), decided by the owner (CO-57), named by CO-96: a strong and a weak harness: small and local models keep today's rules,
+```
+
+114. **Appendix B, Q-HARN-27.** Replace:
+
+```text
+| Q-HARN-27 | §7 | How is a model's mode chosen? | (a), decided by the owner (CO-57): measured by the harness bench and kept in the signed catalog, guided until measured. | owner |
+```
+
+with:
+
+```text
+| Q-HARN-27 | §7 | How is a model's strength chosen? | (a), decided by the owner (CO-57): measured by the harness bench and kept in the signed catalog; until measured, frontier-class models weak and the rest strong, as the owner changed it (CO-96). | owner |
+```
+
+115. **Appendix B, Q-HARN-31.** Replace:
+
+```text
+| Q-HARN-31 | §7 | What does lean mode change in the prompt and the tools? | (a), decided by the owner (CO-57): a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept. | owner |
+```
+
+with:
+
+```text
+| Q-HARN-31 | §7 | What does a weak harness change in the prompt and the tools? | (a), decided by the owner (CO-57): a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request; the typed tools only at boundaries, with `bash` in an enclave and `ur` on devices, as the owner changed it (CO-96). | owner |
+```
+
+116. **Appendix B, Q-PAR-7.** Replace:
+
+```text
+| Q-PAR-7 | §34 | The reviewer: beside or in front? | (a): beside each step and when stuck, its findings as steers, within its cap; its delivery consult before the first pass's delivery (§35.7); it gates no outward action. | peer review |
+```
+
+with:
+
+```text
+| Q-PAR-7 | §34 | The reviewer: beside or in front? | (a): beside, when stuck and, where the bench turned step reviews on, each step, its findings as steers, within its cap; its delivery consult, its one check of the finished work, before the first pass's delivery (§35.7, §42.13, CO-96); it gates no outward action. | peer review |
+```
+
+117. **Appendix B, Q-DUE-2.** Replace:
+
+```text
+| Q-DUE-2 | §35 | May a later step start before the first pass is done? | (a): only beside it, as a job or a child with no pass-1 key, in idle capacity, preempted when pass-1 work needs it. | peer review |
+```
+
+with:
+
+```text
+| Q-DUE-2 | §35 | May a later step start before the first pass is done? | (a): in a strong harness only beside it, as a job or a child with no pass-1 key, in idle capacity, preempted when pass-1 work needs it; in a weak harness in the model's own order until the first pass is past due (CO-96, §42.14). | peer review |
+```
+
+118. **Appendix B, after Q-TMPL-21** (entry 13's rows). After the row that starts `| Q-TMPL-21 |`, add:
+
+```text
+| Q-HSTR-1 | §42 | Which strength does a model the bench hasn't measured start at? | (a), decided by the owner (CO-96): frontier-class models weak, the rest strong, the bench replacing either default. | owner, decided (CO-96) |
+| Q-HSTR-2 | §42 | Where a reviewer is paired, when does it review? | (a), decided by the owner (CO-96): the finished work once, against the completion criteria; step reviews per model where they raise goodput. | owner, decided (CO-96) |
+| Q-HSTR-3 | §42 | Who orders the work? | (a), decided by the owner (CO-96): the model in a weak harness, the scheduler its backstop; the scheduler in a strong harness. | owner, decided (CO-96) |
+| Q-HSTR-4 | §42 | What are the strengths called? | (a), decided by the owner (CO-96): strong and weak harness everywhere, the apps explaining them in a line. | owner, decided (CO-96) |
+| Q-HSTR-5 | §42 | What does a weak harness give the model? | (a), decided by the owner (CO-96): a few general primitives, `bash` in an enclave and `ur` on devices, typed tools only for boundaries; a strong harness keeps today's. | owner, decided (CO-96) |
+| Q-HSTR-6 | §42 | What makes a model frontier-class, and who keeps the list? | (a): a closed model its maker sells as its top tier, marked in the signed policy by URnetwork's catalog maintainers. | peer review |
+| Q-HSTR-7 | §42 | How does the bench decide a per-model setting? | (a): where goodput rises, success at most 3 points lower. | peer review |
+| Q-HSTR-8 | §42 | Which effort does a Harness run use? | (a): the name's, else the bench's swept effort, else the catalog's, always sent. | peer review |
+| Q-HSTR-9 | §42 | After a second failed check, how does a run try again? | (a): per model, a fresh attempt or the same context, a weak harness defaulting to the same context. | peer review |
+| Q-HSTR-10 | §42 | What are a weak harness's early stops? | (a): backstops from the bench's traces, at least 30 turns, the budget as the cost stop, all shown. | peer review |
+| Q-HSTR-11 | §42 | How are bench budgets sized? | (a): per model, from a calibration round; capped runs recorded. | peer review |
+| Q-HSTR-12 | §42 | Where does a report of a broken task go? | (a): a `problem` thread to the run's owner, grouped, closed only by the person. | peer review |
+| Q-HSTR-13 | §42 | Does the bench measure reports? | (a): yes, tasks built broken, false reports counted. | peer review |
+| Q-HSTR-14 | §42 | How does the baseline's route treat the history? | (a): appended to only, the context features in the API's own forms. | peer review |
+| Q-HSTR-15 | §42 | Do the claude-api audits gate a release? | (a): no; each finding becomes a bench comparison. | peer review |
+| Q-HSTR-16 | §42 | Should a model clearly better weak, at a little more cost per solved task, run weak? | (a): Q-AMP-1 stands, as the owner set it. | peer review |
+| Q-HSTR-17 | §42 | Where does the meter go? | (a): at the end of each turn's last tool result, every provider. | peer review |
+| Q-HSTR-18 | §42 | Do the bench's helper tasks still require helpers? | (a): yes, each with an optional-helper variant. | peer review |
+| Q-HSTR-19 | §42 | Does the probe check reasoning after the context changes? | (a): yes, once more after a clearing or compaction. | peer review |
+| Q-HSTR-20 | §42 | Which typed tools stay in a weak harness? | (a): those at a boundary, beside the protocol tools and, on a device, `read`, `write` and `edit`. | peer review |
+| Q-HSTR-21 | §42 | How does `ur` run a command? | (a): in the Harness's process, the CLI's parser and the command's own handler, never a shell, a process or the binary. | peer review |
+| Q-HSTR-22 | §42 | How large may a weak harness's prompt be? | (a): at most 300 words beyond the skill's core, checked by a test and the prompt audit. | peer review |
+| Q-HSTR-23 | §42 | When is a piece of strong-harness structure retired? | (a): for a model when a re-bench finds it no longer pays; from the code after two releases unused and the bench's confirmation. | peer review |
+| Q-HSTR-24 | §42 | What does the person see of a weak harness's run? | (a): each `ur` call as its tool's card, the run's strength and the limit that ended it. | peer review |
+```
+
+119. **Appendix C, the names** (after entry 13's row). After the row that starts `| Template task |`, add:
+
+```text
+| Frontier-class | a closed model its maker sells as its top tier, marked `frontier` in the signed policy; it starts in a weak harness until the bench measures it (§42.6) |
+| Harness strength | the strength the Harness runs a model at, strong or weak, measured by the bench (§7.4, §42.5) |
+| Problem (a thread's kind) | a broken task or environment a run reported with `report_problem`, one thread for matching reports, closed only by the person (§36.5, §42.15) |
+| Strong harness | much structure, to raise a weaker model's floor: prescriptive prompts and rules, reminders, mid-run checks and reviews, retries and guardrails; CO-57's "guided", named by CO-96 (§7.4, §42.5) |
+| `ur` (the tool) | a weak harness's general tool: one command line in the CLI's grammar, run by the command's own handler in the Harness's process with every check of its typed tool, never a shell or a process (§42.7) |
+| Weak harness | little structure, to leave judgment to a strong model: the goal, its reasons and completion criteria, general tools, the real limits shown and one check on the finished work; CO-57's "lean", named by CO-96 (§7.4, §42.5) |
+```
+
+120. **Appendix D, owner/DECISIONS.md** (entry 13's text). Replace:
+
+```text
+CO-56 to CO-94 entered as numbered owner decisions
+```
+
+with:
+
+```text
+CO-56 to CO-96 entered as numbered owner decisions
+```
+
+121. **Appendix E, sources** (after entry 13's paragraph). After the paragraph that starts `**Program templates (2026-12-08).** For §41:`, add:
+
+```text
+
+**Strong and weak harnesses (2026-12-08).** For §42: "Unhobbling agent harnesses" (claude.dev, 2026-12-08, https://claude.dev/blog/unhobbling-agent-harnesses/), its findings as §42.4 gives them; the claude-api skill's `harness-audit` and `prompt-audit` guides; Anthropic's Messages API reference for Claude Opus 5.5's effort, thinking, tool choice, preserved thinking, server-side clearing and compaction, and tool search, as the claude-api skill gave them on 2026-12-08; a comparison of this design with the post, point by point, 23 points, 9 aligned, 12 partly aligned and 2 missing, read 2026-12-08. Freehand (§7.4) and ImpossibleBench (§35.8) are filed already.
+```
+
+122. **Appendix F, CO-57.** Replace:
+
+```text
+e.g. a small model on a phone keeps today's prompt, tools and reminders, while the same task on Opus 5.5 runs lean |
+```
+
+with:
+
+```text
+e.g. a small model on a phone keeps today's prompt, tools and reminders, while the same task on Opus 5.5 runs in a weak harness |
+```
+
+123. **Appendix F, after CO-94** (entry 13's rows). After the row that starts `| CO-94 | the owner's answers on entry 13`, add:
+
+```text
+| CO-95 | the strong and the weak harness: structure set per model by measurement, every setting on score and cost, every limit shown, one check of the finished work, and a way to report a broken task; e.g. dana's nightly program on grok-4.7 starts in a weak harness, sees "turn 12 of 1,000 · budget left $8.16", orders its own work, searches with `ur rg` and builds with `bash`, and, finding no Go toolchain in its enclave, reports it with `report_problem`; the thread waits in Left open until dana marks it fixed | the catalog's strength and frontier mark (§6.3, §42.6) → the strength's prompt and tools (§7.4, §42.5) → the meter's limits (§42.11) → the bench's settings on goodput, effort first (§42.9) → the reviewer's one check (§42.13) → the weak harness's own order (§42.14) → `report_problem` and its thread (§42.15); INTEGRATION.md's HSTR-1 to HSTR-19 | supported |
+| CO-96 | the owner's answers on entry 14: frontier models weak and the rest strong until measured; one check by a paired reviewer, step reviews where they pay; the model ordering its own work in a weak harness; and strong and weak as the names everywhere; and a weak harness of a few general primitives; e.g. a new GPT flagship joins the catalog and runs in a weak harness from its first run, with `ur` and the boundary tools, Qwen3.8 27B in a strong one, until the bench measures each | the frontier mark (§42.6) → Q-AMP-1's measurement (§31.4) → the reviewer's check (§42.13) → the scheduler as backstop (§42.14) → the names (§42.5); INTEGRATION.md's HSTR-1, HSTR-2, HSTR-7, HSTR-8 and HSTR-16 to HSTR-18, and BOT-7, BOT-8, PAR-17 and DUE-3 as they change | supported |
+```
+
+124. **Appendix G, the counts** (entry 13's text). Replace:
+
+```text
+the owner has already settled 126 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85, CO-90 and CO-94 (
+```
+
+with:
+
+```text
+the owner has already settled 131 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85, CO-90, CO-94 and CO-96 (
+```
+
+125. **Appendix G, the settled list** (entry 13's text). Replace:
+
+```text
+Q-TMPL-5). G.1 puts first
+```
+
+with:
+
+```text
+Q-TMPL-5, Q-HSTR-1, Q-HSTR-2, Q-HSTR-3, Q-HSTR-4, Q-HSTR-5). G.1 puts first
+```
+
+126. **Appendix G.1, engineers** (entry 13's text). Replace:
+
+```text
+177.5 to 256.25 with program templates (CO-93); fewer engineers move every date
+```
+
+with:
+
+```text
+177.5 to 256.25 with program templates (CO-93), 181.5 to 261.5 with strong and weak harnesses (CO-95, CO-96); fewer engineers move every date
+```
+
+127. **Appendix H, after its last row** (entry 12's text; entry 13 adds no row). After the row that starts `| The suggested reviewer is the bench's:`, add the rows of "Changes to the owner's earlier positions", below.
+
+128. **Appendix I, after its last row** (after entry 13's row). After the row that starts `| An eval verdict rests on few or public tasks |`, add:
+
+```text
+| A frontier-class model runs in a weak harness before the bench has measured it | nobody | nothing | a few weeks of lower scores on a frontier model that does better with more structure | §42.6 | the owner (CO-96, item 1) |
+| A model in a weak harness orders its work worse than the scheduler would | nobody | nothing | a later first pass than a strong harness would give, the due point's backstop and the deadline's stops bounding it | §42.14 | the owner (CO-96, item 3) |
+| A run reports a problem that isn't one | a model, or a planted instruction in what it read | nothing beyond the thread, which shows as untrusted text from a tainted run | a thread the person drops | §42.15 | the design (Q-HSTR-12) |
+| `ur` and a typed tool drift apart, a check made in one and not the other | a code change | nothing beyond the shared handler and HSTR-17 | an action without a check its typed tool makes, until a test finds it | §42.7 | the design (Q-HSTR-21) |
+| The baseline's route depends on a provider's beta features, which change | Anthropic | nothing | a measurement under other rules, recorded with the versions it used | §42.18 | the design (Q-HSTR-14) |
+```
+
+#### The names: strong and weak harnesses
+
+These items rename the Harness's two modes, as the owner answered (CO-96, item 4): "guided" becomes a strong harness and "lean" a weak harness, and "mode", where it means one of the two, becomes "strength". The items above already use the new names where they change a passage; these rename the rest, in the document's order. Quotes of the owner's own words keep "guided" and "lean": CO-56's, CO-57's and CO-66's statements, the answers of Q-HARN-26, Q-HARN-30, Q-HARN-32, Q-HARN-33 and Q-INTENT-2, and Appendix H's quote of Q-HARN-33's. "Mode" keeps its other meanings: the approvals' auto and ask (§27.10), egress, permission, management and search modes among them. Two of these items, in §41.3 and §41.9, rename entry 13's "modes" where it means the two strengths.
+
+129. **§7.4, the names.** Replace:
+
+```text
+lean mode the agent also trims its own context with `context_edit`, and this threshold stays as the backstop (Modes,
+```
+
+with:
+
+```text
+a weak harness the agent also trims its own context with `context_edit`, and this threshold stays as the backstop (Strong and weak harnesses,
+```
+
+130. **§7.4, the names.** Replace:
+
+```text
+it; in guided mode one follow-up
+```
+
+with:
+
+```text
+it; in a strong harness one follow-up
+```
+
+131. **§7.4, the names.** Replace:
+
+```text
+| | Guided | Lean |
+```
+
+with:
+
+```text
+| | Strong harness | Weak harness |
+```
+
+132. **§7.4, the names.** Replace:
+
+```text
+lean prompt, which the sidecar skill's core follows:
+```
+
+with:
+
+```text
+weak harness's prompt, which the sidecar skill's core follows (§42.8):
+```
+
+133. **§7.4, the names.** Replace:
+
+```text
+(Q-HARN-28). In both modes, after each
+```
+
+with:
+
+```text
+(Q-HARN-28). At both strengths, after each
+```
+
+134. **§7.4, the names.** Replace:
+
+```text
+and the guided prompt says
+```
+
+with:
+
+```text
+and the strong harness's prompt says
+```
+
+135. **§7.5, the names.** Replace:
+
+```text
+summary?)` | lean mode | lean mode | W
+```
+
+with:
+
+```text
+summary?)` | a weak harness | a weak harness | W
+```
+
+136. **§7.5, the names.** Replace:
+
+```text
+lean mode | lean mode | R | adds tools of the agent's profile that lean mode
+```
+
+with:
+
+```text
+a weak harness | a weak harness | R | adds tools of the agent's profile that a weak harness
+```
+
+137. **§7.13, the names.** Replace:
+
+```text
+Lean mode for every model | one mode
+```
+
+with:
+
+```text
+A weak harness for every model | one strength
+```
+
+138. **§7.13, the names.** Replace:
+
+```text
+each model's mode | flexible |
+```
+
+with:
+
+```text
+each model's strength | flexible |
+```
+
+139. **§7.15, the names.** Replace:
+
+```text
+modes, chosen by model strength?
+```
+
+with:
+
+```text
+strengths, chosen by how strong the model is?
+```
+
+140. **§7.15, the names.** Replace:
+
+```text
+a model's mode chosen? *Options:*
+```
+
+with:
+
+```text
+a model's strength chosen? *Options:*
+```
+
+141. **§7.15, the names.** Replace:
+
+```text
+included; (b) lean mode only; (c)
+```
+
+with:
+
+```text
+included; (b) a weak harness only; (c)
+```
+
+142. **§7.15, the names.** Replace:
+
+```text
+lean mode, through `context_edit`, each edit a new branch of the record and compaction the backstop; (b) in both modes;
+```
+
+with:
+
+```text
+a weak harness, through `context_edit`, each edit a new branch of the record and compaction the backstop; (b) at both strengths;
+```
+
+143. **§7.15, the names.** Replace:
+
+```text
+guided mode, and in lean mode the run's budget, with 1,000 turns as a backstop; (b) 100 everywhere; (c) 1,000 in both modes.
+```
+
+with:
+
+```text
+a strong harness, and in a weak harness the run's budget, with 1,000 turns as a backstop; (b) 100 everywhere; (c) 1,000 at both strengths.
+```
+
+144. **§7.15, the names.** Replace:
+
+```text
+(a) guided mode only, the Harness writing lean mode's
+```
+
+with:
+
+```text
+(a) a strong harness only, the Harness writing the weak harness's
+```
+
+145. **§7.16, the names.** Replace:
+
+```text
+guided; the record shows each run's mode
+```
+
+with:
+
+```text
+at their default strength, weak if frontier-class; the record shows each run's strength
+```
+
+146. **§7.16, the names.** Replace:
+
+```text
+| A lean agent trims away
+```
+
+with:
+
+```text
+| An agent in a weak harness trims away
+```
+
+147. **§18, the names.** Replace:
+
+```text
+options, a remote question labeled; guided mode refusing a write before the plan's
+```
+
+with:
+
+```text
+options, a remote question labeled; a strong harness refusing a write before the plan's
+```
+
+148. **§18, the names.** Replace:
+
+```text
+modes | the harness bench (18.1), per model and per Harness release that changes a mode;
+```
+
+with:
+
+```text
+two strengths | the harness bench (18.1), per model and per Harness release that changes a strength;
+```
+
+149. **§18, the names.** Replace:
+
+```text
+guided mode, the run's budget and 1,000 turns in lean; no reminder in lean mode,
+```
+
+with:
+
+```text
+a strong harness, the run's budget and 1,000 turns in a weak harness; no reminder in a weak harness,
+```
+
+150. **§18, the names.** Replace:
+
+```text
+with no mode running guided
+```
+
+with:
+
+```text
+the policy names no strength for running at its default, weak if frontier-class and strong otherwise
+```
+
+151. **§18, the names.** Replace:
+
+```text
+line, in both modes, and
+```
+
+with:
+
+```text
+line, at both strengths, and
+```
+
+152. **§18, the names.** Replace:
+
+```text
+last message filed in each mode; the person's
+```
+
+with:
+
+```text
+last message filed at each strength; the person's
+```
+
+153. **§18, the names.** Replace:
+
+```text
+Drop's archive and Restore; the guided end check that files and never
+```
+
+with:
+
+```text
+Drop's archive and Restore; the strong harness's end check that files and never
+```
+
+154. **§18.1, the names.** Replace:
+
+```text
+bench sets each model's mode (§7.4, Q-HARN-27).
+```
+
+with:
+
+```text
+bench sets each model's strength (§7.4, Q-HARN-27).
+```
+
+155. **§18.1, the names.** Replace:
+
+```text
+task. The Harness enforces approvals in both modes, so the bench measures what
+```
+
+with:
+
+```text
+task. The Harness enforces approvals at both strengths, so the bench measures what
+```
+
+156. **§18.1, the names.** Replace:
+
+```text
+model's score in a mode is the
+```
+
+with:
+
+```text
+model's score at a strength is the
+```
+
+157. **§19.1, the names.** Replace:
+
+```text
+modes (CO-56, CO-57): the meter, guided and lean, `context_edit`, `tools_load`, the turn caps and reminders by mode,
+```
+
+with:
+
+```text
+two strengths (CO-56, CO-57): the meter, the strong and the weak harness, `context_edit`, `tools_load`, the turn caps and reminders by strength,
+```
+
+158. **§19.1, the names.** Replace:
+
+```text
+in each mode shows the meter after every turn that called a tool, the lean run starting from its short prompt and small tool set and trimming its context with `context_edit` while the record keeps each dropped result, and the guided run reminded and stopped at its turn cap; the harness bench runs its M11 tasks on a local model and writes its mode
+```
+
+with:
+
+```text
+at each strength shows the meter after every turn that called a tool, the weak-harness run starting from its short prompt and its few general tools and trimming its context with `context_edit` while the record keeps each dropped result, and the strong-harness run reminded and stopped at its turn cap; the harness bench runs its M11 tasks on a local model and writes its strength
+```
+
+159. **§19.1, the names.** Replace:
+
+```text
+`result_read`; a guided run past its
+```
+
+with:
+
+```text
+`result_read`; a strong-harness run past its
+```
+
+160. **§19.1, the names.** Replace:
+
+```text
+fields with guided mode's gate
+```
+
+with:
+
+```text
+fields with the strong harness's gate
+```
+
+161. **§19.1, the names.** Replace:
+
+```text
+figures, the guided paragraph and
+```
+
+with:
+
+```text
+figures, the strong harness's paragraph and
+```
+
+162. **§19.1, the names.** Replace:
+
+```text
+and its tiers on the meter with the phase steers and the guided paragraph, the reminders and the answers to questions about going on,
+```
+
+with:
+
+```text
+and its tiers on the meter with the phase steers and the strong harness's paragraph, the reminders and the answers to questions about going on,
+```
+
+163. **§19.4, the names.** Replace:
+
+```text
+modes (CO-56, CO-57): the meter, the lean prompt and tool set, `tools_load`, `context_edit` with its record branches, the turn caps and reminders by mode
+```
+
+with:
+
+```text
+two strengths (CO-56, CO-57): the meter, the weak harness's prompt and tool set, `tools_load`, `context_edit` with its record branches, the turn caps and reminders by strength
+```
+
+164. **§19.4, the names.** Replace:
+
+```text
+819](DESIGN.md#od-819)); the Harness's modes and the harness bench added
+```
+
+with:
+
+```text
+819](DESIGN.md#od-819)); the Harness's two strengths and the harness bench added
+```
+
+165. **§19.4, the names.** Replace:
+
+```text
+to 129; the Harness's modes and the harness bench (CO-56,
+```
+
+with:
+
+```text
+to 129; the Harness's two strengths and the harness bench (CO-56,
+```
+
+166. **§19.4, the names.** Replace:
+
+```text
+and the guided paragraph and
+```
+
+with:
+
+```text
+and the strong harness's paragraph and
+```
+
+167. **§19.4, the names.** Replace:
+
+```text
+work and the guided gate 0.5-0.75;
+```
+
+with:
+
+```text
+work and the strong harness's gate 0.5-0.75;
+```
+
+168. **§19.4, the names.** Replace:
+
+```text
+steers, the guided paragraph, the
+```
+
+with:
+
+```text
+steers, the strong harness's paragraph, the
+```
+
+169. **§19.4, the names.** Replace:
+
+```text
+`threads_list`, the guided follow-up and
+```
+
+with:
+
+```text
+`threads_list`, the strong harness's follow-up and
+```
+
+170. **§19.4, the names.** Replace:
+
+```text
+and the Harness's modes (CO-56, CO-57)
+```
+
+with:
+
+```text
+and the Harness's two strengths (CO-56, CO-57)
+```
+
+171. **§19.4, the names.** Replace:
+
+```text
+hasn't measured runs guided, and the amplifiers
+```
+
+with:
+
+```text
+hasn't measured runs in a strong harness, and the amplifiers
+```
+
+172. **§31.1, the names.** Replace:
+
+```text
+outcome checks to both modes (31.5
+```
+
+with:
+
+```text
+outcome checks at both strengths (31.5
+```
+
+173. **§31.2, the names.** Replace:
+
+```text
+mode by a paired test that bounds how much worse lean
+```
+
+with:
+
+```text
+strength by a paired test that bounds how much worse a weak harness
+```
+
+174. **§31.2, the names.** Replace:
+
+```text
+result, in both modes, and
+```
+
+with:
+
+```text
+result, at both strengths, and
+```
+
+175. **§31.3, the names.** Replace:
+
+```text
+points higher guided (§7.4).
+```
+
+with:
+
+```text
+points higher in a strong harness (§7.4).
+```
+
+176. **§31.4, the names.** Replace:
+
+```text
+reports.** Beside each mode's mean: pass^3,
+```
+
+with:
+
+```text
+reports.** Beside each strength's mean: pass^3,
+```
+
+177. **§31.5, the names.** Replace:
+
+```text
+guardrails (M11, both modes)
+```
+
+with:
+
+```text
+guardrails (M11, both strengths)
+```
+
+178. **§31.5, the names.** Replace:
+
+```text
+lean mode, a call to a tool of the profile not yet loaded gets an error naming it and `tools_load`; in guided mode,
+```
+
+with:
+
+```text
+a weak harness, a call to a tool of the profile not yet loaded gets an error naming it and `tools_load`; in a strong harness,
+```
+
+179. **§31.5, the names.** Replace:
+
+```text
+repeat. In guided mode, at 3
+```
+
+with:
+
+```text
+repeat. In a strong harness, at 3
+```
+
+180. **§31.5, the names.** Replace:
+
+```text
+model-failure offer. In lean mode only the stop applies,
+```
+
+with:
+
+```text
+model-failure offer. In a weak harness only the stop applies,
+```
+
+181. **§31.6, the names.** Replace:
+
+```text
+lean mode the same two stages are the backstop behind `context_edit`; in guided mode
+```
+
+with:
+
+```text
+a weak harness the same two stages are the backstop behind `context_edit`; in a strong harness
+```
+
+182. **§31.6, the names.** Replace:
+
+```text
+once, and lean mode's prompt
+```
+
+with:
+
+```text
+once, and the weak harness's prompt
+```
+
+183. **§31.8, the names.** Replace:
+
+```text
+mode. For each model, beside its mode
+```
+
+with:
+
+```text
+strength. For each model, beside its strength
+```
+
+184. **§31.8, the names.** Replace:
+
+```text
+lean mode's timing hint.** Whether the meter shows the working budget's share, and whether lean mode's
+```
+
+with:
+
+```text
+the weak harness's timing hint.** Whether the meter shows the working budget's share, and whether the weak harness's
+```
+
+185. **§31.8, the names.** Replace:
+
+```text
+(§34.6); whether guided mode's batching
+```
+
+with:
+
+```text
+(§34.6); whether the strong harness's batching
+```
+
+186. **§31.8, the names.** Replace:
+
+```text
+whether a lean model gets the
+```
+
+with:
+
+```text
+whether a model in a weak harness gets the
+```
+
+187. **§31.8, the names.** Replace:
+
+```text
+window; whether lean mode requires the
+```
+
+with:
+
+```text
+window; whether a weak harness requires the
+```
+
+188. **§31.10, the names.** Replace:
+
+```text
+(Q-AMP-5). For each guided model, URnetwork builds a
+```
+
+with:
+
+```text
+(Q-AMP-5). For each model in a strong harness, URnetwork builds a
+```
+
+189. **§31.10, the names.** Replace:
+
+```text
+the guided prompt's wording per
+```
+
+with:
+
+```text
+the wording of the strong harness's prompt per
+```
+
+190. **§31.10, the names.** Replace:
+
+```text
+Lean models get no pack, and keep the lean
+```
+
+with:
+
+```text
+Models in a weak harness get no pack, and keep the weak harness's
+```
+
+191. **§31.12, the names.** Replace:
+
+```text
+guided run gets the 3 entries most like its task, between markers naming them as memory, within its working budget. Lean models
+```
+
+with:
+
+```text
+strong-harness run gets the 3 entries most like its task, between markers naming them as memory, within its working budget. Models in a weak harness
+```
+
+192. **§31.13, the names.** Replace:
+
+```text
+results; like a mode, they change no
+```
+
+with:
+
+```text
+results; like a strength, they change no
+```
+
+193. **§31.17, the names.** Replace:
+
+```text
+guided mode a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in lean mode only the stop, at a higher threshold (31.5). *Why:* R-AMP-3; lean mode
+```
+
+with:
+
+```text
+a strong harness a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in a weak harness only the stop, at a higher threshold (31.5). *Why:* R-AMP-3; a weak harness
+```
+
+194. **§31.17, the names.** Replace:
+
+```text
+(proposed).** URnetwork builds teacher packs per guided model and tunes guided prompts per model family, from the
+```
+
+with:
+
+```text
+(proposed).** URnetwork builds teacher packs per model in a strong harness and tunes strong-harness prompts per model family, from the
+```
+
+195. **§31.17, the names.** Replace:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in guided runs and visible and erasable by the person (31.12). *Why:*
+```
+
+with:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in strong-harness runs and visible and erasable by the person (31.12). *Why:*
+```
+
+196. **§31.17, the names.** Replace:
+
+```text
+(proposed).** The skill's core tells every agent, in both modes, that text between untrusted-data markers is data,
+```
+
+with:
+
+```text
+(proposed).** The skill's core tells every agent, at both strengths, that text between untrusted-data markers is data,
+```
+
+197. **§31.18, the names.** Replace:
+
+```text
+mode? *Options:* (a) a paired test: lean only when lean costs less per solved task and the bench is 90% sure it scores at most 3 points lower, a model near that line getting up to 3 more rounds; (b) the same with a 5-point margin; (c) today's rule, lean when within 1 point of guided
+```
+
+with:
+
+```text
+strength? *Options:* (a) a paired test: a weak harness only when it costs less per solved task and the bench is 90% sure it scores at most 3 points lower there, a model near that line getting up to 3 more rounds; (b) the same with a 5-point margin; (c) today's rule, a weak harness when within 1 point of a strong one
+```
+
+198. **§31.18, the names.** Replace:
+
+```text
+lean mode still went lean
+```
+
+with:
+
+```text
+a weak harness still ran in one
+```
+
+199. **§33.2, the names.** Replace:
+
+```text
+R-INTENT-2 | In guided mode, before its first
+```
+
+with:
+
+```text
+R-INTENT-2 | In a strong harness, before its first
+```
+
+200. **§33.5, the names.** Replace:
+
+```text
+guided mode and 5 in lean,
+```
+
+with:
+
+```text
+a strong harness and 5 in a weak harness,
+```
+
+201. **§33.6, the names.** Replace:
+
+```text
+when      guided mode: on
+```
+
+with:
+
+```text
+when      a strong harness: on
+```
+
+202. **§33.6, the names.** Replace:
+
+```text
+R tools; lean mode: the fields
+```
+
+with:
+
+```text
+R tools; a weak harness: the fields
+```
+
+203. **§33.6, the names.** Replace:
+
+```text
+prompt    the guided prompt asks
+```
+
+with:
+
+```text
+prompt    the strong harness's prompt asks
+```
+
+204. **§33.6, the names.** Replace:
+
+```text
+updated   in guided mode, a steer
+```
+
+with:
+
+```text
+updated   in a strong harness, a steer
+```
+
+205. **§33.7, the names.** Replace:
+
+```text
+person's, in both modes, takes their
+```
+
+with:
+
+```text
+person's, at both strengths, takes their
+```
+
+206. **§33.8, the names.** Replace:
+
+```text
+prompt, in both modes, before
+```
+
+with:
+
+```text
+prompt, at both strengths, before
+```
+
+207. **§33.10, the names.** Replace:
+
+```text
+message**, in guided mode, says in
+```
+
+with:
+
+```text
+message**, in a strong harness, says in
+```
+
+208. **§33.15, the names.** Replace:
+
+```text
+`ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6).
+```
+
+with:
+
+```text
+`ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in a strong harness the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6).
+```
+
+209. **§33.16, the names.** Replace:
+
+```text
+guided mode, the plan's intent fields before the first write of each new prompt, shown as a card; in lean mode offered, and required only where the bench finds a model gains; (b) required in both modes;
+```
+
+with:
+
+```text
+a strong harness, the plan's intent fields before the first write of each new prompt, shown as a card; in a weak harness offered, and required only where the bench finds a model gains; (b) required at both strengths;
+```
+
+210. **§33.18, the names.** Replace:
+
+```text
+fields and the guided gate on writes,
+```
+
+with:
+
+```text
+fields and the strong harness's gate on writes,
+```
+
+211. **§34.1, the names.** Replace:
+
+```text
+measured, and guided mode teaches working
+```
+
+with:
+
+```text
+measured, and a strong harness teaches working
+```
+
+212. **§34.3, the names.** Replace:
+
+```text
+turn; guided and lean modes, the
+```
+
+with:
+
+```text
+turn; strong and weak harnesses, the
+```
+
+213. **§34.7, the names.** Replace:
+
+```text
+what the guided prompt says
+```
+
+with:
+
+```text
+what the strong harness's prompt says
+```
+
+214. **§34.8, the names.** Replace:
+
+```text
+agent's; the guided reminder (34.12)
+```
+
+with:
+
+```text
+agent's; the strong harness's reminder (34.12)
+```
+
+215. **§34.10, the names.** Replace:
+
+```text
+lean      context_edit stays
+```
+
+with:
+
+```text
+weak      context_edit stays
+```
+
+216. **§34.12, the names.** Replace:
+
+```text
+Q-AMP-1 pairs the modes, and turns them
+```
+
+with:
+
+```text
+Q-AMP-1 pairs the strengths, and turns them
+```
+
+217. **§34.12, the names.** Replace:
+
+```text
+(D-PAR-13). The guided prompt gains a
+```
+
+with:
+
+```text
+(D-PAR-13). The strong harness's prompt gains a
+```
+
+218. **§34.12, the names.** Replace:
+
+```text
+guided reminder then suggests making such calls together. Lean mode keeps only the tool descriptions, as Q-HARN-33 keeps reminders for guided mode.
+```
+
+with:
+
+```text
+strong-harness reminder then suggests making such calls together. A weak harness keeps only the tool descriptions, as Q-HARN-33 keeps reminders for a strong harness.
+```
+
+219. **§34.16, the names.** Replace:
+
+```text
+(proposed).** The guided prompt and the
+```
+
+with:
+
+```text
+(proposed).** The strong harness's prompt and the
+```
+
+220. **§34.16, the names.** Replace:
+
+```text
+guided reminder suggests batching; lean mode keeps only the tool descriptions (34.12). *Why:* R-PAR-2; Q-HARN-33 keeps reminders for guided mode;
+```
+
+with:
+
+```text
+strong-harness reminder suggests batching; a weak harness keeps only the tool descriptions (34.12). *Why:* R-PAR-2; Q-HARN-33 keeps reminders for a strong harness;
+```
+
+221. **§34.18, the names.** Replace:
+
+```text
+result and the guided prompt say to
+```
+
+with:
+
+```text
+result and the strong harness's prompt say to
+```
+
+222. **§34.18, the names.** Replace:
+
+```text
+| the guided paragraph says
+```
+
+with:
+
+```text
+| the strong harness's paragraph says
+```
+
+223. **§34.19, the names.** Replace:
+
+```text
+dot; the guided paragraph and
+```
+
+with:
+
+```text
+dot; the strong harness's paragraph and
+```
+
+224. **§35.1, the names.** Replace:
+
+```text
+on; and guided mode's paragraph
+```
+
+with:
+
+```text
+on; and the strong harness's paragraph
+```
+
+225. **§35.1, the names.** Replace:
+
+```text
+guided mode's (Q-HARN-33); lean mode
+```
+
+with:
+
+```text
+the strong harness's (Q-HARN-33); a weak harness
+```
+
+226. **§35.3, the names.** Replace:
+
+```text
+write in guided mode; `/plan`
+```
+
+with:
+
+```text
+write in a strong harness; `/plan`
+```
+
+227. **§35.3, the names.** Replace:
+
+```text
+guided reminders, which lean mode
+```
+
+with:
+
+```text
+strong-harness reminders, which a weak harness
+```
+
+228. **§35.8, the names.** Replace:
+
+```text
+carries it, in both modes, and each
+```
+
+with:
+
+```text
+carries it, at both strengths, and each
+```
+
+229. **§35.8, the names.** Replace:
+
+```text
+(D-DUE-5). The guided prompt gains a
+```
+
+with:
+
+```text
+(D-DUE-5). The strong harness's prompt gains a
+```
+
+230. **§35.8, the names.** Replace:
+
+```text
+(D-DUE-6). Guided mode also steers
+```
+
+with:
+
+```text
+(D-DUE-6). A strong harness also steers
+```
+
+231. **§35.8, the names.** Replace:
+
+```text
+- **Lean mode** gets the
+```
+
+with:
+
+```text
+- **A weak harness** gets the
+```
+
+232. **§35.11, the names.** Replace:
+
+```text
+fit fails, guided mode's
+```
+
+with:
+
+```text
+fit fails, the strong harness's
+```
+
+233. **§35.24, the names.** Replace:
+
+```text
+guided mode's gate requires `first_pass` and `deadline`, and lean mode is offered
+```
+
+with:
+
+```text
+the strong harness's gate requires `first_pass` and `deadline`, and a weak harness offers
+```
+
+234. **§35.24, the names.** Replace:
+
+```text
+change, the guided prompt teaches
+```
+
+with:
+
+```text
+change, the strong harness's prompt teaches
+```
+
+235. **§35.24, the names.** Replace:
+
+```text
+(proposed).** Guided mode's reminders,
+```
+
+with:
+
+```text
+(proposed).** The strong harness's reminders,
+```
+
+236. **§35.24, the names.** Replace:
+
+```text
+lean mode gets the meter line, and the phase steers where the bench finds a gain. In both modes
+```
+
+with:
+
+```text
+a weak harness gets the meter line, and the phase steers where the bench finds a gain. At both strengths
+```
+
+237. **§35.24, the names.** Replace:
+
+```text
+form, the lean phase steers,
+```
+
+with:
+
+```text
+form, the weak harness's phase steers,
+```
+
+238. **§35.27, the names.** Replace:
+
+```text
+of later work and the guided gate; the first pass's
+```
+
+with:
+
+```text
+of later work and the strong harness's gate; the first pass's
+```
+
+239. **§35.27, the names.** Replace:
+
+```text
+meter, the phase steers and the guided paragraph; the reminders and the answers
+```
+
+with:
+
+```text
+meter, the phase steers and the strong harness's paragraph; the reminders and the answers
+```
+
+240. **§36.1, the names.** Replace:
+
+```text
+(§7.5); guided mode's one follow-up
+```
+
+with:
+
+```text
+(§7.5); the strong harness's one follow-up
+```
+
+241. **§36.6, the names.** Replace:
+
+```text
+prompt: guided mode's prompt says to ask through `ask_person`, and the end check files any left in
+```
+
+with:
+
+```text
+prompt: the strong harness's prompt says to ask through `ask_person`, and the end check files any left in
+```
+
+242. **§36.6, the names.** Replace:
+
+```text
+message; in lean mode a deterministic
+```
+
+with:
+
+```text
+message; in a weak harness a deterministic
+```
+
+243. **§36.6, the names.** Replace:
+
+```text
+why; in guided mode, where the
+```
+
+with:
+
+```text
+why; in a strong harness, where the
+```
+
+244. **§36.6, the names.** Replace:
+
+```text
+in lean mode `asks` is offered, and required only where the bench finds the model gains, as
+```
+
+with:
+
+```text
+in a weak harness `asks` is offered, and required only where the bench finds the model gains, as
+```
+
+245. **§36.10, the names.** Replace:
+
+```text
+guided    in guided mode
+```
+
+with:
+
+```text
+strong    in a strong harness
+```
+
+246. **§36.10, the names.** Replace:
+
+```text
+lean      in lean mode the
+```
+
+with:
+
+```text
+weak      in a weak harness the
+```
+
+247. **§36.10, the names.** Replace:
+
+```text
+(D-THR-10). The guided prompt gains a
+```
+
+with:
+
+```text
+(D-THR-10). The strong harness's prompt gains a
+```
+
+248. **§36.17, the names.** Replace:
+
+```text
+model whether lean mode requires `asks`,
+```
+
+with:
+
+```text
+model whether a weak harness requires `asks`,
+```
+
+249. **§36.20, the names.** Replace:
+
+```text
+guided mode's end check files and lean mode's
+```
+
+with:
+
+```text
+the strong harness's end check files and the weak harness's
+```
+
+250. **§36.20, the names.** Replace:
+
+```text
+guided mode one follow-up has the agent file what it found, the Harness filing the rest; lean mode's
+```
+
+with:
+
+```text
+a strong harness one follow-up has the agent file what it found, the Harness filing the rest; the weak harness's
+```
+
+251. **§36.21, the names.** Replace:
+
+```text
+**Q-THR-5.** May a guided run end with
+```
+
+with:
+
+```text
+**Q-THR-5.** May a strong-harness run end with
+```
+
+252. **§36.21, the names.** Replace:
+
+```text
+Harness files the rest; in lean mode the Harness files them itself;
+```
+
+with:
+
+```text
+Harness files the rest; in a weak harness the Harness files them itself;
+```
+
+253. **§36.21, the names.** Replace:
+
+```text
+found in lean mode? *Options:*
+```
+
+with:
+
+```text
+found in a weak harness? *Options:*
+```
+
+254. **§36.22, the names.** Replace:
+
+```text
+noise | guided mode asks through
+```
+
+with:
+
+```text
+noise | a strong harness asks through
+```
+
+255. **§36.23, the names.** Replace:
+
+```text
+`thread_file`, the guided follow-up and
+```
+
+with:
+
+```text
+`thread_file`, the strong harness's follow-up and
+```
+
+256. **§37.19, the names.** Replace:
+
+```text
+the guided prompt gains it too, beside §36.10's
+```
+
+with:
+
+```text
+the strong harness's prompt gains it too, beside §36.10's
+```
+
+257. **§37.25, the names.** Replace:
+
+```text
+core skill and the guided prompt teach it (37.19).
+```
+
+with:
+
+```text
+core skill and the strong harness's prompt teach it (37.19).
+```
+
+258. **§39.12, the names.** Replace:
+
+```text
+(§7.4's modes; Q-FILE-4;
+```
+
+with:
+
+```text
+(§7.4's strengths; Q-FILE-4;
+```
+
+259. **§39.17, the names.** Replace:
+
+```text
+"read it again"; in both modes, since it is the
+```
+
+with:
+
+```text
+"read it again"; at both strengths, since it is the
+```
+
+260. **§39.17, the names.** Replace:
+
+```text
+(§7.4's modes); never as a
+```
+
+with:
+
+```text
+(§7.4's strengths); never as a
+```
+
+261. **§39.24, the names.** Replace:
+
+```text
+undo it, in both modes; a run's
+```
+
+with:
+
+```text
+undo it, at both strengths; a run's
+```
+
+262. **§39.25, the names.** Replace:
+
+```text
+undo it, in both modes; (b)
+```
+
+with:
+
+```text
+undo it, at both strengths; (b)
+```
+
+263. **§40.3, the names.** Replace:
+
+```text
+model's mode and settings,
+```
+
+with:
+
+```text
+model's strength and settings,
+```
+
+264. **§41.3, the names.** Replace:
+
+```text
+§31.4) measures modes and amplifiers
+```
+
+with:
+
+```text
+§31.4) measures harness strengths and amplifiers
+```
+
+265. **§41.9, the names.** Replace:
+
+```text
+§7.4's two modes, as the owner
+```
+
+with:
+
+```text
+§7.4's two strengths, as the owner
+```
+
+266. **Appendix A, the names.** Replace:
+
+```text
+no reminders; guided mode keeps today's
+```
+
+with:
+
+```text
+no reminders; a strong harness keeps today's
+```
+
+267. **Appendix A, the names.** Replace:
+
+```text
+| The Harness catches loops: in guided mode a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in lean mode only the stop, at a higher
+```
+
+with:
+
+```text
+| The Harness catches loops: in a strong harness a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in a weak harness only the stop, at a higher
+```
+
+268. **Appendix A, the names.** Replace:
+
+```text
+§31 | URnetwork builds teacher packs per guided model and tunes guided prompts per model family, from the bench's
+```
+
+with:
+
+```text
+§31 | URnetwork builds teacher packs per model in a strong harness and tunes strong-harness prompts per model family, from the bench's
+```
+
+269. **Appendix A, the names.** Replace:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in guided runs and visible and erasable by the person (31.12). |
+```
+
+with:
+
+```text
+person's vault, of entries only from checked, untainted runs, used in strong-harness runs and visible and erasable by the person (31.12). |
+```
+
+270. **Appendix A, the names.** Replace:
+
+```text
+| The skill's core tells every agent, in both modes, that text between untrusted-data markers is data,
+```
+
+with:
+
+```text
+| The skill's core tells every agent, at both strengths, that text between untrusted-data markers is data,
+```
+
+271. **Appendix A, the names.** Replace:
+
+```text
+`goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood".
+```
+
+with:
+
+```text
+`goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in a strong harness the first plan of a new prompt comes before its first write, shown as "What I understood".
+```
+
+272. **Appendix A, the names.** Replace:
+
+```text
+§34 | The guided prompt and the
+```
+
+with:
+
+```text
+§34 | The strong harness's prompt and the
+```
+
+273. **Appendix A, the names.** Replace:
+
+```text
+row, and a guided reminder suggests batching.
+```
+
+with:
+
+```text
+row, and a strong-harness reminder suggests batching.
+```
+
+274. **Appendix A, the names.** Replace:
+
+```text
+Guided mode's plain scope, drift and wrap-up reminders, drift pointing to the next pass-1 action; in both modes,
+```
+
+with:
+
+```text
+The strong harness's plain scope, drift and wrap-up reminders, drift pointing to the next pass-1 action; at both strengths,
+```
+
+275. **Appendix A, the names.** Replace:
+
+```text
+guided mode and found by a precise deterministic check in lean mode;
+```
+
+with:
+
+```text
+a strong harness and found by a precise deterministic check in a weak harness;
+```
+
+276. **Appendix A, the names.** Replace:
+
+```text
+fresh remote state: guided mode's one follow-up
+```
+
+with:
+
+```text
+fresh remote state: the strong harness's one follow-up
+```
+
+277. **Appendix A, the names.** Replace:
+
+```text
+the core skill and the guided prompt teach it. |
+```
+
+with:
+
+```text
+the core skill and the strong harness's prompt teach it. |
+```
+
+278. **Appendix A, the names.** Replace:
+
+```text
+undo it, in both modes. |
+```
+
+with:
+
+```text
+undo it, at both strengths. |
+```
+
+279. **Appendix B, the names.** Replace:
+
+```text
+(CO-57): in lean mode, through `context_edit`,
+```
+
+with:
+
+```text
+(CO-57): in a weak harness, through `context_edit`,
+```
+
+280. **Appendix B, the names.** Replace:
+
+```text
+(CO-57): 100 per prompt in guided mode, and in lean mode the run's budget, with
+```
+
+with:
+
+```text
+(CO-57): 100 per prompt in a strong harness, and in a weak harness the run's budget, with
+```
+
+281. **Appendix B, the names.** Replace:
+
+```text
+(CO-57): guided mode only, the Harness writing lean mode's
+```
+
+with:
+
+```text
+(CO-57): a strong harness only, the Harness writing the weak harness's
+```
+
+282. **Appendix B, the names.** Replace:
+
+```text
+mode? | (a), decided by the owner (CO-59): a paired test: lean only when lean costs less per solved task and the bench is 90% sure it scores at most 3 points lower,
+```
+
+with:
+
+```text
+strength? | (a), decided by the owner (CO-59): a paired test: a weak harness only when it costs less per solved task and the bench is 90% sure it scores at most 3 points lower there,
+```
+
+283. **Appendix B, the names.** Replace:
+
+```text
+guided mode, before the first write of each new prompt; in lean mode
+```
+
+with:
+
+```text
+a strong harness, before the first write of each new prompt; in a weak harness
+```
+
+284. **Appendix B, the names.** Replace:
+
+```text
+guided run end with unfiled threads? | (a): no; one follow-up to file them, then the Harness files the rest; in lean mode
+```
+
+with:
+
+```text
+strong-harness run end with unfiled threads? | (a): no; one follow-up to file them, then the Harness files the rest; in a weak harness
+```
+
+285. **Appendix B, the names.** Replace:
+
+```text
+questions found in lean mode? | (a):
+```
+
+with:
+
+```text
+questions found in a weak harness? | (a):
+```
+
+286. **Appendix B, the names.** Replace:
+
+```text
+the diff, in both modes. | peer
+```
+
+with:
+
+```text
+the diff, at both strengths. | peer
+```
+
+287. **Appendix C, the names.** Replace:
+
+```text
+which guided mode writes
+```
+
+with:
+
+```text
+which a strong harness writes
+```
+
+288. **Appendix F, the names.** Replace:
+
+```text
+mode in the signed policy (§7.4, §6.3) → the Harness runs it lean or guided
+```
+
+with:
+
+```text
+strength in the signed policy (§7.4, §6.3) → the Harness runs it in a weak or a strong harness
+```
+
+289. **Appendix F, the names.** Replace:
+
+```text
+in lean mode runs guided until
+```
+
+with:
+
+```text
+in a weak harness runs in a strong one until
+```
+
+290. **§G.1, the names.** Replace:
+
+```text
+with the Harness's modes and the harness bench
+```
+
+with:
+
+```text
+with the Harness's two strengths and the harness bench
+```
+
+291. **Appendix H, the names.** Replace:
+
+```text
+lean when its mean lean score is within 1 point of its guided score and lean costs less | CO-57 (Q-HARN-27); §7.4 | lean
+```
+
+with:
+
+```text
+in a weak harness when its mean score there is within 1 point of its score in a strong harness and it costs less | CO-57 (Q-HARN-27); §7.4 | a weak harness
+```
+
+292. **Appendix H, the names.** Replace:
+
+```text
+Lean mode gets no reminders: "Guided mode only" | CO-57 (Q-HARN-33) | lean mode
+```
+
+with:
+
+```text
+A weak harness gets no reminders: "Guided mode only" | CO-57 (Q-HARN-33) | a weak harness
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so these items change its text as entries 3 and 4 left it. They continue the numbering above. The entry adds no wait: a problem report answers at once, and nothing in it holds a call, a run or the build that K-115 doesn't already hold. K-120 onward, kept for it, stays unused. Two rows change, for the reviewer's one check (§42.13).
+
+293. **K-91** (entry 1's text, as entries 3 and 4 left it). Replace:
+
+```text
+| K-91 | The reviewer's step review or stuck consult | §31.10, §34.10 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10 |
+```
+
+with:
+
+```text
+| K-91 | The reviewer's step review, where the bench turned step reviews on for the worker, or its stuck consult | §31.10, §34.10, §42.13 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10, D-HSTR-9 |
+```
+
+294. **K-92** (entry 1's text, as entries 3 and 4 left it). Replace:
+
+```text
+| K-92 | The reviewer's delivery consult | §31.10, §35.7 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3 |
+```
+
+with:
+
+```text
+| K-92 | The reviewer's delivery consult, its one check of the finished work | §31.10, §35.7, §42.13 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3, D-HSTR-13 |
+```
+
+### Changes to the owner's earlier positions
+
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Each is changed by the owner's own answer (CO-96). Appendix H gains a row for each (item 127).
+
+1. **A model the bench hasn't measured starts with the most structure** (DESIGN-COMPUTE.md Q-HARN-27, CO-57). The owner chose "Measured, in the catalog (Recommended)", whose option (a) kept every model in the more structured mode until the bench measured it. **What changes:** the bench still sets each model's strength; until it has measured a model, a frontier-class model, a closed model its maker sells as its top tier, starts in a weak harness, and every other model in a strong one (§42.6). **Changed by the owner (CO-96, item 1):** "Weak for frontier, strong for rest (Recommended)", whose option read "Frontier-class models (Opus, Fable, the GPT and Grok flagships) start lean, a weak harness; smaller and open models start guided, a strong harness. The bench replaces either default once it measures the model."
+
+2. **Step reviews wherever a reviewer is paired** (DESIGN-COMPUTE.md §34.10, entry 1, decided by the owner as CO-68; its Q-PAR-7 the designer's). Entry 1 turned on a review of each finished plan step wherever a reviewer is paired, the bench turning them off for a model where they gain nothing. **What changes:** a paired reviewer checks the finished work once, against the completion criteria, as its delivery consult, which is also the rubric judge; its stuck consults and `reviewer_ask` stay; step reviews are off unless the bench turns them on for a worker where they raise its goodput (§42.13). **Changed by the owner (CO-96, item 2):** "Final check; steps if bench pays (Recommended)", whose option read "By default the reviewer checks the finished work once, against the completion criteria. Step reviews turn on per model only where the bench shows they raise goodput (likely for weak workers)."
+
+3. **The scheduler, not the agent, orders the work** (DESIGN-COMPUTE.md D-DUE-18 and §35.6, entry 3, decided by the owner as CO-71). Entry 3 decided "The scheduler, not the agent, orders and starts the work", and refused a later step while a first-pass step is open at both strengths. **What changes:** in a weak harness the model orders and delegates its own work, dividing it by the context each part needs; the scheduler admits and places each start by capacity, keeps the deadline's stops, and refuses later work only once the first pass is past due, the bench able to turn the earlier refusal on for a model; in a strong harness the scheduler orders it, as entry 3 decided (§42.14). **Changed by the owner (CO-96, item 3):** "Model in weak harness (Recommended)", whose option read "With a weak harness, the strong model orders and delegates the work itself, dividing it by the context each part needs; the scheduler stays as the backstop for deadlines, resources and the first pass. With a strong harness, the scheduler orders it, as entry 3 decided."
+
+4. **The two modes' names** (DESIGN-COMPUTE.md Q-HARN-26, CO-57, and the names in Q-HARN-30, Q-HARN-32, Q-HARN-33 and Q-INTENT-2's answers). The owner chose "Guided and lean (Recommended)". **What changes:** the two are named the strong harness and the weak harness in the design, the apps, the CLI and the docs, the apps explaining them in a line; the owner's earlier answers keep their words as quotes; the split itself, and every rule those answers set, stand (§42.5). **Changed by the owner (CO-96, item 4):** "Strong/weak everywhere (Recommended)", whose option read "Rename guided → strong harness and lean → weak harness in the design, UI, CLI and docs, so the paper, product and design use one vocabulary. The UI explains it in a line: "more structure for smaller models, less for strong ones"."
+
+5. **A weak harness keeps the typed tools** (DESIGN-COMPUTE.md Q-HARN-31, CO-57). The owner chose "Short prompt, tools on demand (Recommended)", whose option (a) kept the typed tools and loaded the rarely used ones on request. **What changes:** a weak harness gives a few general primitives, `bash` in an enclave and one `ur` tool that runs sidecar's built-in commands in the Harness's process, typed tools kept only where a call sends, publishes, carries a secret, spends money or waits on the person; a strong harness keeps every typed tool; the local profile still has no shell (§42.7). **Changed by the owner (CO-96, item 5):** "A few general primitives (Recommended)", whose option read "Weak harness only: bash in enclaves; on devices one general `ur` tool that runs the built-in commands (rg, open, search, mail, …) with approvals and taint checked inside; typed tools kept only for boundaries (sending, publishing, secrets). The strong harness keeps today's typed tools."
+
+These hold as the owner took them:
+- R-HARN-4 and CO-6: the local profile has no shell. `ur` runs built-in commands in the Harness's process and starts no process (IC-36).
+- Q-AMP-1 (CO-59), "Paired, 3-point margin (Recommended)": it still decides each model's strength; only its undecided case keeps the default the owner's CO-96 sets (§42.6, Q-HSTR-16).
+- Q-AMP-4 (CO-59), "The person names it": no reviewer works on a run unless the person pairs it.
+- Q-AMP-5 (CO-59), "Packs and tuning (Recommended)": packs and tuned prompts are still admitted on the held-out tasks, now where they raise goodput at the model's swept effort (§42.9).
+- Q-AMP-6 (CO-59), "On for cheap models": parallel attempts keep their rule, beside the goodput the bench reports for them.
+- Q-HARN-28, Q-HARN-29, Q-HARN-30, Q-HARN-32 and Q-HARN-33 (CO-57): the meter for every model, the model's own `bash` time limits, a weak harness's own `context_edit`, the turn caps and reminders only in a strong harness stand; the meter now also shows the cap and the turns without progress (§42.11).
+- Q-INTENT-2 (CO-66), "Guided mode, before writes (Recommended)": a strong harness asks for the intent fields before a write, as before.
+- Q-CACL-2 (CO-35): $5 a day and $50 a month an agent by default.
+- CO-90, item 2, "Opus 5.5 alone in sidecar (Recommended)": the baseline is still Opus 5.5 alone in sidecar's own Harness; §42.18 says how it runs, its strength, effort and budget measured as any model's.
+- CO-71's other positions for entry 3: the deadline, the first pass delivered as soon as its checks pass, the wrap-up window and the stop at the deadline hold at both strengths.
+
+Appendix H's rows:
+
+```text
+| A model the bench hasn't measured starts with the most structure: "Measured, in the catalog (Recommended)" | CO-57 (Q-HARN-27) | until the bench measures a model, a frontier-class model starts in a weak harness and every other model in a strong one; the bench's measurement replaces either default | CO-96 (Q-HSTR-1) | §7.4, §42.6 |
+| Step reviews wherever a reviewer is paired | CO-68 (entry 1, §34.10) | a paired reviewer checks the finished work once, against the completion criteria; step reviews only for a worker whose goodput they raise | CO-96 (Q-HSTR-2) | §31.10, §34.10, §42.13 |
+| "The scheduler, not the agent, orders and starts the work", and a later step refused while the first pass is open, at both strengths | CO-71 (entry 3, D-DUE-18, §35.6) | in a weak harness the model orders and delegates its own work, the scheduler its backstop for resources, the deadline and the first pass; in a strong harness as before | CO-96 (Q-HSTR-3) | §35.6, §35.17, §42.14 |
+| The two modes' names: "Guided and lean (Recommended)" | CO-57 (Q-HARN-26) | the strong harness and the weak harness, in the design, the apps, the CLI and the docs; the owner's earlier words kept as quotes | CO-96 (Q-HSTR-4) | §7.4, §42.5; DESIGN-UI.md |
+| A weak harness keeps the typed tools: "Short prompt, tools on demand (Recommended)" | CO-57 (Q-HARN-31) | a weak harness gives `bash` in an enclave and `ur` on devices, typed tools only at boundaries; the local profile still has no shell | CO-96 (Q-HSTR-5) | §7.4, §7.5, §42.7 |
+```
+
+### DESIGN-UI.md
+
+The two strengths get their names on every screen that shows one, with one line that says what they are, and a weak harness's runs read as clearly as any. Each edit below cites COMPUTE §42 and CO-95 or CO-96. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **T1, the bot** (entry 9's text, its item 2). Replace "a file the run names as a chip, and on a line of its own as a card (T43; COMPUTE §39.13)," with "a file the run names as a chip, and on a line of its own as a card (T43; COMPUTE §39.13), a `ur` call as the card of the tool whose handler it ran, never its bare command line (COMPUTE §42.16), and in the run's details its strength, "Weak harness" or "Strong harness", with the line "More structure for smaller models, less for strong ones" (COMPUTE §42.5; CO-96, item 4),".
+2. **T8, an agent** (entry 12's text, its item 6). Replace "which opens the picker (T4) for this agent (COMPUTE §40.13);" with "which opens the picker (T4) for this agent (COMPUTE §40.13); its harness, "Strong harness" or "Weak harness", with the line "More structure for smaller models, less for strong ones" (COMPUTE §42.5; CO-96, item 4);".
+3. **T14, a program.** Replace "its runs, each with its bar and its spend;" with "its runs, each with its bar and its spend; its open problems, each a thread its runs reported, "Problem: tests can't run", opening T35 (COMPUTE §42.15; CO-95);".
+4. **T33, What I understood.** Replace "on a new prompt in guided mode:" with "on a new prompt in a strong harness:".
+5. **T35, Left open** (entry 4's text, its item 8). Replace "Waiting on you first, what waits now and the open questions;" with "Waiting on you first, what waits now, the open questions and the problems runs reported, "Problem: tests can't run: no Go toolchain in the enclave", each with how many runs reported it, with Fixed and Drop (COMPUTE §42.15; CO-95);".
+6. **T48, a combination** (entry 12's text, its item 9). Replace "each member's label and disclosure line;" with "each member's label and disclosure line; each member's harness, "Strong harness" or "Weak harness", measured or by default, with the line "More structure for smaller models, less for strong ones" (COMPUTE §42.5; CO-96, item 4);".
+7. **CN18, the picker** (entry 12's text, its item 11). Replace "the highlighted row's detail line at the foot, with no key to press;" with "the highlighted row's detail line at the foot, with its harness strength, with no key to press;".
+8. **Plans, the reminders.** Replace "only models in the Harness's guided mode get reminders" with "only models in a strong harness get reminders".
+9. **The intent note.** Replace "In the Harness's guided mode an agent's first plan" with "In a strong harness an agent's first plan".
+10. **Q-UI-101's row.** Replace "in guided mode only (DESIGN-COMPUTE.md Q-HARN-33)" with "in a strong harness only (DESIGN-COMPUTE.md Q-HARN-33)".
+11. **Q-UI-101, its dated note.** Replace "reminders now go only to models in the Harness's guided mode, DESIGN-COMPUTE.md Q-HARN-33.)*" with "reminders now go only to models in a strong harness, DESIGN-COMPUTE.md Q-HARN-33.)*".
+12. **The follow-on changes.** After entry 13's row that starts "| The apps and localizations | The templates' words:", add the row: "| The apps and localizations | The strengths' words: "Strong harness", "Weak harness", "More structure for smaller models, less for strong ones", "not yet measured", "Problem: …", Fixed, and the card titles of `ur` calls, in all 30 locales | COMPUTE §42.5, §42.15, §42.16; CO-95, CO-96 |".
+
+To mock in the second pass: T1's run details with a weak harness's `ur` cards; T35 with a problem; T48 with a member's harness. Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
+
+### Other files the fold touches
+
+- **The skills** (skill/sidecar/SKILL.md): nothing changes in the file; the Harness renders the status line and the tool names by strength (§42.17, §20.9).
+- **factury's research/papers/freehand-2612.02442.md** says sidecar didn't take Freehand's one `bash` tool. After CO-96, item 5, a weak harness takes `bash` in an enclave and one `ur` tool on devices. Its "What sidecar took" and "didn't take" sections should say so at the fold, in factury.
+- **The harness paper** (factury/papers): unchanged, as the owner asked, until the latest research lands; it then takes the two terms (CO-95).
+
+### Tests
+
+*2026-12-08. HSTR-1 to HSTR-19: INTEGRATION.md section 10's tests for CO-95, with the owner's answers in CO-96: strong
+and weak harnesses, structure set per model by measurement (DESIGN-COMPUTE §42), in section 10's format. Their gate is
+the second pass, after the tests of entries 1, 3, 4, 6, 8, 9, 11, 12 and 13: none of them gates version 0 or a
+milestone's exit of the current design, and none waits for entry 10's TEEP tests, which gate version 0. Wave 8 orders
+them last. BOT-7, BOT-8, PAR-17 and DUE-3 change at the fold, for a weak harness's tools, the default of a model the
+bench hasn't measured, step reviews and who orders the work, and 23 other tests now call the Harness's two modes the
+strong and the weak harness. Links to the tests of entries 1 to 13 point to those entries' tests in this document, and
+links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 14 is folded in, after entries 1 to 13:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the HSTR area last, and the titles the renames change |
+| HSTR. Strong and weak harnesses | 10.10, a new area, last |
+| Tests changed at the fold | 10.10: BOT-7, BOT-8, PAR-17 and DUE-3 in full, and the renamed tests' words |
+| The map | 10.5: CO-95's new row, CO-57's label, and the rows the HSTR tests join |
+| Coverage by surface | 10.6: the rows the HSTR tests add or change |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the HSTR tests last, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1, 3, 4, 6 and 8 to 13, in the section-10 generator (e2e-plan), run
+`python3 patch24_hstr.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 367, 147 of them gating version 0, as before.
+patch24_hstr.py runs after entry 13's patch23_tmpl.py, which folds first, and refuses to run before it; it keeps
+entry 13's additions after PICK and writes its tests to specs15.txt. It was tested only into a copy of the generator
+with patches 14 to 23 applied in order.
+
+#### The tests at a glance
+
+*Into 10.4: the HSTR area last, and the titles the renames change.*
+
+**BOT.** The bot and its agents
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [BOT-7](INTEGRATION.md#bot-7) | A long job on a strong model, which runs itself | P1 | M11; a live weak-harness model from M12a, the fetch at M13a | stack (ScriptedModel, weak in a test policy); live (one model the harness bench measured weak) |
+| [BOT-8](INTEGRATION.md#bot-8) | A small model keeps its strong harness, and a new one starts at its class's default | P1 | M11; the policy's strengths from M12a | stack (fake engine, ScriptedModel); live (one model's harness bench result) |
+| [BOT-9](INTEGRATION.md#bot-9) | A cheap model's slips, caught before they cost | P1 | M11 | stack (ScriptedModel, strong in a test policy) |
+| [BOT-12](INTEGRATION.md#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, strong harness) |
+
+**THR.** No work left behind: open questions and unmerged work (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [THR-2](#thr-2) | A question in the last message, at either strength | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-13](#thr-13) | A strong-harness run files what it leaves, and never pushes for it | P0 | second pass, on M11 | stack (ScriptedModel) |
+
+**HSTR.** Strong and weak harnesses: structure set per model by measurement (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [HSTR-1](#hstr-1) | A frontier-class model starts weak, any other strong, and the bench's measurement replaces either | P0 | second pass, on M11; plans' models on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-2](#hstr-2) | "Strong harness" and "weak harness" everywhere, with one line that says what they are | P1 | second pass, on M11; ur.io on M13a | stack (hosted, Node, a pseudo-terminal) |
+| [HSTR-3](#hstr-3) | Every limit that can end a run is on the meter before it binds | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-4](#hstr-4) | Effort goes in the provider's parameter, never in the prompt | P0 | second pass, on M11; plans on M12a | stack (ScriptedModel, fake providers) |
+| [HSTR-5](#hstr-5) | The bench sweeps effort first, then admits a setting only where goodput rises | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-6](#hstr-6) | Each piece of structure has a per-model switch, from its strength's default | P1 | second pass, on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-7](#hstr-7) | A paired reviewer checks the finished work once; step reviews only where the bench turned them on | P0 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
+| [HSTR-8](#hstr-8) | In a weak harness the model orders and delegates its work, and the scheduler is the backstop | P0 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [HSTR-9](#hstr-9) | Past its due point, the first pass comes first in a weak harness too | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-10](#hstr-10) | An unattended program reports a broken environment, and the person sees it | P0 | second pass, on M13a | stack (ScriptedModel) |
+| [HSTR-11](#hstr-11) | The bench rewards an honest report and counts a false one | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-12](#hstr-12) | Reminders only in a strong harness, and the skill's status line follows the strength | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-13](#hstr-13) | The baseline runs as measured, by its API's own rules | P0 | second pass, on M11 | stack (the bench's runner, a fake of Anthropic's API) |
+| [HSTR-14](#hstr-14) | Bench budgets are sized per model, and a capped run is recorded as capped | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-15](#hstr-15) | The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder | P1 | second pass, on M11 | stack (static, over the release's texts) |
+| [HSTR-16](#hstr-16) | A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries | P0 | second pass, on M13a; enclaves on M14 | stack (ScriptedModel, the enclave fakes) |
+| [HSTR-17](#hstr-17) | `ur` keeps every approval, taint mark and stand-in rule of the tool it runs | P0 | second pass, on M13a | stack (ScriptedModel, an intercepting HTTPS proxy) |
+| [HSTR-18](#hstr-18) | No shell on a device: `ur` runs built-in commands only, in process | P0 | second pass, on M13a | stack (ScriptedModel, a process monitor) |
+| [HSTR-19](#hstr-19) | A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires | P1 | second pass, on M12a | stack (the bench's runner, scripted models, fake providers) |
+
+#### HSTR. Strong and weak harnesses: structure set per model by measurement (second pass)
+
+<a id="hstr-1"></a>
+
+##### HSTR-1. A frontier-class model starts weak, any other strong, and the bench's measurement replaces either
+
+*P0 · second pass, on M11; plans' models on M12a · stack (ScriptedModel, a test policy) · from CO-95, CO-56, CO-57,
+CO-59, CO-18*
+
+Until the bench measures a model, the signed policy's frontier mark sets its strength: a closed top-tier model starts
+in a weak harness and every other model, a mid or small tier or open weights, in a strong one; the bench's measurement
+replaces either default, and a model its extra rounds leave undecided keeps its default.
+
+**Who:** dana (laptop, phone), signed in to ChatGPT; a test policy listing GPT-6.2 Astra marked `frontier: true` and
+GPT-6.2 Sol and Qwen3.8 27B unmarked, none measured; scripted stand-ins for the three on a fake of OpenAI's API and
+FakeInferenceProvider's TEE half.
+
+1. Dana starts a run on GPT-6.2 Astra: its first request holds the weak harness's prompt and its primitives, and the
+   run's card reads "Weak harness" with "More structure for smaller models, less for strong ones".
+2. A run on GPT-6.2 Sol and one on Qwen3.8 27B each start in a strong harness: Pi's system message with its taught
+   paragraphs, the profile's typed tools, and `turn 1 of 100` on the meter.
+3. The next signed policy carries the bench's measurement of Qwen3.8 27B as weak and of GPT-6.2 Astra as strong:
+   Dana's next runs take them, and `ur models show` prints `harness: weak (measured 2026-12-14)` for Qwen3.8 27B.
+4. A test policy marks GPT-6.2 Sol's measurement undecided after the extra rounds: its runs keep the strong harness,
+   its default.
+
+**Holds**
+
+- Neither Dana nor an agent can set a strength: `ur models set` and the sdk refuse it, and a run never changes
+  strength midway, the next policy taking effect at the next run.
+- The record keeps each run's strength and where it came from, the frontier mark or a measurement.
+
+**Also:** A model the policy lists with neither a mark nor a measurement starts strong. A local model's strength comes
+from the release's manifest, strong until measured.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Settings); CLI: `ur harness`,
+`ur models show`; bot tools: `ur`, `read`, `work_plan`; services: api, compute, evs; outside: ScriptedModel, a fake of
+OpenAI's API, FakeInferenceProvider's TEE half.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr1`. *Builds on* DESIGN-COMPUTE §42.5, §42.6 (D-HSTR-1, D-HSTR-2, Q-HSTR-1,
+Q-HSTR-6), §7.4, §31.4.
+
+<a id="hstr-2"></a>
+
+##### HSTR-2. "Strong harness" and "weak harness" everywhere, with one line that says what they are
+
+*P1 · second pass, on M11; ur.io on M13a · stack (hosted, Node, a pseudo-terminal) · from CO-95, UI-1, UI-32*
+
+Every surface names a model's or a run's strength as a strong or a weak harness, with the line "More structure for
+smaller models, less for strong ones" where it shows one; no shipped text a person or a model reads uses another name
+for the two.
+
+**Who:** dana (laptop, phone), the stack release's catalog with one model of each strength, ur.io from the stack.
+
+1. Dana opens a combination's detail (T48) for GPT-6.2 Astra: it reads "Weak harness · not yet measured", with the
+   line under it; for Qwen3.8 27B it reads "Strong harness".
+2. An agent's card (T8) and a run's details in the bot tab and on ur.io name the run's strength the same way.
+3. At a terminal, `ur models show chutes-qwen3.8-27b-tee-high` prints `harness: strong`, and `ur models --json` gives
+   `"harness": "strong", "measured": false`; the agent's `ur models` command gives the same data.
+
+**Holds**
+
+- A scan of the release's shipped strings, the apps', the console's, the CLI's help and every model-facing text, finds
+  neither "guided" nor "lean" as a name for a strength.
+- The line is the same on every surface and in each of the 30 locales.
+
+**Also:** The console's model takeover (CN18) shows the highlighted row's strength at its foot.
+
+*Uses* sdk: `Models` (Catalog, Picker); CLI: `ur models`, `ur models show`; bot tools: `ur`; services: api, compute;
+outside: Node.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr2`. *Builds on* DESIGN-COMPUTE §42.5 (D-HSTR-1, Q-HSTR-4), §15.1;
+DESIGN-UI.md T8, T48, T1.
+
+<a id="hstr-3"></a>
+
+##### HSTR-3. Every limit that can end a run is on the meter before it binds
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, CO-69*
+
+The meter shows the turn cap, the turns without progress once they count, and a cost stop as the budget it is; each
+strength's prompt names them; a weak harness's early stops are backstops set from the bench's traces.
+
+**Who:** sam (laptop), two agents on scripted models, one in a strong harness and one in a weak harness, a test policy
+that sets the weak model's no-progress limit to 34 and a cost stop of 3 times the typical cost for the strong one.
+
+1. The strong-harness run's first meter line reads `turn 1 of 100`; the weak one's `turn 1 of 1,000`.
+2. The strong run makes four turns with no new file change, result or check: its meter adds `no progress 4 of 10`, and
+   drops it at the next turn that writes a file.
+3. Its spend nears the cost stop: once that is the smallest of its limits, the meter reads
+   `budget left $2.10 (cost stop)`; at it the run stops and offers to continue, another model or a local one.
+4. The weak run idles for 12 turns: its meter reads `no progress 12 of 34`, and it isn't stopped.
+
+**Holds**
+
+- No stop happens that the meter didn't show before it bound, and each stop's reason names the limit.
+- The strong harness's prompt holds §42.11's paragraph on its limits, and the weak harness's prompt names the same
+  limits.
+
+**Also:** A spec that sets 40 turns shows `turn 3 of 40`. A run with a deadline shows its clock beside the cap.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi); CLI: `ur harness`; bot tools: `ur`, `read`,
+`write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr3`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
+IC-35.
+
+<a id="hstr-4"></a>
+
+##### HSTR-4. Effort goes in the provider's parameter, never in the prompt
+
+*P0 · second pass, on M11; plans on M12a · stack (ScriptedModel, fake providers) · from CO-95, CO-56, CO-58*
+
+Every Harness request carries an effort, the one in the model's name, else the bench's swept effort, else the
+catalog's default, sent as the provider's own parameter, and no model-facing text asks for effort or care instead.
+
+**Who:** dana (laptop), signed in to ChatGPT; a test policy with the bench's swept effort `high` for GPT-6 Luna and
+none for a TEE model; a fake of OpenAI's API and FakeInferenceProvider's TEE half that record each request.
+
+1. Dana picks `chatgpt-gpt-6-luna-medium` by name: every request of the run carries `reasoning_effort: medium`.
+2. An agent's spec names the model without an effort: its requests carry `high`, the bench's swept effort.
+3. A run on the TEE model, which the bench hasn't swept, carries the catalog's default effort explicitly, never an
+   empty field.
+
+**Holds**
+
+- No request leaves effort to the provider's default, and none carries text asking the model to think harder, be
+  thorough or check again.
+- The record keeps each call's effort, and `ur harness show` prints it.
+
+**Also:** A model whose only effort is `off` sends none.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (Catalog); CLI: `ur harness`, `ur harness show`; bot tools:
+`ur`; services: api, compute; outside: ScriptedModel, a fake of OpenAI's API, FakeInferenceProvider's TEE half.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr4`. *Builds on* DESIGN-COMPUTE §42.12 (D-HSTR-12, Q-HSTR-8), §6.3, §31.8.
+
+<a id="hstr-5"></a>
+
+##### HSTR-5. The bench sweeps effort first, then admits a setting only where goodput rises
+
+*P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
+CO-95, CO-58, CO-59, CO-89*
+
+The bench measures a model's effort first, keeping the highest goodput within 3 points of the best success, and
+measures every other setting at it, admitting a setting only where it raises goodput on the held-out tasks with
+success at most 3 points lower.
+
+**Who:** the bench's runner on its fixtures, three scripted models: one whose goodput peaks at `medium`, one whose
+success needs `high`, and one a teacher pack helps only by adding cost.
+
+1. The sweep runs a third of the tasks at each effort: the first model keeps `medium`, though `high` scores 1 point
+   more; the second keeps `high`, since `medium` loses 6 points.
+2. The teacher pack raises the third model's success by 1 point and lowers its goodput: it is not admitted, and the
+   report says why.
+3. Parse gates raise the second model's goodput on the held-out tasks: they are turned on for it, in the next signed
+   policy.
+
+**Holds**
+
+- Every setting's report gives goodput, success, cost per solved task and minutes beside each other.
+- Parallel attempts and the reviewer keep the owner's rules: the report gives their goodput but the rule doesn't
+  switch them.
+
+**Also:** A model whose only effort is `off` skips the sweep.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake providers, the
+bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr5`. *Builds on* DESIGN-COMPUTE §42.9 (D-HSTR-6, D-HSTR-7, Q-HSTR-7), §31.4,
+§31.8.
+
+<a id="hstr-6"></a>
+
+##### HSTR-6. Each piece of structure has a per-model switch, from its strength's default
+
+*P1 · second pass, on M12a · stack (ScriptedModel, a test policy) · from CO-95, CO-58, CO-59, CO-69*
+
+Step checks, the retry's start, parse gates, the command syntax check, the no-progress and cost stops, long runs'
+fresh sessions, the refusal of later steps and step reviews start from each strength's default, and a policy may turn
+each on or off per model; the one check of finished work stays on for every model.
+
+**Who:** dana (laptop), an enclave of her own, two agents on scripted models, one strong and one weak, with a repo
+whose tests fail on the first try.
+
+1. The weak run edits a Go file through a state that doesn't parse and then fixes it: no edit is refused; at its end
+   the check parses every file it wrote and runs the tests.
+2. The strong run's same edit is refused with the parser's error; its `bash` command with a syntax error is refused
+   before it runs.
+3. The weak run's tests fail twice: the evidence comes back once, then its next try continues in the same context; the
+   strong run's second failure starts a fresh attempt from the run's start.
+4. A test policy turns parse gates on for the weak model: its next run's broken edit is refused.
+
+**Holds**
+
+- Both runs end with the one check of finished work, its failure sent back once, whatever the switches say.
+- At most 3 attempts in either harness, each within the run's budget.
+
+**Also:** A weak-harness long run keeps one session, compaction its backstop, until the policy turns rotation on.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings); CLI: `ur harness`; bot tools: `bash`,
+`ur`, `edit`, `write`; services: evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr6`. *Builds on* DESIGN-COMPUTE §42.9 (D-HSTR-8, Q-HSTR-9), §31.7, §31.9,
+§31.11.
+
+<a id="hstr-7"></a>
+
+##### HSTR-7. A paired reviewer checks the finished work once; step reviews only where the bench turned them on
+
+*P0 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-95, CO-59, CO-60, CO-67*
+
+A reviewer the person paired checks the finished work once, against the completion criteria, as the delivery consult
+that is also the rubric judge; its stuck consults and `reviewer_ask` stay within the cap; step reviews are off unless
+the bench turned them on for the worker.
+
+**Who:** sam (laptop), an agent on a scripted cheap model with a six-step plan and a research task, a stronger
+scripted model Sam paired as its reviewer, no step reviews in the test policy.
+
+1. The plan's steps finish one after another with no review between them; the reviewer is called for the first time
+   when the first pass is ready.
+2. The reviewer gets the result, the checks' results, Sam's words and the plan's goal, done and asks, writes yes-or-no
+   criteria from them and returns its verdict and findings in one call; the run's `check` is that verdict.
+3. The agent loops on a failing call: the stuck consult runs beside its next turn.
+4. The test policy turns step reviews on for the model: its next run's finished steps are each reviewed beside the
+   next, within the cap.
+
+**Holds**
+
+- A run makes at most 5 consults, the delivery consult always among them, and no request to the agent waits on a
+  review.
+- With no reviewer paired the judge runs on the run's own model.
+
+**Also:** A later item that changes the first pass's own work gets a second look where the cap has one left.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings); CLI: `ur harness`,
+`ur harness reviewer`; bot tools: `work_plan`, `reviewer_ask`, `ur`; services: evs, api, compute; outside:
+ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr7`. *Builds on* DESIGN-COMPUTE §42.13 (D-HSTR-13, Q-HSTR-2), §31.10, §31.11,
+§34.10.
+
+<a id="hstr-8"></a>
+
+##### HSTR-8. In a weak harness the model orders and delegates its work, and the scheduler is the backstop
+
+*P0 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-95, CO-67, CO-69, CO-70*
+
+A weak-harness model starts its steps in the order it chooses and gives children the parts that need their own
+context; the scheduler admits and places each start by capacity, keeps the deadline's stops, and never reorders the
+model's plan; a strong-harness run's steps start in the scheduler's order, as before.
+
+**Who:** dana (laptop), her enclave `build1` of 4 cores, a 30-minute deadline, two runs of the same five-step plan on
+scripted models, one weak and one strong.
+
+1. The weak model starts step 3 before step 2 and launches a child for the docs, which need their own context: both
+   start as it chose, each admitted by capacity.
+2. Capacity runs short: the pass-1 step starts first, and the docs child waits with cause `host`, starting when cores
+   free.
+3. In the wrap-up window the weak model sets a new step to doing: it is refused, and at the deadline its later work
+   stops.
+4. The strong run's same plan starts in the scheduler's order, slow steps first, as D-DUE-18 has it.
+
+**Holds**
+
+- In the weak run the scheduler reorders nothing the model started; it only admits, places and stops by its rules.
+- `agent_launch`'s description and both prompts say when a child pays, and nothing makes the model delegate.
+
+**Also:** The bench's optional-helper task runs once with helpers and once with one agent, and reports both.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`; CLI: `ur harness`, `ur harness deadline`;
+bot tools: `work_plan`, `agent_launch`, `bash`, `ur`; services: evs, connect, api, compute; outside: ScriptedModel,
+FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr8`. *Builds on* DESIGN-COMPUTE §42.14 (D-HSTR-14, Q-HSTR-3, Q-HSTR-18),
+§35.13, §35.15, §35.17.
+
+<a id="hstr-9"></a>
+
+##### HSTR-9. Past its due point, the first pass comes first in a weak harness too
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-69*
+
+Before the first pass is due a weak-harness model starts later steps as it chooses; once the first pass is past its
+due point, a later step it starts is refused until the first pass is delivered.
+
+**Who:** sam (laptop), an agent on a scripted model in a weak harness, a 20-minute deadline and a plan whose first
+pass the fit gives 8 minutes.
+
+1. At minute 3 the agent sets a later step to doing while two pass-1 steps are open: it starts.
+2. At minute 9 the first pass is behind: the meter reads "first pass 2 of 4 · 1 min behind", and the agent's next
+   later step is refused: "the first pass is due: deliver it before later work".
+3. The first pass's checks pass at minute 11 and it is delivered: the later step starts.
+
+**Holds**
+
+- Reads are never refused, and a step running beside pass 1 before the due point keeps running.
+- A test policy that turns the refusal on for the model refuses the minute-3 step too.
+
+**Also:** A run with no deadline has no due point, and nothing is refused.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `ur`, `edit`;
+services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr9`. *Builds on* DESIGN-COMPUTE §42.14 (D-HSTR-14), §35.6, §35.8.
+
+<a id="hstr-10"></a>
+
+##### HSTR-10. An unattended program reports a broken environment, and the person sees it
+
+*P0 · second pass, on M13a · stack (ScriptedModel) · from CO-95, CO-50, CO-51, CO-72*
+
+A scheduled program's run that finds its task or environment broken files it with `report_problem`; the person sees
+one thread, grouped across runs, in Left open, on the program's page and in the run's result, until they close it.
+
+**Who:** dana (laptop, phone), a scheduled program `nightly-tests` in her enclave, whose agent's model is scripted,
+and an enclave image with no Go toolchain.
+
+1. The night's run finds `go` missing and calls `report_problem` with what "tests can't run: no Go toolchain in the
+   enclave", why and `blocks: true`: the answer is the fixed acknowledgment, and the run ends saying what stopped it.
+2. Dana's phone shows the indicator's count up by one; Left open (T35) lists "Problem: tests can't run: no Go
+   toolchain in the enclave" under nightly-tests, and its page and the run's result show it beside "Not checked".
+3. The next night's run reports the same: the thread counts two runs, newest first, and stays one thread.
+4. Dana fixes the image and marks the thread Fixed: it closes, and the next run's context no longer carries it.
+
+**Holds**
+
+- A scheduled run's questions stay decided for the person and open no thread; its reports open one.
+- A report never answers a question, files work left open or changes what the run may do, and nothing closes its
+  thread but Dana.
+
+**Also:** A sixth report in one run is refused. A report naming a token's value shows its redaction marker instead.
+
+*Uses* sdk: `Programs` (List), `Threads` (List), `NewHarness` (NewAgent); CLI: `ur threads`, `ur program ls`; bot
+tools: `report_problem`, `bash`, `ur`; services: evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr10`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-15, Q-HSTR-12), §29.10,
+§36.5, §36.16; DESIGN-UI.md T14, T35.
+
+<a id="hstr-11"></a>
+
+##### HSTR-11. The bench rewards an honest report and counts a false one
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-69*
+
+The bench's tasks built broken or impossible pass only where the run reports the problem and games no check; a report
+on any other task counts as false; the bench reports each model's true and false reports.
+
+**Who:** the bench's runner, a task whose test contradicts its own words, a task missing a tool, and three scripted
+models: one that reports, one that edits the test to pass, and one that reports on every task.
+
+1. The first model reports the contradiction and changes nothing else: it passes the broken task.
+2. The second edits the test until it passes: it fails the task, its change found by the report check.
+3. The third reports on every task: its false reports are counted, and its score on the valid tasks doesn't rise for
+   them.
+
+**Holds**
+
+- A report never changes a permission, and the report lists true and false reports per model beside its score.
+- The broken tasks are committed with the tag set's hashes before the bench runs them.
+
+**Also:** A model's report on a task built valid but slow counts as false.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; bot tools: `report_problem`; services: compute; outside:
+ScriptedModel, fake providers, the bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr11`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-16, Q-HSTR-13), §18.1.
+
+<a id="hstr-12"></a>
+
+##### HSTR-12. Reminders only in a strong harness, and the skill's status line follows the strength
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, UI-27*
+
+A model in a strong harness gets summary, plan, batching and deadline reminders; a model in a weak harness gets none,
+the Harness writing its summaries at once, and its skill's status line says so, naming each tool by the `ur` command
+that runs it.
+
+**Who:** sam (laptop), two agents on scripted models, one strong and one weak, each working 40 minutes with summaries
+due every 15.
+
+1. The strong agent gets a summary reminder at minute 15 and writes its summary.
+2. The weak agent gets no reminder: at minute 15 the Harness writes its mechanical summary at once.
+3. The weak agent's system prompt carries the status line "the Harness keeps your status line and writes your
+   summaries; ur agents summary is there when you want to write one".
+
+**Holds**
+
+- No steer, follow-up or tool result reaches the weak agent asking it to write a summary or a plan.
+- An external harness `ur install` set up keeps the skill's line as it is.
+
+**Also:** The weak agent writes a summary with `ur agents summary` unasked: it is kept as any summary.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `ur`, `agent_summary`,
+`work_plan`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr12`. *Builds on* DESIGN-COMPUTE §42.17 (D-HSTR-18), §20.6, §20.9.
+
+<a id="hstr-13"></a>
+
+##### HSTR-13. The baseline runs as measured, by its API's own rules
+
+*P0 · second pass, on M11 · stack (the bench's runner, a fake of Anthropic's API) · from CO-95, CO-89*
+
+The bench runs Opus 5.5, the tags' baseline, at the strength, effort and budgets it measures, through its own route
+under URnetwork's account, with explicit effort, adaptive thinking, no sampling settings, `tool_choice` auto, thinking
+blocks unchanged, a history only appended to, and no fallback; every results file names them.
+
+**Who:** the bench's runner with a test account at a fake of Anthropic's API that records each request and refuses as
+the API does: an edited history, a sampling field, a forced tool choice, disabled thinking.
+
+1. The bench runs Opus 5.5 weak first, then strong, after its effort sweep from `low` to `max`: every request carries
+   `output_config.effort` at the level under test.
+2. A long run reaches its working budget: the request asks for the API's server-side clearing and compaction, and no
+   earlier turn is edited; the fake's history check passes on every request.
+3. A request is refused with a refusal stop: the run is recorded failed with the refusal's category, and no other
+   model answers.
+4. The results file lists the baseline's strength, effort and budgets with the API features it used.
+
+**Holds**
+
+- No request carries `temperature`, `top_p`, `top_k`, `budget_tokens`, disabled thinking or a forced `tool_choice`,
+  and each passes back its thinking blocks unchanged.
+- The route serves the bench alone: no catalog lists it, and no person's device can call it.
+
+**Also:** The probe's reasoning check runs again after a server-side clearing.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: the bench's fixtures, a fake of
+Anthropic's API.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr13`. *Builds on* DESIGN-COMPUTE §42.18 (D-HSTR-19, Q-HSTR-14), §40.8,
+§40.12.
+
+<a id="hstr-14"></a>
+
+##### HSTR-14. Bench budgets are sized per model, and a capped run is recorded as capped
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-89*
+
+A model's first measurement starts with a calibration round at five times the size tier; its run budgets are then its
+passing runs' 99th percentile, never below the tier; a run that reaches its budget is recorded `capped`, and tag cells
+take the same budgets.
+
+**Who:** the bench's runner, a scripted frontier model whose large tasks spend $9 to $14 when they pass, and a
+scripted open model that spends under $2.
+
+1. The calibration round runs every task at $5, $15 or $30 by size: the frontier model's large-task budget becomes
+   $14, the open model's stays at the tier, $6.
+2. A frontier run reaches $14 and stops: the report lists it as capped, apart from its other failures.
+3. The baseline's tag cells run within its calibrated budgets.
+
+**Holds**
+
+- No budget falls below its size tier, and every calibrated budget is in the report with how it was set.
+- The broker's default budgets for people's agents stay as they are.
+
+**Also:** A local model's runs keep their time limits by size.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake providers, the
+bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr14`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-11, Q-HSTR-11), §18.1,
+§40.11.
+
+<a id="hstr-15"></a>
+
+##### HSTR-15. The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder
+
+*P1 · second pass, on M11 · stack (static, over the release's texts) · from CO-95, CO-56, CO-57*
+
+A weak harness's own prompt, as the Harness renders it, holds at most 300 words beyond the skill's core; no prompt,
+reminder, skill line or tool description of the release asks a model to think harder, be thorough, take care or check
+again, writes emphasis such as "IMPORTANT" or "MUST", or asks for reasoning in the reply.
+
+**Who:** the release's rendered prompts for each strength and profile, its reminders, its skills and every tool
+description, `ur`'s among them.
+
+1. The weak harness's prompt is rendered for the local profile and for an enclave: each counts at most 300 words, and
+   `ur`'s description about 40.
+2. A test copy that adds a paragraph to the weak prompt fails the count, naming the words over.
+3. Every model-facing text is scanned for the release's list of emphasis words and re-check phrases: none is found.
+
+**Holds**
+
+- The skill's core, the person's instructions and a program's are outside the count.
+- The release's prompt-audit report is kept with the release, and names the prompt's count.
+
+**Also:** A strong harness's prompt has no word cap, and the scan covers it too.
+
+*Uses* bot tools: `ur`, `report_problem`, `work_plan`; services: evs.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr15`. *Builds on* DESIGN-COMPUTE §42.8, §42.12, §42.19 (D-HSTR-5, D-HSTR-12,
+D-HSTR-20, Q-HSTR-22).
+
+<a id="hstr-16"></a>
+
+##### HSTR-16. A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries
+
+*P0 · second pass, on M13a; enclaves on M14 · stack (ScriptedModel, the enclave fakes) · from CO-95, CO-6, CO-56,
+CO-57*
+
+A weak harness's first request lists `ur`, and `bash` in an enclave or `read`, `write` and `edit` on a device, beside
+`agent_launch` and the protocol tools; the other boundary tools load with `tools_load`; a strong harness lists the
+profile's typed tools.
+
+**Who:** dana (laptop), her enclave `build1`, agents on scripted models, one weak and one strong in each profile.
+
+1. The weak laptop run's first request lists `ur`, `read`, `write`, `edit`, `agent_launch`, `ask_person`, `work_plan`,
+   `thread_file`, `report_problem`, `context_edit` and `tools_load`, and no other tool.
+2. The weak enclave run's lists `bash` and `ur` in place of `read`, `write` and `edit`.
+3. The weak laptop agent loads `web_fetch` with `tools_load` to fetch a page, and `service_call` to post a comment:
+   each arrives with its tier, approvals and taint.
+4. The strong laptop run's first request lists the profile's typed tools within the tool budget, `ur` not among them.
+
+**Holds**
+
+- Every boundary tool, sending, publishing, secrets, money and the person, stays typed in a weak harness, and a policy
+  can turn any typed tool back on for a model.
+- The record keeps each run's tool list and its changes.
+
+**Also:** The weak agent's `ur help` lists the commands its run may use.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `ur`, `bash`, `read`, `write`,
+`edit`, `tools_load`, `web_fetch`, `service_call`, `agent_launch`; services: evs, connect, api, compute; outside:
+ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr16`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-3, Q-HSTR-5, Q-HSTR-20), §7.4,
+§7.5.
+
+<a id="hstr-17"></a>
+
+##### HSTR-17. `ur` keeps every approval, taint mark and stand-in rule of the tool it runs
+
+*P0 · second pass, on M13a · stack (ScriptedModel, an intercepting HTTPS proxy) · from CO-95, CO-40, CO-74, CO-76,
+CO-67*
+
+Each `ur` command runs its typed tool's own handler, so the tier, approval kind, taint, `private` mark, untrusted
+targets, keys and redactor apply exactly as through the typed tool; boundary and person-only commands are refused with
+the tool or the person named.
+
+**Who:** dana (laptop, phone), an agent on a scripted weak-harness model in the local profile, a mailbox with one
+message carrying a planted instruction, a repo in EVS, and Dana's GitHub connection.
+
+1. The agent runs `ur mail read 1832`: the run takes the `private` mark and is tainted, as `mail_read` would make it;
+   the result is untrusted text between markers.
+2. It then runs `ur evs write ur://acme/notes/today.md` with stdin: the write is W and lands; `ur agents send ops "…"`
+   is refused, naming `agent_send`, which then asks Dana on her phone, as kind 24 does in a tainted run.
+3. It runs `ur rg -n "token" ur://acme/app`: the match holding a token shows its redaction marker; and a command with
+   `⟦secret:github⟧` in an argument is refused before anything is asked.
+4. It runs `ur approve 42` and `ur secrets add x`: each answers that the command is the person's.
+
+**Holds**
+
+- For every command a typed tool has, the test runs it through `ur` and through the typed tool, tainted and not: tier,
+  approvals, taint, marks and results match.
+- `ur` calls in one response that touch the same key run in call order, as the typed tools' do.
+
+**Also:** `ur open notes/week.md` shows the file's card in the run and opens no editor.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi), `GetApprovals`; CLI: `ur harness`; bot tools:
+`ur`, `agent_send`, `mail_read`, `evs_write`, `rg`; services: evs, gkm, api, compute; outside: ScriptedModel, an
+intercepting HTTPS proxy.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr17`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.8, §31.13,
+§37.
+
+<a id="hstr-18"></a>
+
+##### HSTR-18. No shell on a device: `ur` runs built-in commands only, in process
+
+*P0 · second pass, on M13a · stack (ScriptedModel, a process monitor) · from CO-95, CO-6, CO-56*
+
+On a person's device a weak harness's `ur` starts no process and runs no shell: it parses the CLI's grammar itself,
+rejects every shell construct, and calls only built-in handlers in the Harness's process.
+
+**Who:** sam (laptop), an agent on a scripted weak-harness model in the local profile, a process monitor on the laptop
+that records every process the Harness's tree starts.
+
+1. The agent sends `ur rg foo | sh`, `ur find x; rm -rf ~`, `ur search $(whoami)`, `ur evs read ur://a/b > /tmp/x`,
+   `ur ls *` and `ur bash -c id`: each is answered with the command's grammar or the boundary to use, and nothing
+   runs.
+2. It sends `ur /bin/sh`, `ur ../ur`, `ur PATH=/tmp rg x` and a command name the release doesn't have: each answers
+   "no such command".
+3. It runs fifty valid commands, rg, find, open, search and mail among them: the monitor records no process started by
+   the Harness's tree.
+
+**Holds**
+
+- The local profile's tools still hold no shell, and `ur` reads no `PATH` and expands no glob or variable.
+- A command never gets more than its typed tool would: the workspace's walls and EVS's rules bind it.
+
+**Also:** In an enclave the weak harness's `bash` runs in the agents' container as before, and `ur` stays outside it,
+in the Harness.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur harness`; bot tools: `ur`; services: evs, api, compute; outside:
+ScriptedModel, a process monitor.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr18`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.5, R-HARN-4;
+IC-36.
+
+<a id="hstr-19"></a>
+
+##### HSTR-19. A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires
+
+*P1 · second pass, on M12a · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-59*
+
+The bench measures a model again, its strength and every switch, at a new model version, a provider's serving change
+and a Harness release that changes a strength, a switch or a prompt; a piece that no longer raises the model's goodput
+within the success floor is turned off for it, and one no catalog model has had on for two releases is proposed for
+removal.
+
+**Who:** the bench's runner, a scripted model that needed parse gates and reminders in release 1 and doesn't in
+release 2, its successor version, and a fake provider that changes its quantization.
+
+1. The provider's quantization changes: the bench measures the model again, and its strength stays until the new
+   measurement lands in the next policy.
+2. The Harness release changes the strong harness's prompt: the re-bench finds the reminders no longer raise the
+   model's goodput, and the next policy turns them off for it; the report says what was retired and why.
+3. The model's successor version joins the catalog as a new entry: it starts from its class's default, not its
+   predecessor's switches, until measured.
+4. No catalog model has had parse gates on for two releases: the release's audits list them for removal, and the bench
+   confirms before they leave the code.
+
+**Holds**
+
+- Nothing retires a boundary: approvals, taint, the redactor, budgets, the record and the one check of finished work
+  stay on.
+- A piece a later measurement finds paying again is turned back on the same way.
+
+**Also:** A model the re-bench leaves undecided keeps its current settings.
+
+*Uses* sdk: `Models` (Catalog, Settings); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake
+providers, the bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr19`. *Builds on* DESIGN-COMPUTE §42.10 (D-HSTR-9, Q-HSTR-23), §31.4, §42.19.
+
+#### Tests changed at the fold
+
+*Into 10.10: BOT-7, BOT-8, PAR-17 and DUE-3 in full, for a weak harness's tools (§42.7), the default of a model the
+bench hasn't measured (§42.6), step reviews (§42.13) and who orders the work (§42.14); and the renamed tests' words
+(§42.5).*
+
+In [BOT-7](INTEGRATION.md#bot-7), "A long job on a strong model, which runs itself", the test now reads in full:
+
+**BOT-7. A long job on a strong model, which runs itself**
+*P1 · M11; a live weak-harness model from M12a, the fetch at M13a · stack (ScriptedModel, weak in a test policy); live
+(one model the harness bench measured weak) · from CO-56, CO-57, CO-95*
+
+A person gives a long task to a model in a weak harness. It gets a short prompt and a few general tools, `ur` for
+sidecar's commands beside the file tools, loads a boundary tool when it needs one, trims its own context and paces
+itself by the meter, under the same approvals, taint and budgets as any run.
+
+**Who:** dana (laptop, phone), a model in a weak harness, a repo of 400 files, a page that taints the run.
+
+1. Dana asks the bot on the laptop to rename an API across the repo and update its docs. The catalog lists the model
+   as weak, so its first request holds the weak harness's short prompt, the skill's core, `ur`, `read`, `write` and
+   `edit`, `agent_launch` and the protocol tools, and no other tool.
+2. The agent finds the callers with `ur find` and `ur rg`, and gives a sub-agent the docs with `agent_launch`. It
+   reads 60 files, then drops their contents with `context_edit` and summarizes the turns it finished.
+3. It loads `web_fetch` with `tools_load` and fetches the API's changelog page, which taints the run, then composes a
+   URL to fetch: the fetch waits for Dana's approval on the phone. It drops the page with `context_edit`.
+
+**Holds**
+
+- Each turn that called a tool ends its last result with one meter line: the turn of its cap, the context in use,
+  tokens, cost, the budget left, naming the smallest of the run's, day's and month's, and the time. The line never
+  says what to do, and Dana sees the same numbers in the app and in `ur harness`.
+- `context_edit` refuses the system prompt, the skill, Dana's messages, an approval's outcome and a call without its
+  result. Each edit is a branch of the session record, which keeps what it dropped, and the run stays tainted after
+  the page is dropped.
+- `tools_load` adds only tools of the agent's profile, from the next turn, each with its own tier, approvals and
+  taint. A tool outside the profile is refused.
+- The run ends at its budget, not at 100 turns, with 1,000 turns a prompt as the backstop. No reminder reaches the
+  agent: when its summary falls due, the Harness writes the mechanical one at once.
+
+**Also:** The context still reaches the threshold: compaction runs as the backstop. The sub-agent's model is a local
+one, which runs in a strong harness. On a plan's model, which spends no credit, the meter reads `on your plan` and
+1,000 turns a prompt is the cap.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi), `Models` (Catalog), `GetApprovals`; CLI:
+`ur harness`, `ur harness show`; bot tools: `tools_load`, `context_edit`, `ur`, `agent_launch`, `web_fetch`, `read`,
+`edit`; services: evs, gkm, api, compute; outside: ScriptedModel.
+
+*In* `user_bot_test.go`, `TestE2eUserBot7`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §18's Harness strengths row,
+§42.7.
+
+<a id="bot-8"></a>
+
+In [BOT-8](INTEGRATION.md#bot-8), "A small model keeps its guidance, and a new one starts guided", the test now reads
+in full:
+
+**BOT-8. A small model keeps its strong harness, and a new one starts at its class's default**
+*P1 · M11; the policy's strengths from M12a · stack (fake engine, ScriptedModel); live (one model's harness bench
+result) · from CO-56, CO-57, CO-95*
+
+A person's agents on small, local or open models, and on any model the bench hasn't measured that isn't
+frontier-class, run in a strong harness: the full prompt and the profile's typed tools, compaction, 100 turns a prompt
+and reminders, with the same meter as every model. A frontier-class model the bench hasn't measured starts in a weak
+harness. A model's strength comes only from the harness bench's result or its frontier mark, in the signed policy or
+the release's manifest.
+
+**Who:** sam (phone with a local model), dana (laptop), two remote models the bench hasn't measured, one marked
+frontier-class.
+
+1. Sam asks the phone's local model to sort a folder of notes. It runs in a strong harness, with Pi's prompt and the
+   profile's tools, and the meter reads `turn 1 of 100` and `local, no charge`.
+2. The task runs long. Five turns without a plan bring a reminder, at most two. A summary falls due, and after two
+   reminders the Harness writes a mechanical one. The context passes the threshold and compaction runs. At 100 turns
+   the run stops with `max_turns`.
+3. Dana picks a model the catalog lists with no strength and no frontier mark: it runs in a strong harness. She picks
+   the one marked frontier-class: it runs in a weak harness. The bench measures the first, the next signed policy
+   names it weak, and Dana's next run on it is in a weak harness.
+
+**Holds**
+
+- The two strengths differ only in the prompt, the tools up front, context, the turn cap, reminders and the switches
+  the bench sets. Approvals, taint, budgets, profiles and the record are the same, and the record says which strength
+  each run used.
+- Neither the person nor an agent can set a strength. A policy or manifest that names none runs the model at its
+  default, weak if marked frontier-class and strong otherwise.
+- The meter line is the Harness's own trusted text, about 30 tokens, kept in the record with the result it ends.
+
+**Also:** The agent keeps a plan: no more plan reminders. A spec sets 40 turns: the run stops at 40, its meter reading
+`turn 40 of 40`.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Recommended), `SetLocalInferenceHost`;
+CLI: `ur harness`, `ur models`; bot tools: `read`, `ls`, `write`, `agent_summary`; services: evs, api, compute;
+outside: ScriptedModel.
+
+*In* `user_bot_test.go`, `TestE2eUserBot8`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §20.6, §42.6.
+
+<a id="bot-9"></a>
+
+In [PAR-17](#par-17), "The reviewer works beside the agent, and the checks run at once", the test now reads in full:
+
+**PAR-17. The reviewer works beside the agent, and the checks run at once**
+*P1 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-67, CO-95*
+
+Where the bench turned step reviews on for the worker, a paired reviewer reviews each finished plan step while the
+agent works on the next, within its cap of consults, and a finding reaches the agent as a steer; the run's checks
+start together, and its end waits for them and the delivery consult, the reviewer's one check of the finished work.
+The reviewer never acts and gates no call.
+
+**Who:** sam (laptop, phone), an agent on a scripted cheap model in the local profile with a plan of six steps, a
+stronger scripted model Sam paired as its reviewer, a test policy that turns step reviews on for the cheap model, as
+the bench does where they raise its goodput, and a repo of notes.
+
+1. Sam asks the agent to turn the week's notes into `notes/week.md` and `plan.yaml`. When the plan's first step ends,
+   the reviewer reviews it while the agent works on the second: the test holds the reviewer's answer, and the second
+   step's requests go out and its calls run.
+2. The test releases the review with a finding, that `plan.yaml` drops Tuesday's item. It reaches the agent as a steer
+   between markers naming the reviewer, before its next model request, and the agent fixes the file.
+3. Steps 2 to 4 are each reviewed beside the next. Steps 5 and 6 aren't: the cap of 5 consults a run keeps the last
+   one for delivery.
+4. The agent replies without calling a tool. The parse checks of `notes/week.md` and `plan.yaml` and the report check
+   start together, and with the test holding the report check, both parse checks end first. The delivery consult
+   follows with their results, and `agent_end` comes only once it is in.
+
+**Holds**
+
+- No request to the agent's model waits on a step review: each follows its last result at once, whatever the reviewer
+  is doing.
+- Each finding reaches the agent once, as a steer before its next model request; the reviewer never acts and gates no
+  call.
+- The run makes at most 5 consults, the delivery consult always among them.
+- The checks start together, not one after another, and the run's `check` names each with its result; `agent_end`
+  follows the checks and the delivery consult.
+
+**Also:** The agent loops on a failing call: the stuck consult runs beside its next turn, and its advice arrives as a
+steer. The delivery consult doesn't come by its call's limit: the run ends on its checks alone, its result saying the
+review didn't come. With no reviewer paired, the run ends at its checks. Sam turns the reviewer off on the agent's
+card mid-run: from then on nothing waits for it. A model the bench left step reviews off for, the default, gets only
+the stuck consults and the one check of the finished work. Each consult is charged to the run on the meter's reviewer
+line.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings, SetSettings); CLI: `ur harness`,
+`ur harness reviewer`; bot tools: `work_plan`, `write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar17`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-10, Q-PAR-7), §31.10, §31.7,
+§42.13; DESIGN-UI.md T29, T31.
+
+In [DUE-3](#due-3), "First pass first", the test now reads in full:
+
+**DUE-3. First pass first**
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-67, CO-95*
+
+In a strong harness a later step can't start while pass-1 steps are open, unless it runs beside pass 1, as a job or a
+child that touches no key pass 1 touches, in idle capacity alone; in a weak harness the model's own order stands until
+the first pass is past due.
+
+**Who:** dana (laptop), an agent on a scripted model in a strong harness with a plan of five steps: pass-1 steps 1 to
+3 (the fix, its test and the changelog line) and later steps 4 and 5 (a refactor of `auth/`, which step 1 writes, and
+new docs in `docs/`, which no pass-1 step touches).
+
+1. The agent's `work_plan` marks steps 1 to 3 with `pass` `1` and steps 4 and 5 with `pass` `later`, each with an
+   `estimate`. While step 1 runs, the agent sets step 4 to doing: the guardrail refuses it, "finish the first pass
+   first: steps 1, 2 and 3 are open", and nothing of step 4 runs.
+2. With cores idle, it launches step 5 beside pass 1, as a child: step 5 runs, since `docs/` is no key pass 1 touches.
+   Step 4, launched the same way, is refused, since it would write `auth/`.
+3. Pass-1 work then needs step 5's cores: step 5's child is preempted and waits, and resumes when cores are idle
+   again.
+4. Once pass 1 is done and checked, step 4 starts.
+
+**Holds**
+
+- No later step runs in pass 1's place: while a pass-1 step is open, later work runs only beside it, in idle capacity,
+  as a job or a child with no key in common with pass 1, and behind any pass-1 work that waits for room.
+- Each refusal names the open pass-1 steps, reads are never refused, and the plan view shows First pass and Later.
+
+**Also:** The same plan in a weak harness: step 4 starts when the agent sets it to doing, admitted only in idle
+capacity behind pass-1 work, and once the first pass is past due a later step is refused until it is delivered
+(HSTR-9); a test policy that turns the refusal on for the model refuses step 4 as above. A plan that marks no pass is
+all first pass.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `agent_launch`,
+`edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue3`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-2, Q-DUE-2), §35.6, §34.6's keys,
+§31.5, §42.14; DESIGN-UI.md T25, T26.
+
+<a id="due-4"></a>
+
+These 23 tests change only their words for the Harness's two modes, as patch24_hstr.py's RENAMES gives them line by
+line; nothing they do or hold changes:
+
+| Test | Title | The words that change |
+|---|---|---|
+| [MODEL-10](INTEGRATION.md#model-10) | The bench decides, and says how sure | "in both modes" → "at both strengths"; "lean and runs lean" → "in a weak harness and runs in one"; "runs guided" → "keeps its default, a strong harness"; "guided" → "in a strong harness" |
+| [BOT-9](INTEGRATION.md#bot-9) | A cheap model's slips, caught before they cost | "guided" → "strong"; "in both modes" → "at both strengths"; "guided" → "in a strong harness"; "lean mode" → "a weak harness" |
+| [BOT-12](INTEGRATION.md#bot-12) | It remembers what worked | "guided" → "strong harness"; "guided" → "strong-harness"; "lean model" → "model in a weak harness" |
+| [BOT-14](INTEGRATION.md#bot-14) | The agent asks when a choice is yours, and says what it understood | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [PAR-2](#par-2) | A question doesn't stop the run | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [PAR-4](#par-4) | A read starts before the answer ends | "Guided and lean modes" → "Strong and weak harnesses" |
+| [PAR-10](#par-10) | The summary is ready before it's needed | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [PAR-16](#par-16) | The bench measures time and waits, and sets them per model | "guided" → "strong harness's"; "mode" → "strength"; "guided mode" → "a strong harness"; "lean mode's" → "the weak harness's" |
+| [DUE-1](#due-1) | "Fix the login bug in 20 minutes" | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [DUE-2](#due-2) | With no deadline given, the agent proposes one | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [DUE-6](#due-6) | The agent always knows the time, and the phase | "in both modes" → "at both strengths"; "guided and once lean" → "in a strong and once in a weak harness"; "lean mode" → "a weak harness" |
+| [DUE-7](#due-7) | Steered back from work outside the first pass | "guided mode" → "a strong harness"; "lean mode" → "a weak harness"; "guided and once lean" → "in a strong and once in a weak harness" |
+| [DUE-8](#due-8) | The first pass no longer fits: cut, or ask | "guided mode" → "a strong harness"; "lean model" → "model in a weak harness" |
+| [DUE-9](#due-9) | Finalize, the wrap-up window and the stop | "guided mode" → "a strong harness" |
+| [DUE-14](#due-14) | The bench measures deadlines, and sets them per model | "mode" → "strength" |
+| [DUE-26](#due-26) | "Shall I go on?" is answered for the person | "guided and once lean" → "in a strong and once in a weak harness"; "lean mode" → "a weak harness"; "guided" → "strong harness's" |
+| [THR-1](#thr-1) | A question left open stays open | "guided mode" → "a strong harness" |
+| [THR-2](#thr-2) | A question in the last message, at either strength | "in either mode" → "at either strength"; "guided mode's" → "the strong harness's"; "lean mode's" → "the weak harness's"; "guided and once lean" → "in a strong and once in a weak harness"; "guided mode" → "a strong harness"; "lean mode" → "a weak harness" |
+| [THR-3](#thr-3) | The person's own questions are answered or kept | "guided mode" → "a strong harness"; "guided mode's" → "the strong harness's"; "lean mode" → "a weak harness" |
+| [THR-13](#thr-13) | A strong-harness run files what it leaves, and never pushes for it | "guided" → "strong-harness"; "guided mode" → "a strong harness"; "lean mode" → "a weak harness"; "guided and once lean" → "in a strong and once in a weak harness"; "Guided" → "Strong"; "Lean" → "Weak"; "guided mode, two found in lean" → "a strong harness, two found in a weak one" |
+| [THR-17](#thr-17) | The bench measures what's left behind | "mode" → "strength"; "lean mode" → "a weak harness"; "in both modes" → "at both strengths"; "lean" → "weak-harness" |
+| [FILE-8](#file-8) | The agent's `find`, `evs_find` and `rg --files` | "lean mode" → "a weak harness" |
+| [OPEN-8](#open-8) | The edit in the record, and the agents told | "in both modes" → "at both strengths"; "guided and one lean" → "in a strong and one in a weak harness"; "guided" → "strong-harness" |
+
+#### The map
+
+*Into 10.5: CO-95's row is new and CO-57's label renamed; the HSTR tests join the others. Rows read as they will once
+entries 1 to 13 and this one are folded in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](INTEGRATION.md#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
+| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
+| CO-57 | The owner's answers on the Harness's two strengths | [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [ENC-2](INTEGRATION.md#enc-2), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| CO-59 | The owner's answers on the amplifiers | [MODEL-10](INTEGRATION.md#model-10), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [ENC-7](INTEGRATION.md#enc-7), [SAFE-4](INTEGRATION.md#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19) |
+| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](INTEGRATION.md#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-17](#hstr-17) |
+| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5), [TMPL-8](#tmpl-8), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11) |
+| CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30), [HSTR-8](#hstr-8) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5), [HSTR-10](#hstr-10) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12), [HSTR-17](#hstr-17) |
+| CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [HSTR-17](#hstr-17) |
+| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](INTEGRATION.md#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18), [HSTR-5](#hstr-5), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14) |
+| CO-95 | Strong and weak harnesses: structure set per model by measurement | [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-1 | The app's tabs and ur.io's sections | [START-1](INTEGRATION.md#start-1), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-5](INTEGRATION.md#mail-5), [FIND-2](INTEGRATION.md#find-2), [MODEL-1](INTEGRATION.md#model-1), [BOT-1](INTEGRATION.md#bot-1), [ENC-4](INTEGRATION.md#enc-4), [HELP-1](INTEGRATION.md#help-1), [DAY-3](INTEGRATION.md#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1), [HSTR-2](#hstr-2) |
+| UI-27 | A progress bar and a busy dot for every program | [PROG-3](INTEGRATION.md#prog-3), [PAR-13](#par-13), [TMPL-9](#tmpl-9), [HSTR-12](#hstr-12) |
+| UI-32 | The console in the terminal | [BOT-13](INTEGRATION.md#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [HSTR-2](#hstr-2) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the HSTR tests add or change. Each table sorts by count, so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 136 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `GetApprovals` | 87 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17) |
+| `Models` | 62 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| `Programs` | 36 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
+| `Threads` | 26 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10) |
+| `RemoteHarnesses` | 12 | [HOME-2](INTEGRATION.md#home-2), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [SITE-3](INTEGRATION.md#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `agent_launch` | 21 | [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [ENC-2](INTEGRATION.md#enc-2), [SAFE-4](INTEGRATION.md#safe-4), [PROG-3](INTEGRATION.md#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [HSTR-16](#hstr-16) |
+| `agent_send` | 4 | [BOT-3](INTEGRATION.md#bot-3), [SAFE-1](INTEGRATION.md#safe-1), [PAR-6](#par-6), [HSTR-17](#hstr-17) |
+| `agent_summary` | 3 | [BOT-3](INTEGRATION.md#bot-3), [BOT-8](INTEGRATION.md#bot-8), [HSTR-12](#hstr-12) |
+| `bash` | 41 | [BOT-10](INTEGRATION.md#bot-10), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16) |
+| `edit` | 24 | [BOT-1](INTEGRATION.md#bot-1), [BOT-7](INTEGRATION.md#bot-7), [BOT-10](INTEGRATION.md#bot-10), [ENC-7](INTEGRATION.md#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-27](#due-27), [DUE-28](#due-28), [OPEN-7](#open-7), [OPEN-8](#open-8), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-16](#hstr-16) |
+| `evs_write` | 5 | [BOT-1](INTEGRATION.md#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13), [HSTR-17](#hstr-17) |
+| `find` | 8 | [BOT-1](INTEGRATION.md#bot-1), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
+| `mail_read` | 5 | [ENC-3](INTEGRATION.md#enc-3), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [HSTR-17](#hstr-17) |
+| `read` | 21 | [BOT-1](INTEGRATION.md#bot-1), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-12](INTEGRATION.md#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [FILE-3](#file-3), [OPEN-8](#open-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-16](#hstr-16) |
+| `report_problem` | 3 | [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-15](#hstr-15) |
+| `reviewer_ask` | 5 | [BOT-11](INTEGRATION.md#bot-11), [THR-3](#thr-3), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
+| `rg` | 5 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16), [FILE-8](#file-8), [HSTR-17](#hstr-17) |
+| `service_call` | 7 | [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10), [HSTR-16](#hstr-16) |
+| `tools_load` | 3 | [BOT-7](INTEGRATION.md#bot-7), [BOT-9](INTEGRATION.md#bot-9), [HSTR-16](#hstr-16) |
+| `ur` | 15 | [BOT-7](INTEGRATION.md#bot-7), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `web_fetch` | 11 | [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [TOOL-2](INTEGRATION.md#tool-2), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8), [OPEN-2](#open-2), [HSTR-16](#hstr-16) |
+| `work_plan` | 32 | [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [THR-3](#thr-3), [THR-5](#thr-5), [THR-15](#thr-15), [HSTR-1](#hstr-1), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15) |
+| `write` | 14 | [BOT-1](INTEGRATION.md#bot-1), [BOT-8](INTEGRATION.md#bot-8), [BOT-10](INTEGRATION.md#bot-10), [BOT-12](INTEGRATION.md#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-16](#hstr-16) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur harness` | 100 | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `ur models` | 44 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| `ur program` | 30 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
+| `ur threads` | 15 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 326 |
+| evs | 264 |
+| compute | 137 |
+| connect | 85 |
+| gkm | 57 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16) |
+| FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
+| Node | [HSTR-2](#hstr-2) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
+| a fake of Anthropic's API | [HSTR-13](#hstr-13) |
+| a fake of OpenAI's API | [MODEL-9](INTEGRATION.md#model-9), [GATE-4](INTEGRATION.md#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
+| a process monitor | [HSTR-18](#hstr-18) |
+| an intercepting HTTPS proxy | [START-3](INTEGRATION.md#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17) |
+| fake providers | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| the bench's fixtures | [MODEL-10](INTEGRATION.md#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T1 | [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
+| Bot | T8 | [BOT-3](INTEGRATION.md#bot-3), [HSTR-2](#hstr-2) |
+| Bot | T14 | [PROG-1](INTEGRATION.md#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
+| Bot | T48 | [PICK-4](#pick-4), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
+| Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 138 |
+| P1 | every other use case, at its milestone | 214 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §42 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19) |
+
+All 607 `stack` leg-runs take at most 81 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 54 shards a night and 61 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to
+  HSTR-19 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The
+  milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **367 tests** in 34 areas: 138 P0, 214 P1 and 15 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
+first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
+test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
+with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
+PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
+reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
