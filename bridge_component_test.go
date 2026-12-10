@@ -201,6 +201,7 @@ type testBridgeComponentWorld struct {
 	servedRoutes func(servedRoutes *AclServedRoutes)
 	// the config's generation keys a component built after it is set opens sealed bodies with, nil for none held
 	repoKeyAt func(generation uint64) *EvsRepoKey
+	pairing   BridgePairingSource
 }
 
 func newTestBridgeComponentWorld(t *testing.T) *testBridgeComponentWorld {
@@ -241,6 +242,7 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 		Rows:         self.net.source,
 		RepoKeyAt:    self.repoKeyAt,
 		ServedRoutes: self.servedRoutes,
+		Pairing:      self.pairing,
 		Emit: func(event SidecarEvent) {
 			if event.Kind == SidecarEventBridgeAlarm {
 				self.stateLock.Lock()
@@ -295,6 +297,93 @@ func (self *testBridgeComponentWorld) awaitRunTurn(component *BridgeComponent) {
 	self.t.Helper()
 	if err := component.onRun(func() {}); err != nil {
 		self.t.Fatal(err)
+	}
+}
+
+type testBridgePairedSource struct {
+	peerId   Id
+	reach    *PairReach
+	released <-chan struct{}
+}
+
+func (self *testBridgePairedSource) StorageMode() StorageMode {
+	return StorageModeIsland
+}
+
+func (self *testBridgePairedSource) PairedPeers() []PairedPeer {
+	return []PairedPeer{{SidecarId: self.peerId}}
+}
+
+func (self *testBridgePairedSource) IslandPairReach(ctx context.Context, peerId Id) (*PairReach, error) {
+	if peerId != self.peerId {
+		return nil, ErrIslandPairingUnknown
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-self.released:
+		return self.reach, nil
+	}
+}
+
+func (self *testBridgePairedSource) IslandPairingPeerRefused(peerId Id) bool {
+	return false
+}
+
+func (self *testBridgePairedSource) AddEventCallback(callback SidecarEventFunction) func() {
+	return func() {}
+}
+
+// The daemon can compile while a peer's reach ask is blocked. The verified answer then triggers a new compile.
+func TestBridgePairedComponentCompilesWithTheReachAnswer(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	peer := world.net.admitPaired("bridge component pair")
+	world.heads.stateLock.Lock()
+	world.heads.blockRecord = world.net.sign(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK,
+		&bridge.BridgeBlock{Ipv4Prefix: CommunityBridgeBlock(world.net.networkId)})
+	world.heads.stateLock.Unlock()
+	world.publish()
+	world.caughtUp(world.client)
+
+	released := make(chan struct{})
+	answer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 0, "192.0.2.0/24")
+	world.pairing = &testBridgePairedSource{
+		peerId: peer.sidecarId, reach: &PairReach{Address: answer.Address, Derivation: answer.Derivation, Routes: answer.Routes},
+		released: released,
+	}
+	component := world.component()
+	clientId := testBridgeCompileClientId(peer, 1)
+	component.bindings.Record(&BridgeBinding{
+		SidecarId: peer.sidecarId, ClientId: clientId, IdentityPublicKey: peer.publicKey(), Generation: 1,
+	}, world.clock.Now())
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	isState := func(event string) bool { return strings.HasPrefix(event, "state ") }
+	world.events.waitFor(t, "the first compile while the reach ask waits", isState)
+	close(released)
+	world.events.waitFor(t, "the paired reach compile", func(event string) bool {
+		if !isState(event) {
+			return false
+		}
+		count := 0
+		for _, event := range world.events.list() {
+			if isState(event) {
+				count++
+			}
+		}
+		return 2 <= count
+	})
+	world.awaitRunTurn(component)
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(component.Compiled().State.GetRules(), rules); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{answer.Address + "/32", answer.Routes[0]} {
+		entry := testBridgeCompileEntry(rules, testBridgePairedWire(t, prefix))
+		if links := entry.GetLinks(); len(links) != 1 || Id(links[0].GetTargetClientId()) != clientId {
+			t.Fatalf("the paired route for %s: %v", prefix, entry)
+		}
 	}
 }
 

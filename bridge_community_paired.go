@@ -279,19 +279,21 @@ func bridgePairedValue(prefix netip.Prefix) bridgePrefix {
 	return bridgePrefix{address: bridgePairedBits(prefix.Addr()), length: uint32(prefix.Bits())}
 }
 
+// Whether two reach answers would give the compiler the same input.
+func sameBridgePairedPeer(a, b *BridgePairedPeer) bool {
+	return a.SidecarId == b.SidecarId && a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes)
+}
+
 // The answers a host handed, each once, in sidecar order: an id handed twice with two answers is ambiguous, so its
 // answers are left out and it is named among conflicted; nil ones are dropped.
 func bridgePairedAnswers(peers []*BridgePairedPeer) (answers []*BridgePairedPeer, conflicted []Id) {
 	sorted := slices.DeleteFunc(slices.Clone(peers), func(peer *BridgePairedPeer) bool { return peer == nil })
 	slices.SortStableFunc(sorted, func(a *BridgePairedPeer, b *BridgePairedPeer) int { return a.SidecarId.Cmp(b.SidecarId) })
-	equal := func(a *BridgePairedPeer, b *BridgePairedPeer) bool {
-		return a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes)
-	}
 	for i := 0; i < len(sorted); {
 		j := i + 1
 		agree := true
 		for ; j < len(sorted) && sorted[j].SidecarId == sorted[i].SidecarId; j += 1 {
-			agree = agree && equal(sorted[i], sorted[j])
+			agree = agree && sameBridgePairedPeer(sorted[i], sorted[j])
 		}
 		if agree {
 			answers = append(answers, sorted[i])

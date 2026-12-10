@@ -34,7 +34,8 @@
 //
 // The bindings a compile waits for are fetched on a goroutine of their own (GET /sidecar/identity), verified under the
 // identity key the config admits (VerifyBridgeBinding), kept in the cache and the component's store, and only change
-// the compile's inputs. Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
+// the compile's inputs. Community paired reach answers are fetched separately and refreshed on storage changes.
+// Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
 //
 // Safe for concurrent use.
 
@@ -127,6 +128,9 @@ type BridgeComponentSettings struct {
 	BindingMaxCount int
 	// The longest one binding fetch runs: 30 s.
 	BindingFetchTimeout time.Duration
+	// The longest an island waits for a paired device's reach answer, and the interval between refreshes.
+	PairedReachTimeout         time.Duration
+	PairedReachRefreshInterval time.Duration
 	// How often the rows of the shares this host serves are fetched again, beside each a compile waits for: 1 h
 	// (DESIGN-DETAILS 12.2.2's ShareTableRefreshInterval).
 	ShareTableRefreshInterval time.Duration
@@ -156,6 +160,8 @@ func DefaultBridgeComponentSettings() *BridgeComponentSettings {
 		BindingRetainTimeout:        7 * 24 * time.Hour,
 		BindingMaxCount:             16,
 		BindingFetchTimeout:         30 * time.Second,
+		PairedReachTimeout:          10 * time.Second,
+		PairedReachRefreshInterval:  30 * time.Second,
 		ShareTableRefreshInterval:   time.Hour,
 		AutoAddressEnabled:          false,
 	}
@@ -191,6 +197,8 @@ type BridgeComponentArgs struct {
 	// implicit document's listeners rule admits tagged sources under alone (BridgeCompileLocal.ListenersNetworkAck). Nil
 	// reads none standing, so that rule gives no row.
 	ListenersNetworkAck func(ctx context.Context) *BridgeListenersNetworkAck
+	// The daemon's island pairing engine. Nil when the component has no source of verified paired reach.
+	Pairing BridgePairingSource
 	// Called at each Attach, before the generation's gate, with its env: a host's link builder takes the generation's
 	// api and client from it. Nil for none.
 	OnAttach func(env *SidecarEnv)
@@ -260,6 +268,7 @@ type BridgeComponent struct {
 	bindingsDone chan struct{}
 	// the rows of the shares this host serves, which the fetcher keeps and a compile reads (BridgeCompileLocal.ShareTables)
 	shareTables *BridgeShareTableView
+	paired      *bridgeComponentPaired
 
 	stateLock sync.Mutex
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
@@ -367,6 +376,9 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 	})
 	if log := args.Config.Log(); log != nil {
 		self.tip.Set(log.Pin().GetVersion())
+	}
+	if args.Pairing != nil {
+		self.paired = self.startPairedReach()
 	}
 	go self.run()
 	go self.fetchBindings()
@@ -491,6 +503,9 @@ func (self *BridgeComponent) Attach(env *SidecarEnv) error {
 	// the generation's dispatcher provides FriendsAndFamily while a share this host serves stands (bridge_share.go)
 	self.shareMode.attach(env.Ctx, env.Subprotocol)
 	self.loadBindings(env)
+	if self.paired != nil {
+		self.paired.refresh()
+	}
 	if self.args.OnAttach != nil {
 		self.args.OnAttach(env)
 	}
@@ -651,6 +666,10 @@ func (self *BridgeComponent) Close() {
 	<-self.done
 	<-self.shareMode.done
 	<-self.bindingsDone
+	if self.paired != nil {
+		self.paired.removeEvent()
+		<-self.paired.done
+	}
 	self.stopReach()
 }
 
@@ -694,6 +713,10 @@ func (self *BridgeComponent) Compiled() *BridgeCompiled {
 // compile's timer or a tip taken as it closed included, so the sink is handed no entry and no compile past the end.
 func (self *BridgeComponent) run() {
 	defer close(self.done)
+	var pairedChanged <-chan time.Time
+	if self.paired != nil {
+		pairedChanged = self.paired.changed
+	}
 	// select takes any of its ready cases at random: a case taken as the component closed reads as the end
 	for self.ctx.Err() == nil {
 		_, tipChanged := self.tip.Get()
@@ -728,6 +751,8 @@ func (self *BridgeComponent) run() {
 		case work := <-self.requests:
 			work()
 		case <-tipChanged:
+		case at := <-pairedChanged:
+			self.wantCompileAt(at)
 		case <-compileAt:
 		}
 	}
@@ -980,6 +1005,7 @@ func (self *BridgeComponent) compileNow() {
 		if self.args.ListenersNetworkAck != nil {
 			local.ListenersNetworkAck = self.args.ListenersNetworkAck(ctx)
 		}
+		self.pairedCompileLocal(state, local)
 		compiled, err := CompileBridgeState(view, local, self.settings.Ledger)
 		markOutcome()
 		if compiled != nil {

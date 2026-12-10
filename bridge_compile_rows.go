@@ -101,6 +101,9 @@ func (self *bridgeCompiler) reachPass() {
 		if !standing {
 			continue
 		}
+		if self.local.Community && configRowPaired(row) && slices.Contains(self.local.RefusedPairedPeers, sidecarId) {
+			continue
+		}
 		if sidecarState := self.acl.sidecarState(sidecarId); sidecarState == nil || sidecarState.hardDeny(self.t) != 0 {
 			continue
 		}

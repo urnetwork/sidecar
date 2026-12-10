@@ -86,6 +86,8 @@ type BridgeCompileLocal struct {
 	// that checks as a derivation of its bit-5-admitted id, and through the subnet routes it names
 	// (bridge_community_paired.go). None compiles as before, byte for byte.
 	PairedPeers []*BridgePairedPeer
+	// On Community, paired admissions refused locally before the person's revocation, or retired by a network store.
+	RefusedPairedPeers []Id
 	// Nil is DefaultBridgeCompileSettings.
 	Settings *BridgeCompileSettings
 }

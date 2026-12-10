@@ -220,6 +220,7 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		DaemonListeners: args.DaemonListeners,
 		// the implicit listeners rule admits tagged sources only while the network's acknowledgment stands
 		ListenersNetworkAck: args.Sidecar.ListenersNetworkAck,
+		Pairing:             args.Sidecar,
 		Log:                 args.Log,
 		OnAttach:            self.attach,
 		Reach:               self.noteReach,

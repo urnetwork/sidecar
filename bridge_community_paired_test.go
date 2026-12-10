@@ -233,6 +233,24 @@ func TestBridgePairedRoutes(t *testing.T) {
 	}
 }
 
+// A local refusal ends both directions before the person's revocation lands, even with a cached reach answer.
+func TestBridgePairedLocalRefusalRemovesReach(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	peer := net.paired("refused until the local revocation")
+	answer := testBridgePairedAnswer(t, net.networkId, peer.sidecarId, 0, "192.0.2.0/24")
+	local := net.pairedLocal(answer)
+	local.RefusedPairedPeers = []Id{peer.sidecarId}
+	compiled, rules := testBridgeCompile(t, net.view(), local)
+	if slices.Contains(compiled.LinkTargets, peer.sidecarId) {
+		t.Fatal("the locally refused device still has an outgoing link")
+	}
+	for _, subject := range rules.GetSubjects() {
+		if Id(subject.GetSidecarId()) == peer.sidecarId {
+			t.Fatal("the locally refused device still has inbound reach")
+		}
+	}
+}
+
 // Route row: an island's own route wins a prefix of a paired device's that overlaps it, which is dropped and reported,
 // as is one in or around the block; of two paired devices' identical prefixes the earlier pairing's is kept; prefixes
 // that only nest across two pairings both stand.
