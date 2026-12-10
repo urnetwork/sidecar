@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The keys carry's own rules (storage_migrate_keys.go, storage_migrate_readmit.go), apart from any gkm: the plan from
 // two stores' holders, the first write's rotation cause, a carry that needs its form first, the record a restart
 // reads, and grants filed again only for subjects the destination admits. FS-134's schedule (sidecartest/fault) runs

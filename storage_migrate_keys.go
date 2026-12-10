@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Keys across a migration (§11.13.1's keys row, §10.5's handoff and merge rows, D-KEYS-29; owner decision 816).
 //

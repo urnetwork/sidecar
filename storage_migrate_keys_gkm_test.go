@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // The keys carry over a real GkmGroupClient and the fake gkm (storage_migrate_keys.go's adapter, gkm_deliver.go's
 // DeliverMigration, gkm_rotate.go's movedFloor): the form and the ladder alone at the destination, a LATE delivery to
