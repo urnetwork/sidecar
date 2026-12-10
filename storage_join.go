@@ -720,6 +720,17 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	if tierMoved {
 		join.changed()
 	}
+	if join.transition != nil {
+		if known && tier != storageTierCommunity {
+			join.closeNetworkListener()
+		}
+		if self.reconcileStorageJoin(ctx, tier) {
+			self.storageJoinObserve()
+			join.resetRetry()
+			return interval
+		}
+		return join.nextRetry(settings, interval)
+	}
 	switch {
 	case !known:
 		// Discovery waits for the tier. A verified selection already saved by a join can still be restored.
@@ -730,14 +741,6 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		self.storageJoinKeep()
 		join.resetRetry()
 		return interval
-	}
-	if join.transition != nil {
-		if self.advanceStorageJoin(ctx) {
-			self.storageJoinObserve()
-			join.resetRetry()
-			return interval
-		}
-		return join.nextRetry(settings, interval)
 	}
 	// a store in use taken while the tier was not known is provisional, and the first read of Current with the tier
 	// known places it (storageRefreshMoves): the join judges where the content is, not where it was guessed to be
@@ -1125,12 +1128,14 @@ func (self *Sidecar) keepCompletedStorageJoin(candidate *StorageJoinCandidate) {
 		!errors.Is(err, errStorageStateNoNetwork) {
 		self.log.Warningf("[storage]the joined store was not kept: %s", err)
 	}
-	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
-		record.LastMode = string(StorageModeNetwork)
-		record.LastHolderId = &holderId
-		record.LastHolder = ""
-	}); err != nil && !errors.Is(err, errStorageStateNoNetwork) {
-		self.log.Warningf("[storage]the joined store's mode was not kept: %s", err)
+	if mode, _, _ := self.storageModeAndHolder(); mode == StorageModeNetwork {
+		if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.LastMode = string(StorageModeNetwork)
+			record.LastHolderId = &holderId
+			record.LastHolder = ""
+		}); err != nil && !errors.Is(err, errStorageStateNoNetwork) {
+			self.log.Warningf("[storage]the joined store's mode was not kept: %s", err)
+		}
 	}
 	self.StorageChanged()
 	self.storageJoin().changed()

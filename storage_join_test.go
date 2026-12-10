@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"slices"
@@ -446,7 +447,7 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	}
 	client := &ConfigClient{cancel: follower.cancel}
 	client.configLog.Store(log)
-	follower.client, follower.joinedSelection = client, handle.selection
+	follower.client, follower.storeSelection = client, handle.selection
 	follower.moveTo(SidecarConfigFollowerStanding, "")
 	return nil
 }
@@ -693,7 +694,7 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 				if ref := device.inUse(); !ref.Equal(destination) {
 					t.Fatalf("the new follower started on another store: %+v", ref)
 				}
-				replacement.joinedSelection = sidecar.CurrentStore().selection
+				replacement.storeSelection = sidecar.CurrentStore().selection
 				sidecar.configFollower.Store(replacement)
 				return nil
 			}, nil
@@ -719,10 +720,10 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	wrong := *anchor
 	wrong.Head = proto.Clone(anchor.Head).(*bridge.AuthPin)
 	wrong.Head.Chain[0] ^= 1
-	if _, err := checkStorageJoinFollower(sidecar, &wrong, world.net.log.State(), replacement.joinedSelection); !errors.Is(err, ErrSidecarAnchorMismatch) {
+	if _, err := checkStorageJoinFollower(sidecar, &wrong, world.net.log.State(), replacement.storeSelection); !errors.Is(err, ErrSidecarAnchorMismatch) {
 		t.Fatalf("an off-chain join pin was accepted: %v", err)
 	}
-	if _, err := checkStorageJoinFollower(sidecar, anchor, world.net.log.State(), replacement.joinedSelection); err != nil {
+	if _, err := checkStorageJoinFollower(sidecar, anchor, world.net.log.State(), replacement.storeSelection); err != nil {
 		t.Fatal(err)
 	}
 	// A restart before the follower can publish the join uses the durable selection and its verified pin.
@@ -797,7 +798,7 @@ func TestStorageJoinSameGenesisWaitsForActiveFollowerPin(t *testing.T) {
 	replacement.client.configLog.Store(oldLog)
 	sidecar.ConfigFollower().args.PrepareStoreJoin = func() (func() error, error) {
 		return func() error {
-			replacement.joinedSelection = sidecar.CurrentStore().selection
+			replacement.storeSelection = sidecar.CurrentStore().selection
 			sidecar.configFollower.Store(replacement)
 			return nil
 		}, nil
@@ -813,14 +814,76 @@ func TestStorageJoinSameGenesisWaitsForActiveFollowerPin(t *testing.T) {
 		t.Fatalf("the same-Genesis join did not persist its verified head: %+v, %v", anchor, err)
 	}
 	replacement.client.configLog.Store(world.net.log)
-	active := replacement.joinedSelection
-	replacement.joinedSelection = 0
+	active := replacement.storeSelection
+	replacement.storeSelection = 0
 	if sidecar.advanceStorageJoin(ctx) || sidecar.StoreJoinStatus().Joined != nil {
 		t.Fatal("a follower from an inactive store selection completed the join")
 	}
-	replacement.joinedSelection = active
+	replacement.storeSelection = active
 	if !sidecar.advanceStorageJoin(ctx) || sidecar.StoreJoinStatus().Joined == nil {
 		t.Fatal("the exact current follower could not complete the same-Genesis join")
+	}
+}
+
+func TestStorageJoinTierChangeDuringRebind(t *testing.T) {
+	for _, selected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("selected=%t", selected), func(t *testing.T) {
+			ctx := t.Context()
+			world := newStorageJoinTestWorld(t)
+			joiner := world.net.owner
+			device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+			sidecar := device.sidecar
+			sidecar.installStorageJoinHolder()
+			genesis := storageJoinTestGenesis(world.net)
+			source := sidecar.SetCurrentStoreGenesis(genesis)
+			device.ownIsland(world.net)
+			candidate := &StorageJoinCandidate{
+				HolderId: world.holder.sidecarId, GenesisSha256: genesis, head: world.net.log.Pin(),
+				networkId: world.net.networkId, joiningSidecarId: joiner.sidecarId, joiningKeySha256: sha256.Sum256(joiner.publicKey()),
+				Verified: true, Confirmed: true, Admitted: true,
+			}
+			followerCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			replacement := &SidecarConfigFollower{
+				sidecar: sidecar, ctx: followerCtx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerCatchingUp),
+				client: &ConfigClient{cancel: cancel},
+			}
+			replacement.client.configLog.Store(world.net.log)
+			sidecar.ConfigFollower().args.PrepareStoreJoin = func() (func() error, error) {
+				if !selected {
+					sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+				}
+				return func() error {
+					replacement.storeSelection = sidecar.CurrentStore().selection
+					sidecar.configFollower.Store(replacement)
+					return nil
+				}, nil
+			}
+			if sidecar.storageJoinComplete(ctx, candidate) || !sidecar.StorageJoinRebinding() {
+				t.Fatal("the join was available before the replacement follower stood")
+			}
+			if selected {
+				sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			}
+			inUse := sidecar.RefreshCurrentStore()
+			if selected && !storageCurrentTestIs(inUse, StorageModeNetwork, &candidate.HolderId) || !selected && !inUse.Equal(source) {
+				t.Fatalf("tier change moved content outside the migration protocol: %+v", inUse)
+			}
+			sidecar.storageJoinPass(ctx)
+			if !sidecar.StorageJoinRebinding() || sidecar.StoreJoinStatus().Joined != nil {
+				t.Fatal("the tier change published an unverified selection")
+			}
+			replacement.moveTo(SidecarConfigFollowerStanding, "")
+			sidecar.storageJoinPass(ctx)
+			if status := sidecar.StoreJoinStatus(); sidecar.StorageJoinRebinding() || (status.Joined != nil) != selected {
+				t.Fatalf("the tier change did not reconcile the verified selection: %+v", status)
+			}
+			record, err := sidecar.storageStateRecord()
+			if err != nil || record.LastMode != string(StorageModeHosted) || record.StoreInUse == nil ||
+				!inUse.Equal(StorageStoreRef(*record.StoreInUse)) {
+				t.Fatalf("reconciliation changed the durable migration state: %+v, %v", record, err)
+			}
+		})
 	}
 }
 

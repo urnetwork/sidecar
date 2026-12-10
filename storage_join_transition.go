@@ -17,8 +17,10 @@ type storageJoinTransition struct {
 	candidate *StorageJoinCandidate
 	follower  *SidecarConfigFollower
 	start     func() error
+	source    StorageStoreRef
 	selected  bool
 	started   bool
+	resuming  *StorageStoreRef
 }
 
 func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *StorageJoinCandidate, follower *SidecarConfigFollower) bool {
@@ -29,7 +31,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 	}
 	tracker := self.storeTracker()
 	tracker.stateLock.Lock()
-	moving := tracker.moving
+	moving, source := tracker.moving, tracker.inUse.clone()
 	tracker.stateLock.Unlock()
 	if moving {
 		return false
@@ -47,7 +49,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 		self.log.Warningf("[storage]the join anchor was not kept: %s", err)
 		return false
 	}
-	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower}
+	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower, source: source}
 	return self.advanceStorageJoin(ctx)
 }
 
@@ -55,28 +57,16 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	join := self.storageJoin()
 	transition := join.transition
 	if !self.storageJoinIdentityMatches(transition.candidate) {
-		join.transition = nil
-		join.rebinding.Store(false)
-		self.memberReplicaChanged()
+		self.finishStorageJoinTransition()
 		return false
 	}
 	if transition.start == nil {
-		if err := transition.follower.retireForStoreJoin(ctx); err != nil {
-			return false
-		}
-		if self.authority() != nil {
-			self.InstallAuthority(nil)
-		}
-		var err error
-		if replica := self.registeredMemberReplica(); replica != nil && replica.follower == transition.follower {
-			transition.start = self.retireMemberReplicaForJoin(replica)
-		} else if prepare := transition.follower.args.PrepareStoreJoin; prepare != nil {
-			transition.start, err = prepare()
-		}
-		if err != nil || transition.start == nil {
+		start, err := self.prepareStorageJoinFollower(ctx, transition.follower)
+		if err != nil {
 			self.log.Warningf("[storage]the joined store's clients could not be prepared: %v", err)
 			return false
 		}
+		transition.start = start
 	}
 	candidate := transition.candidate
 	if !transition.selected {
@@ -100,21 +90,134 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	if client == nil {
 		return false
 	}
-	anchor := &SidecarAnchor{GenesisSha256: candidate.GenesisSha256, Head: candidate.head}
-	ref, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
-	if err != nil || *ref.HolderId != candidate.HolderId {
+	marked := func() bool {
+		tracker := self.storeTracker()
+		tracker.notifyLock.Lock()
+		defer tracker.notifyLock.Unlock()
+		anchor := &SidecarAnchor{GenesisSha256: candidate.GenesisSha256, Head: candidate.head}
+		ref, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
+		if err != nil || *ref.HolderId != candidate.HolderId {
+			return false
+		}
+		kept, err := self.joinedStorageAnchor(ref)
+		if err != nil || kept == nil || kept.Head.GetVersion() != anchor.Head.GetVersion() ||
+			!bytes.Equal(kept.Head.GetChain(), anchor.Head.GetChain()) {
+			return false
+		}
+		self.markStorageJoinComplete(candidate)
+		return true
+	}()
+	if !marked {
 		return false
 	}
-	kept, err := self.joinedStorageAnchor(ref)
-	if err != nil || kept == nil || kept.Head.GetVersion() != anchor.Head.GetVersion() ||
-		!bytes.Equal(kept.Head.GetChain(), anchor.Head.GetChain()) {
-		return false
-	}
-	self.markStorageJoinComplete(candidate)
 	self.keepCompletedStorageJoin(candidate)
+	self.finishStorageJoinTransition()
+	return true
+}
+
+func (self *Sidecar) finishStorageJoinTransition() {
+	join := self.storageJoin()
 	join.transition = nil
 	join.rebinding.Store(false)
 	self.memberReplicaChanged()
+}
+
+func (self *Sidecar) prepareStorageJoinFollower(ctx context.Context, follower *SidecarConfigFollower) (func() error, error) {
+	if err := follower.retireForStoreJoin(ctx); err != nil {
+		return nil, err
+	}
+	if self.authority() != nil {
+		self.InstallAuthority(nil)
+	}
+	if replica := self.registeredMemberReplica(); replica != nil && replica.follower == follower {
+		return self.retireMemberReplicaForJoin(replica), nil
+	}
+	if follower.args != nil && follower.args.PrepareStoreJoin != nil {
+		start, err := follower.args.PrepareStoreJoin()
+		if err != nil || start != nil {
+			return start, err
+		}
+	}
+	return nil, ErrStorageStoreUnreachable
+}
+
+// Tier changes update Current. InUse stays on the verified store until its own movement protocol completes.
+func (self *Sidecar) reconcileStorageJoin(ctx context.Context, tier string) bool {
+	transition := self.storageJoin().transition
+	if !self.storageJoinIdentityMatches(transition.candidate) {
+		self.finishStorageJoinTransition()
+		return true
+	}
+	ref, err := self.refreshCurrentStore()
+	if err != nil {
+		return false
+	}
+	if transition.resuming == nil {
+		if transition.selected {
+			candidate := transition.candidate
+			if ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId == candidate.HolderId &&
+				bytes.Equal(ref.GenesisSha256, candidate.GenesisSha256) {
+				return self.advanceStorageJoin(ctx)
+			}
+		} else if ref.Equal(transition.source) {
+			switch tier {
+			case storageTierCommunity:
+				return self.advanceStorageJoin(ctx)
+			case "":
+				return false
+			}
+		}
+	}
+	return self.resumeStorageJoinSelection(ctx, transition, ref)
+}
+
+// Rebuilds only for the store independently selected by the tracker. A tier change can cancel an
+// unselected join, but cannot complete a move on the holder's behalf or install policy for an unverified store.
+func (self *Sidecar) resumeStorageJoinSelection(ctx context.Context, transition *storageJoinTransition, ref StorageStoreRef) bool {
+	record, err := self.storageStateRecord()
+	if err != nil || record.StoreInUse == nil || len(ref.GenesisSha256) != sha256.Size || !ref.Equal(StorageStoreRef(*record.StoreInUse)) {
+		return false
+	}
+	if transition.resuming == nil || !transition.resuming.Equal(ref) {
+		if transition.started || transition.start == nil {
+			follower := self.ConfigFollower()
+			if follower == nil {
+				follower = transition.follower
+			}
+			start, err := self.prepareStorageJoinFollower(ctx, follower)
+			if err != nil {
+				return false
+			}
+			transition.start = start
+		}
+		transition.started = false
+		transition.resuming = &ref
+	}
+	if !transition.started {
+		if err := transition.start(); err != nil {
+			return false
+		}
+		transition.started = true
+	}
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return false
+	}
+	client := follower.Client()
+	if client == nil {
+		return false
+	}
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	active, selected := tracker.activeSelection(follower.storeJoinSelection(), false)
+	state := client.State()
+	tracker.notifyLock.Unlock()
+	identity := self.currentIdentity()
+	if !selected || !active.Equal(ref) || state == nil || !bytes.Equal(active.GenesisSha256, state.genesisChain[:]) ||
+		identity == nil || !storageJoinAdmits(state, identity, self.clock.Now()) {
+		return false
+	}
+	self.finishStorageJoinTransition()
 	return true
 }
 

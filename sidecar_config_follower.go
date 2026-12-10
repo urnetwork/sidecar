@@ -193,7 +193,7 @@ type SidecarConfigFollower struct {
 	networkId *Id
 	// from its start; Client answers it only once the follower stands, the hints reach it before
 	client          *ConfigClient
-	joinedSelection uint64
+	storeSelection  uint64
 	runDone         chan struct{}
 	aclEngine       *AclEngine
 	aclFollower     *AclFollower
@@ -411,11 +411,11 @@ func (self *SidecarConfigFollower) Client() *ConfigClient {
 	return self.client
 }
 
-// The exact store selection the follower opened under its verified join anchor.
+// The exact store selection the follower opened.
 func (self *SidecarConfigFollower) storeJoinSelection() uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.joinedSelection
+	return self.storeSelection
 }
 
 // Waits until the follower stands and answers its client, or why it will not: its refusal, wrapping ErrSidecarConfigRefused,
@@ -851,6 +851,10 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		if !bytes.Equal(ref.GenesisSha256, genesisChain[:]) {
 			return nil, ErrStorageStoreUnreachable
 		}
+		handle = self.sidecar.CurrentStore()
+		if !handle.Ref().Equal(ref) {
+			return nil, ErrStorageStoreUnreachable
+		}
 	}
 	settings := DefaultConfigClientSettings()
 	if self.settings.ConfigClient != nil {
@@ -945,9 +949,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			return false
 		}
 		self.client = client
-		if anchor.Source == SidecarAnchorStoreJoin {
-			self.joinedSelection = handle.selection
-		}
+		self.storeSelection = handle.selection
 		self.reason = ""
 		self.state.Set(SidecarConfigFollowerCatchingUp)
 		return true
