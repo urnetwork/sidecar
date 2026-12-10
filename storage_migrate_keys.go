@@ -86,6 +86,12 @@ type StorageMigrateKeysApi interface {
 	MarkRotation(ctx context.Context, repoId Id, cause GkmCause) error
 }
 
+// The verified GKM provider binds its form and final source proof to the recorded migration.
+type storageMigrateVerifiedForms interface {
+	formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
+	checkMovedCutover(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
+}
+
 // A delivery or a recovery wrap the destination's state refused when it was made: no holder there any more.
 var ErrStorageMigrateKeysRefused = errors.New("storage: the destination does not admit this recipient")
 
@@ -201,7 +207,23 @@ func (self *StorageMigrateKeys) Form(ctx context.Context, migrationId Id, repoId
 		return nil
 	}
 	if !record.Formed {
-		if err := self.api.Form(ctx, repoId); err != nil {
+		var err error
+		if carry, ok := self.api.(storageMigrateVerifiedForms); ok {
+			if record.Cause == 0 {
+				plan, err := self.planKeys(ctx, repoId)
+				if err != nil {
+					return err
+				}
+				record.Cause = uint32(plan.Cause)
+				if err := self.save(record); err != nil {
+					return err
+				}
+			}
+			err = carry.formMoved(ctx, migrationId, repoId, GkmCause(record.Cause))
+		} else {
+			err = self.api.Form(ctx, repoId)
+		}
+		if err != nil {
 			return err
 		}
 		record.Formed = true
@@ -222,21 +244,30 @@ func (self *StorageMigrateKeys) mark(ctx context.Context, record *storageMigrate
 		return nil
 	}
 	if record.Cause == 0 {
-		source, err := self.api.SourceHolders(ctx, record.RepoId)
+		plan, err := self.planKeys(ctx, record.RepoId)
 		if err != nil {
 			return err
 		}
-		destination, err := self.api.DestinationHolders(ctx, record.RepoId)
-		if err != nil {
-			return err
-		}
-		record.Cause = uint32(PlanStorageMigrateKeys(source, destination).Cause)
+		record.Cause = uint32(plan.Cause)
 	}
 	if err := self.api.MarkRotation(ctx, record.RepoId, GkmCause(record.Cause)); err != nil {
 		return err
 	}
 	record.Marked = true
 	return self.save(record)
+}
+
+// The carry under the two stores' currently verified policies.
+func (self *StorageMigrateKeys) planKeys(ctx context.Context, repoId Id) (*StorageMigrateKeysPlan, error) {
+	source, err := self.api.SourceHolders(ctx, repoId)
+	if err != nil {
+		return nil, err
+	}
+	destination, err := self.api.DestinationHolders(ctx, repoId)
+	if err != nil {
+		return nil, err
+	}
+	return PlanStorageMigrateKeys(source, destination), nil
 }
 
 // Records the holders and rotation cause before free, when the source's policy is still reachable.
@@ -254,15 +285,10 @@ func (self *StorageMigrateKeys) prepareDeliveries(ctx context.Context, record *s
 		return fmt.Errorf("%w: repo %s's group is not formed at the destination", ErrStorageMigrationState, record.RepoId)
 	}
 	if !record.Planned {
-		source, err := self.api.SourceHolders(ctx, record.RepoId)
+		plan, err := self.planKeys(ctx, record.RepoId)
 		if err != nil {
 			return err
 		}
-		destination, err := self.api.DestinationHolders(ctx, record.RepoId)
-		if err != nil {
-			return err
-		}
-		plan := PlanStorageMigrateKeys(source, destination)
 		record.Deliver = storageMigrateHolderNames(plan.Deliver)
 		record.Recovery = storageMigrateHolderNames(plan.Recovery)
 		record.Behind = storageMigrateHolderNames(plan.Behind)
@@ -270,6 +296,11 @@ func (self *StorageMigrateKeys) prepareDeliveries(ctx context.Context, record *s
 		// it, and nothing lowers it
 		if record.Cause == 0 || plan.Cause == GkmCauseRemove && GkmCause(record.Cause) != GkmCauseRemove {
 			record.Cause, record.Marked = uint32(plan.Cause), false
+		}
+		if carry, ok := self.api.(storageMigrateVerifiedForms); ok {
+			if err := carry.checkMovedCutover(ctx, record.MigrationId, record.RepoId, GkmCause(record.Cause)); err != nil {
+				return err
+			}
 		}
 		record.Planned = true
 		if err := self.save(record); err != nil {

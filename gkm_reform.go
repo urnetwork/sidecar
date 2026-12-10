@@ -458,6 +458,8 @@ type GkmReformArgs struct {
 	// nothing is drafted, and the answer is the group this device pins where the repo's newest form at gkm names it,
 	// a sync having finished the re-form first, else ErrGkmKeyMissing.
 	Resume bool
+	// Set only by a migration with independently authenticated, frozen source keys.
+	moved *GkmMovedLadder
 }
 
 // A re-form under way, as the keychain holds it.
@@ -580,6 +582,13 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 	if err != nil {
 		return Id{}, err
 	}
+	if record != nil && args.moved != nil {
+		request, form := &protocol.GkmGroupReformRequest{}, &protocol.GroupForm{}
+		if proto.Unmarshal(record.request, request) != nil || proto.Unmarshal(request.GetForm().GetBody(), form) != nil ||
+			!bytes.Equal(form.GetMoved(), args.moved.Bytes()) {
+			return Id{}, fmt.Errorf("%w: another GroupForm draft stands for the repo", ErrGkmReformRefused)
+		}
+	}
 	if record == nil && (args.Reseed || args.Resume) {
 		// a group this device pins whose form stands at gkm was re-formed by an earlier call, or finished by a sync
 		// (QD-1143): the groups step run again, or its second call after such a sync, drafts no second re-form
@@ -608,7 +617,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 	drawCount, redraftCount := 0, 0
 	for record == nil || record.phase == gkmReformPhasePosting {
 		if record == nil {
-			record, err = self.draftReform(state)
+			record, err = self.draftReform(state, args.moved)
 			if err != nil {
 				return Id{}, err
 			}
@@ -732,7 +741,7 @@ func (self *gkmGroupManager) resumeReformInFlow(ctx context.Context, state GkmAu
 // state, so its signer rule is held there, where every member judges it (gkmJudgeFormSigner): a redraft after an
 // outrun drafts at a newer state than the call's first check, which may no longer allow this device, an owner-bound
 // repo's list having dropped it since, say (QD-1191).
-func (self *gkmGroupManager) draftReform(state GkmAuthView) (*gkmReformRecord, error) {
+func (self *gkmGroupManager) draftReform(state GkmAuthView, moved *GkmMovedLadder) (*gkmReformRecord, error) {
 	client := self.client
 	repo := state.Repo(self.repoId)
 	if repo == nil {
@@ -762,11 +771,15 @@ func (self *gkmGroupManager) draftReform(state GkmAuthView) (*gkmReformRecord, e
 	groupId := Id{}
 	// never fails: a broken system generator crashes the program instead
 	rand.Read(groupId[:])
-	formBody, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GroupForm{
+	form := &protocol.GroupForm{
 		RepoId: self.repoId.Bytes(), GroupId: groupId.Bytes(), PreviousGroupId: pins.groupId.Bytes(), Generation: generation,
 		// the state this device's right to re-form is judged at (QD-643)
 		Auth: state.Pin(),
-	})
+	}
+	if moved != nil {
+		form.Moved = moved.Bytes()
+	}
+	formBody, err := proto.MarshalOptions{Deterministic: true}.Marshal(form)
 	if err != nil {
 		return nil, err
 	}
@@ -1097,7 +1110,7 @@ func (self *gkmGroupManager) adoptOwnReform(state GkmAuthView, record *gkmReform
 		return nil
 	}
 	if forgetter, ok := client.args.Mls.(MlsGroupForgetter); ok {
-		if err := forgetter.ForgetGroup(oldGroupId); err != nil {
+		if err := forgetter.ForgetGroup(oldGroupId); err != nil && (form.moved == nil || !errors.Is(err, ErrMlsGroupUnknown)) {
 			return err
 		}
 	}
@@ -1207,7 +1220,15 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 	since := uint64(0)
 	yield := client.newYield()
 	for since < newest.generation {
-		page, err := self.generationsPage(ctx, newest.groupId, since)
+		var page []*bridge.Signed
+		var err error
+		if newest.moved == nil {
+			page, err = self.generationsPage(ctx, newest.groupId, since)
+		} else {
+			var reply *protocol.GkmGenerationsReply
+			reply, err = client.movedLadderPage(ctx, self.repoId, newest.groupId, since)
+			page = reply.GetGenerations()
+		}
 		if err != nil {
 			return false, err
 		}

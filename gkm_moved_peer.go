@@ -9,8 +9,23 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// An API that bounds the working set before reading a carried ladder page.
+type gkmMovedLadderReader interface {
+	MovedLadderPage(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error)
+}
+
+// Reads moved history with an explicit reply limit.
+func (self *GkmGroupClient) movedLadderPage(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	api, ok := self.args.Api.(gkmMovedLadderReader)
+	if !ok {
+		return nil, fmt.Errorf("%w: the store client has no bounded ladder read", ErrGkmUnavailable)
+	}
+	return api.MovedLadderPage(ctx, repoId, groupId, since)
+}
 
 // The verified moved form covering a generation in this device's group.
 func (self *GkmGroupClient) movedFormFor(repoId Id, groupId Id, generation uint64) (*gkmVerifiedForm, error) {
@@ -78,7 +93,7 @@ func (self *GkmGroupClient) checkMovedLadder(ctx context.Context, repoId Id, for
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		reply, err := self.args.Api.Generations(ctx, repoId, form.groupId, version)
+		reply, err := self.movedLadderPage(ctx, repoId, form.groupId, version)
 		if err != nil {
 			return "", err
 		}

@@ -504,6 +504,8 @@ type gkmCall struct {
 	body []byte
 	// A reopenable snapshot object for a whole-store migration.
 	rawBody *evsRawBody
+	// An optional smaller cap on the bytes the reply may hold.
+	replyMaxByteCount int64
 	// Whether a 429 or 503 goes again (reads only).
 	retry bool
 }
@@ -716,12 +718,16 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 		// the lb's answer: nothing of its body is read, so an error page past the bound or cut short changes nothing
 		return 0, nil, grantedScopes, gkmErrorOfAnswer(call.route, response.StatusCode, response.Header, nil)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, self.settings.ReplyMaxByteCount+1))
+	limit := self.settings.ReplyMaxByteCount
+	if call.replyMaxByteCount > 0 {
+		limit = min(limit, call.replyMaxByteCount)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: the answer was cut short", ErrGkmReplyInvalid, call.route)
 	}
-	if self.settings.ReplyMaxByteCount < int64(len(body)) {
-		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: an answer past %d bytes", ErrGkmReplyInvalid, call.route, self.settings.ReplyMaxByteCount)
+	if limit < int64(len(body)) {
+		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: an answer past %d bytes", ErrGkmReplyInvalid, call.route, limit)
 	}
 	if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusCreated {
 		return response.StatusCode, body, grantedScopes, nil
@@ -1107,15 +1113,38 @@ func (self *GkmApi) CommitEpoch(ctx context.Context, repoId Id, groupId Id, epoc
 
 // GET /gkm/groups/<id>/gen?since=: the Signed GenRotates after a generation, in order, up to gkm's bound.
 func (self *GkmApi) Generations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.generations(ctx, repoId, groupId, since, 0, 0)
+}
+
+// Signed generations for one bounded page of a moved ladder.
+func (self *GkmApi) MovedLadderPage(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	count, limit := self.settings.LadderBatchCount, self.settings.MovedLadderReplyMaxByteCount
+	if count <= 0 || limit <= 0 {
+		return nil, fmt.Errorf("%w: the moved ladder page needs positive reply bounds", errInvalidSettings)
+	}
+	return self.generations(ctx, repoId, groupId, since, count, limit)
+}
+
+// The generation listing, with the caller's optional reply bounds.
+func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, since uint64, count int, limit int64) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
 	if err != nil {
 		return nil, err
 	}
 	reply := &protocol.GkmGenerationsReply{}
 	path := gkmGroupPath(groupId, "/gen?since="+strconv.FormatUint(since, 10))
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}/gen", method: http.MethodGet, path: path, scopes: scopes, retry: true}
+	if count > 0 {
+		path += "&limit=" + strconv.Itoa(count)
+	}
+	call := &gkmCall{
+		route: "GET /gkm/groups/{group_id}/gen", method: http.MethodGet, path: path,
+		scopes: scopes, replyMaxByteCount: limit, retry: true,
+	}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
+	}
+	if count > 0 && count < len(reply.GetGenerations()) {
+		return nil, fmt.Errorf("%w: too many moved ladder statements", ErrGkmReplyInvalid)
 	}
 	return reply, nil
 }

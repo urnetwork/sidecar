@@ -1,0 +1,253 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The separately verified GKM clients and the source's per-repo claim fence, acquired before reading its ladder.
+// The store provider supplies trusted anchors and keeps the destination's keychain scoped to that store.
+type StorageMigrateGkmCarryArgs struct {
+	Source             *GkmGroupClient
+	Destination        *GkmGroupClient
+	SourceGenesis      [sha256.Size]byte
+	DestinationGenesis [sha256.Size]byte
+	FreezeSource       func(ctx context.Context, migrationId Id, repoId Id) (release func(), err error)
+}
+
+// A GKM carry over two independently authenticated stores. A source-less client can resume deliveries.
+func NewStorageMigrateVerifiedGkmKeys(args *StorageMigrateGkmCarryArgs) (StorageMigrateKeysApi, error) {
+	if args == nil || args.Destination == nil || args.SourceGenesis == ([sha256.Size]byte{}) ||
+		args.DestinationGenesis == ([sha256.Size]byte{}) || args.SourceGenesis == args.DestinationGenesis {
+		return nil, ErrStorageMigrationIncomplete
+	}
+	if args.Source != nil && (args.Source == args.Destination || args.FreezeSource == nil ||
+		args.Source.args.NetworkId != args.Destination.args.NetworkId || args.Source.args.SidecarId != args.Destination.args.SidecarId) {
+		return nil, ErrStorageMigrationIncomplete
+	}
+	carry := &verifiedStorageMigrateGkmKeys{
+		storageMigrateGkmKeys: storageMigrateGkmKeys{source: args.Source, destination: args.Destination}, args: *args,
+	}
+	if err := storageMigrateGkmGenesis(args.Destination, args.DestinationGenesis); err != nil {
+		return nil, err
+	}
+	return carry, nil
+}
+
+// The verified carry delegates recipients to the destination's ordinary key delivery flows.
+type verifiedStorageMigrateGkmKeys struct {
+	storageMigrateGkmKeys
+	args StorageMigrateGkmCarryArgs
+}
+
+// A verified client's chain must be the one chosen for the store.
+func storageMigrateGkmGenesis(client *GkmGroupClient, genesis [sha256.Size]byte) error {
+	state, err := client.currentState()
+	if err != nil {
+		return err
+	}
+	if !state.OnChain(&bridge.AuthPin{Chain: genesis[:]}) {
+		return fmt.Errorf("%w: the chosen store's GKM Genesis is unverified", ErrStorageMigrationIncomplete)
+	}
+	return nil
+}
+
+// A verified carry needs the migration identity before it can sign a GroupForm.
+func (self *verifiedStorageMigrateGkmKeys) Form(ctx context.Context, repoId Id) error {
+	return fmt.Errorf("%w: the carry has no migration identity", ErrStorageMigrationIncomplete)
+}
+
+// Forms the group from one frozen, independently verified source. The source keychain supplies the signed bytes
+// and keys only after each cached generation matches what the authenticated source serves.
+func (self *verifiedStorageMigrateGkmKeys) formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error {
+	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause)
+	if err != nil {
+		return err
+	}
+	defer release()
+	manager := self.destination.manager(repoId)
+	manager.flowLock.Lock()
+	defer manager.flowLock.Unlock()
+	existing, err := self.destination.adoptedForm(repoId)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		if existing.moved == nil || *existing.moved != *move || existing.generation != pins.generation ||
+			existing.previousGroupId != pins.groupId {
+			return fmt.Errorf("%w: the destination already holds another GroupForm", ErrGkmReformRefused)
+		}
+		return nil
+	}
+	current, err := self.destination.repoPins(repoId)
+	if err == nil {
+		if current.groupId != pins.groupId || current.generation != pins.generation ||
+			!bytes.Equal(current.commitment, pins.commitment) {
+			return fmt.Errorf("%w: the destination has different group pins", ErrGkmReformRefused)
+		}
+	} else if !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+	if err := self.seedMovedLadder(ctx, repoId, pins.generation, move.Digest); err != nil {
+		return err
+	}
+	if current == nil {
+		if err := self.destination.advancePins(repoId, func(next *gkmRepoPins) { *next = *pins }); err != nil {
+			return err
+		}
+	}
+	_, err = manager.reformInFlow(ctx, &GkmReformArgs{RepoId: repoId, Reseed: true, moved: move})
+	return err
+}
+
+// Checks the exact source ladder again before releasing the source repo. Advancing the source while copy rounds
+// run leaves the signed form pending rather than freeing generations it did not carry.
+func (self *verifiedStorageMigrateGkmKeys) checkMovedCutover(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error {
+	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause)
+	if err != nil {
+		return err
+	}
+	defer release()
+	form, err := self.destination.adoptedForm(repoId)
+	if err != nil {
+		return err
+	}
+	if form == nil || form.moved == nil || *form.moved != *move || form.previousGroupId != pins.groupId || form.generation != pins.generation {
+		return fmt.Errorf("%w: the carried form differs from the source at cut-over", ErrGkmReformRefused)
+	}
+	return nil
+}
+
+// The signed form is the mark every destination writer sees.
+func (self *verifiedStorageMigrateGkmKeys) MarkRotation(ctx context.Context, repoId Id, cause GkmCause) error {
+	form, err := self.destination.adoptedForm(repoId)
+	if err != nil {
+		return err
+	}
+	if form == nil || form.moved == nil || form.moved.Cause != cause {
+		return fmt.Errorf("%w: the carried rotation cause differs", ErrGkmReformRefused)
+	}
+	return nil
+}
+
+// Opens both store policies and proves the pinned source ladder the move will vouch for. The caller releases
+// the source claim fence after its use of these pins and cached statements.
+func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) (*gkmRepoPins, *GkmMovedLadder, func(), error) {
+	if self.source == nil || migrationId == (Id{}) || self.args.FreezeSource == nil {
+		return nil, nil, nil, ErrStorageMigrationIncomplete
+	}
+	if err := storageMigrateGkmGenesis(self.source, self.args.SourceGenesis); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := storageMigrateGkmGenesis(self.destination, self.args.DestinationGenesis); err != nil {
+		return nil, nil, nil, err
+	}
+	release, err := self.args.FreezeSource(ctx, migrationId, repoId)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if release == nil {
+		return nil, nil, nil, ErrStorageMigrationIncomplete
+	}
+	pins, digest, err := self.readMovedSourceLadder(ctx, repoId)
+	if err != nil {
+		release()
+		return nil, nil, nil, err
+	}
+	move := &GkmMovedLadder{MigrationId: migrationId, SourceGenesis: self.args.SourceGenesis, Digest: digest, Cause: cause}
+	return pins, move, release, nil
+}
+
+// Checks the source's served ladder against the source device's trusted generation records and exact tip.
+func (self *verifiedStorageMigrateGkmKeys) readMovedSourceLadder(ctx context.Context, repoId Id) (*gkmRepoPins, [sha256.Size]byte, error) {
+	pins, err := self.source.repoPins(repoId)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, err
+	}
+	if pins.groupId == (Id{}) || pins.generation == 0 {
+		return nil, [sha256.Size]byte{}, ErrGkmKeyMissing
+	}
+	fold := NewGkmMovedLadderFold(repoId)
+	for version := uint64(0); version < pins.generation; {
+		reply, err := self.source.movedLadderPage(ctx, repoId, pins.groupId, version)
+		if err != nil {
+			return nil, [sha256.Size]byte{}, err
+		}
+		if len(reply.GetGenerations()) == 0 || uint64(len(reply.GetGenerations())) > pins.generation-version {
+			return nil, [sha256.Size]byte{}, fmt.Errorf("%w: the source ladder differs from the held tip", ErrGkmWait)
+		}
+		for _, signed := range reply.GetGenerations() {
+			version++
+			held, err := self.source.heldGeneration(repoId, version)
+			if err != nil {
+				return nil, [sha256.Size]byte{}, err
+			}
+			if held.poisoned || !proto.Equal(held.generation.Signed, signed) || version == pins.generation && held.key == nil {
+				return nil, [sha256.Size]byte{}, fmt.Errorf("%w: the source's gen/%d is not verified and held", ErrGkmWait, version)
+			}
+			raw, err := gkmSignedBytes(signed)
+			if err != nil {
+				return nil, [sha256.Size]byte{}, err
+			}
+			if err := fold.Add(raw); err != nil {
+				return nil, [sha256.Size]byte{}, err
+			}
+		}
+	}
+	after, err := self.source.movedLadderPage(ctx, repoId, pins.groupId, pins.generation)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, err
+	}
+	if len(after.GetGenerations()) != 0 || !bytes.Equal(pins.commitment, fold.commitment) {
+		return nil, [sha256.Size]byte{}, fmt.Errorf("%w: the source has a different GKM head", ErrGkmReformRefused)
+	}
+	// Only the generation pin crosses stores, never the source's MLS epoch or leaf state.
+	return &gkmRepoPins{groupId: pins.groupId, generation: pins.generation, commitment: pins.commitment}, fold.Digest(), nil
+}
+
+// Keeps only the verified repo's ladder in the destination keychain. No plaintext key is sent through GKM.
+func (self *verifiedStorageMigrateGkmKeys) seedMovedLadder(ctx context.Context, repoId Id, top uint64, digest [sha256.Size]byte) error {
+	fold := NewGkmMovedLadderFold(repoId)
+	for generation := uint64(1); generation != 0 && generation <= top; generation++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		held, err := self.source.heldGeneration(repoId, generation)
+		if err != nil {
+			return err
+		}
+		if held.poisoned || generation == top && held.key == nil {
+			return fmt.Errorf("%w: the source's gen/%d is no longer usable", ErrGkmWait, generation)
+		}
+		raw, err := gkmSignedBytes(held.generation.Signed)
+		if err != nil {
+			return err
+		}
+		if err := fold.Add(raw); err != nil {
+			return err
+		}
+		if existing, err := self.destination.heldGeneration(repoId, generation); err == nil {
+			if !proto.Equal(existing.generation.Signed, held.generation.Signed) {
+				return fmt.Errorf("%w: an existing generation differs from the source", ErrGkmReformRefused)
+			}
+		} else if !errors.Is(err, ErrGkmKeyMissing) {
+			return err
+		}
+		if err := self.destination.putHeldGeneration(repoId, held); err != nil {
+			return err
+		}
+	}
+	if fold.Digest() != digest {
+		return fmt.Errorf("%w: the frozen source ladder changed before the form was signed", ErrGkmReformRefused)
+	}
+	return nil
+}

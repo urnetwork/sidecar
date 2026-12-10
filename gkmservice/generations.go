@@ -246,14 +246,25 @@ func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 	if !ok {
 		return
 	}
+	count := self.settings.GenerationsReplyMaxCount
+	if text := request.Http.URL.Query().Get("limit"); text != "" {
+		limit, err := parseGkmNumber(text)
+		if err != nil || limit == 0 {
+			request.BadRequest()
+			return
+		}
+		if limit < uint64(count) {
+			count = int(limit)
+		}
+	}
 	groupId := *request.GroupId
 	generations, err := self.generationNumbers(request.Ctx, request.Cluster, groupId, since)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
 	}
-	if self.settings.GenerationsReplyMaxCount < len(generations) {
-		generations = generations[:self.settings.GenerationsReplyMaxCount]
+	if count < len(generations) {
+		generations = generations[:count]
 	}
 	signeds, err := self.readGenerations(request.Ctx, request.Cluster, groupId, generations)
 	if err != nil {
