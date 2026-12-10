@@ -281,19 +281,34 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 	}
 	childX := &copyMove{newPath: checkTestPath("p3", "d", "x"), sealedName: []byte("x sealed for p3")}
 	childY := &copyMove{newPath: checkTestPath("p3", "d", "y"), sealedName: []byte("y sealed for p3")}
+	index, err := newCopyMoveIndex(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer index.close()
+	for _, move := range []*protocol.EvsPathMove{
+		{NewTokenPath: childX.newPath.Components(), SealedName: childX.sealedName,
+			Sources: []*protocol.EvsSourcePath{{Epoch: 2, TokenPath: checkTestPath("p2", "d", "x").Components()}}},
+		{NewTokenPath: childY.newPath.Components(), SealedName: childY.sealedName,
+			Sources: []*protocol.EvsSourcePath{{Epoch: 1, TokenPath: checkTestPath("p1", "d", "y").Components()}}},
+	} {
+		if _, _, err := index.add(t.Context(), move, []uint64{2, 1}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	run := &copyRun{
-		result: &EvsEpochCopyResult{},
-		epochMoves: map[uint64]map[string]*copyMove{
-			2: {append(checkTestPath("p2", "d"), token("x")).KeyString(): childX},
-			1: {append(checkTestPath("p1", "d"), token("y")).KeyString(): childY},
-		},
+		result:    &EvsEpochCopyResult{},
+		moveIndex: index,
 	}
 	entry := &protocol.EvsIndexEntry{Names: &protocol.EvsNameTable{Names: []*protocol.EvsName{
 		{Token: token("x").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("x sealed for p2")},
 		{Token: token("y").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("y sealed for p1"), Epoch: 1},
 		{Token: token("z").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("z sealed for p2")},
 	}}, NamesThrough: 3}
-	translated := run.translated(directory, entry, 2, carryEvsIndexEntry)
+	translated, err := run.translated(directory, entry, 2, carryEvsIndexEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rows := map[string]*protocol.EvsName{}
 	for _, row := range translated.GetNames().GetNames() {
 		rows[string(row.GetSealedName())] = row
