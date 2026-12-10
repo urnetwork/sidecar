@@ -26,3 +26,9 @@ func SigningKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
 func TestSigningKey(label string) *bridge.SigningSeamKey {
 	return bridge.TestSigningKey(label)
 }
+
+// The bridge.SigningKeyHash a row, pin or Pending holds of publicKey (D-TEAM-44), as a slice.
+func SigningKeyHashOf(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
+}

@@ -98,7 +98,7 @@ func newEgressTest(t *testing.T, profile device.BridgePolicyProfile, state devic
 	for _, subject := range fixture.Subjects {
 		bridgeState.Identities = append(bridgeState.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
+			IdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey()),
 		})
 	}
 	self := &egressTest{
@@ -790,7 +790,7 @@ func BenchmarkBridgeEgressPolicy(b *testing.B) {
 	for _, subject := range fixture.Subjects {
 		bridgeState.Identities = append(bridgeState.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
+			IdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey()),
 		})
 	}
 	policy := device.NewBridgeEgressPolicy(device.BridgePolicyProfileHost, settings)

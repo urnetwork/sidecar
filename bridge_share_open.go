@@ -251,13 +251,14 @@ func OpenBridgeShareTables(grant *bridge.BridgeShareGrant, sharingNetworkId Id, 
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(opened.SharePublicKey, grant.GetSharePublicKey()) {
+	// the pin holds the ShareKey's hash (QD-1730); the key itself is the one the sealed share-key body opens to
+	if shareKeyHash := bridge.SigningKeyHash(opened.SharePublicKey); !bytes.Equal(shareKeyHash[:], grant.GetShareKeySha256()) {
 		return nil, fmt.Errorf("%w: another ShareKey", ErrBridgeShareTableMismatch)
 	}
 	return opened, nil
 }
 
-// A grant file held to its form: ids of 16 bytes, a grant id and hashes of 32, K, an Ed25519 ShareKey and versions
+// A grant file held to its form: ids of 16 bytes, a grant id and hashes of 32, K, the ShareKey's hash and versions
 // from 1.
 func CheckBridgeShareGrant(grant *bridge.BridgeShareGrant) error {
 	switch {
@@ -267,7 +268,7 @@ func CheckBridgeShareGrant(grant *bridge.BridgeShareGrant) error {
 		return fmt.Errorf("%w: a grant file's ids", ErrBridgeShareTableInvalid)
 	case len(grant.GetGrantId()) != sha256.Size || len(grant.GetTargetTableSha256()) != sha256.Size || len(grant.GetAliasTableSha256()) != sha256.Size:
 		return fmt.Errorf("%w: a grant file's grant or hashes", ErrBridgeShareTableInvalid)
-	case len(grant.GetTableKey()) != bridgeShareKeyByteCount || len(grant.GetSharePublicKey()) != bridge.SigningPublicKeyByteCount:
+	case len(grant.GetTableKey()) != bridgeShareKeyByteCount || len(grant.GetShareKeySha256()) != bridge.SigningKeyHashSize:
 		return fmt.Errorf("%w: a grant file's keys", ErrBridgeShareTableInvalid)
 	case grant.GetTargetTableVersion() == 0 || grant.GetAliasTableVersion() == 0:
 		return fmt.Errorf("%w: a grant file's versions", ErrBridgeShareTableInvalid)

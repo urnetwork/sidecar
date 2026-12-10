@@ -827,7 +827,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 		}
 	}
 	pin := &bridge.BridgeShareGrant{
-		ShareId: opened.ShareId.Bytes(), GrantId: bytes.Clone(grantId), SharePublicKey: bytes.Clone(opened.SharePublicKey),
+		ShareId: opened.ShareId.Bytes(), GrantId: bytes.Clone(grantId), ShareKeySha256: bridgeCompileKeyHash(opened.SharePublicKey),
 		TargetTableSha256: bytes.Clone(opened.TargetTableSha256), TableKey: bytes.Clone(record.TableKey),
 		AcceptingNetworkId: opened.AcceptingNetworkId.Bytes(), AliasTableSha256: bytes.Clone(opened.AliasTableSha256),
 		TargetTableVersion: opened.TargetTableVersion, AliasTableVersion: opened.AliasTableVersion,
