@@ -499,6 +499,35 @@ func TestEvsReadOfflineRejectsACachedVersionAfterReseedAndRegrowth(t *testing.T)
 	runtime.KeepAlive(device)
 }
 
+// The device can learn an erasure while reconstructing from sealed cache objects.
+func TestEvsReadOfflineRechecksThePinBeforeReturningCachedBytes(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("previously verified")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	ctx := t.Context()
+	args := &EvsReadArgs{Path: "a.txt", NoWait: true}
+	if _, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args); err != nil {
+		t.Fatal(err)
+	}
+	pin := &EvsPin{RepoId: world.repoId, RefId: EvsErasureRefId(world.repoId), Version: 1, Chain: [32]byte{1}}
+	reconstructing := false
+	reader.client.SetPreDecrypt(func(context.Context, Id, Id, [][]byte) error {
+		reconstructing = true
+		return reader.client.pins.Raise(pin)
+	})
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	content, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args)
+	evsReadOfflineTestRequireOffline(t, "an erasure learned during reconstruction", err, holder)
+	if !reconstructing || len(content) != 0 {
+		t.Fatalf("reconstructing %v, offline read returned %d bytes", reconstructing, len(content))
+	}
+	runtime.KeepAlive(device)
+}
+
 // Written segments stay cached: a version this device wrote and read back reads away from the holder from the
 // segment it uploaded, held whole, with no range of it copied again.
 func TestEvsReadOfflineServesAWrittenSegmentWhole(t *testing.T) {

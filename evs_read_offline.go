@@ -186,22 +186,8 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	case args.Provenance && evsProvenanceRead != nil && !cached.provenanceRead:
 		return nil, false, nil
 	}
-	// as of the device's pins
-	pin, ok, err := client.pins.Pin(self.repoId, EvsErasureRefId(self.repoId))
-	if err != nil {
+	if ok, err := self.cachedPinsMatch(refId, cached); err != nil || !ok {
 		return nil, false, err
-	}
-	if ok {
-		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
-			return nil, false, nil
-		}
-	} else if cached.erasureVersion != 0 || cached.erasureChain != nil {
-		return nil, false, nil
-	}
-	if pin, ok, err := client.pins.Pin(self.repoId, refId); err != nil {
-		return nil, false, err
-	} else if !ok || !cached.matchesHeadPin(pin) {
-		return nil, false, nil
 	}
 	statement, err := ParseEvsStatement(cached.statement)
 	if errors.Is(err, ErrEvsFormatUnsupported) {
@@ -220,7 +206,7 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	verified := &EvsVerifiedPath{EntryBytes: cached.entry, Entry: entry, Statement: statement, CommitVersion: cached.commitVersion}
 	result := &evsReadResult{
 		refId:        refId,
-		head:         &EvsVerifiedHead{RepoId: self.repoId, RefId: refId, Version: cached.headVersion},
+		head:         &EvsVerifiedHead{RepoId: self.repoId, RefId: refId, Version: cached.headVersion, Chain: cached.headChain},
 		keys:         newEvsReadKeys(self),
 		paths:        []*evsReadPath{{path: args.Path, version: args.Version}},
 		replies:      []*EvsVerifiedPath{verified},
@@ -237,7 +223,11 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	if !filled {
 		return nil, false, nil
 	}
-	info, err := self.reconstruct(ctx, result, verified, out)
+	content, fields, oid, err := self.reconstructContent(ctx, result, verified, nil)
+	if err == nil {
+		defer content.Close()
+		err = self.checkMailRead(ctx, result, verified, content)
+	}
 	if errors.Is(err, ErrEvsHolderOffline) {
 		// past the cache: the receipt gate's deposit, a mail read's erasures, a versionless version's gone row
 		return nil, false, nil
@@ -245,6 +235,27 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	if err != nil {
 		return nil, false, err
 	}
+	// Cache reconstruction can take time. Recheck the selection and pins before releasing plaintext.
+	if selected, active := client.cacheReadStore(); !active || selected != store {
+		return nil, false, nil
+	}
+	if ok, err := self.cachedPinsMatch(refId, cached); err != nil || !ok {
+		return nil, false, err
+	}
+	if record != nil {
+		current, ok, err := client.pins.ReadRecord(self.repoId, refId, args.Path)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok || current.EntryVersion != record.EntryVersion || current.CommitVersion != record.CommitVersion {
+			return nil, false, nil
+		}
+	}
+	if _, err := io.Copy(out, content.Reader()); err != nil {
+		return nil, false, err
+	}
+	info := evsFileInfoOf(refId, result.head, verified)
+	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()
 	info.Path = args.Path
 	info.Offline = &EvsOfflineRead{HolderId: offline.HolderId, Holder: offline.Holder, Since: offline.Since, CachedAt: cached.cachedAt}
 	if args.Provenance && cached.provenance != nil {
@@ -264,6 +275,23 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
 	}
 	return info, true, nil
+}
+
+// Checks that the cached version belongs to the history of both pins still held by the device.
+func (self *EvsRepo) cachedPinsMatch(refId Id, cached *evsCachedVersion) (bool, error) {
+	pin, ok, err := self.client.pins.Pin(self.repoId, EvsErasureRefId(self.repoId))
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
+			return false, nil
+		}
+	} else if cached.erasureVersion != 0 || cached.erasureChain != nil {
+		return false, nil
+	}
+	pin, ok, err = self.client.pins.Pin(self.repoId, refId)
+	return ok && cached.matchesHeadPin(pin), err
 }
 
 // A later head can extend this cached history. A reseed can reuse the same version numbers with a different history.
