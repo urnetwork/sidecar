@@ -73,10 +73,10 @@ type ComputeApiCaller struct {
 	DelegationAdmitted bool
 	// Consented for its member (DESIGN §8.5's consented(d, M)).
 	Consented bool
-	// The network keeps its log in a local store, Community's (D-CACL-9): the mount read no projection, a sidecar's
-	// token names no member, and the network's credential stands in for the person's consented device on the spend
-	// view, MemberId its owner's for a personal network's own credential.
+	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
 	Community bool
+	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
+	CommunityOwnerSignedIn bool
 }
 
 // The roles that see the network's charges and spend view (§9.10).

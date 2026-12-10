@@ -158,7 +158,10 @@ func TestComputeAuthStateCommunityCallerCountsToTheOwner(t *testing.T) {
 	owners.set(community, ownerId, ComputeAuthAllowed)
 	revocations := &testComputeRevocations{}
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
-	state := NewComputeAuthStateWithOwners(gate, revocations, owners, clock)
+	check := func(ctx context.Context, networkId sidecar.Id, ownerId sidecar.Id) ComputeAuthAnswer {
+		return ComputeAuthAllowed
+	}
+	state := NewComputeAuthStateWithOwners(gate, revocations, owners, check, clock)
 
 	principal := testCommunityPrincipal(community, clientId, sidecarId)
 	caller, answer := state.Caller(principal)
@@ -228,8 +231,15 @@ func TestComputeGuardServesCommunityCallersOnTheRealState(t *testing.T) {
 	gate.markLocal(fixture.networkId)
 	owners := newTestCommunityOwners()
 	ownerId := testComputeId("owner-a")
+	communityAnswer := ComputeAuthAllowed
+	check := func(ctx context.Context, networkId sidecar.Id, currentOwnerId sidecar.Id) ComputeAuthAnswer {
+		if networkId != fixture.networkId || currentOwnerId != ownerId {
+			t.Errorf("checked network %v and owner %v", networkId, currentOwnerId)
+		}
+		return communityAnswer
+	}
 	engine, err := NewComputeEngine(fixture.ctx, fixture.host, nil, &ComputeEngineDeps{
-		AuthState:    NewComputeAuthStateWithOwners(gate, &testComputeRevocations{}, owners, fixture.clock),
+		AuthState:    NewComputeAuthStateWithOwners(gate, &testComputeRevocations{}, owners, check, fixture.clock),
 		testHandlers: countingComputeHandlers(counting),
 	})
 	if err != nil {
@@ -252,6 +262,13 @@ func TestComputeGuardServesCommunityCallersOnTheRealState(t *testing.T) {
 	if recorder := fixture.serve(http.MethodGet, "/v1/catalog", token, "", nil); recorder.Code != http.StatusOK {
 		t.Fatalf("the Community caller: %d %s", recorder.Code, recorder.Body.String())
 	}
+	communityAnswer = ComputeAuthUnknown
+	requireComputeRefusal(t, fixture.serve(http.MethodGet, "/v1/catalog", token, "", nil), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+	if gate.changedCount(fixture.networkId) != 1 {
+		t.Fatal("an unconfirmed local result did not ask for a reload")
+	}
+	communityAnswer = ComputeAuthDenied
+	requireComputeRefusal(t, fixture.serve(http.MethodGet, "/v1/catalog", token, "", nil), http.StatusForbidden, ComputeRefusalScope)
 	counting.stateLock.Lock()
 	requests := append([]*ComputeRequest{}, counting.requests...)
 	counting.stateLock.Unlock()

@@ -20,16 +20,16 @@ import (
 func testComputeCommunityOwner() *ComputeApiCaller {
 	ownerId := operator.Id(sidecar.NewId())
 	return &ComputeApiCaller{
-		Credential: ComputeApiCredentialNetwork,
-		NetworkId:  operator.Id(sidecar.NewId()),
-		MemberId:   &ownerId,
-		Role:       bridge.MemberRole_MEMBER_ROLE_OWNER,
-		Community:  true,
+		Credential:             ComputeApiCredentialNetwork,
+		NetworkId:              operator.Id(sidecar.NewId()),
+		MemberId:               &ownerId,
+		Role:                   bridge.MemberRole_MEMBER_ROLE_OWNER,
+		Community:              true,
+		CommunityOwnerSignedIn: true,
 	}
 }
 
-// The spend view takes the Community network credential, as the charges do, and by its role; Pro's network
-// credential, an agent's and a sidecar's token on Community are refused before the handler runs.
+// The Community spend view takes the personal owner's sign-in. Other credentials still need a consented device.
 func TestComputeCommunityNetworkCredentialReadsTheSpendView(t *testing.T) {
 	reached := 0
 	testRegisterComputeApiHandler(t, http.MethodGet, "/compute/spend", func(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
@@ -44,12 +44,9 @@ func TestComputeCommunityNetworkCredentialReadsTheSpendView(t *testing.T) {
 	}
 	auditor := testComputeCommunityOwner()
 	auditor.Role = bridge.MemberRole_MEMBER_ROLE_AUDITOR
-	if answer := route.Serve(context.Background(), auditor, query, nil); answer.Status != http.StatusOK {
-		t.Fatalf("an Auditor's Community credential answers %d %s", answer.Status, answer.Body)
-	}
-	if reached != 2 {
-		t.Fatalf("the handler ran %d times", reached)
-	}
+	auditor.CommunityOwnerSignedIn = false
+	apiKey := testComputeCommunityOwner()
+	apiKey.CommunityOwnerSignedIn = false
 
 	pro := testComputeCommunityOwner()
 	pro.Community = false
@@ -66,15 +63,17 @@ func TestComputeCommunityNetworkCredentialReadsTheSpendView(t *testing.T) {
 		"Pro's network credential":          {caller: pro, code: ComputeApiRefusalConsentedDeviceRequired},
 		"an agent's token on Community":     {caller: agent, code: ComputeApiRefusalConsentedDeviceRequired},
 		"a sidecar's token on Community":    {caller: device, code: ComputeApiRefusalConsentedDeviceRequired},
-		"a Community credential of no role": {caller: noRole, code: ComputeApiRefusalMayNotSee},
+		"a Community credential of no role": {caller: noRole, code: ComputeApiRefusalConsentedDeviceRequired},
+		"a Team auditor on Community":       {caller: auditor, code: ComputeApiRefusalConsentedDeviceRequired},
+		"the owner's Community API key":     {caller: apiKey, code: ComputeApiRefusalConsentedDeviceRequired},
 	} {
 		answer := route.Serve(context.Background(), c.caller, query, nil)
 		if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusForbidden || code != c.code {
 			t.Errorf("%s answers %d %s", label, answer.Status, code)
 		}
 	}
-	if reached != 2 {
-		t.Fatal("a refused caller reached the handler")
+	if reached != 1 {
+		t.Fatalf("the handler ran %d times", reached)
 	}
 }
 

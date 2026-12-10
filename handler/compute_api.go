@@ -153,8 +153,8 @@ var (
 		return nil
 	}
 	computeApiMaySeeFromConsentedDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if caller.Community && caller.Credential == ComputeApiCredentialNetwork {
-			// no consent of a Community network's device is held at api: the owner's own sign-in stands in (D-CACL-9)
+		if caller.Community && caller.Credential == ComputeApiCredentialNetwork && caller.CommunityOwnerSignedIn &&
+			caller.MemberId != nil && caller.Role == bridge.MemberRole_MEMBER_ROLE_OWNER {
 			return computeApiMaySee(caller)
 		}
 		if !caller.ConsentedDevice() {

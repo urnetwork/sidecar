@@ -17,13 +17,15 @@
 // which its source says only where the host's own rows say the network keeps its log in one, has no log, rows or base
 // here. Caller then answers the token's ur_sidecar_id as the network's client, which the exchange checked active and
 // bound to it when it issued the token, counting to the network's one member, its owner, as ComputeNetworkOwners reads
-// it from the host's account rows, which hold no policy; a token naming no sidecar is denied, as on Pro. Features
-// answers none, so no feature holds the network. ComputeOwnerCache keeps the owners in memory over the host's read.
+// it from the host's account rows, which hold no policy. Before using those defaults, the state confirms that the
+// network is still Community and the owner still matches. A local cache entry can survive a failed hosted reload.
+// ComputeOwnerCache keeps the owners in memory over the host's read.
 //
 // Every doubt answers ComputeAuthUnknown, which the broker answers 503: a network not loaded, no rev/ reader, a
 // feature field that does not parse, a Community owner not read yet or with no reader.
 //
-// Safe for concurrent use. CheckRevocation does I/O under ctx; the rest answer from memory.
+// Safe for concurrent use. Hosted caller and feature checks use one verified snapshot. Community authorization
+// confirms eligibility under the request's context.
 
 package computeservice
 
@@ -77,12 +79,17 @@ var ErrComputeNetworkOwnerNone = errors.New("compute: the network names no owner
 // the read failed. Called on a goroutine of ComputeOwnerCache's own, under ctx.
 type ComputeNetworkOwnerLoad func(ctx context.Context, networkId sidecar.Id) (sidecar.Id, error)
 
+// Confirms that networkId is currently Community and ownerId is still its personal owner. Unknown means the tier is
+// paid or the facts could not be confirmed. Denied means the network has no matching personal owner.
+type ComputeCommunityCheck func(ctx context.Context, networkId sidecar.Id, ownerId sidecar.Id) ComputeAuthAnswer
+
 // The real ComputeAuthState. See the file header.
 type AclComputeAuthState struct {
-	gate        ComputeAclGate
-	revocations ComputeRevocationReader
-	owners      ComputeNetworkOwners
-	clock       sidecar.Clock
+	gate           ComputeAclGate
+	revocations    ComputeRevocationReader
+	owners         ComputeNetworkOwners
+	checkCommunity ComputeCommunityCheck
+	clock          sidecar.Clock
 }
 
 var _ ComputeAuthState = (*AclComputeAuthState)(nil)
@@ -91,16 +98,16 @@ var _ ComputeAuthState = (*AclComputeAuthState)(nil)
 // or revocations answers every check that needs it 503, and so is every Community network's caller, since this state
 // reads no owner (NewComputeAuthStateWithOwners).
 func NewComputeAuthState(gate ComputeAclGate, revocations ComputeRevocationReader, clock sidecar.Clock) *AclComputeAuthState {
-	return NewComputeAuthStateWithOwners(gate, revocations, nil, clock)
+	return NewComputeAuthStateWithOwners(gate, revocations, nil, nil, clock)
 }
 
-// The state as NewComputeAuthState's, a Community network's caller counting to the owner owners reads (D-CACL-9). A
-// nil owners answers every such caller 503.
-func NewComputeAuthStateWithOwners(gate ComputeAclGate, revocations ComputeRevocationReader, owners ComputeNetworkOwners, clock sidecar.Clock) *AclComputeAuthState {
+// The state as NewComputeAuthState's, with the owner cache and current facts needed to authorize a Community caller
+// (D-CACL-9). A nil owners or checkCommunity answers every such caller 503.
+func NewComputeAuthStateWithOwners(gate ComputeAclGate, revocations ComputeRevocationReader, owners ComputeNetworkOwners, checkCommunity ComputeCommunityCheck, clock sidecar.Clock) *AclComputeAuthState {
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
-	return &AclComputeAuthState{gate: gate, revocations: revocations, owners: owners, clock: clock}
+	return &AclComputeAuthState{gate: gate, revocations: revocations, owners: owners, checkCommunity: checkCommunity, clock: clock}
 }
 
 // The network's verified snapshot, or local true where the cache holds the network as a local store, Community's
@@ -139,12 +146,16 @@ func (self *AclComputeAuthState) CheckRevocation(ctx context.Context, principal 
 
 // See ComputeAuthState and the file header.
 func (self *AclComputeAuthState) Caller(principal *sidecar.Principal) (*ComputeCaller, ComputeAuthAnswer) {
+	return self.caller(context.Background(), principal)
+}
+
+func (self *AclComputeAuthState) caller(ctx context.Context, principal *sidecar.Principal) (*ComputeCaller, ComputeAuthAnswer) {
 	if principal == nil {
 		return nil, ComputeAuthUnknown
 	}
 	snapshot, local := self.state(sidecar.Id(principal.NetworkId))
 	if local {
-		return self.communityCaller(principal)
+		return self.communityCaller(ctx, principal)
 	}
 	if snapshot == nil {
 		return nil, ComputeAuthUnknown
@@ -192,21 +203,14 @@ func (self *AclComputeAuthState) Caller(principal *sidecar.Principal) (*ComputeC
 
 // A Community network's caller (the file header): the token's sidecar as the network's client, counting to the
 // network's owner, with nothing of a projection, which api holds none of.
-func (self *AclComputeAuthState) communityCaller(principal *sidecar.Principal) (*ComputeCaller, ComputeAuthAnswer) {
+func (self *AclComputeAuthState) communityCaller(ctx context.Context, principal *sidecar.Principal) (*ComputeCaller, ComputeAuthAnswer) {
 	if principal.SidecarId == nil {
 		return nil, ComputeAuthDenied
 	}
-	if self.owners == nil {
-		return nil, ComputeAuthUnknown
-	}
 	networkId := sidecar.Id(principal.NetworkId)
-	ownerId, answer := self.owners.Owner(networkId)
-	switch {
-	case answer != ComputeAuthAllowed:
+	ownerId, answer := self.communityOwner(ctx, networkId)
+	if answer != ComputeAuthAllowed {
 		return nil, answer
-	case ownerId == (sidecar.Id{}):
-		// an allow that names no one is the reader's fault, which refuses
-		return nil, ComputeAuthUnknown
 	}
 	return &ComputeCaller{
 		Principal: principal,
@@ -218,13 +222,38 @@ func (self *AclComputeAuthState) communityCaller(principal *sidecar.Principal) (
 	}, ComputeAuthAllowed
 }
 
+func (self *AclComputeAuthState) communityOwner(ctx context.Context, networkId sidecar.Id) (sidecar.Id, ComputeAuthAnswer) {
+	if self.owners == nil || self.checkCommunity == nil {
+		return sidecar.Id{}, ComputeAuthUnknown
+	}
+	ownerId, answer := self.owners.Owner(networkId)
+	if answer != ComputeAuthAllowed {
+		return sidecar.Id{}, answer
+	}
+	if ownerId == (sidecar.Id{}) {
+		return sidecar.Id{}, ComputeAuthUnknown
+	}
+	if answer := self.checkCommunity(ctx, networkId, ownerId); answer != ComputeAuthAllowed {
+		if answer == ComputeAuthUnknown {
+			self.gate.Changed(networkId)
+		}
+		return sidecar.Id{}, answer
+	}
+	return ownerId, ComputeAuthAllowed
+}
+
 // See ComputeAuthState and the file header.
 func (self *AclComputeAuthState) Features(networkId sidecar.Id) (ComputeAuthFeatures, ComputeAuthAnswer) {
 	snapshot, local := self.state(networkId)
 	if local {
-		// no base turns a feature on: the broker serves its defaults (D-CACL-9)
-		return 0, ComputeAuthAllowed
+		_, answer := self.communityOwner(context.Background(), networkId)
+		return 0, answer
 	}
+	return computeVerifiedFeatures(snapshot)
+}
+
+// The features of the same verified policy that supplied the caller.
+func computeVerifiedFeatures(snapshot *sidecar.AclGateSnapshot) (ComputeAuthFeatures, ComputeAuthAnswer) {
 	if snapshot == nil || snapshot.Config == nil {
 		// a rows-only snapshot holds no base's settings, so it cannot say what the base turns on
 		return 0, ComputeAuthUnknown
@@ -234,6 +263,26 @@ func (self *AclComputeAuthState) Features(networkId sidecar.Id) (ComputeAuthFeat
 		return 0, ComputeAuthUnknown
 	}
 	return features, ComputeAuthAllowed
+}
+
+func computeCallerAndFeatures(ctx context.Context, state ComputeAuthState, principal *sidecar.Principal) (*ComputeCaller, ComputeAuthFeatures, ComputeAuthAnswer) {
+	if acl, ok := state.(*AclComputeAuthState); ok {
+		caller, answer := acl.caller(ctx, principal)
+		if caller == nil || answer != ComputeAuthAllowed || caller.Community {
+			return caller, 0, answer
+		}
+		features, answer := computeVerifiedFeatures(caller.Snapshot)
+		return caller, features, answer
+	}
+	caller, answer := state.Caller(principal)
+	if caller == nil || answer != ComputeAuthAllowed {
+		return caller, 0, answer
+	}
+	features, answer := state.Features(caller.NetworkId)
+	if answer != ComputeAuthAllowed {
+		return nil, 0, ComputeAuthUnknown
+	}
+	return caller, features, answer
 }
 
 // The features a base's ProjectionSettings turns on: field 3 as this build declares it, or, in a build from before
