@@ -34,13 +34,20 @@ func (self *EvsRepo) QueuedVersion(refName []byte, path string) (*EvsQueued, boo
 
 // The path's newest queued change's record and the queue's count, nil where none waits.
 func (self *EvsRepo) queuedRecord(refName []byte, path string) (*evsQueueRecord, int, error) {
-	queue := self.client.writeQueue()
+	queue := self.client.queueWhereHeld()
+	if queue == nil {
+		return nil, 0, nil
+	}
 	queue.lock.Lock()
 	defer queue.lock.Unlock()
 	return self.queuedRecordWithLock(queue, refName, path)
 }
 
 func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path string) (*evsQueueRecord, int, error) {
+	holderId, active := self.client.cacheHolder()
+	if !active {
+		return nil, 0, nil
+	}
 	if err := queue.loadWithLock(); err != nil {
 		return nil, 0, err
 	}
@@ -66,6 +73,15 @@ func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path 
 	if err != nil || record.QueueId != *note.QueueId {
 		return nil, 0, err
 	}
+	if record.HolderId == nil || *record.HolderId != holderId {
+		return nil, 0, nil
+	}
+	if needs, err := self.client.needsReceipt(self.repoId); err != nil {
+		return nil, 0, err
+	} else if needs {
+		// A local queued change has no committed object IDs to name in a receipt.
+		return nil, 0, ErrEvsReceiptGate
+	}
 	return record, int(queue.waitingCount.Load()), nil
 }
 
@@ -75,6 +91,7 @@ func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.W
 		// a ref by id or a version by number names the holder's history, which no queued change is part of
 		return self.ReadHead(ctx, args, out)
 	}
+	swapped := self.client.http.endpointSwapped()
 	info, blob, err := self.queuedContent(args)
 	if err != nil {
 		return nil, err
@@ -83,6 +100,11 @@ func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.W
 		return self.ReadHead(ctx, args, out)
 	}
 	defer blob.Close()
+	select {
+	case <-swapped:
+		return self.ReadHead(ctx, args, out)
+	default:
+	}
 	if _, err := io.Copy(out, blob.Reader()); err != nil {
 		return nil, err
 	}
@@ -91,7 +113,10 @@ func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.W
 
 // Takes a verified snapshot of queued content while delivery cannot remove its chunks.
 func (self *EvsRepo) queuedContent(args *EvsReadArgs) (*EvsFileInfo, *Blob, error) {
-	queue := self.client.writeQueue()
+	queue := self.client.queueWhereHeld()
+	if queue == nil {
+		return nil, nil, nil
+	}
 	queue.lock.Lock()
 	defer queue.lock.Unlock()
 	record, count, err := self.queuedRecordWithLock(queue, args.RefName, args.Path)

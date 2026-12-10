@@ -581,6 +581,56 @@ func TestEvsQueueQueuesNothingOnTheHostedStore(t *testing.T) {
 	}
 }
 
+// A durable Community queue does not overlay reads from a subsequently selected hosted endpoint.
+func TestEvsQueueKeepsLocalChangesOutOfHostedReads(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.commit(t, "a.txt", []byte("committed"))
+	writer.holder.goAway()
+	queueId := writer.queue(t, "a.txt", []byte("waiting"), 1, nil)
+	endpoint := StorageEndpoint{
+		Url: client.args.EvsUrl, Transport: client.args.Transport,
+		Token: client.args.ServiceToken, ForgetToken: client.args.ForgetServiceToken,
+	}
+	if err := client.SetStoreEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	info, err := writer.repo.ReadQueued(t.Context(), &EvsReadArgs{Path: "a.txt"}, &out)
+	if err != nil || info.Queued != nil || out.String() != "committed" {
+		t.Fatalf("hosted read: %q %+v %v", out.String(), info, err)
+	}
+	if _, ok, err := writer.repo.QueuedVersion(nil, "a.txt"); err != nil || ok {
+		t.Fatalf("hosted queue overlay: %v %v", ok, err)
+	}
+	if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting {
+		t.Fatalf("durable change: %+v", entry)
+	}
+}
+
+// If a repo now requires a read receipt, the local queue cannot substitute its uncommitted chunks.
+func TestEvsQueueChecksReadAccessAfterAWriterLosesItsGrant(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_SECRET
+	writer.holder.goAway()
+	queueId := writer.queue(t, "a.txt", []byte("waiting"), 1, nil)
+	args := &EvsReadArgs{Path: "a.txt", NoWait: true}
+	var out bytes.Buffer
+	info, err := writer.repo.ReadQueued(t.Context(), args, &out)
+	if err != nil || info.Queued == nil || info.Queued.QueueId != queueId {
+		t.Fatalf("queued read before grant change: %+v %v", info, err)
+	}
+	writer.world.config.stateLock.Lock()
+	writer.world.config.writers = nil
+	writer.world.config.stateLock.Unlock()
+
+	out.Reset()
+	_, err = writer.repo.ReadQueued(t.Context(), args, &out)
+	if !errors.Is(err, ErrEvsReceiptGate) || out.Len() != 0 {
+		t.Fatalf("queued read after the grant ended: %d bytes, %v", out.Len(), err)
+	}
+}
+
 // A kill between a change's record and its content, or before the record was cleared of filling: the caller heard
 // nothing, so the next load drops the record and whatever content it kept, the count back where it was. A queue whose
 // key is lost with changes kept does not load.
