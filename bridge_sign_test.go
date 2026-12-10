@@ -155,7 +155,7 @@ func TestAShareLinkIsSignedByItsShareSigner(t *testing.T) {
 			TargetSidecarId: target.Bytes(), NowMs: keys.clock.Now().UnixMilli(),
 			IdentityKey: func(sidecarId []byte) ([]byte, bool) { return nil, false },
 			Share: func(got []byte) (*bridge.WindowDelegationShare, bool) {
-				return &bridge.WindowDelegationShare{SharePublicKey: sharePublicKey, Generation: ratchet}, bytes.Equal(got, shareId.Bytes())
+				return &bridge.WindowDelegationShare{ShareKeySha256: testSigningKeyHash(sharePublicKey), Generation: ratchet}, bytes.Equal(got, shareId.Bytes())
 			},
 		})
 	}

@@ -234,8 +234,8 @@ message BridgeRuleReach {
 message BridgeRuleShare {
   bytes share_id = 1;
   bytes accepting_network_id = 2;          // Y: the principal's network must be it
-  bytes share_public_key = 3;              // the ShareKey itself, opened from the share's sealed key body and held
-                                           //   to the hash X's pin and BridgeState.share_keys carry
+  bytes share_key_sha256 = 3;              // the ShareKey's hash, from X's pin and as BridgeState.share_keys carries it
+                                           //   (QD-1730); the Signed ShareCert carries the key itself
   bytes grant_id = 4;                      // a GrantRevoke of it ends the share between states
   int64 expires = 5;
   repeated BridgeRuleShareTarget targets = 6;   // the targets this host hosts, by index

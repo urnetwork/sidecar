@@ -213,7 +213,7 @@ message BridgeRuleEgress {
 // QD-670), landing with BridgeRules' shares; §17.9's fences write X's pin and the share seal's bodies. In-process
 // rows: none reaches a server.
 message BridgeRuleShare {
-  bytes share_id = 1; bytes accepting_network_id = 2; bytes share_public_key = 3; bytes grant_id = 4;
+  bytes share_id = 1; bytes accepting_network_id = 2; bytes share_key_sha256 = 3; bytes grant_id = 4;
   int64 expires = 5; repeated BridgeRuleShareTarget targets = 6;
 }
 message BridgeRuleShareTarget {

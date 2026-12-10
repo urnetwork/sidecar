@@ -87,7 +87,7 @@ func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 	}
 	share := rules.GetShares()[0]
 	if !bytes.Equal(share.GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(share.GetAcceptingNetworkId(), world.other.Bytes()) ||
-		!bytes.Equal(share.GetSharePublicKey(), sharePublicKey) || !bytes.Equal(share.GetGrantId(), filing.GrantId) {
+		!bytes.Equal(share.GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) || !bytes.Equal(share.GetGrantId(), filing.GrantId) {
 		t.Fatalf("the share: %v", share)
 	}
 	want := []*bridge.BridgeRuleShareTarget{
