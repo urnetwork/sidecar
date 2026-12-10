@@ -24,8 +24,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// The dialed stream keeps the verified peer even if the generation that opened it has since been replaced.
+func TestStoragePairRouteUsesTheDialedStreamsHello(t *testing.T) {
+	clientId, sidecarId := NewId(), NewId()
+	key := bridge.TestSigningKey("pair-route-dialed-peer").PublicKey()
+	stream := newSubprotocolSocketStream(&SubprotocolStream{
+		peerId:   connect.Id(clientId),
+		identity: &SubprotocolPeerIdentity{SidecarId: sidecarId, IdentityPublicKey: key},
+	})
+	conn := &SocketConn{stream: stream}
+	gotClientId, gotKey, err := islandPairingDialedPeer(conn, sidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotClientId != clientId || !bytes.Equal(gotKey, key) {
+		t.Fatal("the pairing did not use the peer verified by its stream")
+	}
+}
 
 // The caller an island's stream to another island's evs/store presents: its network, client, sidecar and the identity
 // key its Hello proved.

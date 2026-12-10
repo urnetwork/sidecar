@@ -133,7 +133,7 @@ func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPai
 				dialLock.Unlock()
 				return nil, err
 			}
-			clientId, key, err := self.islandPairingDialedPeer(conn, candidate.SidecarId)
+			clientId, key, err := islandPairingDialedPeer(conn, candidate.SidecarId)
 			if err != nil {
 				conn.Close()
 				return nil, err
@@ -174,22 +174,20 @@ func islandPairingPostErr(err error, dialErr error) error {
 }
 
 // The client and identity key the dialed stream's Hello verified, which must be sidecarId's.
-func (self *Sidecar) islandPairingDialedPeer(conn net.Conn, sidecarId Id) (Id, []byte, error) {
-	remote, ok := conn.RemoteAddr().(*SocketAddr)
-	component := self.socketComponent()
-	if !ok || remote == nil || component == nil {
+func islandPairingDialedPeer(conn net.Conn, sidecarId Id) (Id, []byte, error) {
+	socket, ok := conn.(*SocketConn)
+	if !ok || socket == nil {
 		return Id{}, nil, errors.New("island pairing: the stream names no peer")
 	}
-	generation, _, _ := component.current()
-	if generation == nil || generation.subprotocol == nil {
-		return Id{}, nil, errors.New("island pairing: no generation")
+	stream, ok := socket.stream.(*subprotocolSocketStream)
+	if !ok {
+		return Id{}, nil, errors.New("island pairing: the stream names no peer")
 	}
-	clientId := Id(remote.ClientId)
-	identity, ok := generation.subprotocol.PeerIdentity(clientId)
+	identity, ok := stream.stream.Peer()
 	if !ok || identity.SidecarId != sidecarId || len(identity.IdentityPublicKey) == 0 {
 		return Id{}, nil, errors.New("island pairing: the stream's peer is not the device named")
 	}
-	return clientId, bytes.Clone(identity.IdentityPublicKey), nil
+	return stream.stream.PeerId(), identity.IdentityPublicKey, nil
 }
 
 // One POST of request to the pairing route through transport: the route's answer. The route's 403 is its refusal;
