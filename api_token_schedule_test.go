@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,5 +112,84 @@ func TestOnlyClientTokensRefresh(t *testing.T) {
 	identity, ok := sidecarJwtIdentityOf(testClientJwtAt("j", sdkScheduleNow, time.Hour))
 	if !ok || identity.clientId != "synthetic-client" || identity.deviceId != "synthetic-device" {
 		t.Fatalf("%+v", identity)
+	}
+}
+
+// A synthetic pair-signed client token (§7.8) with the claims given: api's header and a signature of the pair's
+// length, which nothing here checks.
+func testPairClientJwt(claims string) string {
+	signature := make([]byte, TokenPairSignatureByteCount)
+	for i := range signature {
+		signature[i] = byte(i)
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"`+TokenPairAlg+`","kid":"pair-synthetic","typ":"JWT"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(claims)) + "." + base64.RawURLEncoding.EncodeToString(signature)
+}
+
+// api signs every admin_refused client's tokens with the pair (§7.8), a sidecar's own among them, and sdk's parser
+// takes the alg through connect's registration: such a token schedules as the same claims under ES256 do in sdk's
+// table, on each row whose point and times its claims alone decide.
+func TestRefreshScheduleReadsAPairToken(t *testing.T) {
+	rows := []sdkScheduleRow{}
+	if err := json.Unmarshal(sdkScheduleJson, &rows); err != nil {
+		t.Fatal(err)
+	}
+	claimRowNames := map[string]bool{
+		"jti": true, "no exp": true, "no iat": true, "iat after exp": true, "fractional exp": true, "zero exp": true,
+		"string exp": true, "expired": true, "zero iat": true,
+	}
+	settings := DefaultSidecarSettings().TokenRefreshSettings
+	readCount := 0
+	for _, row := range rows {
+		if !claimRowNames[row.Name] {
+			continue
+		}
+		parts := strings.Split(row.Token, ".")
+		claims, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		byJwt := testPairClientJwt(string(claims))
+		draw := sidecarJwtRefreshDraw(byJwt)
+		if draw != row.Draw {
+			t.Errorf("%s: draw %v, sdk %v", row.Name, draw, row.Draw)
+		}
+		refreshTime := sidecarJwtRefreshTime(byJwt, sdkScheduleNow, draw, settings)
+		if refreshTime.UnixNano() != row.RefreshUnixNano {
+			t.Errorf("%s: refresh %v, sdk %v", row.Name, refreshTime, time.Unix(0, row.RefreshUnixNano).UTC())
+		}
+		if timeout := sidecarJwtRefreshTimeout(refreshTime, time.Time{}, sdkScheduleNow, settings); int64(timeout) != row.TimeoutNoPrevious {
+			t.Errorf("%s: timeout %v, sdk %v", row.Name, timeout, time.Duration(row.TimeoutNoPrevious))
+		}
+		if timeout := sidecarJwtRefreshTimeout(refreshTime, sdkScheduleNow.Add(-time.Minute), sdkScheduleNow, settings); int64(timeout) != row.TimeoutAfterAttempt {
+			t.Errorf("%s: timeout after an attempt %v, sdk %v", row.Name, timeout, time.Duration(row.TimeoutAfterAttempt))
+		}
+		readCount += 1
+	}
+	if readCount != len(claimRowNames) {
+		t.Fatalf("%d of %d rows", readCount, len(claimRowNames))
+	}
+}
+
+// A sidecar's own client token is pair-signed (§7.8): enrollment, the binding and the refresher read its network,
+// client, device and lifetime as they read an ES256 one's.
+func TestSidecarJwtReadsAPairClientToken(t *testing.T) {
+	networkId, clientId := NewId(), NewId()
+	iat := sdkScheduleNow
+	exp := iat.Add(7 * 24 * time.Hour)
+	byJwt := testPairClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q,"device_id":"synthetic-device","jti":"synthetic-jti","iat":%d,"exp":%d}`,
+		networkId, clientId, iat.Unix(), exp.Unix()))
+	tokenNetworkId, tokenClientId, ok := sidecarJwtClient(byJwt)
+	if !ok || tokenNetworkId != networkId || tokenClientId != clientId {
+		t.Fatal(tokenNetworkId, tokenClientId, ok)
+	}
+	if !sidecarJwtCanRefresh(byJwt) {
+		t.Fatal("not refreshable")
+	}
+	if identity, ok := sidecarJwtIdentityOf(byJwt); !ok || identity.clientId != clientId.String() || identity.deviceId != "synthetic-device" {
+		t.Fatal(identity, ok)
+	}
+	if !sidecarJwtIssuedAt(byJwt).Equal(iat) || !sidecarJwtExpiration(byJwt).Equal(exp) {
+		t.Fatal(sidecarJwtIssuedAt(byJwt), sidecarJwtExpiration(byJwt))
 	}
 }
