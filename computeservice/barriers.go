@@ -103,6 +103,19 @@ const (
 	BarrierComputeTunnelUpgradeAfter  = "compute.tunnel.upgrade.after"
 )
 
+// The Chutes account's store transactions (QD-1793). Reserve, settle and release are keyed by the request id in
+// sidecar.EvsKeyId's form. A balance observation uses the engine key.
+const (
+	BarrierComputeChutesUsdcReserveBefore = "compute.chutes_usdc.reserve.before"
+	BarrierComputeChutesUsdcReserveAfter  = "compute.chutes_usdc.reserve.after"
+	BarrierComputeChutesUsdcSettleBefore  = "compute.chutes_usdc.settle.before"
+	BarrierComputeChutesUsdcSettleAfter   = "compute.chutes_usdc.settle.after"
+	BarrierComputeChutesUsdcReleaseBefore = "compute.chutes_usdc.release.before"
+	BarrierComputeChutesUsdcReleaseAfter  = "compute.chutes_usdc.release.after"
+	BarrierComputeChutesUsdcBalanceBefore = "compute.chutes_usdc.balance.before"
+	BarrierComputeChutesUsdcBalanceAfter  = "compute.chutes_usdc.balance.after"
+)
+
 // The collateral cache's steps (ATTEST-M14-04), keyed by the item's SHA-256 in hex, its {cmpc_} key's, which names no
 // requester (collateral.go).
 const (

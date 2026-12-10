@@ -207,6 +207,36 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), times;",
 		list:     "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation, times;",
 	},
+	{
+		// compute-1 stores the prepaid USDC request independently of the customer ledger.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "and compute_direct_mismatch (MG-C1); Redis {cmp_<network_id>}",
+		list:     "and compute_direct_mismatch (MG-C1); compute_usdc_request (MG-C2); Redis {cmp_<network_id>}",
+	},
+	{
+		// compute-1 lists the fields retained per prepaid USDC call.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "never a direct call's nonce or hash; per direct provider and UTC day",
+		list:     "never a direct call's nonce or hash; per call against a prepaid USDC account: request id, the units held and served in the account's unit, and the provider's own request id once its usage matched; per direct provider and UTC day",
+	},
+	{
+		// compute-1 keeps the request for 90 days after its settlement or release.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "at most 24 h open; charge rows 90 days; daily rollups",
+		list:     "at most 24 h open; charge rows 90 days; prepaid USDC request rows 90 days after settlement or release; daily rollups",
+	},
+	{
+		// compute-7 stores the prepaid USDC account under its existing 7-year retention.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "compute_provider_ledger, compute_gamma_op and compute_payout (MG-C2)",
+		list:     "compute_provider_ledger, compute_gamma_op, compute_payout and compute_usdc_account (MG-C2)",
+	},
+	{
+		// compute-7 names the latest balance in the account's own unit.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "(QD-1638); per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
+		list:     "(QD-1638); the prepaid USDC account's newest balance in its own unit, with its account and unit ids; per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

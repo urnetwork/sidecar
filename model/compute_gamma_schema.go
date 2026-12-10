@@ -1,4 +1,4 @@
-// GAMMA's part of MG-C2 (DESIGN-COMPUTE §10, §14.4; CONTRACTS C-30, C-49; GAMMA-M12-01): the treasury's three tables,
+// GAMMA's part of MG-C2 (DESIGN-COMPUTE §10, §14.4; CONTRACTS C-30, C-49; GAMMA-M12-01): the treasury's tables,
 // registered here at init as C-30 has every owner's part registered from this package. Since the owner's
 // simplification of 2026-12-02 the treasury is an operator's work, not a pipeline of jobs (QD-1636, QD-1637): gamma's
 // top-up buys TAO, mints it into the provider's deposit and spends it whole in one sitting, deposits left empty, so
@@ -22,10 +22,13 @@
 //	                         credited it, when and for how many dollars (`sidecarctl compute payout record`,
 //	                         GAMMA-M12-12, and the top-up). One row a provider, method and reference, so a payment
 //	                         recorded twice is kept once
+//	compute_usdc_account     a prepaid account's newest balance and exposure in its own unit (compute-7, QD-1793)
+//	compute_usdc_request     a call's reservation, served units and billing-id claim on that account (compute-1, QD-1793)
 //
 // Every provider column is the provider's fixed code (compute_charge.provider's, §9.4). No row names a user, network,
-// sidecar or device: compute-7's words, URnetwork's own money (I-18). Amounts are nano-USD, a gamma unit being one;
-// TAO is rao; hotkeys, coldkeys and hashes are 32 bytes, public on chain.
+// sidecar or device. The balance, hold and served units of a prepaid account use the unit that account declares.
+// Treasury amounts elsewhere are nano-USD, a gamma unit being one, and TAO is rao. Hotkeys, coldkeys and hashes are
+// 32 bytes, public on chain.
 //
 // Every step is additive, and the group's steps change no more once its Gn-out registers it (§19.7).
 
@@ -164,6 +167,55 @@ func ComputeGammaMigrations() []*operator.Migration {
 			Id: "compute_payout_provider_time",
 			Sql: `
 				CREATE INDEX compute_payout_provider_time ON compute_payout (provider, paid_time)
+			`,
+		},
+		{
+			Id: "compute_usdc_account",
+			Sql: `
+				CREATE TABLE compute_usdc_account (
+					provider smallint NOT NULL CHECK (provider > 0),
+					account_id text NOT NULL CHECK (account_id <> ''),
+					unit_id text NOT NULL CHECK (unit_id <> ''),
+					balance_units bigint CHECK (balance_units >= 0),
+					balance_read_time timestamptz,
+					held_units bigint NOT NULL DEFAULT 0 CHECK (held_units >= 0),
+					unreflected_units bigint NOT NULL DEFAULT 0 CHECK (unreflected_units >= 0),
+					PRIMARY KEY (provider, account_id),
+					UNIQUE (provider, account_id, unit_id),
+					CHECK ((balance_units IS NULL) = (balance_read_time IS NULL))
+				)
+			`,
+		},
+		{
+			Id: "compute_usdc_request",
+			Sql: `
+				CREATE TABLE compute_usdc_request (
+					request_id uuid NOT NULL PRIMARY KEY CHECK (request_id <> '00000000-0000-0000-0000-000000000000'),
+					provider smallint NOT NULL,
+					account_id text NOT NULL,
+					unit_id text NOT NULL,
+					held_units bigint NOT NULL CHECK (held_units > 0),
+					served_units bigint NOT NULL DEFAULT 0 CHECK (served_units BETWEEN 0 AND held_units),
+					state smallint NOT NULL CHECK (state IN (1, 2, 3)),
+					billing_scope text CHECK (billing_scope <> ''),
+					provider_request_id text CHECK (provider_request_id <> ''),
+					reserve_time timestamptz NOT NULL,
+					settle_time timestamptz,
+					reflected_time timestamptz,
+					FOREIGN KEY (provider, account_id, unit_id) REFERENCES compute_usdc_account (provider, account_id, unit_id),
+					CHECK ((state = 1) = (settle_time IS NULL)),
+					CHECK ((state = 2) = (billing_scope IS NOT NULL)),
+					CHECK ((state = 2) = (provider_request_id IS NOT NULL)),
+					CHECK (state = 2 OR (served_units = 0 AND reflected_time IS NULL))
+				)
+			`,
+		},
+		{
+			// one provider billing claim per account and scope, even when the account changes units
+			Id: "compute_usdc_request_billing",
+			Sql: `
+				CREATE UNIQUE INDEX compute_usdc_request_billing ON compute_usdc_request (provider, account_id, billing_scope, provider_request_id)
+				WHERE provider_request_id IS NOT NULL
 			`,
 		},
 	}

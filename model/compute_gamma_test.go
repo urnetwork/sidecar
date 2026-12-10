@@ -1,6 +1,6 @@
 package model
 
-// GAMMA's part of MG-C2 (GAMMA-M12-01): registered as built, every column of its three tables placed in a class, none
+// GAMMA's part of MG-C2 (GAMMA-M12-01, QD-1793): registered as built, every column placed in a class, none
 // naming a user, network, sidecar or device (compute-7), and each step's id the table or index it makes; and the
 // treasury rows' checks, which refuse before any database is asked. The rows' reads and writes run on the private
 // stack (server/computet3's compute_gamma_schema_t3_test.go and compute_payout_t3_test.go).
@@ -21,17 +21,17 @@ import (
 // being placed in one fails until someone says what it holds.
 var testComputeGammaColumnClasses = map[string][]string{
 	// opaque ids of the treasury's own rows
-	"id": {"entry_id", "op_id", "payment_id"},
-	// nano-USD, gamma units (one a nano-USD) and rao
-	"amount": {"amount_nano_usd", "price_nano_usd", "credited_nano_usd", "tao_rao", "gamma_units"},
+	"id": {"entry_id", "op_id", "payment_id", "account_id", "unit_id", "request_id"},
+	// amounts in nano-USD, gamma units, rao or a prepaid account's own unit
+	"amount": {"amount_nano_usd", "price_nano_usd", "credited_nano_usd", "tao_rao", "gamma_units", "balance_units", "held_units", "unreflected_units", "served_units"},
 	// times and UTC days
-	"time": {"entry_time", "op_time", "paid_time", "record_time", "credited_time", "reviewed_time", "day"},
+	"time": {"entry_time", "op_time", "paid_time", "record_time", "credited_time", "reviewed_time", "day", "balance_read_time", "reserve_time", "settle_time", "reflected_time"},
 	// identifiers, enums and the chain's numbers
-	"code": {"provider", "kind", "method", "venue", "netuid", "block_number"},
+	"code": {"provider", "kind", "method", "venue", "netuid", "block_number", "state"},
 	// URnetwork's accounts and the chain's hashes, public on chain
 	"chain": {"hotkey", "service", "coldkey", "extrinsic_hash"},
 	// another party's id for the same money: a venue's order or withdrawal, a receipt, a transaction, a review's ticket
-	"reference": {"venue_ref", "reference", "review_reference"},
+	"reference": {"venue_ref", "reference", "review_reference", "billing_scope", "provider_request_id"},
 	// an operator's or a job's own words, never a person's content
 	"operator": {"recorded_by", "reason", "note"},
 }
@@ -69,7 +69,7 @@ func testComputeGammaTables(t *testing.T) []*testComputeTable {
 	return tables
 }
 
-// The part is registered as built, makes the treasury's three tables and no deposit table, and each column of them is
+// The part is registered as built, makes the treasury's tables and no deposit table, and each column of them is
 // in a class and names no user, network or device.
 func TestGammaRowsHoldNoUser(t *testing.T) {
 	registered := ComputeMigrationPart(ComputeMigrationGroupC2, ComputeMigrationOwnerGamma)
@@ -87,7 +87,7 @@ func TestGammaRowsHoldNoUser(t *testing.T) {
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
-	if !slices.Equal(names, []string{"compute_provider_ledger", "compute_gamma_op", "compute_payout"}) {
+	if !slices.Equal(names, []string{"compute_provider_ledger", "compute_gamma_op", "compute_payout", "compute_usdc_account", "compute_usdc_request"}) {
 		t.Fatalf("GAMMA's part makes %v", names)
 	}
 	classed := map[string]string{}
