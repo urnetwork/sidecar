@@ -71,6 +71,10 @@ func migrateReseedRequest(body *protocol.EvsMigrateRequest) *protocol.EvsReseedR
 
 // See the file header.
 func (self *EvsEngine) serveMigrate(request *EvsRequest) {
+	if request.Http.URL.Query().Has("map_part") {
+		self.stageMigrationPathMapPart(request)
+		return
+	}
 	body := &protocol.EvsMigrateRequest{}
 	// every call carries at most one part, as a re-seed's does (QD-836)
 	if !request.ReadMessage(body, self.settings.ReseedBodyMaxByteCount) {
@@ -125,6 +129,24 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 		if !ok {
 			return
 		}
+		isMap := attempt.statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0
+		if query.Has("map_stage") && !isMap {
+			attempt.cancel()
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+		if isMap {
+			stage, valid := migrationPathMapStage(query)
+			if query.Has("map_stage") && (!valid || !query.Has("migration")) {
+				attempt.cancel()
+				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+				return
+			}
+			if !self.prepareMigrationPathMap(attempt, stage, attempt.gateView) {
+				attempt.cancel()
+				return
+			}
+		}
 		if merge && !self.registerMergeHead(request, attempt.refId) {
 			attempt.cancel()
 			return
@@ -133,7 +155,13 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 			attempt.answer(attempt.runReseedPart())
 			return
 		}
-		attempt.answer(attempt.run())
+		outcome := attempt.run()
+		if merge && outcome.committed && isMap {
+			if !self.completeCommittedMigrationPathMap(attempt, outcome) {
+				return
+			}
+		}
+		attempt.answer(outcome)
 	}
 }
 

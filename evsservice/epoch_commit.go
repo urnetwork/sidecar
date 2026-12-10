@@ -187,6 +187,9 @@ func (self *pushAttempt) readPathEpoch(head *protocol.EvsHead) (*pathEpochReads,
 // Whether the push's map stands: part 1 names this repo, ref, epoch and the push's source head, and every part it
 // counts is listed under the map's key, each under 24 h old.
 func (self *pushAttempt) pathMapPartsPresent(push *protocol.EvsPush) (bool, error) {
+	if self.reseed != nil && self.reseed.arrival != nil {
+		return self.reseed.pathMap != nil, nil
+	}
 	pNew := push.GetPathEpoch()
 	mapSha256 := push.GetPathMapSha256()
 	object, err := self.cluster.Get(self.ctx, PathMapKey(self.repoId, self.refId, pNew, mapSha256, 1))

@@ -128,7 +128,7 @@ func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.
 	candidates := []listed{}
 	more := false
 	for _, cluster := range clusters {
-		infos, clusterMore, err := cluster.List(ctx, "", after, pageCount)
+		infos, clusterMore, err := listExportableStoreObjects(ctx, cluster, after, pageCount)
 		if err != nil {
 			return nil, err
 		}
@@ -160,12 +160,40 @@ func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.
 	return reply, nil
 }
 
+// A continuation advances over hidden map staging internally. Only exported keys may become page cursors.
+func listExportableStoreObjects(ctx context.Context, cluster sidecar.BlobCluster, after string, count int) ([]*sidecar.BlobInfo, bool, error) {
+	visible := []*sidecar.BlobInfo{}
+	for len(visible) < count {
+		infos, more, err := cluster.List(ctx, "", after, count-len(visible))
+		if err != nil {
+			return nil, false, err
+		}
+		for _, info := range infos {
+			if info.Key <= after {
+				return nil, false, ErrEvsRepoBusy
+			}
+			after = info.Key
+			if !strings.HasPrefix(info.Key, migrationPathMapPrefix) {
+				visible = append(visible, info)
+			}
+		}
+		if !more || len(infos) == 0 {
+			return visible, false, nil
+		}
+	}
+	return visible, true, nil
+}
+
 // GET /evs/v1/store/object/<key>: see the file header.
 func (self *EvsEngine) serveStoreObject(request *EvsRequest) {
 	if !self.storeReaderAdmits(request) {
 		return
 	}
 	key := request.Http.PathValue(evsStoreObjectKeyPathValue)
+	if strings.HasPrefix(key, migrationPathMapPrefix) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		return
+	}
 	if !evsStoreObjectKeyValid(key) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return

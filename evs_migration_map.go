@@ -4,12 +4,21 @@ package sidecar
 
 import (
 	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
+	"strconv"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Reads only Signed.body's part-count field. The statement's path_map_sha256 authenticates the bytes when the
@@ -21,6 +30,11 @@ func evsMigrationMapPartCount(part BlobSource) (uint32, error) {
 	}
 	reader := NewBlobReader(part)
 	defer reader.Close()
+	return evsReadMigrationMapPartCount(reader)
+}
+
+func evsReadMigrationMapPartCount(reader io.Reader) (uint32, error) {
+	format := DefaultEvsFormatSettings()
 	var count uint64
 	if err := evsMigrationMapFields(reader, func(number protowire.Number, value uint64, body io.Reader) error {
 		if number != evsSignedBodyNumber || body == nil {
@@ -91,4 +105,65 @@ func evsMigrationMapFields(in io.Reader, visit func(protowire.Number, uint64, io
 			return ErrEvsReplyInvalid
 		}
 	}
+}
+
+// Stages the exact signed parts already held to the source push's map hash. The upload hashes a part at a time and
+// lends its body directly from the sealed mirror on every attempt, including after a process restart.
+func (self *evsReseedRun) uploadMigrationPathMap(ctx context.Context, statement *EvsStatement) (Id, error) {
+	push := statement.Push
+	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) == 0 {
+		return Id{}, nil
+	}
+	refId := Id(push.GetRefId())
+	partKey := func(part uint32) EvsMirrorKey {
+		return EvsMirrorMapPartKey(refId, push.GetPathEpoch(), push.GetPathMapSha256(), part)
+	}
+	reader, err := self.open(partKey(1))
+	if err != nil {
+		return Id{}, err
+	}
+	count, err := evsReadMigrationMapPartCount(reader)
+	reader.Close()
+	if err != nil {
+		return Id{}, err
+	}
+	stage := Id(statement.Sha256[:16])
+	for part := uint32(1); part <= count; part++ {
+		if err := self.uploadMigrationPathMapPart(ctx, statement, stage, partKey(part), part); err != nil {
+			return Id{}, err
+		}
+	}
+	return stage, nil
+}
+
+func (self *evsReseedRun) uploadMigrationPathMapPart(ctx context.Context, statement *EvsStatement, stage Id, key EvsMirrorKey, part uint32) error {
+	reader, err := self.open(key)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	byteCount, err := io.Copy(hash, reader)
+	reader.Close()
+	if err != nil {
+		return err
+	}
+	if byteCount <= 0 || int64(DefaultEvsFormatSettings().PathMapMaxByteCount) < byteCount {
+		return fmt.Errorf("%w: a map part of %d bytes", ErrEvsMirrorObjectInvalid, byteCount)
+	}
+	query := url.Values{
+		"migration":   {evsUrlId(self.migrationId)},
+		"map_stage":   {evsUrlId(stage)},
+		"map_part":    {strconv.FormatUint(uint64(part), 10)},
+		"statement":   {base64.RawURLEncoding.EncodeToString(statement.Bytes)},
+		"part_sha256": {hex.EncodeToString(hash.Sum(nil))},
+	}
+	call := &evsCall{
+		route: "POST /evs/v1/repos/{repo_id}/migrate", method: http.MethodPost,
+		path:   "/evs/v1/repos/" + evsUrlId(self.repo.repoId) + "/migrate?" + query.Encode(),
+		repoId: self.repo.repoId, role: evsScopeAdmin,
+		rawBody: &evsRawBody{byteCount: byteCount, contentType: "application/octet-stream", open: func() (io.ReadCloser, error) {
+			return self.open(key)
+		}},
+	}
+	return self.repo.client.retryRefusingNothing(ctx, func() error { return self.repo.client.http.callMessage(ctx, call, nil) })
 }

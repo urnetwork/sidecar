@@ -100,6 +100,12 @@ func (self *evsReseedRun) reseedMigrationVersion(ctx context.Context, log *evsMi
 			return err
 		}
 	}
+	stage, err := self.uploadMigrationPathMap(ctx, held.statement)
+	if err != nil {
+		return err
+	}
+	self.mapStage = stage
+	defer func() { self.mapStage = Id{} }()
 	content := &evsPushContent{Payload: held.checked, spool: spool}
 	if err := self.reseedVersion(ctx, ref, next, held, func(segmentId []byte) (bool, error) {
 		return evsMigrationReplaced(content, next, segmentId, log.newest)

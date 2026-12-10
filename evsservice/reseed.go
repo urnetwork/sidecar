@@ -147,6 +147,7 @@ type reseedAttempt struct {
 	deletion *EvsRepoDeletionFacts
 	// A migration's take row (migrate.go): the repo arriving, and 5c's storage limit kept (owner decision 816).
 	arrival *protocol.EvsRepoObject
+	pathMap *verifiedMigrationPathMap
 	// Each new segment's object size on the segment cluster, by id, read once per attempt; one seg/ does not hold has
 	// no entry.
 	segments     map[[32]byte]int64
@@ -423,6 +424,7 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 		return nil, false
 	}
 	gateView, answer := self.deps.GateViews.View(attempt.networkId)
+	attempt.gateView = gateView
 	if answer != EvsAuthAllowed || gateView == nil {
 		request.Unavailable(nil)
 		return nil, false

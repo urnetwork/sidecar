@@ -358,6 +358,7 @@ type evsReseedRun struct {
 	format2 bool
 	// a migration's copy: calls go to .../migrate (EvsReseedArgs.MigrationId)
 	migrationId Id
+	mapStage    Id
 }
 
 // Re-seeds the repo from this device's mirror. See the file header. An error is the mirror's or the context's; what
@@ -458,6 +459,9 @@ func (self *evsReseedRun) post(ctx context.Context, request *protocol.EvsReseedR
 		// a migration's take row: EvsMigrateRequest's fields 1 to 7 are EvsReseedRequest's
 		call.route = "POST /evs/v1/repos/{repo_id}/migrate"
 		call.path = "/evs/v1/repos/" + evsUrlId(repo.repoId) + "/migrate?migration=" + evsUrlId(self.migrationId)
+		if self.mapStage != (Id{}) {
+			call.path += "&map_stage=" + evsUrlId(self.mapStage)
+		}
 		call.body = &protocol.EvsMigrateRequest{
 			Statement: request.GetStatement(), Payload: request.GetPayload(), Parts: request.GetParts(),
 			SlotId: request.GetSlotId(), Slot: request.GetSlot(), PartNumber: request.GetPartNumber(), PartPlaces: request.GetPartPlaces(),

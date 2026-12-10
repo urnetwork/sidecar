@@ -1,0 +1,214 @@
+package evsservice
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+func postMigrationMapPart(fixture *migrateFixture, migrationId sidecar.Id, stage sidecar.Id, statement []byte, number int, digest [sha256.Size]byte, raw []byte) *httptest.ResponseRecorder {
+	query := url.Values{
+		"migration": {sidecar.EvsKeyId(migrationId)}, "map_stage": {sidecar.EvsKeyId(stage)},
+		"map_part": {strconv.Itoa(number)}, "statement": {base64.RawURLEncoding.EncodeToString(statement)},
+		"part_sha256": {hex.EncodeToString(digest[:])},
+	}
+	return fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(fixture.check.repoId)+"/migrate?"+query.Encode(), fixture.token(fixture.adminId, "admin"), raw)
+}
+
+func postMigrationMapPush(fixture *migrateFixture, stage sidecar.Id, body *protocol.EvsReseedRequest) *httptest.ResponseRecorder {
+	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId) + "&map_stage=" + sidecar.EvsKeyId(stage)
+	return fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, path, &protocol.EvsMigrateRequest{
+		Statement: body.GetStatement(), Payload: body.GetPayload(),
+	})
+}
+
+func migrationTestRootMove() *protocol.EvsPathMove {
+	return &protocol.EvsPathMove{Sources: []*protocol.EvsSourcePath{{Epoch: 1}}}
+}
+
+func requireMigrationMapPart(t *testing.T, fixture *migrateFixture, key string, want []byte) {
+	t.Helper()
+	object, err := fixture.cluster.Get(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer object.Body.Close()
+	held, err := io.ReadAll(object.Body)
+	if err != nil || !bytes.Equal(held, want) {
+		t.Fatalf("canonical map part differs from the original: %v", err)
+	}
+}
+
+func TestMigratePathMapChecksPartsBeforePublishing(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	commitment := fixture.crossRemove(false)
+	head := fixture.head()
+	parts, mapHash := fixture.mapPartsAt(2, head.Version(), head.Head.GetChain(),
+		[]*protocol.EvsPathMove{migrationTestRootMove()}, []*protocol.EvsPathMove{pathEpochTestMove("a")})
+	body := fixture.reseedBody(fixture.pathEpochPlan(commitment, mapHash, head.Version(), head.Head.GetChain()))
+	fixture.arriving()
+	good := testId("complete map stage")
+	invalid := protocol.EvsRefusalCode_EVS_REFUSAL_INVALID
+	missing := protocol.EvsRefusalCode_EVS_REFUSAL_MAP_PARTS
+	put := func(stage sidecar.Id, number int, raw []byte) {
+		t.Helper()
+		if reply := postMigrationMapPart(fixture, fixture.migrationId, stage, body.GetStatement(), number, sha256.Sum256(raw), raw); reply.Code != http.StatusOK {
+			t.Fatalf("part %d: %d %s", number, reply.Code, refusalOf(t, reply).GetCode())
+		}
+	}
+	requirePrivate := func() {
+		t.Helper()
+		if fixture.head().Version() != head.Version() {
+			t.Fatal("an unverified map advanced the ref")
+		}
+		for i := range parts {
+			key := PathMapKey(fixture.check.repoId, fixture.check.refId, 2, mapHash, uint32(i+1))
+			if _, err := fixture.cluster.Head(t.Context(), key); !errors.Is(err, sidecar.ErrBlobNotFound) {
+				t.Fatalf("an unverified part reached %s: %v", key, err)
+			}
+		}
+	}
+	bad := bytes.Clone(parts[0])
+	bad[len(bad)-1] ^= 1
+	requireRefusal(t, postMigrationMapPart(fixture, fixture.migrationId, good, body.GetStatement(), 1, sha256.Sum256(parts[0]), bad), http.StatusBadRequest, invalid)
+	requireRefusal(t, postMigrationMapPart(fixture, testId("other migration"), good, body.GetStatement(), 1, sha256.Sum256(parts[0]), parts[0]), http.StatusBadRequest, invalid)
+	put(good, 2, parts[1])
+	partial := postMigrationMapPush(fixture, good, body)
+	requireRefusal(t, partial, http.StatusConflict, missing)
+	if refusalOf(t, partial).GetRecorded() {
+		t.Fatal("a missing map part permanently refused the original statement")
+	}
+	requirePrivate()
+
+	reordered := testId("swapped map ordinals")
+	put(reordered, 1, parts[1])
+	put(reordered, 2, parts[0])
+	requireRefusal(t, postMigrationMapPush(fixture, reordered, body), http.StatusConflict, missing)
+	requirePrivate()
+
+	other, _ := fixture.mapPartsAt(2, head.Version(), head.Head.GetChain(),
+		[]*protocol.EvsPathMove{migrationTestRootMove()}, []*protocol.EvsPathMove{pathEpochTestMove("changed")})
+	wrongHash := testId("valid parts under another map hash")
+	put(wrongHash, 1, other[0])
+	put(wrongHash, 2, other[1])
+	requireRefusal(t, postMigrationMapPush(fixture, wrongHash, body), http.StatusConflict, missing)
+	requirePrivate()
+
+	put(good, 1, parts[0])
+	put(good, 1, parts[0])
+	fixture.requireCommitted(postMigrationMapPush(fixture, good, body), head.Version()+1)
+	fixture.requireCommitted(postMigrationMapPush(fixture, good, body), head.Version()+1)
+	for i, part := range parts {
+		requireMigrationMapPart(t, fixture, PathMapKey(fixture.check.repoId, fixture.check.refId, 2, mapHash, uint32(i+1)), part)
+	}
+	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+	requireRefusal(t, postMigrationMapPart(fixture, fixture.migrationId, good, body.GetStatement(), 1, sha256.Sum256(parts[0]), parts[0]),
+		http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+	if reply := fixture.postRoute("/path-epoch", &protocol.EvsPathMapRequest{PathMapSha256: mapHash, Part: parts[0]}); reply.Code != http.StatusOK {
+		t.Fatalf("the ordinary mapper's upload changed: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+	}
+}
+
+func TestMigratePathMapFencedActivationRepairsPromotion(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.awaitStepEights()
+	commitment := world.putGenerationTwo(sidecar.GkmCauseRequest)
+	head := world.head()
+	parts, _ := world.mapPartsAt(2, head.Version(), head.Head.GetChain(), []*protocol.EvsPathMove{migrationTestRootMove()})
+	// The mapper and committing writer are known to the source log alone.
+	sourceOnly := testId("source-only epoch mapper")
+	part, pathMap, err := sidecar.ParseEvsPathMap(parts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappedBody, err := proto.Marshal(pathMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err = checkTestSign(world.check.signingKey, sourceOnly)(evsPathMapPurpose, bridge.SignedType_SIGNED_EVS_PATH_MAP, mappedBody, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := proto.Marshal(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapHash := sidecar.EvsPathMapSha256([][]byte{raw})
+	plan := world.pathEpochPlan(commitment, mapHash, head.Version(), head.Head.GetChain())
+	plan.Auth = &bridge.AuthPin{Version: 123, Chain: bytes.Repeat([]byte{7}, sha256.Size)}
+	plan.SignerSidecarId = sourceOnly
+	body := world.signedBody(plan, world.check.signingKey, sourceOnly)
+	stage := testId("source-only map stage")
+	if reply := postMigrationMapPart(world.migrateFixture, world.migrationId, stage, body.GetStatement(), 1, sha256.Sum256(raw), raw); reply.Code != http.StatusOK {
+		t.Fatalf("stage: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+	}
+	key := PathMapKey(repoId, refId, 2, mapHash, 1)
+	failPromotion := func() {
+		t.Helper()
+		if _, err := world.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: key, Result: sidecartest.FailBeforeApply}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failPromotion()
+	requireRefusal(t, postMigrationMapPush(world.migrateFixture, stage, body), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	if held := world.head(); held.Version() != head.Version()+1 || held.Head.GetPathEpoch().GetCurrent() != 2 {
+		t.Fatalf("the PATH_EPOCH did not commit before the interrupted promotion: %v", held)
+	}
+	if _, err := world.cluster.Head(t.Context(), key); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("promotion failure did not leave the part private: %v", err)
+	}
+	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+	boundary := world.fileBoundary(world.genesis[:])
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: boundary}), world.head().Version())
+	failPromotion()
+	requireRefusal(t, world.activate(), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED {
+		t.Fatalf("activation opened a repo with unfinished path maps: %s", state)
+	}
+	requireRefusal(t, world.call(world.token, http.MethodGet, "/refs", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	if reply := world.activate(); reply.Code != http.StatusOK {
+		t.Fatalf("activation retry: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+	}
+	requireMigrationMapPart(t, world.migrateFixture, key, raw)
+}
+
+func TestMigratePathMapStagingStaysOutOfStoreExports(t *testing.T) {
+	fixture := newStoreObjectsFixture(t, true, 1, func(*sidecar.Principal) EvsAuthAnswer { return EvsAuthAllowed })
+	cluster := fixture.rawCluster("meta-1")
+	stagedKey := migrationPathMapPrefix + "private/part/1"
+	for _, key := range []string{"a/first", stagedKey, migrationPathMapPrefix + "private/part/2", "z/last"} {
+		if _, err := cluster.PutIfNoneMatch(t.Context(), key, []byte("fixture bytes"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token := fixture.token(testId("owner"))
+	listed := fixture.listStore(token, 1)
+	if len(listed) != 2 || listed[0].GetKey() != "a/first" || listed[1].GetKey() != "z/last" {
+		t.Fatalf("export skipped a visible key or disclosed staging: %v", listed)
+	}
+	for _, item := range listed {
+		if strings.HasPrefix(item.GetKey(), migrationPathMapPrefix) {
+			t.Fatal("staging appeared in the export")
+		}
+	}
+	requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/store/object/"+stagedKey, token, nil), http.StatusNotFound,
+		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+}

@@ -164,6 +164,9 @@ func (self *EvsEngine) verifyMergeHeads(request *EvsRequest, arrival *protocol.E
 			if head.Version() != 0 && !self.checkMergeBoundary(request, view, arrival, refId, head) {
 				return false
 			}
+			if fence && head.Version() != 0 && !self.completeFencedMigrationPathMaps(request, view, arrival, refId, head) {
+				return false
+			}
 		}
 		if !more {
 			return true
