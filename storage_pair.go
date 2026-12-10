@@ -117,6 +117,9 @@ var (
 // A hand-off whose dial proves a different identity key from the peer's verified admission.
 var errIslandPairingPeerKey = errors.New("the pairing stream proved a different key than the admission names")
 
+// A signed revoke expired while its original paired admission still stood in the verified local log.
+var errIslandPairingUnpairExpired = errors.New("the local unpairing expired before it was filed")
+
 // A pairing error with its reason: one of the sentinels above, why in this code's own words, and the cause, which
 // Error leaves out, so what a person is shown never repeats a peer's or a server's text.
 type islandPairingError struct {
@@ -186,6 +189,8 @@ type IslandPairing struct {
 	UnpairedByPeer bool `json:"unpaired_by_peer,omitempty"`
 	// This island's unpairing is filed and its hand-off to the peer has not landed yet.
 	HandOffPending bool `json:"hand_off_pending,omitempty"`
+	// The signed local revoke expired before filing. The person can confirm a new unpairing.
+	UnpairNeedsConfirmation bool `json:"unpair_needs_confirmation,omitempty"`
 	// When the pairing took its state, in unix milliseconds; 0 for one read from the config alone.
 	SinceMs int64 `json:"since_ms,omitempty"`
 }
@@ -200,6 +205,9 @@ type IslandPairingCandidate struct {
 	StoreGenesis []byte `json:"store_genesis,omitempty"`
 	// For an unpair hand-off, the locally verified key hash kept by the peer's admission.
 	expectedKeySha256 [bridge.SigningKeyHashSize]byte
+	// The engine's network and lifetime. The dial rechecks them before posting.
+	networkId Id
+	session   context.Context
 }
 
 // Whether the stream's key matches the admission, when the exchange requires a known peer.
@@ -261,8 +269,10 @@ type islandPairingHeld interface {
 
 // What the engine runs on: the Sidecar's, or a test's.
 type islandPairingDeps struct {
-	clock    Clock
-	settings func() *SidecarStoragePairingSettings
+	clock       Clock
+	settings    func() *SidecarStoragePairingSettings
+	networkId   Id
+	journalLock *sync.Mutex
 	// this device: its network, sidecar and identity key
 	self func() (networkId Id, sidecarId Id, identityPublicKey []byte, err error)
 	// nil where this device may pair; ErrIslandPairingRefused on Pro, Team, a network store or a browser's island
@@ -288,7 +298,7 @@ type islandPairingDeps struct {
 	// whether api lists clientId as tagged: an error is a refusal (the closed direction)
 	tagged func(ctx context.Context, clientId Id) (bool, error)
 	// the island's evs/store registration follows wanted: registered while pairing is open or a peer is paired
-	listen func(wanted bool) error
+	listen func(ctx context.Context, wanted bool) error
 	// what this device answers a paired peer's reach (storage_pair_reach.go)
 	reach func(ctx context.Context, peerId Id) (*PairReach, error)
 	// whether peerId is the network's mail receiver; nil reads none as it
@@ -341,15 +351,16 @@ type islandPairingEngine struct {
 	resumed    bool
 	handingOff map[Id]bool
 	unpairing  map[Id]bool
-	// serializes receiving an unpairing with deleting the receipt after local revocation
-	unpairJournalLock sync.Mutex
-	ctx               context.Context
-	cancel            context.CancelFunc
+	ctx        context.Context
+	cancel     context.CancelFunc
 }
 
 // An engine on deps, nothing open and nothing in flight.
 func newIslandPairingEngine(deps islandPairingDeps) *islandPairingEngine {
 	ctx, cancel := context.WithCancel(context.Background())
+	if deps.journalLock == nil {
+		deps.journalLock = &sync.Mutex{}
+	}
 	return &islandPairingEngine{
 		deps:       deps,
 		entries:    map[Id]*islandPairingEntry{},
@@ -441,7 +452,7 @@ func islandPairingOriginCheck(origin SidecarActOrigin) error {
 
 // nil where this device may pair.
 func (self *islandPairingEngine) allowed() error {
-	if self.deps.allowed == nil {
+	if self.ctx.Err() != nil || self.deps.allowed == nil {
 		return ErrIslandPairingRefused
 	}
 	return self.deps.allowed()
@@ -479,12 +490,12 @@ func (self *islandPairingEngine) syncListen() error {
 		return nil
 	}
 	if self.allowed() != nil {
-		return self.deps.listen(false)
+		return self.deps.listen(self.ctx, false)
 	}
 	if err := self.resume(); err != nil {
 		return err
 	}
-	return self.deps.listen(self.listenWanted())
+	return self.deps.listen(self.ctx, self.listenWanted())
 }
 
 // Opens pairing on this device for the window (the person's explicit act), registering evs/store marked island.
@@ -568,7 +579,16 @@ func (self *islandPairingEngine) post(ctx context.Context, candidate *IslandPair
 	if self.deps.post == nil {
 		return nil, ErrIslandPairingOffline
 	}
-	posted, err := self.deps.post(ctx, candidate, request)
+	if self.ctx.Err() != nil {
+		return nil, ErrIslandPairingOffline
+	}
+	target := *candidate
+	target.networkId = self.deps.networkId
+	target.session = self.ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(self.ctx, cancel)()
+	posted, err := self.deps.post(ctx, &target, request)
 	if err != nil {
 		return nil, islandPairingErr(ErrIslandPairingOffline, "", err)
 	}
@@ -911,6 +931,7 @@ const (
 	islandUnpairInTurn byte = 1 << iota
 	islandUnpairApplied
 	islandUnpairAcknowledged
+	islandUnpairNeedsConfirmation
 )
 
 // The journal payload. Zero is an invalid first tag of a marshalled Signed message, so older payloads can still
@@ -924,9 +945,10 @@ func decodeIslandPairingUnpair(record []byte) (islandPairingUnpair, error) {
 	if len(record) > 0 && record[0] != 0 {
 		return islandPairingUnpair{signed: bytes.Clone(record)}, nil
 	}
-	const knownFlags = islandUnpairInTurn | islandUnpairApplied | islandUnpairAcknowledged
+	const knownFlags = islandUnpairInTurn | islandUnpairApplied | islandUnpairAcknowledged | islandUnpairNeedsConfirmation
 	if len(record) <= 2 || record[1]&^knownFlags != 0 ||
-		(record[1]&islandUnpairAcknowledged != 0 && record[1]&islandUnpairApplied == 0) {
+		(record[1]&islandUnpairAcknowledged != 0 && record[1]&islandUnpairApplied == 0) ||
+		(record[1]&islandUnpairNeedsConfirmation != 0 && record[1]&islandUnpairApplied != 0) {
 		return islandPairingUnpair{}, fmt.Errorf("%w: an unpair journal record", ErrSidecarStoreFailed)
 	}
 	return islandPairingUnpair{signed: bytes.Clone(record[2:]), flags: record[1]}, nil
@@ -934,6 +956,11 @@ func decodeIslandPairingUnpair(record []byte) (islandPairingUnpair, error) {
 
 // Saves the exact local revoke before it can be filed or handed to the peer.
 func (self *islandPairingEngine) keepLocalUnpair(peerId Id, pending islandPairingUnpair) error {
+	self.deps.journalLock.Lock()
+	defer self.deps.journalLock.Unlock()
+	if self.ctx.Err() != nil {
+		return self.ctx.Err()
+	}
 	if self.deps.keepUnpair == nil {
 		return ErrSidecarStoreFailed
 	}
@@ -962,11 +989,11 @@ func (self *islandPairingEngine) unpair(ctx context.Context, peerId Id, origin S
 	admission := self.admission(peerId)
 	self.stateLock.Lock()
 	entry := self.entries[peerId]
-	if entry != nil && entry.unpair != nil {
+	if entry != nil && entry.unpair != nil && entry.unpair.flags&islandUnpairNeedsConfirmation == 0 {
 		self.stateLock.Unlock()
 		return nil
 	}
-	if self.unpairing[peerId] {
+	if self.unpairing[peerId] || self.handingOff[peerId] {
 		self.stateLock.Unlock()
 		return ErrSidecarActState
 	}
@@ -1020,8 +1047,12 @@ func (self *islandPairingEngine) unpair(ctx context.Context, peerId Id, origin S
 	self.stateLock.Unlock()
 	self.changed()
 
-	applied := self.applyLocalUnpair(ctx, peerId, &pending)
-	if !applied || pending.flags&islandUnpairInTurn == 0 || !self.finishUnpair(peerId, pending) {
+	applyCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(self.ctx, cancel)()
+	applied := self.applyLocalUnpair(applyCtx, peerId, &pending)
+	if pending.flags&islandUnpairNeedsConfirmation == 0 &&
+		(!applied || pending.flags&islandUnpairInTurn == 0 || !self.finishUnpair(peerId, pending)) {
 		self.startHandOff(peerId, pending, !applied)
 	}
 	self.syncListen()
@@ -1031,6 +1062,9 @@ func (self *islandPairingEngine) unpair(ctx context.Context, peerId Id, origin S
 
 // Starts the retry worker for a local unpairing unless it already runs.
 func (self *islandPairingEngine) startHandOff(peerId Id, pending islandPairingUnpair, delayFirst bool) {
+	if pending.flags&islandUnpairNeedsConfirmation != 0 || self.ctx.Err() != nil {
+		return
+	}
 	self.stateLock.Lock()
 	running := self.handingOff[peerId]
 	self.handingOff[peerId] = true
@@ -1043,11 +1077,19 @@ func (self *islandPairingEngine) startHandOff(peerId Id, pending islandPairingUn
 // Loads the durable local and incoming unpairings once. Access to paired peers fails closed while the records
 // cannot be loaded. Every local unpairing resumes with its original signed bytes.
 func (self *islandPairingEngine) resume() error {
+	if self.ctx.Err() != nil {
+		return self.ctx.Err()
+	}
 	self.stateLock.Lock()
 	resumed := self.resumed
 	self.stateLock.Unlock()
 	if resumed || self.deps.loadUnpairs == nil {
 		return nil
+	}
+	self.deps.journalLock.Lock()
+	defer self.deps.journalLock.Unlock()
+	if self.ctx.Err() != nil {
+		return self.ctx.Err()
 	}
 	records, err := self.deps.loadUnpairs(sidecarPendingUnpairPrefix)
 	if err != nil {
@@ -1101,24 +1143,32 @@ func (self *islandPairingEngine) applyLocalUnpair(ctx context.Context, peerId Id
 	if pending.flags&islandUnpairApplied != 0 {
 		return true
 	}
-	if self.deps.applyRevoke == nil || self.deps.applyRevoke(ctx, peerId, pending.signed) != nil {
+	if self.deps.applyRevoke == nil {
 		return false
 	}
-	applied := *pending
-	applied.flags |= islandUnpairApplied
-	if self.keepLocalUnpair(peerId, applied) != nil {
+	updated := *pending
+	err := self.deps.applyRevoke(ctx, peerId, pending.signed)
+	switch {
+	case err == nil:
+		updated.flags |= islandUnpairApplied
+	case errors.Is(err, errIslandPairingUnpairExpired):
+		updated.flags |= islandUnpairNeedsConfirmation
+	default:
 		return false
 	}
-	*pending = applied
-	return true
+	if self.keepLocalUnpair(peerId, updated) != nil {
+		return false
+	}
+	*pending = updated
+	return err == nil
 }
 
 // Removes completed journal work once the verified authority reports the local revocation. The refusal survives
 // a restart while the authority catches up, including after a remote acknowledgement.
 func (self *islandPairingEngine) finishUnpair(peerId Id, pending islandPairingUnpair) bool {
-	self.unpairJournalLock.Lock()
-	defer self.unpairJournalLock.Unlock()
-	if !self.admission(peerId).revoked || self.deps.dropUnpair == nil {
+	self.deps.journalLock.Lock()
+	defer self.deps.journalLock.Unlock()
+	if self.ctx.Err() != nil || !self.admission(peerId).revoked || self.deps.dropUnpair == nil {
 		return false
 	}
 	self.stateLock.Lock()
@@ -1169,6 +1219,9 @@ func (self *islandPairingEngine) handOff(peerId Id, pending islandPairingUnpair,
 			if (inTurn || pending.flags&islandUnpairAcknowledged != 0) && self.finishUnpair(peerId, pending) {
 				return
 			}
+		}
+		if pending.flags&islandUnpairNeedsConfirmation != 0 {
+			return
 		}
 		delayFirst = false
 		select {
@@ -1375,14 +1428,17 @@ func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *I
 	if self.deps.verifyRevoke == nil || self.deps.verifyRevoke(request.Revoke, peer.identityPublicKey) != nil {
 		return refused
 	}
-	self.unpairJournalLock.Lock()
+	self.deps.journalLock.Lock()
 	changed := false
 	defer func() {
-		self.unpairJournalLock.Unlock()
+		self.deps.journalLock.Unlock()
 		if changed {
 			self.changed()
 		}
 	}()
+	if self.ctx.Err() != nil {
+		return refused
+	}
 	admission := self.admission(peer.sidecarId)
 	if !admission.matchesKey(peer.identityPublicKey) || (!admission.standing && !admission.revoked) {
 		// only a device this island paired with hands an unpairing
@@ -1423,7 +1479,10 @@ func (self *islandPairingEngine) listedWithLock(entry *islandPairingEntry, own b
 		Confirmed:      entry.confirmed,
 		PeerConfirmed:  entry.peerConfirmed,
 		UnpairedByPeer: entry.unpairedByPeer != nil,
-		HandOffPending: entry.unpair != nil && entry.unpair.flags&(islandUnpairInTurn|islandUnpairAcknowledged) == 0,
+	}
+	if entry.unpair != nil {
+		listed.UnpairNeedsConfirmation = entry.unpair.flags&islandUnpairNeedsConfirmation != 0
+		listed.HandOffPending = !listed.UnpairNeedsConfirmation && entry.unpair.flags&(islandUnpairInTurn|islandUnpairAcknowledged) == 0
 	}
 	if entry.asked && (entry.state == IslandPairingConfirming || (own && entry.state == IslandPairingOffered)) {
 		// shown only once this device's person asked for the pairing
@@ -1580,38 +1639,108 @@ var islandPairingTransportFor func(sidecar *Sidecar, deps *islandPairingDeps)
 // The name island pairing's storage status source registers under (storage_status.go's sources).
 const storagePairingStatusSource = "pairing"
 
-// The Sidecar's pairing engine, made at first use, which is the storage component's first reconcile where the device
-// has one. With it the storage status gains its source, so the ios_extension legs, which link the status and none of
-// pairing, read no pairing field.
+// The local pairing engine for the network currently open. The engine's lifetime ends on Lock or network change.
 func (self *Sidecar) islandPairings() *islandPairingEngine {
 	device := &self.storage
-	device.pairingOnce.Do(func() {
-		deps := islandPairingDeps{
-			clock:        self.clock,
-			settings:     func() *SidecarStoragePairingSettings { return self.storageSettings().Pairing },
-			self:         self.islandPairingSelf,
-			allowed:      self.islandPairingAllowed,
-			retired:      func() bool { return self.StorageMode() == StorageModeNetwork },
-			admission:    self.islandPairingAdmission,
-			admitted:     self.islandPairingAdmitted,
-			hold:         self.holdIslandPairingAdmit,
-			signRevoke:   self.signIslandPairingRevoke,
-			verifyRevoke: self.verifyIslandPairingRevoke,
-			reach:        self.pairReach,
-			keepUnpair:   self.keepUnpairRecord,
-			dropUnpair:   self.dropUnpairRecord,
-			loadUnpairs:  self.unpairRecords,
-			changed:      self.StorageChanged,
-		}
-		if islandPairingTransportFor != nil {
-			islandPairingTransportFor(self, &deps)
-		}
-		engine := newIslandPairingEngine(deps)
-		device.pairing = engine
-		// the status's Paired and PairingPending, for as long as the Sidecar lives
-		self.RegisterStorageStatusSource(storagePairingStatusSource, engine.status)
+	device.pairingStatusOnce.Do(func() {
+		self.RegisterStorageStatusSource(storagePairingStatusSource, func(state *SidecarStorageState) {
+			device.pairingLock.Lock()
+			pairing, _ := device.pairing.(*islandPairingEngine)
+			device.pairingLock.Unlock()
+			if pairing != nil && pairing.ctx.Err() == nil {
+				pairing.status(state)
+			}
+		})
 	})
-	return device.pairing.(*islandPairingEngine)
+	device.pairingLock.Lock()
+	defer device.pairingLock.Unlock()
+	networkId := self.islandPairingNetworkId()
+	if previous, ok := device.pairing.(*islandPairingEngine); ok {
+		if previous.deps.networkId == networkId && previous.ctx.Err() == nil {
+			return previous
+		}
+		previous.close()
+	}
+	deps := islandPairingDeps{
+		clock:       self.clock,
+		settings:    func() *SidecarStoragePairingSettings { return self.storageSettings().Pairing },
+		networkId:   networkId,
+		journalLock: &device.pairingJournal,
+		self:        self.islandPairingSelf,
+		allowed: func() error {
+			if networkId == (Id{}) || self.islandPairingNetworkId() != networkId {
+				return ErrSidecarNoIdentity
+			}
+			return self.islandPairingAllowed()
+		},
+		retired:      func() bool { return self.StorageMode() == StorageModeNetwork },
+		admission:    self.islandPairingAdmission,
+		admitted:     self.islandPairingAdmitted,
+		hold:         self.holdIslandPairingAdmit,
+		signRevoke:   self.signIslandPairingRevoke,
+		verifyRevoke: self.verifyIslandPairingRevoke,
+		reach:        self.pairReach,
+		keepUnpair: func(prefix string, peerId Id, record []byte) error {
+			return keepUnpairRecord(self.islandPairingSecrets(networkId), prefix, peerId, record)
+		},
+		dropUnpair: func(prefix string, peerId Id) error {
+			return dropUnpairRecord(self.islandPairingSecrets(networkId), prefix, peerId)
+		},
+		loadUnpairs: func(prefix string) (map[Id][]byte, error) {
+			return unpairRecords(self.islandPairingSecrets(networkId), prefix)
+		},
+		changed: self.StorageChanged,
+	}
+	if islandPairingTransportFor != nil {
+		islandPairingTransportFor(self, &deps)
+	}
+	engine := newIslandPairingEngine(deps)
+	device.pairing = engine
+	return engine
+}
+
+// Cancels the old store session. Its journal operations check cancellation under the shared journal mutex.
+func (self *Sidecar) closeIslandPairings() {
+	device := &self.storage
+	device.pairingLock.Lock()
+	defer device.pairingLock.Unlock()
+	if pairing, ok := device.pairing.(*islandPairingEngine); ok {
+		pairing.close()
+		device.pairing = nil
+	}
+}
+
+// The enrolled network, falling back to the current signed identity before the run loop adopts it.
+func (self *Sidecar) islandPairingNetworkId() Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.networkId != nil {
+		return *self.networkId
+	}
+	if self.identity != nil {
+		return self.identity.NetworkId
+	}
+	return Id{}
+}
+
+// The core namespace of the engine's fixed network. A current identity or network mismatch never selects another
+// namespace, even when an old worker and a new enrollment overlap.
+func (self *Sidecar) islandPairingSecrets(networkId Id) SidecarSecrets {
+	if networkId == (Id{}) {
+		return nil
+	}
+	self.stateLock.Lock()
+	current := self.identity != nil && self.identity.NetworkId == networkId &&
+		(self.networkId == nil || *self.networkId == networkId)
+	secrets := self.coreSecrets
+	self.stateLock.Unlock()
+	if current && secrets != nil {
+		return secrets
+	}
+	if self.instance != nil && !self.instance.networkRestored(&networkId) {
+		return self.instance.secrets(networkId, sidecarCoreSecretsNamespace)
+	}
+	return nil
 }
 
 // This device's network, sidecar and identity key.
@@ -1769,8 +1898,7 @@ func verifyIslandPairingRevoke(signedBytes []byte, peerKey []byte, networkId Id,
 }
 
 // Keeps an unpairing under prefix: pending-unpair/<peer> or unpaired-by/<peer>.
-func (self *Sidecar) keepUnpairRecord(prefix string, peerId Id, signed []byte) error {
-	secrets := self.currentCoreSecrets()
+func keepUnpairRecord(secrets SidecarSecrets, prefix string, peerId Id, signed []byte) error {
 	if secrets == nil {
 		return ErrSidecarNoIdentity
 	}
@@ -1780,8 +1908,7 @@ func (self *Sidecar) keepUnpairRecord(prefix string, peerId Id, signed []byte) e
 }
 
 // Drops an unpairing's record: its hand-off landed, or this island's own revocation answered it.
-func (self *Sidecar) dropUnpairRecord(prefix string, peerId Id) error {
-	secrets := self.currentCoreSecrets()
+func dropUnpairRecord(secrets SidecarSecrets, prefix string, peerId Id) error {
 	if secrets == nil {
 		return ErrSidecarNoIdentity
 	}
@@ -1789,8 +1916,7 @@ func (self *Sidecar) dropUnpairRecord(prefix string, peerId Id) error {
 }
 
 // Every unpairing kept under prefix, by peer.
-func (self *Sidecar) unpairRecords(prefix string) (map[Id][]byte, error) {
-	secrets := self.currentCoreSecrets()
+func unpairRecords(secrets SidecarSecrets, prefix string) (map[Id][]byte, error) {
 	if secrets == nil {
 		return nil, ErrSidecarNoIdentity
 	}

@@ -28,20 +28,24 @@ import (
 
 // The dialed stream keeps the verified peer even if the generation that opened it has since been replaced.
 func TestStoragePairRouteUsesTheDialedStreamsHello(t *testing.T) {
-	clientId, sidecarId := NewId(), NewId()
+	clientId, sidecarId, networkId := NewId(), NewId(), NewId()
 	key := bridge.TestSigningKey("pair-route-dialed-peer").PublicKey()
 	stream := newSubprotocolSocketStream(&SubprotocolStream{
 		peerId:   connect.Id(clientId),
 		identity: &SubprotocolPeerIdentity{SidecarId: sidecarId, IdentityPublicKey: key},
 	})
-	conn := &SocketConn{stream: stream}
-	candidate := &IslandPairingCandidate{SidecarId: sidecarId, expectedKeySha256: bridge.SigningKeyHash(key)}
+	conn := &SocketConn{stream: stream, localAddr: &SocketAddr{NetworkId: connect.Id(networkId)}}
+	candidate := &IslandPairingCandidate{SidecarId: sidecarId, networkId: networkId, expectedKeySha256: bridge.SigningKeyHash(key)}
 	gotClientId, gotKey, err := islandPairingDialedPeer(conn, candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gotClientId != clientId || !bytes.Equal(gotKey, key) {
 		t.Fatal("the pairing did not use the peer verified by its stream")
+	}
+	candidate.networkId = NewId()
+	if _, _, err := islandPairingDialedPeer(conn, candidate); err == nil {
+		t.Fatal("the expected peer was accepted on another network")
 	}
 }
 
@@ -445,11 +449,11 @@ func TestStoragePairRouteMountsOnAnIslandAlone(t *testing.T) {
 	if err := sidecar.mountIslandPairing(nil, true); err != nil {
 		t.Fatalf("no service, a network store: %v", err)
 	}
-	if err := sidecar.syncIslandPairingListen(false); err != nil {
+	if err := sidecar.syncIslandPairingListen(t.Context(), sidecar.islandPairingNetworkId(), false); err != nil {
 		t.Fatalf("nothing to drop: %v", err)
 	}
 	if sidecar.storageComponent() == nil {
-		if err := sidecar.syncIslandPairingListen(true); err == nil {
+		if err := sidecar.syncIslandPairingListen(t.Context(), sidecar.islandPairingNetworkId(), true); err == nil {
 			t.Fatal("a device with no island registered one")
 		}
 	}

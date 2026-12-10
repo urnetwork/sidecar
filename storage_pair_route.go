@@ -43,6 +43,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -57,7 +59,10 @@ func init() {
 		deps.post = sidecar.postIslandPairing
 		deps.candidates = sidecar.islandPairingCandidates
 		deps.tagged = sidecar.islandPairingTagged
-		deps.listen = sidecar.syncIslandPairingListen
+		networkId := deps.networkId
+		deps.listen = func(ctx context.Context, wanted bool) error {
+			return sidecar.syncIslandPairingListen(ctx, networkId, wanted)
+		}
 	}
 	pairReachPolicyFor = pairReachPolicy
 }
@@ -141,7 +146,13 @@ func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, si
 	}
 	pin, err := service.logRoutes.PostConfigDelta(ctx, ConfigLogCaller{SidecarId: identity.SidecarId, InProcess: true}, signed)
 	if err != nil {
-		return err
+		if !errors.Is(err, ErrConfigReplay) {
+			return err
+		}
+		pin, err = islandPairingRevokeAfterExpiry(ctx, service.sequencer, identity.NetworkId, peerId, signed, err)
+		if err != nil {
+			return err
+		}
 	}
 	entry, err := service.sequencer.entry(ctx, identity.NetworkId, pin.GetVersion())
 	if err != nil {
@@ -154,6 +165,47 @@ func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, si
 	return nil
 }
 
+// After an expired replay, locates the exact applied entry's pin or proves the original admission still stands.
+// An admission created after the signed statement's view cannot prove it never revoked that peer.
+func islandPairingRevokeAfterExpiry(ctx context.Context, sequencer *ConfigSequencer, networkId Id, peerId Id, raw []byte, replayErr error) (*bridge.AuthPin, error) {
+	signed := &bridge.Signed{}
+	revoke := &bridge.SidecarRevoke{}
+	if proto.Unmarshal(raw, signed) != nil || proto.Unmarshal(signed.GetBody(), revoke) != nil {
+		return nil, replayErr
+	}
+	header := revoke.GetHeader()
+	if header.GetNotAfterMs() <= 0 || sequencer.settings.Clock.Now().UnixMilli() <= header.GetNotAfterMs() {
+		return nil, replayErr
+	}
+	kind := bridge.SignedType_SIGNED_SIDECAR_REVOKE
+	purpose, _ := sidecarIdentitySignedPurpose(kind)
+	digest := bridge.SignedBytesSha256(purpose, kind, signed.GetBody())
+	var pin *bridge.AuthPin
+	err := sequencer.WithNetwork(ctx, networkId, func(log *ConfigLog) error {
+		if log == nil {
+			return replayErr
+		}
+		if held, found := log.FindStatement(digest); found {
+			pin = held
+			return nil
+		}
+		state := log.State()
+		row := state.SidecarRow(peerId)
+		if row.GetRevokedAt() != 0 {
+			if chain, ok := state.chainAt(row.GetRevokedAt()); ok {
+				pin = &bridge.AuthPin{Version: row.GetRevokedAt(), Chain: chain[:]}
+				return nil
+			}
+		}
+		if row.GetRevokedAt() == 0 && configSequencerPaired(row) &&
+			0 < row.GetAdmittedAt() && row.GetAdmittedAt() <= header.GetAt().GetVersion() {
+			return errIslandPairingUnpairExpired
+		}
+		return replayErr
+	})
+	return pin, err
+}
+
 // One form to candidate's pairing route over its evs/store, on a stream of its own.
 func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
 	holder := &StorageHolder{SidecarId: candidate.SidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: candidate.StoreGenesis}
@@ -161,6 +213,9 @@ func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPai
 	var dialLock sync.Mutex
 	transport, err := NewStorageTransport(&StorageTransportArgs{
 		Dial: func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+			if candidate.session != nil && candidate.session.Err() != nil {
+				return nil, candidate.session.Err()
+			}
 			conn, err := self.DialStoreHolder(ctx, holder, kind)
 			if err != nil {
 				return nil, err
@@ -198,6 +253,15 @@ func islandPairingDialedPeer(conn net.Conn, candidate *IslandPairingCandidate) (
 	socket, ok := conn.(*SocketConn)
 	if !ok || socket == nil {
 		return Id{}, nil, errors.New("island pairing: the stream names no peer")
+	}
+	if candidate.session != nil && candidate.session.Err() != nil {
+		return Id{}, nil, candidate.session.Err()
+	}
+	if candidate.networkId != (Id{}) {
+		address, ok := socket.LocalAddr().(*SocketAddr)
+		if !ok || address == nil || Id(address.NetworkId) != candidate.networkId {
+			return Id{}, nil, errors.New("island pairing: the stream is on another network")
+		}
 	}
 	stream, ok := socket.stream.(*subprotocolSocketStream)
 	if !ok {
@@ -313,7 +377,7 @@ func (self *Sidecar) mountIslandPairing(service *StorageService, network bool) e
 
 // The island's evs/store registration follows wanted: the storage component holds it. A Sidecar with no storage
 // component holds no island to list.
-func (self *Sidecar) syncIslandPairingListen(wanted bool) error {
+func (self *Sidecar) syncIslandPairingListen(ctx context.Context, networkId Id, wanted bool) error {
 	component := self.storageComponent()
 	if component == nil {
 		if wanted {
@@ -321,7 +385,7 @@ func (self *Sidecar) syncIslandPairingListen(wanted bool) error {
 		}
 		return nil
 	}
-	return component.syncPairingListen(wanted)
+	return component.syncPairingListen(ctx, networkId, wanted)
 }
 
 // What the reach answer's policy half reads of this device: the island's engine, which holds the subnet routes in
@@ -516,7 +580,7 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 		candidates:  host.Candidates,
 		tagged:      host.Tagged,
 		reach:       func(ctx context.Context, peerId Id) (*PairReach, error) { return host.Reach(peerId) },
-		listen:      host.Listen,
+		listen:      func(ctx context.Context, wanted bool) error { return host.Listen(wanted) },
 		admitted:    host.Paired,
 		keepUnpair:  host.KeepUnpair,
 		dropUnpair:  host.DropUnpair,

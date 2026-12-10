@@ -129,6 +129,7 @@ func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
+	self.sidecar.closeIslandPairings()
 	self.closeGrace()
 	self.closeStore()
 }
@@ -139,9 +140,9 @@ func (self *storageComponent) Close() {
 	self.closed = true
 	self.networkId = nil
 	self.stateLock.Unlock()
+	self.sidecar.closeIslandPairings()
 	self.closeGrace()
 	self.closeStore()
-	self.sidecar.islandPairings().close()
 }
 
 // At each limits answer: opens or closes the store as the mode moved, then checks the grace's warnings again, since the
@@ -372,8 +373,12 @@ func (self *storageComponent) closeStore() {
 
 // Registers the island held on evs/store, marked island with its Genesis digest, or drops the registration, as wanted
 // says. No island open, or one whose Genesis this device has not read, registers nothing and says so.
-func (self *storageComponent) syncPairingListen(wanted bool) error {
+func (self *storageComponent) syncPairingListen(ctx context.Context, networkId Id, wanted bool) error {
 	self.stateLock.Lock()
+	if ctx.Err() != nil || self.networkId == nil || *self.networkId != networkId {
+		self.stateLock.Unlock()
+		return ErrStorageStoreUnreachable
+	}
 	service, network, listener := self.service, self.network, self.pairingListener
 	if !wanted || service == nil || network {
 		self.pairingListener = nil
@@ -394,7 +399,7 @@ func (self *storageComponent) syncPairingListen(wanted bool) error {
 	if ref.Mode != StorageModeIsland || len(ref.GenesisSha256) == 0 {
 		return errors.New("storage: the island's Genesis is not read yet")
 	}
-	listener, err := NewStorageListener(context.Background(), &StorageListenerArgs{
+	listener, err := NewStorageListener(ctx, &StorageListenerArgs{
 		Sidecar:      self.sidecar,
 		Service:      service,
 		Mark:         SocketStoreAppModeIsland,
@@ -405,7 +410,7 @@ func (self *storageComponent) syncPairingListen(wanted bool) error {
 		return err
 	}
 	self.stateLock.Lock()
-	if self.service != service || self.pairingListener != nil {
+	if ctx.Err() != nil || self.service != service || self.pairingListener != nil {
 		// the store closed, or another call registered first
 		self.stateLock.Unlock()
 		listener.Close()
