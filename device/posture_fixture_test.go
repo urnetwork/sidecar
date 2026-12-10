@@ -119,6 +119,8 @@ func (self *postureFixture) sign(sidecar *postureFixtureSidecar, purpose string,
 		SignerId:  sidecar.id,
 		Signature: sidecar.key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
+		// rows hold the key's hash, so the signer carries its key (question sig-plan-device-key-source)
+		PublicKey: sidecar.publicKey(),
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
@@ -149,7 +151,7 @@ func (self *postureFixture) rows(hasDocument bool) []byte {
 	}
 	for _, sidecar := range self.sidecars {
 		row := &bridge.SidecarRow{
-			SidecarId: sidecar.id, IdentityPublicKey: sidecar.publicKey(), IdentityAlg: "ed25519", AdmittedAt: 1,
+			SidecarId: sidecar.id, IdentityKeySha256: postureFixtureKeyHash(sidecar.publicKey()), IdentityAlg: "ed25519", AdmittedAt: 1,
 		}
 		if sidecar.member != nil {
 			row.MemberId = sidecar.member.id
@@ -494,4 +496,10 @@ func postureSeamKey(seed []byte) *bridge.SigningSeamKey {
 		panic(err)
 	}
 	return key
+}
+
+// The hash a row holds of a key (identity_key_sha256; D-TEAM-44).
+func postureFixtureKeyHash(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

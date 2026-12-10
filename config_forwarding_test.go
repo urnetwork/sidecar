@@ -81,7 +81,7 @@ func TestAForwardingDelegationTakesEffectFromItsOwnSidecar(t *testing.T) {
 		DelegationId:        verdict.StatementId[:],
 		Signer:              laptop.sidecarId.Bytes(),
 		At:                  verdict.Pin.GetVersion(),
-		Pubkey:              testConfigSigningKeyOf(key).PublicKey(),
+		PubkeySha256:        testSigningKeyHash(testConfigSigningKeyOf(key).PublicKey()),
 		ForwardSidecarId:    laptop.sidecarId.Bytes(),
 		HostClientId:        hostClientId.Bytes(),
 		HostClientPublicKey: hostClientKey,

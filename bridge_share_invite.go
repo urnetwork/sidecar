@@ -255,7 +255,9 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 		}
 		// the host's key is read from this network's own state, never from the request
 		row := acts.view.state.SidecarRow(target.Host)
-		if row == nil || row.GetRevokedAt() != 0 {
+		// the row names the key by its hash; a key the state cannot find refuses the target (D-TEAM-44)
+		hostKey := acts.view.state.IdentityKey(target.Host)
+		if row == nil || row.GetRevokedAt() != 0 || len(hostKey) == 0 {
 			return nil, fmt.Errorf("%w: target %d names no admitted sidecar of this network", ErrBridgeFileRefused, index)
 		}
 		prefix, err := bridgePrefixWire(target.Prefix)
@@ -263,7 +265,7 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 			return nil, fmt.Errorf("%w: target %d: %w", ErrBridgeFileRefused, index, err)
 		}
 		targets.Targets = append(targets.Targets, &bridge.BridgeShareTarget{
-			Index: uint32(index), HostSidecarId: target.Host.Bytes(), HostIdentityPublicKey: bytes.Clone(row.GetIdentityPublicKey()),
+			Index: uint32(index), HostSidecarId: target.Host.Bytes(), HostIdentityPublicKey: hostKey,
 			Prefix: prefix, Protocol: target.Protocol, Ports: target.Ports,
 		})
 	}
@@ -769,7 +771,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 			return nil, fmt.Errorf("%w: a target with no host", ErrBridgeFileRefused)
 		}
 		row := acts.view.state.SidecarRow(host)
-		if row == nil || row.GetRevokedAt() != 0 || !bytes.Equal(row.GetIdentityPublicKey(), target.GetHostIdentityPublicKey()) {
+		if row == nil || row.GetRevokedAt() != 0 || !bytes.Equal(acts.view.state.IdentityKey(host), target.GetHostIdentityPublicKey()) {
 			return nil, fmt.Errorf("%w: target %d's host no longer stands as the table sealed it", ErrBridgeFileRefused, target.GetIndex())
 		}
 		destination := "sidecar:" + hex.EncodeToString(host.Bytes())

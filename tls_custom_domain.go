@@ -2014,7 +2014,7 @@ func (self *sidecarTlsCustomDevices) Device(sidecarId Id, ownerLabel string) ([]
 	if admission == nil || admission.Row == nil || admission.Row.GetRevokedAt() != 0 || admission.Row.GetParkedAt() != 0 {
 		return nil, false
 	}
-	return admission.Row.GetIdentityPublicKey(), self.granted(sidecarId, ownerLabel, tlsCustomPublishPorts)
+	return admission.IdentityKey, self.granted(sidecarId, ownerLabel, tlsCustomPublishPorts)
 }
 
 // See TlsCustomDevices.

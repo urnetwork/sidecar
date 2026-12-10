@@ -95,7 +95,7 @@ func testDelegationAdmitArgs(t *testing.T) (*sidecarDelegationAdmitArgs, []byte)
 		bundle:    bundle,
 		delegation: &bridge.DelegationRow{
 			DelegationId: bytes.Clone(bundle.DelegationId),
-			Pubkey:       bytes.Clone(publicKey),
+			PubkeySha256: testSigningKeyHash(bytes.Clone(publicKey)),
 			NotAfter:     1_900_000_000_000,
 		},
 		at:                  &bridge.AuthPin{Version: 12, Chain: chain[:]},
@@ -190,7 +190,7 @@ func TestDelegationAdmitRefusals(t *testing.T) {
 		"another key's seed": func(args *sidecarDelegationAdmitArgs) {
 			args.bundle.DelegationSigningSeed = bytes.Repeat([]byte{0x33}, bridge.SigningSeedByteCount)
 		},
-		"a row with no key": func(args *sidecarDelegationAdmitArgs) { args.delegation.Pubkey = nil },
+		"a row with no key": func(args *sidecarDelegationAdmitArgs) { args.delegation.PubkeySha256 = nil },
 		"no not_after":      func(args *sidecarDelegationAdmitArgs) { args.delegation.NotAfter = 0 },
 		"no tags":           func(args *sidecarDelegationAdmitArgs) { args.bundle.TagIds = nil },
 	} {
@@ -271,7 +271,8 @@ func TestBundleSelfAdmissionMatchesItsDelegationRow(t *testing.T) {
 	admitted := net.log.State().SidecarRow(agent.sidecarId)
 	if admitted == nil || !bytes.Equal(admitted.GetDelegationId(), delegation.id) || admitted.GetNotAfter() != delegation.notAfter ||
 		len(admitted.GetTagIds()) != 2 || !bytes.Equal(admitted.GetTagIds()[0], ci.Bytes()) || len(admitted.GetMemberId()) != 0 ||
-		!bytes.Equal(admitted.GetIdentityPublicKey(), agent.publicKey()) {
+		!bytes.Equal(admitted.GetIdentityKeySha256(), testSigningKeyHash(agent.publicKey())) ||
+		!bytes.Equal(net.log.State().IdentityKey(agent.sidecarId), agent.publicKey()) {
 		t.Errorf("the admitted sidecar's row: %v", admitted)
 	}
 	if after := net.log.State().Delegation(delegation.id); after == nil || after.GetAdmissions() != 1 {

@@ -62,6 +62,10 @@ func (self *FsKeysWorld) oracleState(pin *bridge.AuthPin, rows *bridge.Projectio
 	for _, row := range rows.GetSidecars() {
 		state.Sidecars = append(state.Sidecars, proto.Clone(row).(*bridge.SidecarRow))
 	}
+	// the keys the rows name by hash, as each device's admission carries its own
+	for _, device := range self.Devices {
+		state.SigningKeys = append(state.SigningKeys, device.signer.PublicKey())
+	}
 	for _, row := range rows.GetMembers() {
 		state.Members = append(state.Members, proto.Clone(row).(*bridge.MemberRow))
 	}

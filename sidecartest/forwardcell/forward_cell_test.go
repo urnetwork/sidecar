@@ -157,7 +157,7 @@ func TestTheLiveHeapAtTheHandIsReported(t *testing.T) {
 
 // The six-device rows' SHA-256, which the root's TestTheCompileEstimateCoversTheLoadedRows holds its own copy of the
 // generator to as well (bridge_forward_rows_test.go), so the two copies of 4.2.4's mix cannot drift apart.
-const testSixDeviceRowsSha256 = "032b2dbcd53a97393e0f3bac4c4c1efe174a65e9e57243d5c35790c749fa3ba2"
+const testSixDeviceRowsSha256 = "fec8897dd53f839ca3566f874fa103f53506807940d889d9b0bd7aac953c7c22"
 
 // The rows are the root test's mix, byte for byte.
 func TestTheRowsAreTheRootTestsMix(t *testing.T) {
