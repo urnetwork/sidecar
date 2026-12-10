@@ -203,6 +203,14 @@ func (self *codeRecoveryAuthority) Admission(sidecarId Id) *AclSidecar {
 	return nil
 }
 
+// Reads the admission for a hash comparison from the log selected for this recovery.
+func (self *codeRecoveryAuthority) admissionForKeyHash(sidecarId Id) *AclSidecar {
+	if log := self.log(); log != nil {
+		return log.State().admissionForKeyHash(sidecarId)
+	}
+	return nil
+}
+
 // Looks up the member's active recovery binding in the selected log.
 func (self *codeRecoveryAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBindingRow {
 	if log := self.log(); log != nil {
