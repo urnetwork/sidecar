@@ -395,7 +395,8 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 					blocks = append(blocks, block)
 				}
 			}
-			zone = NewBridgeZone(decision.BridgeState.GetNames(), decision.BridgeState.GetNameZones(), self.settings).withBlocks(blocks)
+			zone = NewBridgeZone(decision.BridgeState.GetNames(), decision.BridgeState.GetNameZones(), self.settings).
+				withBlocks(blocks).withNameTargets(rules)
 		}
 		zoneChanged = self.zone.Swap(zone) != zone
 	}

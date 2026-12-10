@@ -35,6 +35,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/urnetwork/connect"
 )
 
 // DNS's numbers (RFC 1035, RFC 2782, RFC 3596, RFC 6891) the DNS-SD answers read and write, beside bridge_resolver.go's.
@@ -61,9 +63,11 @@ const (
 	bridgeDnsReverseSuffix   = "in-addr.arpa"
 )
 
-// One instance a viewer keeps, as the resolver answers it. Every field is its host's word, held to the view's shape and
-// never trusted (§17.7.1).
+// One instance a viewer keeps, as the resolver answers it. The viewer supplies its verified host identity.
+// The instance data from the host is held to the view's shape and remains untrusted (§17.7.1).
 type BridgeDiscoveryInstance struct {
+	// The sidecar whose verified watch supplied the instance.
+	HostSidecarId connect.Id
 	// One label of UTF-8, at most 63 octets, with no control character.
 	Name string
 	// `_<service>._tcp` or `_<service>._udp`, lowercase.
@@ -89,8 +93,8 @@ type BridgeDiscoveryView struct {
 	byType     map[string][]int
 	bySubtype  map[[2]string][]int
 	byInstance map[[2]string]int
-	// each target, its label and client name folded, to its address
-	targets map[[2]string]netip.Addr
+	// the first instance for each target, by its folded label and client name
+	targets map[[2]string]int
 }
 
 // A view of instances, nil or none for an empty one, with each instance not of the view's shape left out and counted:
@@ -104,7 +108,7 @@ func NewBridgeDiscoveryView(instances []*BridgeDiscoveryInstance, settings *Brid
 		byType:     map[string][]int{},
 		bySubtype:  map[[2]string][]int{},
 		byInstance: map[[2]string]int{},
-		targets:    map[[2]string]netip.Addr{},
+		targets:    map[[2]string]int{},
 	}
 	droppedCount := 0
 	for _, instance := range instances {
@@ -114,7 +118,8 @@ func NewBridgeDiscoveryView(instances []*BridgeDiscoveryInstance, settings *Brid
 		}
 		service := bridgeDnsFold(instance.Service)
 		target := [2]string{bridgeDnsFold(instance.HostLabel), bridgeDnsFold(instance.ClientName)}
-		if held, found := self.targets[target]; found && held != instance.Ipv4.Unmap() {
+		held, targetFound := self.targets[target]
+		if targetFound && self.instances[held].Ipv4 != instance.Ipv4.Unmap() {
 			droppedCount += 1
 			continue
 		}
@@ -129,7 +134,9 @@ func NewBridgeDiscoveryView(instances []*BridgeDiscoveryInstance, settings *Brid
 		kept.Ipv4 = instance.Ipv4.Unmap()
 		self.instances = append(self.instances, &kept)
 		self.byInstance[key] = index
-		self.targets[target] = kept.Ipv4
+		if !targetFound {
+			self.targets[target] = index
+		}
 		if _, found := self.byType[service]; !found {
 			self.types = append(self.types, service)
 		}
@@ -285,7 +292,7 @@ func bridgeDnsSdForm(relative []string, clientName func(name string) bool) bool 
 // The answer to a query of qtype for relative, a name's labels below zone, by the file's forward table; owned false for
 // a name of none of its forms. view may be nil, which answers as a view with no instance.
 func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype uint16,
-	clientName func(name string) bool, allows func(netip.Addr) bool) bridgeDnsSdAnswer {
+	clientName func(name string) bool, allows func(netip.Addr, connect.Id) bool) bridgeDnsSdAnswer {
 	answer := bridgeDnsSdAnswer{zone: zone}
 	if !bridgeDnsSdForm(relative, clientName) {
 		return answer
@@ -311,7 +318,10 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 			answer.rcode = bridgeDnsCodeNameError
 		}
 	}
-	visible := func(index int) bool { return allows == nil || allows(view.instances[index].Ipv4) }
+	visible := func(index int) bool {
+		instance := view.instances[index]
+		return allows == nil || allows(instance.Ipv4, instance.HostSidecarId)
+	}
 	anyVisible := func(indices []int) bool {
 		return len(indices) != 0 && (allows == nil || slices.ContainsFunc(indices, visible))
 	}
@@ -399,16 +409,17 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 		return answer
 	}
 	// a target below a client name: its own label alone is a name, and anything deeper, or another label, is none
-	var address netip.Addr
+	var index int
 	found := false
 	if count == 2 {
-		address, found = view.targets[[2]string{folded[0], folded[1]}]
+		index, found = view.targets[[2]string{folded[0], folded[1]}]
 	}
-	if !found || allows != nil && !allows(address) {
+	if !found || !visible(index) {
 		exists(false)
 		return answer
 	}
 	if matches(bridgeDnsTypeA) {
+		address := view.instances[index].Ipv4
 		answer.answers = append(answer.answers, bridgeDnsRecord{owner: owner(), rrtype: bridgeDnsTypeA, rdata: bridgeDnsA(address)})
 	}
 	return answer
@@ -429,7 +440,7 @@ func (self *BridgeDiscoveryView) pointer(answer *bridgeDnsSdAnswer, owner []stri
 // The answer to a query of qtype for labels in a block's reverse zone (the file's reverse row); owned false for a name
 // in none. blocks are the state's blocks, zones the name zones' labels, names each assigned address's private name.
 func bridgeDnsReverseAnswer(labels []string, qtype uint16, blocks []netip.Prefix, zones [][]string, names map[netip.Addr]string,
-	allows func(netip.Addr) bool) bridgeDnsSdAnswer {
+	allows func(netip.Addr, connect.Id) bool) bridgeDnsSdAnswer {
 	answer := bridgeDnsSdAnswer{}
 	matches := func(rrtype uint16) bool {
 		return qtype == rrtype || qtype == bridgeDnsTypeAny
@@ -474,7 +485,7 @@ func bridgeDnsReverseAnswer(labels []string, qtype uint16, blocks []netip.Prefix
 			}
 			address := netip.AddrFrom4([4]byte{octets[0], octets[1], byte(first), byte(second)})
 			name, assigned := names[address]
-			if !assigned || len(zones) == 0 || allows != nil && !allows(address) {
+			if !assigned || len(zones) == 0 || allows != nil && !allows(address, connect.Id{}) {
 				// the derived name's own labels exist above b and db
 				if !(folded[0] == derived[0] && folded[1] == derived[1]) {
 					answer.rcode = bridgeDnsCodeNameError

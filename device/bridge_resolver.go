@@ -111,7 +111,7 @@ type BridgeResolverClient struct {
 	// A bridge's local reach check for names in the currently installed zone, nil for a standalone resolver.
 	zoneAnswer func(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool)
 	// Checks cached discovery and reverse replies against the same live route restrictions.
-	zoneReach func() (allows func(netip.Addr) bool, current func() bool)
+	zoneReach func(*BridgeZone) (allows func(netip.Addr, connect.Id) bool, current func() bool)
 	// the discovery view in force, nil for none (bridge_discovery.go); the bridge sets it before its first packet
 	discovery func() *BridgeDiscoveryView
 	// where replies enter the tun, which borrows each; nil sends none
@@ -357,10 +357,10 @@ func (self *BridgeResolverClient) answerDiscovery(reply bridgeResolverReply, mes
 	if self.discovery != nil {
 		view = self.discovery()
 	}
-	var allows func(netip.Addr) bool
+	var allows func(netip.Addr, connect.Id) bool
 	var current func() bool
 	if self.zoneReach != nil {
-		allows, current = self.zoneReach()
+		allows, current = self.zoneReach(zone)
 	}
 	answer := bridgeDnsSdAnswer{}
 	for _, zoneLabels := range zone.zoneLabels {

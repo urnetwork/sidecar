@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The longest name DNS carries, in the presentation form without its trailing dot.
@@ -39,6 +41,8 @@ type BridgeZone struct {
 	blocks       []netip.Prefix
 	reverseNames map[netip.Addr]string
 	discoveryTtl uint32
+	// Named /32 targets in the installed rules, before runtime restrictions remove any links.
+	nameTargets map[netip.Addr][]connect.Id
 }
 
 var _ connect.LocalZone = (*BridgeZone)(nil)
@@ -90,6 +94,36 @@ func NewBridgeZone(names map[string]uint32, nameZones []string, settings *Bridge
 // (§12.9.1). Called once, before the zone is published.
 func (self *BridgeZone) withBlocks(blocks []netip.Prefix) *BridgeZone {
 	self.blocks = slices.Clone(blocks)
+	return self
+}
+
+// Keep each private name tied to the installed rule's target even after its route stops forwarding.
+// Called once before the zone is published.
+func (self *BridgeZone) withNameTargets(rules *bridge.BridgeRules) *BridgeZone {
+	self.nameTargets = make(map[netip.Addr][]connect.Id, len(self.addrs))
+	for _, addrs := range self.addrs {
+		for _, addr := range addrs {
+			self.nameTargets[addr] = nil
+		}
+	}
+	for _, entry := range rules.GetEntries() {
+		prefix, ok := bridgeRulePrefix(entry.GetPrefix())
+		if !ok || prefix.Bits() != 32 {
+			continue
+		}
+		addr := prefix.Addr()
+		targets, named := self.nameTargets[addr]
+		if !named {
+			continue
+		}
+		for _, link := range entry.GetLinks() {
+			id := link.GetTargetSidecarId()
+			if len(link.GetShareId()) == 0 && len(id) == len(connect.Id{}) {
+				targets = append(targets, connect.Id(id))
+			}
+		}
+		self.nameTargets[addr] = targets
+	}
 	return self
 }
 
@@ -177,9 +211,9 @@ func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16)
 	if !owned || len(addrs) == 0 {
 		return addrs, ttl, owned
 	}
-	allows, current := self.zoneReach()
+	allows, current := self.zoneReach(zone)
 	if allows != nil {
-		addrs = slices.DeleteFunc(slices.Clone(addrs), func(addr netip.Addr) bool { return !allows(addr) })
+		addrs = slices.DeleteFunc(slices.Clone(addrs), func(addr netip.Addr) bool { return !allows(addr, connect.Id{}) })
 	}
 	if !current() {
 		return nil, ttl, owned
@@ -187,27 +221,22 @@ func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16)
 	return addrs, ttl, owned
 }
 
-// The route and refusal snapshots a DNS reply reads, and whether the same restrictions still hold before it sends.
-// A nil address check allows all addresses.
-func (self *Bridge) zoneReach() (allows func(netip.Addr) bool, current func() bool) {
+// The installed zone and refusal snapshots a DNS reply reads. A discovery record identifies its verified host.
+// A private name without a discovery host uses the zone's installed /32 targets. A nil check allows all addresses.
+func (self *Bridge) zoneReach(zone *BridgeZone) (allows func(netip.Addr, connect.Id) bool, current func() bool) {
 	local := self.localReach.Load()
-	current = func() bool { return local.sameRefusals(self.localReach.Load()) }
+	current = func() bool { return zone == self.zone.Load() && local.sameRefusals(self.localReach.Load()) }
 	if local.sameRefusals(nil) {
 		return nil, current
 	}
-	state := self.routeState.Load()
-	return func(addr netip.Addr) bool {
+	return func(addr netip.Addr, host connect.Id) bool {
 		if local.pending {
 			return false
 		}
-		if state == nil || !addr.Is4() {
-			return true
+		if host != (connect.Id{}) {
+			return !local.refused[host]
 		}
-		entry := state.table.Lookup(bridgeIpv4Value(addr))
-		if entry == nil || entry.RuleIndex < 0 || len(state.entries) <= entry.RuleIndex {
-			return true
-		}
-		targets := state.entries[entry.RuleIndex].targets
+		targets := zone.nameTargets[addr]
 		return len(targets) == 0 || slices.ContainsFunc(targets, func(peer connect.Id) bool { return !local.refused[peer] })
 	}, current
 }
