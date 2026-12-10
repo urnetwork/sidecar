@@ -78,6 +78,8 @@ func DefaultStorageMergeSettings() *StorageMergeSettings {
 type StorageMergeArgs struct {
 	MigrationId Id
 	Kind        protocol.RepoKind
+	// The canonical address verified in mailcfg when a general group inbox matches another.
+	GroupAddress string
 	// The source's repo and the destination's it merges into, each through this device's client of its store: one id
 	// for a same-id repo, whose Forks name each ref's last common version; nil Forks for two repos.
 	Source      *EvsRepo
@@ -236,7 +238,7 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 		destinationId = *clash.WithRepoId
 	}
 	args := &StorageMergeArgs{
-		MigrationId: self.migration.MigrationId, Kind: repo.Kind,
+		MigrationId: self.migration.MigrationId, Kind: repo.Kind, GroupAddress: repo.GroupAddress,
 		Source: self.source.Repo(repo.RepoId), Destination: self.destination.Repo(destinationId), Targets: self.mergeTargets(),
 		SourceLabel: storageMigrateSourceLabel(self.migration), Store: self.engine.args.Store,
 		Config: self.engine.args.Config, ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
@@ -255,22 +257,35 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 // prefix's none. A refusal reopens the clash without merge; a version check a same-id repo's replay meets reopens it
 // as diverged.
 func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrationRepo, route storageMigrateRoute) error {
+	if repo.GroupAddress == "" && storageMigrateIsGroupInbox(self.source, repo.RepoId) && route != storageMigrateRoutePrefix {
+		return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: the group inbox has no verified address", ErrStorageMergeRefused))
+	}
 	switch route {
 	case storageMigrateRoutePrefix:
 		return nil
 	case storageMigrateRouteExtends:
-		_, err := storageMigrateReplay(ctx, self.mergeArgs(repo, nil))
-		if errors.Is(err, ErrStorageMergeConflict) || errors.Is(err, ErrStorageMergeRefused) {
-			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
+		if repo.GroupAddress == "" {
+			_, err := storageMigrateReplay(ctx, self.mergeArgs(repo, nil))
+			if errors.Is(err, ErrStorageMergeConflict) || errors.Is(err, ErrStorageMergeRefused) {
+				return self.reopen(ctx, repo, SidecarMigrationMerge, err)
+			}
+			return err
 		}
-		return err
 	}
-	merge := self.engine.merges().Lookup(repo.Kind)
+	merge := self.engine.merges().Lookup(storageMigrateMergeKind(repo))
 	if merge == nil {
 		return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: no merge of a %s repo", ErrStorageMergeRefused, repo.Kind))
 	}
 	args := self.mergeArgs(repo, self.migration.clashOfRepo(repo.RepoId))
-	args.KeepBoth = true
+	args.KeepBoth = route == storageMigrateRouteMerge
+	if args.GroupAddress != "" {
+		if err := self.checkGroupMerge(ctx, args); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return self.reopen(ctx, repo, "", err)
+		}
+	}
 	if _, err := merge(ctx, args); err != nil {
 		if errors.Is(err, errStorageConfigReviewChanged) {
 			return self.reopen(ctx, repo, "", err)

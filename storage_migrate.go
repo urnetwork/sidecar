@@ -156,9 +156,11 @@ type SidecarMigrationRepo struct {
 	Name string            `json:"name,omitempty"`
 	Kind protocol.RepoKind `json:"kind,omitempty"`
 	// An owner-bound kind's owner, which a member's singletons are one each of (vault, agents, mailbox), and a group
-	// inbox's address, which it is one of by.
+	// inbox's reported address, which is checked against signed mailcfg history at detection.
 	OwnerId *Id    `json:"owner_id,omitempty"`
 	Address string `json:"address,omitempty"`
+	// The canonical address of a signed group inbox, after verifying its mailcfg record in this store.
+	GroupAddress string `json:"group_address,omitempty"`
 	// The repo's clash, nil for none (§18).
 	ClashId *Id `json:"clash_id,omitempty"`
 	// How a repo the destination holds by id meets it (D-TEST-20), "" where the destination holds none, and each ref's
@@ -194,9 +196,10 @@ type SidecarMigrationClash struct {
 	RepoId  Id     `json:"repo_id"`
 	Reason  string `json:"reason"`
 	// The destination's repo it meets, the source's own id for a same-id clash.
-	WithRepoId *Id               `json:"with_repo_id,omitempty"`
-	Name       string            `json:"name,omitempty"`
-	Kind       protocol.RepoKind `json:"kind,omitempty"`
+	WithRepoId *Id    `json:"with_repo_id,omitempty"`
+	Name       string `json:"name,omitempty"`
+	// The wizard's merge kind. A signed group inbox's merge kind is mailbox.
+	Kind protocol.RepoKind `json:"kind,omitempty"`
 	// keep-both, merge, skip, as the kind offers them (storage_migrate_clash.go), and keep both's display name.
 	Choices      []SidecarMigrationResolution `json:"choices,omitempty"`
 	KeepBothName string                       `json:"keep_both_name,omitempty"`
@@ -385,6 +388,9 @@ type StorageMigrationReposFunction func(ctx context.Context, ref StorageStoreRef
 // Keep both's rename (§11.12): the moved repo's display name in the destination, as the wizard shows it there.
 type StorageMigrationRenameFunction func(ctx context.Context, migrationId Id, destination StorageStoreRef, repoId Id, name string) error
 
+// Opens the read-only mailcfg for address through the given store's EVS client and verified config.
+type StorageMigrationMailConfigFunction func(ctx context.Context, store StorageStoreRef, client *EvsClient, address string) (*MailConfig, error)
+
 // The repo's gkm objects into the destination while its repo/ is arriving, byte for byte (gkmservice's POST
 // /gkm/repos/<id>/migrate, forms first, then each group's marker, then the rest), before the destination's activate,
 // which needs the newest GroupForm's gen/1.
@@ -410,6 +416,8 @@ type StorageMigrationEngineArgs struct {
 	Rename StorageMigrationRenameFunction
 	// The merges by kind, nil for the process's (RegisterStorageMerge; storage_migrate_merge.go).
 	Merges *StorageMergeRegistry
+	// Supplies the mailcfg reader for authenticating a signed group inbox's address.
+	MailConfig StorageMigrationMailConfigFunction
 	// The config merge's reads and its config writer's signing (storage_migrate_merge_config.go), nil failing a
 	// config merge closed before it reads anything.
 	Config StorageConfigMergeSeam
@@ -475,9 +483,10 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 		return nil
 	}
 	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
-		Store:    store,
-		Client:   self.storageMigrationClient,
-		Settings: self.storageMigrateSettings(),
+		Store:      store,
+		Client:     self.storageMigrationClient,
+		MailConfig: self.storageMigrationMailConfig,
+		Settings:   self.storageMigrateSettings(),
 	})
 	if err != nil {
 		return nil
@@ -605,6 +614,7 @@ func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *Stora
 		copied := repo.clone()
 		copied.Step = SidecarMigrationStepNone
 		copied.ClashId, copied.SameId, copied.Forks = nil, "", nil
+		copied.GroupAddress = ""
 		migration.Repos = append(migration.Repos, copied)
 	}
 	if err := self.save(migration); err != nil {

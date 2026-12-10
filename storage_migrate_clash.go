@@ -7,7 +7,8 @@
 //	match     by id first: a repo the destination holds by id is judged by its history (same id, below); else a
 //	          singleton, which a network holds one of by kind (config, mailcfg, listeners) and a member one of (its
 //	          vault, its agents repo, its mailbox; a group inbox one per address); else a repo of the same kind and
-//	          display name. The destination's repos are the Repos function's answer for it. An engine with none
+//	          display name. A signed general group inbox authenticates its address through that store's mailcfg.
+//	          The destination's repos are the Repos function's answer for it. An engine with none
 //	          matches by id alone, probing the destination (GET .../refs: NOT_FOUND or MOVED is no repo there, a
 //	          moved tombstone arriving again by the place row), and a repo with a kind or a name fails it closed,
 //	          ErrStorageMigrationIncomplete, since a clash it cannot see could be a second singleton
@@ -90,8 +91,8 @@ func storageMigrateClashId(migrationId Id, repoId Id) Id {
 }
 
 // D-UI-5's rank: settings, addresses, mail and listeners, then the rest.
-func storageMigrateClashRank(kind protocol.RepoKind) int {
-	switch kind {
+func storageMigrateClashRank(repo *SidecarMigrationRepo) int {
+	switch storageMigrateMergeKind(repo) {
 	case protocol.RepoKind_REPO_KIND_CONFIG:
 		return 0
 	case protocol.RepoKind_REPO_KIND_MAILCFG:
@@ -107,7 +108,7 @@ func storageMigrateClashRank(kind protocol.RepoKind) int {
 func storageMigrateClashOrder(repos []*SidecarMigrationRepo) []*SidecarMigrationRepo {
 	ordered := slices.Clone(repos)
 	slices.SortStableFunc(ordered, func(a *SidecarMigrationRepo, b *SidecarMigrationRepo) int {
-		if order := cmp.Compare(storageMigrateClashRank(a.Kind), storageMigrateClashRank(b.Kind)); order != 0 {
+		if order := cmp.Compare(storageMigrateClashRank(a), storageMigrateClashRank(b)); order != 0 {
 			return order
 		}
 		if order := cmp.Compare(b.ByteCount, a.ByteCount); order != 0 {
@@ -124,6 +125,9 @@ func storageMigrateClashOrder(repos []*SidecarMigrationRepo) []*SidecarMigration
 // The singleton a repo is, by kind and, for a member's, its owner or a group inbox's address: false for a kind a
 // network may hold many of. An owner-bound singleton whose owner the Repos function did not give fails closed.
 func storageMigrateSingletonKey(repo *SidecarMigrationRepo) (string, bool, error) {
+	if repo.GroupAddress != "" {
+		return "group/" + repo.GroupAddress, true, nil
+	}
 	switch repo.Kind {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_LISTENERS:
 		return repo.Kind.String(), true, nil
@@ -139,6 +143,155 @@ func storageMigrateSingletonKey(repo *SidecarMigrationRepo) (string, bool, error
 		return repo.Kind.String() + "/" + repo.OwnerId.String(), true, nil
 	}
 	return "", false, nil
+}
+
+// The repo's registered merge. Group inboxes have general storage but use the mail merge.
+func storageMigrateMergeKind(repo *SidecarMigrationRepo) protocol.RepoKind {
+	if repo.GroupAddress != "" {
+		return protocol.RepoKind_REPO_KIND_MAILBOX
+	}
+	return repo.Kind
+}
+
+// Reads a signed standing group marker from this store's verified config.
+func storageMigrateIsGroupInbox(client *EvsClient, repoId Id) bool {
+	row, err := client.Repo(repoId).repoRow()
+	return err == nil && storageMigrateGroupInboxRow(row, repoId)
+}
+
+// The signed row must describe this particular standing group inbox.
+func storageMigrateGroupInboxRow(row *protocol.AclRepo, repoId Id) bool {
+	return bytes.Equal(row.GetRepoId(), repoId.Bytes()) && mailRepoStands(row) &&
+		row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && row.GetInbox() == protocol.RepoInbox_REPO_INBOX_GROUP
+}
+
+// Authenticates the mailbox binding in the address's signed history before using it as a singleton key.
+func (self *storageMigrationRun) classifyGroupInbox(ctx context.Context, ref StorageStoreRef, client *EvsClient, repo *SidecarMigrationRepo) error {
+	repo.GroupAddress = ""
+	row, err := client.Repo(repo.RepoId).repoRow()
+	if err != nil && repo.Kind == protocol.RepoKind_REPO_KIND_GENERAL && repo.Address != "" {
+		return fmt.Errorf("%w: group inbox metadata for %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
+	}
+	if !storageMigrateGroupInboxRow(row, repo.RepoId) {
+		return nil
+	}
+	if repo.Address == "" || self.engine.args.MailConfig == nil {
+		return fmt.Errorf("%w: group inbox %s needs a verified mailcfg address", ErrStorageMigrationIncomplete, repo.RepoId)
+	}
+	config, err := self.engine.args.MailConfig(ctx, ref, client, repo.Address)
+	if err != nil {
+		return fmt.Errorf("%w: group inbox %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
+	}
+	if config == nil {
+		return fmt.Errorf("%w: group inbox %s has no mailcfg", ErrStorageMigrationIncomplete, repo.RepoId)
+	}
+	zone, _, err := config.zone()
+	if err != nil {
+		return fmt.Errorf("%w: group inbox %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
+	}
+	recipient, err := ParseMailRecipient(zone.Root, repo.Address)
+	if err != nil || recipient.Kind != MailAddressKindName {
+		return fmt.Errorf("%w: group inbox %s has no valid address", ErrStorageMigrationIncomplete, repo.RepoId)
+	}
+	name, ok := config.recipientName(recipient)
+	if !ok {
+		return fmt.Errorf("%w: group inbox %s address is outside its mailcfg zone", ErrStorageMigrationIncomplete, repo.RepoId)
+	}
+	replay, err := config.replay(ctx, name, nil)
+	if err != nil {
+		return fmt.Errorf("%w: group inbox %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
+	}
+	record := replay.record
+	if record == nil || record.address.GetKind() != protocol.MailAddressKind_MAIL_ADDRESS_GROUP || record.mailboxRepoId != repo.RepoId {
+		return fmt.Errorf("%w: mailcfg does not bind the address to group inbox %s", ErrStorageMigrationIncomplete, repo.RepoId)
+	}
+	repo.Kind = protocol.RepoKind_REPO_KIND_GENERAL
+	repo.GroupAddress = name.key
+	return nil
+}
+
+// Rechecks a selected group's destination before the merge. Its source binding was verified when the person chose
+// the repo and remains in the migration record, since moving mailcfg may already have removed the source directory.
+func (self *storageMigrationRun) checkGroupMerge(ctx context.Context, args *StorageMergeArgs) error {
+	if !storageMigrateIsGroupInbox(args.Source.Client(), args.Source.RepoId()) {
+		return fmt.Errorf("%w: the signed source group inbox is unavailable", ErrStorageMergeRefused)
+	}
+	destination := &SidecarMigrationRepo{
+		RepoId: args.Destination.RepoId(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Address: args.GroupAddress,
+	}
+	if err := self.classifyGroupInbox(ctx, *self.migration.Destination, args.Destination.Client(), destination); err != nil {
+		return err
+	}
+	if destination.GroupAddress != args.GroupAddress {
+		return fmt.Errorf("%w: the selected destination no longer has the verified group address", ErrStorageMergeRefused)
+	}
+	return nil
+}
+
+// Opens a mailcfg reader over the migration client's own verified ACL and EVS endpoint.
+func (self *Sidecar) storageMigrationMailConfig(ctx context.Context, ref StorageStoreRef, client *EvsClient, address string) (*MailConfig, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	state, err := client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	config, ok := state.(*ConfigState)
+	if !ok || config.NetworkId() != client.NetworkId() {
+		return nil, ErrMailReposNoState
+	}
+	if len(ref.GenesisSha256) != 0 && !bytes.Equal(ref.GenesisSha256, config.genesisChain[:]) {
+		return nil, fmt.Errorf("%w: mailcfg config is from a different store", ErrMailReposNoState)
+	}
+	acl, err := config.Acl()
+	if err != nil {
+		return nil, err
+	}
+	labels, err := self.NetworkLabels()
+	if err != nil {
+		return nil, err
+	}
+	var network NetworkLabelRow
+	for _, row := range labels.Networks() {
+		if row.NetworkId == client.NetworkId() && row.Root == self.settings.UserRoot {
+			network = row
+			break
+		}
+	}
+	if network.Label == "" {
+		return nil, ErrMailConfigNoZone
+	}
+	recipient, err := ParseMailRecipient(network.Root, address)
+	if err != nil || recipient.Kind != MailAddressKindName || !recipient.Zone.OfNetwork(network) {
+		return nil, ErrMailRecipientInvalid
+	}
+	var configRepoId Id
+	var found bool
+	if recipient.Zone.Scope == "" {
+		configRepoId, _, found = mailRepoOfKind(acl, protocol.RepoKind_REPO_KIND_MAILCFG, mailRepoNetworkConfig)
+	} else if mail, ok := self.mail.Load().(*MailClient); ok && mail.networkId == client.NetworkId() {
+		binding, _, err := mail.bound()
+		if err != nil {
+			return nil, err
+		}
+		if scope, ok := mailScopeOf(binding.Scopes, acl, recipient.Zone.Scope); ok {
+			configRepoId, found = mailScopeConfigRepo(acl, scope.MemberId)
+		}
+	}
+	if !found {
+		return nil, ErrMailNoConfig
+	}
+	engine := NewAclEngine(Id{}, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		return nil, err
+	}
+	repo := client.Repo(configRepoId)
+	store := &mailConfigEvsStore{mailEvsStore: newMailEvsStore(repo, nil, nil)}
+	return newMailConfig(store, &MailConfigArgs{
+		Repo: repo, Network: func() NetworkLabelRow { return network }, Scope: recipient.Zone.Scope,
+		Authority: &MailConfigAclAuthority{Engine: engine}, Clock: client.clock,
+	}), nil
 }
 
 // A repo's kind and display name, by which another repo of the destination's meets it.
@@ -184,9 +337,11 @@ func newStorageMigrateHeld(repos []*SidecarMigrationRepo) (*storageMigrateHeld, 
 			return nil, err
 		}
 		if singleton {
+			if repo.GroupAddress != "" && held.singletons[key] != nil {
+				return nil, fmt.Errorf("%w: more than one destination group inbox has the same address", ErrStorageMigrationIncomplete)
+			}
 			held.singletons[key] = repo
-		}
-		if repo.Name != "" {
+		} else if repo.Name != "" {
 			held.named[storageMigrateNameKey(repo)] = repo
 		}
 	}
@@ -202,12 +357,37 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	hasSourceGroup := false
+	for _, repo := range migration.Repos {
+		if repo.Finished() {
+			continue
+		}
+		if err := self.classifyGroupInbox(ctx, migration.Source, self.source, repo); err != nil {
+			return err
+		}
+		hasSourceGroup = hasSourceGroup || repo.GroupAddress != ""
+	}
 	if listed {
 		repos, err := self.engine.args.Repos(ctx, *migration.Destination)
 		if err != nil {
 			return err
 		}
-		if held, err = newStorageMigrateHeld(repos); err != nil {
+		verified := make([]*SidecarMigrationRepo, 0, len(repos))
+		for _, repo := range repos {
+			if !hasSourceGroup && storageMigrateIsGroupInbox(self.destination, repo.RepoId) {
+				// An unrelated inbox cannot collide with a general repo by its display name.
+				if source := migration.repo(repo.RepoId); source != nil && !source.Finished() {
+					return fmt.Errorf("%w: repo %s is a group inbox only in the destination", ErrStorageMigrationIncomplete, repo.RepoId)
+				}
+				continue
+			}
+			copied := repo.clone()
+			if err := self.classifyGroupInbox(ctx, *migration.Destination, self.destination, copied); err != nil {
+				return err
+			}
+			verified = append(verified, copied)
+		}
+		if held, err = newStorageMigrateHeld(verified); err != nil {
 			return err
 		}
 	}
@@ -220,7 +400,12 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 		repo.ClashId, repo.SameId, repo.Forks = nil, StorageMigrateSameIdNone, nil
 		sameId := false
 		if listed {
-			sameId = held.byId[repo.RepoId] != nil
+			if match := held.byId[repo.RepoId]; match != nil {
+				if match.GroupAddress != repo.GroupAddress {
+					return fmt.Errorf("%w: group inbox %s does not have the same verified address in both stores", ErrStorageMigrationIncomplete, repo.RepoId)
+				}
+				sameId = true
+			}
 		} else {
 			if repo.Kind != protocol.RepoKind_REPO_KIND_UNSPECIFIED || repo.Name != "" {
 				return fmt.Errorf("%w: the destination's repos (no Repos function), which a clash is found by", ErrStorageMigrationIncomplete)
@@ -229,8 +414,9 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 				return err
 			}
 		}
-		hasMerge := self.mergeOffered(repo.Kind)
-		clash := &SidecarMigrationClash{RepoId: repo.RepoId, Name: repo.Name, Kind: repo.Kind}
+		mergeKind := storageMigrateMergeKind(repo)
+		hasMerge := self.mergeOffered(mergeKind)
+		clash := &SidecarMigrationClash{RepoId: repo.RepoId, Name: repo.Name, Kind: mergeKind}
 		if sameId {
 			relation, forks, err := storageMigrateSameIdOf(ctx, self.source, self.destination, repo.RepoId)
 			if err != nil {
@@ -496,7 +682,8 @@ func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrat
 	if clash == nil {
 		clashId := storageMigrateClashId(migration.MigrationId, repo.RepoId)
 		clash = &SidecarMigrationClash{
-			ClashId: &clashId, RepoId: repo.RepoId, WithRepoId: storageMigrateCloneId(&repo.RepoId), Name: repo.Name, Kind: repo.Kind,
+			ClashId: &clashId, RepoId: repo.RepoId, WithRepoId: storageMigrateCloneId(&repo.RepoId), Name: repo.Name,
+			Kind:   storageMigrateMergeKind(repo),
 			Reason: SidecarMigrationClashSameId, Choices: []SidecarMigrationResolution{SidecarMigrationSkip},
 		}
 		if errors.Is(cause, ErrStorageMergeConflict) {
@@ -504,7 +691,7 @@ func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrat
 			// (storage_migrate_merge.go)
 			repo.SameId = StorageMigrateSameIdDiverged
 			clash.Reason = SidecarMigrationClashDiverged
-			clash.Choices = storageMigrateChoices(false, self.mergeOffered(repo.Kind))
+			clash.Choices = storageMigrateChoices(false, self.mergeOffered(clash.Kind))
 		}
 		repo.ClashId = storageMigrateCloneId(&clashId)
 		clash.Order = 1

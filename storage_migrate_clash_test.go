@@ -171,6 +171,8 @@ type storageClashTest struct {
 	merges *StorageMergeRegistry
 	config StorageConfigMergeSeam
 	rename bool
+	// each store's mailcfg reader
+	mailConfig StorageMigrationMailConfigFunction
 	// what the rename seam was given, in order
 	renamed []string
 	// the Groups hook's answer for a repo, nil for none
@@ -243,8 +245,9 @@ func (self *storageClashTest) engine() *StorageMigrationEngine {
 			}
 			return nil
 		},
-		Merges: self.merges,
-		Config: self.config,
+		Merges:     self.merges,
+		Config:     self.config,
+		MailConfig: self.mailConfig,
 	}
 	if self.rename {
 		args.Rename = func(ctx context.Context, migrationId Id, destination StorageStoreRef, repoId Id, name string) error {
@@ -381,6 +384,231 @@ func TestStorageMigrateClashDetectsEachMeetingInTheWizardsOrder(t *testing.T) {
 	}
 	if _, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageClashOpen) {
 		t.Fatalf("a resume: %v", err)
+	}
+}
+
+// The repo rows that the stand-in EVS clients hold in their verified config.
+type storageClashTestRepoRows struct {
+	evsTestConfig
+	rows map[Id]*protocol.AclRepo
+}
+
+// The row of the requested repo alone.
+func (self *storageClashTestRepoRows) Repo(repoId Id) *protocol.AclRepo {
+	return self.rows[repoId]
+}
+
+// Installs two independent sets of verified repo rows, with the inboxes designated by groupIds.
+func storageClashTestInboxRows(test *storageClashTest, groupIds ...Id) {
+	for client, repos := range map[*EvsClient][]*SidecarMigrationRepo{test.sourceClient: test.repos, test.destinationClient: test.held} {
+		rows := &storageClashTestRepoRows{rows: map[Id]*protocol.AclRepo{}}
+		for _, repo := range repos {
+			row := &protocol.AclRepo{RepoId: repo.RepoId.Bytes(), Kind: repo.Kind}
+			if slices.Contains(groupIds, repo.RepoId) {
+				row.Inbox = protocol.RepoInbox_REPO_INBOX_GROUP
+			}
+			rows.rows[repo.RepoId] = row
+		}
+		client.args.Config = func() GkmAuthView { return rows }
+	}
+}
+
+// A mailcfg with one address and the signer the EVS history reports for its creation.
+func storageClashTestGroupMailcfg(t *testing.T, address string, repoId Id, kind protocol.MailAddressKind, signer Id) *MailConfig {
+	t.Helper()
+	store, authority := newMailConfigTestWorld(t)
+	content := testMailConfigAddressBytes(t, kind, repoId, testMailConfigPhoneId)
+	store.commit(testMailConfigAddressPath(t, address), signer, content)
+	return newMailConfigTestDevice(t, store, authority, testMailConfigPhoneId, nil).config
+}
+
+// Two signed group inboxes of different IDs and display names match the canonical address across their own stores.
+func TestStorageMigrateClashMatchesVerifiedGroupByAddress(t *testing.T) {
+	const address = "team@acme.root.example"
+	test := newStorageClashTest(t)
+	test.rename = true
+	general := protocol.RepoKind_REPO_KIND_GENERAL
+	source := test.sourceRepo("group", general, "project inbox", 10)
+	source.Address = "TEAM@Widgets.Root.Example"
+	destination := test.heldRepo("group", general, "another display name")
+	destination.Address = address
+	files := test.sourceRepo("files", general, "notes", 1000)
+	test.heldRepo("files", general, "notes")
+	storageClashTestInboxRows(test, source.RepoId, destination.RepoId)
+	cfg := map[*EvsClient]*MailConfig{
+		test.sourceClient: storageClashTestGroupMailcfg(t, address, source.RepoId,
+			protocol.MailAddressKind_MAIL_ADDRESS_GROUP, testMailConfigPhoneId),
+		test.destinationClient: storageClashTestGroupMailcfg(t, address, destination.RepoId,
+			protocol.MailAddressKind_MAIL_ADDRESS_GROUP, testMailConfigPhoneId),
+	}
+	test.mailConfig = func(ctx context.Context, ref StorageStoreRef, client *EvsClient, address string) (*MailConfig, error) {
+		return cfg[client], nil
+	}
+	test.merges = StorageMerges()
+	mailMerges := 0
+	test.merges.Register(protocol.RepoKind_REPO_KIND_MAILBOX, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		mailMerges++
+		if args.Kind != general || args.GroupAddress != address || args.Source.RepoId() != source.RepoId ||
+			args.Destination.RepoId() != destination.RepoId || args.Source.Client() != test.sourceClient ||
+			args.Destination.Client() != test.destinationClient {
+			t.Errorf("wrong arguments to the mailbox merge: %+v", args)
+		}
+		return &StorageMergeResult{}, nil
+	})
+	engine := test.engine()
+	test.propose(engine)
+	migration := test.startClashed(engine)
+	group := storageClashTestClashOf(t, migration, source)
+	if group.Reason != SidecarMigrationClashSingleton || group.Order != 1 ||
+		group.Kind != protocol.RepoKind_REPO_KIND_MAILBOX || group.WithRepoId == nil || *group.WithRepoId != destination.RepoId ||
+		!slices.Equal(group.Choices, []SidecarMigrationResolution{SidecarMigrationMerge, SidecarMigrationSkip}) {
+		t.Fatalf("the group clash: %+v", group)
+	}
+	if stored := storageClashTestRepoOf(t, migration, source); stored.Kind != general || stored.GroupAddress != address {
+		t.Fatalf("the group repo: %+v", stored)
+	}
+	choice := string(SidecarMigrationKeepBoth)
+	if _, err := engine.ResolveClash(t.Context(), *group.ClashId, choice, SidecarActConfirmed); !errors.Is(err, ErrStorageClashChoice) {
+		t.Fatalf("keep both of a group inbox: %v", err)
+	}
+	fileClash := storageClashTestClashOf(t, migration, files)
+	if _, err := engine.ResolveClash(t.Context(), *fileClash.ClashId, string(SidecarMigrationSkip), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	test.kill = StorageMigrateBarrierResolve
+	if _, err := engine.ResolveClash(t.Context(), *group.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed); !errors.Is(err, errStorageMigrateKill) {
+		t.Fatalf("persisting the choice before a restart: %v", err)
+	}
+	done, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || mailMerges != 1 {
+		t.Fatalf("resuming the group merge: %v, %v, mailbox merge called %d times", done, err, mailMerges)
+	}
+}
+
+// A catalog address cannot bind a group without the correct signed address record in both stores.
+func TestStorageMigrateClashRefusesUnverifiedGroupAddresses(t *testing.T) {
+	const address = "team@acme.root.example"
+	group := protocol.MailAddressKind_MAIL_ADDRESS_GROUP
+	for _, invalid := range []string{"missing mailcfg", "different group", "personal address", "different creator"} {
+		test := newStorageClashTest(t)
+		source := test.sourceRepo("group", protocol.RepoKind_REPO_KIND_GENERAL, "inbox", 10)
+		source.Address = address
+		destination := test.heldRepo("group", protocol.RepoKind_REPO_KIND_GENERAL, "inbox")
+		destination.Address = address
+		storageClashTestInboxRows(test, source.RepoId, destination.RepoId)
+		linked, kind, signer := destination.RepoId, group, testMailConfigPhoneId
+		switch invalid {
+		case "different group":
+			linked = evsTestId("a different group inbox")
+		case "personal address":
+			kind = protocol.MailAddressKind_MAIL_ADDRESS_ID
+		case "different creator":
+			signer = testMailConfigOtherId
+		}
+		cfg := map[*EvsClient]*MailConfig{
+			test.sourceClient:      storageClashTestGroupMailcfg(t, address, source.RepoId, group, testMailConfigPhoneId),
+			test.destinationClient: storageClashTestGroupMailcfg(t, address, linked, kind, signer),
+		}
+		if invalid == "missing mailcfg" {
+			delete(cfg, test.destinationClient)
+		}
+		test.mailConfig = func(ctx context.Context, ref StorageStoreRef, client *EvsClient, address string) (*MailConfig, error) {
+			return cfg[client], nil
+		}
+		engine := test.engine()
+		test.propose(engine)
+		if _, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationIncomplete) {
+			t.Errorf("%s: detection returned %v", invalid, err)
+		}
+		if calls := test.source.moves(); len(calls) != 0 {
+			t.Errorf("%s: source moved without a verified binding: %v", invalid, calls)
+		}
+	}
+}
+
+// A destination binding that changes after detection restores the source and offers the merge again.
+func TestStorageMigrateClashRechecksGroupAddressBeforeMerge(t *testing.T) {
+	const address = "team@acme.root.example"
+	test := newStorageClashTest(t)
+	general := protocol.RepoKind_REPO_KIND_GENERAL
+	source := test.sourceRepo("group", general, "source group", 10)
+	destination := test.heldRepo("group", general, "destination group")
+	source.Address, destination.Address = address, address
+	storageClashTestInboxRows(test, source.RepoId, destination.RepoId)
+	group := protocol.MailAddressKind_MAIL_ADDRESS_GROUP
+	destinationConfig := storageClashTestGroupMailcfg(t, address, destination.RepoId, group, testMailConfigPhoneId)
+	cfg := map[*EvsClient]*MailConfig{
+		test.sourceClient:      storageClashTestGroupMailcfg(t, address, source.RepoId, group, testMailConfigPhoneId),
+		test.destinationClient: destinationConfig,
+	}
+	test.mailConfig = func(ctx context.Context, ref StorageStoreRef, client *EvsClient, address string) (*MailConfig, error) {
+		return cfg[client], nil
+	}
+	test.merges = NewStorageMergeRegistry()
+	merges := 0
+	test.merges.Register(protocol.RepoKind_REPO_KIND_MAILBOX, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		merges++
+		return &StorageMergeResult{}, nil
+	})
+	engine := test.engine()
+	test.propose(engine)
+	clash := storageClashTestClashOf(t, test.startClashed(engine), source)
+	cfg[test.destinationClient] = storageClashTestGroupMailcfg(t, address, evsTestId("another group"), group, testMailConfigPhoneId)
+	reopened, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil || reopened.State != SidecarMigrationClashed || merges != 0 {
+		t.Fatalf("the changed binding: %v, %v, %d merges", reopened, err, merges)
+	}
+	refused := storageClashTestClashOf(t, reopened, source)
+	if refused.Choice != "" || !slices.Contains(refused.Choices, SidecarMigrationMerge) {
+		t.Fatalf("the reopened clash: %+v", refused)
+	}
+	if calls := test.source.callsOf(source.RepoId); !slices.Equal(calls, []string{"move EVS_REPO_MOVING", "move EVS_REPO_ACTIVE"}) {
+		t.Fatalf("the source: %v", calls)
+	}
+	cfg[test.destinationClient] = destinationConfig
+	done, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || merges != 1 {
+		t.Fatalf("retrying the restored binding: %v, %v, %d merges", done, err, merges)
+	}
+}
+
+// An ordinary GENERAL repo stays on the file merge despite catalog group claims or a group's shared display name.
+func TestStorageMigrateClashKeepsOrdinaryGeneralOnFileMerge(t *testing.T) {
+	test := newStorageClashTest(t)
+	test.rename = true
+	general := protocol.RepoKind_REPO_KIND_GENERAL
+	source := test.sourceRepo("files", general, "notes", 10)
+	source.Address = "team@acme.root.example"
+	source.GroupAddress = source.Address
+	files := test.heldRepo("files", general, "notes")
+	files.GroupAddress = source.Address
+	unrelatedGroup := test.heldRepo("inbox", general, "notes")
+	storageClashTestInboxRows(test, unrelatedGroup.RepoId)
+	test.mailConfig = func(ctx context.Context, ref StorageStoreRef, client *EvsClient, address string) (*MailConfig, error) {
+		t.Error("a file repo requested mailcfg authentication")
+		return nil, ErrMailNoConfig
+	}
+	test.merges = StorageMerges()
+	fileMerges := 0
+	test.merges.Register(general, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		fileMerges++
+		if args.GroupAddress != "" || args.Destination.RepoId() != files.RepoId {
+			t.Errorf("wrong arguments to the general merge: %+v", args)
+		}
+		return &StorageMergeResult{}, nil
+	})
+	engine := test.engine()
+	test.propose(engine)
+	migration := test.startClashed(engine)
+	clash := storageClashTestClashOf(t, migration, source)
+	want := []SidecarMigrationResolution{SidecarMigrationKeepBoth, SidecarMigrationMerge, SidecarMigrationSkip}
+	if clash.Kind != general || clash.Reason != SidecarMigrationClashName || clash.WithRepoId == nil || *clash.WithRepoId != files.RepoId ||
+		!slices.Equal(clash.Choices, want) {
+		t.Fatalf("the general repo's clash: %+v", clash)
+	}
+	done, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || fileMerges != 1 {
+		t.Fatalf("the general merge: %v, %v, file merge called %d times", done, err, fileMerges)
 	}
 }
 

@@ -32,6 +32,9 @@ func (self *storageMigrationRun) rename(ctx context.Context, repo *SidecarMigrat
 	if clash == nil || clash.KeepBothName == "" {
 		return fmt.Errorf("%w: keep both with no kept name", ErrStorageMigrationState)
 	}
+	if storageMigrateIsGroupInbox(self.source, repo.RepoId) {
+		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: a group inbox is a singleton", ErrStorageMergeRefused))
+	}
 	rename := self.engine.args.Rename
 	if rename == nil {
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: no rename on this engine", ErrStorageMergeRefused))
