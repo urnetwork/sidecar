@@ -1024,14 +1024,14 @@ func (self *BridgeComponent) compileNow() {
 		if err != nil {
 			return err
 		}
-		if self.paired != nil && pairedRevision != self.paired.revision() {
-			self.holdPairedReach(sink)
-			self.wantCompileAt(outcomeAt)
-			return nil
-		}
 		run := &BridgeStateLog{OpenRows: self.openRows()}
 		for _, read := range self.args.Config.BridgeEntries(base.GetVersion(), state.Pin().GetVersion()) {
 			run.Entries = append(run.Entries, read.EntryBytes)
+		}
+		if self.paired != nil && !self.paired.beginInstall(pairedRevision, state) {
+			self.holdPairedReach(sink)
+			self.wantCompileAt(outcomeAt)
+			return nil
 		}
 		setErr := sink.SetState(compiled.State, run)
 		if setErr != nil {

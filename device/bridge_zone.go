@@ -167,7 +167,40 @@ func (self *bridgeZoneView) Answer(host string, qtype uint16) (addrs []netip.Add
 	if zone == nil {
 		return nil, 0, false
 	}
-	return zone.Answer(host, qtype)
+	return self.bridge.localZoneAnswer(zone, host, qtype)
+}
+
+// Answers an installed private name without publishing an address whose local reach is held. The zone still owns
+// the name while its packet route is refused.
+func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool) {
+	addrs, ttl, owned := zone.Answer(host, qtype)
+	local := self.localReach.Load()
+	if local == nil || !owned || len(addrs) == 0 {
+		return addrs, ttl, owned
+	}
+	if local.pending {
+		return nil, ttl, owned
+	}
+	if state := self.routeState.Load(); state != nil && len(local.refused) != 0 {
+		var visible []netip.Addr
+		for _, addr := range addrs {
+			if addr.Is4() {
+				entry := state.table.Lookup(bridgeIpv4Value(addr))
+				if entry != nil && entry.Prefix.Bits() == 32 && 0 <= entry.RuleIndex && entry.RuleIndex < len(state.entries) {
+					targets := state.entries[entry.RuleIndex].targets
+					if len(targets) != 0 && !slices.ContainsFunc(targets, func(peer connect.Id) bool { return !local.refused[peer] }) {
+						continue
+					}
+				}
+			}
+			visible = append(visible, addr)
+		}
+		addrs = visible
+	}
+	if local != self.localReach.Load() {
+		return nil, ttl, owned
+	}
+	return addrs, ttl, owned
 }
 
 // §18.6's deviceBridge.LocalZone: §12.9's private names from the state in force, for C14's UpgradeMux.SetLocalZone,

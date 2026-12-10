@@ -281,7 +281,11 @@ func (self *BridgeEgressPolicy) FriendsAndFamilyEgress() bool {
 
 // connect.EgressHook: decides one flow by the published state. See the file's comment.
 func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
-	state := self.state.Load()
+	return self.resolveEgress(self.state.Load(), flow)
+}
+
+// Resolves a flow entirely at the supplied published policy and its generation.
+func (self *BridgeEgressPolicy) resolveEgress(state *bridgePolicyState, flow *connect.EgressFlow) connect.EgressDecision {
 	if flow == nil {
 		return connect.EgressDecision{Verdict: connect.EgressVerdictDeny, PolicyGeneration: state.generation}
 	}

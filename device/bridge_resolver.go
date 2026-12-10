@@ -108,6 +108,8 @@ type BridgeResolverClient struct {
 	clock    Clock
 	// the zone of the state in force, nil for none
 	zone func() *BridgeZone
+	// A bridge's local reach check for names in the currently installed zone, nil for a standalone resolver.
+	zoneAnswer func(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool)
 	// the discovery view in force, nil for none (bridge_discovery.go); the bridge sets it before its first packet
 	discovery func() *BridgeDiscoveryView
 	// where replies enter the tun, which borrows each; nil sends none
@@ -313,7 +315,14 @@ func (self *BridgeResolverClient) receiveQuery(reply bridgeResolverReply, messag
 		if self.answerDiscovery(reply, message, query, zone) {
 			return
 		}
-		addrs, ttl, owned := zone.Answer(query.name, query.qtype)
+		var addrs []netip.Addr
+		var ttl uint32
+		var owned bool
+		if self.zoneAnswer != nil {
+			addrs, ttl, owned = self.zoneAnswer(zone, query.name, query.qtype)
+		} else {
+			addrs, ttl, owned = zone.Answer(query.name, query.qtype)
+		}
 		if owned {
 			if query.qclass != bridgeDnsClassIn || (query.qtype != bridgeDnsTypeA && query.qtype != bridgeDnsTypeAny) {
 				addrs = nil

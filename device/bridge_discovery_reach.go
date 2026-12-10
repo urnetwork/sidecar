@@ -25,7 +25,9 @@ import (
 // Whether the host's hook would pass, or map, a flow of protocol (TCP or UDP) from viewer, a sidecar of this network,
 // to address: what §17.7.1's answer row reads for each instance (BridgeEgressPolicy.DiscoveryReach).
 func (self *Bridge) DiscoveryReach(viewer connect.Id, address netip.AddrPort, ipProtocol connect.IpProtocol) bool {
-	return self.policy.DiscoveryReach(viewer, address, ipProtocol)
+	limit := self.localReach.Load()
+	return (limit == nil || !limit.pending && !limit.refused[viewer]) &&
+		self.policy.DiscoveryReach(viewer, address, ipProtocol) && limit == self.localReach.Load()
 }
 
 // Whether ResolveEgress would pass, map or deliver a flow of protocol (TCP or UDP) from viewer's verified principal over

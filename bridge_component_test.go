@@ -100,6 +100,8 @@ type testBridgeSink struct {
 	reachVersion uint64
 	// what SetState answers in place of taking a state, as a posture refuses one it cannot verify; nil takes it
 	refusal error
+	// Holds a matching SetState before it takes effect, even as subsequent writes start failing.
+	installBlock atomic.Pointer[testBridgePairedInstallBlock]
 }
 
 func (self *testBridgeSink) SetPending(pending *bridge.Pending) error {
@@ -114,11 +116,23 @@ func (self *testBridgeSink) SetPending(pending *bridge.Pending) error {
 
 func (self *testBridgeSink) SetState(state *bridge.BridgeState, log *BridgeStateLog) error {
 	n := state.GetAuth().GetVersion()
+	var inFlight bool
+	if block := self.installBlock.Load(); block != nil {
+		rules := &bridge.BridgeRules{}
+		if err := proto.Unmarshal(state.GetRules(), rules); err != nil {
+			return err
+		}
+		if testBridgePairedLinked(rules, block.peerId) {
+			inFlight = true
+			block.waiting <- struct{}{}
+			<-block.release
+		}
+	}
 	var refusal error
 	refused := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.refusal != nil {
+		if self.refusal != nil && !inFlight {
 			refusal = self.refusal
 			return true
 		}
@@ -143,6 +157,13 @@ func (self *testBridgeSink) SetState(state *bridge.BridgeState, log *BridgeState
 	}
 	self.events.add(fmt.Sprintf("state %d of %d entries", n, len(log.Entries)))
 	return nil
+}
+
+// The barrier immediately before a device takes a matching compiled state.
+type testBridgePairedInstallBlock struct {
+	peerId  Id
+	waiting chan struct{}
+	release chan struct{}
 }
 
 // The test's device role can hold a reach refusal independently of its accepted state.
@@ -788,6 +809,80 @@ func TestBridgePairedInstalledFenceSurvivesCompileFailure(t *testing.T) {
 				t.Fatal("the successful compile must replace the stale pair before releasing its local refusal")
 			}
 		})
+	}
+}
+
+// A mode change must refuse the peers a still-pending posture write will introduce, including peers absent from the
+// previous installed pin. A failed corrective compile leaves that live restriction in force.
+func TestBridgePairedFenceCoversAStateStillInstalling(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	peer := world.net.device("peer first seen in the blocked state", world.net.ownerMemberId)
+	paired := newTestBridgePairedSource(peer)
+	heads := &testBridgePairedHeadReader{ConfigHeadReader: world.heads}
+	world.bridgeHeads = heads
+	component := world.pairedComponent(paired, peer)
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	paired.awaitAsk(t, peer.sidecarId)
+	world.pairedRules(component, 0, "[[]]")
+	oldPin := world.sink.Decision().StatePin
+	oldState, err := world.client.Log().StateAt(oldPin)
+	if err != nil || oldState.SidecarRow(peer.sidecarId) != nil {
+		t.Fatalf("the installed state must predate the peer's admission: %v", err)
+	}
+
+	headBlock := &testBridgePairedHeadBlock{waiting: make(chan struct{}, 1), release: make(chan struct{})}
+	heads.block.Store(headBlock)
+	defer func() {
+		if heads.block.CompareAndSwap(headBlock, nil) {
+			close(headBlock.release)
+		}
+	}()
+	world.net.admitDevice(world.net.owner, peer, configCapabilityPaired)
+	world.publish()
+	world.caughtUp(world.client)
+	block := &testBridgePairedInstallBlock{peerId: peer.sidecarId, waiting: make(chan struct{}, 1), release: make(chan struct{})}
+	world.sink.installBlock.Store(block)
+	defer func() {
+		if world.sink.installBlock.CompareAndSwap(block, nil) {
+			close(block.release)
+		}
+	}()
+	select {
+	case <-headBlock.waiting:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the new admission did not reach the head barrier")
+	}
+	paired.reply(t, testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 2, "192.0.2.0/24"), nil)
+	select {
+	case <-component.paired.changed:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the paired answer did not reach the component")
+	}
+	heads.block.Store(nil)
+	close(headBlock.release)
+	select {
+	case <-block.waiting:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the state introducing the peer never reached the device's install barrier")
+	}
+	if !proto.Equal(world.sink.Decision().StatePin, oldPin) {
+		t.Fatal("the new state was installed before releasing the barrier")
+	}
+	paired.setMode(StorageModeNetwork)
+	wantLimit := fmt.Sprintf("live reach limits %v pending false", []Id{peer.sidecarId})
+	world.events.waitFor(t, "the fence covering the in-flight peer", func(event string) bool { return event == wantLimit })
+
+	world.sink.stateLock.Lock()
+	world.sink.refusal = errors.New("the corrective state cannot install")
+	world.sink.stateLock.Unlock()
+	world.sink.installBlock.Store(nil)
+	close(block.release)
+	world.events.waitFor(t, "the rejected corrective state", func(event string) bool { return strings.HasSuffix(event, " refused") })
+	world.awaitRunTurn(component)
+	if pin := world.sink.Decision().StatePin; pin.GetVersion() <= oldPin.GetVersion() || world.sink.pairedLinkInForce(t, peer.sidecarId) {
+		t.Fatal("the old write could install the peer's route past the newer restriction")
 	}
 }
 

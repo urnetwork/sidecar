@@ -43,6 +43,7 @@ type bridgeComponentPaired struct {
 	fenceAll      bool
 	fencePeers    map[Id]bool
 	localRefusals map[Id]bool
+	installing    []Id
 	// The last mode reported by a storage event, or the mode at construction before one arrives.
 	storageMode StorageMode
 }
@@ -117,6 +118,30 @@ func (self *bridgeComponentPaired) revision() uint64 {
 	return self.fenceRevision
 }
 
+// The bit-5 subjects of an exact verified state, in sidecar order.
+func bridgePairedSidecars(state *ConfigState) []Id {
+	var peers []Id
+	for _, sidecarId := range state.SidecarIds() {
+		if configRowPaired(state.SidecarRow(sidecarId)) {
+			peers = append(peers, sidecarId)
+		}
+	}
+	return peers
+}
+
+// Marks the verified paired IDs an in-flight SetState could install after a generation change. A newer hold then
+// covers that write as well as the state the device currently holds.
+func (self *bridgeComponentPaired) beginInstall(revision uint64, state *ConfigState) bool {
+	peers := bridgePairedSidecars(state)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if revision != self.fenceRevision {
+		return false
+	}
+	self.installing = peers
+	return true
+}
+
 // Releases the hold associated with a successfully installed compile of the same proof revision.
 func (self *bridgeComponentPaired) installed(revision uint64, sink bridgePairedReachSink) bool {
 	self.stateLock.Lock()
@@ -126,6 +151,7 @@ func (self *bridgeComponentPaired) installed(revision uint64, sink bridgePairedR
 	}
 	self.fenceAll = false
 	clear(self.fencePeers)
+	self.installing = nil
 	// The release follows its hold, but precedes every subsequent revision at the sink.
 	sink.SetLocalReachRefusals(revision*2+1, nil, false)
 	return true
@@ -190,32 +216,28 @@ func (self *BridgeComponent) holdPairedReach(sink BridgeStateSink) (uint64, bool
 	self.paired.stateLock.Lock()
 	revision, all := self.paired.fenceRevision, self.paired.fenceAll
 	peers := slices.Collect(maps.Keys(self.paired.fencePeers))
+	if all {
+		peers = append(peers, self.paired.installing...)
+	}
 	self.paired.stateLock.Unlock()
 	reachSink := sink.(bridgePairedReachSink)
-	if !all {
-		slices.SortFunc(peers, Id.Cmp)
-		reachSink.SetLocalReachRefusals(revision*2, peers, false)
-		return revision, len(peers) != 0
-	}
-	pin := sink.Decision().StatePin
-	if pin == nil {
-		reachSink.SetLocalReachRefusals(revision*2, nil, false)
-		return revision, false
-	}
-	if log != nil {
-		if state, err := log.StateAt(pin); err == nil {
-			var paired []Id
-			for _, sidecarId := range state.SidecarIds() {
-				if configRowPaired(state.SidecarRow(sidecarId)) {
-					paired = append(paired, sidecarId)
-				}
+	if all {
+		if pin := sink.Decision().StatePin; pin != nil {
+			if log == nil {
+				reachSink.SetLocalReachRefusals(revision*2, nil, true)
+				return revision, true
 			}
-			reachSink.SetLocalReachRefusals(revision*2, paired, false)
-			return revision, len(paired) != 0
+			state, err := log.StateAt(pin)
+			if err != nil {
+				reachSink.SetLocalReachRefusals(revision*2, nil, true)
+				return revision, true
+			}
+			peers = append(peers, bridgePairedSidecars(state)...)
 		}
 	}
-	reachSink.SetLocalReachRefusals(revision*2, nil, true)
-	return revision, true
+	slices.SortFunc(peers, Id.Cmp)
+	reachSink.SetLocalReachRefusals(revision*2, slices.Compact(peers), false)
+	return revision, len(peers) != 0
 }
 
 // Queues a refresh, coalescing with one already waiting.
