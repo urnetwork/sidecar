@@ -21,6 +21,8 @@ var (
 	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
 	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
 	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
+	// Signing out would discard the proof needed to finish a previous replacement's cleanup.
+	ErrSidecarStartOverCleanupPending = errors.New("the old network files must be removed before signing out")
 )
 
 const (

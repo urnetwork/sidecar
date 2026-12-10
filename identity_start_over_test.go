@@ -16,6 +16,7 @@ type startOverTestBackend struct {
 	afterMove               func()
 	beforeReplacementRename atomic.Pointer[func()]
 	failReplacementSync     atomic.Bool
+	failRemoval             atomic.Bool
 }
 
 func (self *startOverTestBackend) retainStartOverNetwork(livePath string, retainedPath string) error {
@@ -34,6 +35,13 @@ func (self *startOverTestBackend) CreateTemp() (SidecarStoreBackendFile, error) 
 		return nil, err
 	}
 	return &startOverTestFile{SidecarStoreBackendFile: file, beforeReplacementRename: self.beforeReplacementRename.Load()}, nil
+}
+
+func (self *startOverTestBackend) removeStartOverNetwork(retainedPath string) error {
+	if self.failRemoval.Load() {
+		return errMediumFault
+	}
+	return self.osStoreBackend.removeStartOverNetwork(retainedPath)
 }
 
 func (self *startOverTestBackend) SyncDirectory(path string) error {
@@ -94,7 +102,10 @@ type startOverTestWorld struct {
 	otherFile    []byte
 }
 
-const startOverTestFileName = "start-over-fixture"
+const (
+	startOverTestFileName = "start-over-fixture"
+	startOverTestFilePath = "evs/" + startOverTestFileName
+)
 
 func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
 	t.Helper()
@@ -120,8 +131,8 @@ func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
 	enrollTestNetwork(t, world.instance, otherTestNetworkId)
 	writeStoreFile(t, storeOf(t, world.instance, world.api.networkId, "evs"), startOverTestFileName, []byte("first synthetic network"))
 	writeStoreFile(t, storeOf(t, world.instance, otherTestNetworkId, "evs"), startOverTestFileName, []byte("second synthetic network"))
-	world.sealedFile = readBackend(t, world.backend, networkFilePath(world.api.networkId, startOverTestFileName))
-	world.otherFile = readBackend(t, world.backend, networkFilePath(otherTestNetworkId, startOverTestFileName))
+	world.sealedFile = readBackend(t, world.backend, networkFilePath(world.api.networkId, startOverTestFilePath))
+	world.otherFile = readBackend(t, world.backend, networkFilePath(otherTestNetworkId, startOverTestFilePath))
 	world.close(t)
 	if err := world.backend.Remove(keychainWrapPath(world.api.networkId)); err != nil {
 		t.Fatal(err)
@@ -188,10 +199,10 @@ func (self *startOverTestWorld) enroll() error {
 
 func (self *startOverTestWorld) requireRetained(t *testing.T) {
 	t.Helper()
-	if got := readBackend(t, self.backend, self.retainedPath+"/"+startOverTestFileName); !bytes.Equal(got, self.sealedFile) {
+	if got := readBackend(t, self.backend, self.retainedPath+"/"+startOverTestFilePath); !bytes.Equal(got, self.sealedFile) {
 		t.Fatal("the retained file changed")
 	}
-	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFileName)); !bytes.Equal(got, self.otherFile) {
+	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFilePath)); !bytes.Equal(got, self.otherFile) {
 		t.Fatal("another network's sealed file changed")
 	}
 }
@@ -207,7 +218,7 @@ func (self *startOverTestWorld) requireRemoved(t *testing.T) {
 	}
 	_, err = self.instance.secrets(self.api.networkId, sidecarCoreSecretsNamespace).Get(startOverReceiptName)
 	requireError(t, err, ErrSidecarStoreAbsent)
-	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFileName)); !bytes.Equal(got, self.otherFile) {
+	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFilePath)); !bytes.Equal(got, self.otherFile) {
 		t.Fatal("another network's sealed file changed")
 	}
 }
@@ -357,5 +368,33 @@ func TestStartOverUncertainReplacementCommitPreservesClientAndFiles(t *testing.T
 	if world.sidecar.Identity().SidecarId == world.oldSidecarId {
 		t.Fatal("the old identity was restored")
 	}
+	world.requireRemoved(t)
+}
+
+func TestStartOverRetainsCleanupProofWhileSignOutIsBlocked(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	world.confirm(t)
+	world.backend.failRemoval.Store(true)
+	if err := world.enroll(); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	world.requireRetained(t)
+	requireError(t, world.sidecar.Logout(context.Background()), ErrSidecarStartOverCleanupPending)
+	world.api.stateLock.Lock()
+	removed := len(world.api.removed)
+	statements := len(world.api.deltaPosts)
+	world.api.stateLock.Unlock()
+	if removed != 0 || statements != 0 {
+		t.Fatalf("sign-out sent %d removals and %d statements before cleanup", removed, statements)
+	}
+	receipt, err := world.instance.secrets(world.api.networkId, sidecarCoreSecretsNamespace).Get(startOverReceiptName)
+	if err != nil || !bytes.Equal(receipt, world.oldSidecarId[:]) {
+		t.Fatalf("cleanup proof missing: %v", err)
+	}
+	world.close(t)
+	world.backend.failRemoval.Store(false)
+	world.open(t, &world.api.networkId)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	world.requireRemoved(t)
 }
