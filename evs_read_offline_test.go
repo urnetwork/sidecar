@@ -26,6 +26,12 @@ func evsReadOfflineTestRead(ctx context.Context, test *evsTestClient, repoId Id,
 	return out.Bytes(), info, err
 }
 
+type evsReadOfflineTestWriter func([]byte) (int, error)
+
+func (self evsReadOfflineTestWriter) Write(p []byte) (int, error) {
+	return self(p)
+}
+
 // err is EVS_HOLDER_OFFLINE naming holder.
 func evsReadOfflineTestRequireOffline(t *testing.T, what string, err error, holder *storageCurrentRemoteTestHolder) {
 	t.Helper()
@@ -285,6 +291,73 @@ func TestEvsReadOfflineServesNoVersionBelowTheRecordOrPastAnErasure(t *testing.T
 	}
 	_, _, err = evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "b.txt", NoWait: true})
 	evsReadOfflineTestRequireOffline(t, "a version read before an erasure this device learned of", err, holder)
+}
+
+// Learning an erasure after reconstruction cannot stamp the read with the newer pin.
+func TestEvsReadOfflineKeepsTheErasurePinFromBeforeTheRead(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("previously verified")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	ctx := t.Context()
+	pin := &EvsPin{RepoId: world.repoId, RefId: EvsErasureRefId(world.repoId), Version: 1, Chain: [32]byte{1}}
+	var out bytes.Buffer
+	writer := evsReadOfflineTestWriter(func(p []byte) (int, error) {
+		if err := reader.client.pins.Raise(pin); err != nil {
+			return 0, err
+		}
+		return out.Write(p)
+	})
+	if _, err := reader.client.Repo(world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, writer); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "previously verified" {
+		t.Fatalf("online read returned %q", out.String())
+	}
+
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	content, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "a.txt", NoWait: true})
+	evsReadOfflineTestRequireOffline(t, "an erasure learned before the read finished", err, holder)
+	if len(content) != 0 {
+		t.Fatalf("offline read returned %d bytes", len(content))
+	}
+}
+
+// A read that finishes after the selected holder changes cannot warm the replacement's cache.
+func TestEvsReadOfflineDoesNotCacheAReadAcrossAStoreSwap(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("from the first store")})
+	first := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, first, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	storageCurrentRemoteTestUse(t, reader, device)
+	second := newStorageCurrentRemoteTestHolder(t, world)
+	second.holderId = evsTestId("another store indexer")
+	second.genesis = storageCurrentTestGenesis("another network store")
+	replacement := newStorageCurrentRemoteTestDevice(t, second, nil).CurrentStore()
+	if err := replacement.Err(); err != nil {
+		t.Fatal(err)
+	}
+	second.goAway()
+
+	writer := evsReadOfflineTestWriter(func(p []byte) (int, error) {
+		if err := reader.client.SetStoreEndpoint(replacement.Evs()); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	})
+	ctx := t.Context()
+	if _, err := reader.client.Repo(world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, writer); err != nil {
+		t.Fatal(err)
+	}
+	content, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "a.txt", NoWait: true})
+	evsReadOfflineTestRequireOffline(t, "a read that finished across a store swap", err, second)
+	if len(content) != 0 {
+		t.Fatalf("the replacement store's offline read returned %d bytes", len(content))
+	}
 }
 
 // Written segments stay cached: a version this device wrote and read back reads away from the holder from the

@@ -38,25 +38,32 @@ import (
 
 // Registers the cache a read keeps its version in and the read away from the holder (evs_read.go's seams).
 func init() {
-	evsReadCache = evsCacheReadVersion
+	evsReadCache = evsCacheBeginRead
 	evsReadOffline = evsReadOfflineFile
 }
 
-// evsReadCacheFunction's: a version a read verified and reconstructed, kept where the store is another device's. A
-// pending drop's version, a collected one and a search receipt's read are not kept, and a failure only logs: the
-// read stands.
-func evsCacheReadVersion(repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo) {
+// Captures the selected endpoint and erasure pin before any objects are fetched. An online read can finish
+// after an erasure or endpoint change, but its objects only belong to the state it read from.
+func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 	client := repo.client
+	swapped := client.http.endpointSwapped()
 	if _, ok := client.cacheHolder(); !ok {
-		return
+		return nil
 	}
-	switch {
-	case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected,
-		result.head == nil, result.searchReceipt != nil, result.objects == nil:
-		return
-	}
-	if err := client.cacheRead(repo.repoId, result, verified, args, info); err != nil {
+	erasurePin, _, err := client.pins.Pin(repo.repoId, EvsErasureRefId(repo.repoId))
+	if err != nil {
 		client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
+		return nil
+	}
+	return func(result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo) {
+		switch {
+		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected,
+			result.head == nil, result.searchReceipt != nil, result.objects == nil:
+			return
+		}
+		if err := client.cacheRead(repo.repoId, result, verified, args, info, erasurePin, swapped); err != nil {
+			client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
+		}
 	}
 }
 
@@ -118,7 +125,7 @@ func (self *EvsClient) holderChanged() <-chan struct{} {
 // MaxByteCount, the receipt gate's refusal, content that fails its checks).
 func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, bool, error) {
 	client := self.client
-	if _, ok := client.cacheHolder(); !ok {
+	if holderId, ok := client.cacheHolder(); !ok || holderId != offline.HolderId {
 		return nil, false, nil
 	}
 	if ruled, err := self.prefixRuled(); err != nil || ruled != nil {
@@ -162,9 +169,15 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		return nil, false, nil
 	}
 	// as of the device's pins
-	if pin, ok, err := client.pins.Pin(self.repoId, EvsErasureRefId(self.repoId)); err != nil {
+	pin, ok, err := client.pins.Pin(self.repoId, EvsErasureRefId(self.repoId))
+	if err != nil {
 		return nil, false, err
-	} else if ok && cached.erasureVersion < pin.Version {
+	}
+	if ok {
+		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
+			return nil, false, nil
+		}
+	} else if cached.erasureVersion != 0 || cached.erasureChain != nil {
 		return nil, false, nil
 	}
 	if pin, ok, err := client.pins.Pin(self.repoId, refId); err != nil {

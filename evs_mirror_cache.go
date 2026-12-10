@@ -1064,8 +1064,9 @@ type evsCachedVersion struct {
 	entry     []byte
 	// where the entry's inline records' bodies lie in it, each kept as a file of its own the cache may evict
 	inline []evsCachedInline
-	// the erasure ref's pin when it was read, 0 for none: a later ERASE this device learned of makes it unread
+	// the erasure ref's pin before it was read: missing chain for a read made before any erasure pin
 	erasureVersion uint64
+	erasureChain   *[sha256.Size]byte
 	// read with its push's provenance, nil where the push gave none
 	provenanceRead bool
 	provenance     *EvsPushProvenance
@@ -1087,6 +1088,7 @@ type evsCachedVersionRecord struct {
 	Inline         []evsCachedInline    `json:"inline,omitempty"`
 	EntrySha256    []byte               `json:"entry_sha256"`
 	ErasureVersion uint64               `json:"erasure_version"`
+	ErasureChain   *[sha256.Size]byte   `json:"erasure_chain,omitempty"`
 	ProvenanceRead bool                 `json:"provenance_read"`
 	Provenance     *evsCachedProvenance `json:"provenance,omitempty"`
 	Objects        []string             `json:"objects"`
@@ -1126,8 +1128,8 @@ func (self *evsCachedVersion) record() *evsCachedVersionRecord {
 	record := &evsCachedVersionRecord{
 		RefId: self.refId.String(), Path: self.path, Version: self.version, CommitVersion: self.commitVersion,
 		HeadVersion: self.headVersion, Statement: self.statement, Entry: entry, Inline: self.inline, EntrySha256: sum[:],
-		ErasureVersion: self.erasureVersion, ProvenanceRead: self.provenanceRead, Objects: self.objects,
-		CachedAtMs: self.cachedAt.UnixMilli(),
+		ErasureVersion: self.erasureVersion, ErasureChain: self.erasureChain,
+		ProvenanceRead: self.provenanceRead, Objects: self.objects, CachedAtMs: self.cachedAt.UnixMilli(),
 	}
 	if provenance := self.provenance; provenance != nil {
 		record.Provenance = &evsCachedProvenance{
@@ -1150,7 +1152,8 @@ func (self *evsCachedVersionRecord) cached() (*evsCachedVersion, error) {
 	cached := &evsCachedVersion{
 		refId: refId, path: self.Path, version: self.Version, commitVersion: self.CommitVersion, headVersion: self.HeadVersion,
 		statement: self.Statement, entry: self.Entry, inline: self.Inline, erasureVersion: self.ErasureVersion,
-		provenanceRead: self.ProvenanceRead, objects: self.Objects, cachedAt: time.UnixMilli(self.CachedAtMs).UTC(),
+		erasureChain: self.ErasureChain, provenanceRead: self.ProvenanceRead, objects: self.Objects,
+		cachedAt: time.UnixMilli(self.CachedAtMs).UTC(),
 	}
 	if provenance := self.Provenance; provenance != nil {
 		cached.provenance = &EvsPushProvenance{
@@ -1384,15 +1387,12 @@ func (self *evsMirrorCache) putVersionWithLock(repoId Id, cached *evsCachedVersi
 
 // Keeps what a verified, reconstructed read of a version carried (evs_read.go's evsReadCache): its segment ranges
 // and slots, then the version. Each segment the mirror's family or the cache holds whole is named, never copied.
-func (self *EvsClient) cacheRead(repoId Id, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo) error {
+func (self *EvsClient) cacheRead(
+	repoId Id, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
+	erasurePin *EvsPin, swapped <-chan struct{},
+) error {
 	now := self.clock.Now()
 	pins := self.cacheRepoPins(repoId)
-	erasureVersion := uint64(0)
-	if pin, ok, err := self.pins.Pin(repoId, EvsErasureRefId(repoId)); err != nil {
-		return err
-	} else if ok {
-		erasureVersion = pin.Version
-	}
 	mirror, err := self.Mirror(repoId)
 	if err != nil {
 		return err
@@ -1401,6 +1401,11 @@ func (self *EvsClient) cacheRead(repoId Id, result *evsReadResult, verified *Evs
 	cache := self.mirrorCache()
 	cache.lock.Lock()
 	defer cache.lock.Unlock()
+	select {
+	case <-swapped:
+		return nil
+	default:
+	}
 	if err := cache.loadWithLock(); err != nil {
 		return err
 	}
@@ -1410,7 +1415,10 @@ func (self *EvsClient) cacheRead(repoId Id, result *evsReadResult, verified *Evs
 	cached := &evsCachedVersion{
 		refId: result.refId, path: args.Path, version: verified.Entry.GetVersion(), commitVersion: verified.CommitVersion,
 		headVersion: result.head.Version, statement: verified.Statement.Bytes, entry: verified.EntryBytes,
-		erasureVersion: erasureVersion, provenanceRead: args.Provenance && evsProvenanceRead != nil, cachedAt: now,
+		provenanceRead: args.Provenance && evsProvenanceRead != nil, cachedAt: now,
+	}
+	if erasurePin != nil {
+		cached.erasureVersion, cached.erasureChain = erasurePin.Version, &erasurePin.Chain
 	}
 	if cached.provenanceRead && info.Provenance != nil {
 		provenance := *info.Provenance
