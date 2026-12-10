@@ -105,7 +105,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 		if device == nil || device.facts == nil {
 			return nil
 		}
-		key := device.facts.Row.GetIdentityPublicKey()
+		key := device.facts.IdentityKey
 		if len(key) != bridge.SigningPublicKeyByteCount {
 			return nil
 		}

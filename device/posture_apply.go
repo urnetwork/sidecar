@@ -745,7 +745,7 @@ func (self *Posture) readBase(parsed *postureEntry, rowsRecord string, previous 
 	timeMs := parsed.entry.GetTimeMs()
 	standingKey := func(writers map[[postureIdByteCount]byte]*postureSidecarRow) []byte {
 		if writer := writers[signerId]; writer != nil && writer.standingAt(timeMs) {
-			return writer.identityPublicKey
+			return writer.signerKey(signed)
 		}
 		return nil
 	}
@@ -949,7 +949,7 @@ func (self *postureOperation) takeBase(parsed *postureEntry, openRows func(rowsS
 			return nil, fmt.Errorf("%w: a base by no config writer", ErrPostureRefused)
 		}
 		if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER,
-			bridge.SignedKeyAlgSigning, writer.identityPublicKey); err != nil {
+			bridge.SignedKeyAlgSigning, writer.signerKey(signed)); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPostureRefused, err)
 		}
 	}
