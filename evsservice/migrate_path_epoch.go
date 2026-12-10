@@ -218,7 +218,6 @@ type verifiedMigrationPathMapPart struct {
 // numbers, source head, increasing token order and SHA-256 must agree with the original signed PATH_EPOCH.
 func readMigrationPathMap(ctx context.Context, cluster sidecar.BlobCluster, root string, statement *sidecar.EvsStatement, stage sidecar.Id, view sidecar.GkmAuthView, moved bool) (*verifiedMigrationPathMap, error) {
 	push := statement.Push
-	format := sidecar.DefaultEvsFormatSettings()
 	result := &verifiedMigrationPathMap{statement: statement}
 	hasher := sidecar.NewEvsPathMapHasher()
 	var previous sidecar.EvsTokenPath
@@ -226,17 +225,21 @@ func readMigrationPathMap(ctx context.Context, cluster sidecar.BlobCluster, root
 	partCount := uint32(1)
 	for number := uint32(1); number <= partCount; number++ {
 		key := migrationPathMapPartKey(root, statement, stage, number)
-		object, err := cluster.Get(ctx, key)
+		part, claimed, err := readMigrationPathMapPart(ctx, cluster, key, hasher, view, push, moved, func(move *protocol.EvsPathMove) error {
+			path, err := sidecar.ParseEvsTokenPath(move.GetNewTokenPath())
+			if err != nil || (ordered && path.Compare(previous) <= 0) {
+				return errMigrationPathMapInvalid
+			}
+			previous, ordered = path, true
+			return nil
+		})
+		if errors.Is(err, sidecar.ErrEvsPushInvalid) || errors.Is(err, sidecar.ErrEvsTokenInvalid) {
+			return nil, errMigrationPathMapInvalid
+		}
 		if err != nil {
 			return nil, err
 		}
-		raw, err := readAllLimited(object, int64(format.PathMapMaxByteCount))
-		object.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		signed, part, err := sidecar.ParseEvsPathMap(raw)
-		if err != nil || part.GetPart() != number || part.GetPathEpoch() != push.GetPathEpoch() ||
+		if part.GetPart() != number || part.GetPathEpoch() != push.GetPathEpoch() ||
 			!bytes.Equal(part.GetRepoId(), push.GetRepoId()) || !bytes.Equal(part.GetRefId(), push.GetRefId()) ||
 			part.GetSourceVersion() != push.GetMapSourceVersion() || !bytes.Equal(part.GetSourceChain(), push.GetMapSourceChain()) {
 			return nil, errMigrationPathMapInvalid
@@ -246,44 +249,72 @@ func readMigrationPathMap(ctx context.Context, cluster sidecar.BlobCluster, root
 		} else if part.GetParts() != partCount {
 			return nil, errMigrationPathMapInvalid
 		}
-		signerId, err := sidecar.IdFromBytes(signed.GetSignerId())
-		if err != nil || len(signed.GetSignature()) == 0 || len(signed.GetKeyId()) != 0 || signed.GetWebauthn() != nil {
-			return nil, errMigrationPathMapInvalid
-		}
-		identityKey := view.IdentityKey(signerId)
-		if !moved {
-			// A retained historical mapper key is still sufficient. A store across a different log may lack
-			// that identity entirely, in which case only the hidden replay and its EvsMoved can vouch for it.
-			atPin, err := view.At(push.GetAuth())
-			switch {
-			case err == nil && atPin != nil:
-				identityKey = atPin.IdentityKey(signerId)
-			case errors.Is(err, sidecar.ErrGkmAuthNotRetained):
-				identityKey, err = sidecar.EvsUnjudgedSignerKey(view, signerId, push.GetAuth())
-			default:
-				return nil, errMigrationPathMapInvalid
-			}
-			if err != nil || len(identityKey) == 0 {
-				return nil, errMigrationPathMapInvalid
-			}
-		}
-		if len(identityKey) != 0 && verifyEvsPathMapPart(signed, identityKey) != nil {
-			return nil, errMigrationPathMapInvalid
-		}
-		for _, move := range part.GetMoves() {
-			path, err := sidecar.ParseEvsTokenPath(move.GetNewTokenPath())
-			if err != nil || (ordered && path.Compare(previous) <= 0) {
-				return nil, errMigrationPathMapInvalid
-			}
-			previous, ordered = path, true
-		}
-		hasher.Add(raw)
-		result.parts = append(result.parts, verifiedMigrationPathMapPart{key: key, byteCount: int64(len(raw)), digest: sha256.Sum256(raw)})
+		result.parts = append(result.parts, claimed)
 	}
 	if !bytes.Equal(hasher.Sum(), push.GetPathMapSha256()) {
 		return nil, errMigrationPathMapInvalid
 	}
 	return result, nil
+}
+
+func readMigrationPathMapPart(ctx context.Context, cluster sidecar.BlobCluster, key string, hasher *sidecar.EvsPathMapHasher, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool, next func(*protocol.EvsPathMove) error) (*protocol.EvsPathMap, verifiedMigrationPathMapPart, error) {
+	var claimed verifiedMigrationPathMapPart
+	object, err := cluster.Get(ctx, key)
+	if err != nil {
+		return nil, claimed, err
+	}
+	scratch, digest, err := spoolPathMapPart(object, hasher)
+	object.Body.Close()
+	if err != nil {
+		return nil, claimed, err
+	}
+	defer scratch.close()
+	scan, err := sidecar.ScanEvsPathMapEnvelope(scratch)
+	if err != nil {
+		return nil, claimed, err
+	}
+	part, err := scan.Walk(next)
+	if err != nil {
+		return nil, claimed, err
+	}
+	if err := verifyMigrationPathMapSigner(scan, view, push, moved); err != nil {
+		return nil, claimed, err
+	}
+	return part, verifiedMigrationPathMapPart{key: key, byteCount: scratch.Size(), digest: digest}, nil
+}
+
+func verifyMigrationPathMapSigner(scan *sidecar.EvsScannedPathMap, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool) error {
+	signerId, err := scan.IdentitySigner()
+	if err != nil {
+		return err
+	}
+	identityKey := view.IdentityKey(signerId)
+	if !moved {
+		// A retained historical mapper key is sufficient. Across a different log, only an EvsMoved that
+		// authorizes the hidden replay can vouch for an unknown source identity.
+		atPin, err := view.At(push.GetAuth())
+		switch {
+		case err == nil && atPin != nil:
+			identityKey = atPin.IdentityKey(signerId)
+		case errors.Is(err, sidecar.ErrGkmAuthNotRetained):
+			identityKey, err = sidecar.EvsUnjudgedSignerKey(view, signerId, push.GetAuth())
+		default:
+			return errMigrationPathMapInvalid
+		}
+		if err != nil || len(identityKey) == 0 {
+			return errMigrationPathMapInvalid
+		}
+	}
+	if len(identityKey) != 0 {
+		signed, err := scan.Signed()
+		if err != nil {
+			return err
+		}
+		if verifyEvsPathMapPart(signed, identityKey) != nil {
+			return errMigrationPathMapInvalid
+		}
+	}
+	return nil
 }
 
 // Prepares the map before step 4, outside the head CAS's read window. A missing or invalid map stops the replay

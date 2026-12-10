@@ -360,14 +360,26 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the map's part %d: %w", part, err)
 		}
-		partBytes, err := readAllLimited(object, int64(sidecar.DefaultEvsFormatSettings().PathMapMaxByteCount))
+		pathMap, err := scanCopyMapPart(object, hasher, func(move *protocol.EvsPathMove) error {
+			newPath, err := sidecar.ParseEvsTokenPath(move.GetNewTokenPath())
+			if err != nil {
+				return invalid(fmt.Sprintf("part %d holds a move that does not parse", part))
+			}
+			if ordered && newPath.Compare(previous) <= 0 {
+				return invalid(fmt.Sprintf("part %d holds moves out of order", part))
+			}
+			previous, ordered = newPath, true
+			_, _, err = self.moveIndex.add(self.ctx, move, self.sourceEpochs, false)
+			return err
+		})
 		object.Body.Close()
+		if errors.Is(err, sidecar.ErrEvsPushInvalid) || errors.Is(err, sidecar.ErrEvsTokenInvalid) {
+			return nil, invalid(fmt.Sprintf("part %d is not a valid map part: %v", part, err))
+		}
 		if err != nil {
 			return nil, err
 		}
-		hasher.Add(partBytes)
-		_, pathMap, err := sidecar.ParseEvsPathMap(partBytes)
-		if err != nil || sidecar.Id(pathMap.GetRepoId()) != self.repoId || sidecar.Id(pathMap.GetRefId()) != self.refId ||
+		if sidecar.Id(pathMap.GetRepoId()) != self.repoId || sidecar.Id(pathMap.GetRefId()) != self.refId ||
 			pathMap.GetPathEpoch() != self.epoch || pathMap.GetPart() != part {
 			return nil, invalid(fmt.Sprintf("part %d is not this ref's map's", part))
 		}
@@ -378,19 +390,6 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		} else if pathMap.GetParts() != parts || pathMap.GetSourceVersion() != sourceVersion ||
 			[32]byte(pathMap.GetSourceChain()) != sourceChain {
 			return nil, invalid(fmt.Sprintf("part %d names another count or source than part 1", part))
-		}
-		for _, move := range pathMap.GetMoves() {
-			newPath, err := sidecar.ParseEvsTokenPath(move.GetNewTokenPath())
-			if err != nil {
-				return nil, invalid(fmt.Sprintf("part %d holds a move that does not parse", part))
-			}
-			if ordered && newPath.Compare(previous) <= 0 {
-				return nil, invalid(fmt.Sprintf("part %d holds moves out of order", part))
-			}
-			previous, ordered = newPath, true
-			if _, _, err := self.moveIndex.add(self.ctx, move, self.sourceEpochs, false); err != nil {
-				return nil, err
-			}
 		}
 	}
 	if !bytes.Equal(hasher.Sum(), mapSha256) {
@@ -418,6 +417,19 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		}
 	}
 	return order, order.sortTail()
+}
+
+func scanCopyMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*protocol.EvsPathMove) error) (*protocol.EvsPathMap, error) {
+	part, _, err := spoolPathMapPart(object, hasher)
+	if err != nil {
+		return nil, err
+	}
+	defer part.close()
+	scan, err := sidecar.ScanEvsPathMapEnvelope(part)
+	if err != nil {
+		return nil, err
+	}
+	return scan.Walk(visit)
 }
 
 // The tail moves of the PATH_EPOCH that made this job's epoch current under mapSha256: from the window, else from at
