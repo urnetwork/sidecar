@@ -140,7 +140,7 @@ func (self *evsMigrationLog) chainAt(version uint64) ([sha256.Size]byte, error) 
 	return statement.Chain, nil
 }
 
-func (self *evsMigrationLog) checkPin(verifier *EvsVerifier, pin *EvsPin, version uint64, chain [sha256.Size]byte) error {
+func (self *evsMigrationLog) checkPin(verifier *EvsVerifier, pin *EvsPin, version uint64) error {
 	if pin == nil {
 		return nil
 	}
@@ -153,9 +153,6 @@ func (self *evsMigrationLog) checkPin(verifier *EvsVerifier, pin *EvsPin, versio
 	}
 	if atPin != pin.Chain {
 		verifier.alarmFork(self.repoId, self.refId, pin, pin.Version, atPin)
-		return ErrEvsHeadForked
-	}
-	if version == pin.Version && chain != pin.Chain {
 		return ErrEvsHeadForked
 	}
 	return nil
@@ -272,7 +269,7 @@ func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask 
 	if chain != headChain {
 		return fmt.Errorf("%w: the log does not chain to the listed head", ErrEvsChainBroken)
 	}
-	if err := self.checkPin(verifier, ask.pin, version, chain); err != nil {
+	if err := self.checkPin(verifier, ask.pin, version); err != nil {
 		return err
 	}
 	current, err := client.pins.ask(self.repoId, self.refId)
@@ -282,7 +279,7 @@ func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask 
 	if current.reseeds != ask.reseeds {
 		return ErrEvsReadStale
 	}
-	if err := self.checkPin(verifier, current.pin, version, chain); err != nil {
+	if err := self.checkPin(verifier, current.pin, version); err != nil {
 		return err
 	}
 	return self.saveCheckpoint(version, chain)

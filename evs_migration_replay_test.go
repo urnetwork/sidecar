@@ -140,3 +140,31 @@ func TestStorageMigrationCopiesSlotBytesOnlyAfterTheFinalRound(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageMigrationSlotIndexRepairsItsPendingRow(t *testing.T) {
+	store := newEvsTestStore(t)
+	slots, err := openEvsMigrationSlots(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, two := evsTestId("slot 1"), evsTestId("slot 2")
+	refId := evsTestId("a ref")
+	if err := slots.note(one.Bytes(), refId, 5); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a process loss after the numbered row commits, before either of the other two writes.
+	pending := evsMigrationSlotRow{id: two, refId: refId, version: 6}
+	if err := slots.write("replay/slot-order/"+evsMirrorNumber(2), pending); err != nil {
+		t.Fatal(err)
+	}
+	slots, err = openEvsMigrationSlots(store)
+	if err != nil || slots.count != 2 {
+		t.Fatalf("restart did not complete the pending row: want 2 slots, got %+v: %v", slots, err)
+	}
+	if row, ok, err := slots.point(two); err != nil || !ok || row != pending {
+		t.Fatalf("the pending row's point lookup: %+v, %t, %v", row, ok, err)
+	}
+	if err := slots.note(two.Bytes(), refId, 6); err != nil || slots.count != 2 {
+		t.Fatalf("retry appended a duplicate: count %d: %v", slots.count, err)
+	}
+}

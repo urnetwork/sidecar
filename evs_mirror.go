@@ -868,7 +868,10 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 	for part := uint32(0); part <= partCount; part += 1 {
 		// a record held already is the one put before
 		if at, ok := stagedAt[part]; ok {
-			if err := mirror.store.Put(EvsMirrorRecordKey(pushId, part), NewBlobReader(BlobSection(staged, at[0], at[1]))); err != nil {
+			reader := NewBlobReader(BlobSection(staged, at[0], at[1]))
+			err := mirror.store.Put(EvsMirrorRecordKey(pushId, part), reader)
+			reader.Close()
+			if err != nil {
 				return nil, false, err
 			}
 		}
@@ -1315,7 +1318,10 @@ func (self *evsMirrorRun) mirrorMap(ctx context.Context, head *EvsVerifiedHead, 
 	}
 	defer staged.Close()
 	for part, at := range stagedAt {
-		if err := mirror.store.Put(EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, uint32(part+1)), NewBlobReader(BlobSection(staged, at[0], at[1]))); err != nil {
+		reader := NewBlobReader(BlobSection(staged, at[0], at[1]))
+		err := mirror.store.Put(EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, uint32(part+1)), reader)
+		reader.Close()
+		if err != nil {
 			return false, err
 		}
 		self.result.ObjectCount += 1

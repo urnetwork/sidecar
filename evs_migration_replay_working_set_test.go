@@ -5,9 +5,12 @@ package sidecar
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
+	"io"
 	"net/http"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -112,4 +115,86 @@ func TestStorageMigrationColdReplayWorkingSet(t *testing.T) {
 		t.Fatalf("cold replay grew the heap by %d bytes", growth)
 	}
 	t.Logf("verified %d bytes of history with %d bytes of heap growth", byteCount, growth)
+}
+
+// A cold migration downloads and uploads several maximum-size encrypted segment bodies with one bounded reply
+// frame and a sealed spill between the two sides. Neither test service keeps a complete request or reply.
+func TestStorageMigrationColdSegmentsWorkingSet(t *testing.T) {
+	if evsHeapProbeInChild(t) {
+		return
+	}
+	repoId, refId := evsTestId("migration repo"), evsTestId("migration ref")
+	chain := EvsChainStart(repoId, refId)
+	store := newEvsWriteWorkingSetStore(t).store
+	for caseNumber := range 3 {
+		content := newEvsWriteWorkingSetContent(fmt.Sprint("migration segment ", caseNumber), EvsSegmentMaxByteCount)
+		digest := content.sha256(t)
+		key := EvsMirrorSegmentKey(digest[:])
+		source := evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/read") {
+				t.Error("unexpected segment read")
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			write := func(frame *protocol.EvsReadFrame) bool {
+				encoded, err := EncodeEvsReadFrame(frame)
+				if err == nil {
+					_, err = writer.Write(encoded)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				return err == nil
+			}
+			if !write(&protocol.EvsReadFrame{Head: &protocol.EvsHeadSummary{RefId: refId.Bytes(), Version: 1, Chain: chain[:]}}) {
+				return
+			}
+			var frameBody [64 * 1024]byte
+			for offset := int64(0); offset < content.Size(); offset += int64(len(frameBody)) {
+				n, err := content.ReadAt(frameBody[:], offset)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if !write(&protocol.EvsReadFrame{Object: &protocol.EvsReadObject{
+					Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT, Id: digest[:], Offset: uint32(offset), Body: frameBody[:n],
+				}}) {
+					return
+				}
+			}
+			write(&protocol.EvsReadFrame{End: true})
+		}), store, nil)
+		destination := evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			hash := sha256.New()
+			n, err := io.Copy(hash, request.Body)
+			if request.Method != http.MethodPut || err != nil || n != content.Size() || [sha256.Size]byte(hash.Sum(nil)) != digest {
+				t.Errorf("segment PUT transferred %d bytes: %v", n, err)
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			writer.WriteHeader(http.StatusOK)
+		}), store, nil)
+		mirror, err := newEvsMigrationMirror(source, repoId, evsTestId("migration"), DefaultEvsMirrorSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sync := &evsMirrorRun{mirror: mirror, result: &EvsMirrorSyncResult{}}
+		reseed := &evsReseedRun{repo: destination.Repo(repoId), store: mirror.store, result: &EvsReseedResult{}}
+		head := &EvsVerifiedHead{RepoId: repoId, RefId: refId, Version: 1}
+		object := &EvsNewObject{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, Id: digest[:], PaddedSize: uint64(content.Size())}
+		growth := evsHeapGrowthWhile(t, func() {
+			found, copyErr := sync.migrationObject(t.Context(), head, key, uint32(content.Size()))
+			if copyErr != nil || !found {
+				err = fmt.Errorf("segment read found=%t: %v", found, copyErr)
+				return
+			}
+			err = reseed.sendSegment(t.Context(), object, evsTestId("introducing push"))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if growth > evsTestWorkingSetByteCount {
+			t.Fatalf("%d-byte segment replay grew the heap by %d bytes", content.Size(), growth)
+		}
+	}
 }
