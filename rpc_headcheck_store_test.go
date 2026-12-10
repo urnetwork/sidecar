@@ -709,9 +709,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 			running.instance = instance
 			identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
 			island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
-			selected := NewMonitorValue(island)
 			sources := newPageWitnessSources(running)
-			sources.storeRef = selected.Value
 			initial := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
 			defer initial.close()
 			initial.localOnly = true
@@ -725,7 +723,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 
 			promoted := island.clone()
 			promoted.Mode = StorageModeNetwork
-			selected.Set(promoted)
+			sources.storeRef = promoted.clone
 			if corrupt {
 				func() {
 					store, err := instance.Store(&identity.NetworkId).Directory(headCheckStopDirectory(promoted), sidecarAuthlogClass)
@@ -782,6 +780,12 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 				return
 			}
 			awaitTestPage(t, "the promoted witness restored its state", witness.joinedCount, func(count int) bool { return count == 1 })
+			witness.stateLock.Lock()
+			opened := witness.stopStore.clone()
+			witness.stateLock.Unlock()
+			if !opened.Equal(promoted) {
+				t.Fatalf("opened reference %+v, want %+v", opened, promoted)
+			}
 			if err := running.headSealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 				t.Fatalf("the island's fork did not survive promotion and restart: %v", err)
 			}
