@@ -20,9 +20,9 @@ EvsRepoObject.sealed_name: {number: 9, type: bytes, row: evs-1, sees: "sealed di
 EvsRepoObject.network_id: {number: 10, type: bytes, row: evs-1, sees: "its network, from the projection"}
 EvsRepoObject.migration_id: {number: 11, type: bytes, row: evs-1, sees: "each with the migration's id"}
 EvsRepoObject.moved_to: {number: 12, type: EvsStoreMode, row: evs-1, sees: "moved with its destination's mode, hosted, network or island"}
-EvsRepoObject.migration_source_genesis: {number: 13, type: bytes, row: evs-1, pending: "QD-1555: binds hidden cross-log arrival to the source log's verified Genesis"}
-EvsRepoObject.migration_witness_update: {number: 14, type: bytes, row: evs-1, pending: "QD-1555: keeps a cross-log arrival hidden until the witness replacement settles"}
-EvsRepoObject.moved_gkm_floor: {number: 15, type: uint64, row: evs-1, pending: "D-KEYS-29: the carried generation the destination's first write must exceed"}
+EvsRepoObject.migration_source_genesis: {number: 13, type: bytes, row: evs-1, sees: "arrival's source Genesis hash"}
+EvsRepoObject.migration_witness_update: {number: 14, type: bytes, row: evs-1, sees: "pending witness replacement"}
+EvsRepoObject.moved_gkm_floor: {number: 15, type: uint64, row: evs-1, sees: "carried generation floor"}
 
 EvsRepoPlacement.cluster_id: {number: 1, type: string, row: evs-25, sees: "which metadata cluster holds a repo's objects"}
 EvsRepoPlacement.creator_sidecar_id: {number: 2, type: bytes, row: evs-25, sees: "its creator's sidecar_id, set once at the repo's creation"}

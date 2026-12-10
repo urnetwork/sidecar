@@ -233,6 +233,26 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "network_acl_head with its network; {acl_}v",
 		list:     "network_acl_head with its network, and the renewal's hand-back receipt until a later renewal replaces it or the head is deleted; {acl_}v",
 	},
+	{
+		question: "storage-plan-merge-unverified-statements (QD-1555)",
+		block:    "kept in the shredded tombstone (§11.12)\n  why: lifecycle",
+		list:     "kept in the shredded tombstone (§11.12); a hidden cross-log arrival's source Genesis hash and pending witness replacement; a merged repo's carried generation floor (§10.5)\n  why: lifecycle",
+	},
+	{
+		question: "storage-plan-merge-unverified-statements (QD-1555)",
+		block:    "reseed/<repo>/<ref> (the repo's metadata cluster)",
+		list:     "reseed/<repo>/<ref> and reseed-update/<repo>/<sha256> (the repo's metadata cluster)",
+	},
+	{
+		question: "the EvsMoved signer rule in §11.9",
+		block:    "and per ref of a repo merged into the hosted store from a Community network's local store, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256 and the signing sidecar (§11.13.1; owner decision 816)",
+		list:     "and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/ (§11.13.1; owner decision 816)",
+	},
+	{
+		question: "the GKM merge rule in §10.5 (D-KEYS-29)",
+		block:    "generation, signer, and the signer's auth pin when it signs (owner decision 368)); epoch 0",
+		list:     "generation, signer, and the signer's auth pin when it signs (owner decision 368), plus a merge's id, source Genesis hash, signed ladder hash and first rotation cause); epoch 0",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.
