@@ -384,6 +384,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.Transport = endpoint.Transport
 	args.ServiceToken = endpoint.Token
 	args.ForgetServiceToken = endpoint.ForgetToken
+	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	return NewEvsClient(&args)
 }
 
