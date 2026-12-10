@@ -1746,7 +1746,7 @@ func TestApprovalCancelIsTheApprovers(t *testing.T) {
 	asDecision.Type = uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION)
 	testSpendExpect(t, "a cancel of another type", CheckApprovalCancel(asDecision, decision, state), SpendRefusalCancel)
 	forged := testSpendParse(t, testSpendSignedBy(t, net.phone.sidecarId, net.phone.key, body))
-	forged.Signed.Signature = bytes.Repeat([]byte{1}, 64)
+	forged.Signed.Signature = bytes.Repeat([]byte{1}, bridge.SigningSignatureByteCount)
 	testSpendExpect(t, "a decision whose signature fails", CheckApprovalCancel(signCancel(net.phone, approvalId), forged, state), SpendRefusalSignature)
 	testSpendExpect(t, "nothing", CheckApprovalCancel(nil, decision, state), SpendRefusalState)
 }

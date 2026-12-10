@@ -56,6 +56,9 @@ func (self *SidecarSettings) validate() error {
 	if err := self.validateLeg(); err != nil {
 		return err
 	}
+	if err := self.ServiceKeyExchange.validate(); err != nil {
+		return err
+	}
 	if err := checkSettingsNumbers("SidecarSettings", reflect.ValueOf(self).Elem(), false); err != nil {
 		return err
 	}

@@ -1,8 +1,9 @@
 //go:build !sidecar_http
 
-// §13.8's device TLS key (R-TLS-4, D-TLS-6): one P-256 key per device and network, made on this device and sealed in
-// the network's keychain.ur under the tls component's namespace (§5.9), so it never reaches evs, a component's store
-// or a server (I-1). The keychain holds the key; the tls component's store holds only certificates (TLS-M5-18).
+// §13.8's device TLS key (R-TLS-4, D-TLS-6): one ECDSA P-384 key per device and network (D-TLS-17), made on this
+// device and sealed in the network's keychain.ur under the tls component's namespace (§5.9), so it never reaches evs, a
+// component's store or a server (I-1). The keychain holds the key; the tls component's store holds only certificates
+// (TLS-M5-18).
 //
 // One record, device-key, holds the current key and the pending successor a rotation set, so one keychain write moves
 // both: a kill leaves the old pair or the new one, never a successor without the key it replaces. A rotation on
@@ -43,12 +44,13 @@ const tlsSecretsNamespace = "tls"
 const tlsDeviceKeyRecordName = "device-key"
 
 // The record's format values: magic, version, the current key's entry, a byte saying whether a pending entry follows,
-// then that entry. An entry is the key's creation time in Unix milliseconds, the reason it was made and its P-256
-// scalar, integers big endian.
+// then that entry. An entry is the key's creation time in Unix milliseconds, the reason it was made and its P-384
+// scalar, integers big endian. Version 2 is the P-384 record (owner decision 821, D-TLS-17); nothing migrates, so a
+// version 1 record does not decode.
 const (
 	tlsDeviceKeyRecordMagic   = "URTK"
-	tlsDeviceKeyRecordVersion = 1
-	tlsDeviceKeyScalarSize    = 32
+	tlsDeviceKeyRecordVersion = 2
+	tlsDeviceKeyScalarSize    = 48
 )
 
 var (
@@ -91,7 +93,7 @@ type TlsDeviceKey struct {
 	spki []byte
 }
 
-// The public half, a *ecdsa.PublicKey on P-256, as crypto.Signer answers it. A copy, sharing nothing with the key.
+// The public half, a *ecdsa.PublicKey on P-384, as crypto.Signer answers it. A copy, sharing nothing with the key.
 func (self *TlsDeviceKey) Public() crypto.PublicKey {
 	publicKey := self.privateKey.PublicKey
 	return &publicKey
@@ -136,10 +138,10 @@ type tlsDeviceKeys struct {
 	pending *TlsDeviceKey
 }
 
-// A new P-256 key, made at now for reason, reported to the privacy harness. Since Go 1.26 GenerateKey draws from the
-// system's secure source whatever reader it is given.
+// A new P-384 key (§13.8, D-TLS-17), made at now for reason, reported to the privacy harness. Since Go 1.26
+// GenerateKey draws from the system's secure source whatever reader it is given.
 func newTlsDeviceKey(now time.Time, reason TlsKeyRotationReason) (*TlsDeviceKey, error) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	privateKey, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("no tls key: %w", err)
 	}
@@ -208,7 +210,7 @@ func takeTlsDeviceKeyEntry(cursor *wrapCursor) (*TlsDeviceKey, error) {
 	scalar = bytes.Clone(scalar)
 	defer clear(scalar)
 	testHookSecret("tls_device_key", scalar)
-	privateKey, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+	privateKey, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar)
 	if err != nil {
 		return nil, errTlsDeviceKeyFormat
 	}

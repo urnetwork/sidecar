@@ -23,6 +23,10 @@
 //	           5 for stragglers
 //	         7 the final pass rewrites repo/ as the shredded tombstone, kept with place/ for the network's life
 //	stale    repo/ under another deletion, or in a state the pass does not take: the run ends, deleting nothing
+//	moved    a migration's frees (§11.12's Migration): repo/ moved under the migration the job names in its deletion's
+//	         place runs phases 1 to 6 as shredding does, a hold stopping them alike, and never phase 7: moved stays
+//	         the store's tombstone, and the final pass ends EvsShredFreed. The keys live on in the destination's slots
+//	         (move.go queues the job at the completion)
 //
 // Every step is idempotent: a delete of a key already gone is no error, and a rerun after a crash at any step does
 // the steps again. The 20 s and 10 min waits are fixed by §11.8's windows and §19.6's request deadline, so they are
@@ -116,6 +120,16 @@ func evsShredRequest(repoId sidecar.Id, object *protocol.EvsRepoObject, now time
 	return nil, false
 }
 
+// The frees a moved repo/ leaves due (§11.12's Migration): its first pass at once, keyed by the migration's id in the
+// deletion's place. false for any other state.
+func evsMovedFreeRequest(repoId sidecar.Id, object *protocol.EvsRepoObject, now time.Time) (*sidecar.TaskRequest, bool) {
+	migrationId, err := sidecar.IdFromBytes(object.GetMigrationId())
+	if err != nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
+		return nil, false
+	}
+	return evsShredTaskRequest(repoId, migrationId, false, now), true
+}
+
 // The newest projection's RepoDelete of a repo, which the 7-day start and the reconciler read (§11.12's start and log
 // first rows). ACL's projection supplies it; safe for concurrent use.
 type EvsRepoDeletionSource interface {
@@ -157,6 +171,8 @@ const (
 	EvsShredFirstPassDone
 	// The tombstone is written.
 	EvsShredShredded
+	// A moved repo's final pass done: its objects freed, repo/ kept moved as the tombstone.
+	EvsShredFreed
 )
 
 // One run of evs.shred: see the file header.
@@ -260,10 +276,13 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 			return EvsShredStale, err
 		}
 	}
+	moved := false
 	switch object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_SHREDDED:
 		return EvsShredShredded, nil
 	case protocol.EvsRepoState_EVS_REPO_SHREDDING:
+	case protocol.EvsRepoState_EVS_REPO_MOVED:
+		moved = true
 	default:
 		return EvsShredStale, nil
 	}
@@ -303,6 +322,10 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 		// step 6: the final pass, after the stragglers' bound
 		return EvsShredFirstPassDone, self.queue(ctx, true, self.clock.Now().Add(evsShredStragglerWait))
 	}
+	if moved {
+		// no step 7: moved stays the tombstone
+		return EvsShredFreed, nil
+	}
 	// step 7
 	barrierKey := barrierRepoKey(self.repoId)
 	testHookBarrier(BarrierShredStepBefore, barrierKey)
@@ -325,7 +348,7 @@ func (self *evsShredRun) reread(ctx context.Context) (*protocol.EvsRepoObject, e
 	if err != nil {
 		return nil, err
 	}
-	if !evsRepoNamesDeletion(read.Object, self.deletionId) {
+	if !evsRepoNamesDeletion(read.Object, self.deletionId) && !evsRepoMovedUnder(read.Object, self.deletionId) {
 		return nil, nil
 	}
 	return read.Object, nil
@@ -338,7 +361,7 @@ func (self *evsShredRun) step(ctx context.Context, name string, do func() error)
 	if err != nil {
 		return false, err
 	}
-	if object == nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_SHREDDING {
+	if object == nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_SHREDDING && object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
 		return false, nil
 	}
 	barrierKey := barrierRepoKey(self.repoId)
@@ -508,4 +531,10 @@ func (self *evsShredRun) deleteKey(ctx context.Context, cluster sidecar.BlobClus
 // Queues this repo's shred pass for runAt.
 func (self *evsShredRun) queue(ctx context.Context, final bool, runAt time.Time) error {
 	return self.host.Tasks.Schedule(ctx, evsShredTaskRequest(self.repoId, self.deletionId, final, runAt))
+}
+
+// Whether repo/ is moved under migrationId, the id a moved repo's frees run under.
+func evsRepoMovedUnder(object *protocol.EvsRepoObject, migrationId sidecar.Id) bool {
+	return object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && len(object.GetMigrationId()) == 16 &&
+		sidecar.Id(object.GetMigrationId()) == migrationId
 }

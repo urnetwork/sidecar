@@ -34,6 +34,8 @@ type harnessCallResult struct {
 	builtIn bool
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
 	searchStub []byte
+	// Live notices from this Harness's own Calendar Add.
+	calendarProposals *calendarProposalProjection
 }
 
 // The tool result message of a settled call; its details left out where they are not to be kept.
@@ -106,6 +108,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	result.keep = ran.keep
 	result.untrusted = ran.result.Trust == HarnessToolUntrusted
 	result.searchStub = ran.result.SearchStub
+	result.calendarProposals = self.bindCalendarProposals(tool, result, ran.result.calendarProposals)
 	return result
 }
 
@@ -226,7 +229,10 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 	if err != nil {
 		return nil, err
 	}
-	self.emitToolResult(shown)
+	seq := self.emitToolResult(shown)
+	if result.keep {
+		self.emitCalendarProposals(result.calendarProposals, seq)
+	}
 	return shown, nil
 }
 
@@ -256,10 +262,14 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	return shown, nil
 }
 
-// Emits the result messages of a journaled call.
-func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) {
+// Emits a journaled call's result messages and returns the original stamp of message_end.
+func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 	self.emit(NewHarnessMessageStartEvent(shown))
-	self.emit(NewHarnessMessageEndEvent(shown))
+	seq, err := self.harness.publishEvent(self.id, NewHarnessMessageEndEvent(shown), nil)
+	if err != nil {
+		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
+	}
+	return seq
 }
 
 // Fails every tool call of a response cut by length, as Pi does: none runs.

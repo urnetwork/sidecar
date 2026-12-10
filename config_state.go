@@ -16,7 +16,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"math"
 	"slices"
@@ -443,6 +442,24 @@ func (self *ConfigState) IdentityKey(sidecarId Id) []byte {
 	return nil
 }
 
+// Whether publicKey is the identity key the log admits sidecarId under, judged by its row's hash alone
+// (identity_key_sha256; D-TEAM-44), so a caller that presents its key needs no look-up and no store: the key is the
+// row's when it hashes to it. A Genesis owner's row that holds no hash, and the owner's device before base 1, take
+// the Genesis's key, as IdentityKey does. False for an empty key or a sidecar the state does not know.
+func (self *ConfigState) IdentityKeyMatches(sidecarId Id, publicKey []byte) bool {
+	if len(publicKey) == 0 {
+		return false
+	}
+	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityKeySha256()) != 0 {
+		keyHash := bridge.SigningKeyHash(publicKey)
+		return bytes.Equal(row.GetIdentityKeySha256(), keyHash[:])
+	}
+	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
+		return bytes.Equal(self.genesis.GetOwnerIdentityPublicKey(), publicKey)
+	}
+	return false
+}
+
 // The signing key of a Delegation's row, by its pubkey_sha256 (QD-1729), as IdentityKey finds an admission's; nil
 // for no row or no key found.
 func (self *ConfigState) DelegationKey(delegationId []byte) []byte {
@@ -806,7 +823,7 @@ func (self *ConfigState) openProposalRows() []*bridge.ProposalRow {
 
 // Checks an Ed25519 identity key's form, as a SidecarAdmit or a Genesis carries it.
 func configIdentityKeyValid(identityKey []byte, identityAlg string) bool {
-	return len(identityKey) == ed25519.PublicKeySize && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
+	return len(identityKey) == bridge.SigningPublicKeyByteCount && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
 }
 
 // A state being built from the one before it: each map is copied on its first write and each row on its own, so the
