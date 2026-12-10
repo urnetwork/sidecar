@@ -1,13 +1,23 @@
 //go:build !ios_extension && !sidecar_http
 
-// Signed Program history cases that standing approval must account for.
+// The standing approval of a program's schedule (PROG-M13-12; DESIGN-COMPUTE §29.10): kind 29 built by the daemon from
+// the program's current version and the person's choices, its budgets capped at the person's ceilings; its effect
+// writing the schedule's kind-59 version once per use, which its Lookup finds after a crash; a changed manifest pausing
+// the next run and a renamed program keeping its approval; widening filing a new kind 29 and narrowing none; the
+// approval bound to the program's history, so an erased change holds it; and the normal entry, a standing approval
+// filed through Sidecar.Authorize and approved on the member's phone. First, the signed Program history cases a
+// standing approval must account for.
 package sidecar_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +25,8 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The last proved version can have the original entry and digest after a selected execution change is erased.
@@ -156,4 +168,867 @@ func TestProgramStandingManifestCanReappearAfterErasedExecutionChange(t *testing
 		ref.LogId != world.vaultId || ref.EntryId == (sidecar.Id{}) || ref.EntryId == renamedRef.EntryId {
 		t.Fatalf("the same writer could not edit the surviving proved version: %+v, %v", ref, err)
 	}
+}
+
+// The models a standing test's agents run: example-model, labeled A1, and none-model, labeled none, whose provider's
+// disclosure a standing approval acknowledges by id and version.
+type testStandingModels struct{}
+
+// model's label and disclosure, an error for a model this device cannot label.
+func (self testStandingModels) StandingModel(model string) (*sidecar.ProgramStandingModel, error) {
+	switch model {
+	case "example-model":
+		return &sidecar.ProgramStandingModel{Label: sidecar.ComputeLabelA1}, nil
+	case "none-model":
+		return &sidecar.ProgramStandingModel{Label: sidecar.ComputeLabelNone, DisclosureId: "inference:example", DisclosureVersion: 3}, nil
+	}
+	return nil, fmt.Errorf("no label for model %s", model)
+}
+
+var errTestStandingAnswerLost = errors.New("the gate's answer was lost")
+
+// A gate as a standing test sees it: pending until approved, then the effect run under the use's spend and effect
+// key, as §16.6's spend runs it; with lose, the effect runs and its answer is lost on the way back.
+type testStandingGate struct {
+	approved   bool
+	lose       bool
+	approvalId sidecar.Id
+	presented  [][]byte
+	effectKey  []byte
+}
+
+// The gate's answer to one presentation of action, the person's own act, with no run or agent.
+func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.SidecarAction, decision *bridge.Signed) error {
+	self.presented = append(self.presented, bytes.Clone(action.Canonical))
+	if action.Kind != sidecar.SidecarActionProgramSchedule || action.RunId != nil || action.AgentId != nil || decision != nil {
+		return sidecar.ErrSidecarActionInvalid
+	}
+	if !self.approved {
+		return &sidecar.ApprovalPendingError{ApprovalId: self.approvalId}
+	}
+	actionId := sidecar.ApprovalActionId(self.approvalId, action.Canonical)
+	effectKey := sidecar.ApprovalEffectKey(self.approvalId, actionId)
+	self.effectKey = effectKey[:]
+	ref, err := action.Effect.Run(self.spend(ctx, action.Canonical), bytes.Clone(self.effectKey))
+	if self.lose {
+		return errTestStandingAnswerLost
+	}
+	switch {
+	case err == nil:
+		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeDone, EffectRef: ref}
+	case errors.Is(err, sidecar.ErrSidecarEffectNotDone):
+		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeNotDone, Err: err}
+	default:
+		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeUncertain, Err: err}
+	}
+	return nil
+}
+
+// ctx under the spend of the approval's use of canonical.
+func (self *testStandingGate) spend(ctx context.Context, canonical []byte) context.Context {
+	return sidecar.WithApprovalSpendForTest(ctx, &sidecar.ApprovalSpend{ApprovalId: self.approvalId, Action: bytes.Clone(canonical)})
+}
+
+// A member's vault holding the program a standing test schedules, and one life of the scheduling device's daemon.
+type testStandingWorld struct {
+	t        *testing.T
+	records  *testRecordWorld
+	device   *testRecordDevice
+	gate     *testStandingGate
+	settings *sidecar.ProgramStandingSettings
+	record   *sidecar.SidecarRecord
+	store    *sidecar.ProgramStore
+	standing *sidecar.ProgramStanding
+	program  *sidecar.Program
+	// the program's newest version
+	ref *sidecar.RecordEntryRef
+}
+
+// A world whose program has two agents, one on a none-labeled provider, observed as a Prompt's first version.
+func newTestStandingWorld(t *testing.T) *testStandingWorld {
+	t.Helper()
+	records := newTestRecordWorld(t)
+	world := &testStandingWorld{
+		t:        t,
+		records:  records,
+		device:   records.device(true),
+		gate:     &testStandingGate{approvalId: sidecar.NewId()},
+		settings: sidecar.DefaultProgramStandingSettings(),
+	}
+	world.open()
+	program := testVaultProgram()
+	program.Agents = append(program.Agents, sidecar.ProgramAgent{Spec: sidecar.HarnessAgentSpec{
+		Name: "helper", Model: "none-model", Profile: sidecar.HarnessProfileLocal, Instructions: "Help with the example.\n",
+	}, Role: "Helper"})
+	world.program = program
+	world.ref = world.put(program, nil, sidecar.RecordSourceObserved)
+	return world
+}
+
+// A new life of the device's daemon over what its store holds: its record, program store and standing approvals.
+func (self *testStandingWorld) open() {
+	self.t.Helper()
+	record := self.device.open()
+	standing, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{
+		Record:    func() (*sidecar.SidecarRecord, error) { return record, nil },
+		Authorize: self.gate.authorize,
+		Models:    testStandingModels{},
+		Settings:  self.settings,
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.record = record
+	self.store = testOpenProgramStore(self.t, record)
+	self.standing = standing
+}
+
+// program written as the version after replaces, a second later, and landed.
+func (self *testStandingWorld) put(program *sidecar.Program, replaces *sidecar.Id, source sidecar.RecordSource) *sidecar.RecordEntryRef {
+	self.t.Helper()
+	self.records.clock.Advance(time.Second)
+	ref := testPutVaultProgram(self.t, self.store, program, replaces, source)
+	if err := self.record.Land(self.t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+		self.t.Fatal(err)
+	}
+	return ref
+}
+
+// The program's next version, as the person saves it after change.
+func (self *testStandingWorld) edit(change func(program *sidecar.Program)) *sidecar.RecordEntryRef {
+	self.t.Helper()
+	program := *self.program
+	program.Agents = slices.Clone(program.Agents)
+	change(&program)
+	self.program = &program
+	self.ref = self.put(&program, &self.ref.EntryId, sidecar.RecordSourceApprover)
+	return self.ref
+}
+
+// The schedule sheet's choices a standing test starts from, in the forms a person enters them.
+func (self *testStandingWorld) request() *sidecar.ProgramStandingRequest {
+	catchUp := 30 * time.Minute
+	return &sidecar.ProgramStandingRequest{
+		ProgramId:       self.program.Id,
+		Trigger:         "every weekday at 07:00",
+		Zone:            "Europe/Lisbon",
+		RunnerSidecarId: self.device.sidecarId,
+		RunnerName:      "Laptop",
+		CatchUp:         &catchUp,
+		Tools:           []string{"mail.send", "fetch", "calendar.write", "fetch"},
+		Scope: sidecar.ProgramStandingScope{
+			MailRecipients: []string{"team@bücher.example", "ops@example.com"},
+			MailDomains:    []string{"Example.ORG"},
+			Calendars: []*sidecar.ProgramStandingCalendar{{
+				Link: testStandingCalendarLink, Target: sidecar.ProgramSha256(sha256.Sum256([]byte("team calendar"))), Label: "Team",
+			}},
+			Connections: []*sidecar.ProgramStandingConnection{{Label: "Tracker", Methods: []string{"post", "GET", "get"}}},
+			FetchHosts:  []string{"status.example.com"},
+		},
+		RunBudgetNanoUsd:   2_000_000_000,
+		MonthBudgetNanoUsd: 40_000_000_000,
+	}
+}
+
+// The calendar link every standing test's scope names.
+var testStandingCalendarLink = sidecar.NewId()
+
+// The kind-59 versions of scheduleId the vault holds, as its reader reads them once everything journaled is pushed.
+func (self *testStandingWorld) schedules(scheduleId sidecar.Id) []*protocol.ProgramScheduleBody {
+	self.t.Helper()
+	ctx := self.t.Context()
+	if err := self.record.Flush(ctx); err != nil {
+		self.t.Fatal(err)
+	}
+	reader := self.record.Reader()
+	if err := reader.Sync(ctx, self.records.vaultId); err != nil {
+		self.t.Fatal(err)
+	}
+	entries, _ := reader.EntriesOfKinds(self.records.vaultId, 0, sidecar.RecordKindProgramSchedule)
+	bodies := []*protocol.ProgramScheduleBody{}
+	for _, entry := range entries {
+		body := &protocol.ProgramScheduleBody{}
+		if err := proto.Unmarshal(entry.Body, body); err != nil {
+			self.t.Fatal(err)
+		}
+		if bytes.Equal(body.GetScheduleId(), scheduleId[:]) {
+			bodies = append(bodies, body)
+		}
+	}
+	return bodies
+}
+
+// The one kind-59 version of scheduleId, its read entry and body.
+func (self *testStandingWorld) schedule(scheduleId sidecar.Id) (*sidecar.RecordReadEntry, *protocol.ProgramScheduleBody) {
+	self.t.Helper()
+	bodies := self.schedules(scheduleId)
+	if len(bodies) != 1 {
+		self.t.Fatalf("%d versions of schedule %s", len(bodies), scheduleId)
+	}
+	entries, _ := self.record.Reader().EntriesOfKinds(self.records.vaultId, 0, sidecar.RecordKindProgramSchedule)
+	for _, entry := range entries {
+		body := &protocol.ProgramScheduleBody{}
+		if proto.Unmarshal(entry.Body, body) == nil && bytes.Equal(body.GetScheduleId(), scheduleId[:]) {
+			return entry, body
+		}
+	}
+	self.t.Fatal("the schedule's version went")
+	return nil, nil
+}
+
+// The review of request, which must build.
+func (self *testStandingWorld) review(request *sidecar.ProgramStandingRequest) *sidecar.ProgramStandingReview {
+	self.t.Helper()
+	review, err := self.standing.Review(self.t.Context(), request)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return review
+}
+
+// review filed and approved, the schedule's version written.
+func (self *testStandingWorld) approve(review *sidecar.ProgramStandingReview) *sidecar.ProgramStandingFiled {
+	self.t.Helper()
+	self.gate.approved = true
+	filed, err := self.standing.File(self.t.Context(), review)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return filed
+}
+
+// The manifest hash of program.
+func testStandingManifest(t *testing.T, program *sidecar.Program) sidecar.ProgramSha256 {
+	t.Helper()
+	digest, err := sidecar.ProgramManifestSha256(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sidecar.ProgramSha256(digest)
+}
+
+// Kind 29 holds its kind, its version and its device action alone (QD-1675), and the body holds the whole scope: the
+// program, version and manifest hash; the trigger, zone, runner and windows; each agent with its model, label and
+// disclosure; the tools; the outward scope in the one form a body writes; and the budgets.
+func TestStandingApprovalCardFields(t *testing.T) {
+	world := newTestStandingWorld(t)
+	review := world.review(world.request())
+	action := review.Action.Action
+	device := action.GetDeviceAction()
+	only := &protocol.CanonicalAction{Kind: action.GetKind(), Version: action.GetVersion(), DeviceAction: device}
+	if sidecar.SidecarActionKind(action.GetKind()) != sidecar.SidecarActionProgramSchedule || action.GetVersion() != 5 || !proto.Equal(action, only) {
+		t.Fatalf("kind 29 holds more than its device action: %v", action)
+	}
+	digest := sha256.Sum256(device.GetBody())
+	if device.GetTool() != sidecar.ProgramScheduleTool || device.GetTarget() != world.program.Id.String() ||
+		device.GetTitle() != "Schedule program Example" || !bytes.Equal(device.GetBodySha256(), digest[:]) ||
+		!slices.Equal(device.GetLines(), review.Approval.Lines()) || len(device.GetTaintReasons()) != 0 {
+		t.Fatalf("the device action %v", device)
+	}
+	approval, err := sidecar.ParseProgramStandingBody(device.GetBody(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSchedule := sidecar.ProgramStandingSchedule{
+		ProgramId:         world.program.Id,
+		ProgramEntryId:    world.ref.EntryId,
+		Name:              "Example",
+		ManifestSha256:    testStandingManifest(t, world.program),
+		Trigger:           "every weekday at 07:00",
+		Zone:              "Europe/Lisbon",
+		RunnerSidecarId:   world.device.sidecarId,
+		RunnerName:        "Laptop",
+		CatchUpMinutes:    30,
+		PauseLimitMinutes: 24 * 60,
+		ScheduleId:        approval.Schedule.ScheduleId,
+	}
+	if approval.Schedule != wantSchedule || approval.Schedule.ScheduleId == (sidecar.Id{}) || approval.Format != 1 {
+		t.Errorf("the schedule %+v", approval.Schedule)
+	}
+	wantAgents := []sidecar.ProgramStandingAgent{
+		{Name: "entry", Model: "example-model", Label: "A1"},
+		{Name: "helper", Model: "none-model", Label: "none", DisclosureId: "inference:example", DisclosureVersion: 3},
+	}
+	if len(approval.Agents) != len(wantAgents) {
+		t.Fatalf("%d agents", len(approval.Agents))
+	}
+	for i, agent := range approval.Agents {
+		if *agent != wantAgents[i] {
+			t.Errorf("agent %d: %+v", i, agent)
+		}
+	}
+	scope := approval.Scope
+	if !slices.Equal(approval.Tools, []string{"calendar.write", "fetch", "mail.send"}) ||
+		!slices.Equal(scope.MailRecipients, []string{"ops@example.com", "team@xn--bcher-kva.example"}) ||
+		!slices.Equal(scope.MailDomains, []string{"example.org"}) || !slices.Equal(scope.FetchHosts, []string{"status.example.com"}) {
+		t.Errorf("the tools and scope %v, %+v", approval.Tools, scope)
+	}
+	wantCalendar := sidecar.ProgramStandingCalendar{
+		Link: testStandingCalendarLink, Target: sidecar.ProgramSha256(sha256.Sum256([]byte("team calendar"))), Label: "Team",
+	}
+	if len(scope.Calendars) != 1 || *scope.Calendars[0] != wantCalendar {
+		t.Errorf("the calendars %v", scope.Calendars)
+	}
+	if len(scope.Connections) != 1 || scope.Connections[0].Label != "Tracker" || !slices.Equal(scope.Connections[0].Methods, []string{"GET", "POST"}) {
+		t.Errorf("the connections %v", scope.Connections)
+	}
+	if approval.RunBudget != (sidecar.ProgramStandingBudget{Period: 3, Amount: 2_000_000_000}) ||
+		approval.MonthBudget != (sidecar.ProgramStandingBudget{Period: 2, Amount: 40_000_000_000}) || approval.Widens != nil {
+		t.Errorf("the budgets %+v, %+v, widening %q", approval.RunBudget, approval.MonthBudget, approval.Widens)
+	}
+	// the scope as the spend will read it
+	if !approval.CoversMailRecipient("team@xn--bcher-kva.example") || !approval.CoversMailRecipient("anyone@example.org") ||
+		approval.CoversMailRecipient("anyone@example.com") || !approval.CoversConnection("Tracker", "POST") ||
+		approval.CoversConnection("Tracker", "DELETE") || !approval.CoversCalendar(wantCalendar.Link, wantCalendar.Target) ||
+		!approval.CoversFetchHost("status.example.com") || approval.CoversFetchHost("example.com") || approval.CoversTool("shell") {
+		t.Error("the scope covers other than it names")
+	}
+	// the stored action is exactly what the daemon builds from its body, so it parses back to the same approval
+	if parsed, err := sidecar.ParseProgramScheduleAction(review.Action.Bytes, nil); err != nil || parsed.Schedule != approval.Schedule {
+		t.Errorf("the action did not parse back: %v", err)
+	}
+	// a body in another form of the same JSON is never this one
+	if _, err := sidecar.ParseProgramStandingBody(append([]byte(" "), device.GetBody()...), nil); !errors.Is(err, sidecar.ErrProgramActionInvalid) {
+		t.Errorf("a body in another form read: %v", err)
+	}
+	// an untrusted program is never scheduled, and a model with no label refuses the approval
+	untrusted := newTestStandingWorld(t)
+	untrusted.edit(func(program *sidecar.Program) { program.Trusted = false })
+	if _, err := untrusted.standing.Review(t.Context(), untrusted.request()); !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+		t.Errorf("an untrusted program's review: %v", err)
+	}
+	unlabeled := newTestStandingWorld(t)
+	unlabeled.edit(func(program *sidecar.Program) {
+		agent := program.Agents[0]
+		agent.Spec.Model = "unknown-model"
+		program.Agents[0] = agent
+	})
+	if _, err := unlabeled.standing.Review(t.Context(), unlabeled.request()); !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+		t.Errorf("an unlabeled model's review: %v", err)
+	}
+}
+
+// Each budget is capped by the person's ceilings (§16.4): a run at each agent's day budget times the agents and the
+// device's ceiling across them, a month at each agent's month budget times the agents, and a run never past its month.
+func TestStandingApprovalCapsBudgetsAtCeilings(t *testing.T) {
+	ceilings := sidecar.ProgramStandingCeilingsFor(nil, 2)
+	if ceilings.RunNanoUsd != 10_000_000_000 || ceilings.MonthNanoUsd != 100_000_000_000 {
+		t.Fatalf("two agents' ceilings %+v", ceilings)
+	}
+	if many := sidecar.ProgramStandingCeilingsFor(nil, 20); many.RunNanoUsd != 50_000_000_000 || many.MonthNanoUsd != 1_000_000_000_000 {
+		t.Errorf("twenty agents' ceilings %+v", many)
+	}
+	lowered := sidecar.DefaultBudgetSettings()
+	lowered.AgentDayNanoUsd = 1_000_000_000
+	if own := sidecar.ProgramStandingCeilingsFor(lowered, 2); own.RunNanoUsd != 2_000_000_000 {
+		t.Errorf("a device's own day budget %+v", own)
+	}
+	world := newTestStandingWorld(t)
+	request := world.request()
+	request.RunBudgetNanoUsd = 500_000_000_000
+	request.MonthBudgetNanoUsd = 5_000_000_000_000
+	review := world.review(request)
+	if review.Approval.RunBudget.Amount != 10_000_000_000 || review.Approval.MonthBudget.Amount != 100_000_000_000 ||
+		!slices.Contains(review.Action.Action.GetDeviceAction().GetLines(), "Budget $10.00 a run and $100.00 a month") {
+		t.Errorf("budgets past the ceilings: %+v, %+v", review.Approval.RunBudget, review.Approval.MonthBudget)
+	}
+	request.RunBudgetNanoUsd = 8_000_000_000
+	request.MonthBudgetNanoUsd = 3_000_000_000
+	if review := world.review(request); review.Approval.RunBudget.Amount != 3_000_000_000 || review.Approval.MonthBudget.Amount != 3_000_000_000 {
+		t.Errorf("a run past its month: %+v, %+v", review.Approval.RunBudget, review.Approval.MonthBudget)
+	}
+	// an approval built by hand past its month is never an action
+	approval := *review.Approval
+	approval.RunBudget.Amount = approval.MonthBudget.Amount + 1
+	if _, err := sidecar.NewProgramScheduleAction(&approval, nil); !errors.Is(err, sidecar.ErrProgramActionInvalid) {
+		t.Errorf("a run's budget past its month built: %v", err)
+	}
+}
+
+// Approved, the effect writes the schedule's version once, naming the approval and the manifest hash under the use's
+// action id; a retry finds it; and after a crash between the write and the answer, the Lookup finds it from the stored
+// action and the key alone, and the retry writes no second one.
+func TestStandingApprovalEffectWritesScheduleOnce(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	review := world.review(world.request())
+	scheduleId := review.Approval.Schedule.ScheduleId
+	pending := &sidecar.ApprovalPendingError{}
+	if _, err := world.standing.File(ctx, review); !errors.As(err, &pending) || pending.ApprovalId != world.gate.approvalId {
+		t.Fatalf("filed before approval: %v", err)
+	}
+	if bodies := world.schedules(scheduleId); len(bodies) != 0 {
+		t.Fatalf("%d versions before approval", len(bodies))
+	}
+	filed := world.approve(review)
+	entry, body := world.schedule(scheduleId)
+	actionId := sidecar.ApprovalActionId(world.gate.approvalId, review.Action.Bytes)
+	header := entry.Header.Header
+	manifest := testStandingManifest(t, world.program)
+	if filed.ScheduleId != scheduleId || filed.ScheduleEntryId != entry.EntryId || !bytes.Equal(header.GetActionId(), actionId[:]) ||
+		sidecar.RecordSource(header.GetSource()) != sidecar.RecordSourceApprover ||
+		!bytes.Equal(header.GetWriterSidecarId(), world.device.sidecarId[:]) {
+		t.Fatalf("the version %+v, header %v", filed, header)
+	}
+	want := &protocol.ProgramScheduleBody{
+		ScheduleId:        scheduleId[:],
+		ProgramId:         world.program.Id[:],
+		Trigger:           "every weekday at 07:00",
+		Zone:              "Europe/Lisbon",
+		RunnerSidecarId:   world.device.sidecarId[:],
+		CatchUpMinutes:    30,
+		PauseLimitMinutes: 24 * 60,
+		ApprovalId:        world.gate.approvalId[:],
+		ManifestSha256:    manifest[:],
+		State:             1,
+	}
+	if !proto.Equal(body, want) {
+		t.Fatalf("the schedule's body %v", body)
+	}
+	if again, err := world.standing.File(ctx, review); err != nil || *again != *filed || len(world.schedules(scheduleId)) != 1 {
+		t.Fatalf("a retry of the same use: %+v, %v", again, err)
+	}
+
+	// a crash between the write and the answer: another approval's use, its effect not waiting for the push
+	world.settings.LandTimeout = 0
+	world.open()
+	second := world.review(world.request())
+	world.gate.approvalId = sidecar.NewId()
+	world.gate.lose = true
+	if _, err := world.standing.File(ctx, second); !errors.Is(err, errTestStandingAnswerLost) {
+		t.Fatalf("the use whose answer was lost: %v", err)
+	}
+	effectKey := world.gate.effectKey
+	world.open()
+	spendCtx := world.gate.spend(ctx, second.Action.Bytes)
+	outcome, err := world.standing.Lookup(spendCtx, second.Action.Bytes, effectKey)
+	if err != nil || outcome.State != sidecar.ApprovalOutcomeDone {
+		t.Fatalf("the Lookup after the crash: %+v, %v", outcome, err)
+	}
+	other := sha256.Sum256([]byte("another use"))
+	if outcome, err := world.standing.Lookup(spendCtx, second.Action.Bytes, other[:]); err != nil || outcome.State != sidecar.ApprovalOutcomeNotDone {
+		t.Errorf("a key that is not the approval's use: %+v, %v", outcome, err)
+	}
+	if outcome, err := world.standing.Lookup(ctx, second.Action.Bytes, effectKey); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Errorf("a Lookup with no spend: %+v, %v", outcome, err)
+	}
+	world.gate.lose = false
+	retried, err := world.standing.File(ctx, second)
+	if err != nil || !bytes.Equal(retried.ScheduleEntryId[:], outcome.EffectRef) {
+		t.Fatalf("the retry after the crash: %+v, %v", retried, err)
+	}
+	if bodies := world.schedules(second.Approval.Schedule.ScheduleId); len(bodies) != 1 {
+		t.Fatalf("%d versions after the retry", len(bodies))
+	}
+	// a use whose Lookup finds nothing in a whole view reads not_done
+	third := world.review(world.request())
+	world.gate.approvalId = sidecar.NewId()
+	thirdKey := sidecar.ApprovalEffectKey(world.gate.approvalId, sidecar.ApprovalActionId(world.gate.approvalId, third.Action.Bytes))
+	if outcome, err := world.standing.Lookup(world.gate.spend(ctx, third.Action.Bytes), third.Action.Bytes, thirdKey[:]); err != nil ||
+		outcome.State != sidecar.ApprovalOutcomeNotDone {
+		t.Errorf("a use never run: %+v, %v", outcome, err)
+	}
+}
+
+// A changed manifest voids the approval (§29.10): the next run's start pauses, a request approved after the change
+// writes nothing, a new kind 29 naming the new hash is built, and a revert does not restore the approval; and an
+// approval naming another manifest hash never starts a run.
+func TestChangedManifestPausesNextRun(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	review := world.review(world.request())
+	approvalId := world.gate.approvalId
+	world.approve(review)
+	_, schedule := world.schedule(review.Approval.Schedule.ScheduleId)
+	start, err := world.standing.Check(ctx, approvalId, review.Action.Bytes, schedule)
+	if err != nil || start.Verdict != sidecar.ProgramStandingProceed || start.Version.EntryId != world.ref.EntryId {
+		t.Fatalf("the run's start before the change: %+v, %v", start, err)
+	}
+	// a request filed before the change and approved after it
+	world.gate.approved = false
+	world.gate.approvalId = sidecar.NewId()
+	waiting := world.review(world.request())
+	pending := &sidecar.ApprovalPendingError{}
+	if _, err := world.standing.File(ctx, waiting); !errors.As(err, &pending) {
+		t.Fatalf("the request before the change: %v", err)
+	}
+	original := world.program
+	changed := world.edit(func(program *sidecar.Program) {
+		agent := program.Agents[0]
+		agent.Spec.Instructions = "Review a different example.\n"
+		program.Agents[0] = agent
+	})
+	start, err = world.standing.Check(ctx, approvalId, review.Action.Bytes, schedule)
+	if err != nil || start.Verdict != sidecar.ProgramStandingChanged || start.Version.EntryId != changed.EntryId {
+		t.Fatalf("the run's start after the change: %+v, %v", start, err)
+	}
+	world.gate.approved = true
+	if _, err := world.standing.File(ctx, waiting); !errors.Is(err, sidecar.ErrSidecarEffectNotDone) {
+		t.Errorf("an approval of the earlier manifest wrote: %v", err)
+	}
+	if bodies := world.schedules(waiting.Approval.Schedule.ScheduleId); len(bodies) != 0 {
+		t.Errorf("%d versions under a void approval", len(bodies))
+	}
+	// the new kind 29, for the same schedule, naming the new hash, its lines saying what widens
+	rereview, err := world.standing.Rereview(ctx, review.Action.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := testStandingManifest(t, world.program)
+	widens := "the program's manifest SHA-256 " + manifest.String() + ", from " + review.Approval.Schedule.ManifestSha256.String()
+	if rereview.Approval.Schedule.ManifestSha256 != manifest || rereview.Approval.Schedule.ProgramEntryId != changed.EntryId ||
+		rereview.Approval.Schedule.ScheduleId != review.Approval.Schedule.ScheduleId || !slices.Equal(rereview.Approval.Widens, []string{widens}) ||
+		!slices.Contains(rereview.Action.Action.GetDeviceAction().GetLines(), "Widens: "+widens) {
+		t.Errorf("the new approval %+v, widening %q", rereview.Approval.Schedule, rereview.Approval.Widens)
+	}
+	// reverting the change leaves the changed version in the history: still paused
+	world.edit(func(program *sidecar.Program) { program.Agents = slices.Clone(original.Agents) })
+	if testStandingManifest(t, world.program) != review.Approval.Schedule.ManifestSha256 {
+		t.Fatal("the revert has another manifest")
+	}
+	if start, err := world.standing.Check(ctx, approvalId, review.Action.Bytes, schedule); err != nil || start.Verdict != sidecar.ProgramStandingChanged {
+		t.Errorf("the run's start after a revert: %+v, %v", start, err)
+	}
+	// a schedule's version naming another hash than its approval, or another approval, never starts a run
+	other := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	other.ManifestSha256 = manifest[:]
+	foreign := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	foreign.ApprovalId = pending.ApprovalId[:]
+	paused := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	paused.State = 2
+	for _, body := range []*protocol.ProgramScheduleBody{other, foreign, paused, nil} {
+		if start, err := world.standing.Check(ctx, approvalId, review.Action.Bytes, body); err != nil || start.Verdict != sidecar.ProgramStandingNotCovered {
+			t.Errorf("a schedule the approval does not cover: %+v, %v", start, err)
+		}
+	}
+}
+
+// What QD-1514's manifest leaves out, a name, a description or a star, keeps the approval: the next run proceeds on
+// the newest version. Trust is left out too, yet an untrusted program never runs.
+func TestRenamedProgramKeepsApproval(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	review := world.review(world.request())
+	approvalId := world.gate.approvalId
+	world.approve(review)
+	_, schedule := world.schedule(review.Approval.Schedule.ScheduleId)
+	renamed := world.edit(func(program *sidecar.Program) {
+		program.Name = "Renamed example"
+		program.Description = "Now described"
+		program.Favorite = true
+	})
+	start, err := world.standing.Check(ctx, approvalId, review.Action.Bytes, schedule)
+	if err != nil || start.Verdict != sidecar.ProgramStandingProceed || start.Version.EntryId != renamed.EntryId ||
+		start.Version.Program.Name != "Renamed example" {
+		t.Fatalf("the run's start after a rename: %+v, %v", start, err)
+	}
+	world.edit(func(program *sidecar.Program) { program.Trusted = false })
+	if start, err := world.standing.Check(ctx, approvalId, review.Action.Bytes, schedule); err != nil ||
+		start.Verdict != sidecar.ProgramStandingNotCovered {
+		t.Errorf("the run's start once untrusted: %+v, %v", start, err)
+	}
+}
+
+// Widening a schedule is a new kind 29 whose card shows what widens, filed for the person's approval.
+func TestWideningFilesKind29(t *testing.T) {
+	world := newTestStandingWorld(t)
+	approved := world.review(world.request())
+	world.approve(approved)
+	request := world.request()
+	request.ScheduleId = approved.Approval.Schedule.ScheduleId
+	request.Previous = approved.Approval
+	catchUp := 2 * time.Hour
+	request.CatchUp = &catchUp
+	request.Tools = append(request.Tools, "shell")
+	request.Scope.MailRecipients = append(request.Scope.MailRecipients, "boss@example.net", "someone@example.org")
+	request.Scope.Connections[0].Methods = append(request.Scope.Connections[0].Methods, "DELETE")
+	request.Scope.FetchHosts = append(request.Scope.FetchHosts, "news.example.com")
+	request.RunBudgetNanoUsd = 3_000_000_000
+	widened := world.review(request)
+	want := []string{
+		"catch-up window 120 minutes, from 30",
+		"tool shell",
+		"mail to boss@example.net",
+		"connection Tracker with DELETE",
+		"fetch from news.example.com",
+		"budget $3.00 a run, from $2.00",
+	}
+	if !slices.Equal(widened.Approval.Widens, want) {
+		t.Fatalf("what widens %q", widened.Approval.Widens)
+	}
+	lines := widened.Action.Action.GetDeviceAction().GetLines()
+	for _, line := range want {
+		if !slices.Contains(lines, "Widens: "+line) {
+			t.Errorf("the card does not show %q", line)
+		}
+	}
+	world.gate.approved = false
+	world.gate.approvalId = sidecar.NewId()
+	pending := &sidecar.ApprovalPendingError{}
+	if _, err := world.standing.File(t.Context(), widened); !errors.As(err, &pending) {
+		t.Fatalf("the widening was not filed for approval: %v", err)
+	}
+	filed, err := sidecar.ParseProgramScheduleAction(world.gate.presented[len(world.gate.presented)-1], nil)
+	if err != nil || filed.Schedule.ScheduleId != approved.Approval.Schedule.ScheduleId || len(filed.Widens) != len(want) {
+		t.Errorf("the filed widening %+v, %v", filed, err)
+	}
+}
+
+// Narrowing a schedule, or keeping it as it is, widens nothing, so it needs no new approval: a recipient at a domain
+// already covered included, and a version with narrower windows, which the person writes with no approval, still
+// runs under the approval. Another schedule or program is never a narrowing, and a wider window never runs.
+func TestNarrowingNeedsNoApproval(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	review := world.review(world.request())
+	approved := review.Approval
+	world.approve(review)
+	_, schedule := world.schedule(approved.Schedule.ScheduleId)
+	narrower := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	narrower.CatchUpMinutes = 10
+	narrower.PauseLimitMinutes = 120
+	if start, err := world.standing.Check(ctx, world.gate.approvalId, review.Action.Bytes, narrower); err != nil ||
+		start.Verdict != sidecar.ProgramStandingProceed {
+		t.Errorf("a version with narrower windows: %+v, %v", start, err)
+	}
+	wider := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	wider.CatchUpMinutes = 31
+	if start, err := world.standing.Check(ctx, world.gate.approvalId, review.Action.Bytes, wider); err != nil ||
+		start.Verdict != sidecar.ProgramStandingNotCovered {
+		t.Errorf("a version with a wider window: %+v, %v", start, err)
+	}
+	if widens := sidecar.ProgramStandingWidens(approved, approved); len(widens) != 0 {
+		t.Errorf("the same scope widens %q", widens)
+	}
+	request := world.request()
+	request.ScheduleId = approved.Schedule.ScheduleId
+	catchUp := 10 * time.Minute
+	pauseLimit := 2 * time.Hour
+	request.CatchUp = &catchUp
+	request.PauseLimit = &pauseLimit
+	request.Tools = []string{"mail.send"}
+	request.Scope = sidecar.ProgramStandingScope{
+		MailRecipients: []string{"ops@example.com", "someone@example.org"},
+		Connections:    []*sidecar.ProgramStandingConnection{{Label: "Tracker", Methods: []string{"GET"}}},
+	}
+	request.RunBudgetNanoUsd = 1_000_000_000
+	request.MonthBudgetNanoUsd = 10_000_000_000
+	narrowed := world.review(request).Approval
+	if widens := sidecar.ProgramStandingWidens(approved, narrowed); len(widens) != 0 {
+		t.Errorf("a narrower scope widens %q", widens)
+	}
+	if widens := sidecar.ProgramStandingWidens(narrowed, approved); len(widens) == 0 {
+		t.Error("the wider scope widens nothing over the narrower")
+	}
+	other := *narrowed
+	other.Schedule.ScheduleId = sidecar.NewId()
+	if widens := sidecar.ProgramStandingWidens(approved, &other); len(widens) != 1 {
+		t.Errorf("another schedule %q", widens)
+	}
+}
+
+// The approval binds the program's history since the reviewed version, not its bytes alone: a second writer's
+// change, reverted and then erased, leaves the ordinary read showing the reviewed version again, yet the effect holds,
+// writing nothing, and a run's start pauses, while the history since it cannot be proved; once the person saves a
+// version after it, a fresh approval names that version and runs.
+func TestStandingApprovalHoldsWhileHistoryUnproved(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	reviewed := world.ref
+	original := world.program
+	review := world.review(world.request())
+	eraser, _ := world.records.eraserDevice()
+	eraserRecord := eraser.open()
+	eraserStore := testOpenProgramStore(t, eraserRecord)
+	changed := *original
+	changed.Agents = slices.Clone(original.Agents)
+	agent := changed.Agents[0]
+	agent.Spec.Instructions = "Review a different example.\n"
+	changed.Agents[0] = agent
+	world.records.clock.Advance(time.Second)
+	changedRef := testPutVaultProgram(t, eraserStore, &changed, &reviewed.EntryId, sidecar.RecordSourceApprover)
+	if err := eraserRecord.Land(ctx, []*sidecar.RecordEntryRef{changedRef}); err != nil {
+		t.Fatal(err)
+	}
+	world.put(original, &changedRef.EntryId, sidecar.RecordSourceApprover)
+	erasure, err := eraserRecord.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.records.vaultId, EntryIds: []sidecar.Id{changedRef.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || !slices.Equal(erasure.Erased, []sidecar.Id{changedRef.EntryId}) {
+		t.Fatalf("erase the change: %+v, %v", erasure, err)
+	}
+	world.open()
+	if current, err := world.store.Get(ctx, original.Id); err != nil || current.EntryId != reviewed.EntryId {
+		t.Fatalf("the ordinary read after the erasure: %+v, %v", current, err)
+	}
+	world.gate.approved = true
+	if _, err := world.standing.File(ctx, review); !errors.Is(err, sidecar.ErrSidecarEffectNotDone) || !strings.Contains(err.Error(), "cannot be proved") {
+		t.Errorf("the effect over an unproved history: %v", err)
+	}
+	if bodies := world.schedules(review.Approval.Schedule.ScheduleId); len(bodies) != 0 {
+		t.Fatalf("%d versions over an unproved history", len(bodies))
+	}
+	manifest := testStandingManifest(t, original)
+	schedule := &protocol.ProgramScheduleBody{
+		ScheduleId: review.Approval.Schedule.ScheduleId[:], ProgramId: original.Id[:], Trigger: "every weekday at 07:00", Zone: "Europe/Lisbon",
+		RunnerSidecarId: world.device.sidecarId[:], CatchUpMinutes: 30, PauseLimitMinutes: 24 * 60, ApprovalId: world.gate.approvalId[:],
+		ManifestSha256: manifest[:], State: 1,
+	}
+	if start, err := world.standing.Check(ctx, world.gate.approvalId, review.Action.Bytes, schedule); err != nil ||
+		start.Verdict != sidecar.ProgramStandingUnproved {
+		t.Errorf("a run's start over an unproved history: %+v, %v", start, err)
+	}
+	if _, err := world.standing.Review(ctx, world.request()); !errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
+		t.Errorf("a review of a version with successors: %v", err)
+	}
+	// the person saves the program again after the version that survives
+	world.ref = reviewed
+	world.program = original
+	saved := world.edit(func(program *sidecar.Program) { program.Description = "Saved again" })
+	world.gate.approvalId = sidecar.NewId()
+	fresh := world.review(world.request())
+	if fresh.Approval.Schedule.ProgramEntryId != saved.EntryId {
+		t.Fatalf("the fresh approval names %s", fresh.Approval.Schedule.ProgramEntryId)
+	}
+	world.approve(fresh)
+	_, freshSchedule := world.schedule(fresh.Approval.Schedule.ScheduleId)
+	if start, err := world.standing.Check(ctx, world.gate.approvalId, fresh.Action.Bytes, freshSchedule); err != nil ||
+		start.Verdict != sidecar.ProgramStandingProceed || start.Version.EntryId != saved.EntryId {
+		t.Errorf("a run's start under the fresh approval: %+v, %v", start, err)
+	}
+}
+
+// The normal entry: a standing approval reviewed on the person's device, filed through Sidecar.Authorize into §16.6's
+// gate as the person's own act, its card rendered whole for the approver, approved on the member's phone, and the
+// schedule's version written once by the effect the gate spends the decision on; the component each Sidecar
+// constructs refuses where its record holds no vault.
+func TestStandingApprovalThroughTheGate(t *testing.T) {
+	net := sidecartest.NewNet(t.Context(), nil)
+	defer net.Close()
+	ctx := net.Context()
+	laptop, err := net.AddSidecar("laptop", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := laptop.Sidecar()
+	component, err := running.ProgramStanding()
+	if err != nil || component == nil {
+		t.Fatalf("the Sidecar's standing approvals: %v", err)
+	}
+	if _, err := component.Review(ctx, &sidecar.ProgramStandingRequest{ProgramId: sidecar.NewId()}); err == nil {
+		t.Error("a Sidecar whose record holds no vault reviewed a schedule")
+	}
+	approvals, err := sidecartest.NewApprovalWorld(net, "standing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newTestStandingWorld(t)
+	var standing *sidecar.ProgramStanding
+	store := sidecartest.NewFakeStore().Root()
+	settings := sidecar.DefaultSidecarSettings().Mcp
+	ledger, err := sidecar.NewApprovalLedger(store, settings, net.Clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := &sidecar.ApprovalArgs{
+		SidecarId: approvals.Laptop.SidecarId,
+		Ledger:    ledger,
+		Approvals: approvals.Log(),
+		Runs:      sidecartest.NewFakeRunView(),
+		States:    func() (sidecar.ApprovalStates, error) { return approvals.State(), nil },
+		Counter:   sidecartest.NewFakePresenceCounter(),
+		Clock:     net.Clock(),
+		Settings:  settings,
+	}
+	inbox, err := sidecar.NewApprovalInbox(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := sidecar.NewApprovalRouter(args, inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := sidecar.NewApprovalGate(args, inbox, router, &sidecar.ApprovalGateArgs{
+		Lookups: func(kind sidecar.SidecarActionKind) sidecar.SidecarEffectLookup {
+			if kind != sidecar.SidecarActionProgramSchedule {
+				return nil
+			}
+			return standing.Lookup
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.InstallGate(gate)()
+	standing, err = sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{
+		Record:    func() (*sidecar.SidecarRecord, error) { return world.record, nil },
+		Authorize: running.Authorize,
+		Models:    testStandingModels{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := standing.Review(ctx, world.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := &sidecar.ApprovalPendingError{}
+	if _, err := standing.File(ctx, review); !errors.As(err, &pending) {
+		t.Fatalf("the filing: %v", err)
+	}
+	request := approvals.Log().Request(pending.ApprovalId)
+	if request == nil || !bytes.Equal(request.Action.Bytes, review.Action.Bytes) || len(request.Request.GetRunId()) != 0 ||
+		len(request.Request.GetAgentId()) != 0 || request.Request.GetSummary() != "Schedule program Example" {
+		t.Fatalf("the filed request %v", request)
+	}
+	render := sidecar.RenderApprovalRequestCompute(&sidecar.ApprovalComputeRenderArgs{
+		Request: request, Disclosures: testStandingDisclosures{"inference:example": "Example runs the model outside any enclave"},
+	})
+	if render.Unshown || !strings.HasPrefix(render.Meaning, "Give program Example standing approval") {
+		t.Fatalf("the approver's card: %q, %v", render.Meaning, render.Compute.Withheld)
+	}
+	if bodies := world.schedules(review.Approval.Schedule.ScheduleId); len(bodies) != 0 {
+		t.Fatalf("%d versions before the approval", len(bodies))
+	}
+	decision, err := approvals.SignDecision(pending.ApprovalId, 1, net.Clock().Now().Add(time.Hour), approvals.Phone, approvals.State().Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := approvals.Deliver(ctx, pending.ApprovalId, decision); err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.Inbox().Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	filed, err := standing.File(ctx, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, body := world.schedule(review.Approval.Schedule.ScheduleId)
+	actionId := sidecar.ApprovalActionId(pending.ApprovalId, review.Action.Bytes)
+	if filed.ScheduleEntryId != entry.EntryId || !bytes.Equal(body.GetApprovalId(), pending.ApprovalId[:]) ||
+		!bytes.Equal(entry.Header.Header.GetActionId(), actionId[:]) {
+		t.Fatalf("the written version %+v, %v", filed, body)
+	}
+	// the use spent, a retry answers its outcome and writes nothing more
+	again, err := standing.File(ctx, review)
+	if err != nil || *again != *filed || len(world.schedules(review.Approval.Schedule.ScheduleId)) != 1 {
+		t.Fatalf("a retry after the use: %+v, %v", again, err)
+	}
+	start, err := standing.Check(ctx, pending.ApprovalId, review.Action.Bytes, body)
+	if err != nil || start.Verdict != sidecar.ProgramStandingProceed {
+		t.Errorf("the first run's start: %+v, %v", start, err)
+	}
+}
+
+// Disclosure summary lines by id, as an approver's device renders them.
+type testStandingDisclosures map[string]string
+
+// The line for id, or an error for an id the policy does not carry.
+func (self testStandingDisclosures) ApprovalDisclosureLine(id string) (string, error) {
+	line, ok := self[id]
+	if !ok {
+		return "", errors.New("no such disclosure")
+	}
+	return line, nil
 }
