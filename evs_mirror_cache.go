@@ -374,7 +374,11 @@ func (self *EvsClient) mirrorCache() *evsMirrorCache {
 // reads' rule. False on Pro's and Team's hosted store, whose endpoint is not peer-authenticated, on an island and on
 // the holder's own store, whose hints are this device's own.
 func (self *EvsClient) cacheHolder() (Id, bool) {
-	endpoint := self.http.currentEndpoint()
+	return self.cacheHolderOf(self.http.currentEndpoint())
+}
+
+// Identifies the holder of the endpoint used by the operation, even as the client changes stores.
+func (self *EvsClient) cacheHolderOf(endpoint *evsHttpEndpoint) (Id, bool) {
 	if !endpoint.peerAuthenticated {
 		return Id{}, false
 	}
@@ -384,7 +388,7 @@ func (self *EvsClient) cacheHolder() (Id, bool) {
 	}
 	holderId := source.HintHolderId()
 	identity := self.args.Identity()
-	if identity == nil || holderId == identity.SidecarId {
+	if identity == nil || holderId == (Id{}) || holderId == identity.SidecarId {
 		return Id{}, false
 	}
 	return holderId, true
@@ -1052,6 +1056,12 @@ func (self *evsMirrorCache) evictWithLock() (int, error) {
 	return evicted, nil
 }
 
+// The selected holder and the Genesis its evs/store link authenticated. Both can change during a migration.
+type evsCacheStoreRef struct {
+	HolderId      Id                `json:"holder_id"`
+	GenesisSha256 [sha256.Size]byte `json:"genesis_sha256"`
+}
+
 // A version a read verified, as the cache keeps it: what an offline read reconstructs from (evs_read_offline.go).
 type evsCachedVersion struct {
 	refId         Id
@@ -1059,6 +1069,7 @@ type evsCachedVersion struct {
 	version       uint64
 	commitVersion uint64
 	headVersion   uint64
+	store         evsCacheStoreRef
 	// the statement and entry as evs served them and the read verified them
 	statement []byte
 	entry     []byte
@@ -1077,12 +1088,13 @@ type evsCachedVersion struct {
 
 // A cached version's stored form.
 type evsCachedVersionRecord struct {
-	RefId         string `json:"ref_id"`
-	Path          string `json:"path"`
-	Version       uint64 `json:"version"`
-	CommitVersion uint64 `json:"commit_version"`
-	HeadVersion   uint64 `json:"head_version"`
-	Statement     []byte `json:"statement"`
+	RefId         string           `json:"ref_id"`
+	Path          string           `json:"path"`
+	Version       uint64           `json:"version"`
+	CommitVersion uint64           `json:"commit_version"`
+	HeadVersion   uint64           `json:"head_version"`
+	Statement     []byte           `json:"statement"`
+	Store         evsCacheStoreRef `json:"store"`
 	// the entry with each inline record's body cut out, Inline saying where each was, and the whole entry's SHA-256
 	Entry          []byte               `json:"entry"`
 	Inline         []evsCachedInline    `json:"inline,omitempty"`
@@ -1128,7 +1140,7 @@ func (self *evsCachedVersion) record() *evsCachedVersionRecord {
 	record := &evsCachedVersionRecord{
 		RefId: self.refId.String(), Path: self.path, Version: self.version, CommitVersion: self.commitVersion,
 		HeadVersion: self.headVersion, Statement: self.statement, Entry: entry, Inline: self.inline, EntrySha256: sum[:],
-		ErasureVersion: self.erasureVersion, ErasureChain: self.erasureChain,
+		Store: self.store, ErasureVersion: self.erasureVersion, ErasureChain: self.erasureChain,
 		ProvenanceRead: self.provenanceRead, Objects: self.objects, CachedAtMs: self.cachedAt.UnixMilli(),
 	}
 	if provenance := self.provenance; provenance != nil {
@@ -1152,7 +1164,7 @@ func (self *evsCachedVersionRecord) cached() (*evsCachedVersion, error) {
 	cached := &evsCachedVersion{
 		refId: refId, path: self.Path, version: self.Version, commitVersion: self.CommitVersion, headVersion: self.HeadVersion,
 		statement: self.Statement, entry: self.Entry, inline: self.Inline, erasureVersion: self.ErasureVersion,
-		erasureChain: self.ErasureChain, provenanceRead: self.ProvenanceRead, objects: self.Objects,
+		store: self.Store, erasureChain: self.ErasureChain, provenanceRead: self.ProvenanceRead, objects: self.Objects,
 		cachedAt: time.UnixMilli(self.CachedAtMs).UTC(),
 	}
 	if provenance := self.Provenance; provenance != nil {
@@ -1389,7 +1401,7 @@ func (self *evsMirrorCache) putVersionWithLock(repoId Id, cached *evsCachedVersi
 // and slots, then the version. Each segment the mirror's family or the cache holds whole is named, never copied.
 func (self *EvsClient) cacheRead(
 	repoId Id, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
-	erasurePin *EvsPin, swapped <-chan struct{},
+	store evsCacheStoreRef, erasurePin *EvsPin, swapped <-chan struct{},
 ) error {
 	now := self.clock.Now()
 	pins := self.cacheRepoPins(repoId)
@@ -1415,7 +1427,7 @@ func (self *EvsClient) cacheRead(
 	cached := &evsCachedVersion{
 		refId: result.refId, path: args.Path, version: verified.Entry.GetVersion(), commitVersion: verified.CommitVersion,
 		headVersion: result.head.Version, statement: verified.Statement.Bytes, entry: verified.EntryBytes,
-		provenanceRead: args.Provenance && evsProvenanceRead != nil, cachedAt: now,
+		store: store, provenanceRead: args.Provenance && evsProvenanceRead != nil, cachedAt: now,
 	}
 	if erasurePin != nil {
 		cached.erasureVersion, cached.erasureChain = erasurePin.Version, &erasurePin.Chain

@@ -42,12 +42,27 @@ func init() {
 	evsReadOffline = evsReadOfflineFile
 }
 
+// Uses one endpoint snapshot for both parts of the store identity.
+func (self *EvsClient) cacheReadStore() (evsCacheStoreRef, bool) {
+	endpoint := self.http.currentEndpoint()
+	holderId, ok := self.cacheHolderOf(endpoint)
+	if !ok {
+		return evsCacheStoreRef{}, false
+	}
+	store := evsCacheStoreRef{HolderId: holderId}
+	if transport, ok := endpoint.transport.(*storageRemoteTransport); ok {
+		copy(store.GenesisSha256[:], transport.store.holder.StoreGenesis)
+	}
+	return store, true
+}
+
 // Captures the selected endpoint and erasure pin before any objects are fetched. An online read can finish
 // after an erasure or endpoint change, but its objects only belong to the state it read from.
 func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 	client := repo.client
 	swapped := client.http.endpointSwapped()
-	if _, ok := client.cacheHolder(); !ok {
+	store, ok := client.cacheReadStore()
+	if !ok {
 		return nil
 	}
 	erasurePin, _, err := client.pins.Pin(repo.repoId, EvsErasureRefId(repo.repoId))
@@ -61,7 +76,7 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 			result.head == nil, result.searchReceipt != nil, result.objects == nil:
 			return
 		}
-		if err := client.cacheRead(repo.repoId, result, verified, args, info, erasurePin, swapped); err != nil {
+		if err := client.cacheRead(repo.repoId, result, verified, args, info, store, erasurePin, swapped); err != nil {
 			client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
 		}
 	}
@@ -125,7 +140,8 @@ func (self *EvsClient) holderChanged() <-chan struct{} {
 // MaxByteCount, the receipt gate's refusal, content that fails its checks).
 func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, bool, error) {
 	client := self.client
-	if holderId, ok := client.cacheHolder(); !ok || holderId != offline.HolderId {
+	store, ok := client.cacheReadStore()
+	if !ok || store.HolderId != offline.HolderId {
 		return nil, false, nil
 	}
 	if ruled, err := self.prefixRuled(); err != nil || ruled != nil {
@@ -158,7 +174,8 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
 		return nil, false, nil
 	}
-	if cached == nil {
+	// Older records with no store identity can be replaced by the next verified online read.
+	if cached == nil || cached.store != store {
 		return nil, false, nil
 	}
 	switch {

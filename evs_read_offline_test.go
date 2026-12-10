@@ -360,6 +360,93 @@ func TestEvsReadOfflineDoesNotCacheAReadAcrossAStoreSwap(t *testing.T) {
 	}
 }
 
+// A holder can serve a different store after a move. The same holder ID alone does not identify cached reads.
+func TestEvsReadOfflineDoesNotServeCacheFromAnotherGenesis(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("from the first store")})
+	first := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, first, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	original := storageCurrentRemoteTestUse(t, reader, device)
+	ctx := t.Context()
+	args := &EvsReadArgs{Path: "a.txt", NoWait: true}
+	if _, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args); err != nil {
+		t.Fatal(err)
+	}
+
+	second := newStorageCurrentRemoteTestHolder(t, world)
+	second.genesis = storageCurrentTestGenesis("another network store")
+	replacement := newStorageCurrentRemoteTestDevice(t, second, nil)
+	second.goAway()
+	storageCurrentRemoteTestUse(t, reader, replacement)
+	content, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args)
+	evsReadOfflineTestRequireOffline(t, "a cache entry from the previous Genesis", err, second)
+	if len(content) != 0 {
+		t.Fatalf("new store's offline read returned %d bytes", len(content))
+	}
+
+	first.goAway()
+	storageCurrentRemoteTestCloseIdle(original)
+	storageCurrentRemoteTestUse(t, reader, device)
+	content, info, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args)
+	if err != nil || info.Offline == nil || string(content) != "from the first store" {
+		t.Fatalf("original store's offline read: %q %+v %v", content, info, err)
+	}
+}
+
+// An older cache record without store provenance stays on disk and becomes usable after a verified refresh.
+func TestEvsReadOfflineRefreshesACacheEntryWithoutStoreProvenance(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("cached content")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	ctx := t.Context()
+	args := &EvsReadArgs{Path: "a.txt", NoWait: true}
+	_, info, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := reader.client.mirrorCache()
+	store, err := cache.repoStore(world.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pathKey := cache.pathKeyOf(world.repoId, world.refId, args.Path)
+	name := cache.versionName(pathKey, info.Version)
+	record, err := evsCacheReadJson[map[string]json.RawMessage](store, name)
+	if err != nil || record == nil {
+		t.Fatalf("original cache record: %v", err)
+	}
+	delete(*record, "store")
+	if err := evsCacheWriteJson(store, name, *record); err != nil {
+		t.Fatal(err)
+	}
+
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	_, _, err = evsReadOfflineTestRead(ctx, reader, world.repoId, args)
+	evsReadOfflineTestRequireOffline(t, "a cached read with no recorded store", err, holder)
+	if exists, err := cache.fileExists(world.repoId, name); err != nil || !exists {
+		t.Fatalf("old cached record removed after the miss: %v", err)
+	}
+
+	holder.comeBack()
+	if err := device.RetryStoreHolder(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args); err != nil {
+		t.Fatal(err)
+	}
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	content, info, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args)
+	if err != nil || info.Offline == nil || string(content) != "cached content" {
+		t.Fatalf("refreshed cached read: %q %+v %v", content, info, err)
+	}
+}
+
 // Written segments stay cached: a version this device wrote and read back reads away from the holder from the
 // segment it uploaded, held whole, with no range of it copied again.
 func TestEvsReadOfflineServesAWrittenSegmentWhole(t *testing.T) {
