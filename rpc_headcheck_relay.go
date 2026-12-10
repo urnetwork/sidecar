@@ -32,7 +32,7 @@ func (self *headCheckState) hold(mine *headCheckMine, held *headCheckUnverified,
 	peers := mine.sources.Peers
 	if slices.ContainsFunc(held.path, func(sidecarId Id) bool {
 		peer := peers.HeadCheckPeer(sidecarId)
-		return peer.Revoked || peer.Parked
+		return peer.Revoked || peer.Parked || peer.OtherStore
 	}) {
 		return
 	}
@@ -63,11 +63,16 @@ func (self *headCheckState) hold(mine *headCheckMine, held *headCheckUnverified,
 // four it keeps: one whose path holds the peer, and one whose path would pass HeadCheckMaxPathCount once
 // the peer appends this device.
 func (self *headCheckState) relayed(peerId Id) (*bridge.AuthPin, []*protocol.UnverifiedPin) {
+	return self.relayedTo(peerId, nil)
+}
+
+// Selects relayed claims using the peer classification at send time, which can change between rounds.
+func (self *headCheckState) relayedTo(peerId Id, peers HeadCheckPeerState) (*bridge.AuthPin, []*protocol.UnverifiedPin) {
 	var proven *bridge.AuthPin
 	switch {
 	case self.withheld != nil:
 		proven = headCheckPinCopy(self.withheld.pin)
-	case self.forked != nil:
+	case self.forked != nil && (peers == nil || !peers.HeadCheckPeer(self.forked.peerId).OtherStore):
 		proven = headCheckPinCopy(self.forked.pin)
 	}
 	unverified := []*protocol.UnverifiedPin{}
@@ -75,7 +80,8 @@ func (self *headCheckState) relayed(peerId Id) (*bridge.AuthPin, []*protocol.Unv
 		if len(unverified) == HeadCheckMaxUnverifiedSendCount {
 			break
 		}
-		if HeadCheckMaxPathCount <= len(held.path) || slices.Contains(held.path, peerId) {
+		if HeadCheckMaxPathCount <= len(held.path) || slices.Contains(held.path, peerId) ||
+			(peers != nil && headCheckPathOtherStore(peers, held.path)) {
 			continue
 		}
 		path := make([][]byte, 0, len(held.path))
