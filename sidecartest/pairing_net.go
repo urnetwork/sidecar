@@ -444,25 +444,27 @@ func (self *PairingIsland) Counts() (heldCount int, fileCount int) {
 	return self.heldCount, self.fileCount
 }
 
-// What the island's log holds of peerId: the identity key its row names, nil for no row, whether the row is a
+// What the island's log holds of peerId: the identity key hash in its row, zero for no row, whether the row is a
 // standing bit-5 admission, and whether it is revoked.
-func (self *PairingIsland) Admission(peerId sidecar.Id) (identityPublicKey []byte, standing bool, revoked bool) {
+func (self *PairingIsland) Admission(peerId sidecar.Id) (identityKeySha256 [bridge.SigningKeyHashSize]byte, standing bool, revoked bool) {
 	snapshot := self.states.current()
 	if snapshot == nil {
-		return nil, false, false
+		return
 	}
 	row := snapshot.Config.SidecarRow(peerId)
 	if row == nil {
-		return nil, false, false
+		return
 	}
-	identityPublicKey = bytes.Clone(row.GetIdentityPublicKey())
+	if keySha256 := row.GetIdentityKeySha256(); len(keySha256) == bridge.SigningKeyHashSize {
+		identityKeySha256 = [bridge.SigningKeyHashSize]byte(keySha256)
+	}
 	switch {
 	case row.GetRevokedAt() != 0:
 		revoked = true
 	case row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0:
 		standing = true
 	}
-	return identityPublicKey, standing, revoked
+	return identityKeySha256, standing, revoked
 }
 
 // The island's log's position.
@@ -527,7 +529,7 @@ func (self *pairingIslandHost) Retired() bool {
 	return self.island.retired
 }
 
-func (self *pairingIslandHost) Admission(peerId sidecar.Id) ([]byte, bool, bool) {
+func (self *pairingIslandHost) Admission(peerId sidecar.Id) ([bridge.SigningKeyHashSize]byte, bool, bool) {
 	return self.island.Admission(peerId)
 }
 
@@ -538,8 +540,8 @@ func (self *pairingIslandHost) Paired() []sidecar.PairedPeer {
 		return peers
 	}
 	for _, sidecarId := range snapshot.Config.SidecarIds() {
-		if key, standing, _ := self.island.Admission(sidecarId); standing {
-			peers = append(peers, sidecar.PairedPeer{SidecarId: sidecarId, IdentityPublicKey: key})
+		if keySha256, standing, _ := self.island.Admission(sidecarId); standing {
+			peers = append(peers, sidecar.PairedPeer{SidecarId: sidecarId, IdentityKeySha256: keySha256})
 		}
 	}
 	return peers

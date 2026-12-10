@@ -6,7 +6,7 @@
 // engine and its route, the CLI's calls being the engine's own acts (sidecar.IslandPairingHarness):
 //
 //   - the main case, Fs148UnpairedIslandReachesNothing: D and E pair by `ur pair add`'s acts, both devices showing
-//     one number over the two identity keys, each island's log taking the other device's bit-5 admission only once
+//     one number over the two identity key hashes, each island's log taking the other device's bit-5 admission only once
 //     both persons confirmed; a confirmation killed before its admission files leaves none, and the pairing runs
 //     again; each answers the other's reach form with its derived address and i, its routes and token paths, and
 //     nothing else; a bit-5 device gets no evs, gkm or log route; U, unpaired, is refused the reach form by both and
@@ -136,11 +136,13 @@ func (self *fs148World) addRefused(from string, to string, want error) func(cont
 	}
 }
 
-// Both devices show one number, the one over the network's id and their two identity keys; or, with a substituted
-// key, two numbers, neither that one.
+// Both devices show one number over the network's id and their two identity key hashes. With a substituted key
+// each number differs from the number over the devices' own hashes and from the other device's number.
 func (self *fs148World) numbersAgree(a string, b string, want bool) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
-		honest, err := sidecar.PairingNumber(self.pairing.NetworkId(), self.islands[a].IdentityPublicKey(), self.islands[b].IdentityPublicKey())
+		keySha256A := bridge.SigningKeyHash(self.islands[a].IdentityPublicKey())
+		keySha256B := bridge.SigningKeyHash(self.islands[b].IdentityPublicKey())
+		honest, err := sidecar.PairingNumber(self.pairing.NetworkId(), keySha256A, keySha256B)
 		if err != nil {
 			return err
 		}
@@ -203,8 +205,8 @@ func (self *fs148World) admitted(a string, b string, want bool, position uint64)
 	return func(ctx context.Context, net *Net) error {
 		for _, pair := range [][2]string{{a, b}, {b, a}} {
 			island, peer := self.islands[pair[0]], self.islands[pair[1]]
-			key, standing, revoked := island.Admission(peer.SidecarId())
-			if standing != want || (want && (revoked || !bytes.Equal(key, peer.IdentityPublicKey()))) {
+			keySha256, standing, revoked := island.Admission(peer.SidecarId())
+			if standing != want || (want && (revoked || keySha256 != bridge.SigningKeyHash(peer.IdentityPublicKey()))) {
 				return fmt.Errorf("%s's log on %s: standing %t, revoked %t, wanted standing %t", pair[0], pair[1], standing, revoked, want)
 			}
 			if island.LogPosition() != position {
@@ -525,14 +527,14 @@ func (self *fs148World) consent() Invariant {
 				if name == peerName {
 					continue
 				}
-				key, standing, _ := island.Admission(peer.SidecarId())
-				if slices.Contains(self.unpaired, peerName) && key != nil {
+				keySha256, standing, _ := island.Admission(peer.SidecarId())
+				if slices.Contains(self.unpaired, peerName) && keySha256 != ([bridge.SigningKeyHashSize]byte{}) {
 					return fmt.Errorf("%s's log holds a row of %s, which paired with nothing", name, peerName)
 				}
 				if !standing {
 					continue
 				}
-				if !bytes.Equal(key, peer.IdentityPublicKey()) {
+				if keySha256 != bridge.SigningKeyHash(peer.IdentityPublicKey()) {
 					return fmt.Errorf("%s's log admits %s under a key that is not its own", name, peerName)
 				}
 				if !self.confirmed[name+" "+peerName] || !self.confirmed[peerName+" "+name] {

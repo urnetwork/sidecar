@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A request body's bound: the largest form, unpair, carries one Signed revocation. An answer's is the same.
@@ -393,9 +394,9 @@ type IslandPairingHost interface {
 	Allowed() error
 	// A network store stands: the pairings read retired.
 	Retired() bool
-	// What the island's config holds of peerId: the key its row names, and whether the row is a standing bit-5
-	// admission or a revoked one. A nil key is no row.
-	Admission(peerId Id) (identityPublicKey []byte, standing bool, revoked bool)
+	// What the island's config holds of peerId: its row's identity key hash, or zero if absent, and whether it is
+	// a standing bit-5 admission or a revoked one.
+	Admission(peerId Id) (identityKeySha256 [bridge.SigningKeyHashSize]byte, standing bool, revoked bool)
 	// Signs the island's SidecarAdmit{bit 5} of the peer and holds it: file files it.
 	HoldAdmit(ctx context.Context, peerId Id, peerKey []byte) (file func(ctx context.Context) error, err error)
 	// Files the island's SidecarRevoke{unpaired} of the peer, answering its Signed bytes.
@@ -446,8 +447,13 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 		allowed: host.Allowed,
 		retired: host.Retired,
 		admission: func(peerId Id) islandPairingAdmission {
-			key, standing, revoked := host.Admission(peerId)
-			return islandPairingAdmission{identityPublicKey: key, standing: standing && !revoked, revoked: revoked, other: key != nil && !standing && !revoked}
+			keySha256, standing, revoked := host.Admission(peerId)
+			return islandPairingAdmission{
+				identityKeySha256: keySha256,
+				standing:          standing && !revoked,
+				revoked:           revoked,
+				other:             keySha256 != ([bridge.SigningKeyHashSize]byte{}) && !standing && !revoked,
+			}
 		},
 		hold: func(ctx context.Context, peerId Id, peerKey []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (islandPairingHeld, error) {
 			file, err := host.HoldAdmit(ctx, peerId, peerKey)

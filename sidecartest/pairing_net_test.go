@@ -122,12 +122,12 @@ func (self *pairingNetTest) pair(a *PairingIsland, b *PairingIsland) {
 	self.admits(b, a, true)
 }
 
-// Whether island's log holds a standing bit-5 admission of peer under peer's own key.
+// Whether island's log holds a standing bit-5 admission with peer's identity key hash.
 func (self *pairingNetTest) admits(island *PairingIsland, peer *PairingIsland, want bool) {
 	self.t.Helper()
-	key, standing, revoked := island.Admission(peer.SidecarId())
-	if standing != want || (want && (revoked || !bytes.Equal(key, peer.IdentityPublicKey()))) {
-		self.t.Fatalf("%s's log on %s: key %x, standing %t, revoked %t, wanted standing %t", island.Name(), peer.Name(), key, standing, revoked, want)
+	keySha256, standing, revoked := island.Admission(peer.SidecarId())
+	if standing != want || (want && (revoked || keySha256 != bridge.SigningKeyHash(peer.IdentityPublicKey()))) {
+		self.t.Fatalf("%s's log on %s: key hash %x, standing %t, revoked %t, wanted standing %t", island.Name(), peer.Name(), keySha256, standing, revoked, want)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestPairingNetPairsTwoIslandsAndLeavesTheThirdUnpaired(t *testing.T) {
 	}
 	test.open(e)
 	numberD, numberE := test.offer(d, e)
-	want, err := sidecar.PairingNumber(test.net.NetworkId(), d.IdentityPublicKey(), e.IdentityPublicKey())
+	want, err := sidecar.PairingNumber(test.net.NetworkId(), bridge.SigningKeyHash(d.IdentityPublicKey()), bridge.SigningKeyHash(e.IdentityPublicKey()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestPairingNetPairsTwoIslandsAndLeavesTheThirdUnpaired(t *testing.T) {
 	// U: admitted by neither, and neither answers its reach
 	test.admits(d, u, false)
 	test.admits(e, u, false)
-	if key, _, _ := d.Admission(u.SidecarId()); key != nil {
+	if keySha256, _, _ := d.Admission(u.SidecarId()); keySha256 != ([bridge.SigningKeyHashSize]byte{}) {
 		t.Fatal("D's log holds a row of U")
 	}
 	if _, err := u.Pairing().Reach(test.ctx, d.SidecarId()); !errors.Is(err, sidecar.ErrIslandPairingUnknown) {
@@ -344,7 +344,7 @@ func TestPairingNetSubstitutedKeyGivesDifferentNumbers(t *testing.T) {
 	test.net.Substitute(d, e, bridge.TestSigningKey("pairing-net-relay").PublicKey())
 	test.open(d, e)
 	numberD, numberE := test.offer(d, e)
-	honest, err := sidecar.PairingNumber(test.net.NetworkId(), d.IdentityPublicKey(), e.IdentityPublicKey())
+	honest, err := sidecar.PairingNumber(test.net.NetworkId(), bridge.SigningKeyHash(d.IdentityPublicKey()), bridge.SigningKeyHash(e.IdentityPublicKey()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,8 @@ func TestPairingNetUnpairHandsOffAndEndsBothDirections(t *testing.T) {
 	if err := d.Pairing().Unpair(test.ctx, e.SidecarId()); err != nil {
 		t.Fatal(err)
 	}
-	if key, standing, revoked := d.Admission(e.SidecarId()); standing || !revoked || !bytes.Equal(key, e.IdentityPublicKey()) || d.LogPosition() != 3 {
+	keySha256, standing, revoked := d.Admission(e.SidecarId())
+	if standing || !revoked || keySha256 != bridge.SigningKeyHash(e.IdentityPublicKey()) || d.LogPosition() != 3 {
 		t.Fatalf("D's log after its unpairing: standing %t, revoked %t, at %d", standing, revoked, d.LogPosition())
 	}
 	if !d.Pairing().PeerRefused(e.SidecarId()) {

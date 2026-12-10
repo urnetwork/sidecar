@@ -218,7 +218,7 @@ type IslandPairings struct {
 // A paired peer: a standing bit-5 admission in this island.
 type PairedPeer struct {
 	SidecarId         Id
-	IdentityPublicKey []byte
+	IdentityKeySha256 [bridge.SigningKeyHashSize]byte
 }
 
 // The peer as the pairing route sees it: its client and sidecar, and the identity key its stream's Hello verified.
@@ -243,8 +243,13 @@ type islandPairingAdmission struct {
 	revoked bool
 	// a standing admission that is not bit 5's: one of this island's own sidecars
 	other bool
-	// the identity key the row names
-	identityPublicKey []byte
+	// the hash of the identity key the row names
+	identityKeySha256 [bridge.SigningKeyHashSize]byte
+}
+
+// Whether the verified Hello's key is the one the row names.
+func (self islandPairingAdmission) matchesKey(peerKey []byte) bool {
+	return self.identityKeySha256 == bridge.SigningKeyHash(peerKey)
 }
 
 // A held admission: filed on demand.
@@ -519,13 +524,16 @@ func (self *islandPairingEngine) isOpen() bool {
 	return self.openWithLock(self.deps.clock.Now())
 }
 
-// The pairing number of this device and the peer's verified key.
+// The pairing number over this device's identity key hash and the hash of the peer's verified key.
 func (self *islandPairingEngine) number(peerKey []byte) (string, error) {
 	networkId, _, key, err := self.deps.self()
 	if err != nil {
 		return "", err
 	}
-	return PairingNumber(networkId, key, peerKey)
+	if !isSigningKeyLength(key) || !isSigningKeyLength(peerKey) {
+		return "", ErrSidecarPairingNumber
+	}
+	return PairingNumber(networkId, bridge.SigningKeyHash(key), bridge.SigningKeyHash(peerKey))
 }
 
 // The online island listener of peerId, ErrIslandPairingOffline for none.
@@ -584,7 +592,7 @@ func islandPairingAdmissionCheck(admission islandPairingAdmission, peerKey []byt
 		return islandPairingErr(ErrIslandPairingRefused, "this island revoked that device before, and a revocation's lift by a later pairing is not built", nil)
 	case admission.other:
 		return islandPairingErr(ErrIslandPairingRefused, "that device is one of this island's own", nil)
-	case admission.standing && peerKey != nil && !bytes.Equal(admission.identityPublicKey, peerKey):
+	case admission.standing && peerKey != nil && !admission.matchesKey(peerKey):
 		return islandPairingErr(ErrIslandPairingRefused, "this island admits that device under another key", nil)
 	}
 	return nil
@@ -919,7 +927,7 @@ func (self *islandPairingEngine) unpair(ctx context.Context, peerId Id, origin S
 	now := self.deps.clock.Now()
 	self.stateLock.Lock()
 	if entry = self.entries[peerId]; entry == nil {
-		entry = &islandPairingEntry{pairingId: NewId(), peerId: peerId, peerKey: bytes.Clone(admission.identityPublicKey)}
+		entry = &islandPairingEntry{pairingId: NewId(), peerId: peerId}
 		self.entries[peerId] = entry
 	}
 	self.endWithLock(entry, now)
@@ -1106,7 +1114,7 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 		return self.serveUnpair(peer, request, admission)
 	case IslandPairingFormReach:
 		// a paired device's alone: a standing bit-5 admission under the key its Hello verified
-		if !admission.standing || !bytes.Equal(admission.identityPublicKey, peer.identityPublicKey) || self.peerRefused(peer.sidecarId) || self.deps.reach == nil {
+		if !admission.standing || !admission.matchesKey(peer.identityPublicKey) || self.peerRefused(peer.sidecarId) || self.deps.reach == nil {
 			return refused
 		}
 		reach, err := self.deps.reach(peer.sidecarId)
@@ -1253,7 +1261,7 @@ func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *I
 	if self.deps.verifyRevoke == nil || self.deps.verifyRevoke(request.Revoke, peer.identityPublicKey) != nil {
 		return refused
 	}
-	if !bytes.Equal(admission.identityPublicKey, peer.identityPublicKey) || (!admission.standing && !admission.revoked) {
+	if !admission.matchesKey(peer.identityPublicKey) || (!admission.standing && !admission.revoked) {
 		// only a device this island paired with hands an unpairing
 		return refused
 	}
@@ -1518,7 +1526,10 @@ func (self *Sidecar) islandPairingAdmission(peerId Id) islandPairingAdmission {
 	if row == nil || row.Row == nil {
 		return islandPairingAdmission{}
 	}
-	admission := islandPairingAdmission{identityPublicKey: bytes.Clone(row.Row.GetIdentityPublicKey())}
+	admission := islandPairingAdmission{}
+	if keySha256 := row.Row.GetIdentityKeySha256(); len(keySha256) == bridge.SigningKeyHashSize {
+		admission.identityKeySha256 = [bridge.SigningKeyHashSize]byte(keySha256)
+	}
 	switch {
 	case row.Row.GetRevokedAt() != 0:
 		admission.revoked = true
@@ -1716,7 +1727,11 @@ func (self *Sidecar) islandPairingAdmitted() []PairedPeer {
 		if err != nil {
 			continue
 		}
-		peers = append(peers, PairedPeer{SidecarId: sidecarId, IdentityPublicKey: bytes.Clone(device.Row.GetIdentityPublicKey())})
+		keySha256 := device.Row.GetIdentityKeySha256()
+		if len(keySha256) != bridge.SigningKeyHashSize {
+			continue
+		}
+		peers = append(peers, PairedPeer{SidecarId: sidecarId, IdentityKeySha256: [bridge.SigningKeyHashSize]byte(keySha256)})
 	}
 	return peers
 }
@@ -1775,7 +1790,7 @@ func islandPairReach(ctx context.Context, engine *islandPairingEngine, peerId Id
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(posted.identityPublicKey, admission.identityPublicKey) {
+	if !admission.matchesKey(posted.identityPublicKey) {
 		return nil, islandPairingErr(ErrIslandPairingRefused, "another key answered than the one this island admits", nil)
 	}
 	if err := islandPairingAnswerError(posted.answer); err != nil {

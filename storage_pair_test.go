@@ -227,7 +227,7 @@ func (self *islandPairTestHeld) File(ctx context.Context) error {
 	if self.island.fileErr != nil {
 		return self.island.fileErr
 	}
-	self.island.admissions[self.peerId] = islandPairingAdmission{standing: true, identityPublicKey: bytes.Clone(self.peerKey)}
+	self.island.admissions[self.peerId] = islandPairingAdmission{standing: true, identityKeySha256: bridge.SigningKeyHash(self.peerKey)}
 	return nil
 }
 
@@ -300,7 +300,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			peers := []PairedPeer{}
 			for peerId, admission := range self.admissions {
 				if admission.standing {
-					peers = append(peers, PairedPeer{SidecarId: peerId, IdentityPublicKey: admission.identityPublicKey})
+					peers = append(peers, PairedPeer{SidecarId: peerId, IdentityKeySha256: admission.identityKeySha256})
 				}
 			}
 			return peers
@@ -751,7 +751,7 @@ func TestStoragePairSubstitutedKeyGivesDifferentNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	honest, err := PairingNumber(world.networkId, a.key.PublicKey(), b.key.PublicKey())
+	honest, err := PairingNumber(world.networkId, bridge.SigningKeyHash(a.key.PublicKey()), bridge.SigningKeyHash(b.key.PublicKey()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1471,15 +1471,16 @@ func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 	memberId := NewId()
 	paired, own, revoked, stranger := NewId(), NewId(), NewId(), NewId()
 	key := bridge.TestSigningKey("pair-test-config").PublicKey()
+	keySha256 := bridge.SigningKeyHash(key)
 	authority.sidecars[identity.SidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes()}, MemberId: memberId}
 	authority.sidecars[paired] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{
-		SidecarId: paired.Bytes(), IdentityPublicKey: key, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
+		SidecarId: paired.Bytes(), IdentityKeySha256: keySha256[:], Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
 	}}
-	authority.sidecars[own] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{SidecarId: own.Bytes(), IdentityPublicKey: key}}
+	authority.sidecars[own] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{SidecarId: own.Bytes(), IdentityKeySha256: keySha256[:]}}
 	authority.sidecars[revoked] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{
-		SidecarId: revoked.Bytes(), IdentityPublicKey: key, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED), RevokedAt: 9,
+		SidecarId: revoked.Bytes(), IdentityKeySha256: keySha256[:], Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED), RevokedAt: 9,
 	}}
-	if admission := sidecar.islandPairingAdmission(paired); !admission.standing || admission.revoked || admission.other || !bytes.Equal(admission.identityPublicKey, key) {
+	if admission := sidecar.islandPairingAdmission(paired); !admission.standing || admission.revoked || admission.other || admission.identityKeySha256 != keySha256 {
 		t.Fatalf("a paired peer reads %+v", admission)
 	}
 	if admission := sidecar.islandPairingAdmission(own); admission.standing || !admission.other {
@@ -1492,7 +1493,7 @@ func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 		t.Fatalf("a stranger reads %+v", admission)
 	}
 	peers := sidecar.PairedPeers()
-	if len(peers) != 1 || peers[0].SidecarId != paired || !bytes.Equal(peers[0].IdentityPublicKey, key) {
+	if len(peers) != 1 || peers[0].SidecarId != paired || peers[0].IdentityKeySha256 != keySha256 {
 		t.Fatalf("the paired peers: %+v", peers)
 	}
 	// the engine, made by the calls above, registered the status's "pairing" source
