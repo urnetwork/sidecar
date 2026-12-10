@@ -579,6 +579,19 @@ func TestStorageCurrentSwitchReadsTheClaimOfAMovedAnswer(t *testing.T) {
 	if claim, ok := StorageMoveClaimOf(err); !ok || claim.HolderId == nil || *claim.HolderId != (Id{}) {
 		t.Fatalf("a moved log naming no device: %+v, %v", claim, ok)
 	}
+	for _, holder := range []string{`"invalid"`, `""`, `null`, `42`} {
+		body := []byte(`{"code":"local_store_moved","holder":` + holder + `}`)
+		transport := &evsTestTransport{handler: &storageCurrentTestAnswer{status: http.StatusConflict, body: body}}
+		malformed := NewStorageLogClient(StorageServiceUrl, transport, nil)
+		_, err := malformed.PostConfigProjection(ctx, base)
+		var apiError *SidecarApiError
+		if !errors.As(err, &apiError) || apiError.Code != storageLogMovedCode || errors.Is(err, ErrConfigTipMoved) {
+			t.Fatalf("holder %s: the log's refusal was lost: %v", holder, err)
+		}
+		if claim, ok := StorageMoveClaimOf(err); ok {
+			t.Fatalf("holder %s: invalid destination read as %+v", holder, claim)
+		}
+	}
 	// local_store names no holder and is no claim; on a base it is no moved tip either, which config_tip_moved is
 	_, err = logAnswer(&ConfigSequencerError{Code: storageLogLocalCode}).PostConfigProjection(ctx, base)
 	var apiError *SidecarApiError

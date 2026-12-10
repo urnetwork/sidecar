@@ -52,7 +52,7 @@ const storageLogLocalCode = "local_store"
 // that answered, never followed on its word alone (Sidecar.FollowStoreMoved). It is the refusal's *SidecarApiError
 // too, through Unwrap, so a caller that reads a status or a code reads it as before.
 type StorageLogMovedError struct {
-	// The destination's sidecar_id as the answer names it; the zero Id where it names none that parses.
+	// The destination's sidecar_id, or the zero Id for a handoff to the hosted store.
 	Holder Id
 	// The refusal itself: its route, status and code.
 	Err *SidecarApiError
@@ -69,19 +69,28 @@ func (self *StorageLogMovedError) Unwrap() error {
 }
 
 // A non-2xx answer as its error: the *SidecarApiError every backend's caller reads, inside a *StorageLogMovedError
-// where the answer is 409 local_store_moved.
+// where the answer is 409 local_store_moved with a valid destination. The handoff guard omits the holder for hosted.
 func storageLogRefusal(apiError *SidecarApiError, body []byte) error {
 	if apiError.Status != http.StatusConflict || apiError.Code != storageLogMovedCode {
 		return apiError
 	}
-	moved := &StorageLogMovedError{Err: apiError}
 	named := struct {
-		Holder string `json:"holder"`
+		Holder json.RawMessage `json:"holder"`
 	}{}
-	if json.Unmarshal(body, &named) == nil {
-		if holder, err := ParseId(named.Holder); err == nil {
-			moved.Holder = holder
+	if err := json.Unmarshal(body, &named); err != nil {
+		return apiError
+	}
+	moved := &StorageLogMovedError{Err: apiError}
+	if len(named.Holder) != 0 {
+		var holderText string
+		if err := json.Unmarshal(named.Holder, &holderText); err != nil {
+			return apiError
 		}
+		holder, err := ParseId(holderText)
+		if err != nil {
+			return apiError
+		}
+		moved.Holder = holder
 	}
 	return moved
 }
