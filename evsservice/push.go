@@ -706,7 +706,8 @@ func checkMigrationState(repo *protocol.EvsRepoObject) *EvsCheckRefusal {
 		refusal := newEvsCheckRefusal(EvsCheckReasonRepoMoved, "repo/ moved")
 		refusal.MovedTo = repo.GetMovedTo()
 		return refusal
-	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		return newEvsCheckRefusal(EvsCheckReasonRepoArriving, "repo/ arriving")
 	}
 	return nil

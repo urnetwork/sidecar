@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"net/http"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -290,17 +292,8 @@ func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) Stor
 			!bytes.Equal(destination.GenesisSha256, genesis) {
 			return fmt.Errorf("%w: a whole GKM copy needs the same Genesis in both stores", ErrStorageMigrationIncomplete)
 		}
-		repoObject, err := snapshot.Stat(ctx, EvsRepoObjectKey(repoId))
-		if err != nil {
+		if _, err := storageFrozenWholeRepo(ctx, snapshot, migrationId, repoId); err != nil {
 			return err
-		}
-		repo := &protocol.EvsRepoObject{}
-		if err := readStorageGkmMetadata(ctx, snapshot, repoObject, EvsRepoObjectMaxByteCount, repo); err != nil {
-			return err
-		}
-		if repo.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING ||
-			!bytes.Equal(repo.GetMigrationId(), migrationId.Bytes()) || !bytes.Equal(repo.GetRepoId(), repoId.Bytes()) {
-			return fmt.Errorf("%w: the source repo was not frozen under this migration", ErrStorageMigrationState)
 		}
 		return VisitStorageGkmRepoObjects(ctx, snapshot, repoId, func(object *StorageObject) error {
 			return client.uploadMigrationObject(ctx, migrationId, repoId, object.Key, object.ByteCount, object.Sha256, func() (io.ReadCloser, error) {
@@ -308,4 +301,60 @@ func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) Stor
 			})
 		})
 	}
+}
+
+// Binds a destination arrival to the exact group floor read from the verified, frozen source snapshot. The whole
+// mover calls this after checking the snapshot against its stopped log and before it sends any carried group objects.
+// Repos with no prior witnesses and floor zero continue through the healthy ordinary arrival path.
+func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId Id, snapshot StorageExportSource) error {
+	if snapshot == nil {
+		return ErrStorageMigrationIncomplete
+	}
+	genesis, tip := snapshot.GenesisSha256(), snapshot.Tip()
+	view, err := self.client.verifier.config()
+	if err != nil {
+		return err
+	}
+	if len(genesis) != sha256.Size || tip == nil ||
+		!view.OnChain(&bridge.AuthPin{Chain: genesis}) || !view.OnChain(tip) {
+		return fmt.Errorf("%w: the destination has not verified the frozen source log", ErrStorageMigrationIncomplete)
+	}
+	source, err := storageFrozenWholeRepo(ctx, snapshot, migrationId, self.repoId)
+	if err != nil {
+		return err
+	}
+	if source.GetMovedGkmFloor() == 0 {
+		objects, _, more, err := snapshot.List(ctx, "reseed/"+EvsKeyId(self.repoId)+"/", "", 1)
+		if err != nil {
+			return err
+		}
+		if more && len(objects) == 0 {
+			return ErrStorageMigrateMismatch
+		}
+		if len(objects) == 0 {
+			return nil
+		}
+	}
+	return self.callLifecycle(ctx, &evsCall{
+		route: "POST /evs/v1/repos/{repo_id}/migrate", method: http.MethodPost,
+		path: "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId) +
+			"&prior_witness=open&source_gkm_floor=" + strconv.FormatUint(source.GetMovedGkmFloor(), 10),
+		repoId: self.repoId, role: evsScopeAdmin, body: &protocol.EvsMigrateRequest{},
+	})
+}
+
+func storageFrozenWholeRepo(ctx context.Context, snapshot StorageExportSource, migrationId Id, repoId Id) (*protocol.EvsRepoObject, error) {
+	object, err := snapshot.Stat(ctx, EvsRepoObjectKey(repoId))
+	if err != nil {
+		return nil, err
+	}
+	repo := &protocol.EvsRepoObject{}
+	if err := readStorageGkmMetadata(ctx, snapshot, object, EvsRepoObjectMaxByteCount, repo); err != nil {
+		return nil, err
+	}
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING ||
+		!bytes.Equal(repo.GetMigrationId(), migrationId.Bytes()) || !bytes.Equal(repo.GetRepoId(), repoId.Bytes()) {
+		return nil, fmt.Errorf("%w: the source repo was not frozen under this migration", ErrStorageMigrationState)
+	}
+	return repo, nil
 }

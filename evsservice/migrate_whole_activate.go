@@ -1,0 +1,132 @@
+package evsservice
+
+import (
+	"bytes"
+	"context"
+	"strconv"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Starts a whole arrival that needs a previously signed witness or generation floor. Older servers reject the
+// new repo state before they can publish or modify its history. The mover supplies this floor from the frozen source.
+func (self *EvsEngine) serveOpenWholeMigration(request *EvsRequest, arrival *protocol.EvsRepoObject) {
+	query := request.Http.URL.Query()
+	floor, err := strconv.ParseUint(query.Get("source_gkm_floor"), 10, 64)
+	if err != nil || len(query["source_gkm_floor"]) != 1 ||
+		(arrival.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING && !sidecar.EvsRepoWholeArrival(arrival.GetState())) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	_, ok := self.changeWholeArrival(request, arrival, false, func(current *protocol.EvsRepoObject) (*protocol.EvsRepoObject, error) {
+		if sidecar.EvsRepoWholeArrival(current.GetState()) {
+			if current.GetMovedGkmFloor() != floor {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source generation floor differs")
+			}
+			return nil, nil
+		}
+		if current.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+			return nil, repoStateRefusal(current)
+		}
+		if floor < current.GetMovedGkmFloor() {
+			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source generation floor fell")
+		}
+		next := cloneEvsRepoObject(current)
+		next.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+		next.StateMs = request.Now().UnixMilli()
+		next.MovedGkmFloor = floor
+		return next, nil
+	})
+	if ok {
+		request.Reply(nil)
+	}
+}
+
+// Alters only the still-standing arrival named by the request. Each transition also checks its own stage/revision.
+func (self *EvsEngine) changeWholeArrival(request *EvsRequest, arrival *protocol.EvsRepoObject, allowActive bool, decide func(*protocol.EvsRepoObject) (*protocol.EvsRepoObject, error)) (*protocol.EvsRepoObject, bool) {
+	grant, ok := self.admitOne(request, WriteOperationOverwrite, sidecar.EvsRepoObjectMaxByteCount)
+	if !ok {
+		return nil, false
+	}
+	defer grant.Close()
+	read, err := transitionRepo(grant.Context(), request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
+		func(ctx context.Context, _ int) context.Context { return ctx }, func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			current := read.Object
+			if allowActive && current.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+				return nil, nil
+			}
+			if !bytes.Equal(current.GetMigrationId(), arrival.GetMigrationId()) {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the whole arrival changed")
+			}
+			return decide(current)
+		})
+	if !self.answerTransition(request, err) {
+		return nil, false
+	}
+	return read.Object, true
+}
+
+// Closes one verified revision of the arrival. A registration racing the precheck leaves another revision
+// open for copying; after sealing, only already registered witnesses may be verified and published.
+func (self *EvsEngine) serveActivateWholeMigration(request *EvsRequest, arrival *protocol.EvsRepoObject) {
+	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+		ready, ok := self.finishWholeWitnessRegistration(request, arrival)
+		if !ok || !self.checkWholeGroupFloor(request, ready) || !self.checkPriorMigrationWitnesses(request, ready, false) {
+			return
+		}
+		testHookBarrier(BarrierWholeWitnessBeforeSeal, barrierRepoKey(request.RepoId))
+		closed, ok := self.changeWholeArrival(request, ready, true, func(current *protocol.EvsRepoObject) (*protocol.EvsRepoObject, error) {
+			if !sidecar.EvsRepoWholeArrival(current.GetState()) || current.GetMovedGkmFloor() != ready.GetMovedGkmFloor() ||
+				current.GetMigrationWitnessRevision() != ready.GetMigrationWitnessRevision() || len(current.GetMigrationWitnessUpdate()) != 0 {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the whole arrival registered another witness")
+			}
+			if current.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED {
+				return nil, nil
+			}
+			next := cloneEvsRepoObject(current)
+			next.State = protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED
+			next.StateMs = request.Now().UnixMilli()
+			return next, nil
+		})
+		if !ok {
+			return
+		}
+		if closed.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			request.Reply(nil)
+			return
+		}
+		arrival = closed
+	}
+	if !self.completeOrdinaryArrivalReplay(request, arrival) || !self.checkWholeGroupFloor(request, arrival) {
+		return
+	}
+	_, ok := self.changeWholeArrival(request, arrival, true, func(current *protocol.EvsRepoObject) (*protocol.EvsRepoObject, error) {
+		if current.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED ||
+			current.GetMovedGkmFloor() != arrival.GetMovedGkmFloor() ||
+			current.GetMigrationWitnessRevision() != arrival.GetMigrationWitnessRevision() {
+			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the sealed whole arrival changed")
+		}
+		next := cloneEvsRepoObject(current)
+		next.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
+		next.StateMs = request.Now().UnixMilli()
+		next.MigrationId = nil
+		next.MigrationWitnessRevision = 0
+		return next, nil
+	})
+	if ok {
+		request.Reply(nil)
+	}
+}
+
+func (self *EvsEngine) checkWholeGroupFloor(request *EvsRequest, arrival *protocol.EvsRepoObject) bool {
+	ready, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
+	if !self.answerTransition(request, err) {
+		return false
+	}
+	if !ready {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+		return false
+	}
+	return self.answerTransition(request, self.checkWholeMigrationGkmFloor(request, arrival))
+}

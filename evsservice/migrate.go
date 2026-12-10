@@ -86,7 +86,8 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	}
 	merge := sidecar.EvsRepoMergeArrival(repo.GetState())
 	query := request.Http.URL.Query()
-	if (merge && len(body.GetMoved()) == 0) || query.Has("migration") {
+	whole := sidecar.EvsRepoWholeArrival(repo.GetState())
+	if (merge && len(body.GetMoved()) == 0) || whole || query.Has("migration") {
 		values := query["migration"]
 		migrationId, err := sidecar.IdFromBytes(repo.GetMigrationId())
 		if err != nil || len(values) != 1 || values[0] != sidecar.EvsKeyId(migrationId) {
@@ -95,6 +96,11 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 		}
 	}
 	if values := query["prior_witness"]; len(values) != 0 {
+		if len(values) == 1 && values[0] == "open" && query.Has("migration") &&
+			!query.Has("prior_version") && !query.Has("map_stage") && proto.Size(body) == 0 {
+			self.serveOpenWholeMigration(request, repo)
+			return
+		}
 		marker := body.GetMoved()
 		reseed := migrateReseedRequest(body)
 		if len(marker) == 0 && sidecar.EvsSignedIsReseed(reseed.GetStatement()) {
@@ -110,14 +116,14 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	}
 	if len(body.GetMoved()) != 0 {
 		reseed := migrateReseedRequest(body)
-		if proto.Size(reseed) != 0 {
+		if whole || proto.Size(reseed) != 0 {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}
 		self.serveMovedStatement(request, repo, body.GetMoved())
 		return
 	}
-	if repo.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED {
+	if !sidecar.EvsRepoOpenArrival(repo.GetState()) {
 		request.RefuseRepo(repoStateRefusal(repo))
 		return
 	}
@@ -161,7 +167,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 				return
 			}
 		}
-		if (merge || isMap || attempt.reseed.priorWitness != nil) && !self.registerMergeHead(request, attempt.refId) {
+		if (merge || whole || isMap) && !self.registerMergeHead(request, attempt.refId) {
 			attempt.cancel()
 			return
 		}
@@ -188,6 +194,8 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 	}
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+		return read.Object
+	case protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		return read.Object
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		// the destination holds the repo, and no arrival of it: the same-id rule's (§11.12) moves only what the

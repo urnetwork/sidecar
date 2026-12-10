@@ -60,7 +60,8 @@ func repoStateRefusal(object *protocol.EvsRepoObject) *EvsRepoRefusal {
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ keying")
 	case protocol.EvsRepoState_EVS_REPO_DELETED:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, "repo/ deleted")
-	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ arriving")
 	case protocol.EvsRepoState_EVS_REPO_MOVING:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, "repo/ moving")
@@ -229,7 +230,7 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 		object := read.Object
 		sameMigration := bytes.Equal(object.GetMigrationId(), migrationId.Bytes())
 		switch {
-		case object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && sameMigration:
+		case (object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(object.GetState())) && sameMigration:
 			return nil, nil
 		case object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !sameMigration:
 			next := cloneEvsRepoObject(object)

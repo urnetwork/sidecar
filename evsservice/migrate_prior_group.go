@@ -8,9 +8,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Reestablishes a whole move's earlier verified generation floor from the signed forms and exact ladders that
+// Checks a whole move's exact source generation floor against the signed forms and exact ladders that
 // traveled with its authorization log. An ordinary form may follow a moved form, so the newest alone is not enough.
-func (self *EvsEngine) wholeMigrationGkmFloor(request *EvsRequest, arrival *protocol.EvsRepoObject) (uint64, error) {
+func (self *EvsEngine) checkWholeMigrationGkmFloor(request *EvsRequest, arrival *protocol.EvsRepoObject) error {
 	prefix := evsGkmFormPrefix(request.RepoId)
 	var floor uint64
 	var view sidecar.GkmAuthView
@@ -18,46 +18,46 @@ func (self *EvsEngine) wholeMigrationGkmFloor(request *EvsRequest, arrival *prot
 	for after := ""; ; {
 		infos, more, err := request.Cluster.List(request.Ctx, prefix, after, self.settings.ShredListPageCount)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if more && len(infos) == 0 {
-			return 0, sidecar.ErrEvsRepoInvalid
+			return sidecar.ErrEvsRepoInvalid
 		}
 		for _, info := range infos {
 			if !strings.HasPrefix(info.Key, prefix) || info.Key <= after {
-				return 0, sidecar.ErrEvsRepoInvalid
+				return sidecar.ErrEvsRepoInvalid
 			}
 			after = info.Key
 			form, raw, err := evsReadGroupForm(request.Ctx, request.Cluster, request.RepoId, info.Key, self.settings.GenerationRecordMaxByteCount)
 			if err != nil {
-				return 0, err
+				return err
 			}
 			if form == nil {
-				return 0, sidecar.ErrEvsRepoInvalid
+				return sidecar.ErrEvsRepoInvalid
 			}
 			if len(form.GetMoved()) == 0 {
 				continue
 			}
 			if view == nil {
 				if self.deps.GateViews == nil {
-					return 0, sidecar.ErrEvsNoConfig
+					return sidecar.ErrEvsNoConfig
 				}
 				var answer EvsAuthAnswer
 				view, answer = self.deps.GateViews.View(networkIdOf(request.Principal))
 				if answer != EvsAuthAllowed || view == nil {
-					return 0, sidecar.ErrEvsNoConfig
+					return sidecar.ErrEvsNoConfig
 				}
 			}
 			verified, move, err := sidecar.GkmVerifyMovedGroupForm(view, request.RepoId, raw)
 			if err != nil || bytes.Equal(move.MigrationId.Bytes(), arrival.GetMigrationId()) {
-				return 0, notReady
+				return notReady
 			}
 			generation, err := self.checkMovedGenerationLadder(request, verified)
 			if err != nil {
-				return 0, err
+				return err
 			}
 			if generation == 0 {
-				return 0, notReady
+				return notReady
 			}
 			floor = max(floor, generation)
 		}
@@ -65,8 +65,8 @@ func (self *EvsEngine) wholeMigrationGkmFloor(request *EvsRequest, arrival *prot
 			break
 		}
 	}
-	if floor < arrival.GetMovedGkmFloor() {
-		return 0, notReady
+	if floor != arrival.GetMovedGkmFloor() {
+		return notReady
 	}
-	return floor, nil
+	return nil
 }

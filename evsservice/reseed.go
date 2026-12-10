@@ -692,7 +692,7 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 		if view.InstanceFormat < repo.GetFormat() {
 			return newEvsCheckRefusal(EvsCheckReasonRepoFormat, fmt.Sprintf("a repo of format %d at an instance of format %d", repo.GetFormat(), view.InstanceFormat))
 		}
-		if repo.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && (self.reseed.pathMap != nil || self.reseed.priorWitness != nil) {
+		if repo.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && self.reseed.pathMap != nil {
 			closed, err := migrationPathMapClosed(self.ctx, self.cluster, self.repoId, arrival)
 			if err != nil || closed {
 				return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "the arrival is closing its witnessed replay")
@@ -716,7 +716,7 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 // Whether the fresh repo read still names the arrival that admitted this replay.
 func sameOpenArrival(repo *protocol.EvsRepoObject, arrival *protocol.EvsRepoObject) bool {
 	state := repo.GetState()
-	return (state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING) &&
+	return sidecar.EvsRepoOpenArrival(state) &&
 		state == arrival.GetState() && bytes.Equal(repo.GetMigrationId(), arrival.GetMigrationId()) &&
 		bytes.Equal(repo.GetMigrationSourceGenesis(), arrival.GetMigrationSourceGenesis())
 }

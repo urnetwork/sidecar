@@ -263,6 +263,10 @@ const (
 	BarrierReseedStatementPutAfter  = "evs.reseed.statement_put.after"
 	// A cross-log witness replacement after its repo/ reservation, keyed by <repo>:<ref>.
 	BarrierMigrateWitnessPutBefore = "evs.migrate.witness_put.before"
+	// A whole arrival registered a witness but has yet to publish it to the private verified listing, keyed by repo.
+	BarrierWholeWitnessRegistered = "evs.migrate.whole_witness.registered"
+	// A whole arrival completed its preliminary checks and is about to seal the registration revision, keyed by repo.
+	BarrierWholeWitnessBeforeSeal = "evs.migrate.whole_witness.before_seal"
 	// Around a part call's EVS_BATCH_RESEED record of a re-seeded push in parts (QD-818, QD-836), keyed by <repo>:<ref>,
 	// after its 5a read of the head: a call held here writes a record no seal names yet, and a seal of the push that
 	// commits meanwhile leaves it for evacuation.

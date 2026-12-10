@@ -3,6 +3,7 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -57,7 +58,7 @@ func (self *EvsEngine) migrationPriorWitness(view sidecar.GkmAuthView, repoId si
 
 // Records a witness privately before copying its history, or counts it as arrived after its original chain verifies.
 func (self *EvsEngine) servePriorMigrationWitness(request *EvsRequest, arrival *protocol.EvsRepoObject, raw []byte, phase string) {
-	if arrival.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+	if !sidecar.EvsRepoWholeArrival(arrival.GetState()) ||
 		(phase != "stage" && phase != "verify") || len(raw) == 0 || self.settings.ReseedStatementMaxByteCount < len(raw) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
@@ -73,44 +74,25 @@ func (self *EvsEngine) servePriorMigrationWitness(request *EvsRequest, arrival *
 	}
 	request.Note("migrate_prior_witness")
 	request.NoteRefIds(witness.refId)
-	if phase == "stage" && !self.registerMergeHead(request, witness.refId) {
+	arrival, ok = self.finishWholeWitnessRegistration(request, arrival)
+	if !ok {
 		return
 	}
-	// Registration precedes the fresh checks, so a replay that observed the arrival open can only write an
-	// already registered head. Staging itself has no visibility, even if this create arrives after the close.
-	held, err := self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
+	staged, err := self.readPriorMigrationWitness(request, view, arrival, witness.refId)
 	if !self.answerTransition(request, err) {
 		return
 	}
-	closed, err := migrationPathMapClosed(request.Ctx, request.Cluster, request.RepoId, arrival)
-	if !self.answerTransition(request, err) {
+	if staged != nil && !bytes.Equal(staged.signed, witness.signed) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 		return
 	}
-	if closed {
-		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
-		return
+	if phase == "stage" && staged == nil {
+		if !self.registerWholeWitness(request, arrival, witness) {
+			return
+		}
 	}
-	if !sameOpenArrival(held.Object, arrival) {
-		request.RefuseRepo(repoStateRefusal(held.Object))
-		return
-	}
-	key := priorMigrationWitnessPrefix(request.RepoId, arrival) + sidecar.EvsKeyId(witness.refId)
-	if phase == "stage" {
-		err := self.recordVerifiedMigrationPathMap(request, request.Cluster, key, raw)
-		if errors.Is(err, sidecar.ErrBlobImmutableMismatch) {
-			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
-			return
-		}
-		if err != nil {
-			migrationPathMapWriteFailed(request, err)
-			return
-		}
-	} else {
-		staged, err := self.readPriorMigrationWitness(request, view, arrival, witness.refId)
-		if !self.answerTransition(request, err) {
-			return
-		}
-		if staged == nil || !bytes.Equal(staged.signed, witness.signed) {
+	if phase == "verify" {
+		if staged == nil {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
 			return
 		}
@@ -120,6 +102,87 @@ func (self *EvsEngine) servePriorMigrationWitness(request *EvsRequest, arrival *
 		}
 	}
 	request.Reply(&protocol.EvsPushReply{Version: witness.version})
+}
+
+// The candidate stays private until the repo CAS registers its exact ref and bytes. A late upload that loses
+// that CAS cannot introduce a witness into the sealed intake.
+func (self *EvsEngine) registerWholeWitness(request *EvsRequest, arrival *protocol.EvsRepoObject, witness *migrationPriorWitness) bool {
+	if arrival.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+		request.RefuseRepo(repoStateRefusal(arrival))
+		return false
+	}
+	if !self.registerMergeHead(request, witness.refId) {
+		return false
+	}
+	sum := sha256.Sum256(witness.signed)
+	update := append(witness.refId.Bytes(), sum[:]...)
+	key := migrationPathMapRoot(request.RepoId, arrival) + "offered/" + hex.EncodeToString(update)
+	if err := self.recordVerifiedMigrationPathMap(request, request.Cluster, key, witness.signed); err != nil {
+		return migrationPathMapWriteFailed(request, err)
+	}
+	registered, ok := self.changeWholeArrival(request, arrival, false, func(current *protocol.EvsRepoObject) (*protocol.EvsRepoObject, error) {
+		if current.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+			return nil, repoStateRefusal(current)
+		}
+		if len(current.GetMigrationWitnessUpdate()) != 0 {
+			return nil, ErrEvsRepoBusy
+		}
+		next := cloneEvsRepoObject(current)
+		next.MigrationWitnessRevision++
+		next.MigrationWitnessUpdate = update
+		return next, nil
+	})
+	if !ok {
+		return false
+	}
+	testHookBarrier(BarrierWholeWitnessRegistered, barrierRepoKey(request.RepoId))
+	_, ok = self.finishWholeWitnessRegistration(request, registered)
+	return ok
+}
+
+// Finishes the registered immutable write, including after the mover or an earlier helper stopped. A delayed
+// helper can only offer the same bytes to the same key and cannot settle a later registration.
+func (self *EvsEngine) finishWholeWitnessRegistration(request *EvsRequest, arrival *protocol.EvsRepoObject) (*protocol.EvsRepoObject, bool) {
+	update := arrival.GetMigrationWitnessUpdate()
+	if len(update) == 0 {
+		return arrival, true
+	}
+	refId := sidecar.Id(update[:len(sidecar.Id{})])
+	key := migrationPathMapRoot(request.RepoId, arrival) + "offered/" + hex.EncodeToString(update)
+	object, err := request.Cluster.Get(request.Ctx, key)
+	if !self.answerTransition(request, err) {
+		return nil, false
+	}
+	raw, err := readAllLimited(object, int64(self.settings.ReseedStatementMaxByteCount))
+	object.Body.Close()
+	if err != nil {
+		request.Unavailable(nil)
+		return nil, false
+	}
+	sum := sha256.Sum256(raw)
+	if !bytes.Equal(sum[:], update[len(sidecar.Id{}):]) {
+		request.Unavailable(nil)
+		return nil, false
+	}
+	key = priorMigrationWitnessPrefix(request.RepoId, arrival) + sidecar.EvsKeyId(refId)
+	err = self.recordVerifiedMigrationPathMap(request, request.Cluster, key, raw)
+	if err != nil && !errors.Is(err, sidecar.ErrBlobImmutableMismatch) {
+		return nil, migrationPathMapWriteFailed(request, err)
+	}
+	settled, ok := self.changeWholeArrival(request, arrival, false, func(current *protocol.EvsRepoObject) (*protocol.EvsRepoObject, error) {
+		if current.GetMigrationWitnessRevision() != arrival.GetMigrationWitnessRevision() ||
+			!bytes.Equal(current.GetMigrationWitnessUpdate(), update) {
+			return nil, nil
+		}
+		next := cloneEvsRepoObject(current)
+		next.MigrationWitnessUpdate = nil
+		return next, nil
+	})
+	if ok && err != nil {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+		return nil, false
+	}
+	return settled, ok
 }
 
 func (self *EvsEngine) priorWitnessView(request *EvsRequest) (sidecar.GkmAuthView, bool) {
@@ -163,7 +226,7 @@ func (self *EvsEngine) priorMigrationReplay(request *EvsRequest, view sidecar.Gk
 		return nil, 0, true
 	}
 	version, err := strconv.ParseUint(query.Get("prior_version"), 10, 64)
-	if err != nil || len(values) != 1 || version == 0 || arrival.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+	if err != nil || len(values) != 1 || version == 0 || arrival.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING ||
 		!query.Has("migration") {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return nil, 0, false

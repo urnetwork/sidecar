@@ -154,13 +154,15 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	case protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
 		self.serveActivateMerge(request, read.Object)
 		return
+	case protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
+		self.serveActivateWholeMigration(request, read.Object)
+		return
 	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ARRIVING:
 	default:
 		request.RefuseRepo(repoStateRefusal(read.Object))
 		return
 	}
 	arrival := read.Object
-	var carriedFloor uint64
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
 		ready, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
 		if !self.answerTransition(request, err) {
@@ -171,10 +173,6 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 			return
 		}
 		if !self.completeOrdinaryArrivalReplay(request, arrival) {
-			return
-		}
-		carriedFloor, err = self.wholeMigrationGkmFloor(request, arrival)
-		if !self.answerTransition(request, err) {
 			return
 		}
 	}
@@ -194,14 +192,13 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	decide := decideActivate(groupReady, request.Now())
 	_, err = transitionRepo(grant.Context(), request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
 		func(ctx context.Context, objectByteCount int) context.Context { return ctx }, func(current *EvsRepoRead) (*protocol.EvsRepoObject, error) {
-			if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && current.Object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE && !sameOpenArrival(current.Object, arrival) {
+			state := current.Object.GetState()
+			if state != protocol.EvsRepoState_EVS_REPO_ACTIVE &&
+				(state == protocol.EvsRepoState_EVS_REPO_ARRIVING || arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING) &&
+				!sameOpenArrival(current.Object, arrival) {
 				return nil, repoStateRefusal(current.Object)
 			}
-			next, err := decide(current)
-			if next != nil && arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
-				next.MovedGkmFloor = carriedFloor
-			}
-			return next, err
+			return decide(current)
 		})
 	if !self.answerTransition(request, err) {
 		return

@@ -922,6 +922,8 @@ const (
 	// phases 1 to 6 and this kept as its tombstone for the store's life
 	EvsRepoState_EVS_REPO_MERGE_ARRIVING EvsRepoState = 9  // a cross-log copy may stage history whose source authorization is not judged here
 	EvsRepoState_EVS_REPO_MERGE_SEALED   EvsRepoState = 10 // that copy is closed to new history while activation fences and verifies its refs
+	EvsRepoState_EVS_REPO_WHOLE_ARRIVING EvsRepoState = 11 // a whole move carrying older signed witnesses and the source's verified group floor
+	EvsRepoState_EVS_REPO_WHOLE_SEALED   EvsRepoState = 12 // the whole arrival's registered witnesses and replay are closed to writes
 )
 
 // Enum value maps for EvsRepoState.
@@ -938,6 +940,8 @@ var (
 		8:  "EVS_REPO_MOVED",
 		9:  "EVS_REPO_MERGE_ARRIVING",
 		10: "EVS_REPO_MERGE_SEALED",
+		11: "EVS_REPO_WHOLE_ARRIVING",
+		12: "EVS_REPO_WHOLE_SEALED",
 	}
 	EvsRepoState_value = map[string]int32{
 		"EVS_REPO_STATE_UNSPECIFIED": 0,
@@ -951,6 +955,8 @@ var (
 		"EVS_REPO_MOVED":             8,
 		"EVS_REPO_MERGE_ARRIVING":    9,
 		"EVS_REPO_MERGE_SEALED":      10,
+		"EVS_REPO_WHOLE_ARRIVING":    11,
+		"EVS_REPO_WHOLE_SEALED":      12,
 	}
 )
 
@@ -4176,12 +4182,13 @@ type EvsRepoObject struct {
 	// changed; a repo/ without one reads as held, so nothing is deleted
 	MigrationId []byte `protobuf:"bytes,11,opt,name=migration_id,json=migrationId,proto3" json:"migration_id,omitempty"` // arriving, moving and moved: the migration's identity, 16 random bytes, which a
 	// move back up turns arriving again by If-Match (QD-1559)
-	MovedTo                EvsStoreMode `protobuf:"varint,12,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"`           // moved: the destination's mode, which every route's 409 MOVED names
-	MigrationSourceGenesis []byte       `protobuf:"bytes,13,opt,name=migration_source_genesis,json=migrationSourceGenesis,proto3" json:"migration_source_genesis,omitempty"` // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
-	MigrationWitnessUpdate []byte       `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"` // hidden arrival only: ref id, replacement witness SHA-256, and prior witness ETag
-	MovedGkmFloor          uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                           // a merge's last carried generation; later writes must name a higher one
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	MovedTo                  EvsStoreMode `protobuf:"varint,12,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"`                  // moved: the destination's mode, which every route's 409 MOVED names
+	MigrationSourceGenesis   []byte       `protobuf:"bytes,13,opt,name=migration_source_genesis,json=migrationSourceGenesis,proto3" json:"migration_source_genesis,omitempty"`        // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
+	MigrationWitnessUpdate   []byte       `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"`        // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
+	MovedGkmFloor            uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                                  // the last carried generation; a hidden whole arrival expects the source's floor
+	MigrationWitnessRevision uint64       `protobuf:"varint,16,opt,name=migration_witness_revision,json=migrationWitnessRevision,proto3" json:"migration_witness_revision,omitempty"` // changes on each whole arrival registration; zero outside whole arrival
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *EvsRepoObject) Reset() {
@@ -4315,6 +4322,13 @@ func (x *EvsRepoObject) GetMigrationWitnessUpdate() []byte {
 func (x *EvsRepoObject) GetMovedGkmFloor() uint64 {
 	if x != nil {
 		return x.MovedGkmFloor
+	}
+	return 0
+}
+
+func (x *EvsRepoObject) GetMigrationWitnessRevision() uint64 {
+	if x != nil {
+		return x.MigrationWitnessRevision
 	}
 	return 0
 }
@@ -8968,7 +8982,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x06ref_id\x18\x01 \x01(\fR\x05refId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x14\n" +
 	"\x05chain\x18\x03 \x01(\fR\x05chain\x12\x17\n" +
-	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\xea\x04\n" +
+	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\xa8\x05\n" +
 	"\rEvsRepoObject\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.urnetwork.sidecar.RepoKindR\x04kind\x12&\n" +
@@ -8988,7 +9002,8 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\bmoved_to\x18\f \x01(\x0e2\x1f.urnetwork.sidecar.EvsStoreModeR\amovedTo\x128\n" +
 	"\x18migration_source_genesis\x18\r \x01(\fR\x16migrationSourceGenesis\x128\n" +
 	"\x18migration_witness_update\x18\x0e \x01(\fR\x16migrationWitnessUpdate\x12&\n" +
-	"\x0fmoved_gkm_floor\x18\x0f \x01(\x04R\rmovedGkmFloor\"_\n" +
+	"\x0fmoved_gkm_floor\x18\x0f \x01(\x04R\rmovedGkmFloor\x12<\n" +
+	"\x1amigration_witness_revision\x18\x10 \x01(\x04R\x18migrationWitnessRevision\"_\n" +
 	"\x10EvsRepoPlacement\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12,\n" +
@@ -9492,7 +9507,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x1fEVS_NEW_OBJECT_KIND_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16EVS_NEW_OBJECT_SEGMENT\x10\x01\x12!\n" +
 	"\x1dEVS_NEW_OBJECT_STAGED_SEGMENT\x10\x02\x12\x17\n" +
-	"\x13EVS_NEW_OBJECT_SLOT\x10\x03*\x95\x02\n" +
+	"\x13EVS_NEW_OBJECT_SLOT\x10\x03*\xcd\x02\n" +
 	"\fEvsRepoState\x12\x1e\n" +
 	"\x1aEVS_REPO_STATE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fEVS_REPO_KEYING\x10\x01\x12\x13\n" +
@@ -9505,7 +9520,9 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x0eEVS_REPO_MOVED\x10\b\x12\x1b\n" +
 	"\x17EVS_REPO_MERGE_ARRIVING\x10\t\x12\x19\n" +
 	"\x15EVS_REPO_MERGE_SEALED\x10\n" +
-	"*q\n" +
+	"\x12\x1b\n" +
+	"\x17EVS_REPO_WHOLE_ARRIVING\x10\v\x12\x19\n" +
+	"\x15EVS_REPO_WHOLE_SEALED\x10\f*q\n" +
 	"\fEvsStoreMode\x12\x1e\n" +
 	"\x1aEVS_STORE_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10EVS_STORE_HOSTED\x10\x01\x12\x15\n" +

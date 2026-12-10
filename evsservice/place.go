@@ -311,7 +311,8 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 				bytes.Equal(held.GetMigrationSourceGenesis(), sourceGenesis)
 			return same, true, nil
 		}
-		if same && migration && (held.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
+		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(held.GetState())
+		if same && migration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
 			// leaves to the migration engine (§11.12's same-id row), never this place row
@@ -320,7 +321,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 			if err != nil {
 				return false, true, err
 			}
-			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(arrived.Object.GetState())
 		}
 		return same, true, nil
 	}

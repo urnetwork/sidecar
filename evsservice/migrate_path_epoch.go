@@ -95,7 +95,7 @@ func (self *EvsEngine) stageMigrationPathMapPart(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
-	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED {
+	if !sidecar.EvsRepoOpenArrival(arrival.GetState()) {
 		request.RefuseRepo(repoStateRefusal(arrival))
 		return
 	}
@@ -481,7 +481,7 @@ func (self *EvsEngine) completeFencedMigrationPathMap(request *EvsRequest, view 
 		}
 	}
 	moved := sidecar.EvsRepoMergeArrival(arrival.GetState())
-	if !moved {
+	if sidecar.EvsRepoWholeArrival(arrival.GetState()) {
 		prior, err := self.readPriorMigrationWitness(request, view, arrival, refId)
 		if err != nil {
 			return err
@@ -516,14 +516,12 @@ func migrationPathMapClosed(ctx context.Context, cluster sidecar.BlobCluster, re
 // Whole moves preserve older witnesses and close their witnessed and map replay before activation. Writers handling
 // either register their refs before checking the close in step 5. Fencing settles their in-flight head CASes.
 func (self *EvsEngine) completeOrdinaryArrivalReplay(request *EvsRequest, arrival *protocol.EvsRepoObject) bool {
-	if !self.checkPriorMigrationWitnesses(request, arrival, false) {
-		return false
-	}
+	whole := arrival.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED
 	key := migrationPathMapClosedKey(request.RepoId, arrival)
 	if err := self.recordVerifiedMigrationPathMap(request, request.Cluster, key, []byte{1}); err != nil {
 		return migrationPathMapWriteFailed(request, err)
 	}
-	if !self.checkPriorMigrationWitnesses(request, arrival, true) {
+	if whole && !self.checkPriorMigrationWitnesses(request, arrival, true) {
 		return false
 	}
 	prefix := HeadRepoPrefix(request.RepoId)
@@ -548,14 +546,14 @@ func (self *EvsEngine) completeOrdinaryArrivalReplay(request *EvsRequest, arriva
 				request.Unavailable(nil)
 				return false
 			}
-			if len(candidates) == 0 {
+			if len(candidates) == 0 && !whole {
 				continue
 			}
 			head, ok := self.mergeBoundaryHead(request, refId, true)
 			if !ok {
 				return false
 			}
-			if head.Version() != 0 && !self.completeFencedMigrationPathMaps(request, nil, arrival, refId, head) {
+			if len(candidates) != 0 && head.Version() != 0 && !self.completeFencedMigrationPathMaps(request, nil, arrival, refId, head) {
 				return false
 			}
 		}

@@ -137,6 +137,7 @@ func TestEvsEnumNumbersStable(t *testing.T) {
 				// a migration's three, as the storage plan numbers them (storage-plan-wire-numbers)
 				"EVS_REPO_ARRIVING": 6, "EVS_REPO_MOVING": 7, "EVS_REPO_MOVED": 8,
 				"EVS_REPO_MERGE_ARRIVING": 9, "EVS_REPO_MERGE_SEALED": 10,
+				"EVS_REPO_WHOLE_ARRIVING": 11, "EVS_REPO_WHOLE_SEALED": 12,
 			},
 		},
 		{

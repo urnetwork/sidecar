@@ -163,6 +163,9 @@ func (self *GenerationRecords) verifyMovedGeneration(ctx context.Context, cluste
 	if err != nil {
 		return nil, err
 	}
+	if sidecar.EvsRepoWholeArrival(repo.GetState()) {
+		return nil, sidecar.ErrGkmAuthentication
+	}
 	if sidecar.EvsRepoMergeArrival(repo.GetState()) {
 		if !bytes.Equal(repo.GetMigrationId(), form.Moved.MigrationId.Bytes()) ||
 			!bytes.Equal(repo.GetMigrationSourceGenesis(), form.Moved.SourceGenesis[:]) {

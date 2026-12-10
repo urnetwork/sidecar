@@ -55,6 +55,8 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 		return &protocol.EvsMigrateRequest{Moved: raw}
 	}
 	stage := path + "&prior_witness=stage"
+	requireRefusal(t, world.call(world.token, http.MethodPost, stage, witness(original)), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	world.bindWhole(path, 1)
 	requireRefusal(t, world.call(world.token, http.MethodPost, stage, witness(offLine)), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	requireRefusal(t, world.call(world.token, http.MethodPost, path+"&prior_version=1", first), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
 	world.requireCommitted(world.call(world.token, http.MethodPost, stage, witness(original)), 1)
@@ -118,9 +120,48 @@ func TestMigratePriorWitnessKeepsTheLegacyRecoveryMarker(t *testing.T) {
 	marker := &protocol.EvsMigrateRequest{Statement: raw}
 	token := fixture.token(fixture.adminId, "admin")
 	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId) + "&prior_witness="
+	if response := fixture.call(token, http.MethodPost, path+"open&source_gkm_floor=0", &protocol.EvsMigrateRequest{}); response.Code != http.StatusOK {
+		t.Fatalf("bind legacy recovery marker: %d", response.Code)
+	}
 	fixture.requireCommitted(fixture.call(token, http.MethodPost, path+"stage", marker), 1)
 	fixture.requireCommitted(fixture.call(token, http.MethodPost, path+"verify", marker), 1)
 	if held := fixture.engine.readReseedStatement(fixture.ctx, fixture.cluster, check.repoId, check.refId); !bytes.Equal(held, raw) {
 		t.Fatal("the recovery marker's signed bytes changed")
+	}
+}
+
+func (self *mergeArrivalFixture) bindWhole(path string, floor uint64) {
+	self.t.Helper()
+	response := self.call(self.token, http.MethodPost, path+"&prior_witness=open&source_gkm_floor="+strconv.FormatUint(floor, 10),
+		&protocol.EvsMigrateRequest{})
+	if response.Code != http.StatusOK {
+		self.t.Fatalf("bind the source's exact floor: %d", response.Code)
+	}
+	repo := self.repoObject()
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || repo.GetMovedGkmFloor() != floor {
+		self.t.Fatalf("the whole arrival did not retain its expected floor: %v", repo)
+	}
+	// Merge-era readers reject every persisted state after MERGE_SEALED. They cannot interpret a whole
+	// arrival as legacy ARRIVING, even though its protobuf field numbers are unchanged.
+	if repo.GetState() <= protocol.EvsRepoState_EVS_REPO_MERGE_SEALED {
+		self.t.Fatal("the durable whole-arrival state was visible to a merge-era reader")
+	}
+}
+
+func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
+	for _, wrong := range []uint64{0, 2} {
+		t.Run(strconv.FormatUint(wrong, 10), func(t *testing.T) {
+			world := newMergeArrivalFixture(t)
+			world.migrationId = testId("same-lineage move")
+			world.arriving()
+			path := "/migrate?migration=" + sidecar.EvsKeyId(world.migrationId)
+			world.bindWhole(path, wrong)
+			response := world.call(world.token, http.MethodPost, path+"&prior_witness=open&source_gkm_floor=1", &protocol.EvsMigrateRequest{})
+			requireRefusal(t, response, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+			requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+			if world.repoObject().GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+				t.Fatal("an unchecked source floor left the hidden arrival")
+			}
+		})
 	}
 }

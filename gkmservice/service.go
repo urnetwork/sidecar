@@ -707,7 +707,7 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
 			state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
 	case gkmRepoStateArriving:
-		allowed = state == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		allowed = state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
 	}
 	if !allowed {
 		self.Forbidden()

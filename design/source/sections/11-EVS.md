@@ -3381,7 +3381,12 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           boundary as moved from that store; a merged record-class singleton, a member's vault, takes its source's
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
-          row; RECORD.md section 4.1); a whole move needs none, its pins lying in the log it carries (D-EVS-82)
+          row; RECORD.md section 4.1). A whole move signs no new EvsMoved (D-EVS-82). It preserves a prior witness
+          byte for byte and verifies its original signed pin and exact C_v on the continuing history. A whole
+          arrival carrying prior witnesses or a GKM floor stays hidden in its own repo state, which earlier
+          builds refuse. Its source floor comes from the frozen source repo and must equal the floor its copied
+          signed GroupForms and ladders prove. Activation seals one registration revision, then fences and
+          rechecks the registered histories before publishing their original witnesses and opening the repo.
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no

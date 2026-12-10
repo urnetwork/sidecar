@@ -60,6 +60,9 @@ const EvsRepoObjectMaxByteCount = 4 * 1024
 // How many bytes of a previous witness ETag a cross-log arrival holds.
 const EvsMergeWitnessEtagMaxByteCount = 256
 
+// A whole arrival's pending witness registration binds its ref and immutable candidate hash.
+const EvsWholeWitnessUpdateByteCount = len(Id{}) + sha256.Size
+
 var (
 	// No repo/ object: a placed repo whose create has not written it yet, or a key never created.
 	ErrEvsRepoNotFound = errors.New("evs repo not found")
@@ -102,7 +105,7 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	if !EvsRepoKindKnown(object.GetKind()) {
 		return nil, fmt.Errorf("%w: kind %d", ErrEvsRepoInvalid, object.GetKind())
 	}
-	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_MERGE_SEALED < object.GetState() {
+	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED < object.GetState() {
 		return nil, fmt.Errorf("%w: state %d", ErrEvsRepoInvalid, object.GetState())
 	}
 	if object.GetFormat() != EvsRepoFormat1 && object.GetFormat() != EvsRepoFormat2 {
@@ -125,7 +128,19 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	if object.GetMovedTo() < protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || protocol.EvsStoreMode_EVS_STORE_ISLAND < object.GetMovedTo() {
 		return nil, fmt.Errorf("%w: a destination mode %d", ErrEvsRepoInvalid, object.GetMovedTo())
 	}
-	if EvsRepoMergeArrival(object.GetState()) {
+	state := object.GetState()
+	updateSize := len(object.GetMigrationWitnessUpdate())
+	if EvsRepoWholeArrival(state) {
+		migrationId, err := IdFromBytes(object.GetMigrationId())
+		if err != nil || migrationId == (Id{}) || len(object.GetMigrationSourceGenesis()) != 0 ||
+			object.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || len(object.GetDeletionId()) != 0 ||
+			len(object.GetStateSigner()) != 0 || (updateSize != 0 && (state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING ||
+			updateSize != EvsWholeWitnessUpdateByteCount || object.GetMigrationWitnessRevision() == 0)) {
+			return nil, fmt.Errorf("%w: an invalid whole arrival", ErrEvsRepoInvalid)
+		}
+	} else if object.GetMigrationWitnessRevision() != 0 {
+		return nil, fmt.Errorf("%w: a witness registration revision outside a whole arrival", ErrEvsRepoInvalid)
+	} else if EvsRepoMergeArrival(state) {
 		migrationId, err := IdFromBytes(object.GetMigrationId())
 		if len(object.GetMigrationSourceGenesis()) != sha256.Size || err != nil || migrationId == (Id{}) ||
 			object.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED ||
@@ -133,12 +148,11 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 			return nil, fmt.Errorf("%w: an invalid cross-log arrival", ErrEvsRepoInvalid)
 		}
 		const updatePrefixByteCount = len(Id{}) + sha256.Size
-		updateSize := len(object.GetMigrationWitnessUpdate())
 		if updateSize != 0 && (updateSize <= updatePrefixByteCount || updateSize > updatePrefixByteCount+EvsMergeWitnessEtagMaxByteCount) {
 			return nil, fmt.Errorf("%w: an invalid cross-log witness update", ErrEvsRepoInvalid)
 		}
-	} else if len(object.GetMigrationSourceGenesis()) != 0 || len(object.GetMigrationWitnessUpdate()) != 0 {
-		return nil, fmt.Errorf("%w: merge metadata outside a cross-log arrival", ErrEvsRepoInvalid)
+	} else if len(object.GetMigrationSourceGenesis()) != 0 || updateSize != 0 {
+		return nil, fmt.Errorf("%w: witness metadata outside a hidden arrival", ErrEvsRepoInvalid)
 	}
 	return object, nil
 }
@@ -146,6 +160,17 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 // Whether a repo is a hidden cross-log arrival, before or after closing it to replay.
 func EvsRepoMergeArrival(state protocol.EvsRepoState) bool {
 	return state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED
+}
+
+// Whether a whole move can hold unjudged history from one of the continuing log's earlier merges.
+func EvsRepoWholeArrival(state protocol.EvsRepoState) bool {
+	return state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED
+}
+
+// Whether migration replay may still write history in this repo state.
+func EvsRepoOpenArrival(state protocol.EvsRepoState) bool {
+	return state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING ||
+		state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
 }
 
 // repo/'s bytes for object, deterministic, held to ParseEvsRepoObject's shape.
@@ -180,9 +205,10 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		return refuse("format %d after %d", next.GetFormat(), prior.GetFormat())
 	}
 	from, to := prior.GetState(), next.GetState()
-	activation := to == protocol.EvsRepoState_EVS_REPO_ACTIVE &&
-		(from == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED || from == protocol.EvsRepoState_EVS_REPO_ARRIVING)
-	if prior.GetMovedGkmFloor() != next.GetMovedGkmFloor() && (!activation || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
+	mergeActivation := from == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE
+	bindWholeFloor := from == protocol.EvsRepoState_EVS_REPO_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+	if prior.GetMovedGkmFloor() != next.GetMovedGkmFloor() &&
+		((!mergeActivation && !bindWholeFloor) || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
 		return refuse("a change of the moved generation floor")
 	}
 	deletionFields := func() error {
@@ -195,7 +221,8 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 				return refuse("%s naming a migration", to)
 			}
 		case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED,
-			protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+			protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+			protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 			if len(next.GetDeletionId()) != 0 || len(next.GetStateSigner()) != 0 {
 				return refuse("%s naming a deletion", to)
 			}
@@ -224,12 +251,24 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		}
 		heldUpdate, nextUpdate := prior.GetMigrationWitnessUpdate(), next.GetMigrationWitnessUpdate()
 		if len(heldUpdate) != 0 && len(nextUpdate) != 0 && !bytes.Equal(heldUpdate, nextUpdate) {
-			return refuse("an unsettled cross-log witness update")
+			return refuse("an unsettled witness update")
+		}
+		if EvsRepoWholeArrival(from) {
+			revision := prior.GetMigrationWitnessRevision()
+			if len(heldUpdate) == 0 && len(nextUpdate) != 0 {
+				revision++
+				if revision == 0 {
+					return refuse("a wrapped witness registration revision")
+				}
+			}
+			if next.GetMigrationWitnessRevision() != revision {
+				return refuse("another witness registration revision")
+			}
 		}
 		return nil
 	}
 	if len(prior.GetMigrationWitnessUpdate()) != 0 || len(next.GetMigrationWitnessUpdate()) != 0 {
-		return refuse("a state change during a cross-log witness update")
+		return refuse("a state change during a witness update")
 	}
 	if err := deletionFields(); err != nil {
 		return err
@@ -245,6 +284,19 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			return refuse("a shred finishing another deletion")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
+	case bindWholeFloor:
+		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || next.GetMigrationWitnessRevision() != 0 {
+			return refuse("a source floor naming another arrival")
+		}
+	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
+		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) ||
+			prior.GetMigrationWitnessRevision() != next.GetMigrationWitnessRevision() {
+			return refuse("a seal naming another whole arrival or registration")
+		}
+	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
+		if next.GetMigrationWitnessRevision() != 0 {
+			return refuse("an active repo carrying a whole-arrival revision")
+		}
 	case from == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
 		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) ||
 			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) {
