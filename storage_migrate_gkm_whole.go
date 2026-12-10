@@ -304,9 +304,19 @@ func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) Stor
 	}
 }
 
-// Binds a destination arrival to the exact group floor read from the verified, frozen source snapshot. The whole
-// mover calls this after checking the snapshot against its stopped log and before it sends any carried group objects.
-// Repos with no prior witnesses and floor zero continue through the healthy ordinary arrival path.
+// Reserves a fresh destination for a whole move before any ordinary arrival route can
+// write to it. The driver persists this choice before the request and binds the frozen source before copying.
+func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) error {
+	if migrationId == (Id{}) {
+		return ErrStorageMigrationState
+	}
+	call := evsPlaceCall(self.repoId)
+	call.path += "?migration=whole-" + evsUrlId(migrationId)
+	return self.callLifecycle(ctx, call)
+}
+
+// Ties the destination arrival to the exact group floor and form inventory read from
+// the verified, frozen source. An ordinary arrival can verify a zero floor for a legacy repo with no witnesses.
 func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId Id, snapshot StorageExportSource) error {
 	if snapshot == nil {
 		return ErrStorageMigrationIncomplete
@@ -339,33 +349,32 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 	}
 	if noPrior {
 		path += "&no_prior=1"
-	} else {
-		prefix := "gkm/repo/" + EvsKeyId(self.repoId) + "/"
-		forms := NewGkmWholeFormsInventory(self.repoId)
-		pageCount := DefaultStorageExportSettings().PageCount
-		for after := ""; ; {
-			objects, next, more, err := snapshot.List(ctx, prefix, after, pageCount)
-			if err != nil {
-				return err
-			}
-			for _, object := range objects {
-				if object == nil || len(object.Sha256) != sha256.Size {
-					return ErrStorageMigrateMismatch
-				}
-				if err := forms.Add(object.Key, [sha256.Size]byte(object.Sha256)); err != nil {
-					return err
-				}
-			}
-			if !more {
-				break
-			}
-			if next <= after {
+	}
+	prefix := "gkm/repo/" + EvsKeyId(self.repoId) + "/"
+	forms := NewGkmWholeFormsInventory(self.repoId)
+	pageCount := DefaultStorageExportSettings().PageCount
+	for after := ""; ; {
+		objects, next, more, err := snapshot.List(ctx, prefix, after, pageCount)
+		if err != nil {
+			return err
+		}
+		for _, object := range objects {
+			if object == nil || len(object.Sha256) != sha256.Size {
 				return ErrStorageMigrateMismatch
 			}
-			after = next
+			if err := forms.Add(object.Key, [sha256.Size]byte(object.Sha256)); err != nil {
+				return err
+			}
 		}
-		path += "&source_group_forms=" + hex.EncodeToString(forms.Bytes())
+		if !more {
+			break
+		}
+		if next <= after {
+			return ErrStorageMigrateMismatch
+		}
+		after = next
 	}
+	path += "&source_group_forms=" + hex.EncodeToString(forms.Bytes())
 	return self.callLifecycle(ctx, &evsCall{
 		route: "POST /evs/v1/repos/{repo_id}/migrate", method: http.MethodPost,
 		path:   path,
@@ -373,6 +382,7 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 	})
 }
 
+// Reads the exact source repo and requires the named migration's stopped state.
 func storageFrozenWholeRepo(ctx context.Context, snapshot StorageExportSource, migrationId Id, repoId Id) (*protocol.EvsRepoObject, error) {
 	object, err := snapshot.Stat(ctx, EvsRepoObjectKey(repoId))
 	if err != nil {

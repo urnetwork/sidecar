@@ -922,7 +922,7 @@ const (
 	// phases 1 to 6 and this kept as its tombstone for the store's life
 	EvsRepoState_EVS_REPO_MERGE_ARRIVING EvsRepoState = 9  // a cross-log copy may stage history whose source authorization is not judged here
 	EvsRepoState_EVS_REPO_MERGE_SEALED   EvsRepoState = 10 // that copy is closed to new history while activation fences and verifies its refs
-	EvsRepoState_EVS_REPO_WHOLE_ARRIVING EvsRepoState = 11 // a whole move carrying older signed witnesses and the source's verified group floor
+	EvsRepoState_EVS_REPO_WHOLE_ARRIVING EvsRepoState = 11 // a whole move reserved before intake, which opens only after binding the frozen source
 	EvsRepoState_EVS_REPO_WHOLE_SEALED   EvsRepoState = 12 // the whole arrival's registered witnesses and replay are closed to writes
 )
 
@@ -4187,7 +4187,7 @@ type EvsRepoObject struct {
 	MigrationWitnessUpdate   []byte       `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"`        // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
 	MovedGkmFloor            uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                                  // the last carried generation; a hidden whole arrival expects the source's floor
 	MigrationWitnessRevision uint64       `protobuf:"varint,16,opt,name=migration_witness_revision,json=migrationWitnessRevision,proto3" json:"migration_witness_revision,omitempty"` // changes on each whole arrival registration; zero outside whole arrival
-	MigrationGroupForms      []byte       `protobuf:"bytes,17,opt,name=migration_group_forms,json=migrationGroupForms,proto3" json:"migration_group_forms,omitempty"`                 // whole arrival only: frozen source form count and ordered form digest
+	MigrationGroupForms      []byte       `protobuf:"bytes,17,opt,name=migration_group_forms,json=migrationGroupForms,proto3" json:"migration_group_forms,omitempty"`                 // whole arrival only: present once frozen source form count and digest are bound
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }

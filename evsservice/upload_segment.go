@@ -137,6 +137,9 @@ func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalRep
 func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 	closure := request.Http.URL.Query().Get("closure") == evsUploadClosureQueryValue
 	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
+	if err == nil && sidecar.EvsRepoWholeArrival(read.Object.GetState()) {
+		read, err = self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
+	}
 	if request.reseedAdmitted {
 		switch {
 		case errors.Is(err, sidecar.ErrEvsRepoNotFound):
@@ -165,7 +168,7 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING:
 		// the migration's take row lands a repo's history with its segments (§11.12's Migration; migrate.go): its
 		// admin's uploads, never a closure's, under the storage limit as any upload (the quota gate kept)
-		if !closure && request.Rights.Has(sidecar.AclEvsAdmin) {
+		if !closure && request.Rights.Has(sidecar.AclEvsAdmin) && sidecar.EvsRepoOpenArrival(read.Object) {
 			return true
 		}
 	case protocol.EvsRepoState_EVS_REPO_DELETED:

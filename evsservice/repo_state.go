@@ -230,7 +230,7 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 		object := read.Object
 		sameMigration := bytes.Equal(object.GetMigrationId(), migrationId.Bytes())
 		switch {
-		case (object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(object.GetState())) && sameMigration:
+		case object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && sameMigration:
 			return nil, nil
 		case object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !sameMigration:
 			next := cloneEvsRepoObject(object)

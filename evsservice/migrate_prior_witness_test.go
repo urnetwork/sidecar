@@ -49,15 +49,19 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 	world.auth.grant(world.check.signerId, repoId, sidecar.AclEvsAdmin)
 	world.token = world.pushFixture.token(world.check.signerId, "admin")
 	world.migrationId = testId("same-lineage move")
-	world.putRepoObject(&protocol.EvsRepoObject{
-		State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: world.migrationId.Bytes(),
-	})
+	world.arriving()
 	path := "/migrate?migration=" + sidecar.EvsKeyId(world.migrationId)
 	witness := func(raw []byte) *protocol.EvsMigrateRequest {
 		return &protocol.EvsMigrateRequest{Moved: raw}
 	}
 	stage := path + "&prior_witness=stage"
 	requireRefusal(t, world.call(world.token, http.MethodPost, stage, witness(original)), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	requireRefusal(t, world.call(world.token, http.MethodPost, world.wholeOpenPath(path, 1), &protocol.EvsMigrateRequest{}),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if world.repoObject().GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		t.Fatal("the legacy arrival was converted")
+	}
+	world.wholeArriving()
 	world.bindWhole(path, 1)
 	requireRefusal(t, world.call(world.token, http.MethodPost, stage, witness(offLine)), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	requireRefusal(t, world.call(world.token, http.MethodPost, path+"&prior_version=1", first), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
@@ -102,14 +106,21 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 
 func TestMigratePriorWitnessKeepsTheLegacyRecoveryMarker(t *testing.T) {
 	fixture := newMigrateFixture(t)
-	fixture.arriving()
+	fixture.wholeArriving()
 	check := fixture.check
 	fixture.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, check.otherId)
+	token := fixture.token(fixture.adminId, "admin")
+	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId)
+	if response := fixture.call(token, http.MethodPost, fixture.wholeOpenPath(path, 0), &protocol.EvsMigrateRequest{}); response.Code != http.StatusOK {
+		t.Fatalf("bind legacy recovery marker: %d", response.Code)
+	}
 	var raw []byte
 	for version := 1; version <= 2; version++ {
 		plan := fixture.kept()
 		fixture.create(plan, "path-"+strconv.Itoa(version))
-		fixture.requireCommitted(fixture.migrate(fixture.reseedBody(plan)), uint64(version))
+		body := fixture.reseedBody(plan)
+		fixture.requireCommitted(fixture.call(token, http.MethodPost, path,
+			&protocol.EvsMigrateRequest{Statement: body.GetStatement(), Payload: body.GetPayload()}), uint64(version))
 		if version == 1 {
 			chain := [32]byte(fixture.head().Head.GetChain())
 			var err error
@@ -120,14 +131,8 @@ func TestMigratePriorWitnessKeepsTheLegacyRecoveryMarker(t *testing.T) {
 		}
 	}
 	marker := &protocol.EvsMigrateRequest{Statement: raw}
-	token := fixture.token(fixture.adminId, "admin")
-	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId) + "&prior_witness="
-	open := fixture.wholeOpenPath("/migrate?migration="+sidecar.EvsKeyId(fixture.migrationId), 0)
-	if response := fixture.call(token, http.MethodPost, open, &protocol.EvsMigrateRequest{}); response.Code != http.StatusOK {
-		t.Fatalf("bind legacy recovery marker: %d", response.Code)
-	}
-	fixture.requireCommitted(fixture.call(token, http.MethodPost, path+"stage", marker), 1)
-	fixture.requireCommitted(fixture.call(token, http.MethodPost, path+"verify", marker), 1)
+	fixture.requireCommitted(fixture.call(token, http.MethodPost, path+"&prior_witness=stage", marker), 1)
+	fixture.requireCommitted(fixture.call(token, http.MethodPost, path+"&prior_witness=verify", marker), 1)
 	if held := fixture.engine.readReseedStatement(fixture.ctx, fixture.cluster, check.repoId, check.refId); !bytes.Equal(held, raw) {
 		t.Fatal("the recovery marker's signed bytes changed")
 	}
@@ -140,7 +145,7 @@ func (self *mergeArrivalFixture) bindWhole(path string, floor uint64) {
 		self.t.Fatalf("bind the source's exact floor: %d", response.Code)
 	}
 	repo := self.repoObject()
-	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || repo.GetMovedGkmFloor() != floor {
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || !sidecar.EvsRepoWholeSourceBound(repo) || repo.GetMovedGkmFloor() != floor {
 		self.t.Fatalf("the whole arrival did not retain its expected floor: %v", repo)
 	}
 	// Merge-era readers reject every persisted state after MERGE_SEALED. They cannot interpret a whole
@@ -177,7 +182,7 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 		t.Run(strconv.FormatUint(wrong, 10), func(t *testing.T) {
 			world := newMergeArrivalFixture(t)
 			world.migrationId = testId("same-lineage move")
-			world.arriving()
+			world.wholeArriving()
 			path := "/migrate?migration=" + sidecar.EvsKeyId(world.migrationId)
 			world.bindWhole(path, wrong)
 			response := world.call(world.token, http.MethodPost, world.wholeOpenPath(path, 1), &protocol.EvsMigrateRequest{})
@@ -193,7 +198,7 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 func TestMigrateWholeWitnessReadsOnlyTheMatchingArrivalLadder(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	world.migrationId = testId("whole generation replay")
-	world.arriving()
+	world.wholeArriving()
 	world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
 	repoId, groupId, auth := world.check.repoId, world.groupId, world.check.auth
 	generations := world.engine.generations
@@ -239,7 +244,7 @@ func TestMigrateWholeWitnessChecksTheDestinationZeroFloor(t *testing.T) {
 func TestMigrateWholeWitnessRequiresTheFrozenFormInventory(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	world.migrationId = testId("whole move with an extra form")
-	world.arriving()
+	world.wholeArriving()
 	world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
 	prefix := evsGkmFormPrefix(world.check.repoId)
 	_, raw, err := evsReadGroupForm(world.ctx, world.cluster, world.check.repoId, prefix+keyNumber(1), world.settings.GenerationRecordMaxByteCount)
@@ -252,5 +257,59 @@ func TestMigrateWholeWitnessRequiresTheFrozenFormInventory(t *testing.T) {
 	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
 		t.Fatalf("the mismatching form inventory reached %s", state)
+	}
+}
+
+// Placement itself excludes legacy write admission. Even a replay-capable holder stays closed until the exact
+// source inventory is bound, including when the source has no prior witness and its floor is zero.
+func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin, migrationId := testId("whole repo"), testId("whole admin"), testId("whole move")
+	fixture.projectRepo(repoId, admin)
+	base := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId)
+	id := sidecar.EvsKeyId(migrationId)
+	token := fixture.token(admin, repoScope(repoId, "admin"))
+	for range 2 {
+		if result := fixture.serve(http.MethodPut, base+"?migration=whole-"+id, token, nil); result.Code != http.StatusOK {
+			t.Fatalf("reserve the whole arrival: %d %s", result.Code, refusalOf(t, result).GetCode())
+		}
+	}
+	if repo := fixture.repoObject(repoId); repo.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING ||
+		sidecar.EvsRepoOpenArrival(repo) || !bytes.Equal(repo.GetMigrationId(), migrationId.Bytes()) {
+		t.Fatalf("placement did not reserve a closed whole arrival: %v", repo)
+	}
+	requireRefusal(t, fixture.serve(http.MethodPut, base+"?migration="+id, token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	requireRefusal(t, fixture.serve(http.MethodPost, base+"/activate", token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+	replay := base + "/migrate?migration=" + id
+	requireRefusal(t, fixture.serve(http.MethodPost, replay, token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+	open := replay + "&prior_witness=open&source_gkm_floor=0&no_prior=1"
+	requireRefusal(t, fixture.serve(http.MethodPost, open, token, nil),
+		http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	forms := sidecar.NewGkmWholeFormsInventory(repoId).Bytes()
+	for range 2 {
+		result := fixture.serve(http.MethodPost, open+"&source_group_forms="+hex.EncodeToString(forms), token, nil)
+		if result.Code != http.StatusOK {
+			t.Fatalf("bind the frozen zero-floor source: %d %s", result.Code, refusalOf(t, result).GetCode())
+		}
+	}
+	if repo := fixture.repoObject(repoId); !sidecar.EvsRepoOpenArrival(repo) ||
+		repo.GetMovedGkmFloor() != 0 || !bytes.Equal(repo.GetMigrationGroupForms(), forms) {
+		t.Fatalf("binding did not open the same reserved arrival: %v", repo)
+	}
+
+	legacy := testId("ordinary arrival was already writable")
+	fixture.projectRepo(legacy, admin)
+	base = "/evs/v1/repos/" + sidecar.EvsKeyId(legacy)
+	token = fixture.token(admin, repoScope(legacy, "admin"))
+	if result := fixture.serve(http.MethodPut, base+"?migration="+id, token, nil); result.Code != http.StatusOK {
+		t.Fatalf("place an ordinary arrival: %d", result.Code)
+	}
+	requireRefusal(t, fixture.serve(http.MethodPut, base+"?migration=whole-"+id, token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if repo := fixture.repoObject(legacy); repo.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		t.Fatalf("a late whole placement moved the ordinary reservation: %v", repo)
 	}
 }

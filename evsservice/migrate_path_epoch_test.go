@@ -261,8 +261,8 @@ func TestMigratePathMapWholeReplayUsesItsDurableClose(t *testing.T) {
 	head := fixture.head()
 	parts, mapHash := fixture.mapPartsAt(2, head.Version(), head.Head.GetChain(), []*protocol.EvsPathMove{migrationTestRootMove()})
 	body := fixture.reseedBody(fixture.pathEpochPlan(commitment, mapHash, head.Version(), head.Head.GetChain()))
-	fixture.arriving()
-	// An ordinary activator prepared its close, then lost the repo CAS to the whole binder.
+	fixture.wholeArriving()
+	// A stale ordinary close marker is not an authority for this whole arrival.
 	if _, err := fixture.cluster.PutIfNoneMatch(t.Context(), migrationPathMapClosedKey(fixture.check.repoId, fixture.repoObject()), []byte{1}, nil); err != nil {
 		t.Fatal(err)
 	}

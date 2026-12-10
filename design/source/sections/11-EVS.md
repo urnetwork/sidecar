@@ -3383,10 +3383,10 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
           row; RECORD.md section 4.1). A whole move signs no new EvsMoved (D-EVS-82). It preserves a prior witness
           byte for byte and verifies its original signed pin and exact C_v on the continuing history. A whole
-          arrival carrying prior witnesses or a GKM floor stays hidden in its own repo state, which earlier
-          builds refuse. Its source floor comes from the frozen source repo and must equal the floor its copied
-          signed GroupForms and ladders prove. The whole arrival binds the frozen source's count and ordered digest
-          of GroupForms. It accepts each of those form slots create-once and verifies the exact inventory at activation.
+          arrival carrying prior witnesses or a GKM floor reserves its own hidden state when the fresh destination
+          is first placed. Earlier builds refuse that state. It opens intake only after binding the frozen source's
+          floor, count and ordered digest of GroupForms. The copied signed forms and ladders must prove that floor.
+          It accepts the named form slots create-once and verifies the exact inventory at activation.
           Activation seals one registration revision, then fences and rechecks the registered histories before
           publishing their original witnesses and opening the repo.
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by

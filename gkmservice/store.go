@@ -267,17 +267,9 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return cached.object, nil
 	}
 	readAt := self.clock.Now()
-	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEvsRepoKey(repoId), self.settings.RepoObjectMaxByteCount)
-	var object *protocol.EvsRepoObject
-	switch {
-	case errors.Is(err, sidecar.ErrBlobNotFound):
-	case err != nil:
+	object, err := self.readFresh(ctx, cluster, repoId)
+	if err != nil && !errors.Is(err, errGkmRepoNotFound) {
 		return nil, err
-	default:
-		object, err = parseGkmEvsRepoObject(repoId, objectBytes, self.settings.RepoObjectMaxByteCount)
-		if err != nil {
-			return nil, err
-		}
 	}
 	ttl := self.settings.RepoCacheTtl
 	if object == nil || object.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
@@ -302,6 +294,18 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return nil, errGkmRepoNotFound
 	}
 	return object, nil
+}
+
+// Reads the repo across an arrival transition without retaining its previous answer in the route cache.
+func (self *gkmRepoCache) readFresh(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (*protocol.EvsRepoObject, error) {
+	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEvsRepoKey(repoId), self.settings.RepoObjectMaxByteCount)
+	if errors.Is(err, sidecar.ErrBlobNotFound) {
+		return nil, errGkmRepoNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseGkmEvsRepoObject(repoId, objectBytes, self.settings.RepoObjectMaxByteCount)
 }
 
 // One GroupForm as gkm stored it: a Signed, purpose group-form, whose signer §10.6's form rule checked when it was

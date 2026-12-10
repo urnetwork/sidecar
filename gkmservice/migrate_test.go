@@ -183,18 +183,30 @@ func TestGkmMigrateWholeFormRangeIsImmutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := &protocol.EvsRepoObject{
-		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Format: 1,
-		NetworkId: sidecar.Id(fixture.networkId).Bytes(), MigrationId: migrationId.Bytes(),
-		MigrationGroupForms: forms.Bytes(), State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING,
+		MigrationId: migrationId.Bytes(), State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING,
 	}
-	key := GkmEvsRepoKey(world.repoId)
-	fixture.put("meta-2", key, fixture.marshal(repo))
+	world.writeRepoObject(repo)
 	write := func(key string) int {
 		query := url.Values{
 			"migration": {sidecar.EvsKeyId(migrationId)}, "stream_key": {key}, "sha256": {hex.EncodeToString(digest[:])},
 		}
 		path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/migrate?" + query.Encode()
 		return fixture.serve(http.MethodPost, path, world.token, raw).Code
+	}
+	if status := write(formKey); status != http.StatusForbidden {
+		t.Fatalf("a streamed form before the source binds: %d", status)
+	}
+	formRoute := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
+	if status := fixture.serve(http.MethodPost, formRoute, world.token, raw).Code; status != http.StatusForbidden {
+		t.Fatalf("the ordinary form route before the source binds: %d", status)
+	}
+	repo.MigrationGroupForms = forms.Bytes()
+	world.writeRepoObject(repo)
+	if status := fixture.serve(http.MethodPost, formRoute, world.token, raw).Code; status != http.StatusForbidden {
+		t.Fatalf("the ordinary form route after the source binds: %d", status)
+	}
+	if status := world.migrate(formKey, raw); status != http.StatusForbidden {
+		t.Fatalf("a whole arrival took a legacy form upload: %d", status)
 	}
 	unexpected := GkmFormKey(world.repoId, 2)
 	if status := write(unexpected); status != http.StatusForbidden {
@@ -204,7 +216,7 @@ func TestGkmMigrateWholeFormRangeIsImmutable(t *testing.T) {
 		t.Fatalf("the source's form: %d", status)
 	}
 	repo.State = protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED
-	fixture.put("meta-2", key, fixture.marshal(repo))
+	world.writeRepoObject(repo)
 	if status := write(unexpected); status != http.StatusForbidden {
 		t.Fatalf("a form after sealing: %d", status)
 	}
@@ -214,6 +226,10 @@ func TestGkmMigrateWholeFormRangeIsImmutable(t *testing.T) {
 }
 
 func (self *gkmMigrateWorld) setRepoState(state protocol.EvsRepoState, migrationId sidecar.Id) {
+	self.writeRepoObject(&protocol.EvsRepoObject{State: state, MigrationId: migrationId.Bytes()})
+}
+
+func (self *gkmMigrateWorld) writeRepoObject(repo *protocol.EvsRepoObject) {
 	fixture := self.fixture
 	fixture.t.Helper()
 	cluster := fixture.cluster("meta-2")
@@ -222,15 +238,11 @@ func (self *gkmMigrateWorld) setRepoState(state protocol.EvsRepoState, migration
 	if err != nil {
 		fixture.t.Fatal(err)
 	}
-	body := fixture.marshal(&protocol.EvsRepoObject{
-		RepoId:      self.repoId.Bytes(),
-		Kind:        protocol.RepoKind_REPO_KIND_GENERAL,
-		State:       state,
-		Format:      1,
-		NetworkId:   sidecar.Id(fixture.networkId).Bytes(),
-		MigrationId: migrationId.Bytes(),
-	})
-	if _, err := cluster.PutIfMatch(fixture.ctx, key, info.Etag, body, nil); err != nil {
+	repo.RepoId = self.repoId.Bytes()
+	repo.Kind = protocol.RepoKind_REPO_KIND_GENERAL
+	repo.Format = 1
+	repo.NetworkId = sidecar.Id(fixture.networkId).Bytes()
+	if _, err := cluster.PutIfMatch(fixture.ctx, key, info.Etag, fixture.marshal(repo), nil); err != nil {
 		fixture.t.Fatal(err)
 	}
 }

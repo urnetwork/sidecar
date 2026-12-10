@@ -90,12 +90,12 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
-	migrationId, sourceGenesis, ok := placeMigration(request)
+	migration, ok := placeMigration(request)
 	if !ok {
 		return
 	}
 	var deletion *EvsRepoDeletionFacts
-	if migrationId == (sidecar.Id{}) {
+	if migration.id == (sidecar.Id{}) {
 		deletion, ok = self.placeDeletion(request, facts)
 		if !ok {
 			return
@@ -112,7 +112,7 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.Unavailable(nil)
 		return
 	}
-	created, ok := self.createRepoObject(request, cluster, facts, deletion, migrationId, sourceGenesis)
+	created, ok := self.createRepoObject(request, cluster, facts, deletion, migration)
 	if !ok {
 		return
 	}
@@ -247,7 +247,7 @@ func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, h
 // Step 3: repo/ on the placed cluster, keying, or with deletion deleted{its id, its entry's time, its signer} (see the
 // file header). The answer is the repo/ this call's own write created deleted, which leaves its 7-day start due, nil
 // for a keying create and for a retry that found repo/ standing; false once it has answered the refusal.
-func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts, migrationId sidecar.Id, sourceGenesis []byte) (*protocol.EvsRepoObject, bool) {
+func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts, migration evsMigrationPlacement) (*protocol.EvsRepoObject, bool) {
 	repoId := request.RepoId
 	object := &protocol.EvsRepoObject{
 		RepoId:    repoId.Bytes(),
@@ -260,16 +260,20 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	if facts.OwnerMemberId != (sidecar.Id{}) {
 		object.OwnerMemberId = facts.OwnerMemberId.Bytes()
 	}
-	migration := migrationId != (sidecar.Id{})
-	if migration {
+	isMigration := migration.id != (sidecar.Id{})
+	if isMigration {
 		// placed arriving under the migration (§11.12's Migration's place row): every route but the migration's
 		// refused until the activate row turns it active
 		object.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
-		object.MigrationId = migrationId.Bytes()
+		object.MigrationId = migration.id.Bytes()
 	}
-	if 0 < len(sourceGenesis) {
+	switch {
+	case migration.whole:
+		// Reserve the protected state before any ordinary arrival writer can be admitted.
+		object.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+	case len(migration.sourceGenesis) != 0:
 		object.State = protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
-		object.MigrationSourceGenesis = sourceGenesis
+		object.MigrationSourceGenesis = migration.sourceGenesis
 	}
 	var created *protocol.EvsRepoObject
 	if deletion != nil {
@@ -305,23 +309,30 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		held := read.Object
 		same = held.GetKind() == object.GetKind() && bytes.Equal(held.GetOwnerMemberId(), object.GetOwnerMemberId()) &&
 			(len(held.GetNetworkId()) == 0 || bytes.Equal(held.GetNetworkId(), object.GetNetworkId()))
-		if same && 0 < len(sourceGenesis) {
-			// A cross-log copy must start with a fresh repo. A retry may find its own arrival already sealed.
+		switch {
+		case !same:
+			return false, true, nil
+		case migration.whole:
+			// Protected whole moves start in a new repo. A retry may find its own arrival already sealed.
+			return sidecar.EvsRepoWholeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()), true, nil
+		case len(migration.sourceGenesis) != 0:
 			same = sidecar.EvsRepoMergeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()) &&
-				bytes.Equal(held.GetMigrationSourceGenesis(), sourceGenesis)
+				bytes.Equal(held.GetMigrationSourceGenesis(), migration.sourceGenesis)
 			return same, true, nil
+		case sidecar.EvsRepoWholeArrival(held.GetState()):
+			return false, true, nil
 		}
-		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(held.GetState())
-		if same && migration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
+		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		if isMigration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
 			// leaves to the migration engine (§11.12's same-id row), never this place row
 			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
-				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migrationId, request.Now()))
+				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, request.Now()))
 			if err != nil {
 				return false, true, err
 			}
-			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(arrived.Object.GetState())
+			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
 		}
 		return same, true, nil
 	}
@@ -407,35 +418,41 @@ func (self *EvsEngine) alarm(kind string, format string, args ...any) {
 	self.log.Errorf("[evs] alarm "+kind+": "+format, args...)
 }
 
-// The ordinary place row takes the hex id. A cross-log arrival uses merge-<id> with its source Genesis so an older
-// server refuses the request before placing anything. False once the request has been answered.
-func placeMigration(request *EvsRequest) (migrationId sidecar.Id, sourceGenesis []byte, ok bool) {
+// The arrival state and authority bound by the destination's first placement.
+type evsMigrationPlacement struct {
+	id            sidecar.Id
+	sourceGenesis []byte
+	whole         bool
+}
+
+// Ordinary placement takes a hex id. Hidden arrivals use merge-<id> or whole-<id>, which earlier servers refuse
+// before placing anything. Only a cross-log placement names a source Genesis.
+func placeMigration(request *EvsRequest) (evsMigrationPlacement, bool) {
 	query := request.Http.URL.Query()
 	values, present := query["migration"]
 	genesis, hasGenesis := query["source_genesis"]
-	if !present {
-		if hasGenesis {
-			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-			return sidecar.Id{}, nil, false
-		}
-		return sidecar.Id{}, nil, true
+	if !present && !hasGenesis {
+		return evsMigrationPlacement{}, true
+	}
+	refuse := func() (evsMigrationPlacement, bool) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return evsMigrationPlacement{}, false
 	}
 	if len(values) != 1 {
-		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-		return sidecar.Id{}, nil, false
+		return refuse()
 	}
 	idText, merge := strings.CutPrefix(values[0], "merge-")
-	migrationId, err := parseEvsHexId(idText)
-	if err != nil || migrationId == (sidecar.Id{}) || merge != hasGenesis || hasGenesis && len(genesis) != 1 {
-		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-		return sidecar.Id{}, nil, false
+	idText, whole := strings.CutPrefix(idText, "whole-")
+	id, err := parseEvsHexId(idText)
+	if err != nil || id == (sidecar.Id{}) || merge != hasGenesis || merge && (whole || len(genesis) != 1) {
+		return refuse()
 	}
+	placement := evsMigrationPlacement{id: id, whole: whole}
 	if merge {
-		sourceGenesis, err = hex.DecodeString(genesis[0])
-		if err != nil || len(sourceGenesis) != sha256.Size {
-			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-			return sidecar.Id{}, nil, false
+		placement.sourceGenesis, err = hex.DecodeString(genesis[0])
+		if err != nil || len(placement.sourceGenesis) != sha256.Size {
+			return refuse()
 		}
 	}
-	return migrationId, sourceGenesis, true
+	return placement, true
 }

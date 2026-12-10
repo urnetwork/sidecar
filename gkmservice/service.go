@@ -672,7 +672,11 @@ func (self *GkmRequest) AuthorizeGroup(groupId sidecar.Id) bool {
 // most RepoCacheTtl. A handler calls this again right before each write it issues, so a write in flight at a shred
 // lands before §11.12 repeats the group's deletion. false once it has answered the refusal.
 func (self *GkmRequest) CheckRepoWritable() bool {
-	object, err := self.engine.repos.read(self.Ctx, self.Cluster, self.RepoId)
+	read := self.engine.repos.read
+	if self.route.RepoState == gkmRepoStateArriving {
+		read = self.engine.repos.readFresh
+	}
+	object, err := read(self.Ctx, self.Cluster, self.RepoId)
 	switch {
 	case err == nil:
 	case errors.Is(err, errGkmRepoNotFound):
@@ -707,7 +711,7 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
 			state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
 	case gkmRepoStateArriving:
-		allowed = state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+		allowed = gkmMigrationOpen(object)
 	}
 	if !allowed {
 		self.Forbidden()

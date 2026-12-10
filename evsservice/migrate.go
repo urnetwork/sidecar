@@ -95,23 +95,28 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 			return
 		}
 	}
-	if values := query["prior_witness"]; len(values) != 0 {
-		if len(values) == 1 && values[0] == "open" && query.Has("migration") &&
-			!query.Has("prior_version") && !query.Has("map_stage") && proto.Size(body) == 0 {
-			self.serveOpenWholeMigration(request, repo)
-			return
-		}
+	priorWitness := query["prior_witness"]
+	if len(priorWitness) == 1 && priorWitness[0] == "open" && query.Has("migration") &&
+		!query.Has("prior_version") && !query.Has("map_stage") && proto.Size(body) == 0 {
+		self.serveOpenWholeMigration(request, repo)
+		return
+	}
+	if whole && !sidecar.EvsRepoWholeSourceBound(repo) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+		return
+	}
+	if len(priorWitness) != 0 {
 		marker := body.GetMoved()
 		reseed := migrateReseedRequest(body)
 		if len(marker) == 0 && sidecar.EvsSignedIsReseed(reseed.GetStatement()) {
 			marker, reseed.Statement = reseed.Statement, nil
 		}
-		if len(values) != 1 || !query.Has("migration") || query.Has("prior_version") ||
+		if len(priorWitness) != 1 || !query.Has("migration") || query.Has("prior_version") ||
 			query.Has("map_stage") || proto.Size(reseed) != 0 {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}
-		self.servePriorMigrationWitness(request, repo, marker, values[0])
+		self.servePriorMigrationWitness(request, repo, marker, priorWitness[0])
 		return
 	}
 	if len(body.GetMoved()) != 0 {
@@ -123,7 +128,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 		self.serveMovedStatement(request, repo, body.GetMoved())
 		return
 	}
-	if !sidecar.EvsRepoOpenArrival(repo.GetState()) {
+	if !sidecar.EvsRepoOpenArrival(repo) {
 		request.RefuseRepo(repoStateRefusal(repo))
 		return
 	}

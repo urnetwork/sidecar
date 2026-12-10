@@ -57,6 +57,11 @@ func (self *migrateFixture) arriving() {
 	self.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: self.migrationId.Bytes()})
 }
 
+// A whole move's reserved destination before its frozen source is bound.
+func (self *migrateFixture) wholeArriving() {
+	self.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, MigrationId: self.migrationId.Bytes()})
+}
+
 // One POST .../migrate of body under the admin's token.
 func (self *migrateFixture) migrate(body *protocol.EvsReseedRequest) *httptest.ResponseRecorder {
 	self.t.Helper()

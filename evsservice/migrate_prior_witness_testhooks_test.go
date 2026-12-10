@@ -29,7 +29,7 @@ func TestMigrateWholeWitnessRegistrationRacingSealLeavesReplayOpen(t *testing.T)
 		t.Fatal(err)
 	}
 	world.migrationId = testId("whole witness arriving after the scan")
-	world.arriving()
+	world.wholeArriving()
 	path := "/migrate?migration=" + sidecar.EvsKeyId(world.migrationId)
 	world.bindWhole(path, 1)
 	atBarrierOnce(t, BarrierWholeWitnessBeforeSeal, barrierRepoKey(check.repoId), func() {
@@ -57,7 +57,7 @@ func TestMigrateWholeWitnessActivationHelpsAPausedRegistration(t *testing.T) {
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Statement: push.GetStatement(), Payload: push.GetPayload()}), 1)
 	raw := world.fileBoundary(world.genesis[:])
 	world.migrationId = testId("whole witness paused after its registration")
-	world.arriving()
+	world.wholeArriving()
 	path := "/migrate?migration=" + sidecar.EvsKeyId(world.migrationId)
 	world.bindWhole(path, 1)
 	atBarrierOnce(t, BarrierWholeWitnessRegistered, barrierRepoKey(check.repoId), func() {

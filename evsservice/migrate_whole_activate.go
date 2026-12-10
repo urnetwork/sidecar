@@ -10,42 +10,41 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Starts a whole arrival that needs a previously signed witness or generation floor. Older servers reject the
-// new repo state before they can publish or modify its history. The mover supplies this floor from the frozen source.
+// Binds the exact frozen source to a whole arrival. Ordinary arrivals have admitted legacy writers, so a healthy
+// zero-floor continuation can check its floor here but a protected arrival must be reserved before any intake.
 func (self *EvsEngine) serveOpenWholeMigration(request *EvsRequest, arrival *protocol.EvsRepoObject) {
 	query := request.Http.URL.Query()
 	floor, err := strconv.ParseUint(query.Get("source_gkm_floor"), 10, 64)
 	noPrior := query.Has("no_prior")
+	hasForms := query.Has("source_group_forms")
 	forms, formErr := hex.DecodeString(query.Get("source_group_forms"))
 	if err != nil || len(query["source_gkm_floor"]) != 1 ||
-		(noPrior && (len(query["no_prior"]) != 1 || query.Get("no_prior") != "1" || floor != 0 || query.Has("source_group_forms"))) ||
-		(!noPrior && (formErr != nil || len(query["source_group_forms"]) != 1 || len(forms) != sidecar.GkmWholeFormsInventoryByteCount)) ||
-		(arrival.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING && !sidecar.EvsRepoWholeArrival(arrival.GetState())) {
+		(noPrior && (len(query["no_prior"]) != 1 || query.Get("no_prior") != "1" || floor != 0)) ||
+		(hasForms && (formErr != nil || len(query["source_group_forms"]) != 1 || len(forms) != sidecar.GkmWholeFormsInventoryByteCount)) ||
+		(!hasForms && (!noPrior || sidecar.EvsRepoWholeArrival(arrival.GetState()))) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
 	_, ok := self.changeWholeArrival(request, arrival, false, func(current *protocol.EvsRepoObject) (*protocol.EvsRepoObject, error) {
-		if sidecar.EvsRepoWholeArrival(current.GetState()) {
+		switch {
+		case current.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && noPrior:
+			if current.GetMovedGkmFloor() != 0 {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source generation floor fell")
+			}
+			return nil, nil
+		case !sidecar.EvsRepoWholeArrival(current.GetState()):
+			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "the arrival did not reserve the whole-move placement")
+		case sidecar.EvsRepoWholeSourceBound(current):
 			if current.GetMovedGkmFloor() != floor || !bytes.Equal(current.GetMigrationGroupForms(), forms) {
 				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source group expectation differs")
 			}
 			return nil, nil
+		default:
+			next := cloneEvsRepoObject(current)
+			next.MovedGkmFloor = floor
+			next.MigrationGroupForms = forms
+			return next, nil
 		}
-		if current.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
-			return nil, repoStateRefusal(current)
-		}
-		if floor < current.GetMovedGkmFloor() {
-			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source generation floor fell")
-		}
-		if noPrior {
-			return nil, nil
-		}
-		next := cloneEvsRepoObject(current)
-		next.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
-		next.StateMs = request.Now().UnixMilli()
-		next.MovedGkmFloor = floor
-		next.MigrationGroupForms = forms
-		return next, nil
 	})
 	if ok {
 		request.Reply(nil)
@@ -79,6 +78,10 @@ func (self *EvsEngine) changeWholeArrival(request *EvsRequest, arrival *protocol
 // Closes one verified revision of the arrival. A registration racing the precheck leaves another revision
 // open for copying; after sealing, only already registered witnesses may be verified and published.
 func (self *EvsEngine) serveActivateWholeMigration(request *EvsRequest, arrival *protocol.EvsRepoObject) {
+	if !sidecar.EvsRepoWholeSourceBound(arrival) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+		return
+	}
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
 		ready, ok := self.finishWholeWitnessRegistration(request, arrival)
 		if !ok || !self.checkWholeGroupFloor(request, ready) || !self.checkPriorMigrationWitnesses(request, ready, false) {

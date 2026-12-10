@@ -21,6 +21,7 @@
 // and a migration's three (§11.12's Migration; D-EVS-77; owner decision 816), each naming its migration id:
 //
 //	(none)    -> arriving{migration}            the destination's PUT /evs/v1/repos/<id>?migration=
+//	(none)    -> whole arriving{migration}      a fresh whole destination, closed to intake until bound
 //	moved     -> arriving{migration'}           a move back up into a store that keeps the repo's tombstone (QD-1559)
 //	arriving  -> active                         activate, once its group and history have landed and verified
 //	active    -> moving{migration}              the source's cut-over (POST .../move {to: moving})
@@ -132,9 +133,12 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	updateSize := len(object.GetMigrationWitnessUpdate())
 	if EvsRepoWholeArrival(state) {
 		migrationId, err := IdFromBytes(object.GetMigrationId())
+		awaitingSource := state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING &&
+			len(object.GetMigrationGroupForms()) == 0 && object.GetMovedGkmFloor() == 0 &&
+			object.GetMigrationWitnessRevision() == 0 && updateSize == 0
 		if err != nil || migrationId == (Id{}) || len(object.GetMigrationSourceGenesis()) != 0 ||
 			object.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || len(object.GetDeletionId()) != 0 ||
-			len(object.GetStateSigner()) != 0 || len(object.GetMigrationGroupForms()) != GkmWholeFormsInventoryByteCount ||
+			len(object.GetStateSigner()) != 0 || (!awaitingSource && !EvsRepoWholeSourceBound(object)) ||
 			(updateSize != 0 && (state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING ||
 				updateSize != EvsWholeWitnessUpdateByteCount || object.GetMigrationWitnessRevision() == 0)) {
 			return nil, fmt.Errorf("%w: an invalid whole arrival", ErrEvsRepoInvalid)
@@ -168,10 +172,16 @@ func EvsRepoWholeArrival(state protocol.EvsRepoState) bool {
 	return state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED
 }
 
-// Whether migration replay may still write history in this repo state.
-func EvsRepoOpenArrival(state protocol.EvsRepoState) bool {
+// Whether a whole arrival has bound the frozen source's form inventory and generation floor.
+func EvsRepoWholeSourceBound(object *protocol.EvsRepoObject) bool {
+	return EvsRepoWholeArrival(object.GetState()) && len(object.GetMigrationGroupForms()) == GkmWholeFormsInventoryByteCount
+}
+
+// Whether migration replay may still write history in this repo.
+func EvsRepoOpenArrival(object *protocol.EvsRepoObject) bool {
+	state := object.GetState()
 	return state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING ||
-		state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+		state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && EvsRepoWholeSourceBound(object)
 }
 
 // repo/'s bytes for object, deterministic, held to ParseEvsRepoObject's shape.
@@ -207,9 +217,10 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	}
 	from, to := prior.GetState(), next.GetState()
 	mergeActivation := from == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE
-	bindWholeFloor := from == protocol.EvsRepoState_EVS_REPO_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+	bindWholeSource := from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && from == to &&
+		!EvsRepoWholeSourceBound(prior) && EvsRepoWholeSourceBound(next)
 	if prior.GetMovedGkmFloor() != next.GetMovedGkmFloor() &&
-		((!mergeActivation && !bindWholeFloor) || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
+		((!mergeActivation && !bindWholeSource) || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
 		return refuse("a change of the moved generation floor")
 	}
 	deletionFields := func() error {
@@ -255,7 +266,11 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			return refuse("an unsettled witness update")
 		}
 		if EvsRepoWholeArrival(from) {
-			if !bytes.Equal(prior.GetMigrationGroupForms(), next.GetMigrationGroupForms()) {
+			if bindWholeSource {
+				if next.GetMigrationWitnessRevision() != 0 || len(nextUpdate) != 0 {
+					return refuse("a witness update during initial whole source binding")
+				}
+			} else if !bytes.Equal(prior.GetMigrationGroupForms(), next.GetMigrationGroupForms()) {
 				return refuse("a changed whole source form inventory")
 			}
 			revision := prior.GetMigrationWitnessRevision()
@@ -288,18 +303,14 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			return refuse("a shred finishing another deletion")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
-	case bindWholeFloor:
-		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || next.GetMigrationWitnessRevision() != 0 {
-			return refuse("a source floor naming another arrival")
-		}
 	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
-		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) ||
+		if !EvsRepoWholeSourceBound(prior) || !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) ||
 			!bytes.Equal(prior.GetMigrationGroupForms(), next.GetMigrationGroupForms()) ||
 			prior.GetMigrationWitnessRevision() != next.GetMigrationWitnessRevision() {
 			return refuse("a seal naming another whole arrival or registration")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
-		if next.GetMigrationWitnessRevision() != 0 || len(next.GetMigrationGroupForms()) != 0 {
+		if !EvsRepoWholeSourceBound(prior) || next.GetMigrationWitnessRevision() != 0 || len(next.GetMigrationGroupForms()) != 0 {
 			return refuse("an active repo carrying a whole-arrival revision")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:

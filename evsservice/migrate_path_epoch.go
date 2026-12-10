@@ -94,7 +94,7 @@ func (self *EvsEngine) stageMigrationPathMapPart(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
-	if !sidecar.EvsRepoOpenArrival(arrival.GetState()) {
+	if !sidecar.EvsRepoOpenArrival(arrival) {
 		request.RefuseRepo(repoStateRefusal(arrival))
 		return
 	}

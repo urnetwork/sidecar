@@ -716,7 +716,7 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 // Whether the fresh repo read still names the arrival that admitted this replay.
 func sameOpenArrival(repo *protocol.EvsRepoObject, arrival *protocol.EvsRepoObject) bool {
 	state := repo.GetState()
-	return sidecar.EvsRepoOpenArrival(state) &&
+	return sidecar.EvsRepoOpenArrival(repo) && sidecar.EvsRepoOpenArrival(arrival) &&
 		state == arrival.GetState() && bytes.Equal(repo.GetMigrationId(), arrival.GetMigrationId()) &&
 		bytes.Equal(repo.GetMigrationSourceGenesis(), arrival.GetMigrationSourceGenesis())
 }

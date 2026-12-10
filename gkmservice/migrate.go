@@ -105,24 +105,16 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 	key := query.Get("key")
 	streamed := query.Has("stream_key")
 	var digest []byte
+	var migrationId sidecar.Id
 	if streamed {
-		var err error
+		var err, idErr error
 		digest, err = hex.DecodeString(query.Get("sha256"))
-		migrationId, idErr := parseGkmHexId(query.Get("migration"))
+		migrationId, idErr = parseGkmHexId(query.Get("migration"))
 		byteCount := request.Http.ContentLength
 		if query.Has("key") || idErr != nil || migrationId == (sidecar.Id{}) ||
 			err != nil || len(digest) != sha256.Size || byteCount < 0 ||
 			min(self.settings.ObjectMaxByteCount, self.settings.RequestBodyMaxByteCount) < byteCount {
 			request.BadRequest()
-			return
-		}
-		repo, err := self.repos.read(request.Ctx, request.Cluster, request.RepoId)
-		if err != nil {
-			request.Unavailable()
-			return
-		}
-		if !bytes.Equal(repo.GetMigrationId(), migrationId.Bytes()) {
-			request.Forbidden()
 			return
 		}
 		key = query.Get("stream_key")
@@ -132,27 +124,26 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 		request.BadRequest()
 		return
 	}
-	if named.formSeq != 0 {
-		repo, _, err := sidecar.ReadEvsRepoObject(request.Ctx, request.Cluster, request.RepoId)
-		if err != nil {
-			self.answerStoreError(request, err)
-			return
-		}
-		switch repo.GetState() {
-		case protocol.EvsRepoState_EVS_REPO_ARRIVING:
-		case protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING:
-			if !streamed || named.formSeq > sidecar.GkmWholeFormsCount(repo.GetMigrationGroupForms()) ||
-				query.Get("migration") != sidecar.EvsKeyId(sidecar.Id(repo.GetMigrationId())) {
-				request.Forbidden()
-				return
-			}
-		default:
-			request.Forbidden()
-			return
-		}
+	repo, err := self.repos.readFresh(request.Ctx, request.Cluster, request.RepoId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
+	}
+	if !gkmMigrationOpen(repo) {
+		request.Forbidden()
+		return
+	}
+	whole := repo.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+	if streamed && !bytes.Equal(repo.GetMigrationId(), migrationId.Bytes()) {
+		request.Forbidden()
+		return
+	}
+	if whole && (!streamed || named.formSeq > sidecar.GkmWholeFormsCount(repo.GetMigrationGroupForms())) {
+		request.Forbidden()
+		return
 	}
 	if streamed && named.formSeq == 0 && !named.owner {
-		self.serveMigrateStream(request, named, key, digest)
+		self.serveMigrateStream(request, repo, named, key, digest)
 		return
 	}
 	bodyLimit := self.settings.RequestBodyMaxByteCount
@@ -184,7 +175,7 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 		return
 	}
 	// the write's own recheck of repo/, as every gkm write's (§10.6's checks row)
-	if !request.CheckRepoWritable() {
+	if !self.recheckGkmMigrateArrival(request, repo) {
 		return
 	}
 	writeCtx, ok := request.SpendWrites(request.Cluster, "", self.settings.Prices.create(len(body)))
@@ -206,9 +197,31 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 	}
 }
 
+// Whether this repo admits raw migration writes.
+func gkmMigrationOpen(repo *protocol.EvsRepoObject) bool {
+	state := repo.GetState()
+	return state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+		state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && sidecar.EvsRepoWholeSourceBound(repo)
+}
+
+// The fresh final check keeps in-flight writes bound to the arrival that admitted them.
+func (self *GkmEngine) recheckGkmMigrateArrival(request *GkmRequest, admitted *protocol.EvsRepoObject) bool {
+	repo, err := self.repos.readFresh(request.Ctx, request.Cluster, request.RepoId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if !gkmMigrationOpen(repo) || repo.GetState() != admitted.GetState() ||
+		!bytes.Equal(repo.GetMigrationId(), admitted.GetMigrationId()) {
+		request.Forbidden()
+		return false
+	}
+	return true
+}
+
 // Streams a repo's large GKM object into its existing group and checks an existing object without buffering it.
-func (self *GkmEngine) serveMigrateStream(request *GkmRequest, named *gkmMigrateKey, key string, digest []byte) {
-	if !self.migrateGroupTied(request, named, nil, true) || !request.CheckRepoWritable() {
+func (self *GkmEngine) serveMigrateStream(request *GkmRequest, repo *protocol.EvsRepoObject, named *gkmMigrateKey, key string, digest []byte) {
+	if !self.migrateGroupTied(request, named, nil, true) || !self.recheckGkmMigrateArrival(request, repo) {
 		return
 	}
 	byteCount := request.Http.ContentLength
