@@ -533,6 +533,9 @@ func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMe
 	// gens: same generation, same C_g; else the lower side reads up
 	for _, gen := range message.GetGens() {
 		groupId := Id(gen.GetGroupId())
+		if !mine.sources.SharesGen(peerId, groupId) {
+			continue
+		}
 		myGen, held := mine.sources.Gens.GenHead(groupId)
 		switch {
 		case !held:
@@ -546,11 +549,21 @@ func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMe
 	}
 
 	// groups: same epoch, same epoch_authenticator; between two stores no epoch is compared (D-PROTO-26)
-	if withGroups {
+	if withGroups && len(message.GetGroups()) != 0 {
+		sharedGroups := mine.sources.Groups.GroupHeads(peerId)
 		for _, group := range message.GetGroups() {
 			groupId := Id(group.GetGroupId())
-			myGroup, held := mine.sources.Groups.GroupHead(groupId)
-			if held && myGroup.GetEpoch() == group.GetEpoch() && !bytes.Equal(myGroup.GetEpochAuthenticator(), group.GetEpochAuthenticator()) {
+			if !mine.sources.SharesGen(peerId, groupId) {
+				continue
+			}
+			shared := slices.IndexFunc(sharedGroups, func(local *protocol.GroupHead) bool {
+				return bytes.Equal(local.GetGroupId(), group.GetGroupId())
+			})
+			if shared < 0 {
+				continue
+			}
+			myGroup := sharedGroups[shared]
+			if myGroup.GetEpoch() == group.GetEpoch() && !bytes.Equal(myGroup.GetEpochAuthenticator(), group.GetEpochAuthenticator()) {
 				step.fork(HeadFork{Kind: HeadForkGroup, GroupId: groupId, Local: headCheckEvidence(myGroup), Remote: headCheckEvidence(group), PeerId: &peerId})
 			}
 		}
@@ -558,7 +571,11 @@ func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMe
 
 	// refs: same version, same chain; else the lower side reads up
 	for _, ref := range message.GetRefs() {
-		myRef, held := mine.sources.Refs.RefHead(Id(ref.GetRepoId()), Id(ref.GetRefId()))
+		repoId := Id(ref.GetRepoId())
+		if !mine.sources.SharesRepo(peerId, repoId) {
+			continue
+		}
+		myRef, held := mine.sources.Refs.RefHead(repoId, Id(ref.GetRefId()))
 		switch {
 		case !held:
 		case myRef.Head.GetVersion() == ref.GetVersion():
@@ -568,6 +585,18 @@ func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMe
 		case myRef.Head.GetVersion() < ref.GetVersion():
 			step.acts = append(step.acts, headCheckAct{kind: headCheckActCatchUpRef, peerId: peerId, ref: proto.CloneOf(ref)})
 		}
+	}
+}
+
+// Rechecks scope for a read queued by reconciliation, including when its result returns.
+func (self *HeadCheckSources) allowsAct(act headCheckAct) bool {
+	switch act.kind {
+	case headCheckActCatchUpGen:
+		return self.SharesGen(act.peerId, Id(act.gen.GetGroupId()))
+	case headCheckActCatchUpRef:
+		return self.SharesRepo(act.peerId, Id(act.ref.GetRepoId()))
+	default:
+		return true
 	}
 }
 
@@ -751,7 +780,7 @@ func headCheckProved(state headCheckState, mine *headCheckMine, pin *bridge.Auth
 // went unserved changes nothing here.
 func headCheckCaughtUp(mine *headCheckMine, act headCheckAct, outcome HeadCheckCatchUp) headCheckStep {
 	step := headCheckStep{}
-	if outcome != HeadCheckCatchUpForked {
+	if outcome != HeadCheckCatchUpForked || !mine.sources.allowsAct(act) {
 		return step
 	}
 	peerId := act.peerId

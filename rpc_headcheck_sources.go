@@ -192,6 +192,9 @@ type HeadCheckSources struct {
 	Groups HeadCheckGroupSource
 	Refs   HeadCheckRefSource
 	Peers  HeadCheckPeerState
+	// Whether the current verified state allows both this device and peer to read the named group or repo.
+	SharesGen  func(peerSidecarId Id, groupId Id) bool
+	SharesRepo func(peerSidecarId Id, repoId Id) bool
 }
 
 // Refuses sources with one missing.
@@ -209,6 +212,8 @@ func (self *HeadCheckSources) validate() error {
 		return fmt.Errorf("%w: no ref source", errHeadCheckSources)
 	case self.Peers == nil:
 		return fmt.Errorf("%w: no peer state", errHeadCheckSources)
+	case self.SharesGen == nil || self.SharesRepo == nil:
+		return fmt.Errorf("%w: no shared read scope", errHeadCheckSources)
 	}
 	return nil
 }

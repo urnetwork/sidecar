@@ -472,6 +472,9 @@ func (self *headCheckTransport) runActs(ctx context.Context, acts []headCheckAct
 	for len(acts) != 0 {
 		act := acts[0]
 		acts = acts[1:]
+		if !self.sources.allowsAct(act) {
+			continue
+		}
 		var step headCheckStep
 		switch act.kind {
 		case headCheckActFetch:

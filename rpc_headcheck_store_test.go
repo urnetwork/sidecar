@@ -16,6 +16,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -91,6 +92,70 @@ func TestHeadCheckOtherStoreComparesGensAndRefsAlone(t *testing.T) {
 	}
 	if twinState.forked == nil || !testHolds(twinState, testForkChain(3).pin(11)) {
 		t.Errorf("one store's state %+v", twinState)
+	}
+}
+
+func TestHeadCheckStoreRequiresSharedReadScope(t *testing.T) {
+	device := newTestHeadStoreDevice()
+	privateGroupId, privateRepoId, privateRefId := NewId(), NewId(), NewId()
+	device.gens[privateGroupId] = &protocol.GenHead{GroupId: privateGroupId.Bytes(), Generation: 4, Commitment: testHeadDigest("private gen", 4)}
+	device.refs[[2]Id{privateRepoId, privateRefId}] = HeadCheckRef{
+		Head:    &protocol.RefHead{RepoId: privateRepoId.Bytes(), RefId: privateRefId.Bytes(), Version: 5, Chain: testHeadDigest("private ref", 5)},
+		GroupId: privateGroupId,
+	}
+	message := device.message(device.Pin())
+	message.Gens = []*protocol.GenHead{
+		proto.CloneOf(device.gens[testHeadGroup]),
+		{GroupId: privateGroupId.Bytes(), Generation: 4, Commitment: testHeadDigest("different private gen", 4)},
+	}
+	message.Refs = []*protocol.RefHead{
+		proto.CloneOf(device.refs[[2]Id{testHeadRepo, testHeadRef}].Head),
+		{RepoId: privateRepoId.Bytes(), RefId: privateRefId.Bytes(), Version: 6, Chain: testHeadDigest("private ref", 6)},
+	}
+	mine := device.mine(testHeadStart)
+	mine.sources.SharesGen = func(peerId Id, groupId Id) bool { return peerId == testHeadPeer && groupId == testHeadGroup }
+	mine.sources.SharesRepo = func(peerId Id, repoId Id) bool { return peerId == testHeadPeer && repoId == testHeadRepo }
+	for _, peer := range []HeadCheckPeer{{Admitted: true}, testHeadOtherStore} {
+		device.peers[testHeadPeer] = peer
+		state, step, err := headCheckReconcile(headCheckState{}, mine, testHeadPeer, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.forked || len(step.forks) != 0 || len(step.acts) != 0 {
+			t.Fatalf("peer %+v changed a private gen or ref: %+v", peer, step)
+		}
+		witness := headCheckWitnessFor(state, mine, testHeadPeer, message, step.forked)
+		if witnessed := witness != nil; witnessed != !peer.OtherStore {
+			t.Errorf("peer %+v witnessed: %t", peer, witnessed)
+		}
+
+		shared := proto.CloneOf(message)
+		shared.Gens[0].Commitment = testHeadDigest("different shared gen", 4)
+		shared.Refs[0].Version = 6
+		shared.Refs[0].Chain = testHeadDigest("ref", 6)
+		_, step, err = headCheckReconcile(headCheckState{}, mine, testHeadPeer, shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(step.forks) != 1 || step.forks[0].Kind != HeadForkGen || step.forks[0].GroupId != testHeadGroup {
+			t.Fatalf("peer %+v reported wrong shared forks: %+v", peer, step.forks)
+		}
+		if len(step.acts) != 1 || step.acts[0].kind != headCheckActCatchUpRef || Id(step.acts[0].ref.GetRepoId()) != testHeadRepo {
+			t.Fatalf("peer %+v queued wrong shared reads: %+v", peer, step.acts)
+		}
+		act := step.acts[0]
+		if step := headCheckCaughtUp(mine, act, HeadCheckCatchUpForked); len(step.forks) != 1 || step.forks[0].Kind != HeadForkRef {
+			t.Fatalf("peer %+v lost a shared ref fork: %+v", peer, step.forks)
+		}
+		before := mine.sources.SharesRepo
+		mine.sources.SharesRepo = func(Id, Id) bool { return false }
+		if mine.sources.allowsAct(act) {
+			t.Errorf("peer %+v can still read the ref after revocation", peer)
+		}
+		if step := headCheckCaughtUp(mine, act, HeadCheckCatchUpForked); step.forked || len(step.forks) != 0 {
+			t.Errorf("peer %+v reported a ref fork after revocation: %+v", peer, step.forks)
+		}
+		mine.sources.SharesRepo = before
 	}
 }
 
@@ -429,6 +494,16 @@ func TestHeadCheckPageWitnessHoldsAPairedDeviceAsAnotherStore(t *testing.T) {
 	}
 	if peer := pageWitnessPeer(state, member.sidecarId); !peer.Admitted || peer.OtherStore {
 		t.Fatalf("the member's device: %+v", peer)
+	}
+	repoId, now := net.configRepoId(), time.UnixMilli(net.timeMs)
+	for _, generation := range []bool{false, true} {
+		if pageWitnessBothRead(state, net.owner.sidecarId, paired.sidecarId, repoId, now, generation) ||
+			pageWitnessBothRead(state, paired.sidecarId, net.owner.sidecarId, repoId, now, generation) {
+			t.Errorf("a paired admission has shared access, generation scope %t", generation)
+		}
+		if !pageWitnessBothRead(state, net.owner.sidecarId, member.sidecarId, repoId, now, generation) {
+			t.Errorf("admitted member devices lack shared access, generation scope %t", generation)
+		}
 	}
 }
 

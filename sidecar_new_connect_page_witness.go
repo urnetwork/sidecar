@@ -406,6 +406,28 @@ func pageWitnessShared(state *ConfigState, selfId Id, repoId Id, repoKnown bool)
 	return false
 }
 
+// Whether both devices currently read this repo. A live covering delegation is a generation reader.
+func pageWitnessBothRead(state *ConfigState, selfId Id, peerId Id, repoId Id, at time.Time, generation bool) bool {
+	if state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return false
+	}
+	reads := func(sidecarId Id) bool {
+		if acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceEvs, at).Rights.Has(AclEvsRead) {
+			return true
+		}
+		if !generation {
+			return false
+		}
+		row, standing := state.standingSidecar(sidecarId, at.UnixMilli())
+		return standing && !configRowPaired(row) && !state.Suspended(sidecarId) && GkmCovered(state, sidecarId, repoId, at)
+	}
+	return reads(selfId) && reads(peerId)
+}
+
 // The page Worker's HeadCheck on one Sidecar (the file's comment).
 type pageWitness struct {
 	ctx      context.Context
@@ -668,6 +690,13 @@ func (self *pageWitness) stopState(env *SidecarEnv) (*HeadStopState, error) {
 			Groups: sources,
 			Refs:   sources,
 			Peers:  sources,
+			SharesGen: func(peerSidecarId Id, groupId Id) bool {
+				repoId, known := sources.groupRepo(groupId)
+				return known && pageWitnessBothRead(sources.state(), selfId, peerSidecarId, repoId, self.sidecar.clock.Now(), true)
+			},
+			SharesRepo: func(peerSidecarId Id, repoId Id) bool {
+				return pageWitnessBothRead(sources.state(), selfId, peerSidecarId, repoId, self.sidecar.clock.Now(), false)
+			},
 		},
 		Store:    store,
 		Settings: self.sidecar.settings.ProtocolSettings,

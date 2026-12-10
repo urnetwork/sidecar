@@ -566,6 +566,25 @@ func (self *FakeHeadCheckHeads) RefHead(repoId sidecar.Id, refId sidecar.Id) (si
 	return sidecar.HeadCheckRef{Head: proto.CloneOf(ref.Head), GroupId: ref.GroupId}, true
 }
 
+// The fixture shares a generation with each participant.
+func (self *FakeHeadCheckHeads) sharesGen(peerSidecarId sidecar.Id, groupId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.gens[groupId] != nil || self.groups[groupId] != nil
+}
+
+// Each repo the fixture holds a ref for is shared by its participants.
+func (self *FakeHeadCheckHeads) sharesRepo(peerSidecarId sidecar.Id, repoId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for ref := range self.refs {
+		if ref[0] == repoId {
+			return true
+		}
+	}
+	return false
+}
+
 // As CatchUpGen, for a ref's chain at through's version.
 func (self *FakeHeadCheckHeads) CatchUpRef(ctx context.Context, through *protocol.RefHead) (sidecar.HeadCheckCatchUp, error) {
 	self.stateLock.Lock()
@@ -634,9 +653,12 @@ func NewFakeHeadCheckDevice(sidecarId sidecar.Id, api *FakeHeadCheckApi) *FakeHe
 	}
 }
 
-// The sources HeadCheck reads, all five set.
+// The device's HeadCheck sources and shared read scope.
 func (self *FakeHeadCheckDevice) Sources() *sidecar.HeadCheckSources {
-	return &sidecar.HeadCheckSources{Auth: self.Auth, Gens: self.Heads, Groups: self.Heads, Refs: self.Heads, Peers: self.Peers}
+	return &sidecar.HeadCheckSources{
+		Auth: self.Auth, Gens: self.Heads, Groups: self.Heads, Refs: self.Heads, Peers: self.Peers,
+		SharesGen: self.Heads.sharesGen, SharesRepo: self.Heads.sharesRepo,
+	}
 }
 
 var (
