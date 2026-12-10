@@ -306,7 +306,7 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 		t.Fatalf("the share's signer: %v, %v", use, err)
 	}
 	if _, err := bridge.VerifyShareCert(use.CertSigned, &bridge.ShareCertCheck{
-		ShareId: shareId.Bytes(), SharePublicKey: sharePublicKey, NowMs: world.clock.Now().UnixMilli(), Generation: 1,
+		ShareId: shareId.Bytes(), ShareKeySha256: testSigningKeyHash(sharePublicKey), NowMs: world.clock.Now().UnixMilli(), Generation: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -822,7 +822,7 @@ func TestActivateWritesItsPinsWithItsGrant(t *testing.T) {
 	record, _ := world.filer.shareInvite(invite.ShareId)
 	row := world.server.row(invite.ShareId)
 	if !bytes.Equal(pin.GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(pin.GetGrantId(), filing.GrantId) ||
-		!bytes.Equal(pin.GetSharePublicKey(), sharePublicKey) || !bytes.Equal(pin.GetTableKey(), record.TableKey) ||
+		!bytes.Equal(pin.GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) || !bytes.Equal(pin.GetTableKey(), record.TableKey) ||
 		!bytes.Equal(pin.GetAcceptingNetworkId(), world.other.Bytes()) ||
 		!bytes.Equal(pin.GetTargetTableSha256(), BridgeShareTableSha256(row.TargetTable)) ||
 		!bytes.Equal(pin.GetAliasTableSha256(), BridgeShareTableSha256(row.AliasTable)) ||

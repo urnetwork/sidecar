@@ -96,7 +96,7 @@ const (
 	postureFieldNetworkId
 	postureFieldAnchor
 	postureFieldSidecarId
-	postureFieldIdentityPublicKey
+	postureFieldIdentityKeySha256
 	postureFieldPinN
 	postureFieldPinChain
 	postureFieldBaseEntry
@@ -113,7 +113,7 @@ const (
 	postureFieldWaiting
 	postureFieldFork
 	postureFieldOverlayFullThroughN
-	postureFieldBaseSignerPublicKey
+	postureFieldBaseSignerKeySha256
 )
 
 // A share certificate's field numbers inside its manifest field.
@@ -155,7 +155,7 @@ type postureManifest struct {
 	networkId         []byte
 	anchor            []byte
 	sidecarId         []byte
-	identityPublicKey []byte
+	identityKeySha256 []byte
 	pinN              uint64
 	pinChain          []byte
 	baseEntry         []byte
@@ -173,9 +173,9 @@ type postureManifest struct {
 	fork              bool
 	// 0 for none
 	overlayFullThroughN uint64
-	// the identity key the base verified under where its own rows do not name its signer a config writer under it
-	// (QD-1193), nil where they do
-	baseSignerPublicKey []byte
+	// the bridge.SigningKeyHash of the identity key the base verified under where its own rows do not name its signer a
+	// config writer under it (QD-1193), nil where they do: the posture keeps keys by hash, and the base carries the key
+	baseSignerKeySha256 []byte
 }
 
 // The manifest's bytes, every field in number order and none that is zero.
@@ -199,7 +199,7 @@ func (self *postureManifest) encode() []byte {
 	appendBytes(postureFieldNetworkId, self.networkId)
 	appendBytes(postureFieldAnchor, self.anchor)
 	appendBytes(postureFieldSidecarId, self.sidecarId)
-	appendBytes(postureFieldIdentityPublicKey, self.identityPublicKey)
+	appendBytes(postureFieldIdentityKeySha256, self.identityKeySha256)
 	appendUint(postureFieldPinN, self.pinN)
 	appendBytes(postureFieldPinChain, self.pinChain)
 	appendBytes(postureFieldBaseEntry, self.baseEntry)
@@ -245,7 +245,7 @@ func (self *postureManifest) encode() []byte {
 		appendUint(postureFieldFork, 1)
 	}
 	appendUint(postureFieldOverlayFullThroughN, self.overlayFullThroughN)
-	appendBytes(postureFieldBaseSignerPublicKey, self.baseSignerPublicKey)
+	appendBytes(postureFieldBaseSignerKeySha256, self.baseSignerKeySha256)
 	return encoded
 }
 
@@ -447,10 +447,10 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 				}
 				manifest.overlayFullThroughN = value
 			}
-		case postureFieldNetworkId, postureFieldAnchor, postureFieldSidecarId, postureFieldIdentityPublicKey,
+		case postureFieldNetworkId, postureFieldAnchor, postureFieldSidecarId, postureFieldIdentityKeySha256,
 			postureFieldPinChain, postureFieldBaseEntry, postureFieldRowsRecord, postureFieldRowsSha256,
 			postureFieldEntriesRecord, postureFieldEntriesSha256, postureFieldStateRecord, postureFieldStateSha256,
-			postureFieldShareCert, postureFieldOverlay, postureFieldWaiting, postureFieldBaseSignerPublicKey:
+			postureFieldShareCert, postureFieldOverlay, postureFieldWaiting, postureFieldBaseSignerKeySha256:
 			if wireType != protowire.BytesType {
 				return nil, failed("field %d of wire type %d", number, wireType)
 			}
@@ -467,8 +467,8 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 				manifest.anchor = value
 			case postureFieldSidecarId:
 				manifest.sidecarId = value
-			case postureFieldIdentityPublicKey:
-				manifest.identityPublicKey = value
+			case postureFieldIdentityKeySha256:
+				manifest.identityKeySha256 = value
 			case postureFieldPinChain:
 				manifest.pinChain = value
 			case postureFieldBaseEntry:
@@ -485,8 +485,8 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 				manifest.stateRecord = string(value)
 			case postureFieldStateSha256:
 				manifest.stateSha256 = value
-			case postureFieldBaseSignerPublicKey:
-				manifest.baseSignerPublicKey = value
+			case postureFieldBaseSignerKeySha256:
+				manifest.baseSignerKeySha256 = value
 			case postureFieldShareCert:
 				shareCert, err := decodePostureShareCert(value)
 				if err != nil {

@@ -20,12 +20,23 @@
 //	          ErrStorageHintStreamReset, and its client opens another and starts again from a reset, a holder that
 //	          must reset closing the stream (a reading, STORAGE-814.md section 7); so does a client's oldest stream
 //	          past ClientStreamMaxCount, which its client has replaced
+//	batches   a stream's hints wait CoalesceInterval (100 ms) from the first of a batch, a wait for that time on the
+//	          router's clock (QD-1425), as the resident's listener coalesces (§6.8's Hints): a hint a later one of its
+//	          topic in the batch repeats, the same kind and the same bytes, is superseded and dropped, the later copy
+//	          carrying the topic, version and bytes; since a stream numbers its hints as it sends them, no gap shows
+//	          where the resident would send the superseded seq alone. Distinct hints each keep their bytes, the newest
+//	          TopicHintBodyCount (64) of a topic, past which the older keep their topic, version and kind and lose
+//	          their bytes (owner decision 782)
+//	team      HintTeam carries the store's log position under team (§6.8's Local stores) to every open stream and
+//	          every later reset, never lowered: one log serves every client of the store. LogLanded is the store's
+//	          sequencer's Landed hook, each landed entry's position with the kind api's sequencer gives it (§7.17)
 //	sidecars  HintSidecars, which gkm and the log's sequencer call (§7.9's rows name sidecar_ids), reaches each
 //	          sidecar's current client, the one its newest stream named; a sidecar no stream has named is lost,
 //	          counted, and its hourly resync covers it, as the hosted host's unresolved hint is
 //
-// At M2 every stream is in process, the holder's own sidecar's (§11.13.1's socket row); storage-socket-hints carries
-// the same streams over `evs/store`'s kind 2 at M5, framed as the frames Next gives, and a sleeping phone's wake
+// At M2 every stream is in process, the holder's own sidecar's (§11.13.1's socket row); at M5 the same streams ride
+// `evs/store`'s kind 2 (storage_stream.go's serveHints), framed as the frames Next gives, a device's dialer keeping one
+// per holder (storage_hints.go), and a sleeping phone's wake
 // through POST /sidecar/hint is storage-hints-wake's, at M8. Hints are lossy state sync, never a mailbox: nothing here
 // waits on a stream, and a stream's consumer that falls behind costs its client a reset. A hint carries ids, kinds
 // and versions, never content (R-PROTO-8), at most HintMaxByteCount of it.
@@ -45,9 +56,12 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The router's tunables. HintMaxByteCount and ResetPartVersionMaxCount are §6.8's wire limits, the values
@@ -81,6 +95,12 @@ type StorageHintRouterSettings struct {
 	// The most hints one stream holds unsent: 1,024, at most about 0.5 MiB, which an in-process consumer never nears.
 	// Past it the stream ends with ErrStorageHintStreamReset. Positive.
 	StreamQueueMaxCount int
+	// How long a stream's batch waits from its first hint before it goes, coalesced: §6.8's 100 ms. Non-positive sends
+	// each hint at once, uncoalesced.
+	CoalesceInterval time.Duration
+	// The most hints of one topic in a batch that keep their bytes, the newest: §6.8's TopicHintBodyCount, 64 (owner
+	// decision 782). Non-positive keeps every hint's bytes.
+	TopicHintBodyCount int
 }
 
 // The defaults: §6.8's limits, and a daemon host's bounds.
@@ -95,6 +115,8 @@ func DefaultStorageHintRouterSettings() *StorageHintRouterSettings {
 		StreamMaxCount:           1024,
 		ClientStreamMaxCount:     2,
 		StreamQueueMaxCount:      1024,
+		CoalesceInterval:         100 * time.Millisecond,
+		TopicHintBodyCount:       64,
 	}
 }
 
@@ -155,7 +177,9 @@ type StorageHintRouter struct {
 	// the newest reset run's epoch
 	epoch uint64
 	tick  uint64
-	stats StorageHintRouterStats
+	// the log's newest position HintTeam gave; 0 before any
+	teamVersion uint64
+	stats       StorageHintRouterStats
 }
 
 var _ Push = (*StorageHintRouter)(nil)
@@ -332,7 +356,7 @@ func (self *StorageHintRouter) hintClientWithLock(clientId Id, hint *ClientHint,
 			Kind:    hint.Kind,
 			Hint:    slices.Clone(hint.Body),
 		}
-		if stream.enqueue(pushHint, self.settings.StreamQueueMaxCount) {
+		if stream.enqueue(pushHint, self.settings.StreamQueueMaxCount, now) {
 			return false
 		}
 		self.streamCount -= 1
@@ -356,6 +380,11 @@ func (self *StorageHintRouter) Stats() StorageHintRouterStats {
 // current one for HintSidecars from now: its reset first, the client's table, then every later hint. Any other class
 // of peer gets no stream, since a hint names the store's repos and groups.
 func (self *StorageHintRouter) OpenStream(peer *StoragePeer) (*StorageHintStream, error) {
+	return self.openStream(peer, nil)
+}
+
+// cancel interrupts the transport's blocked I/O if the router ends its stream.
+func (self *StorageHintRouter) openStream(peer *StoragePeer, cancel context.CancelFunc) (*StorageHintStream, error) {
 	if peer == nil || peer.ClientId == (Id{}) {
 		return nil, errors.New("storage hint stream: no client")
 	}
@@ -385,14 +414,22 @@ func (self *StorageHintRouter) OpenStream(peer *StoragePeer) (*StorageHintStream
 	stream := &StorageHintStream{
 		router:       self,
 		clientId:     peer.ClientId,
+		cancel:       cancel,
 		resetEpoch:   self.epoch,
 		resetPending: true,
 		resetTopics:  slices.Sorted(maps.Keys(client.topicVersions)),
 		notify:       make(chan struct{}),
 	}
+	topicVersions := client.topicVersions
+	if 0 < self.teamVersion && topicVersions[PushTopicTeam] < self.teamVersion {
+		// the log's position, which no client's table keeps
+		topicVersions = maps.Clone(topicVersions)
+		topicVersions[PushTopicTeam] = self.teamVersion
+		stream.resetTopics = slices.Sorted(maps.Keys(topicVersions))
+	}
 	stream.resetVersions = make([]uint64, 0, len(stream.resetTopics))
 	for _, topic := range stream.resetTopics {
-		stream.resetVersions = append(stream.resetVersions, client.topicVersions[topic])
+		stream.resetVersions = append(stream.resetVersions, topicVersions[topic])
 	}
 	client.streams = append(client.streams, stream)
 	self.streamCount += 1
@@ -432,6 +469,7 @@ type StorageHintFrame struct {
 type StorageHintStream struct {
 	router   *StorageHintRouter
 	clientId Id
+	cancel   context.CancelFunc
 
 	stateLock sync.Mutex
 	// the reset's parts still to give: the table as it stood at the open, its topics sorted
@@ -439,7 +477,10 @@ type StorageHintStream struct {
 	resetPending  bool
 	resetTopics   []string
 	resetVersions []uint64
-	hints         []*protocol.PushHint
+	// the open batch, waiting until batchDue, and the coalesced hints Next gives in order
+	hints    []*protocol.PushHint
+	batchDue time.Time
+	ready    []*protocol.PushHint
 	// the seq of the last hint Next gave
 	seq uint64
 	// why the stream ended, nil while open
@@ -448,16 +489,19 @@ type StorageHintStream struct {
 	notify chan struct{}
 }
 
-// Queues hint unless the stream ended; false when it is past maxCount, which ends the stream with a reset.
-func (self *StorageHintStream) enqueue(hint *protocol.PushHint, maxCount int) bool {
+// Queues hint at now unless the stream ended; false when it holds maxCount unsent, which ends the stream with a reset.
+func (self *StorageHintStream) enqueue(hint *protocol.PushHint, maxCount int, now time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.endErr != nil {
 		return false
 	}
-	if maxCount <= len(self.hints) {
+	if maxCount <= len(self.hints)+len(self.ready) {
 		self.endWithLock(ErrStorageHintStreamReset)
 		return false
+	}
+	if len(self.hints) == 0 {
+		self.batchDue = now.Add(self.router.settings.CoalesceInterval)
 	}
 	self.hints = append(self.hints, hint)
 	self.notifyWithLock()
@@ -480,7 +524,11 @@ func (self *StorageHintStream) endWithLock(err error) {
 	self.resetTopics = nil
 	self.resetVersions = nil
 	self.hints = nil
+	self.ready = nil
 	self.notifyWithLock()
+	if self.cancel != nil {
+		self.cancel()
+	}
 }
 
 // endWithLock, taking the lock.
@@ -511,7 +559,13 @@ func (self *StorageHintStream) resetPartWithLock() *protocol.PushReset {
 // The next frame: the reset's parts in order, then each hint with its seq, waiting until one is queued. The stream's
 // end is its error, ErrStorageHintStreamReset or ErrStorageHintStreamClosed, and ctx's end is ctx's error.
 func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, error) {
+	// the wait for the open batch's end, armed once for the batch however often a hint wakes this: a wait for a time,
+	// never a timeout from a reading (QD-1425)
+	var dueAt time.Time
+	var due <-chan time.Time
 	for {
+		// when the open batch goes, while it waits
+		var batchDue time.Time
 		frame, notify, err := func() (*StorageHintFrame, chan struct{}, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -521,11 +575,22 @@ func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, err
 			if self.resetPending {
 				return &StorageHintFrame{Reset: self.resetPartWithLock()}, nil, nil
 			}
-			if 0 < len(self.hints) {
-				hint := self.hints[0]
+			if len(self.ready) == 0 && 0 < len(self.hints) {
+				if self.router.clock.Now().Before(self.batchDue) {
+					batchDue = self.batchDue
+				} else {
+					self.ready = self.hints
+					if 0 < self.router.settings.CoalesceInterval {
+						self.ready = coalesceStorageHints(self.hints, self.router.settings.TopicHintBodyCount)
+					}
+					self.hints = nil
+				}
+			}
+			if 0 < len(self.ready) {
+				hint := self.ready[0]
 				// the sent hint is not held by the queue's array
-				self.hints[0] = nil
-				self.hints = self.hints[1:]
+				self.ready[0] = nil
+				self.ready = self.ready[1:]
 				self.seq += 1
 				hint.Seq = self.seq
 				return &StorageHintFrame{Hint: hint}, nil, nil
@@ -535,8 +600,17 @@ func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, err
 		if frame != nil || err != nil {
 			return frame, err
 		}
+		switch {
+		case batchDue.IsZero():
+			due, dueAt = nil, time.Time{}
+		case !batchDue.Equal(dueAt):
+			due, dueAt = ClockAfterAt(self.router.clock, batchDue), batchDue
+		}
 		select {
 		case <-notify:
+		case <-due:
+			// spent: a batch still waiting arms another
+			due, dueAt = nil, time.Time{}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -547,4 +621,106 @@ func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, err
 func (self *StorageHintStream) Close() {
 	self.router.removeStream(self.clientId, self)
 	self.end(ErrStorageHintStreamClosed)
+}
+
+// A batch as it goes (the file header's batches): each hint a later one of its topic repeats, the same kind and bytes,
+// dropped, and past the newest bodyCount of a topic the older lose their bytes; the order kept.
+func coalesceStorageHints(batch []*protocol.PushHint, bodyCount int) []*protocol.PushHint {
+	type repeat struct {
+		topic string
+		kind  uint32
+		body  string
+	}
+	seen := map[repeat]bool{}
+	bodies := map[string]int{}
+	kept := make([]*protocol.PushHint, 0, len(batch))
+	for i := len(batch) - 1; 0 <= i; i -= 1 {
+		hint := batch[i]
+		key := repeat{topic: hint.Topic, kind: hint.Kind, body: string(hint.Hint)}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if 0 < len(hint.Hint) {
+			if 0 < bodyCount && bodyCount <= bodies[hint.Topic] {
+				hint.Hint = nil
+			} else {
+				bodies[hint.Topic] += 1
+			}
+		}
+		kept = append(kept, hint)
+	}
+	slices.Reverse(kept)
+	return kept
+}
+
+// The kind a landed entry's team hint carries, as api's sequencer names it (server's configLogHintKind, §7.17):
+// MEMBERSHIP_CHANGED for a tick's reaps or a statement of who belongs, AUTHORITY_HEAD_CHANGED for every other entry
+// and for bytes that do not decode.
+func storageLogHintKind(entry []byte) uint32 {
+	authEntry := &bridge.AuthEntry{}
+	if proto.Unmarshal(entry, authEntry) != nil {
+		return uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED)
+	}
+	switch authEntry.GetKind() {
+	case bridge.AuthEntryKindTick:
+		return uint32(protocol.MessageType_MEMBERSHIP_CHANGED)
+	case bridge.AuthEntryKindStatement:
+		signed := &bridge.Signed{}
+		if proto.Unmarshal(authEntry.GetBody(), signed) != nil {
+			break
+		}
+		switch bridge.SignedType(signed.GetType()) {
+		case bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
+			bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedType_SIGNED_SIDECAR_REVOKE:
+			return uint32(protocol.MessageType_MEMBERSHIP_CHANGED)
+		}
+	}
+	return uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED)
+}
+
+// The held store's sequencer's Landed hook (ConfigSequencerHooks.Landed): each entry the store's log lands goes out
+// as HintTeam at its position, with the kind api's sequencer gives it, as api's team hint does for a hosted log
+// (§7.17). A pin of another network than the store's is the caller's bug; the router serves one store, so it reads
+// only the position.
+func (self *StorageHintRouter) LogLanded(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
+	self.HintTeam(pin.GetVersion(), storageLogHintKind(entry))
+}
+
+// Carries the store's log position under team (§6.8's Local stores) to every open stream, and into every later
+// stream's reset: the hosted sequencer's team hint for each landed entry, kind as it names the entry. A version not
+// above the newest given is dropped, so team never falls. In memory: a holder's restart gives the log's tip again.
+func (self *StorageHintRouter) HintTeam(version uint64, kind uint32) {
+	if version == 0 {
+		return
+	}
+	testHookBarrier("storage_push.hint.before", PushTopicTeam)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if version <= self.teamVersion {
+			return
+		}
+		self.teamVersion = version
+		now := self.clock.Now()
+		for _, client := range self.clients {
+			client.streams = slices.DeleteFunc(client.streams, func(stream *StorageHintStream) bool {
+				pushHint := &protocol.PushHint{Topic: PushTopicTeam, Version: version, Kind: kind}
+				if stream.enqueue(pushHint, self.settings.StreamQueueMaxCount, now) {
+					return false
+				}
+				self.streamCount -= 1
+				self.stats.ResetCount += 1
+				return true
+			})
+		}
+	}()
+	testHookBarrier("storage_push.hint.after", PushTopicTeam)
+}
+
+// The log's newest position HintTeam gave, 0 before any.
+func (self *StorageHintRouter) TeamVersion() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.teamVersion
 }

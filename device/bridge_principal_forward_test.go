@@ -36,7 +36,7 @@ func forwardTestKey(seed byte) *bridge.SigningSeamKey {
 func forwardTestIdentities(identities []*bridge.BridgeIdentity, fixture *sidecartest.BridgeRulesFixture) {
 	for i, subject := range fixture.Subjects {
 		identities[i].ForwardDelegationId = forwardTestDelegationId(subject.Sidecar)
-		identities[i].ForwardPublicKey = forwardTestKey(subject.Sidecar).PublicKey()
+		identities[i].ForwardKeySha256 = sidecartest.SigningKeyHashOf(forwardTestKey(subject.Sidecar).PublicKey())
 	}
 }
 
@@ -70,6 +70,7 @@ func forwardTestSign(
 		KeyId:     keyId[:],
 		Signature: key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
+		PublicKey: key.PublicKey(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +162,7 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 		}},
 		{name: "a superseded one: the state lists a newer Delegation", mutate: func(contract *principalTestContract, test *egressTest) {
 			test.input.BridgeState.Identities[0].ForwardDelegationId = newerDelegationId
-			test.input.BridgeState.Identities[0].ForwardPublicKey = forwardTestKey(0x55).PublicKey()
+			test.input.BridgeState.Identities[0].ForwardKeySha256 = sidecartest.SigningKeyHashOf(forwardTestKey(0x55).PublicKey())
 			test.republish()
 		}},
 		{name: "a superseded one: the overlay holds the supersession", mutate: func(contract *principalTestContract, test *egressTest) {
@@ -179,7 +180,7 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 		}},
 		{name: "a revoked one: the state lists none", mutate: func(contract *principalTestContract, test *egressTest) {
 			test.input.BridgeState.Identities[0].ForwardDelegationId = nil
-			test.input.BridgeState.Identities[0].ForwardPublicKey = nil
+			test.input.BridgeState.Identities[0].ForwardKeySha256 = nil
 			test.republish()
 		}},
 		{name: "a ShareCert type", mutate: func(contract *principalTestContract, test *egressTest) {
@@ -194,7 +195,7 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 				otherKey.PublicKey(), bridge.SignedType_SIGNED_WINDOW_DELEGATION)
 		}},
 		{name: "a forwarding key of the wrong length in the state", mutate: func(contract *principalTestContract, test *egressTest) {
-			test.input.BridgeState.Identities[0].ForwardPublicKey = subjectPublicKey[:16]
+			test.input.BridgeState.Identities[0].ForwardKeySha256 = sidecartest.SigningKeyHashOf(subjectPublicKey)[:16]
 			test.republish()
 		}},
 		{name: "a Delegation two identities list", mutate: func(contract *principalTestContract, test *egressTest) {
@@ -266,7 +267,7 @@ func TestForwardingPrincipalIsRecheckedPerFlow(t *testing.T) {
 		}, denied: true},
 		{name: "the state lists none", mutate: func(test *egressTest) {
 			test.input.BridgeState.Identities[0].ForwardDelegationId = nil
-			test.input.BridgeState.Identities[0].ForwardPublicKey = nil
+			test.input.BridgeState.Identities[0].ForwardKeySha256 = nil
 		}, denied: true},
 		{name: "a supersession by the admitting Delegation itself", mutate: func(test *egressTest) {
 			test.input.Overlay = []device.PostureOverlayEntry{
