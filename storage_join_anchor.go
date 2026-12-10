@@ -252,26 +252,38 @@ func (self *Sidecar) restoreSelectedStorageJoin() {
 	if err != nil {
 		return
 	}
-	anchor, err := self.joinedStorageAnchor(ref)
-	if err != nil || anchor == nil {
-		return
+	candidate := func() *StorageJoinCandidate {
+		tracker := self.storeTracker()
+		tracker.notifyLock.Lock()
+		defer tracker.notifyLock.Unlock()
+		anchor, err := self.joinedStorageAnchor(ref)
+		if err != nil || anchor == nil {
+			return nil
+		}
+		follower := self.ConfigFollower()
+		if follower == nil {
+			return nil
+		}
+		client := follower.Client()
+		if client == nil {
+			return nil
+		}
+		active, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
+		if err != nil || !active.Equal(ref) {
+			return nil
+		}
+		testHookBarrier("storage_join.restore.before_publish", client.State().NetworkId().String())
+		if self.ConfigFollower() != follower || follower.Client() != client {
+			return nil
+		}
+		candidate := &StorageJoinCandidate{
+			HolderId: *ref.HolderId, GenesisSha256: anchor.GenesisSha256, head: anchor.Head,
+			Verified: true, Confirmed: true, Admitted: true,
+		}
+		self.markStorageJoinComplete(candidate)
+		return candidate
+	}()
+	if candidate != nil {
+		self.keepCompletedStorageJoin(candidate)
 	}
-	follower := self.ConfigFollower()
-	if follower == nil {
-		return
-	}
-	client := follower.Client()
-	if client == nil {
-		return
-	}
-	active, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
-	if err != nil || !active.Equal(ref) {
-		return
-	}
-	candidate := &StorageJoinCandidate{
-		HolderId: *ref.HolderId, GenesisSha256: anchor.GenesisSha256, head: anchor.Head,
-		Verified: true, Confirmed: true, Admitted: true,
-	}
-	self.markStorageJoinComplete(candidate)
-	self.keepCompletedStorageJoin(candidate)
 }

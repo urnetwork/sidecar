@@ -1032,16 +1032,20 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	}
 	engine := NewAclEngine(sidecarId, &sidecarConfigFollowerAclStates{client: client}, self.aclAlarm, self.settings.AclEngine)
 	testHookBarrier("sidecar_config_follower.stand.before", networkId.String())
-	if anchor.Source == SidecarAnchorStoreJoin && checkJoinedStoreFollower != nil {
-		if _, err := checkJoinedStoreFollower(self.sidecar, anchor, client.State(), self.storeJoinSelection()); err != nil {
+	var removeSigningAuthority func()
+	if anchor.Source == SidecarAnchorStoreJoin {
+		var err error
+		removeSigningAuthority, err = self.installJoinedAuthority(anchor, client)
+		if err != nil {
 			if removeRecord != nil {
 				removeRecord()
 			}
 			self.refuse(err)
 			return
 		}
+	} else {
+		removeSigningAuthority = self.sidecar.InstallAuthority(client.Authority())
 	}
-	removeSigningAuthority := self.sidecar.InstallAuthority(client.Authority())
 	removeAuthority := func() {
 		removeSigningAuthority()
 		if removeRecord != nil {
@@ -1105,6 +1109,30 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[config]%s follows its log at %d", networkId, client.Pin().GetVersion())
 	}
+}
+
+// Serializes the signing authority publication with T43's selection changes. The alarm and
+// storage callbacks run outside the selection lock, so they can read the newly published store.
+func (self *SidecarConfigFollower) installJoinedAuthority(anchor *SidecarAnchor, client *ConfigClient) (func(), error) {
+	if checkJoinedStoreFollower == nil {
+		return nil, ErrSidecarAnchorMismatch
+	}
+	tracker := self.sidecar.storeTracker()
+	tracker.notifyLock.Lock()
+	authority := client.Authority()
+	if _, err := checkJoinedStoreFollower(self.sidecar, anchor, client.State(), self.storeJoinSelection()); err != nil {
+		tracker.notifyLock.Unlock()
+		return nil, err
+	}
+	testHookBarrier("storage_join.authority.before_publish", client.State().NetworkId().String())
+	if self.isClosed() {
+		tracker.notifyLock.Unlock()
+		return nil, ErrSidecarClosed
+	}
+	remove := self.sidecar.setAuthority(authority)
+	tracker.notifyLock.Unlock()
+	self.sidecar.authorityInstalled(authority)
+	return remove, nil
 }
 
 // The storage join supplies these on legs that can follow a store held by another device.
