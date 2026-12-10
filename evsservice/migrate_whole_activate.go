@@ -14,7 +14,9 @@ import (
 func (self *EvsEngine) serveOpenWholeMigration(request *EvsRequest, arrival *protocol.EvsRepoObject) {
 	query := request.Http.URL.Query()
 	floor, err := strconv.ParseUint(query.Get("source_gkm_floor"), 10, 64)
+	noPrior := query.Has("no_prior")
 	if err != nil || len(query["source_gkm_floor"]) != 1 ||
+		(noPrior && (len(query["no_prior"]) != 1 || query.Get("no_prior") != "1" || floor != 0)) ||
 		(arrival.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING && !sidecar.EvsRepoWholeArrival(arrival.GetState())) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
@@ -31,6 +33,9 @@ func (self *EvsEngine) serveOpenWholeMigration(request *EvsRequest, arrival *pro
 		}
 		if floor < current.GetMovedGkmFloor() {
 			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source generation floor fell")
+		}
+		if noPrior {
+			return nil, nil
 		}
 		next := cloneEvsRepoObject(current)
 		next.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING

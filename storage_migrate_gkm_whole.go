@@ -323,6 +323,8 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 	if err != nil {
 		return err
 	}
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId) +
+		"&prior_witness=open&source_gkm_floor=" + strconv.FormatUint(source.GetMovedGkmFloor(), 10)
 	if source.GetMovedGkmFloor() == 0 {
 		objects, _, more, err := snapshot.List(ctx, "reseed/"+EvsKeyId(self.repoId)+"/", "", 1)
 		if err != nil {
@@ -332,13 +334,12 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 			return ErrStorageMigrateMismatch
 		}
 		if len(objects) == 0 {
-			return nil
+			path += "&no_prior=1"
 		}
 	}
 	return self.callLifecycle(ctx, &evsCall{
 		route: "POST /evs/v1/repos/{repo_id}/migrate", method: http.MethodPost,
-		path: "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId) +
-			"&prior_witness=open&source_gkm_floor=" + strconv.FormatUint(source.GetMovedGkmFloor(), 10),
+		path:   path,
 		repoId: self.repoId, role: evsScopeAdmin, body: &protocol.EvsMigrateRequest{},
 	})
 }

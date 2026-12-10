@@ -155,7 +155,7 @@ func (self *EvsEngine) stageMigrationPathMapPart(request *EvsRequest) {
 		request.RefuseRepo(repoStateRefusal(held.Object))
 		return
 	}
-	if !sidecar.EvsRepoMergeArrival(arrival.GetState()) {
+	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
 		closed, err := migrationPathMapClosed(request.Ctx, request.Cluster, request.RepoId, arrival)
 		if err != nil {
 			request.Unavailable(nil)

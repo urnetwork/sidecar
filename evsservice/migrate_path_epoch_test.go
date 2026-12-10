@@ -248,6 +248,29 @@ func TestMigratePathMapSameLogActivationRepairsPromotion(t *testing.T) {
 	requireMigrationMapPart(t, fixture, key, parts[0])
 }
 
+func TestMigratePathMapWholeReplayUsesItsDurableClose(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	commitment := fixture.crossRemove(false)
+	fixture.awaitStepEights()
+	head := fixture.head()
+	parts, mapHash := fixture.mapPartsAt(2, head.Version(), head.Head.GetChain(), []*protocol.EvsPathMove{migrationTestRootMove()})
+	body := fixture.reseedBody(fixture.pathEpochPlan(commitment, mapHash, head.Version(), head.Head.GetChain()))
+	fixture.arriving()
+	// An ordinary activator prepared its close, then lost the repo CAS to the whole binder.
+	if _, err := fixture.cluster.PutIfNoneMatch(t.Context(), migrationPathMapClosedKey(fixture.check.repoId, fixture.repoObject()), []byte{1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId) + "&prior_witness=open&source_gkm_floor=0"
+	token := fixture.token(fixture.adminId, "admin")
+	if result := fixture.call(token, http.MethodPost, path, &protocol.EvsMigrateRequest{}); result.Code != http.StatusOK {
+		t.Fatalf("bind the whole arrival: %d", result.Code)
+	}
+	stage := testId("whole map after ordinary close attempt")
+	if result := postMigrationMapPart(fixture, fixture.migrationId, stage, body.GetStatement(), 1, sha256.Sum256(parts[0]), parts[0]); result.Code != http.StatusOK {
+		t.Fatalf("the stale ordinary close blocked whole map replay: %d %s", result.Code, refusalOf(t, result).GetCode())
+	}
+}
+
 func TestMigratePathMapStagingStaysOutOfStoreExports(t *testing.T) {
 	fixture := newStoreObjectsFixture(t, true, 1, func(*sidecar.Principal) EvsAuthAnswer { return EvsAuthAllowed })
 	cluster := fixture.rawCluster("meta-1")

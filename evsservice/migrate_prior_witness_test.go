@@ -165,3 +165,49 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrateWholeWitnessReadsOnlyTheMatchingArrivalLadder(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	world.migrationId = testId("whole generation replay")
+	world.arriving()
+	world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
+	repoId, groupId, auth := world.check.repoId, world.groupId, world.check.auth
+	generations := world.engine.generations
+	readAsOrdinary := func() {
+		t.Helper()
+		if got, err := generations.Read(world.ctx, world.cluster, repoId, groupId, 1, auth); got != nil ||
+			!errors.Is(err, sidecar.ErrGkmAuthentication) {
+			t.Fatalf("ordinary resolution used a hidden arrival's ladder: %v, %v", got, err)
+		}
+	}
+	readAsOrdinary()
+	arrival := world.repoObject()
+	record, err := generations.read(world.ctx, world.cluster, repoId, groupId, 1, auth, arrival)
+	if err != nil || record == nil || !bytes.Equal(record.GetGroupId(), world.check.groupId.Bytes()) {
+		t.Fatalf("the exact whole replay could not read its prior generation: %v, %v", record, err)
+	}
+	readAsOrdinary()
+	arrival.MigrationId = testId("another prior arrival").Bytes()
+	if got, err := generations.read(world.ctx, world.cluster, repoId, groupId, 1, auth, arrival); got != nil ||
+		!errors.Is(err, sidecar.ErrGkmAuthentication) {
+		t.Fatalf("another arrival could read the carried ladder: %v, %v", got, err)
+	}
+}
+
+func TestMigrateWholeWitnessChecksTheDestinationZeroFloor(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	token := fixture.token(fixture.adminId, "admin")
+	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId) + "&prior_witness=open&source_gkm_floor=0&no_prior=1"
+	fixture.putRepoObject(&protocol.EvsRepoObject{
+		State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: fixture.migrationId.Bytes(), MovedGkmFloor: 1,
+	})
+	requireRefusal(t, fixture.call(token, http.MethodPost, path, &protocol.EvsMigrateRequest{}),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	fixture.arriving()
+	if reply := fixture.call(token, http.MethodPost, path, &protocol.EvsMigrateRequest{}); reply.Code != http.StatusOK {
+		t.Fatalf("the healthy arrival needed no witness state: %d", reply.Code)
+	}
+	if state := fixture.repoObject(); state.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING || state.GetMovedGkmFloor() != 0 {
+		t.Fatalf("the healthy arrival was changed: %v", state)
+	}
+}

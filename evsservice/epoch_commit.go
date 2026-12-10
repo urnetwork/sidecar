@@ -86,9 +86,13 @@ func (self *pushAttempt) pathEpochDueOver(head *protocol.EvsHead) (*pathEpochDue
 		return nil, err
 	}
 	due := &pathEpochDue{batchedDelay: self.settings.PathEpochBatchedDelay}
+	var wholeArrival *protocol.EvsRepoObject
+	if self.reseed != nil && self.reseed.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+		wholeArrival = self.reseed.arrival
+	}
 	for generation := from + 1; generation <= to; generation += 1 {
 		// a generation a re-form's ladder carried into the push's group is read as the group it was claimed in held it
-		record, err := self.engine.generations.Read(self.ctx, self.cluster, self.repoId, groupId, generation, self.gateView)
+		record, err := self.engine.generations.read(self.ctx, self.cluster, self.repoId, groupId, generation, self.gateView, wholeArrival)
 		if err != nil {
 			return nil, err
 		}
