@@ -174,33 +174,42 @@ func (self *bridgeZoneView) Answer(host string, qtype uint16) (addrs []netip.Add
 // the name while its packet route is refused.
 func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool) {
 	addrs, ttl, owned := zone.Answer(host, qtype)
-	local := self.localReach.Load()
-	if local == nil || !owned || len(addrs) == 0 {
+	if !owned || len(addrs) == 0 {
 		return addrs, ttl, owned
 	}
-	if local.pending {
-		return nil, ttl, owned
+	allows, current := self.zoneReach()
+	if allows != nil {
+		addrs = slices.DeleteFunc(slices.Clone(addrs), func(addr netip.Addr) bool { return !allows(addr) })
 	}
-	if state := self.routeState.Load(); state != nil && len(local.refused) != 0 {
-		var visible []netip.Addr
-		for _, addr := range addrs {
-			if addr.Is4() {
-				entry := state.table.Lookup(bridgeIpv4Value(addr))
-				if entry != nil && entry.Prefix.Bits() == 32 && 0 <= entry.RuleIndex && entry.RuleIndex < len(state.entries) {
-					targets := state.entries[entry.RuleIndex].targets
-					if len(targets) != 0 && !slices.ContainsFunc(targets, func(peer connect.Id) bool { return !local.refused[peer] }) {
-						continue
-					}
-				}
-			}
-			visible = append(visible, addr)
-		}
-		addrs = visible
-	}
-	if local != self.localReach.Load() {
+	if !current() {
 		return nil, ttl, owned
 	}
 	return addrs, ttl, owned
+}
+
+// The route and refusal snapshots a DNS reply reads, and whether the same restrictions still hold before it sends.
+// A nil address check allows all addresses.
+func (self *Bridge) zoneReach() (allows func(netip.Addr) bool, current func() bool) {
+	local := self.localReach.Load()
+	current = func() bool { return local.sameRefusals(self.localReach.Load()) }
+	if local.sameRefusals(nil) {
+		return nil, current
+	}
+	state := self.routeState.Load()
+	return func(addr netip.Addr) bool {
+		if local.pending {
+			return false
+		}
+		if state == nil || !addr.Is4() {
+			return true
+		}
+		entry := state.table.Lookup(bridgeIpv4Value(addr))
+		if entry == nil || entry.RuleIndex < 0 || len(state.entries) <= entry.RuleIndex {
+			return true
+		}
+		targets := state.entries[entry.RuleIndex].targets
+		return len(targets) == 0 || slices.ContainsFunc(targets, func(peer connect.Id) bool { return !local.refused[peer] })
+	}, current
 }
 
 // §18.6's deviceBridge.LocalZone: §12.9's private names from the state in force, for C14's UpgradeMux.SetLocalZone,

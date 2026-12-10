@@ -167,6 +167,7 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 	self.zoneView = &bridgeZoneView{bridge: self}
 	self.resolver = NewBridgeResolverClient(cancelCtx, self.zone.Load, nil, settings)
 	self.resolver.zoneAnswer = self.localZoneAnswer
+	self.resolver.zoneReach = self.zoneReach
 	self.resolver.discovery = self.discovery.Load
 	self.translate = &bridgeTranslateClient{bridge: self}
 	self.hook = &bridgeEgressHook{BridgeEgressPolicy: self.policy, bridge: self}

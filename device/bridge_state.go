@@ -62,16 +62,17 @@ var (
 // Rejects a newly processed flow against the latest local reach restriction, even while a posture write is stalled.
 func (self *bridgeEgressHook) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
 	state := self.state.Load()
-	limit := self.bridge.localReach.Load()
 	denied := connect.EgressDecision{Verdict: connect.EgressVerdictDeny, PolicyGeneration: state.generation}
-	if limit != nil && (limit.pending || flow != nil && flow.Principal != nil && limit.refused[flow.Principal.Subject]) {
+	if self.bridge.localReach.Load().refusesFlow(flow) {
 		return denied
 	}
 	testHookBarrier("bridge_local_reach.resolve.before", "")
-	decision := self.BridgeEgressPolicy.resolveEgress(state, flow)
-	if self.bridge.localReach.Load() != limit {
+	var reachEvent BridgeReachEvent
+	decision := self.BridgeEgressPolicy.resolveEgress(state, flow, &reachEvent)
+	if self.bridge.localReach.Load().refusesFlow(flow) {
 		return denied
 	}
+	self.noteEgressReach(&reachEvent)
 	return decision
 }
 
@@ -135,6 +136,25 @@ type bridgeLocalReach struct {
 	overlay []PostureOverlayEntry
 }
 
+// Whether this limit refuses a flow's authenticated principal, or requires the whole bridge to wait for proof.
+func (self *bridgeLocalReach) refusesFlow(flow *connect.EgressFlow) bool {
+	return self != nil && (self.pending || flow != nil && flow.Principal != nil && self.refused[flow.Principal.Subject])
+}
+
+// Whether two versions have the same effect on reach.
+func (self *bridgeLocalReach) sameRefusals(other *bridgeLocalReach) bool {
+	if self == other {
+		return true
+	}
+	if self == nil {
+		return !other.pending && len(other.refused) == 0
+	}
+	if other == nil {
+		return !self.pending && len(self.refused) == 0
+	}
+	return self.pending == other.pending && maps.Equal(self.refused, other.refused)
+}
+
 // SetLocalReachRefusals narrows the live router and hook while the daemon revalidates island reach. An older version
 // cannot lift a newer refusal. The packet path takes it immediately and the bridge's run loop republishes its policy.
 func (self *Bridge) SetLocalReachRefusals(version uint64, sidecars []connect.Id, pending bool) {
@@ -149,8 +169,7 @@ func (self *Bridge) SetLocalReachRefusals(version uint64, sidecars []connect.Id,
 			return
 		}
 		if self.localReach.CompareAndSwap(previous, limit) {
-			if previous == nil && !limit.pending && len(limit.refused) == 0 ||
-				previous != nil && previous.pending == limit.pending && maps.Equal(previous.refused, limit.refused) {
+			if previous.sameRefusals(limit) {
 				return
 			}
 			state := self.policy.advanceGeneration()

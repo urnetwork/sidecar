@@ -284,7 +284,8 @@ func bridgeDnsSdForm(relative []string, clientName func(name string) bool) bool 
 
 // The answer to a query of qtype for relative, a name's labels below zone, by the file's forward table; owned false for
 // a name of none of its forms. view may be nil, which answers as a view with no instance.
-func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype uint16, clientName func(name string) bool) bridgeDnsSdAnswer {
+func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype uint16,
+	clientName func(name string) bool, allows func(netip.Addr) bool) bridgeDnsSdAnswer {
 	answer := bridgeDnsSdAnswer{zone: zone}
 	if !bridgeDnsSdForm(relative, clientName) {
 		return answer
@@ -310,6 +311,10 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 			answer.rcode = bridgeDnsCodeNameError
 		}
 	}
+	visible := func(index int) bool { return allows == nil || allows(view.instances[index].Ipv4) }
+	anyVisible := func(indices []int) bool {
+		return len(indices) != 0 && (allows == nil || slices.ContainsFunc(indices, visible))
+	}
 	// below _dns-sd._udp
 	if folded[count-2] == bridgeDnsSdLabel && folded[count-1] == bridgeDnsSdUdpLabel {
 		switch {
@@ -324,6 +329,9 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 		case count == 3 && folded[0] == bridgeDnsSdServicesLabel:
 			if matches(bridgeDnsTypePtr) {
 				for _, service := range view.types {
+					if !anyVisible(view.byType[service]) {
+						continue
+					}
 					labels := slices.Concat(strings.Split(service, "."), zone)
 					answer.answers = append(answer.answers, bridgeDnsRecord{owner: owner(), rrtype: bridgeDnsTypePtr, rdata: bridgeDnsName(labels)})
 				}
@@ -337,35 +345,40 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 	if folded[count-1] == bridgeDnsSdTcpLabel || folded[count-1] == bridgeDnsSdUdpLabel {
 		service := folded[count-2] + "." + folded[count-1]
 		typeLabels := relative[count-2:]
-		instances, found := view.byType[service]
+		instances := view.byType[service]
 		switch {
 		case count == 2:
-			exists(found)
-			if found && matches(bridgeDnsTypePtr) {
+			exists(anyVisible(instances))
+			if matches(bridgeDnsTypePtr) {
 				for _, index := range instances {
-					view.pointer(&answer, owner(), view.instances[index], typeLabels, zone)
+					if visible(index) {
+						view.pointer(&answer, owner(), view.instances[index], typeLabels, zone)
+					}
 				}
 			}
 		case count == 3 && folded[0] == bridgeDnsSdSubLabel:
 			// <type>'s _sub, an empty non-terminal where any subtype stands
 			subtypeFound := false
-			for key := range view.bySubtype {
-				if key[1] == service {
+			for key, indices := range view.bySubtype {
+				if key[1] == service && anyVisible(indices) {
 					subtypeFound = true
 					break
 				}
 			}
 			exists(subtypeFound)
 		case count == 4 && folded[1] == bridgeDnsSdSubLabel:
-			subtyped, subtypeFound := view.bySubtype[[2]string{folded[0], service}]
-			exists(subtypeFound)
-			if subtypeFound && matches(bridgeDnsTypePtr) {
+			subtyped := view.bySubtype[[2]string{folded[0], service}]
+			exists(anyVisible(subtyped))
+			if matches(bridgeDnsTypePtr) {
 				for _, index := range subtyped {
-					view.pointer(&answer, owner(), view.instances[index], typeLabels, zone)
+					if visible(index) {
+						view.pointer(&answer, owner(), view.instances[index], typeLabels, zone)
+					}
 				}
 			}
 		case count == 3:
 			index, instanceFound := view.byInstance[[2]string{folded[0], service}]
+			instanceFound = instanceFound && visible(index)
 			exists(instanceFound)
 			if instanceFound {
 				instance := view.instances[index]
@@ -391,7 +404,7 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 	if count == 2 {
 		address, found = view.targets[[2]string{folded[0], folded[1]}]
 	}
-	if !found {
+	if !found || allows != nil && !allows(address) {
 		exists(false)
 		return answer
 	}
@@ -415,7 +428,8 @@ func (self *BridgeDiscoveryView) pointer(answer *bridgeDnsSdAnswer, owner []stri
 
 // The answer to a query of qtype for labels in a block's reverse zone (the file's reverse row); owned false for a name
 // in none. blocks are the state's blocks, zones the name zones' labels, names each assigned address's private name.
-func bridgeDnsReverseAnswer(labels []string, qtype uint16, blocks []netip.Prefix, zones [][]string, names map[netip.Addr]string) bridgeDnsSdAnswer {
+func bridgeDnsReverseAnswer(labels []string, qtype uint16, blocks []netip.Prefix, zones [][]string, names map[netip.Addr]string,
+	allows func(netip.Addr) bool) bridgeDnsSdAnswer {
 	answer := bridgeDnsSdAnswer{}
 	matches := func(rrtype uint16) bool {
 		return qtype == rrtype || qtype == bridgeDnsTypeAny
@@ -460,7 +474,7 @@ func bridgeDnsReverseAnswer(labels []string, qtype uint16, blocks []netip.Prefix
 			}
 			address := netip.AddrFrom4([4]byte{octets[0], octets[1], byte(first), byte(second)})
 			name, assigned := names[address]
-			if !assigned || len(zones) == 0 {
+			if !assigned || len(zones) == 0 || allows != nil && !allows(address) {
 				// the derived name's own labels exist above b and db
 				if !(folded[0] == derived[0] && folded[1] == derived[1]) {
 					answer.rcode = bridgeDnsCodeNameError

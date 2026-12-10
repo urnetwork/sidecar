@@ -27,7 +27,7 @@ import (
 func (self *Bridge) DiscoveryReach(viewer connect.Id, address netip.AddrPort, ipProtocol connect.IpProtocol) bool {
 	limit := self.localReach.Load()
 	return (limit == nil || !limit.pending && !limit.refused[viewer]) &&
-		self.policy.DiscoveryReach(viewer, address, ipProtocol) && limit == self.localReach.Load()
+		self.policy.DiscoveryReach(viewer, address, ipProtocol) && limit.sameRefusals(self.localReach.Load())
 }
 
 // Whether ResolveEgress would pass, map or deliver a flow of protocol (TCP or UDP) from viewer's verified principal over

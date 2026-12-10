@@ -86,6 +86,24 @@ func TestBridgePairedEgressDecisionKeepsOneReachRevision(t *testing.T) {
 		}
 	}
 	result := make(chan connect.EgressDecision, 1)
+	unchanged := driver.Start(actors.Actor(t.Context(), "ordinary resolver"), func() error {
+		result <- hook.ResolveEgress(flow)
+		return nil
+	})
+	if err := driver.AwaitHeld(t.Context(), resolve, ""); err != nil {
+		t.Fatal(err)
+	}
+	test.bridge.SetLocalReachRefusals(1, nil, false)
+	if err := driver.Release(resolve); err != nil {
+		t.Fatal(err)
+	}
+	<-unchanged.Ended()
+	if got := <-result; got.Verdict != connect.EgressVerdictPass || got.PolicyGeneration != before.PolicyGeneration {
+		t.Fatalf("a version without a reach restriction changed an ordinary decision: %+v", got)
+	}
+	if err := driver.Arm(resolve, "", 0); err != nil {
+		t.Fatal(err)
+	}
 	run := driver.Start(actors.Actor(t.Context(), "old resolver"), func() error {
 		result <- hook.ResolveEgress(flow)
 		return nil
@@ -93,7 +111,7 @@ func TestBridgePairedEgressDecisionKeepsOneReachRevision(t *testing.T) {
 	if err := driver.AwaitHeld(t.Context(), resolve, ""); err != nil {
 		t.Fatal(err)
 	}
-	test.bridge.SetLocalReachRefusals(1, []connect.Id{flow.Principal.Subject}, false)
+	test.bridge.SetLocalReachRefusals(2, []connect.Id{flow.Principal.Subject}, false)
 	if err := driver.AwaitHeld(t.Context(), publish, ""); err != nil {
 		t.Fatal(err)
 	}

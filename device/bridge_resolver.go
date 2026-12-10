@@ -110,6 +110,8 @@ type BridgeResolverClient struct {
 	zone func() *BridgeZone
 	// A bridge's local reach check for names in the currently installed zone, nil for a standalone resolver.
 	zoneAnswer func(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool)
+	// Checks cached discovery and reverse replies against the same live route restrictions.
+	zoneReach func() (allows func(netip.Addr) bool, current func() bool)
 	// the discovery view in force, nil for none (bridge_discovery.go); the bridge sets it before its first packet
 	discovery func() *BridgeDiscoveryView
 	// where replies enter the tun, which borrows each; nil sends none
@@ -355,21 +357,26 @@ func (self *BridgeResolverClient) answerDiscovery(reply bridgeResolverReply, mes
 	if self.discovery != nil {
 		view = self.discovery()
 	}
+	var allows func(netip.Addr) bool
+	var current func() bool
+	if self.zoneReach != nil {
+		allows, current = self.zoneReach()
+	}
 	answer := bridgeDnsSdAnswer{}
 	for _, zoneLabels := range zone.zoneLabels {
 		if relative, found := bridgeDnsRelative(labels, zoneLabels); found {
-			if answer = view.answer(relative, zoneLabels, query.qtype, zone.clientName); answer.owned {
+			if answer = view.answer(relative, zoneLabels, query.qtype, zone.clientName, allows); answer.owned {
 				break
 			}
 		}
 	}
 	if !answer.owned {
-		answer = bridgeDnsReverseAnswer(labels, query.qtype, zone.blocks, zone.zoneLabels, zone.reverseNames)
+		answer = bridgeDnsReverseAnswer(labels, query.qtype, zone.blocks, zone.zoneLabels, zone.reverseNames, allows)
 	}
 	if !answer.owned {
 		return false
 	}
-	if query.qclass != bridgeDnsClassIn && query.qclass != bridgeDnsTypeAny {
+	if (current != nil && !current()) || (query.qclass != bridgeDnsClassIn && query.qclass != bridgeDnsTypeAny) {
 		// the name is the device's in every class, and holds records only in IN's
 		answer.answers = nil
 		answer.additionals = nil

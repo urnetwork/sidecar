@@ -106,6 +106,60 @@ func TestBridgePairedLocalReachRefusalHoldsRestoredRules(t *testing.T) {
 	check([]connect.Id{peer}, []connect.Id{sibling})
 }
 
+// Cached DNS data follows the live route refusal before any new compiled state replaces it.
+func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
+	test := newRouteTest(t, routeTestFixture(), nil)
+	state := proto.CloneOf(test.bridge.Decision().BridgeState)
+	state.NameZones = []string{"acme.ur.example"}
+	state.Names = map[string]uint32{"peer": 0x64500104, "ordinary": 0x64500105}
+	if err := test.bridge.SetState(state, nil); err != nil {
+		t.Fatal(err)
+	}
+	if dropped := test.bridge.SetDiscoveryView([]*device.BridgeDiscoveryInstance{{Name: "Peer Printer", Service: "_ipp._tcp",
+		HostLabel: "printer", ClientName: "peer", Port: 631, Ipv4: netip.MustParseAddr("100.80.1.4")}}); dropped != 0 {
+		t.Fatal("the fixture's cached discovery source was refused")
+	}
+	asks := []struct {
+		name []string
+		kind uint16
+	}{
+		{[]string{"peer", "acme", "ur", "example"}, 1},
+		{[]string{"4", "1", "80", "100", "in-addr", "arpa"}, 12},
+		{[]string{"_ipp", "_tcp", "acme", "ur", "example"}, 12},
+		{[]string{"Peer Printer", "_ipp", "_tcp", "acme", "ur", "example"}, 33},
+		{[]string{"printer", "peer", "acme", "ur", "example"}, 1},
+	}
+	ask := func(name []string, kind uint16) discoveryTestResponse {
+		t.Helper()
+		packet := connect.MessagePoolCopy(resolverTestUdp(5353, discoveryTestQuery(7, name, kind, 0)))
+		client := test.bridge.Route(packet)
+		if client == nil || !client.SendPacket(connect.TransferPath{}, protocol.ProvideMode_Network, packet, 0) {
+			connect.MessagePoolReturn(packet)
+			t.Fatal("the bridge did not accept the local DNS query")
+		}
+		responses := test.takeReceived()
+		if len(responses) != 1 {
+			t.Fatalf("%v returned %d packets", name, len(responses))
+		}
+		transport := resolverTestReply(t, responses[0], 17)
+		return discoveryTestRead(t, transport[8:])
+	}
+	for _, query := range asks {
+		if response := ask(query.name, query.kind); len(response.answers) == 0 {
+			t.Fatalf("the unrefused peer did not answer %v", query.name)
+		}
+	}
+	test.bridge.SetLocalReachRefusals(1, []connect.Id{connect.Id(sidecartest.BridgeFixtureSidecarId(4))}, false)
+	for _, query := range asks {
+		if response := ask(query.name, query.kind); len(response.answers) != 0 || len(response.additionals) != 0 {
+			t.Fatalf("the refused peer answered %v: %+v", query.name, response)
+		}
+	}
+	if response := ask([]string{"ordinary", "acme", "ur", "example"}, 1); len(response.answers) != 1 {
+		t.Fatal("the unrelated private name lost its answer")
+	}
+}
+
 // A bridge enforcing fixture's rules, as the route tests drive it.
 type routeTest struct {
 	t      testing.TB
