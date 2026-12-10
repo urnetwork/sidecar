@@ -204,9 +204,10 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		return nil, false, nil
 	}
 	verified := &EvsVerifiedPath{EntryBytes: cached.entry, Entry: entry, Statement: statement, CommitVersion: cached.commitVersion}
+	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: refId, Version: cached.headVersion, Chain: cached.headChain}
 	result := &evsReadResult{
 		refId:        refId,
-		head:         &EvsVerifiedHead{RepoId: self.repoId, RefId: refId, Version: cached.headVersion, Chain: cached.headChain},
+		head:         head,
 		keys:         newEvsReadKeys(self),
 		paths:        []*evsReadPath{{path: args.Path, version: args.Version}},
 		replies:      []*EvsVerifiedPath{verified},
