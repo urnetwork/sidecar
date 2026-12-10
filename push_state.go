@@ -611,6 +611,8 @@ type pushFeed struct {
 	machine   *pushMachine
 	// Serializes snapshots and writes without holding stateLock during I/O.
 	storeLock chan struct{}
+	// Writes admitted under stateLock while ctx is live, drained before the next generation starts.
+	pendingWrites sync.WaitGroup
 	// subscribers by exact topic, and by family prefix (gkm:, evs:)
 	topicSubscribers  map[string]map[*pushSubscriber]bool
 	familySubscribers map[string]map[*pushSubscriber]bool
@@ -652,10 +654,13 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 	return self, nil
 }
 
-// Stops the resync loop and waits for it.
+// Stops the resync loop and waits for accepted version writes before the next feed can read them.
 func (self *pushFeed) close() {
+	self.stateLock.Lock()
 	self.cancel()
+	self.stateLock.Unlock()
 	<-self.done
+	self.pendingWrites.Wait()
 }
 
 // Asks the loop for a versions refetch: at a seq gap, an abandoned run, an undecodable frame or a poll's
@@ -747,7 +752,14 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushA
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil {
+			action = &pushAction{}
+			return
+		}
 		action = input(self.machine)
+		if action.changed {
+			self.pendingWrites.Add(1)
+		}
 		for _, notice := range action.notices {
 			for _, subscriber := range self.subscribersOfWithLock(notice.Topic) {
 				deliveries = append(deliveries, func() {
@@ -774,6 +786,7 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushA
 // Takes the latest snapshot after acquiring the write slot, so concurrent inputs cannot commit older
 // versions over newer ones.
 func (self *pushFeed) keepVersions() {
+	defer self.pendingWrites.Done()
 	self.storeLock <- struct{}{}
 	self.stateLock.Lock()
 	topicVersions := maps.Clone(self.machine.topicVersions)
@@ -840,7 +853,10 @@ func (self *pushFeed) applyPoll(response *protocol.PollResponse) {
 // The topic's owner verified its state at version (§6.8): applied, and its alarm ended.
 func (self *pushFeed) reconcile(topic string, version uint64) {
 	self.stateLock.Lock()
-	changed := self.machine.reconcile(topic, version)
+	changed := self.ctx.Err() == nil && self.machine.reconcile(topic, version)
+	if changed {
+		self.pendingWrites.Add(1)
+	}
 	self.stateLock.Unlock()
 	if changed {
 		self.keepVersions()

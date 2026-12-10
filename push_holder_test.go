@@ -18,8 +18,14 @@ import (
 // A feed whose versions route never answers, the events it raises, and a lane on it.
 func newTestPushHolderLane(t testing.TB) (*pushFeed, *PushHolderLane, chan SidecarEvent) {
 	t.Helper()
+	feed, events := newTestPushHolderFeed(t, newTestPushStore())
+	return feed, newPushHolderLane(feed, NewId()), events
+}
+
+func newTestPushHolderFeed(t testing.TB, store SidecarStore) (*pushFeed, chan SidecarEvent) {
+	t.Helper()
 	events := make(chan SidecarEvent, 16)
-	feed, err := newPushFeed(t.Context(), DefaultPushClientSettings(), newTestPushStore(), newTestEnvelopeClock(), NewNoopLogger(), func(event SidecarEvent) {
+	feed, err := newPushFeed(t.Context(), DefaultPushClientSettings(), store, newTestEnvelopeClock(), NewNoopLogger(), func(event SidecarEvent) {
 		events <- event
 	}, func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
 		<-ctx.Done()
@@ -29,7 +35,7 @@ func newTestPushHolderLane(t testing.TB) (*pushFeed, *PushHolderLane, chan Sidec
 		t.Fatal(err)
 	}
 	t.Cleanup(feed.close)
-	return feed, newPushHolderLane(feed, NewId()), events
+	return feed, events
 }
 
 // The asks the feed has queued for versions: none may come from a lane.
@@ -117,14 +123,22 @@ func TestPushHolderLaneNeverLowersTeam(t *testing.T) {
 
 type testPushBlockedStore struct {
 	*testPushStore
-	writers atomic.Int32
-	started chan struct{}
-	release chan struct{}
+	writerCount atomic.Int32
+	started     chan struct{}
+	release     chan struct{}
+}
+
+func newTestPushBlockedStore() *testPushBlockedStore {
+	return &testPushBlockedStore{
+		testPushStore: newTestPushStore(),
+		started:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
 }
 
 func (self *testPushBlockedStore) Create(name string) (SidecarStoreWriter, error) {
 	writer, err := self.testPushStore.Create(name)
-	if err != nil || self.writers.Add(1) != 1 {
+	if err != nil || self.writerCount.Add(1) != 1 {
 		return writer, err
 	}
 	return &testPushBlockedWriter{SidecarStoreWriter: writer, started: self.started, release: self.release}, nil
@@ -144,19 +158,8 @@ func (self *testPushBlockedWriter) Commit() error {
 
 func TestPushHolderLaneKeepsTheLatestTeamVersion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := &testPushBlockedStore{
-			testPushStore: newTestPushStore(),
-			started:       make(chan struct{}),
-			release:       make(chan struct{}),
-		}
-		feed, err := newPushFeed(t.Context(), DefaultPushClientSettings(), store, newTestEnvelopeClock(), NewNoopLogger(), nil, func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer feed.close()
+		store := newTestPushBlockedStore()
+		feed, _ := newTestPushHolderFeed(t, store)
 		lane := newPushHolderLane(feed, NewId())
 		hintDone := make(chan struct{})
 		go func() {
@@ -178,6 +181,47 @@ func TestPushHolderLaneKeepsTheLatestTeamVersion(t *testing.T) {
 		kept, err := loadPushVersions(store)
 		if err != nil || kept[PushTopicTeam] != 11 {
 			t.Fatalf("team after concurrent updates: %v, %v", kept, err)
+		}
+	})
+}
+
+func TestPushHolderLaneDrainsWritesBeforeTheNextGeneration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newTestPushBlockedStore()
+		feed, _ := newTestPushHolderFeed(t, store)
+		lane := newPushHolderLane(feed, NewId())
+		hintDone := make(chan struct{})
+		go func() {
+			defer close(hintDone)
+			lane.ApplyHint(testPushHint(1, PushTopicTeam, 10))
+		}()
+		<-store.started
+
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			feed.close()
+		}()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("the feed closed with a version write in progress")
+		default:
+		}
+		close(store.release)
+		<-hintDone
+		<-closed
+
+		reopened, _ := newTestPushHolderFeed(t, store)
+		if version := reopened.version(PushTopicTeam); version != 10 {
+			t.Fatalf("team in next generation: %d, want 10", version)
+		}
+		newPushHolderLane(reopened, lane.HolderId()).ApplyHint(testPushHint(1, PushTopicTeam, 12))
+		lane.ApplyHint(testPushHint(2, PushTopicTeam, 11))
+		feed.reconcile(PushTopicTeam, 11)
+		kept, err := loadPushVersions(store)
+		if err != nil || kept[PushTopicTeam] != 12 {
+			t.Fatalf("team after input to the closed generation: %v, %v", kept, err)
 		}
 	})
 }
