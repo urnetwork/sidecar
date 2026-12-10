@@ -1119,6 +1119,15 @@ func TestStorageJoinLegacyRecordWaitsForVerifiedStartupAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := device.restart()
+	// A running Sidecar has an API client for its ACL acknowledgement after the follower stands.
+	restarted.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
+		answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+			if request.Method == http.MethodPost && request.URL.Path == "/acl/ack" {
+				return syntheticResponse(request, http.StatusOK, `{"recorded":true}`, nil), nil
+			}
+			return syntheticResponse(request, http.StatusNotFound, `{"error":"unexpected route"}`, nil), nil
+		},
+	})
 	if ref := restarted.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holder) {
 		t.Fatalf("the legacy fixture did not retain its selected store: %+v", ref)
 	}
