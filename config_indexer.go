@@ -589,7 +589,8 @@ const (
 	indexerStoreRefusedAppHost  = "an app or browser holds only its island, never the network store"
 	indexerStoreRefusedOwner    = "a store designation needs an Owner's device"
 	indexerStoreRefusedSubject  = "the subject is no admitted, standing sidecar of this network"
-	indexerStoreRefusedServes   = "an ephemeral, read_only, paired or agents' enclave sidecar holds no store"
+	indexerStoreRefusedServes   = "an ephemeral, read_only or agents' enclave sidecar holds no store"
+	indexerStoreRefusedPair     = "the designating device must have paired with the subject"
 	indexerStoreRefusedDisk     = "an indexer enclave holds the store only on a persistent disk (bit 4)"
 	indexerStoreRefusedEnclave  = "the indexer enclave has no one standing incarnation"
 	indexerStoreRefusedBoth     = "a designation names a sidecar or the indexer enclave, not both"
@@ -639,11 +640,11 @@ func indexerAppHostLeg() bool {
 
 // The signer's verdicts on a store designation at state before anything is signed (D-TEAM-35; §7.9's Indexers), the
 // readers' rules beside them so the person hears why at once and nothing refused is signed: network scope; signerId an
-// Owner's standing device; the subject, or the indexer enclave's one standing incarnation, admitted, standing, neither
-// ephemeral, read_only, paired nor an agents' enclave, an indexer enclave only with bit 4; and no other subject's store
-// designation standing, since the store moves to another indexer only by a migration (storage-moves). Answers the
-// subject's sidecar_id; a refusal wraps ErrIndexerStoreRefused. nowMs is the signer's clock. The tier and the leg are
-// the Sidecar's to judge (DesignateIndexerSidecar), since a state knows neither.
+// Owner's standing device; the subject admitted and standing, neither ephemeral, read_only nor an agents' enclave;
+// a paired subject admitted by signerId; and the indexer enclave's one standing incarnation with bit 4. An existing
+// store moves to another indexer only by a migration (storage-moves). Answers the subject's sidecar_id; a refusal
+// wraps ErrIndexerStoreRefused. nowMs is the signer's clock. The tier and the leg are the Sidecar's to judge
+// (DesignateIndexerSidecar), since a state knows neither.
 func CheckStoreDesignation(state *ConfigState, signerId Id, designation *IndexerDesignation, nowMs int64) (Id, error) {
 	if state == nil || designation == nil {
 		return Id{}, indexerStoreRefused(indexerStoreRefusedState)
@@ -676,11 +677,16 @@ func CheckStoreDesignation(state *ConfigState, signerId Id, designation *Indexer
 	}
 	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
 	switch {
-	case subject.GetEphemeral() || configRowReadOnly(subject) || configRowPaired(subject) || configRowEnclave(subject) ||
+	case subject.GetEphemeral() || configRowReadOnly(subject) || configRowEnclave(subject) ||
 		(isEnclave && enclave.Agents):
 		return Id{}, indexerStoreRefused(indexerStoreRefusedServes)
 	case isEnclave && subject.GetCapabilities()&configCapabilityPersistentDisk == 0:
 		return Id{}, indexerStoreRefused(indexerStoreRefusedDisk)
+	case configRowPaired(subject):
+		admissionSigners := subject.GetAdmissionSigners()
+		if len(admissionSigners) != 1 || !bytes.Equal(admissionSigners[0], signerId.Bytes()) {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedPair)
+		}
 	}
 	if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId != subjectId {
 		return Id{}, indexerStoreRefused(indexerStoreRefusedMove)

@@ -137,7 +137,7 @@ func TestDaemonStorageDesignateSignerChecks(t *testing.T) {
 	net.admitDevice(net.owner, other, 0)
 	readOnly := net.device("read only", net.ownerMemberId)
 	net.admitDevice(net.owner, readOnly, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
-	paired := net.admitPaired("paired laptop")
+	paired := net.admitPaired("paired daemon")
 	network := protocol.IndexerScope_INDEXER_SCOPE_NETWORK
 
 	check := func(name string, signer testConfigDevice, designation *IndexerDesignation, wantId Id, reason string) {
@@ -157,19 +157,20 @@ func TestDaemonStorageDesignateSignerChecks(t *testing.T) {
 	check("a member's device", memberDevice, &IndexerDesignation{SidecarId: daemon.sidecarId, Scope: network, Store: true}, Id{}, indexerStoreRefusedOwner)
 	check("an unknown subject", net.owner, &IndexerDesignation{SidecarId: NewId(), Scope: network, Store: true}, Id{}, indexerStoreRefusedSubject)
 	check("read_only", net.owner, &IndexerDesignation{SidecarId: readOnly.sidecarId, Scope: network, Store: true}, Id{}, indexerStoreRefusedServes)
-	check("paired", net.owner, &IndexerDesignation{SidecarId: paired.sidecarId, Scope: network, Store: true}, Id{}, indexerStoreRefusedServes)
+	pairedStore := &IndexerDesignation{SidecarId: paired.sidecarId, Scope: network, Store: true}
+	check("the signer's paired daemon", net.owner, pairedStore, paired.sidecarId, "")
+	check("another Owner device's paired daemon", other, pairedStore, Id{}, indexerStoreRefusedPair)
 	check("a subject and an enclave", net.owner, &IndexerDesignation{SidecarId: daemon.sidecarId, EnclaveId: &daemon.sidecarId, Scope: network, Store: true}, Id{}, indexerStoreRefusedBoth)
 	if _, err := CheckStoreDesignation(nil, net.owner.sidecarId, &IndexerDesignation{Scope: network, Store: true}, net.timeMs); !errors.Is(err, ErrIndexerStoreRefused) {
 		t.Errorf("no state: %v", err)
 	}
 
-	// what the signer passes the readers take
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(daemon))
-	check("the store indexer again", net.owner, &IndexerDesignation{SidecarId: daemon.sidecarId, Scope: network, Store: true}, daemon.sidecarId, "")
+	// The paired daemon's store designation stands. A separate service designation is still refused.
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(paired, network, false), ErrConfigRule)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(paired))
+	check("the store indexer again", net.owner, pairedStore, paired.sidecarId, "")
 	check("a second store indexer", net.owner, &IndexerDesignation{SidecarId: other.sidecarId, Scope: network, Store: true}, Id{}, indexerStoreRefusedMove)
-	// the readers would refuse each refused subject alike
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(readOnly), ErrConfigRule)
-	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(paired), ErrConfigRule)
 }
 
 // The indexer enclave as the subject: its one standing incarnation, which holds the store only with bit 4; an agents'
