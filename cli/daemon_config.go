@@ -96,6 +96,9 @@ func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sideca
 		switch {
 		case err == nil:
 			args.Gkm = gkm
+			if native, ok := gkm.(*urNetworkGkm); ok {
+				args.HeadCheckClients = native.clients.headCheckClients
+			}
 		case log.V(1).Enabled():
 			log.Infof("[ur]a network's follower runs with no key client: %s", err)
 		}

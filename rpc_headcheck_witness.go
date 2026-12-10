@@ -94,10 +94,11 @@ func (self *HeadStopState) witness(peerId Id, message headCheckMessage, forked b
 	auth := mine.sources.Auth
 	myPin := auth.Pin()
 	peerPin := message.GetAuth()
-	// the revoker counts a peer that holds a pin on this device's chain, standing as a witness would
+	// the revoker counts a peer that holds a pin on this device's chain, standing as a witness would: of
+	// this device's current store, since another store's pin names another log (D-PROTO-26)
 	var heldPin *bridge.AuthPin
-	peer := mine.sources.Peers.HeadCheckPeer(peerId)
-	if headCheckPinValid(myPin) && headCheckPinValid(peerPin) && headCheckStanding(peer) && !peer.Suspended {
+	peer := headCheckPeerFor(mine, peerId, message)
+	if headCheckPinValid(myPin) && headCheckPinValid(peerPin) && headCheckStanding(peer) && !peer.Suspended && !peer.OtherStore {
 		switch headCheckRelate(auth, myPin, peerPin) {
 		case headCheckRelationSame, headCheckRelationOnChain:
 			heldPin = peerPin
