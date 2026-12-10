@@ -1221,6 +1221,20 @@ type testFenceValueReservation struct {
 // until its line here leaves.
 var testFenceValueReservations = []testFenceValueReservation{}
 
+// Fields an owner's answer renames in a message the design fences, ahead of design-records' fold, each with the
+// question that holds its answer: the number and type stay, and the fence's name gives way to the answer's. One the
+// design comes to write under its new name, or stops writing under its old, fails until its line here leaves.
+var testFenceRenames = []struct {
+	message  string
+	from     string
+	to       string
+	number   int32
+	question string
+}{
+	// a Delegation's row holds its key's hash, as every other row does (owner decision 821; D-TEAM-44)
+	{message: "DelegationRow", from: "pubkey", to: "pubkey_sha256", number: 9, question: "sig-plan-delegation-row-key (QD-1729)"},
+}
+
 // Fields owner decision 821 writes ahead of the named implementation tracks. The current name is empty for an
 // addition. A rename keeps the current field's number and type under test until the implementation lands.
 var testOwner821Fields = []struct {
@@ -1229,7 +1243,6 @@ var testOwner821Fields = []struct {
 	current string
 	track   string
 }{
-	{"SidecarRow", testFenceField{name: "identity_key_sha256", number: 16, typeName: "bytes"}, "identity_public_key", "sig-rows-config"},
 	{"BridgeState", testFenceField{name: "base_signer_identity_key_sha256", number: 10, typeName: "bytes"}, "base_signer_identity_public_key", "sig-rows-bridge"},
 	{"BridgeIdentity", testFenceField{name: "identity_key_sha256", number: 2, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
 	{"BridgeIdentity", testFenceField{name: "forward_key_sha256", number: 7, typeName: "bytes"}, "forward_public_key", "sig-rows-bridge"},

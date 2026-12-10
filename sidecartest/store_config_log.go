@@ -346,12 +346,13 @@ func (self *configLogSuiteEnv) genesis(owner configLogSuiteDevice, configRepo *c
 // (A_0, as base 1's compile gives the row).
 func (self *configLogSuiteEnv) baseOneRows(owner configLogSuiteDevice, signedGenesis []byte) []byte {
 	genesisChain := bridge.GenesisChain(signedGenesis)
+	genesisKeyHash := bridge.SigningKeyHash(owner.key.Public().(ed25519.PublicKey))
 	rows, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.ProjectionRows{
 		Members: []*bridge.MemberRow{{MemberId: owner.memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{owner.sidecarId.Bytes()},
-			IdentityPublicKey: owner.key.Public().(ed25519.PublicKey),
+			IdentityKeySha256: genesisKeyHash[:],
 			IdentityAlg:       "ed25519",
 			MemberId:          owner.memberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],

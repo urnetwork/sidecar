@@ -375,6 +375,11 @@ type testRevokedSignerRetained struct {
 	from   uint64
 }
 
+// api's key look-up, as the reader it narrows answers it.
+func (self *testRevokedSignerRetained) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.reader.GetSigningKey(ctx, keyHash)
+}
+
 // api's read, less the entries below from.
 func (self *testRevokedSignerRetained) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {
 	projection, err := self.reader.ReadConfigProjection(ctx, after)

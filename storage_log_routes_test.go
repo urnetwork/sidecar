@@ -521,12 +521,14 @@ func (self *configLogDiscardWriter) WriteHeader(status int) {
 func configLogLargeRows(t *testing.T, world *sidecartest.ConfigLogSuiteWorld, byteCount int) []byte {
 	t.Helper()
 	genesisChain := bridge.GenesisChain(world.SignedGenesis())
+	// the row holds the Genesis key's hash (D-TEAM-44)
+	identityKeySha256 := bridge.SigningKeyHash(world.OwnerIdentityPublicKey())
 	rows := &bridge.ProjectionRows{
 		Members: []*bridge.MemberRow{{MemberId: world.OwnerMemberId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         world.OwnerSidecarId().Bytes(),
 			AdmissionSigners:  [][]byte{world.OwnerSidecarId().Bytes()},
-			IdentityPublicKey: world.OwnerIdentityPublicKey(),
+			IdentityKeySha256: identityKeySha256[:],
 			IdentityAlg:       "ed25519",
 			MemberId:          world.OwnerMemberId().Bytes(),
 			AdmissionSha256:   genesisChain[:],

@@ -109,6 +109,19 @@ type DeliveryOracleState struct {
 	// By tag atom, the repos a read or write grant naming it reads there.
 	AtomRepos map[DeliveryOracleId][]DeliveryOracleId
 	Voids     []*DeliveryOracleVoid
+	// The whole signing keys the rows name by hash alone (identity_key_sha256; D-TEAM-44), as the admissions that
+	// named them carry them; a row whose key is not here has none, and what it signed does not verify.
+	SigningKeys [][]byte
+}
+
+// The key whose bridge.SigningKeyHash is keyHash, nil for none.
+func (self *DeliveryOracleState) signingKey(keyHash []byte) []byte {
+	for _, publicKey := range self.SigningKeys {
+		if hash := bridge.SigningKeyHash(publicKey); bytes.Equal(hash[:], keyHash) {
+			return publicKey
+		}
+	}
+	return nil
 }
 
 // The row of a sidecar, nil for one the position never admitted.
@@ -405,10 +418,14 @@ func deliveryOracleVerify(state *DeliveryOracleState, signedBytes []byte, purpos
 		return nil, "the object is no Signed"
 	}
 	row := state.sidecar(signed.GetSignerId())
-	if row == nil || len(row.GetIdentityPublicKey()) == 0 {
+	var identityKey []byte
+	if row != nil {
+		identityKey = state.signingKey(row.GetIdentityKeySha256())
+	}
+	if len(identityKey) == 0 {
 		return signed, "the signer has no admitted identity key at the judged state"
 	}
-	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, row.GetIdentityPublicKey()); err != nil {
+	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return signed, "the signature does not verify under the signer's admitted identity key"
 	}
 	return signed, ""

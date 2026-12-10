@@ -1056,6 +1056,17 @@ func (self *sidecarConfigFollowerProjection) ReadConfigProjection(ctx context.Co
 	return projection, err
 }
 
+// api's GET /sidecar/signing-key/<hex hash> where the store's log client answers it, as a hosted store's SidecarApi does
+// (SigningKeyFetcher): the client asks it for a key its rows name by hash that neither the keys it kept nor the config
+// head's keys/ files hold, as a restart from a base its admissions came before does (§7.9's keys row; D-TEAM-44). A
+// local store's log client answers none. The store that asks refuses bytes whose hash differs.
+func (self *sidecarConfigFollowerProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if fetcher, ok := self.reader.(SigningKeyFetcher); ok {
+		return fetcher.GetSigningKey(ctx, keyHash)
+	}
+	return nil, ErrSigningKeyUnknown
+}
+
 // The key client as the follower hands it to its client: AuthAdvanced reaches it only once the follower stands, so no
 // state below the anchored head moves a key flow. Every other call goes through. A joining device's unconfirmed states
 // do not pass here: the client hands them to the key client's GkmConfigJoiner, which acts on none but to join the

@@ -183,8 +183,10 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		return nil, ErrSidecarDelegationAdmit
 	}
 	publicKey := signingKey.PublicKey()
-	// the row's pubkey is the one key the log takes this Delegation's admissions from (§6.9's Signers)
-	if !bytes.Equal(args.delegation.GetPubkey(), publicKey) {
+	// the key the row's pubkey_sha256 names is the one the log takes this Delegation's admissions from (§6.9's
+	// Signers; QD-1729)
+	publicKeyHash := bridge.SigningKeyHash(publicKey)
+	if !bytes.Equal(args.delegation.GetPubkeySha256(), publicKeyHash[:]) {
 		return nil, fmt.Errorf("%w: the signing seed is not the Delegation's key", ErrSidecarDelegationAdmit)
 	}
 	keyId := bridge.SigningPublicKeyHash(publicKey)

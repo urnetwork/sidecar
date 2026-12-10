@@ -347,6 +347,22 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		stopped:       NewMonitorValue[*ConfigForkError](nil),
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
+	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
+	// then api where the projection reader is api. authlog/ seals none: a restart finds them again the same way
+	if logSettings.SigningKeys == nil {
+		copied := *logSettings
+		var api SigningKeyFetcher
+		if fetcher, ok := args.Projection.(SigningKeyFetcher); ok {
+			api = fetcher
+		}
+		copied.SigningKeys = newConfigSigningKeyStoreOn(nil, func() SigningKeyConfigReader {
+			if local := self.localHead.Load(); local != nil && local.head != nil {
+				return local.head
+			}
+			return nil
+		}, api)
+		self.logSettings = &copied
+	}
 	if err := self.restoreFromStore(); err != nil {
 		// what authlog/ held does not restore: the first follow reads from api, held to the pin it kept
 		self.log.Warningf("[config]%s the kept log does not restore: %v", args.NetworkId, err)
