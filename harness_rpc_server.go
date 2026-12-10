@@ -1,0 +1,130 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+)
+
+// Checks the current grant to list agents on target for the verified peer on this exact link.
+// The receiving transport binds the link to its authenticated network and target incarnation.
+// The check uses the transport's admission state and does not read or write the link.
+type HarnessRpcListAgentsAuthorize func(ctx context.Context, link HarnessAttachLink, peerSidecarId Id, target *Harness) error
+
+// The receiving Harness's read-only management endpoint.
+type HarnessRpcServer struct {
+	harness             *Harness
+	authorizeListAgents HarnessRpcListAgentsAuthorize
+}
+
+// Binds a receiving server to its local Harness and the transport's list authorization.
+func NewHarnessRpcServer(harness *Harness, authorizeListAgents HarnessRpcListAgentsAuthorize) (*HarnessRpcServer, error) {
+	if harness == nil || authorizeListAgents == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return &HarnessRpcServer{harness: harness, authorizeListAgents: authorizeListAgents}, nil
+}
+
+// Takes an admitted link, serves the carried person's native ur_list_agents, and closes the link
+// when it ends. The transport supplies a fixed, verified header and a Close safe to call repeatedly
+// while unblocking a pending Read or Write.
+func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttachLink) (returnErr error) {
+	if link == nil {
+		return ErrHarnessRpcRefused
+	}
+	if self.harness == nil || self.authorizeListAgents == nil {
+		link.Close()
+		return ErrHarnessRpcRefused
+	}
+	codec := NewHarnessRpcCodec(link, HarnessRpcReceiver, self.harness.Settings())
+	closed := make(chan struct{})
+	closeCodec := func() {
+		codec.Close()
+		close(closed)
+	}
+	stop := context.AfterFunc(ctx, closeCodec)
+	defer func() {
+		if stop() {
+			closeCodec()
+		}
+		<-closed
+		if err := ctx.Err(); err != nil {
+			returnErr = err
+		}
+	}()
+
+	header := codec.Header()
+	peer := header.SidecarId
+	if peer == (Id{}) || header.Mode != HarnessAttachModeCarried || harnessOriginCheck(header.Origin) != nil ||
+		header.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, link, peer) {
+		return ErrHarnessRpcRefused
+	}
+	if _, err := codec.AcceptHello(NewHarnessRpcHelloArgs(HarnessRpcModeManage, HarnessRpcHarnessUr)); err != nil {
+		return err
+	}
+
+	for {
+		command, err := codec.ReadCommand()
+		if errors.Is(err, ErrHarnessRpcRefused) {
+			continue // The codec has already answered this command.
+		}
+		if err == ErrHarnessRpcClosed {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := self.serveManageCommand(ctx, codec, peer, command); err != nil {
+			return err
+		}
+	}
+}
+
+// Rechecks the admitted link before reading and before releasing agent metadata.
+func (self *HarnessRpcServer) mayListAgents(ctx context.Context, link HarnessAttachLink, peer Id) bool {
+	if ctx.Err() != nil || self.authorizeListAgents(ctx, link, peer, self.harness) != nil {
+		return false
+	}
+	target := self.harness
+	target.stateLock.Lock()
+	open := !target.closed
+	target.stateLock.Unlock()
+	return open && ctx.Err() == nil
+}
+
+// Answers only the parameterless list request. Other operations stay behind their own future grants.
+func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand) error {
+	refuse := func(message string) error {
+		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
+	}
+	if command.Type != HarnessRpcListAgents {
+		return refuse("this Harness management operation is unavailable")
+	}
+	if len(command.fields) != 0 {
+		return refuse("ur_list_agents takes no parameters")
+	}
+	if command.Origin == nil || command.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, codec.link, peer) {
+		return refuse("the agent list is not authorized")
+	}
+	listing, err := self.harness.manageListAgents()
+	if err != nil {
+		return refuse("the agent list is unavailable")
+	}
+	response, err := NewHarnessRpcSuccess(command.Id, command.Type, listing)
+	if err != nil {
+		return err
+	}
+	encoded, err := response.MarshalJSON()
+	if err != nil {
+		return err
+	}
+	if !self.mayListAgents(ctx, codec.link, peer) {
+		return refuse("the agent list is not authorized")
+	}
+	err = codec.writeLine(encoded)
+	if errors.Is(err, ErrHarnessRpcLineTooLong) {
+		return refuse("the agent list exceeds the RPC line bound")
+	}
+	return err
+}
