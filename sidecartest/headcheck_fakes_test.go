@@ -152,7 +152,7 @@ func TestFakeHeadCheckProofsServeAndVerify(t *testing.T) {
 	if proof, err := holder.AuthProof(12); err != nil || len(proof) != 3 {
 		t.Errorf("within them: %d, %v", len(proof), err)
 	}
-	holder.SetRetainByteCount(sidecar.HeadCheckMaxProofByteCount)
+	holder.SetRetainByteCount(sidecar.DefaultSidecarProtocolSettings().HeadCheckMaxProofByteCount)
 	holder.Forget(12)
 	if _, err := holder.AuthProof(10); !errors.Is(err, sidecar.ErrHeadCheckProofNotFound) {
 		t.Errorf("before what it keeps: %v", err)
