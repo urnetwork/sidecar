@@ -16,6 +16,11 @@
 //	          StoragePeer its stream carries (storage_auth.go). The engines' hook may set Budget (the local write
 //	          order) before it builds them. ClockCheck is the deletion view, so a job deletes only while the step
 //	          check is sure, and a push's batch opens only then too: unsure fails closed
+//	hints     the hint router takes its limits from Settings.Hints and ListenStreamCount (StorageHintRouterSettingsOf)
+//	          unless Tuning.Hints gives its own. Its team is the log's (§6.8's Local stores): the log core's sequencer
+//	          gives it each landed entry's position (LogLanded), and at open the store's tip, so a restarted holder's
+//	          first resets carry where the log stands; a log not yet readable, mid-adoption say, gives none until its
+//	          next entry lands
 //	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
 //	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
 //	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
@@ -110,9 +115,10 @@ type StorageServiceTuning struct {
 	Memory  *StorageMemorySettings
 	Tasks   *StorageTasksSettings
 	Quota   *StorageQuotaSettings
-	Hints   *StorageHintRouterSettings
-	Gates   *StorageGatesSettings
-	Clock   *StorageClockSettings
+	// The hint router's settings whole; nil takes them from the storage settings (StorageHintRouterSettingsOf).
+	Hints *StorageHintRouterSettings
+	Gates *StorageGatesSettings
+	Clock *StorageClockSettings
 	// The cap's sampling and recount; its CapByteCount and ReserveByteCount come from the storage settings.
 	Cap       *StorageCapSettings
 	Auth      *StorageAuthSettings
@@ -369,7 +375,11 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		defer self.streams.Done()
 		self.cap.Run(self.ctx)
 	}()
-	self.hints = NewStorageHintRouter(self.clock, tuning.Hints)
+	hintSettings := tuning.Hints
+	if hintSettings == nil {
+		hintSettings = StorageHintRouterSettingsOf(self.settings)
+	}
+	self.hints = NewStorageHintRouter(self.clock, hintSettings)
 	self.gates = NewStorageGates(self.networkId, tuning.Gates)
 	self.clockCheck = NewStorageClockCheck(self.ctx, self.clock, args.OsClock, tuning.Clock)
 	self.metrics = NewStorageMetrics(tuning.Metrics)
@@ -416,7 +426,11 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	sequencerSettings.Clock = self.clock
 	sequencerSettings.Control = self.backend
-	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, nil)
+	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.hints.LogLanded})
+	// the file header's hints: the store's tip, which no stream is open yet to hear as a hint
+	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
+		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
+	}
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
