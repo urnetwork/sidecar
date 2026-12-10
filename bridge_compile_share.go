@@ -36,7 +36,6 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 		return shares, keys
 	}
 	networkId := self.state.NetworkId()
-	selfKey := self.state.IdentityKey(self.self)
 	for _, grant := range ReadBridgeShareGrants(head) {
 		shareId, err := IdFromBytes(grant.GetShareId())
 		acceptingNetworkId, networkErr := IdFromBytes(grant.GetAcceptingNetworkId())
@@ -74,7 +73,7 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 			if !bytes.Equal(target.GetHostSidecarId(), self.self.Bytes()) {
 				continue
 			}
-			if !bytes.Equal(target.GetHostIdentityPublicKey(), selfKey) {
+			if !self.state.IdentityKeyMatches(self.self, target.GetHostIdentityPublicKey()) {
 				// the accepting network's routers pin the key the table sealed, which is no longer this host's
 				self.alarm(SidecarBridgeAlarmShareTableMismatch, 0, self.self,
 					"share "+hex.EncodeToString(shareId.Bytes())+": a target names this host under another identity key")
