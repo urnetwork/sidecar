@@ -193,7 +193,7 @@ func TestAColdReaderJudgesTheFirstBaseByTheGenesisOwner(t *testing.T) {
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         forger.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{forger.sidecarId.Bytes()},
-			IdentityPublicKey: forger.publicKey(),
+			IdentityKeySha256: testSigningKeyHash(forger.publicKey()),
 			IdentityAlg:       configIdentityAlgEd25519,
 			MemberId:          net.ownerMemberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],

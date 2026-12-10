@@ -67,11 +67,11 @@ func testRecordFreezeDraws(index int) []byte {
 func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 	t.Helper()
 	fixture := &testRecordFreezeFixture{
-		seed:         bytes.Repeat([]byte{0x99}, ed25519.SeedSize),
+		seed:         bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount),
 		writer:       Id(bytes.Repeat([]byte{0x33}, 16)),
 		logId:        Id(bytes.Repeat([]byte{0x44}, 16)),
 		slotId:       Id(bytes.Repeat([]byte{0x09}, 16)),
-		approverSeed: bytes.Repeat([]byte{0x99}, ed25519.SeedSize),
+		approverSeed: bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount),
 	}
 	runId := bytes.Repeat([]byte{0x77}, 16)
 	hash := func(value byte) []byte { return bytes.Repeat([]byte{value}, 32) }
@@ -89,7 +89,7 @@ func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 	cancel := testRecordStored(t, &bridge.Signed{
 		Body:      cancelBody,
 		SignerId:  fixture.writer.Bytes(),
-		Signature: ed25519.Sign(ed25519.NewKeyFromSeed(fixture.seed), bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBody)),
+		Signature: testRecordSigningKey(ed25519.NewKeyFromSeed(fixture.seed)).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBody),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
 	})
 

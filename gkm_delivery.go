@@ -260,7 +260,7 @@ func ParseGkmDelivery(signed *bridge.Signed, wrapType GkmWrapType, identityKey G
 	if err != nil {
 		return nil, err
 	}
-	err = bridge.VerifySigned(signed, gkmReaderWrapPurpose, signedType, bridge.SignedKeyAlgEd25519, publicKey)
+	err = bridge.VerifySigned(signed, gkmReaderWrapPurpose, signedType, bridge.SignedKeyAlgSigning, publicKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}
@@ -403,7 +403,7 @@ func LoadGkmDelegationKey(seed []byte) (hpke.PrivateKey, error) {
 // sidecarId, with timeMs < not_after <= timeMs + 7 days + 10 min (§10.5's readerkey row). A lapse is no
 // expiry of the holder (§7.9): it stops deliveries to this key and nothing else.
 func CheckGkmReaderKey(signed *bridge.Signed, sidecarId Id, identityPublicKey []byte, timeMs int64) (*GkmReaderKey, error) {
-	err := bridge.VerifySigned(signed, gkmReaderKeyPurpose, bridge.SignedType_SIGNED_READER_KEY, bridge.SignedKeyAlgEd25519, identityPublicKey)
+	err := bridge.VerifySigned(signed, gkmReaderKeyPurpose, bridge.SignedType_SIGNED_READER_KEY, bridge.SignedKeyAlgSigning, identityPublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}

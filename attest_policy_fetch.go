@@ -60,7 +60,9 @@ type computePolicyHttpSource struct {
 }
 
 // A source at base, an https URL with no query or fragment, through client; nil client is one of the source's own,
-// with no proxy and no redirect followed, since a source that redirects is not answering.
+// with no proxy and no redirect followed, since a source that redirects is not answering, its TLS held to §6.9's rule
+// for URnetwork's services (ur.io's serving path is one; service_tls.go). A mirror that is not URnetwork's passes its
+// own client.
 func NewComputePolicyHttpSource(base string, client *http.Client, settings *AttestSettings) (ComputePolicySource, error) {
 	parsed, err := url.Parse(base)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
@@ -71,7 +73,7 @@ func NewComputePolicyHttpSource(base string, client *http.Client, settings *Atte
 	}
 	if client == nil {
 		client = &http.Client{
-			Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true},
+			Transport: newServiceHttpTransport(serviceKeyExchangeGroups(nil)),
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

@@ -1707,7 +1707,7 @@ type SidecarRow struct {
 	DelegationId       []byte                 `protobuf:"bytes,13,opt,name=delegation_id,json=delegationId,proto3" json:"delegation_id,omitempty"`
 	LiveSince          uint64                 `protobuf:"varint,14,opt,name=live_since,json=liveSince,proto3" json:"live_since,omitempty"`                          // the config leaf rank (leaves)
 	NotAfter           int64                  `protobuf:"varint,15,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`                             // ms since the epoch: a revoked row stays a tombstone until it
-	IdentityPublicKey  []byte                 `protobuf:"bytes,16,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"` // the SidecarAdmit's, or for the first device the Genesis's
+	IdentityKeySha256  []byte                 `protobuf:"bytes,16,opt,name=identity_key_sha256,json=identityKeySha256,proto3" json:"identity_key_sha256,omitempty"` // bridge.SigningKeyHash of the key: its SidecarAdmit's, or for the first device
 	IdentityAlg        string                 `protobuf:"bytes,17,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                     // ed25519 in v0
 	MemberId           []byte                 `protobuf:"bytes,18,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`                              // an untagged admission's member; or tag_ids
 	TagIds             [][]byte               `protobuf:"bytes,19,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`                                    // a tagged admission's keyed tag ids, 16 B each
@@ -1856,9 +1856,9 @@ func (x *SidecarRow) GetNotAfter() int64 {
 	return 0
 }
 
-func (x *SidecarRow) GetIdentityPublicKey() []byte {
+func (x *SidecarRow) GetIdentityKeySha256() []byte {
 	if x != nil {
-		return x.IdentityPublicKey
+		return x.IdentityKeySha256
 	}
 	return nil
 }
@@ -1924,7 +1924,7 @@ type DelegationRow struct {
 	KeyDroppedAt         uint64                 `protobuf:"varint,6,opt,name=key_dropped_at,json=keyDroppedAt,proto3" json:"key_dropped_at,omitempty"` // §10.5
 	EndedAt              uint64                 `protobuf:"varint,7,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
 	Admissions           uint32                 `protobuf:"varint,8,opt,name=admissions,proto3" json:"admissions,omitempty"`                                                     // those it has made, counted in log order for its life
-	Pubkey               []byte                 `protobuf:"bytes,9,opt,name=pubkey,proto3" json:"pubkey,omitempty"`                                                              // the Ed25519 key that signs its SidecarAdmits
+	PubkeySha256         []byte                 `protobuf:"bytes,9,opt,name=pubkey_sha256,json=pubkeySha256,proto3" json:"pubkey_sha256,omitempty"`                              // bridge.SigningKeyHash of the key that signs its SidecarAdmits; the whole
 	ReaderXwingPublicKey []byte                 `protobuf:"bytes,10,opt,name=reader_xwing_public_key,json=readerXwingPublicKey,proto3" json:"reader_xwing_public_key,omitempty"` // §10.5; empty on a forwarding Delegation's row, its digest in 16
 	MaxAdmits            uint32                 `protobuf:"varint,11,opt,name=max_admits,json=maxAdmits,proto3" json:"max_admits,omitempty"`
 	// A forwarding Delegation's row (D-TEAM-33, owner decision 197; DESIGN-DETAILS 4.2.2): tag_atoms empty,
@@ -2026,9 +2026,9 @@ func (x *DelegationRow) GetAdmissions() uint32 {
 	return 0
 }
 
-func (x *DelegationRow) GetPubkey() []byte {
+func (x *DelegationRow) GetPubkeySha256() []byte {
 	if x != nil {
-		return x.Pubkey
+		return x.PubkeySha256
 	}
 	return nil
 }
@@ -2990,14 +2990,14 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\n" +
 	"live_since\x18\x0e \x01(\x04R\tliveSince\x12\x1b\n" +
 	"\tnot_after\x18\x0f \x01(\x03R\bnotAfter\x12.\n" +
-	"\x13identity_public_key\x18\x10 \x01(\fR\x11identityPublicKey\x12!\n" +
+	"\x13identity_key_sha256\x18\x10 \x01(\fR\x11identityKeySha256\x12!\n" +
 	"\fidentity_alg\x18\x11 \x01(\tR\videntityAlg\x12\x1b\n" +
 	"\tmember_id\x18\x12 \x01(\fR\bmemberId\x12\x17\n" +
 	"\atag_ids\x18\x13 \x03(\fR\x06tagIds\x12\x1c\n" +
 	"\tephemeral\x18\x14 \x01(\bR\tephemeral\x12H\n" +
 	"\rconfirmations\x18\x15 \x03(\v2\".urnetwork.sidecar.ConfirmationRowR\rconfirmations\x12=\n" +
 	"\bcascades\x18\x16 \x03(\v2!.urnetwork.sidecar.CascadeSpanRowR\bcascades\x12(\n" +
-	"\x10admitted_time_ms\x18\x17 \x01(\x03R\x0eadmittedTimeMs\"\xbf\x04\n" +
+	"\x10admitted_time_ms\x18\x17 \x01(\x03R\x0eadmittedTimeMs\"\xcc\x04\n" +
 	"\rDelegationRow\x12#\n" +
 	"\rdelegation_id\x18\x01 \x01(\fR\fdelegationId\x12\x16\n" +
 	"\x06signer\x18\x02 \x01(\fR\x06signer\x12\x0e\n" +
@@ -3008,8 +3008,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\bended_at\x18\a \x01(\x04R\aendedAt\x12\x1e\n" +
 	"\n" +
 	"admissions\x18\b \x01(\rR\n" +
-	"admissions\x12\x16\n" +
-	"\x06pubkey\x18\t \x01(\fR\x06pubkey\x125\n" +
+	"admissions\x12#\n" +
+	"\rpubkey_sha256\x18\t \x01(\fR\fpubkeySha256\x125\n" +
 	"\x17reader_xwing_public_key\x18\n" +
 	" \x01(\fR\x14readerXwingPublicKey\x12\x1d\n" +
 	"\n" +

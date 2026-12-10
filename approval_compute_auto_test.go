@@ -234,7 +234,7 @@ func TestAutoDecisionSpendRules(t *testing.T) {
 	cancelBytes := testConfigMarshal(t, cancel)
 	signedCancel := &bridge.Signed{
 		Body: cancelBytes, SignerId: net.phone.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
-		Signature: ed25519.Sign(net.phone.key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBytes)),
+		Signature: testRecordSigningKey(net.phone.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBytes),
 	}
 	testSpendExpect(t, "the person's cancel", CheckApprovalCancel(signedCancel, own, states), "")
 

@@ -24,7 +24,8 @@ func openTestAdmissionAlarm(t *testing.T, world *alarmTestWorld) (Id, *SidecarAp
 	byAdmin := NewId()
 	world.admit(byAdmin, world.memberId)
 	world.authority.stateLock.Lock()
-	world.authority.sidecars[byAdmin].Row.IdentityPublicKey = bytes.Repeat([]byte{7}, 32)
+	world.authority.sidecars[byAdmin].IdentityKey = bytes.Repeat([]byte{7}, 32)
+	world.authority.sidecars[byAdmin].Row.IdentityKeySha256 = testSigningKeyHash(bytes.Repeat([]byte{7}, 32))
 	world.authority.stateLock.Unlock()
 	world.apply(func(entry *SidecarAuthorityEntry) {
 		entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}

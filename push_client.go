@@ -6,7 +6,9 @@
 // network's store, so the next generation's starts from what this one applied.
 //
 // A frame that does not decode is a lost hint: the client resyncs. The resident's frames arrive on
-// ControlId's one worker, in order, and a subscriber's callback runs there, so it must not block.
+// ControlId's one worker, in order, and a subscriber's callback runs there, so it must not block. A
+// Community device's holder lanes (HolderLane, push_holder.go) feed the same machine and subscribers from
+// its holders' evs/store hints streams.
 
 package sidecar
 
@@ -93,7 +95,7 @@ func newPushClient(ctx context.Context, env *PushClientEnv, versions pushVersion
 	return self, nil
 }
 
-// Takes the client off its dispatcher and stops its resync loop.
+// Takes the client off its dispatcher, stops its resync loop and waits for accepted version writes.
 func (self *PushClient) Close() {
 	for _, remove := range self.removes {
 		remove()
@@ -122,6 +124,12 @@ func (self *PushClient) Reconcile(topic string, version uint64) {
 // failed refetch's pending retry wait at once (§6.8).
 func (self *PushClient) Resync() {
 	self.feed.reconnect()
+}
+
+// A lane for holderId's evs/store hints stream (push_holder.go), on this client's versions: what a Community
+// device's dialer feeds its holder's hints into (storage_hints.go).
+func (self *PushClient) HolderLane(holderId Id) *PushHolderLane {
+	return newPushHolderLane(self.feed, holderId)
 }
 
 // The version applied for topic, 0 when none.
@@ -159,4 +167,15 @@ func (self *Subprotocol) Subscribe(topic string, callback PushNoticeFunction) (r
 		return nil, ErrSidecarPushUnattached
 	}
 	return client.Subscribe(topic, callback)
+}
+
+// A lane for holderId's evs/store hints stream on the PushClient serving this Subprotocol (PushClient.HolderLane),
+// so a component holding its generation's SidecarEnv feeds its holder's hints to the same subscribers.
+// ErrSidecarPushUnattached while no client serves it.
+func (self *Subprotocol) HolderLane(holderId Id) (*PushHolderLane, error) {
+	client := self.pushClient.Load()
+	if client == nil {
+		return nil, ErrSidecarPushUnattached
+	}
+	return client.HolderLane(holderId), nil
 }
