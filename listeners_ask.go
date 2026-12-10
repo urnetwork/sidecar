@@ -801,6 +801,7 @@ func listenersAskOwnView(device *ListenersViewDevice, viewerMemberId Id) bool {
 // ErrListenersDeviceNotFound for a device the config does not hold standing, anywhere else, ErrListenersAskUnavailable
 // where no asker is wired.
 func (self *ListenersViewer) Refresh(ctx context.Context, hostId Id) error {
+	generation := self.viewGeneration()
 	viewerId, ok := self.args.ViewerId()
 	if !ok {
 		return ErrSidecarNoIdentity
@@ -829,7 +830,7 @@ func (self *ListenersViewer) Refresh(ctx context.Context, hostId Id) error {
 	case !config.Island || hostId == (Id{}):
 		return ErrListenersDeviceNotFound
 	}
-	moved, err := self.ask(ctx, hostId, ownView)
+	moved, err := self.ask(ctx, hostId, ownView, generation)
 	if moved {
 		self.changed()
 	}
@@ -844,6 +845,11 @@ func (self *ListenersViewer) Refresh(ctx context.Context, hostId Id) error {
 // by side, each within AskTimeout; the error joins each one that failed, the answers taken from the rest standing. A
 // tagged viewer has no person, and asks none of its own.
 func (self *ListenersViewer) RefreshOwn(ctx context.Context) error {
+	return self.refreshOwn(ctx, self.viewGeneration())
+}
+
+// Refreshes this view generation using the network and island peer sources.
+func (self *ListenersViewer) refreshOwn(ctx context.Context, generation uint64) error {
 	viewerId, ok := self.args.ViewerId()
 	if !ok {
 		return ErrSidecarNoIdentity
@@ -901,7 +907,7 @@ func (self *ListenersViewer) RefreshOwn(ctx context.Context) error {
 		asks.Add(1)
 		go func() {
 			defer asks.Done()
-			moved[index], errs[index] = self.ask(ctx, ask.hostId, ask.ownView)
+			moved[index], errs[index] = self.ask(ctx, ask.hostId, ask.ownView, generation)
 		}()
 	}
 	asks.Wait()
@@ -914,10 +920,11 @@ func (self *ListenersViewer) RefreshOwn(ctx context.Context) error {
 // One ask of hostId within AskTimeout, its answer taken, an own view only where it was asked for; whether what a view
 // shows moved. A host whose last answer came from outside this viewer's store and that does not answer now shows
 // offline until it does (§26.8's Community island row).
-func (self *ListenersViewer) ask(ctx context.Context, hostId Id, includeOwnView bool) (bool, error) {
+func (self *ListenersViewer) ask(ctx context.Context, hostId Id, includeOwnView bool, generation uint64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.AskTimeout)
 	defer cancel()
 	result, err := self.args.Ask.Ask(ctx, hostId, includeOwnView)
+	var moved bool
 	if err == nil {
 		if !includeOwnView && 0 < len(result.GetOwnViewEntries()) {
 			// an own view this viewer did not ask for is no host's to give, another island's least of all: kept, its
@@ -925,40 +932,43 @@ func (self *ListenersViewer) ask(ctx context.Context, hostId Id, includeOwnView 
 			result = proto.Clone(result).(*protocol.ListenersResult)
 			result.OwnViewEntries = nil
 		}
-		err = self.TakeLive(hostId, result)
+		moved, err = self.takeLive(hostId, result, generation)
 	}
 	if err != nil {
-		return self.unanswered(hostId), err
+		return self.unanswered(hostId, generation), err
 	}
-	return true, nil
+	return moved, nil
 }
 
-// Opening a view's ask (Open): one RefreshOwn in the background where an asker is wired and none runs yet, ended by the
-// viewer's close.
+// Opening a view starts a background refresh unless one already runs for the current view generation.
 func (self *ListenersViewer) refreshOwnInBackground() {
 	if self.args.Ask == nil {
 		return
 	}
-	started := func() bool {
+	generation, started := func() (uint64, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.askingOwn {
-			return false
+		generation := self.leaseGen
+		if self.closed || (self.askingOwn && self.askingOwnGen == generation) {
+			return 0, false
 		}
 		self.askingOwn = true
+		self.askingOwnGen = generation
 		self.asks.Add(1)
-		return true
+		return generation, true
 	}()
 	if !started {
 		return
 	}
 	go func() {
 		defer self.asks.Done()
-		err := self.RefreshOwn(self.asksCtx)
+		err := self.refreshOwn(self.asksCtx, generation)
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.askingOwn = false
+			if self.askingOwnGen == generation {
+				self.askingOwn = false
+			}
 		}()
 		if err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[listeners] a live ask of this person's other devices was not answered")

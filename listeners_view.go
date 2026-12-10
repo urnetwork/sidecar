@@ -315,9 +315,10 @@ type ListenersViewer struct {
 
 	stateLock sync.Mutex
 	// the open views' callbacks, and the lease while one is open
-	views    map[uint64]func()
-	viewSeq  uint64
-	release  func()
+	views   map[uint64]func()
+	viewSeq uint64
+	release func()
+	// Advances when the last view closes, invalidating leases and outstanding cross-island asks.
 	leaseGen uint64
 	// closed with its component: no view opens and no lease is taken after
 	closed bool
@@ -326,8 +327,9 @@ type ListenersViewer struct {
 	live  map[Id]*listenersLive
 	// the version each alarm was last raised for
 	alarmed map[listenersAlarmKey]uint64
-	// an opened view's background ask of the person's other devices runs (listeners_ask.go)
-	askingOwn bool
+	// Whether a background refresh runs for the generation it started in.
+	askingOwn    bool
+	askingOwnGen uint64
 	// on a Community island, the peers RefreshOwn also asks (SetIslandPeers); nil asks none
 	islandPeers func(ctx context.Context) ([]Id, error)
 
@@ -429,6 +431,7 @@ func (self *ListenersViewer) close() {
 		defer self.stateLock.Unlock()
 		self.closed = true
 		self.views = map[uint64]func(){}
+		clear(self.live)
 		release := self.release
 		self.release = nil
 		self.leaseGen += 1
@@ -493,9 +496,22 @@ func (self *ListenersViewer) changed() {
 // answer came on the pair's control-class contract, or the restricted session, from the host itself, so it needs no
 // signer's check; a file that does not parse for the host is refused.
 func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResult) error {
+	_, err := self.takeLive(hostId, result, self.viewGeneration())
+	return err
+}
+
+// Captures the lifetime in which a view starts an ask.
+func (self *ListenersViewer) viewGeneration() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leaseGen
+}
+
+// Keeps an answer only while its view generation can still hold it.
+func (self *ListenersViewer) takeLive(hostId Id, result *protocol.ListenersResult, generation uint64) (bool, error) {
 	file, err := ParseListenersFile(result.GetFile(), hostId, self.settings)
 	if err != nil {
-		return err
+		return false, err
 	}
 	own := []*protocol.ListenersEntry{}
 	for _, entry := range result.GetOwnViewEntries() {
@@ -512,8 +528,17 @@ func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResul
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.closed {
+		return false, nil
+	}
+	if generation != self.leaseGen {
+		held := self.live[hostId]
+		if askerView != nil || (held != nil && held.askerView != nil) {
+			return false, nil
+		}
+	}
 	self.live[hostId] = &listenersLive{file: file, own: own, at: self.clock.Now(), askerView: askerView}
-	return nil
+	return true, nil
 }
 
 // An asker_view as the viewer keeps it (the file's island row): its private name only where it reads as a name, within
@@ -559,9 +584,12 @@ func listenersPrivateNameValid(name string, maxByteCount int) bool {
 // Marks hostId's held answer from outside this store unanswered (the file's island row), so it shows offline with no
 // entry and gives no route until it answers; whether that moved what a view shows. A host of this store keeps its last
 // answer, as before.
-func (self *ListenersViewer) unanswered(hostId Id) bool {
+func (self *ListenersViewer) unanswered(hostId Id, generation uint64) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if generation != self.leaseGen {
+		return false
+	}
 	live, ok := self.live[hostId]
 	if !ok || live.askerView == nil || live.unanswered {
 		return false

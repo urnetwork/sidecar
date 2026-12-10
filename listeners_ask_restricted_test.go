@@ -776,6 +776,7 @@ type testListenersIslandAsk struct {
 
 // The hosts' answers as an island viewer test sets them, each ask kept.
 type testListenersIslandAsker struct {
+	ask       func(ctx context.Context, hostId Id) (*protocol.ListenersResult, error)
 	stateLock sync.Mutex
 	answers   map[Id]*protocol.ListenersResult
 	asks      []testListenersIslandAsk
@@ -783,6 +784,9 @@ type testListenersIslandAsker struct {
 
 // See ListenersAsker.
 func (self *testListenersIslandAsker) Ask(ctx context.Context, hostId Id, includeOwnView bool) (*protocol.ListenersResult, error) {
+	if self.ask != nil {
+		return self.ask(ctx, hostId)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.asks = append(self.asks, testListenersIslandAsk{hostId: hostId, ownView: includeOwnView})
@@ -1182,5 +1186,69 @@ func TestListenersAskRestrictedViewerDropsAnswersWithTheLastView(t *testing.T) {
 	}
 	if _, device := world.deviceIn(inside); device == nil || !device.Listed {
 		t.Errorf("this store's device's answer after the close: %+v", device)
+	}
+}
+
+func TestListenersAskRestrictedViewerDiscardsAnAnswerFromAClosedView(t *testing.T) {
+	world := newTestListenersIslandWorld(t, true)
+	world.network.config.Devices[0].Address = netip.Addr{}
+	address := testListenersDerived(t, world.networkId, world.outside, 0)
+	oldAnswer := world.answer(world.outside, address, 0, "old.example", false)
+	newAnswer := world.answer(world.outside, address, 0, "new.example", false)
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseFirst) })
+	defer release()
+	var asks atomic.Int32
+	world.asker.ask = func(ctx context.Context, hostId Id) (*protocol.ListenersResult, error) {
+		if hostId != world.outside {
+			return nil, ErrListenersDeviceNotFound
+		}
+		if asks.Add(1) != 1 {
+			return newAnswer, nil
+		}
+		close(firstStarted)
+		select {
+		case <-releaseFirst:
+			return oldAnswer, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	first, err := world.viewer.Open(func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstStarted:
+	case <-time.After(DefaultListenersSettings().AskTimeout):
+		t.Fatal("opening the first view did not start a live ask")
+	}
+	first()
+
+	secondChanged := make(chan struct{}, 1)
+	second, err := world.viewer.Open(func() {
+		select {
+		case secondChanged <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second()
+	select {
+	case <-secondChanged:
+	case <-time.After(DefaultListenersSettings().AskTimeout):
+		t.Fatal("reopening the view did not refresh the listeners")
+	}
+	if routes := world.routes(); len(routes) != 1 || routes[0].Address != address {
+		t.Fatalf("reopened view's routes: %+v, want %s", routes, address)
+	}
+
+	release()
+	world.viewer.asks.Wait()
+	if _, device := world.deviceIn(world.outside); device == nil || device.PrivateName != "new.example" {
+		t.Fatalf("late answer replaced the reopened view's answer: %+v", device)
 	}
 }
