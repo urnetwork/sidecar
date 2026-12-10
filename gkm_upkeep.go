@@ -893,33 +893,3 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		beforeWork: self.awaitWorkItem,
 	}, nil
 }
-
-// The holds on a sidecar's ReaderKeys that the files whose values are sealed to them register from their init
-// functions (registerGkmReaderKeyHold): CONN's device seal (oauth_seal_ask.go). Written only during the package's
-// init, so read without a lock after it.
-var gkmReaderKeyHolds = []func(sidecar *Sidecar, keySha256 []byte) (bool, error){}
-
-// Registers a hold. A nil one is a build error, which panics.
-func registerGkmReaderKeyHold(hold func(sidecar *Sidecar, keySha256 []byte) (bool, error)) {
-	if hold == nil {
-		panic("a ReaderKey hold registered without a function")
-	}
-	gkmReaderKeyHolds = append(gkmReaderKeyHolds, hold)
-}
-
-// GkmUpkeepArgs.Held over every registered hold: true where one holds the key, an error where none does and one
-// could not say.
-func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
-	errs := []error{}
-	for _, hold := range gkmReaderKeyHolds {
-		held, err := hold(self, keySha256)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if held {
-			return true, nil
-		}
-	}
-	return false, errors.Join(errs...)
-}
