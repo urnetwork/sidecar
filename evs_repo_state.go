@@ -57,7 +57,7 @@ const EvsRepoObjectKeyPrefix = "repo/"
 // §11.8's bound on repo/'s bytes.
 const EvsRepoObjectMaxByteCount = 4 * 1024
 
-// EvsMergeWitnessEtagMaxByteCount bounds the previous witness ETag held by a cross-log arrival.
+// How many bytes of a previous witness ETag a cross-log arrival holds.
 const EvsMergeWitnessEtagMaxByteCount = 256
 
 var (
