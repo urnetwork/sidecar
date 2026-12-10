@@ -879,8 +879,8 @@ func configSignerOf(signed *bridge.Signed) (ConfigSigner, error) {
 	switch {
 	case signerIdSize == len(Id{}) && keyIdSize == 0:
 		return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: Id(signed.GetSignerId())}, nil
-	case signerIdSize == len(Id{}) && keyIdSize == sha256.Size:
-		keySha256 := sha256.Sum256(signed.GetKeyId())
+	case signerIdSize == len(Id{}) && keyIdSize == bridge.SigningPublicKeyByteCount:
+		keySha256 := bridge.SigningPublicKeyHash(signed.GetKeyId())
 		return ConfigSigner{Kind: ConfigSignerRecovery, MemberId: Id(signed.GetSignerId()), RecoveryKeySha256: keySha256[:]}, nil
 	case signerIdSize == configDelegationIdByteCount && keyIdSize == sha256.Size:
 		return ConfigSigner{Kind: ConfigSignerDelegation, DelegationId: bytes.Clone(signed.GetSignerId())}, nil

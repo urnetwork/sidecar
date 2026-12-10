@@ -1250,7 +1250,7 @@ func TestVerifyRecoverySignedRefusesKeysItsRowDoesNotBind(t *testing.T) {
 	signedType := SignedType_SIGNED_AUTHORITY_COSIGN
 	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
 	otherKey := testSeamKey(bytes.Repeat([]byte{0x77}, SigningSeedByteCount))
-	keySha256 := sha256.Sum256(key.PublicKey())
+	keySha256 := SigningPublicKeyHash(key.PublicKey())
 	signed := testSignRecovery(key, purpose, signedType, testBody)
 	if err := VerifyRecoverySigned(signed, purpose, signedType, keySha256[:]); err != nil {
 		t.Fatal(err)
@@ -1275,7 +1275,7 @@ func TestVerifyRecoverySignedRefusesKeysItsRowDoesNotBind(t *testing.T) {
 	for _, size := range []int{0, 31, 33, 64} {
 		malformed := testSignRecovery(key, purpose, signedType, testBody)
 		malformed.KeyId = make([]byte, size)
-		malformedSha256 := sha256.Sum256(malformed.KeyId)
+		malformedSha256 := SigningPublicKeyHash(malformed.KeyId)
 		if err := VerifyRecoverySigned(malformed, purpose, signedType, malformedSha256[:]); !errors.Is(err, ErrSignedKey) {
 			t.Errorf("key of %d bytes: %v", size, err)
 		}
@@ -1290,7 +1290,7 @@ func TestVerifyRecoverySignedKeepsVerifySignedsRules(t *testing.T) {
 	purpose := "authority"
 	signedType := SignedType_SIGNED_AUTHORITY_PROPOSAL
 	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
-	keySha256 := sha256.Sum256(key.PublicKey())
+	keySha256 := SigningPublicKeyHash(key.PublicKey())
 
 	cases := []struct {
 		name         string
@@ -1615,7 +1615,7 @@ func FuzzVerifyRecoverySigned(f *testing.F) {
 	signedType := SignedType_SIGNED_AUTHORITY_COSIGN
 	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
 	publicKey := key.PublicKey()
-	publicKeySha256 := sha256.Sum256(publicKey)
+	publicKeySha256 := SigningPublicKeyHash(publicKey)
 	otherKey := testSeamKey(bytes.Repeat([]byte{0x77}, SigningSeedByteCount))
 
 	for _, signed := range []*Signed{

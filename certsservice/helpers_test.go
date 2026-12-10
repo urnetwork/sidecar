@@ -99,7 +99,7 @@ func newTestDeviceOf(t *testing.T, networkId sidecar.Id, identifierSet []string)
 	t.Helper()
 	sidecarId := sidecar.NewId()
 	identityKey := bridge.TestSigningKey("certs device " + sidecarId.String())
-	tlsKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tlsKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

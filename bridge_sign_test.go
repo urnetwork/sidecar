@@ -155,7 +155,7 @@ func TestAShareLinkIsSignedByItsShareSigner(t *testing.T) {
 			TargetSidecarId: target.Bytes(), NowMs: keys.clock.Now().UnixMilli(),
 			IdentityKey: func(sidecarId []byte) ([]byte, bool) { return nil, false },
 			Share: func(got []byte) (*bridge.WindowDelegationShare, bool) {
-				return &bridge.WindowDelegationShare{SharePublicKey: sharePublicKey, Generation: ratchet}, bytes.Equal(got, shareId.Bytes())
+				return &bridge.WindowDelegationShare{ShareKeySha256: testSigningKeyHash(sharePublicKey), Generation: ratchet}, bytes.Equal(got, shareId.Bytes())
 			},
 		})
 	}
@@ -223,18 +223,4 @@ func TestAShareLinkIsSignedByItsShareSigner(t *testing.T) {
 	if _, err := kept.use(shareId, keys.clock.Now()); !errors.Is(err, ErrBridgeShareSignerRefused) {
 		t.Fatalf("a floor that was not kept: %v", err)
 	}
-}
-
-// The seam key of a test seed (protocol/bridge's signing seam): a switch track changes this line, not each test's key.
-func bridgeTestSeamKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
-	if err != nil {
-		panic(err)
-	}
-	return key
-}
-
-// The seam key of a fixture's decision-821 key, which fixtures outside this area still hold as an Ed25519 key.
-func bridgeTestSeamKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
-	return bridgeTestSeamKey(key.Seed())
 }

@@ -6,7 +6,7 @@
 // Serving: HeadCheckProofRequest{after} is answered from the retained tail (§7.9's retain row, which
 // every sidecar keeps, phones included): the entries after position after up to this device's proven
 // pin, else its auth pin, verbatim, a base as its header only (its rows go by hash from api), at most
-// HeadCheckMaxProofByteCount of entries in all. The auth source cuts them (ConfigClient.HeadCheckProof);
+// the settings' HeadCheckMaxProofByteCount of entries in all, 1 MiB. The auth source cuts them (ConfigClient.HeadCheckProof);
 // while this device sends a withheld tip as proven, the proof it verified for that tip carries on past
 // its own pin, so a peer behind it reaches the tip through it. Kept entries that do not reach back to
 // after within the cap answer Error{NOT_FOUND}.
@@ -19,9 +19,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -35,6 +37,36 @@ func headCheckProofByteCount(entries [][]byte) int {
 		byteCount += len(entry)
 	}
 	return byteCount
+}
+
+// Reads the entry fields without allocating a slice for each entry's bytes. Unrelated
+// protobuf fields are skipped. The returned entries borrow body until verification is done.
+func readHeadCheckProof(body []byte, entryByteLimit int) ([][]byte, bool) {
+	var entries [][]byte
+	minEntryByteCount := minHeadCheckProofEntryByteCount()
+	for 0 < len(body) {
+		number, wireType, tagByteCount := protowire.ConsumeTag(body)
+		if tagByteCount < 0 {
+			return nil, false
+		}
+		body = body[tagByteCount:]
+		if number != 1 || wireType != protowire.BytesType {
+			byteCount := protowire.ConsumeFieldValue(number, wireType, body)
+			if byteCount < 0 {
+				return nil, false
+			}
+			body = body[byteCount:]
+			continue
+		}
+		entry, byteCount := protowire.ConsumeBytes(body)
+		if byteCount < 0 || len(entry) < minEntryByteCount || entryByteLimit < len(entry) {
+			return nil, false
+		}
+		entryByteLimit -= len(entry)
+		entries = append(entries, entry[:len(entry):len(entry)])
+		body = body[byteCount:]
+	}
+	return entries, true
 }
 
 // An entry's position, or false for bytes that are no AuthEntry.
@@ -65,7 +97,7 @@ func (self *headCheckTransport) proofFor(after uint64) ([][]byte, error) {
 			}
 		}
 	}
-	if HeadCheckMaxProofByteCount < headCheckProofByteCount(entries) {
+	if self.settings.HeadCheckMaxProofByteCount < headCheckProofByteCount(entries) {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_NOT_FOUND}
 	}
 	return entries, nil
@@ -109,13 +141,19 @@ func (self *headCheckTransport) askProof(ctx context.Context, act headCheckAct) 
 		if err != nil {
 			return nil, false
 		}
-		proof := &protocol.HeadCheckProof{}
-		if err := proto.Unmarshal(answer, proof); err != nil || HeadCheckMaxProofByteCount < headCheckProofByteCount(proof.GetEntries()) {
+		entries, ok := readHeadCheckProof(answer, self.settings.HeadCheckMaxProofByteCount)
+		if !ok {
 			return nil, false
 		}
-		verifyErr := self.sources.Auth.VerifyAuthProof(ctx, proof.GetEntries(), act.pin)
+		verifyErr := self.sources.Auth.VerifyAuthProof(ctx, entries, act.pin)
 		testHookBarrier("rpc.head_proof_verified", act.peerId.String())
-		return proof.GetEntries(), verifyErr == nil
+		if verifyErr != nil {
+			return nil, false
+		}
+		for index, entry := range entries {
+			entries[index] = bytes.Clone(entry)
+		}
+		return entries, true
 	}()
 	return self.stop.proved(act.pin, act.peerId, entries, verified)
 }

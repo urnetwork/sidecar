@@ -56,10 +56,10 @@ func testAccountFile(t *testing.T, ca certsservice.CertsCa, keyCreateTime time.T
 	return []byte(file)
 }
 
-// A new P-256 key as PKCS #8 PEM.
+// A new P-384 key as PKCS #8 PEM.
 func testAccountKeyPem(t *testing.T) string {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -719,3 +719,51 @@ func TestFakeQuotaFollowsTheSwitch(t *testing.T) {
 		t.Fatalf("enforced, the over-limit list: %+v, %v", overLimit, err)
 	}
 }
+
+// A downgrade's grace (§20.7; owner decision 816; storage-tiers-server): SetGrace puts its kind and end in Limits, a
+// kind not known yet reading as a lapse (QD-1549), and lists the network in OverLimit's GraceNetworks whatever the
+// switch says, as api's list does, each answer a copy of its own; nil takes it out.
+func TestFakeQuotaGraceListedWhateverTheSwitch(t *testing.T) {
+	quota, clock, _ := newQuotaFixture(t)
+	ctx := t.Context()
+	networkId := connect.NewId()
+	quota.SetLimits(networkId, &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
+	end := clock.Now().Add(90 * 24 * time.Hour)
+	refusal := &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 0, Used: 7, Upgrade: true}
+	quota.SetGrace(networkId, &sidecar.QuotaGrace{EndTime: end, Refusal: refusal})
+	// the fake keeps a copy of the caller's grace
+	refusal.Used = 99
+	for _, enforced := range []bool{true, false} {
+		quota.SetEnforced(enforced)
+		limits, err := quota.Limits(ctx, networkId)
+		if err != nil || limits.GraceKind != sidecar.QuotaGraceKindLapse || limits.GraceEndTime == nil || !limits.GraceEndTime.Equal(end) {
+			t.Fatalf("enforced %t, the limits: %+v, %v", enforced, limits, err)
+		}
+		overLimit, err := quota.OverLimit(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grace := overLimit.GraceNetworks[networkId]
+		if grace == nil || grace.Kind != "" || !grace.EndTime.Equal(end) || grace.Refusal == nil || grace.Refusal.Used != 7 || grace.MailRefusal != nil {
+			t.Fatalf("enforced %t, the over-limit grace: %+v", enforced, grace)
+		}
+		if overLimit.StorageNetworkIdRefusals[networkId] != nil || overLimit.SpentNetworkIdRefusals[networkId] != nil {
+			t.Fatalf("enforced %t, a grace listed as over or spent: %+v", enforced, overLimit)
+		}
+		// a caller's change to one answer reaches no other
+		grace.Refusal.Used = 1
+	}
+
+	quota.SetGrace(networkId, &sidecar.QuotaGrace{Kind: sidecar.QuotaGraceKindChosen, EndTime: end, Refusal: refusal, MailRefusal: refusal})
+	if limits, err := quota.Limits(ctx, networkId); err != nil || limits.GraceKind != sidecar.QuotaGraceKindChosen {
+		t.Fatalf("chosen, the limits: %+v, %v", limits, err)
+	}
+
+	quota.SetGrace(networkId, nil)
+	if limits, err := quota.Limits(ctx, networkId); err != nil || limits.GraceKind != "" || limits.GraceEndTime != nil {
+		t.Fatalf("lifted, the limits: %+v, %v", limits, err)
+	}
+	if overLimit, err := quota.OverLimit(ctx); err != nil || overLimit.GraceNetworks[networkId] != nil {
+		t.Fatalf("lifted, the over-limit list: %+v, %v", overLimit, err)
+	}
+}

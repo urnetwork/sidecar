@@ -63,7 +63,7 @@ func forwardTestSign(
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyId := sha256.Sum256(keyIdOf)
+	keyId := bridge.SigningPublicKeyHash(keyIdOf)
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  delegationId,

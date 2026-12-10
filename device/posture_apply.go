@@ -543,7 +543,7 @@ func (self *Posture) verifyStored(manifest *postureManifest) (*postureHeld, erro
 		return nil, failed("a base of kind %d", parsed.entry.GetKind())
 	}
 	if len(manifest.baseSignerKeySha256) != 0 && len(manifest.baseSignerKeySha256) != bridge.SigningKeyHashSize {
-		return nil, failed("a base signer key hash of the wrong length")
+		return nil, failed("a base signer key hash of %d bytes, no key's hash", len(manifest.baseSignerKeySha256))
 	}
 	base, err := self.readBase(parsed, manifest.rowsRecord, nil, manifest.anchor, &postureBaseVouch{storedKeySha256: manifest.baseSignerKeySha256})
 	if err != nil {
