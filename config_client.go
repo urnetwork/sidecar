@@ -966,6 +966,18 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 	}
 
 	if len(projection.Entries) == 0 {
+		// A quiet successor can prove the same tip to the live joined follower without applying an entry.
+		if keep := self.args.keepJoinFloor; keep != nil && projection.sourceSelection != 0 && !projection.More &&
+			projection.Tip.GetVersion() != 0 && proto.Equal(projection.Tip, log.Pin()) {
+			if err := keep(nil, log.State(), projection.sourceSelection); err != nil {
+				return false, projection, err
+			}
+			if self.saveDue {
+				err := self.save(nil, projection.sourceSelection)
+				self.saveDue = err != nil
+				return false, projection, err
+			}
+		}
 		return false, projection, nil
 	}
 	before := log.State()

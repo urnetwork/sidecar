@@ -179,6 +179,13 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 		!bytes.Equal(page.Rows[0], rows) || page.Tip.N != 1 || !bytes.Equal(page.Tip.Chain, pin.GetChain()) || page.More {
 		t.Fatalf("pre-admission read returned %d %s", unadmitted.Code, unadmitted.Body)
 	}
+	quiet := read(peer, "?after=1")
+	page.Entries, page.Rows, page.Genesis = nil, nil, nil
+	page.Tip.N, page.Tip.Chain = 0, nil
+	if quiet.Code != http.StatusOK || json.Unmarshal(quiet.Body.Bytes(), &page) != nil || page.More || len(page.Entries) != 0 ||
+		len(page.Rows) != 0 || page.Tip.N != pin.GetVersion() || !bytes.Equal(page.Tip.Chain, pin.GetChain()) {
+		t.Fatalf("an empty terminal page did not acknowledge the verified tip: %d %s", quiet.Code, quiet.Body)
+	}
 	if got := read(peer, "?after=no-position"); got.Code != http.StatusBadRequest {
 		t.Fatalf("an invalid page cursor returned %d", got.Code)
 	}

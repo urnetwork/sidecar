@@ -1010,6 +1010,93 @@ func TestStorageJoinFloorFollowsVerifiedHolderHandoff(t *testing.T) {
 	}
 }
 
+func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
+	ctx := t.Context()
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+	sidecar := device.sidecar
+	device.ownIsland(log)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	original := sidecar.CurrentStore()
+	anchor, err := sidecar.joinedStorageAnchor(original.Ref())
+	if err != nil || anchor == nil {
+		t.Fatalf("the first holder's join anchor: %v, %v", anchor, err)
+	}
+	follower := sidecar.ConfigFollower()
+	client := follower.Client()
+	store, err := sidecar.LocalStore().Directory("quiet-store-authlog", sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.args = &ConfigClientArgs{NetworkId: log.networkId, Store: store, keepJoinFloor: newStorageJoinFloorKeeper(follower, anchor)}
+	client.settings = DefaultConfigClientSettings()
+	client.callbacks = NewCallbackList[SidecarAuthorityEntryFunction]()
+	entriesApplied := 0
+	remove := client.AddEntryCallback(func(*SidecarAuthorityEntry) { entriesApplied++ })
+	defer remove()
+
+	successor := log.device("quiet successor", log.ownerMemberId)
+	log.admitDevice(log.owner, successor, 0)
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: log.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(successor))
+	lastState, lastPin := log.log.State(), log.log.Pin()
+	client.position = NewMonitorValue(lastPin.GetVersion())
+	// This follower verified the successor designation at the old holder. Its last file write was pending.
+	if err := client.args.keepJoinFloor(nil, lastState, original.selection); err == nil {
+		t.Fatal("the old holder still satisfied the new designation")
+	}
+	client.saveDue = true
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &successor.sidecarId, "", true })
+	if _, err := sidecar.followStoreMoved(&original.selection, StorageMoveClaim{Mode: StorageModeNetwork, HolderId: &successor.sidecarId}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.save(nil, 0); !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("a save could still use the inactive holder: %v", err)
+	}
+	device.holders.serve(successor.sidecarId, newStorageJoinTestStore(log))
+	ready := make(chan struct{})
+	close(ready)
+	projection := &sidecarConfigFollowerProjection{
+		follower: follower, genesisChain: [sha256.Size]byte(anchor.GenesisSha256), kept: ready, source: original.Ref(),
+	}
+	page, err := projection.ReadConfigProjection(ctx, lastPin.GetVersion())
+	if err != nil || page == nil || len(page.Entries) != 0 || !proto.Equal(page.Tip, lastPin) {
+		t.Fatalf("the successor did not acknowledge the exact tip without entries: %v, %v", page, err)
+	}
+	wrong := *page
+	wrong.Tip = proto.CloneOf(page.Tip)
+	wrong.Tip.Chain[0] ^= 1
+	if _, _, err := client.applyProjection(ctx, log.log, &wrong); err != nil {
+		t.Fatal(err)
+	}
+	if follower.storeJoinSelection() != original.selection || !client.saveDue {
+		t.Fatal("an empty page at another chain rebound the follower")
+	}
+	if more, _, err := client.applyProjection(ctx, log.log, page); err != nil || more {
+		t.Fatalf("the exact quiet successor did not rebind: more %t, %v", more, err)
+	}
+	if follower.storeJoinSelection() != page.sourceSelection || client.saveDue || client.State() != lastState ||
+		!proto.Equal(client.Pin(), lastPin) || entriesApplied != 0 {
+		t.Fatal("the quiet successor changed the verified log or lost its pending save")
+	}
+	reader, err := store.Open(configClientFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.Close()
+	sidecar.storageJoinKeep()
+	if status := sidecar.StoreJoinStatus(); status.Joined == nil || status.Joined.HolderId != successor.sidecarId {
+		t.Fatalf("the joined status did not follow its quiet successor: %+v", status)
+	}
+}
+
 func TestStorageJoinLegacyRecordWaitsForVerifiedStartupAuthority(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	joiner := world.net.owner
