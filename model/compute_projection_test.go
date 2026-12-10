@@ -60,6 +60,8 @@ func (self *testProjectionRedis) RunScript(ctx context.Context, script *operator
 	switch script {
 	case computeProjectionHoldScript:
 		return bulk("taken", "0", "1764000000000"), nil
+	case computeHoldIntervalScript:
+		return bulk("taken", "0", "1764000000000", "3"), nil
 	case computeProjectionConfirmScript:
 		return bulk("confirmed"), nil
 	case computeProjectionSettleScript:
@@ -363,6 +365,7 @@ func TestComputeProjectionScriptsReadOnlyDeclaredKeys(t *testing.T) {
 	for _, script := range []*operator.RedisScript{
 		computeProjectionHoldScript, computeProjectionConfirmScript, computeProjectionSettleScript, computeProjectionVoidScript,
 		computeProjectionDropScript, computeProjectionRebuildScript, computeProjectionMarkScript, computeProjectionReadScript,
+		computeHoldIntervalScript,
 	} {
 		if strings.Contains(script.Source, "{cmp") || strings.Contains(script.Source, ":b:' .. ARGV") {
 			t.Errorf("%s builds a key from a literal", script.Name)

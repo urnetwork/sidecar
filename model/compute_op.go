@@ -210,6 +210,17 @@ func ComputeOpInsertSettled(env operator.Env, ctx context.Context, settings *Com
 
 // The insert and, where the key stood, a read of the row that stands, in one transaction.
 func computeOpInsert(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, op *ComputeOp) (bool, *ComputeOp, error) {
+	enclaveClaim := (op.Kind == ComputeChargeKindEnclaveRun || op.Kind == ComputeChargeKindEnclaveHostEgress) &&
+		(op.Outcome == nil || op.Outcome.AmountNanoUsd >= 0)
+	if enclaveClaim {
+		clock, err := env.Clock()
+		if err != nil {
+			return false, nil, err
+		}
+		if settings.ChargeRetention <= 0 || op.StartTime.Before(clock.Now().Add(-settings.ChargeRetention)) {
+			return false, nil, fmt.Errorf("%w: an enclave claim is past charge retention", ErrComputeOpArgs)
+		}
+	}
 	db, err := env.Db()
 	if err != nil {
 		return false, nil, err
@@ -223,6 +234,13 @@ func computeOpInsert(env operator.Env, ctx context.Context, settings *ComputeLed
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		inserted = false
 		stands = nil
+		if enclaveClaim {
+			var err error
+			stands, err = computeEnclaveOpClaimInTx(env, ctx, tx, op)
+			if err != nil || stands != nil {
+				return err
+			}
+		}
 		result, err := tx.Exec(ctx, computeOpInsertSql, args...)
 		if err != nil {
 			return err
@@ -245,7 +263,82 @@ func computeOpInsert(env operator.Env, ctx context.Context, settings *ComputeLed
 		// a key is unique across networks, so another network's row is no claim of this one's
 		return false, nil, fmt.Errorf("%w: the key names another network's operation", ErrComputeOpArgs)
 	}
+	if enclaveClaim && stands != nil &&
+		!computeEnclaveOpMatches(stands, op) {
+		return false, nil, fmt.Errorf("%w: the key names another enclave charge", ErrComputeOpArgs)
+	}
 	return inserted, stands, nil
+}
+
+// Checks the stable attribution of an enclave operation and its booked charge.
+func computeEnclaveOpMatches(stands *ComputeOp, op *ComputeOp) bool {
+	if stands.State == ComputeOpStateOpen {
+		sameVersion := func(first, second *int64) bool {
+			return first == nil && second == nil || first != nil && second != nil && *first == *second
+		}
+		if stands.CatalogId == nil || op.CatalogId == nil || *stands.CatalogId != *op.CatalogId ||
+			!sameVersion(stands.CatalogVersion, op.CatalogVersion) || !sameVersion(stands.PriceRead, op.PriceRead) {
+			return false
+		}
+	}
+	return stands.Kind == op.Kind && stands.SubjectRef == op.SubjectRef && stands.Provider == op.Provider &&
+		stands.EnclaveId != nil && op.EnclaveId != nil && *stands.EnclaveId == *op.EnclaveId && stands.StartTime.Equal(op.StartTime)
+}
+
+// The operation or its durable booked charge, under the same fence as the booker. Plain reads avoid reversing
+// the booker's acquisition order of its operation row locks followed by the fence.
+func computeEnclaveOpClaimInTx(env operator.Env, ctx context.Context, tx operator.DbTx, op *ComputeOp) (*ComputeOp, error) {
+	if err := ComputeFenceInTx(env, ctx, tx, op.NetworkId); err != nil {
+		return nil, err
+	}
+	stands, err := ComputeOpGetInTx(env, ctx, tx, op.NetworkId, op.OpKey)
+	if !errors.Is(err, ErrComputeOpNotFound) {
+		return stands, err
+	}
+	charge, err := ComputeChargeGetInTx(env, ctx, tx, &op.NetworkId, op.OpKey, op.StartTime)
+	if charge == nil || err != nil {
+		return nil, err
+	}
+	return &ComputeOp{
+		OpKey:      charge.ChargeId,
+		NetworkId:  charge.NetworkId,
+		Kind:       charge.Kind,
+		State:      ComputeOpStateApplied,
+		SubjectRef: charge.SubjectRef,
+		EnclaveId:  charge.EnclaveId,
+		Provider:   charge.Provider,
+		StartTime:  charge.StartTime,
+		Outcome: &ComputeOpOutcome{
+			Units: charge.Units, AmountNanoUsd: charge.AmountNanoUsd, CostNanoUsd: charge.CostNanoUsd,
+			EndTime: charge.EndTime, SettleTime: charge.SettleTime,
+		},
+	}, nil
+}
+
+// Checks whether the interval already stands before a balance refusal triggers a possible stop.
+func ComputeEnclaveOpClaim(env operator.Env, ctx context.Context, op *ComputeOp) (*ComputeOp, error) {
+	db, err := env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var stands *ComputeOp
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		stands, err = computeEnclaveOpClaimInTx(env, ctx, tx, op)
+		return err
+	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return nil, err
+	}
+	if stands != nil && !computeEnclaveOpMatches(stands, op) {
+		return nil, fmt.Errorf("%w: the key names another enclave charge", ErrComputeOpArgs)
+	}
+	return stands, nil
+}
+
+// One row of the network, read without taking a row lock inside a caller's transaction.
+func ComputeOpGetInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, opKey operator.Id) (*ComputeOp, error) {
+	return computeOpQueryOne(ctx, tx, `SELECT `+computeOpColumns+` FROM compute_op WHERE op_key = $1 AND network_id = $2`, opKey, networkId)
 }
 
 // One row as it stands, in its network.

@@ -18,8 +18,8 @@
 //	                          reservations stand in the way; balance or budget where the room is not there. Each branch
 //	                          is a script of its own over computeHoldPrelude: the direct call's is
 //	                          compute_hold_direct.go's (BAL-M12-21), with the exposure rule, the search's
-//	                          compute_hold_search.go's (BAL-M13-02), and the interval branch's (BAL-M14-01) is refused
-//	                          until it lands
+//	                          compute_hold_search.go's (BAL-M13-02), and the interval's compute_hold_interval.go's
+//	                          (BAL-M14-01), which takes no budget lines
 //	ComputeProjectionConfirm  the hold confirmed once its operation row committed
 //	ComputeProjectionSettle   the hold turned into an unsettled charge of the outcome's amount
 //	ComputeProjectionVoid     the hold and its reservations released at no charge
@@ -56,7 +56,7 @@ const computeLuaMaxExactInteger int64 = 1<<53 - 1
 var (
 	// A call the projection cannot take: an amount out of range, a malformed line, a kind that is not written.
 	ErrComputeProjectionArgs = errors.New("compute projection: arguments refused")
-	// A hold path whose script has not landed: the enclave interval's (BAL-M14-01). Refused, never held some other way.
+	// A hold path with no script or no explicit enclave interval mode.
 	ErrComputeHoldPathUnbuilt = errors.New("compute projection: this hold path is not built")
 	// The network's policy names budgets the ledger cannot read until CACL's resolver lands (C§16.4): the broker
 	// answers budget.
@@ -317,6 +317,8 @@ type ComputeHoldRequest struct {
 	// A direct call's alone: the most its shortfall and the network's open shortfalls may come to, the settings'
 	// DirectExposureNanoUsd, which the mismatch record's refusal bounds over time (compute_hold_direct.go).
 	ShortfallMaxNanoUsd int64
+	// A requested incarnation needs its full first interval. A running incarnation may take a partial interval.
+	IntervalMode ComputeIntervalHoldMode
 }
 
 // What a hold came to.
@@ -329,14 +331,14 @@ type ComputeHoldResult struct {
 	Time time.Time
 	// For budget, the request's line that refused, so the refusal names its budget and period (§6.6); nil otherwise.
 	Line *ComputeBudgetLine
-	// For taken, the reservation the hold took in each line: the request's for a TEE call and a search, the script's
-	// for a direct call; zero for a refusal and for a repeat whose hold has settled.
+	// For taken, the reservation the hold took: the request's for a TEE call and a search, the script's for a direct
+	// call or an enclave interval. An interval's reservation is its actual hold and has no budget lines.
 	ReserveNanoUsd int64
 }
 
 // Takes request's hold (see the file header): a TEE call's by the TEE script, a direct call's by the direct path's
-// (computeHoldDirectScript), a search's by the search path's (computeHoldSearchScript). The interval path is refused
-// with ErrComputeHoldPathUnbuilt until its script lands.
+// (computeHoldDirectScript), a search's by the search path's (computeHoldSearchScript), and an interval's by
+// computeHoldIntervalScript.
 func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, request *ComputeHoldRequest) (*ComputeHoldResult, error) {
 	var script *operator.RedisScript
 	switch request.Path {
@@ -352,6 +354,8 @@ func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *Comp
 			return nil, fmt.Errorf("%w: a search holds as web_search, not %s", ErrComputeProjectionArgs, request.Kind)
 		}
 		script = computeHoldSearchScript
+	case ComputeHoldPathInterval:
+		return computeProjectionHoldInterval(env, ctx, settings, request)
 	default:
 		return nil, ErrComputeHoldPathUnbuilt
 	}
