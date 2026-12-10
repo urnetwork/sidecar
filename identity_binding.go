@@ -13,7 +13,9 @@
 //
 // VerifySidecarIdentityBinding is exported and connect-free, because server, §6's Hello and §17.9 call it. It
 // checks the binding's own signatures and nothing about who may hold the keys: a caller compares the identity key
-// with its pin or the config's SidecarAdmit, and the client id and public key with the session or token it has.
+// with its pin or the config's SidecarAdmit, and the client id and public key with the session or token it has. The
+// binding carries the whole identity key, which its signature needs; a pin and an admission row hold the key's hash
+// alone (bridge.SigningKeyHash, §6.9's key hash; D-TEAM-44), which IdentityKeySha256 answers, so they compare by it.
 // Package-level functions are safe for concurrent use.
 
 package sidecar
@@ -148,8 +150,15 @@ func VerifySidecarIdentityBinding(signedBinding []byte) (*SidecarIdentityBinding
 	}, nil
 }
 
-// Whether every field of body has its format: three set 16-byte ids, a generation of at least 1, two distinct
-// 32-byte Ed25519 public keys, since the ClientKey must never stand for the identity key (D-CORE-6), and a time.
+// The hash of the binding's identity key, bridge.SigningKeyHash: the 32 bytes a first-use pin and an admission row hold
+// for the key, and the safety number's input (§5.6's safety row; QD-1731).
+func (self *SidecarIdentityBinding) IdentityKeySha256() [bridge.SigningKeyHashSize]byte {
+	return bridge.SigningKeyHash(self.IdentityPublicKey)
+}
+
+// Whether every field of body has its format: three set 16-byte ids, a generation of at least 1, the ClientKey's
+// 32-byte Ed25519 public key and an identity key of a signing key's length, distinct, since the ClientKey must never
+// stand for the identity key (D-CORE-6), and a time.
 func checkSidecarBindingBody(body *bridge.SidecarIdentityBinding) error {
 	for _, idBytes := range [][]byte{body.GetNetworkId(), body.GetSidecarId(), body.GetClientId()} {
 		id, err := IdFromBytes(idBytes)
@@ -161,7 +170,7 @@ func checkSidecarBindingBody(body *bridge.SidecarIdentityBinding) error {
 		return fmt.Errorf("%w: the generation is below 1", ErrSidecarBindingInvalid)
 	}
 	if len(body.GetClientPublicKey()) != ed25519.PublicKeySize || len(body.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount {
-		return fmt.Errorf("%w: a public key is not 32 bytes", ErrSidecarBindingInvalid)
+		return fmt.Errorf("%w: a public key of another length", ErrSidecarBindingInvalid)
 	}
 	if bytes.Equal(body.GetClientPublicKey(), body.GetIdentityPublicKey()) {
 		return fmt.Errorf("%w: the ClientKey is the identity key", ErrSidecarBindingInvalid)

@@ -331,8 +331,9 @@ func sidecarDecideRevokeOffer(ctx context.Context, self *Sidecar, authority Side
 	return nil
 }
 
-// The safety number of item's device, over this sidecar's anchored genesis and the device's identity key; empty where
-// either is unknown.
+// The safety number of item's device, over this sidecar's anchored genesis and the device's identity key's hash:
+// the hash of the key an admission request carries, or, for an admission already in the log, the hash its row holds
+// (admissionIdentityKeySha256), so no key store is asked. Empty where either is unknown.
 func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarApprovalRecord) string {
 	if item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm {
 		return ""
@@ -341,17 +342,41 @@ func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarA
 	if err != nil {
 		return ""
 	}
-	identityPublicKey := item.IdentityPublicKey
-	if len(identityPublicKey) == 0 && item.SidecarId != nil {
-		if admission := authority.Admission(*item.SidecarId); admission != nil && admission.Row != nil {
-			identityPublicKey = admission.IdentityKey
-		}
+	var identityKeySha256 [bridge.SigningKeyHashSize]byte
+	known := false
+	switch {
+	case 0 < len(item.IdentityPublicKey):
+		identityKeySha256, known = bridge.SigningKeyHash(item.IdentityPublicKey), isSigningKeyLength(item.IdentityPublicKey)
+	case item.SidecarId != nil:
+		identityKeySha256, known = admissionIdentityKeySha256(admissionForKeyHash(authority, *item.SidecarId))
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, identityPublicKey)
+	if !known {
+		return ""
+	}
+	number, err := SafetyNumber(anchor.GenesisSha256, identityKeySha256)
 	if err != nil {
 		return ""
 	}
 	return number
+}
+
+// The hash of the identity key admission names (§6.9's key hash): the identity_key_sha256 its row holds in place of
+// the key (D-TEAM-44), or, for a Genesis owner's row, which may hold none, the hash of the key the Genesis names (the
+// key ConfigState.IdentityKey answers for it). false for no admission, or one that names no key.
+func admissionIdentityKeySha256(admission *AclSidecar) ([bridge.SigningKeyHashSize]byte, bool) {
+	if admission == nil || admission.Row == nil {
+		return [bridge.SigningKeyHashSize]byte{}, false
+	}
+	if keySha256 := admission.Row.GetIdentityKeySha256(); 0 < len(keySha256) {
+		if len(keySha256) != bridge.SigningKeyHashSize {
+			return [bridge.SigningKeyHashSize]byte{}, false
+		}
+		return [bridge.SigningKeyHashSize]byte(keySha256), true
+	}
+	if !isSigningKeyLength(admission.IdentityKey) {
+		return [bridge.SigningKeyHashSize]byte{}, false
+	}
+	return bridge.SigningKeyHash(admission.IdentityKey), true
 }
 
 // What waits for this device's decision: every open item, with the decisions this device may make on it now, the
