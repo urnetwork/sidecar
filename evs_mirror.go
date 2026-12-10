@@ -509,7 +509,7 @@ func (self *evsMirrorRun) syncRef(ctx context.Context, summary *protocol.EvsHead
 		// A fresh mirror needs the signed boundary before it judges the first statement of a moved history.
 		// Asking above the head serves its marker without sending any statements or objects.
 		reply, objects, err := client.postRead(ctx, mirror.repoId, &protocol.EvsReadRequest{
-			RefId: refId.Bytes(), PinVersion: math.MaxUint64, Fresh: true,
+			RefId: refId.Bytes(), PinVersion: math.MaxUint64 - 1, Fresh: true,
 		})
 		if err != nil {
 			return nil, err

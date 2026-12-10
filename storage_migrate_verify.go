@@ -34,6 +34,11 @@ func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrat
 	if key == "" {
 		return nil
 	}
+	return self.migrateMismatch(ctx, repo, key)
+}
+
+// Returns a mismatching repo to active at its source, then records the clash.
+func (self *storageMigrationRun) migrateMismatch(ctx context.Context, repo *SidecarMigrationRepo, key string) error {
 	repo.MismatchKey = key
 	// the source untouched: back to active, its pushes taken again
 	if err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
@@ -161,8 +166,7 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 		return compareErr
 	}
 	if key != "" {
-		repo.MismatchKey = key
-		return &storageMigrateClashError{reason: SidecarMigrationClashMismatch, err: fmt.Errorf("%w: %s", ErrStorageMigrateMismatch, key)}
+		return self.migrateMismatch(ctx, repo, key)
 	}
 	if err := self.fileMoved(ctx, repo.RepoId); err != nil {
 		return err
