@@ -66,7 +66,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 
 	for {
 		command, err := codec.ReadCommand()
-		if errors.Is(err, ErrHarnessRpcRefused) {
+		if _, answered := err.(*HarnessRpcRefusal); answered {
 			continue // The codec has already answered this command.
 		}
 		if err == ErrHarnessRpcClosed {

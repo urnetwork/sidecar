@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -282,6 +283,51 @@ func TestHarnessManageCancellationClosesLink(t *testing.T) {
 	}
 	if _, _, err := caller.ReadRecord(); !errors.Is(err, ErrHarnessRpcClosed) {
 		t.Fatalf("the canceled receiver's link returned %v", err)
+	}
+}
+
+// Fails the receiver's next read after the hello line has passed.
+type testHarnessManageFailedLink struct {
+	HarnessAttachLink
+	readHello bool
+}
+
+func (self *testHarnessManageFailedLink) Read(buffer []byte) (int, error) {
+	if self.readHello {
+		return 0, ErrHarnessRpcRefused
+	}
+	n, err := self.HarnessAttachLink.Read(buffer)
+	self.readHello = bytes.Contains(buffer[:n], []byte{'\n'})
+	return n, err
+}
+
+func TestHarnessManageTransportRefusalEndsLink(t *testing.T) {
+	h := &Harness{settings: DefaultHarnessSettings()}
+	header := testHarnessManageVerifiedHeader(t, HarnessAttachModeCarried, HarnessPersonOrigin())
+	callerLink, receiver := NewHarnessAttachPipe(header, h.Settings())
+	link := &testHarnessManageFailedLink{HarnessAttachLink: receiver}
+	server, err := NewHarnessRpcServer(h, func(ctx context.Context, received HarnessAttachLink, peer Id, target *Harness) error {
+		if received != link || peer != header.SidecarId || target != h {
+			return ErrHarnessRpcRefused
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		done <- server.ServeManage(t.Context(), link)
+	}()
+	t.Cleanup(func() {
+		callerLink.Close()
+		<-done
+	})
+	caller := NewHarnessRpcCodec(callerLink, HarnessRpcCaller, h.Settings())
+	testHarnessManageHello(t, caller)
+	if err := <-done; !errors.Is(err, ErrHarnessRpcClosed) || !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatalf("terminal transport failure returned %v", err)
 	}
 }
 
