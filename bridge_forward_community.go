@@ -1135,10 +1135,11 @@ func (self *ForwarderCommunity) checkPaired(page [][]byte) ([]*ForwarderCommunit
 	return frames, nil
 }
 
-// Keeps the paired set: each device's new answer, or where it did not answer this run its last.
+// Keeps the paired set, preserving the last answer of each device that did not answer this run.
 func (self *ForwarderCommunity) keepPaired(frames []*ForwarderCommunityPairedFrame) error {
+	data, err := self.records.read(forwarderCommunityPairedName)
 	held := map[Id]*ForwarderCommunityPairedFrame{}
-	for _, frame := range self.pairedFrames() {
+	for _, frame := range forwarderCommunityPairedFramesOf(data) {
 		held[frame.SidecarId] = frame
 	}
 	kept := [][]byte{}
@@ -1151,15 +1152,44 @@ func (self *ForwarderCommunity) keepPaired(frames []*ForwarderCommunityPairedFra
 		}
 		kept = append(kept, frame.Marshal())
 	}
-	return self.records.write(forwarderCommunityPairedName, forwarderCommunityEncodeList(kept))
+	encoded := forwarderCommunityEncodeList(kept)
+	if (err == nil || errors.Is(err, ErrSidecarStoreAbsent)) && bytes.Equal(data, encoded) {
+		return nil
+	}
+	return self.records.write(forwarderCommunityPairedName, encoded)
+}
+
+// Reads the tier and its paired answers together so a compile can record the answers it actually used.
+func (self *ForwarderCommunity) pairedSnapshot() (bool, []byte, error) {
+	if self == nil {
+		return false, nil, nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.loadWithLock(); err != nil {
+		return false, nil, err
+	}
+	if self.mode != forwarderCommunityModeOn {
+		return false, nil, nil
+	}
+	data, err := self.records.read(forwarderCommunityPairedName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return true, nil, nil
+	}
+	return true, data, err
+}
+
+// Hashes the paired input. An empty Community set has a digest so records written before this field recompile once.
+func forwarderCommunityPairedDigest(community bool, data []byte) []byte {
+	if !community {
+		return nil
+	}
+	digest := sha256.Sum256(data)
+	return digest[:]
 }
 
 // The paired answers kept, in the order handed.
-func (self *ForwarderCommunity) pairedFrames() []*ForwarderCommunityPairedFrame {
-	data, err := self.records.read(forwarderCommunityPairedName)
-	if err != nil {
-		return nil
-	}
+func forwarderCommunityPairedFramesOf(data []byte) []*ForwarderCommunityPairedFrame {
 	items, err := forwarderCommunityDecodeList(data)
 	if err != nil {
 		return nil
@@ -1173,28 +1203,35 @@ func (self *ForwarderCommunity) pairedFrames() []*ForwarderCommunityPairedFrame 
 	return frames
 }
 
-// The paired devices' answers the compile takes on Community (the file's paired row); none while the feed is off.
-func (self *ForwarderCommunity) PairedPeers() []*BridgePairedPeer {
-	if !self.Community() {
-		return nil
-	}
+// Converts a stored snapshot into the paired reach inputs of the bridge compile.
+func forwarderCommunityPairedPeersOf(data []byte) []*BridgePairedPeer {
 	peers := []*BridgePairedPeer{}
-	for _, frame := range self.pairedFrames() {
+	for _, frame := range forwarderCommunityPairedFramesOf(data) {
 		peers = append(peers, &BridgePairedPeer{
-			SidecarId: frame.SidecarId, Address: frame.Address, Derivation: frame.Derivation, Routes: slices.Clone(frame.Routes),
+			SidecarId: frame.SidecarId, Address: frame.Address, Derivation: frame.Derivation, Routes: frame.Routes,
 		})
 	}
 	return peers
 }
 
-// The compile's local inputs on Community (bridge_forward_compile.go): its tier and the paired devices' answers. Off,
-// nothing changes.
-func (self *ForwarderCommunity) compileLocal(local *BridgeCompileLocal) {
-	if self == nil || !self.Community() {
-		return
+// The paired devices' answers the compile takes on Community (the file's paired row). None while the feed is off.
+func (self *ForwarderCommunity) PairedPeers() []*BridgePairedPeer {
+	community, data, err := self.pairedSnapshot()
+	if err != nil || !community {
+		return nil
+	}
+	return forwarderCommunityPairedPeersOf(data)
+}
+
+// Supplies the compile's Community inputs and returns the digest of the paired answers it used.
+func (self *ForwarderCommunity) compileLocal(local *BridgeCompileLocal) ([]byte, error) {
+	community, data, err := self.pairedSnapshot()
+	if err != nil || !community {
+		return nil, err
 	}
 	local.Community = true
-	local.PairedPeers = self.PairedPeers()
+	local.PairedPeers = forwarderCommunityPairedPeersOf(data)
+	return forwarderCommunityPairedDigest(community, data), nil
 }
 
 // A recording's name: the base's version, then the first 8 bytes of its chain.

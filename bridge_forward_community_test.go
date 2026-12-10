@@ -249,7 +249,9 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 		t.Fatalf("a Pro component's store holds %v", names)
 	}
 	local := &BridgeCompileLocal{}
-	community.feed.compileLocal(local)
+	if _, err := community.feed.compileLocal(local); err != nil {
+		t.Fatal(err)
+	}
 	if local.Community || local.PairedPeers != nil {
 		t.Fatalf("a Pro compile took %+v", local)
 	}
@@ -611,7 +613,9 @@ func TestForwarderCommunityPairedAnswersReachTheCompileOnCommunityAlone(t *testi
 	}
 	peers := func() []string {
 		local := &BridgeCompileLocal{}
-		feed.compileLocal(local)
+		if _, err := feed.compileLocal(local); err != nil {
+			t.Fatal(err)
+		}
 		if !local.Community {
 			return nil
 		}
@@ -711,6 +715,57 @@ func TestForwarderCommunityPairedAnswersReachTheCompileOnCommunityAlone(t *testi
 	}
 	if names, _ := store.List("community-"); len(names) != 1 || names[0].Name != forwarderCommunityModeName {
 		t.Fatalf("hosted again, the store holds %v", names)
+	}
+}
+
+func TestForwarderCommunityRecompilesPairedChangesAtTheSamePin(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	api := &testForwarderLocalStoreApi{}
+	community := newTestForwarderCommunity(t, world, api)
+	community.run()
+	before := community.forwarder.Status()
+	if before.CompileCount == 0 || before.CompiledPin.GetVersion() == 0 {
+		t.Fatalf("initial compile: %+v", before)
+	}
+
+	peer := world.peer.sidecarId
+	hostBits, err := CommunityBridgeAddress(world.net.networkId, peer, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := bridgePairedAddr(CommunityBridgeBlock(world.net.networkId).GetAddress() | hostBits).String()
+	page := &ForwarderCommunityPage{Paired: [][]byte{(&ForwarderCommunityPairedFrame{
+		SidecarId: peer, Answered: true, Address: address, Routes: []string{"192.0.2.0/24"},
+	}).Marshal()}}
+	ctx := context.Background()
+	if err := community.send(ctx, page); err != nil {
+		t.Fatal(err)
+	}
+	after := community.forwarder.Status()
+	if after.CompileCount != before.CompileCount+1 || !proto.Equal(after.CompiledPin, before.CompiledPin) {
+		t.Fatalf("paired page at an unchanged pin: %+v", after)
+	}
+	if err := community.send(ctx, page); err != nil {
+		t.Fatal(err)
+	}
+	if status := community.forwarder.Status(); status.CompileCount != after.CompileCount {
+		t.Fatalf("unchanged paired page recompiled: %+v", status)
+	}
+
+	// The component stops after accepting a withdrawal and before compiling it.
+	community.forwarder.Close()
+	refused := forwardingCommunityPairedFrames(ctx, []PairedPeer{{SidecarId: peer}}, func(context.Context, Id) (*PairReach, error) {
+		return nil, ErrIslandPairingUnknown
+	}, time.Second)
+	if err := community.feed.Take(&ForwarderCommunityPage{Paired: refused}, after.Tip); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newTestForwarderCommunity(t, world, api)
+	if peers := restarted.feed.PairedPeers(); len(peers) != 0 {
+		t.Fatalf("refused peer still held: %+v", peers)
+	}
+	if status := restarted.forwarder.Status(); status.CompileCount != 1 || !proto.Equal(status.CompiledPin, before.CompiledPin) {
+		t.Fatalf("restart did not compile the withdrawal at the same pin: %+v", status)
 	}
 }
 

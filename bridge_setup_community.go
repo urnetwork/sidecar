@@ -737,23 +737,25 @@ func (self *forwardingCommunityRun) handPaired(ctx context.Context, _ *StorageSt
 	return nil
 }
 
-// The paired frames of peers: each one's reach answer, asked within timeout, or its frame of no answer, which keeps its
-// last at the component; the one frame of no device where none is paired.
+// An unanswered peer keeps its last reach state. An explicit pairing refusal removes the peer from the snapshot.
 func forwardingCommunityPairedFrames(ctx context.Context, peers []PairedPeer, reach func(ctx context.Context, peerId Id) (*PairReach, error), timeout time.Duration) [][]byte {
-	if len(peers) == 0 {
-		return [][]byte{(&ForwarderCommunityPairedFrame{}).Marshal()}
-	}
 	frames := make([][]byte, 0, len(peers))
 	for _, peer := range peers {
-		frame := &ForwarderCommunityPairedFrame{SidecarId: peer.SidecarId}
 		reachCtx, cancel := context.WithTimeout(ctx, timeout)
 		answer, err := reach(reachCtx, peer.SidecarId)
 		cancel()
+		if errors.Is(err, ErrIslandPairingUnknown) || errors.Is(err, ErrIslandPairingRefused) {
+			continue
+		}
+		frame := &ForwarderCommunityPairedFrame{SidecarId: peer.SidecarId}
 		if err == nil && answer != nil {
 			paired := BridgePairedPeerOf(peer.SidecarId, answer)
 			frame.Answered, frame.Address, frame.Derivation, frame.Routes = true, paired.Address, paired.Derivation, paired.Routes
 		}
 		frames = append(frames, frame.Marshal())
+	}
+	if len(frames) == 0 {
+		return [][]byte{(&ForwarderCommunityPairedFrame{}).Marshal()}
 	}
 	return frames
 }

@@ -74,6 +74,8 @@ type forwarderCompiled struct {
 	BlockRecord []byte `json:"block_record,omitempty"`
 	// The sidecar's forwarding Delegation live at the state, empty for none.
 	ForwardDelegationId []byte `json:"forward_delegation_id,omitempty"`
+	// The Community paired reach answers used by this compile.
+	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
 }
 
 // The stored compile record, nil for none.
@@ -352,8 +354,10 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if self.args.PublishedNames != nil {
 		local.PublishedNames = self.args.PublishedNames()
 	}
-	// on Community, its tier and the paired devices' answers the role handed (bridge_forward_community.go)
-	self.args.Community.compileLocal(local)
+	pairedDigest, err := self.args.Community.compileLocal(local)
+	if err != nil {
+		return self.compileFailed(through, err), 0 < opened
+	}
 	var previous *forwarderCompiled
 	func() {
 		self.stateLock.Lock()
@@ -395,12 +399,13 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	// 6 release: the record, then what the store no longer needs. A kill before the record leaves a state in force the
 	// Forwarder signs for only after its next compile.
 	record := &forwarderCompiled{
-		Format:         forwarderCompiledFormat,
-		PinVersion:     pin.GetVersion(),
-		PinChain:       bytes.Clone(pin.GetChain()),
-		Digest:         compiled.Digest[:],
-		LinkTargets:    slices.Clone(compiled.LinkTargets),
-		StateByteCount: int64(len(stateBytes)),
+		Format:                forwarderCompiledFormat,
+		PinVersion:            pin.GetVersion(),
+		PinChain:              bytes.Clone(pin.GetChain()),
+		Digest:                compiled.Digest[:],
+		LinkTargets:           slices.Clone(compiled.LinkTargets),
+		StateByteCount:        int64(len(stateBytes)),
+		CommunityPairedDigest: pairedDigest,
 	}
 	if compiled.Block != nil {
 		record.Block, _ = forwarderMarshal(compiled.Block)
