@@ -19,8 +19,8 @@
 //	          (KeepBoth) writes the source's newest beside it under its name suffixed with the source's, "report
 //	          (Pixel).txt", and goes on; a repo that extended the destination at its detection stops,
 //	          ErrStorageMergeConflict, which reopens it as diverged
-//	resume    a rerun finds a path the destination holds past the fork and matches its content and mode to the
-//	          source's versions, newest first: one that matches is this replay's own, and it goes on after it
+//	resume    a rerun checks that the destination's versions after the fork match the start of the source's own
+//	          later versions in order, by content, mode or removal, and continues from the matching prefix
 //	versions  a version this device ignores under the repo's prefix rules, or one evs no longer serves, is passed
 //	          over, so the replay launders nothing a reader would refuse
 //
@@ -212,8 +212,7 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 	return storageMergeWriteBeside(ctx, args, ref.name, filePath, newest.Version, result)
 }
 
-// Where a rerun goes on for a path: the index into later past the source's versions the destination holds already as
-// its newest, the path version a write is held to, and whether the destination changed the path itself.
+// Where a rerun goes on for a path: past the prefix it already replayed, held to the destination's newest version.
 func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref *storageMigrateReplayed, filePath string, atFork uint64, later []*EvsHistoryVersion) (int, uint64, bool, error) {
 	history, err := args.Destination.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath})
 	if errors.Is(err, ErrEvsPathAbsent) {
@@ -226,31 +225,42 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 		// the destination holds the path as both did at the fork
 		return 0, atFork, false, nil
 	}
-	newest := history.Versions[0]
-	if newest.Removed {
-		// a removal past the fork: this replay's own where the source's last version is one
-		if later[len(later)-1].Removed {
-			return len(later), 0, false, nil
+	replayed := 0
+	for _, held := range history.Versions {
+		if held.CommitVersion <= ref.since {
+			break
 		}
+		replayed++
+	}
+	if len(later) < replayed || replayed == len(history.Versions) && !history.Whole {
 		return 0, 0, true, nil
 	}
-	held, err := storageMergeFileInfo(ctx, args.Destination, ref.name, filePath, newest.Version)
-	if err != nil {
-		return 0, 0, false, err
-	}
-	for i := len(later) - 1; 0 <= i; i -= 1 {
-		if later[i].Removed {
+	for i, sourceVersion := range later[:replayed] {
+		destinationVersion := history.Versions[replayed-1-i]
+		if destinationVersion.Ignored || destinationVersion.State == "collected" || destinationVersion.State == "dropped" ||
+			sourceVersion.Removed != destinationVersion.Removed {
+			return 0, 0, true, nil
+		}
+		if sourceVersion.Removed {
 			continue
 		}
-		source, err := storageMergeFileInfo(ctx, args.Source, ref.name, filePath, later[i].Version)
+		source, err := storageMergeFileInfo(ctx, args.Source, ref.name, filePath, sourceVersion.Version)
 		if err != nil {
 			return 0, 0, false, err
 		}
-		if source.GitOid == held.GitOid && source.Mode == held.Mode {
-			return i + 1, newest.Version, false, nil
+		destination, err := storageMergeFileInfo(ctx, args.Destination, ref.name, filePath, destinationVersion.Version)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if source.GitOid != destination.GitOid || source.Mode != destination.Mode {
+			return 0, 0, true, nil
 		}
 	}
-	return 0, newest.Version, true, nil
+	newest := history.Versions[0]
+	if newest.Removed {
+		return replayed, 0, false, nil
+	}
+	return replayed, newest.Version, false, nil
 }
 
 // Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path.

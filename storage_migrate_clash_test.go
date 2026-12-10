@@ -924,6 +924,38 @@ func TestStorageMigrateClashSameIdKeepsDifferingFileModes(t *testing.T) {
 	}
 }
 
+// Matching an earlier version on resume preserves the distinct versions before its contents recur.
+func TestStorageMigrateClashSameIdResumePreservesRepeatedContent(t *testing.T) {
+	const filePath = "notes.txt"
+	test := newStorageSameIdTest(t, map[string]string{filePath: "at the fork"})
+	fork, _ := test.destination.world.head()
+	test.write(test.source, filePath, []byte("repeated contents"))
+	test.write(test.source, filePath, []byte("intermediate contents"))
+	test.write(test.source, filePath, []byte("repeated contents"))
+	test.write(test.destination, filePath, []byte("repeated contents"))
+	args := &StorageMergeArgs{
+		Source: test.source.repo, Destination: test.destination.repo, Store: test.records,
+		Forks: []*StorageMigrateFork{{RefId: test.source.world.refId, Version: fork}},
+	}
+	result, err := storageMigrateReplay(t.Context(), args)
+	if err != nil || result.Written != 2 {
+		t.Fatalf("resuming after the first write: %+v, %v", result, err)
+	}
+	history, err := test.destination.repo.History(t.Context(), &EvsReadArgs{Path: filePath})
+	if err != nil || len(history.Versions) != 4 {
+		t.Fatalf("the replayed history: %+v, %v", history, err)
+	}
+	out := &bytes.Buffer{}
+	_, err = test.destination.repo.ReadVersion(t.Context(), &EvsReadArgs{Path: filePath, Version: history.Versions[1].Version}, out)
+	if err != nil || out.String() != "intermediate contents" {
+		t.Fatalf("the version between repeated contents: %q, %v", out.String(), err)
+	}
+	result, err = storageMigrateReplay(t.Context(), args)
+	if err != nil || result.Written != 0 {
+		t.Fatalf("resuming after all versions were written: %+v, %v", result, err)
+	}
+}
+
 // A repo that extended the destination at its detection, whose destination took a write of the same path before the
 // cut, reopens as a diverged clash, its source back to active, nothing written.
 func TestStorageMigrateClashSameIdDestinationMovedReopensDiverged(t *testing.T) {
