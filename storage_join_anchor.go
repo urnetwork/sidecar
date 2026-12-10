@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -118,6 +119,62 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,
 		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain},
 	}, nil
+}
+
+// A legacy join recorded the compared holder and Genesis. It provides confirmation, while the
+// live authenticated store must supply the exact current pin and admission before the follower starts.
+func (follower *SidecarConfigFollower) joinedStoreStartupAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
+	sidecar := follower.sidecar
+	anchor, err := sidecar.joinedStorageAnchor(ref)
+	if anchor != nil || err != nil {
+		return anchor, err
+	}
+	identity, networkId := sidecar.currentIdentity(), sidecar.enrolledNetworkId()
+	if ref.Mode != StorageModeNetwork || ref.HolderId == nil || identity == nil || networkId == nil ||
+		*ref.HolderId == identity.SidecarId || len(ref.GenesisSha256) != sha256.Size {
+		return nil, nil
+	}
+	legacy, err := sidecar.readStorageJoinRecord()
+	if err != nil {
+		return nil, err
+	}
+	if legacy == nil || legacy.HolderId != *ref.HolderId || !bytes.Equal(legacy.GenesisSha256, ref.GenesisSha256) {
+		return nil, nil
+	}
+	enrollment, err := sidecar.Anchor()
+	if err != nil || !bytes.Equal(enrollment.GenesisSha256, ref.GenesisSha256) || follower.ctx == nil {
+		return nil, fmt.Errorf("%w: the legacy join needs the selected store's verified pin", ErrSidecarAnchorMismatch)
+	}
+	handle := sidecar.CurrentStore()
+	if handle.selection == 0 || !handle.Ref().Equal(ref) {
+		return nil, ErrStorageStoreUnreachable
+	}
+	settings, device := sidecar.storageJoinSettings()
+	ctx, cancel := context.WithTimeout(follower.ctx, device.JoinReadTimeout)
+	defer cancel()
+	entry := &SocketListenerInfo{SidecarId: legacy.HolderId, StoreGenesis: legacy.GenesisSha256}
+	verified, err := sidecar.storageJoinRead(ctx, *networkId, entry, settings, device)
+	if err != nil {
+		return nil, err
+	}
+	if enrollment.Head != nil && !verified.state.OnChain(enrollment.Head) {
+		return nil, ErrSidecarAnchorMismatch
+	}
+	tracker := sidecar.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+	pin := verified.state.Pin()
+	anchor = &SidecarAnchor{GenesisSha256: legacy.GenesisSha256, Source: SidecarAnchorStoreJoin, Head: pin}
+	if active, err := checkStorageJoinFollower(sidecar, anchor, verified.state, handle.selection); err != nil || !active.Equal(ref) {
+		return nil, fmt.Errorf("%w: the legacy join's holder or admission did not verify", ErrSidecarAnchorMismatch)
+	}
+	if err := sidecar.keepStorageJoinAnchor(&StorageJoinCandidate{
+		HolderId: legacy.HolderId, GenesisSha256: legacy.GenesisSha256, head: pin,
+		networkId: *networkId, joiningSidecarId: identity.SidecarId, joiningKeySha256: sha256.Sum256(identity.IdentityPublicKey),
+	}); err != nil {
+		return nil, err
+	}
+	return anchor, nil
 }
 
 // Called under the live ConfigClient's follow lock. A failed write leaves the durable pin intact

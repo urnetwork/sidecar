@@ -90,7 +90,7 @@ import (
 // services with its key client's keys, else the keychain's held generations.
 func init() {
 	sidecarStorageForeground = (*Sidecar).RefreshStoreJoin
-	readJoinedStoreAnchor = (*Sidecar).joinedStorageAnchor
+	readJoinedStoreAnchor = (*SidecarConfigFollower).joinedStoreStartupAnchor
 	checkJoinedStoreFollower = checkStorageJoinFollower
 	keepJoinedStoreFloor = newStorageJoinFloorKeeper
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {

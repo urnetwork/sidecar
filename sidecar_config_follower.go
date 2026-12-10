@@ -742,7 +742,7 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 		}
 		identity := self.sidecar.currentIdentity()
 		joinedRemote = identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
-		if anchor, err := readJoinedStoreAnchor(self.sidecar, ref); anchor != nil || err != nil {
+		if anchor, err := readJoinedStoreAnchor(self, ref); anchor != nil || err != nil {
 			return anchor, err
 		}
 	}
@@ -1109,7 +1109,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 
 // The storage join supplies these on legs that can follow a store held by another device.
 var (
-	readJoinedStoreAnchor       func(*Sidecar, StorageStoreRef) (*SidecarAnchor, error)
+	readJoinedStoreAnchor       func(*SidecarConfigFollower, StorageStoreRef) (*SidecarAnchor, error)
 	checkJoinedStoreFollower    func(*Sidecar, *SidecarAnchor, *ConfigState, uint64) (StorageStoreRef, error)
 	keepJoinedStoreFloor        func(*SidecarConfigFollower) func(*ConfigState, *ConfigState) error
 	storageJoinFollowerStanding func(*Sidecar)

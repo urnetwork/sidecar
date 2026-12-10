@@ -935,7 +935,7 @@ func TestStorageJoinFloorSurvivesCompactionAndRestart(t *testing.T) {
 	}
 }
 
-func TestStorageJoinLegacyRecordCannotPublishAdmission(t *testing.T) {
+func TestStorageJoinLegacyRecordWaitsForVerifiedStartupAuthority(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	joiner := world.net.owner
 	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
@@ -960,6 +960,66 @@ func TestStorageJoinLegacyRecordCannotPublishAdmission(t *testing.T) {
 	if restarted.StoreJoinStatus().Joined != nil {
 		t.Fatal("a legacy holder and Genesis declared admission without a verified join pin")
 	}
+
+	// The legacy holder serves the anchored Genesis and base. The designated holder has not appeared on that log.
+	world.store.publishThrough(world.net, 1)
+	device.holders.serve(holder, world.store)
+	clock := &storageJoinTestRetryClock{Clock: restarted.clock, retry: make(chan struct{}, 1)}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	start := func(clock Clock) (*SidecarConfigFollower, <-chan struct{}) {
+		followerCtx, stop := context.WithCancel(ctx)
+		follower := &SidecarConfigFollower{
+			sidecar: restarted, ctx: followerCtx, cancel: stop, clock: clock, log: restarted.log,
+			settings: DefaultSidecarConfigFollowerSettings(), state: NewMonitorValue(SidecarConfigFollowerWaiting),
+			args: &SidecarConfigFollowerArgs{Heads: newTestConfigHeadReader(world.net)},
+		}
+		restarted.configFollower.Store(follower)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			follower.run(world.net.networkId, joiner.sidecarId)
+		}()
+		return follower, done
+	}
+	follower, done := start(clock)
+	t.Cleanup(follower.Close)
+	select {
+	case <-clock.retry:
+	case <-done:
+		t.Fatal("the follower finished startup on the unverified legacy selection")
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if follower.Client() != nil || restarted.authority() != nil || restarted.StoreJoinStatus().Joined != nil {
+		t.Fatal("the legacy record installed authority before the live holder verified")
+	}
+	follower.Close()
+	<-done
+
+	world.store.publish(world.net)
+	verifiedFollower, _ := start(restarted.clock)
+	t.Cleanup(verifiedFollower.Close)
+	if _, err := verifiedFollower.WaitStanding(ctx); err != nil || restarted.authority() == nil {
+		t.Fatalf("the repinned verified holder did not install authority: %v", err)
+	}
+	kept, err := restarted.joinedStorageAnchor(restarted.CurrentStore().Ref())
+	if err != nil || kept == nil || !proto.Equal(kept.Head, world.net.log.Pin()) {
+		t.Fatalf("the live holder's exact pin was not sealed: %v, %v", kept, err)
+	}
+}
+
+type storageJoinTestRetryClock struct {
+	Clock
+	retry chan struct{}
+}
+
+func (self *storageJoinTestRetryClock) After(_ time.Duration) <-chan time.Time {
+	select {
+	case self.retry <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func TestStorageJoinListsOnForeground(t *testing.T) {
