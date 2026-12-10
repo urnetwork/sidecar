@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,9 +38,10 @@ import (
 
 // A store of the migration world: its host, cluster and engine.
 type migrateStore struct {
-	host    *FakeHost
-	cluster sidecar.BlobCluster
-	engine  *evsservice.EvsEngine
+	host       *FakeHost
+	cluster    sidecar.BlobCluster
+	engine     *evsservice.EvsEngine
+	replyError func(request *http.Request, recorder *httptest.ResponseRecorder) error
 }
 
 // The world's current site as a store.
@@ -78,6 +80,11 @@ func (self *migrateTransport) RoundTrip(request *http.Request) (*http.Response, 
 			break
 		}
 		<-changed
+	}
+	if hook := self.store.replyError; hook != nil {
+		if err := hook(request, recorder); err != nil {
+			return nil, err
+		}
 	}
 	return recorder.Result(), nil
 }
@@ -335,6 +342,9 @@ func (self *migrateWorld) fi33(at sidecar.StorageMigrateBarrier, repoId sidecar.
 	}
 	if at == sidecar.StorageMigrateBarrierFree && !self.verified[repoId] {
 		return fmt.Errorf("FI-33: repo %s reached its free unverified", repoId)
+	}
+	if at == sidecar.StorageMigrateBarrierFree && self.repoState(self.source) == protocol.EvsRepoState_EVS_REPO_MOVED {
+		return nil
 	}
 	switch at {
 	case sidecar.StorageMigrateBarrierSourceReleased, sidecar.StorageMigrateBarrierFreed, sidecar.StorageMigrateBarrierKeysDeliver, sidecar.StorageMigrateBarrierKeysRecovery:
@@ -720,6 +730,43 @@ func TestStorageMigrateRetainsItsSourceWhenAnActiveDestinationWasReplaced(t *tes
 	world.checkMoved(migration, migrateWorldPaths())
 }
 
+func TestStorageMigrateRefusesToPublishFromAnObsoleteSourceCut(t *testing.T) {
+	world := newMigrateWorld(t)
+	world.keys = &migrateWorldKeys{
+		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
+		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+	}
+	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierVerify {
+			return sidecar.StorageMigrateKill(barrier)
+		}
+		return nil
+	})
+	world.proposeMerge(engine)
+	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil ||
+		!strings.Contains(err.Error(), string(sidecar.StorageMigrateBarrierVerify)) {
+		t.Fatalf("stop before publication: %v", err)
+	}
+	cut, etag, err := sidecar.ReadEvsRepoObject(world.ctx, world.source.cluster, world.repoId)
+	if err != nil || cut.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING {
+		t.Fatalf("the initial source cut: %v %v", cut, err)
+	}
+	cut.MigrationSourceCut = sidecar.NewId().Bytes()
+	raw, err := sidecar.MarshalEvsRepoObject(cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.source.cluster.PutIfMatch(world.ctx, evsservice.RepoKey(world.repoId), etag, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.engine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed); !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
+		t.Fatalf("an obsolete cut was allowed to publish: %v", err)
+	}
+	if state := world.repoState(world.destination); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("obsolete source cut changed the destination to %s", state)
+	}
+}
+
 func TestStorageMigrateDeliversWhileTheSourceReleaseAcknowledgementIsPending(t *testing.T) {
 	world := newMigrateWorld(t)
 	world.keys = &migrateWorldKeys{
@@ -757,6 +804,86 @@ func TestStorageMigrateDeliversWhileTheSourceReleaseAcknowledgementIsPending(t *
 		t.Fatalf("settling the restored acknowledgement duplicated delivery: %v, deliveries=%d", err, world.keys.deliveries)
 	}
 	world.checkMoved(completed, migrateWorldPaths())
+}
+
+func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T) {
+	world := newMigrateWorld(t)
+	world.keys = &migrateWorldKeys{
+		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
+		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+	}
+	lost := false
+	world.source.replyError = func(request *http.Request, recorder *httptest.ResponseRecorder) error {
+		if !strings.HasSuffix(request.URL.Path, "/move/migration") || recorder.Code != http.StatusOK {
+			return nil
+		}
+		ack := &protocol.EvsRepoObject{}
+		if err := proto.Unmarshal(recorder.Body.Bytes(), ack); err != nil {
+			return err
+		}
+		if ack.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED {
+			lost = true
+			return errors.New("the source committed MOVED and the response was lost")
+		}
+		return nil
+	}
+	engine := world.engine(nil)
+	world.proposeMerge(engine)
+	pending, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if !lost || err == nil || pending == nil || pending.State != sidecar.SidecarMigrationPaused ||
+		pending.Repos[0].Step != sidecar.SidecarMigrationStepFreeing || world.keys.deliveries != 1 {
+		t.Fatalf("delivery with the still-open source client: %+v %v, reply lost=%t, deliveries=%d", pending, err, lost, world.keys.deliveries)
+	}
+	world.source.replyError = nil
+	completed, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil || world.keys.deliveries != 1 {
+		t.Fatalf("settling the response duplicated delivery: %v, deliveries=%d", err, world.keys.deliveries)
+	}
+	world.checkMoved(completed, migrateWorldPaths())
+}
+
+func TestStorageMigrateDeliversWhileAnotherRepoStillNeedsTheSource(t *testing.T) {
+	world := newMigrateWorld(t)
+	world.keys = &migrateWorldKeys{
+		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
+		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+	}
+	killed := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierSourceReleased {
+			return sidecar.StorageMigrateKill(barrier)
+		}
+		return nil
+	})
+	world.proposeMerge(killed)
+	if _, err := killed.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil ||
+		!strings.Contains(err.Error(), string(sidecar.StorageMigrateBarrierSourceReleased)) {
+		t.Fatalf("interrupted after one repo's source release: %v", err)
+	}
+	checkpoint, err := killed.Get(world.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The record also contains a repo whose copy has yet to run. It is deliberately ordered first on resume.
+	earlier := &sidecar.SidecarMigrationRepo{RepoId: sidecar.NewId(), Step: sidecar.SidecarMigrationStepInventoried, Admin: true}
+	checkpoint.Repos = append([]*sidecar.SidecarMigrationRepo{earlier}, checkpoint.Repos...)
+	writer, err := world.records.Create("migrate/" + world.migrationId.String() + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := json.NewEncoder(writer).Encode(checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	world.keys.sourceUnavailable = true
+	pending, err := world.engine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err == nil || pending == nil || pending.State != sidecar.SidecarMigrationPaused ||
+		pending.Repos[0].Step != sidecar.SidecarMigrationStepInventoried || pending.Repos[1].Step != sidecar.SidecarMigrationStepFreeing ||
+		world.keys.deliveries != 1 {
+		t.Fatalf("the earlier repo blocked delivery: %+v %v, deliveries=%d", pending, err, world.keys.deliveries)
+	}
 }
 
 func TestStorageMigratePausesAtTheNextBarrierAndResumes(t *testing.T) {

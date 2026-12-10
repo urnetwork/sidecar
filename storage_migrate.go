@@ -154,6 +154,11 @@ func (self *SidecarMigrationRepo) Finished() bool {
 	return self.Step == SidecarMigrationStepFreed || self.Step == SidecarMigrationStepSkipped
 }
 
+// Whether this repo can make progress using only its already verified destination.
+func (self *SidecarMigrationRepo) canDeliverWithoutSource() bool {
+	return self.Step == SidecarMigrationStepFreeing || self.Step == SidecarMigrationStepDelivering
+}
+
 // What stops a migration until the person resolves it (§18's SidecarMigrationClash).
 type SidecarMigrationClash struct {
 	RepoId Id     `json:"repo_id"`
@@ -539,11 +544,18 @@ func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *Stora
 	if proposal == nil || proposal.MigrationId == (Id{}) || !proposal.Reason.Valid() || len(proposal.Destinations) == 0 {
 		return nil, fmt.Errorf("%w: a migration needs an id, a reason and a destination", errInvalidSettings)
 	}
-	if err := self.load(); err != nil {
+	release, err := self.claimRun(proposal.MigrationId)
+	if err != nil {
+		if held, lookupErr := self.Get(proposal.MigrationId); lookupErr == nil {
+			return held, nil
+		}
 		return nil, err
 	}
+	defer release()
 	if held, err := self.Get(proposal.MigrationId); err == nil {
 		return held, nil
+	} else if !errors.Is(err, ErrStorageMigrationUnknown) {
+		return nil, err
 	}
 	repos := proposal.Repos
 	if repos == nil {
@@ -562,6 +574,8 @@ func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *Stora
 	for _, repo := range repos {
 		copied := *repo
 		copied.Step = SidecarMigrationStepNone
+		copied.SourceCutId, copied.ActivationDigest = nil, nil
+		copied.BoundaryFiled = false
 		migration.Repos = append(migration.Repos, &copied)
 	}
 	if err := self.save(migration); err != nil {
@@ -839,23 +853,26 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 		return nil, fmt.Errorf("%w: independently verified EVS and GKM clients for both stores", ErrStorageMigrationIncomplete)
 	}
 	sourceNeeded := !storageMigrationInventoried(migration) || slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
-		return !repo.Finished() && repo.Step != SidecarMigrationStepDelivering && repo.Step != SidecarMigrationStepFreeing
+		return !repo.Finished() && !repo.canDeliverWithoutSource()
 	})
 	cleanupPending := slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
 		return repo.Step == SidecarMigrationStepFreeing
 	})
-	access, err := self.args.MergeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), sourceNeeded || cleanupPending)
-	if err != nil && cleanupPending && !sourceNeeded && ctx.Err() == nil {
+	openSource := sourceNeeded || cleanupPending
+	destinationWork := storageMigrationInventoried(migration) && slices.ContainsFunc(migration.Repos, (*SidecarMigrationRepo).canDeliverWithoutSource)
+	access, err := self.args.MergeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), openSource)
+	if openSource && destinationWork && (err != nil || access == nil || access.Source == nil) && ctx.Err() == nil {
 		if access != nil && access.Close != nil {
 			access.Close()
 		}
+		openSource = false
 		access, err = self.args.MergeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), false)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if access == nil || access.Destination == nil || access.Keys == nil ||
-		(sourceNeeded && (access.Source == nil || access.Readmit == nil || access.RefileGrants == nil)) ||
+		(openSource && (access.Source == nil || sourceNeeded && (access.Readmit == nil || access.RefileGrants == nil))) ||
 		(access.Source != nil && access.Source.NetworkId() != access.Destination.NetworkId()) {
 		if access != nil && access.Close != nil {
 			access.Close()
@@ -869,7 +886,10 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 		return nil, fmt.Errorf("%w: the merge provider cannot prove its destination GroupForm", ErrStorageMigrationIncomplete)
 	}
 	run := &storageMigrationRun{
-		engine: self, migration: migration, source: access.Source, destination: access.Destination, mergeAccess: access,
+		engine: self, migration: migration, destination: access.Destination, mergeAccess: access,
+	}
+	if openSource {
+		run.source = access.Source
 	}
 	run.keys, err = NewStorageMigrateKeys(self.args.Store, access.Keys, func(at StorageMigrateBarrier, migrationId Id, repoId Id) error {
 		return run.barrier(ctx, at, repoId)
@@ -918,6 +938,8 @@ func (self *storageMigrationRun) drive(ctx context.Context) error {
 	switch {
 	case err == nil:
 		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
 	case errors.Is(err, errStorageMigratePaused):
 		migration.State = SidecarMigrationPaused
 		return self.save()
@@ -925,8 +947,6 @@ func (self *storageMigrationRun) drive(ctx context.Context) error {
 		migration.State = SidecarMigrationPaused
 		migration.Error = err.Error()
 		return errors.Join(err, self.save())
-	case ctx.Err() != nil:
-		return ctx.Err()
 	case errors.Is(err, errStorageMigrateKill):
 		return err
 	}
@@ -965,11 +985,22 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		return self.save()
 	}
 	waitingForKeys := false
+	var waitingForSource error
 	for _, repo := range migration.Repos {
 		if repo.Finished() {
 			continue
 		}
+		if self.mergeAccess != nil && self.source == nil && !repo.canDeliverWithoutSource() {
+			if waitingForSource == nil {
+				waitingForSource = fmt.Errorf("%w: repo %s still needs the source", errStorageMigrateSourcePending, repo.RepoId)
+			}
+			continue
+		}
 		if err := self.moveRepo(ctx, repo); err != nil {
+			if errors.Is(err, errStorageMigrateSourcePending) {
+				waitingForSource = errors.Join(waitingForSource, err)
+				continue
+			}
 			if errors.Is(err, ErrStorageMigrateKeysWaits) {
 				waitingForKeys = true
 				continue
@@ -986,6 +1017,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	if 0 < len(migration.Clashes) {
 		migration.State = SidecarMigrationClashed
 		return self.save()
+	}
+	if waitingForSource != nil {
+		return waitingForSource
 	}
 	if waitingForKeys {
 		migration.State = SidecarMigrationPaused

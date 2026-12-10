@@ -133,6 +133,14 @@ var errStorageMigrateStop = errors.New("storage: the walk stopped")
 // Files a merge's ref boundaries after verification, then moves the destination's repo/ from arriving to active.
 func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigrationRepo) error {
 	migration := self.migration
+	if self.mergeAccess != nil {
+		if repo.SourceCutId == nil {
+			return fmt.Errorf("%w: the source cut was not recorded", errStorageMigrateSourcePending)
+		}
+		if err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+			return errors.Join(errStorageMigrateSourcePending, err)
+		}
+	}
 	if self.mergeAccess != nil && !migration.AdmissionsPrepared {
 		readmit, err := self.mergeAccess.Readmit(ctx)
 		if err != nil {
@@ -144,19 +152,17 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 			return err
 		}
 	}
-	if self.keys != nil {
-		if err := self.keys.PrepareDeliveries(ctx, migration.MigrationId, repo.RepoId); err != nil {
-			return err
-		}
-	}
 	destination := self.destination.Repo(repo.RepoId)
 	if self.mergeAccess == nil {
 		return destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
 	}
-	if repo.SourceCutId == nil {
-		return fmt.Errorf("%w: the source cut was not recorded", errStorageMigrateSourcePending)
-	}
 	if len(repo.ActivationDigest) == 0 {
+		if err := self.keys.prepareActivationDeliveries(ctx, migration.MigrationId, repo.RepoId); err != nil {
+			if errors.Is(err, ErrGkmReformRefused) {
+				return self.migrateMismatch(ctx, repo, "gkm")
+			}
+			return err
+		}
 		digest, err := self.fileMoved(ctx, repo.RepoId)
 		if err != nil {
 			return err
@@ -294,19 +300,22 @@ func (self *storageMigrationRun) finishMergeSource(ctx context.Context, repo *Si
 	if self.mergeAccess == nil || self.keys == nil {
 		return repo.Step, ErrStorageMigrationIncomplete
 	}
-	if self.source == nil {
-		if _, err := self.deliverMergeKeys(ctx, repo); err != nil {
+	pending := errStorageMigrateSourcePending
+	if self.source != nil {
+		err := self.free(ctx, repo)
+		if err == nil {
+			if err := self.barrier(ctx, StorageMigrateBarrierSourceReleased, repo.RepoId); err != nil {
+				return repo.Step, err
+			}
+			return SidecarMigrationStepDelivering, nil
+		}
+		if !errors.Is(err, errStorageMigrateSourcePending) {
 			return repo.Step, err
 		}
-		return repo.Step, errStorageMigrateSourcePending
+		pending = err
 	}
-	if err := self.free(ctx, repo); err != nil {
-		return repo.Step, err
-	}
-	if err := self.barrier(ctx, StorageMigrateBarrierSourceReleased, repo.RepoId); err != nil {
-		return repo.Step, err
-	}
-	return SidecarMigrationStepDelivering, nil
+	_, err := self.deliverMergeKeys(ctx, repo)
+	return repo.Step, errors.Join(pending, err)
 }
 
 // Delivers under the active destination receipt, independently of whether the source can answer now.
