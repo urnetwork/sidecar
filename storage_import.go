@@ -1,0 +1,708 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// `ur storage import` (D-EVS-79; §11.13.1's import; owner decision 816): an export checked whole before any write, then
+// offered as a migration source.
+//
+//	check     the manifest's format and network id (another network's export is refused); every object the list
+//	          names read whole and held to its size and SHA-256 (a changed byte, a missing object, a list naming an
+//	          object the export lacks); the list's own SHA-256 and line count against the manifest's; the manifest's
+//	          repos and refs against the export's repo/ and head/ objects; then the export's own log, replayed by the
+//	          log's reader over the export: its Genesis the one the manifest names, the one this device anchors on
+//	          (SidecarAnchor) and this device's log's where it holds either, its tip the manifest's, and the
+//	          manifest's signature under the identity key that log admits for its signer, who is neither revoked nor
+//	          parked there. Any failure is ErrStorageExportInvalid, and nothing has been written
+//	read-only OpenStorageExportReadOnly opens and lists and calls nothing else of its folder: no lock file, nothing
+//	          written, so an import never changes the export it reads
+//	offer     a checked export is a migration source. A whole move into a new holder, which continues its log, is
+//	          StorageImportOffer.RestoreInto: every object at its key, create-once and held to its SHA-256, into a
+//	          store that holds nothing else, so a rerun after a kill writes what it lacks. A merge into a store with a
+//	          log of its own is the migration engine's
+//	erasures  an export keeps the keys an erasure after it destroyed, so every device sends again each ERASE it holds
+//	          that the export predates (storage_import_residual.go)
+//
+// Only a person's confirmed act imports (storage.import is a Confirm method; never hook or mcp mode).
+//
+// Incomplete: the merge (StorageImportOffer.MergeInto answers ErrStorageMigrationIncomplete), and the wizard's bar:
+// the migration engine reads its sources as evs clients of a store (StorageMigrationStoreFunction), which an export is
+// not, and its whole moves are not built (storage-migrate-engine), so a restore here runs outside the engine's records
+// and shows no bar. An object's metadata is the holder's and no part of an export, so a restored slot has no origin
+// and a restored index entry no state: no statement takes such a slot over and evacuation never deletes it, the
+// closed direction (evsservice's slot_origin.go), while an entry's state decides what a path reads as only where its
+// head lists path-epoch sources, so an export with such a head is not restored (RestoreInto refuses it as
+// incomplete) until a migration that carries the states is built. Sidecar.StorageImport takes the newest of several
+// exports of the network in one folder.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"io/fs"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// An export opened read-only: see the file header. Close it once done. Safe for concurrent use.
+type StorageExportReader struct {
+	folder    StorageFolder
+	directory string
+	signed    *bridge.Signed
+	manifest  *protocol.EvsStoreManifest
+	settings  *StorageExportSettings
+	networkId Id
+	// Whether the whole check passed (VerifyStorageExport), and how many of the export's heads it found listing
+	// path-epoch sources. Set before the reader is handed out.
+	isChecked    bool
+	sourcedCount int
+
+	cursorLock sync.Mutex
+	// the list, open where the last page ended, for the page after it
+	cursor *storageExportCursor
+}
+
+var _ StorageExportObjects = (*StorageExportReader)(nil)
+
+// The list of an export, read up to a key.
+type storageExportCursor struct {
+	keyPrefix string
+	after     string
+	file      io.Closer
+	list      *StorageExportListReader
+	// an object read past a page's end
+	pending *StorageObject
+}
+
+// Opens the export in directory of folder: its manifest parsed and held to the directory's name, and nothing else
+// checked. Nothing is written.
+func OpenStorageExportReadOnly(folder StorageFolder, directory string, settings *StorageExportSettings) (*StorageExportReader, error) {
+	if folder == nil {
+		return nil, errors.New("storage import: a folder is required")
+	}
+	settings = storageExportSettingsOrDefault(settings)
+	networkId, exportId, ok := ParseStorageExportDirectoryName(directory)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q is no export's directory", ErrStorageExportInvalid, directory)
+	}
+	file, byteCount, err := folder.OpenFile(directory + "/" + StorageExportManifestName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: no manifest", ErrStorageExportInvalid)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if int64(settings.ManifestMaxByteCount) < byteCount {
+		return nil, fmt.Errorf("%w: a manifest of %d bytes", ErrStorageExportInvalid, byteCount)
+	}
+	signedBytes, err := io.ReadAll(io.LimitReader(file, int64(settings.ManifestMaxByteCount)+1))
+	if err != nil {
+		return nil, err
+	}
+	signed, manifest, err := ParseStorageExportManifest(signedBytes)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(manifest.GetNetworkId(), networkId[:]) || !bytes.Equal(manifest.GetExportId(), exportId[:]) {
+		return nil, fmt.Errorf("%w: a manifest of another export than its directory names", ErrStorageExportInvalid)
+	}
+	return &StorageExportReader{
+		folder: folder, directory: directory, signed: signed, manifest: manifest, settings: settings, networkId: networkId,
+	}, nil
+}
+
+// The export's directory in its folder.
+func (self *StorageExportReader) Directory() string {
+	return self.directory
+}
+
+// The manifest's body. The caller must not change it.
+func (self *StorageExportReader) Manifest() *protocol.EvsStoreManifest {
+	return self.manifest
+}
+
+// The Signed manifest. The caller must not change it.
+func (self *StorageExportReader) Signed() *bridge.Signed {
+	return self.signed
+}
+
+// The export's network.
+func (self *StorageExportReader) NetworkId() Id {
+	return self.networkId
+}
+
+// When the export's snapshot was taken, by its manifest.
+func (self *StorageExportReader) Time() time.Time {
+	return time.UnixMilli(self.manifest.GetTimeMs()).UTC()
+}
+
+// Closes what the reader holds open of the export.
+func (self *StorageExportReader) Close() {
+	self.cursorLock.Lock()
+	cursor := self.cursor
+	self.cursor = nil
+	self.cursorLock.Unlock()
+	if cursor != nil {
+		cursor.file.Close()
+	}
+}
+
+// The list, opened at its start.
+func (self *StorageExportReader) openList() (io.ReadCloser, *StorageExportListReader, error) {
+	file, _, err := self.folder.OpenFile(self.directory + "/" + StorageExportListName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, fmt.Errorf("%w: no object list", ErrStorageExportInvalid)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return file, NewStorageExportListReader(file, self.settings), nil
+}
+
+// Visits every object the list names, in key order, then holds the list to the manifest: its SHA-256 and line count.
+func (self *StorageExportReader) Objects(ctx context.Context, visit func(object *StorageObject) error) error {
+	file, list, err := self.openList()
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		object, err := list.Next()
+		if err == io.EOF {
+			return list.Check(self.manifest)
+		}
+		if err != nil {
+			return err
+		}
+		if err := visit(object); err != nil {
+			return err
+		}
+	}
+}
+
+// The objects the list names under keyPrefix after the key after: see StorageExportObjects. Each page reads on where
+// the page before it ended, so paging through the list reads it once.
+func (self *StorageExportReader) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
+	if limit <= 0 {
+		return nil, "", false, fmt.Errorf("a list limit of %d", limit)
+	}
+	self.cursorLock.Lock()
+	cursor := self.cursor
+	self.cursor = nil
+	self.cursorLock.Unlock()
+	if cursor != nil && (cursor.keyPrefix != keyPrefix || cursor.after != after) {
+		cursor.file.Close()
+		cursor = nil
+	}
+	if cursor == nil {
+		file, list, err := self.openList()
+		if err != nil {
+			return nil, "", false, err
+		}
+		cursor = &storageExportCursor{keyPrefix: keyPrefix, file: file, list: list}
+	}
+	objects = []*StorageObject{}
+	next = after
+	for {
+		if err := ctx.Err(); err != nil {
+			cursor.file.Close()
+			return nil, "", false, err
+		}
+		object := cursor.pending
+		cursor.pending = nil
+		if object == nil {
+			object, err = cursor.list.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				cursor.file.Close()
+				return nil, "", false, err
+			}
+		}
+		if !strings.HasPrefix(object.Key, keyPrefix) {
+			if keyPrefix < object.Key {
+				// sorted: past every key under the prefix
+				break
+			}
+			continue
+		}
+		if object.Key <= after {
+			continue
+		}
+		if len(objects) == limit {
+			cursor.pending, more = object, true
+			break
+		}
+		objects = append(objects, object)
+		next = object.Key
+	}
+	if !more {
+		cursor.file.Close()
+		return objects, next, false, nil
+	}
+	cursor.after = next
+	self.cursorLock.Lock()
+	replaced := self.cursor
+	self.cursor = cursor
+	self.cursorLock.Unlock()
+	if replaced != nil {
+		replaced.file.Close()
+	}
+	return objects, next, true, nil
+}
+
+// The object the export has a file for at key, nil for none: its size alone, and no SHA-256, which only the list names
+// and the whole check holds each file to.
+func (self *StorageExportReader) Stat(ctx context.Context, key string) (*StorageObject, error) {
+	name, err := storageExportObjectName(self.directory, key)
+	if err != nil {
+		return nil, nil
+	}
+	file, byteCount, err := self.folder.OpenFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	file.Close()
+	return &StorageObject{Key: key, ByteCount: byteCount}, nil
+}
+
+// The object's bytes from its file, held to object's size at once and to its SHA-256, where it names one, by their end:
+// ErrStorageExportInvalid for a file that is missing, of another size or of other bytes.
+func (self *StorageExportReader) Open(ctx context.Context, object *StorageObject) (io.ReadCloser, error) {
+	name, err := storageExportObjectName(self.directory, object.Key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrStorageExportInvalid, err)
+	}
+	file, byteCount, err := self.folder.OpenFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s is missing", ErrStorageExportInvalid, object.Key)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if byteCount != object.ByteCount {
+		file.Close()
+		return nil, fmt.Errorf("%w: %s is %d bytes, not %d", ErrStorageExportInvalid, object.Key, byteCount, object.ByteCount)
+	}
+	return &storageExportBody{ctx: ctx, file: file, key: object.Key, remaining: byteCount, hash: sha256.New(), sha256: object.Sha256}, nil
+}
+
+// An export's object being read: its bytes, hashed as they go.
+type storageExportBody struct {
+	ctx       context.Context
+	file      io.ReadCloser
+	key       string
+	remaining int64
+	hash      hash.Hash
+	// what the bytes must hash to, nil where nothing names it
+	sha256 []byte
+}
+
+// Reads on, the object's end only once its bytes are the ones the list names.
+func (self *storageExportBody) Read(p []byte) (int, error) {
+	if err := self.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if self.remaining == 0 {
+		if self.sha256 != nil && !bytes.Equal(self.hash.Sum(nil), self.sha256) {
+			return 0, fmt.Errorf("%w: %s is not the bytes its list names", ErrStorageExportInvalid, self.key)
+		}
+		return 0, io.EOF
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	count, err := self.file.Read(p[:min(int64(len(p)), self.remaining)])
+	self.hash.Write(p[:count])
+	self.remaining -= int64(count)
+	switch {
+	case 0 < count:
+		// an error after some bytes comes back at the next read
+		return count, nil
+	case err == io.EOF || err == nil:
+		return 0, fmt.Errorf("%w: %s is cut short", ErrStorageExportInvalid, self.key)
+	}
+	return 0, err
+}
+
+// Closes the object's file.
+func (self *storageExportBody) Close() error {
+	return self.file.Close()
+}
+
+// What an import holds an export to.
+type StorageExportCheck struct {
+	// The importing device's network. Required.
+	NetworkId Id
+	// The Genesis this device's own log starts at; nil where it holds none yet.
+	Genesis *bridge.Genesis
+	// A_0, the SHA-256 of the Signed Genesis this device anchors on (SidecarAnchor), which a device that enrolled or
+	// recovered holds before it has read any log; nil for none. With neither, the export's own log is the only one
+	// there is.
+	AnchorGenesisSha256 []byte
+}
+
+// Checks the export in directory of folder whole, writing nothing: see the file header. The reader it answers is the
+// checked export, opened read-only; the caller closes it.
+func VerifyStorageExport(ctx context.Context, folder StorageFolder, directory string, check *StorageExportCheck, settings *StorageExportSettings) (*StorageExportReader, error) {
+	if check == nil || check.NetworkId == (Id{}) {
+		return nil, errors.New("storage import: a network to check against is required")
+	}
+	reader, err := OpenStorageExportReadOnly(folder, directory, settings)
+	if err != nil {
+		return nil, err
+	}
+	if err := reader.verify(ctx, check); err != nil {
+		reader.Close()
+		return nil, err
+	}
+	return reader, nil
+}
+
+// The whole check of an opened export.
+func (self *StorageExportReader) verify(ctx context.Context, check *StorageExportCheck) error {
+	manifest := self.manifest
+	if self.networkId != check.NetworkId {
+		return fmt.Errorf("%w: another network's export", ErrStorageExportInvalid)
+	}
+	if check.AnchorGenesisSha256 != nil && !bytes.Equal(check.AnchorGenesisSha256, manifest.GetGenesisSha256()) {
+		return fmt.Errorf("%w: the export's log starts at another Genesis than this device anchors on", ErrStorageExportInvalid)
+	}
+	// every object, read whole
+	repos := newStorageExportRepos(self.settings)
+	genesisKey := ConfigEntryKey(self.networkId, 0)
+	var genesisSha256 []byte
+	chunk := make([]byte, self.settings.CopyByteCount)
+	err := self.Objects(ctx, func(object *StorageObject) error {
+		body, err := self.Open(ctx, object)
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyBuffer(io.Discard, struct{ io.Reader }{Reader: body}, chunk)
+		body.Close()
+		if err != nil {
+			return err
+		}
+		if object.Key == genesisKey {
+			genesisSha256 = object.Sha256
+		}
+		return repos.note(ctx, self, object)
+	})
+	if err != nil {
+		return err
+	}
+	listed := repos.sorted()
+	if len(listed) != len(manifest.GetRepos()) {
+		return fmt.Errorf("%w: the manifest names %d repos and the export holds %d", ErrStorageExportInvalid, len(manifest.GetRepos()), len(listed))
+	}
+	for i, repo := range listed {
+		if !proto.Equal(repo, manifest.GetRepos()[i]) {
+			return fmt.Errorf("%w: the manifest's repo %x is not the export's", ErrStorageExportInvalid, repo.GetRepoId())
+		}
+	}
+	if !bytes.Equal(genesisSha256, manifest.GetGenesisSha256()) {
+		return fmt.Errorf("%w: the export's log does not start at the manifest's Genesis", ErrStorageExportInvalid)
+	}
+	// the export's own log
+	tip, state, err := storageExportLog(ctx, self.networkId, newStorageExportCluster(self, self.settings, self.Time()))
+	if err != nil {
+		return err
+	}
+	if check.Genesis != nil && !proto.Equal(check.Genesis, state.Genesis()) {
+		return fmt.Errorf("%w: the export's log starts at another Genesis than this device's", ErrStorageExportInvalid)
+	}
+	if tip.GetVersion() != manifest.GetTip().GetVersion() || !bytes.Equal(tip.GetChain(), manifest.GetTip().GetChain()) {
+		return fmt.Errorf("%w: the export's log is at %d, not the manifest's tip %d", ErrStorageExportInvalid, tip.GetVersion(), manifest.GetTip().GetVersion())
+	}
+	signerId, err := IdFromBytes(self.signed.GetSignerId())
+	if err != nil {
+		return fmt.Errorf("%w: no signer", ErrStorageExportInvalid)
+	}
+	if row := state.SidecarRow(signerId); row != nil && (row.GetRevokedAt() != 0 || row.GetParkedAt() != 0) {
+		return fmt.Errorf("%w: the export's log revoked or parked its signer", ErrStorageExportInvalid)
+	}
+	if err := VerifyStorageExportManifest(self.signed, state.IdentityKey(signerId)); err != nil {
+		return err
+	}
+	self.isChecked, self.sourcedCount = true, repos.sourcedCount
+	return nil
+}
+
+// The finished export of networkId in folder, the newest by its manifest's time where the folder holds several:
+// ErrStorageExportInvalid, naming another network's where the folder holds only those.
+func FindStorageExport(folder StorageFolder, networkId Id, settings *StorageExportSettings) (string, error) {
+	if folder == nil {
+		return "", errors.New("storage import: a folder is required")
+	}
+	ours, others := []string{}, 0
+	err := folder.ListFiles("", func(name string, byteCount int64) error {
+		top, rest, _ := strings.Cut(name, "/")
+		if rest != StorageExportManifestName {
+			return nil
+		}
+		exportNetworkId, _, ok := ParseStorageExportDirectoryName(top)
+		switch {
+		case !ok:
+		case exportNetworkId == networkId:
+			ours = append(ours, top)
+		default:
+			others += 1
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(ours) == 0 {
+		if 0 < others {
+			return "", fmt.Errorf("%w: another network's export", ErrStorageExportInvalid)
+		}
+		return "", fmt.Errorf("%w: no export in the folder", ErrStorageExportInvalid)
+	}
+	newest, newestMs := "", int64(0)
+	var newestErr error
+	for _, directory := range ours {
+		reader, err := OpenStorageExportReadOnly(folder, directory, settings)
+		if err != nil {
+			// one that does not open is no candidate while another does
+			newestErr = err
+			continue
+		}
+		timeMs := reader.Manifest().GetTimeMs()
+		reader.Close()
+		if newest == "" || newestMs < timeMs || newestMs == timeMs && newest < directory {
+			newest, newestMs = directory, timeMs
+		}
+	}
+	if newest == "" {
+		return "", newestErr
+	}
+	return newest, nil
+}
+
+// A checked export, offered as a migration source. Close its Reader once done.
+type StorageImportOffer struct {
+	Reader *StorageExportReader
+	// What every device does once the export is restored.
+	Residual *StorageImportResidual
+}
+
+// One listing read an object at a time.
+type storageObjectPager struct {
+	ctx   context.Context
+	page  func(ctx context.Context, after string) (objects []*StorageObject, next string, more bool, err error)
+	held  []*StorageObject
+	after string
+	more  bool
+}
+
+// A pager from the listing's start.
+func newStorageObjectPager(ctx context.Context, page func(ctx context.Context, after string) ([]*StorageObject, string, bool, error)) *storageObjectPager {
+	return &storageObjectPager{ctx: ctx, page: page, more: true}
+}
+
+// The next object, nil after the last.
+func (self *storageObjectPager) next() (*StorageObject, error) {
+	for len(self.held) == 0 {
+		if !self.more {
+			return nil, nil
+		}
+		objects, next, more, err := self.page(self.ctx, self.after)
+		if err != nil {
+			return nil, err
+		}
+		if more && next <= self.after {
+			return nil, errors.New("storage import: a listing that does not advance")
+		}
+		self.held, self.after, self.more = objects, next, more
+	}
+	object := self.held[0]
+	self.held = self.held[1:]
+	return object, nil
+}
+
+// A whole move of the export into a new holder's store, which then continues the export's log: every object the list
+// names at its key in destination, create-once and held to its SHA-256. destination holds nothing but objects of this
+// export, as an empty store does and one a killed restore left, or the call refuses before any write with
+// ErrStorageMigrationIncomplete, since a store with content of its own takes a merge. So does an export with a head
+// that lists path-epoch sources: its index entries' states ride in object metadata, which an export does not carry, and
+// without them a removed directory's paths would read again from a source epoch (evsservice's sources.go). The count
+// is of the objects it wrote.
+func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *StorageBackend) (int64, error) {
+	if destination == nil {
+		return 0, errors.New("storage import: a destination store is required")
+	}
+	reader := self.Reader
+	if reader == nil || !reader.isChecked {
+		return 0, fmt.Errorf("%w: an export not checked whole is not restored", ErrStorageExportInvalid)
+	}
+	if 0 < reader.sourcedCount {
+		return 0, fmt.Errorf("%w: %d of the export's heads list path-epoch sources, whose index entries' states the export does not carry", ErrStorageMigrationIncomplete, reader.sourcedCount)
+	}
+	settings := reader.settings
+	exportPage := func(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
+		return reader.List(ctx, "", after, settings.PageCount)
+	}
+	destinationPage := func(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
+		objects, more, err := destination.ListObjects(ctx, after, settings.PageCount)
+		next := after
+		if 0 < len(objects) {
+			next = objects[len(objects)-1].Key
+		}
+		return objects, next, more, err
+	}
+	// before any write: what the destination holds is this export's
+	exported := newStorageObjectPager(ctx, exportPage)
+	held := newStorageObjectPager(ctx, destinationPage)
+	for {
+		object, err := held.next()
+		if err != nil {
+			return 0, err
+		}
+		if object == nil {
+			break
+		}
+		var match *StorageObject
+		for {
+			if match, err = exported.next(); err != nil {
+				return 0, err
+			}
+			if match == nil || object.Key <= match.Key {
+				break
+			}
+		}
+		if match == nil || match.Key != object.Key || match.ByteCount != object.ByteCount || !bytes.Equal(match.Sha256, object.Sha256) {
+			return 0, fmt.Errorf("%w: the destination holds %s, which is not the export's; a store with content of its own takes a merge", ErrStorageMigrationIncomplete, object.Key)
+		}
+	}
+	cluster, err := destination.BlobStore().FirstCluster()
+	if err != nil {
+		return 0, err
+	}
+	written := int64(0)
+	exported = newStorageObjectPager(ctx, exportPage)
+	for {
+		object, err := exported.next()
+		if err != nil {
+			return written, err
+		}
+		if object == nil {
+			return written, nil
+		}
+		wrote, err := self.restore(ctx, cluster, object)
+		if err != nil {
+			return written, err
+		}
+		if wrote {
+			written += 1
+		}
+	}
+}
+
+// One object into the destination, unless it stands there already with the export's bytes.
+func (self *StorageImportOffer) restore(ctx context.Context, cluster BlobCluster, object *StorageObject) (bool, error) {
+	etag := hex.EncodeToString(object.Sha256)
+	stands := func() (bool, error) {
+		info, err := cluster.Head(ctx, object.Key)
+		if errors.Is(err, ErrBlobNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.ByteCount != object.ByteCount || info.Etag != etag {
+			return false, fmt.Errorf("%w: the destination holds another %s", ErrStorageMigrationIncomplete, object.Key)
+		}
+		return true, nil
+	}
+	if has, err := stands(); err != nil || has {
+		return false, err
+	}
+	body, err := self.Reader.Open(ctx, object)
+	if err != nil {
+		return false, err
+	}
+	defer body.Close()
+	_, err = cluster.PutStream(ctx, object.Key, body, object.ByteCount, object.Sha256)
+	if errors.Is(err, ErrBlobPrecondition) {
+		// created meanwhile: the export's bytes, or the restore stops
+		_, err := stands()
+		return false, err
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// A merge of the export into a store with a log of its own: the migration engine's, which is not built for an export
+// (the file header's incomplete).
+func (self *StorageImportOffer) MergeInto(ctx context.Context, destination StorageStoreRef) error {
+	return ErrStorageMigrationIncomplete
+}
+
+// `ur storage import` and the storage screen's import: checks the network's export in folder whole, writing nothing,
+// and offers it as a migration source. Only a person's confirmed act (ErrStorageRefused otherwise). See the file
+// header.
+func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, origin SidecarActOrigin) (*StorageImportOffer, error) {
+	if err := storageMigrateConfirmed(origin); err != nil {
+		return nil, err
+	}
+	networkId := self.enrolledNetworkId()
+	if networkId == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	check := &StorageExportCheck{NetworkId: *networkId}
+	if state, err := self.configState(); err == nil {
+		check.Genesis = state.Genesis()
+	}
+	switch anchor, err := self.Anchor(); {
+	case err == nil && anchor != nil:
+		check.AnchorGenesisSha256 = anchor.GenesisSha256
+	case err != nil && !errors.Is(err, ErrSidecarStoreAbsent):
+		// an anchor that cannot be read checks nothing, so nothing is imported under it
+		return nil, err
+	}
+	var settings *StorageExportSettings
+	if storage := self.storageComponent(); storage != nil {
+		if service := storage.Service(); service != nil {
+			settings = service.ExportSettings()
+		}
+	}
+	return ImportStorageCheck(ctx, folder, check, settings)
+}
+
+// Finds the export of check's network in folder and checks it whole: the offer, or ErrStorageExportInvalid with nothing
+// written.
+func ImportStorageCheck(ctx context.Context, folder StorageFolder, check *StorageExportCheck, settings *StorageExportSettings) (*StorageImportOffer, error) {
+	if check == nil || check.NetworkId == (Id{}) {
+		return nil, errors.New("storage import: a network to check against is required")
+	}
+	directory, err := FindStorageExport(folder, check.NetworkId, settings)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := VerifyStorageExport(ctx, folder, directory, check, settings)
+	if err != nil {
+		return nil, err
+	}
+	return &StorageImportOffer{Reader: reader, Residual: NewStorageImportResidual(reader.Manifest())}, nil
+}
