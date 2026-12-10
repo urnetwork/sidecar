@@ -17,6 +17,7 @@ package gkmservice
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -135,6 +136,8 @@ type GkmServiceSettings struct {
 	KeyPackageKindCacheCount int
 	// §10.6's own row: a ReaderKey at most once per 24 h per sidecar after its first.
 	ReaderKeyUploadInterval time.Duration
+	// The signed ReaderKey's envelope bound on uploads, reads and retention. Non-positive uses the format default.
+	ReaderKeySignedMaxByteCount int64
 	// Reads that one POST /gkm/reader-keys issues at once.
 	ReaderKeysReadConcurrency int
 	// Reads that one POST /gkm/delegation-keys issues at once, the same bound for the same shape of batch (QD-637).
@@ -273,13 +276,14 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		StagedRate:          GkmRate{Count: 60, Interval: 1 * time.Hour},
 		KeyPackageClaimRate: GkmRate{Count: 10, Interval: 1 * time.Minute},
 
-		KeyPackageOneTimeMaxCount: 128,
-		KeyPackageLowCount:        32,
-		KeyPackageMaxLifetime:     90 * 24 * time.Hour,
-		KeyPackageKindCacheCount:  256 * 1024,
-		ReaderKeyUploadInterval:   24 * time.Hour,
-		ReaderKeysReadConcurrency: 16,
-		WelcomesReplyMaxCount:     1024,
+		KeyPackageOneTimeMaxCount:   128,
+		KeyPackageLowCount:          32,
+		KeyPackageMaxLifetime:       90 * 24 * time.Hour,
+		KeyPackageKindCacheCount:    256 * 1024,
+		ReaderKeyUploadInterval:     24 * time.Hour,
+		ReaderKeySignedMaxByteCount: int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount),
+		ReaderKeysReadConcurrency:   16,
+		WelcomesReplyMaxCount:       1024,
 
 		WelcomePointerListMaxCount: 64 * 1024,
 
@@ -319,6 +323,14 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 
 		Prices: DefaultGkmWritePrices(),
 	}
+}
+
+// The signed ReaderKey's configured bound or the Sidecar format default.
+func (self *GkmServiceSettings) readerKeySignedMaxByteCount() int64 {
+	if 0 < self.ReaderKeySignedMaxByteCount {
+		return min(self.ReaderKeySignedMaxByteCount, math.MaxInt64-1)
+	}
+	return int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount)
 }
 
 // Refuses a value the design's argument cannot take.

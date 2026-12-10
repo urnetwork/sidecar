@@ -30,13 +30,9 @@ import (
 // §10.14's bound on one POST /gkm/reader-keys (QD-066): a format value.
 const gkmReaderKeysMaxCount = 256
 
-// The most a ReaderKey's Signed takes: about 4.7 KB, 1,216 B of X-Wing key, the identity key's 3,373-byte double
-// signature (§10.6; owner decision 821) and the fields, well under this.
-const gkmReaderKeyMaxByteCount = 8 * 1024
-
 // POST /gkm/reader-key: the token's own sidecar's new ReaderKey.
 func (self *GkmEngine) serveReaderKeyUpload(request *GkmRequest) {
-	body, ok := request.ReadBody(gkmReaderKeyMaxByteCount)
+	body, ok := request.ReadBody(self.settings.readerKeySignedMaxByteCount())
 	if !ok {
 		return
 	}
@@ -59,7 +55,7 @@ func (self *GkmEngine) serveReaderKeyUpload(request *GkmRequest) {
 	key := GkmReaderKeyKey(request.SidecarId)
 	// what stands at the key: equal bytes are this upload's retry, and other bytes newer than a day refuse it
 	judge := func() (done bool, etag string) {
-		held, info, err := readGkmObject(request.Ctx, cluster, key, gkmReaderKeyMaxByteCount)
+		held, info, err := readGkmObject(request.Ctx, cluster, key, self.settings.readerKeySignedMaxByteCount())
 		switch {
 		case errors.Is(err, sidecar.ErrBlobNotFound):
 			return false, ""
@@ -112,7 +108,7 @@ func (self *GkmEngine) serveReaderKeyRead(request *GkmRequest) {
 		request.Unavailable()
 		return
 	}
-	held, _, err := readGkmObject(request.Ctx, cluster, GkmReaderKeyKey(sidecarId), gkmReaderKeyMaxByteCount)
+	held, _, err := readGkmObject(request.Ctx, cluster, GkmReaderKeyKey(sidecarId), self.settings.readerKeySignedMaxByteCount())
 	switch {
 	case errors.Is(err, sidecar.ErrBlobNotFound):
 		request.NotFound()
@@ -179,7 +175,7 @@ func (self *GkmEngine) serveReaderKeysRead(request *GkmRequest) {
 
 // A sidecar's stored ReaderKey, or an empty Signed for none.
 func (self *GkmEngine) readReaderKey(ctx context.Context, cluster sidecar.BlobCluster, sidecarId sidecar.Id) (*bridge.Signed, error) {
-	held, _, err := readGkmObject(ctx, cluster, GkmReaderKeyKey(sidecarId), gkmReaderKeyMaxByteCount)
+	held, _, err := readGkmObject(ctx, cluster, GkmReaderKeyKey(sidecarId), self.settings.readerKeySignedMaxByteCount())
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
 		return &bridge.Signed{}, nil
 	}
