@@ -94,7 +94,7 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 	destView := destination.stateFor()
 	repoId, groupId := destination.repoId, destination.groupId
 
-	carried := stageMovedGkmGroup(t, destination, destView, driver, writer)
+	carried, _ := stageMovedGkmGroup(t, destination, destView, driver, false, writer)
 	driver.stateless = true
 
 	key, err := writer.client.EnsureWritable(destination.ctx, repoId)
@@ -127,18 +127,10 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	member := &bridge.MemberRow{MemberId: memberId.Bytes()}
 	world.members = append(world.members, member)
 	recovering.row.MemberId = memberId.Bytes()
-	bind := func(label string) (*sidecar.GkmRecoveryBinding, *sidecar.GkmRecoveryKey) {
-		privateKey, digest := gkmTestRecoveryKey(t, label)
-		member.RecoveryKeySha256 = digest
-		member.Bindings = append(member.Bindings, &bridge.RecoveryBindingRow{KeySha256: digest, Signer: recovering.id.Bytes(), At: world.nextPosition()})
-		recovering.row.AdmissionSigners = [][]byte{digest}
-		return &sidecar.GkmRecoveryBinding{MemberId: memberId, PrivateKey: privateKey, KeySha256: digest},
-			&sidecar.GkmRecoveryKey{XwingPublicKey: privateKey.PublicKey().Bytes(), BindingKeySha256: digest}
-	}
-	binding, public := bind("before rotation")
+	binding, public := bindGkmMovedRecoveryMember(t, world, recovering, member, "before rotation")
 	world.recoveryKeys[memberId] = public
 	destView := world.stateFor()
-	carried := stageMovedGkmGroup(t, world, destView, driver, driver, writer)
+	carried, _ := stageMovedGkmGroup(t, world, destView, driver, true, driver, writer)
 	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("the driver takes its carried generation: %v", err)
 	}
@@ -168,6 +160,34 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	}
 	recover(binding, carried.key)
 
+	refuse := func(label string) {
+		t.Helper()
+		recovering.secrets = newGkmFakeSecrets()
+		recovering.restart()
+		err := recovering.client.AnchorRecovery(world.ctx, &sidecar.GkmRecoverArgs{
+			Binding: binding, ConfigRepoId: world.repoId,
+			Anchor: func(context.Context, *sidecar.EvsRepoKey) error {
+				t.Fatalf("%s reached the anchor", label)
+				return nil
+			},
+		})
+		if !errors.Is(err, sidecar.ErrGkmAuthentication) {
+			t.Fatalf("%s: %v", label, err)
+		}
+	}
+	forms := world.store.repoForms[world.repoId]
+	originalForm := forms[0]
+	forms[0] = proto.Clone(originalForm).(*bridge.Signed)
+	forms[0].Signature[0] ^= 1
+	refuse("a form with a different signature")
+	forms[0] = originalForm
+	generations := world.store.groupGenerations[world.groupId]
+	originalGeneration := generations[0]
+	generations[0] = proto.Clone(originalGeneration).(*bridge.Signed)
+	generations[0].Signature[0] ^= 1
+	refuse("a carried generation with different bytes")
+	generations[0] = originalGeneration
+
 	driver.stateless = true
 	rotated, err := writer.client.EnsureWritable(world.ctx, world.repoId)
 	if err != nil || rotated == nil || rotated.Generation() != 2 {
@@ -182,7 +202,7 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 		t.Fatalf("the driver's held tip should include the rotation: %d %v", generation, err)
 	}
 
-	newBinding, newPublic := bind("after rotation")
+	newBinding, newPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "after rotation")
 	delete(world.recoveryKeys, memberId)
 	world.stateFor()
 	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits {
@@ -195,13 +215,28 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	recover(newBinding, carried.key)
 }
 
+func bindGkmMovedRecoveryMember(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice, member *bridge.MemberRow, label string) (*sidecar.GkmRecoveryBinding, *sidecar.GkmRecoveryKey) {
+	t.Helper()
+	privateKey, digest := gkmTestRecoveryKey(t, label)
+	member.RecoveryKeySha256 = digest
+	member.Bindings = append([]*bridge.RecoveryBindingRow{{KeySha256: digest, Signer: device.id.Bytes(), At: world.nextPosition()}}, member.Bindings...)
+	device.row.AdmissionSigners = [][]byte{digest}
+	return &sidecar.GkmRecoveryBinding{MemberId: sidecar.Id(member.GetMemberId()), PrivateKey: privateKey, KeySha256: digest},
+		&sidecar.GkmRecoveryKey{XwingPublicKey: privateKey.PublicKey().Bytes(), BindingKeySha256: digest}
+}
+
 // Installs a cross-log carry from a signer and auth pin unknown to the destination.
-func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sidecar.GkmAuthView, driver *gkmFlowDevice, recipients ...*gkmFlowDevice) *gkmWorldGeneration {
+func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sidecar.GkmAuthView, driver *gkmFlowDevice, destinationNamed bool, recipients ...*gkmFlowDevice) (*gkmWorldGeneration, sidecar.Id) {
 	t.Helper()
 	repoId, groupId := destination.repoId, destination.groupId
 
 	source := newGkmWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	source.repoId, source.repo.RepoId = repoId, repoId.Bytes()
+	previousGroupId := source.groupId
+	if destinationNamed {
+		// The source can itself have carried earlier groups. Give one earlier source generation the destination id.
+		source.groupId = groupId
+	}
 	sourceWriter := source.admit("source-only writer")
 	source.grant(true, sourceWriter)
 	sourceView := source.state()
@@ -225,7 +260,7 @@ func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sideca
 		Digest: fold.Digest(), Cause: sidecar.GkmCauseRemove,
 	}
 	body, err := proto.Marshal(&protocol.GroupForm{
-		RepoId: repoId.Bytes(), GroupId: groupId.Bytes(), PreviousGroupId: source.groupId.Bytes(),
+		RepoId: repoId.Bytes(), GroupId: groupId.Bytes(), PreviousGroupId: previousGroupId.Bytes(),
 		Generation: 1, Auth: destView.Pin(), Moved: move.Bytes(),
 	})
 	if err != nil {
@@ -262,5 +297,5 @@ func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sideca
 			t.Fatalf("stage the destination LATE delivery: %v %v", reply, err)
 		}
 	}
-	return carried
+	return carried, move.MigrationId
 }

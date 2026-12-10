@@ -77,6 +77,11 @@ type storageMigrateActivationKeys interface {
 	MigrationGroupFormDigest(migrationId Id, repoId Id) ([sha256.Size]byte, error)
 }
 
+// A recovery carry that can confirm the exact current binding and group under the state used for delivery.
+type storageMigrateBindingRecovery interface {
+	recoveryWrap(ctx context.Context, migrationId Id, repoId Id, memberId []byte, completed string) (string, error)
+}
+
 // A delivery or a recovery wrap the destination's state refused when it was made: no holder there any more.
 var ErrStorageMigrateKeysRefused = errors.New("storage: the destination does not admit this recipient")
 
@@ -141,6 +146,8 @@ type storageMigrateKeysRecord struct {
 	Refused   []string `json:"refused,omitempty"`
 	Recovered []string `json:"recovered,omitempty"`
 	Marked    bool     `json:"marked,omitempty"`
+	// A completed GKM recovery delivery per member, tied to the exact binding, group and generation.
+	RecoveryReceipts map[string]string `json:"recovery_receipts,omitempty"`
 }
 
 // What one repo's carry did: the Readmit and wizard's view of it.
@@ -344,25 +351,59 @@ func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, rep
 			return nil, err
 		}
 	}
+	boundRecovery, _ := self.api.(storageMigrateBindingRecovery)
+	recovered := 0
+	if boundRecovery == nil {
+		recovered = len(record.Recovered)
+	}
 	for _, name := range record.Recovery {
-		if slices.Contains(record.Recovered, name) || slices.Contains(record.Refused, name) {
+		refused := slices.Contains(record.Refused, name)
+		if boundRecovery == nil && (slices.Contains(record.Recovered, name) || refused) {
 			continue
 		}
 		holder, err := storageMigrateHolderOf(name)
 		if err != nil {
 			return nil, err
 		}
-		// judged at its own state too: the api reads the member's binding as the destination has it now
-		err = self.api.RecoveryWrap(ctx, repoId, holder.Id)
+		// Recheck the current binding on resumed GKM deliveries, even if the member's previous binding was covered.
+		past := record.RecoveryReceipts[name]
+		var receipt string
+		if boundRecovery == nil {
+			err = self.api.RecoveryWrap(ctx, repoId, holder.Id)
+		} else {
+			receipt, err = boundRecovery.recoveryWrap(ctx, migrationId, repoId, holder.Id, past)
+		}
 		switch {
 		case err == nil:
-			record.Recovered = append(record.Recovered, name)
+			recovered++
+			if boundRecovery == nil {
+				record.Recovered = append(record.Recovered, name)
+			} else {
+				if receipt == past && !refused {
+					continue
+				}
+				if record.RecoveryReceipts == nil {
+					record.RecoveryReceipts = make(map[string]string)
+				}
+				record.RecoveryReceipts[name] = receipt
+				record.Refused = slices.DeleteFunc(record.Refused, func(refused string) bool { return refused == name })
+			}
 		case errors.Is(err, ErrStorageMigrateKeysRefused):
+			if refused && past == "" {
+				continue
+			}
+			delete(record.RecoveryReceipts, name)
+			if refused {
+				break
+			}
 			record.Refused = append(record.Refused, name)
 		case errors.Is(err, ErrStorageMigrateKeysWaits):
-			// nothing written and nothing recorded: the next run tries it again
 			waiting += 1
-			continue
+			if boundRecovery == nil || past == "" && !refused {
+				continue
+			}
+			delete(record.RecoveryReceipts, name)
+			record.Refused = slices.DeleteFunc(record.Refused, func(refused string) bool { return refused == name })
 		default:
 			return nil, err
 		}
@@ -375,7 +416,7 @@ func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, rep
 	}
 	return &StorageMigrateKeysResult{
 		RepoId: repoId, Delivered: len(record.Delivered), Refused: len(record.Refused), Waiting: waiting,
-		Recovered: len(record.Recovered), Behind: len(record.Behind), Cause: GkmCause(record.Cause),
+		Recovered: recovered, Behind: len(record.Behind), Cause: GkmCause(record.Cause),
 	}, nil
 }
 
@@ -560,24 +601,27 @@ func (self *storageMigrateGkmKeys) Deliver(ctx context.Context, repoId Id, holde
 	return ErrStorageMigrateKeysWaits
 }
 
-// gkm's rebind re-wrap for the driver's own member, and the first write's rotation for another's
-// (GkmGroupClient.RecoveryWrapMigration), which judges the member at the destination's state and writes nothing for
-// one that state gives no reading binding.
+// Wraps the key to a reading member's current destination binding.
 func (self *storageMigrateGkmKeys) RecoveryWrap(ctx context.Context, repoId Id, memberId []byte) error {
+	_, err := self.recoveryWrap(ctx, Id{}, repoId, memberId, "")
+	return err
+}
+
+func (self *storageMigrateGkmKeys) recoveryWrap(ctx context.Context, migrationId Id, repoId Id, memberId []byte, completed string) (string, error) {
 	id, err := IdFromBytes(memberId)
 	if err != nil {
-		return fmt.Errorf("%w: a keys record's member", ErrSidecarStoreFailed)
+		return "", fmt.Errorf("%w: a keys record's member", ErrSidecarStoreFailed)
 	}
-	outcome, err := self.destination.RecoveryWrapMigration(ctx, repoId, id)
+	outcome, receipt, err := self.destination.recoveryWrapMigration(ctx, repoId, id, migrationId, completed)
 	switch {
 	case err != nil:
-		return err
+		return "", err
 	case outcome == GkmMigrationDelivered:
-		return nil
+		return receipt, nil
 	case outcome == GkmMigrationNoHolder:
-		return ErrStorageMigrateKeysRefused
+		return "", ErrStorageMigrateKeysRefused
 	}
-	return ErrStorageMigrateKeysWaits
+	return "", ErrStorageMigrateKeysWaits
 }
 
 // The destination client's mark of the first write's rotation (GkmGroupClient.MarkMigrationRotation), kept in its

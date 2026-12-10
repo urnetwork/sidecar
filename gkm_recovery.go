@@ -248,9 +248,9 @@ func (self *GkmGroupClient) recoveryState() (GkmAuthView, error) {
 	return state, nil
 }
 
-// The group gkm's newest GroupForm names for the repo, which binds nothing by itself: a generation's statement
-// names the repo and is held to its signer, and a GroupInfo's tree is verified before anything is built on it.
-func (self *gkmGroupManager) formedGroupId(ctx context.Context) (Id, error) {
+// Returns the pinned group or authenticates its initial recovery form. The carried floor must be known before
+// interpreting a generation, including a carried statement that already names the destination group.
+func (self *gkmGroupManager) formedGroupId(ctx context.Context, state GkmAuthView) (Id, error) {
 	if pins, err := self.client.repoPins(self.repoId); err == nil {
 		return pins.groupId, nil
 	} else if !errors.Is(err, ErrGkmKeyMissing) {
@@ -264,15 +264,11 @@ func (self *gkmGroupManager) formedGroupId(ctx context.Context) (Id, error) {
 	if len(signedForms) == 0 {
 		return Id{}, errGkmGroupUnformed
 	}
-	form := &protocol.GroupForm{}
-	if err := proto.Unmarshal(signedForms[len(signedForms)-1].GetBody(), form); err != nil {
-		return Id{}, fmt.Errorf("%w: a GroupForm", ErrGkmReplyInvalid)
+	form, err := self.client.verifyServedForm(state, self.repoId, signedForms[len(signedForms)-1])
+	if err != nil {
+		return Id{}, err
 	}
-	groupId, err := IdFromBytes(form.GetGroupId())
-	if err != nil || !bytes.Equal(form.GetRepoId(), self.repoId.Bytes()) {
-		return Id{}, fmt.Errorf("%w: a GroupForm of another repo", ErrGkmReplyInvalid)
-	}
-	return groupId, nil
+	return form.groupId, nil
 }
 
 // One generation as its RecoveryWrap opens it: gen/<g> fetched and verified under its signer's admitted key, the
@@ -304,9 +300,7 @@ func (self *gkmGroupManager) openRecoveryWrapInFlow(ctx context.Context, state G
 		return nil, err
 	}
 	if moved != nil {
-		if err := client.checkRecoveryLadderEntry(ctx, self.repoId, moved, generation); err != nil {
-			return nil, err
-		}
+		// fetchGeneration has already checked the statement against the authenticated carried ladder.
 		return &gkmHeldGeneration{generation: generation, key: key}, nil
 	}
 	checkArgs := &GkmRotationCheckArgs{RepoId: self.repoId, Generation: generation, DropKeyLifetime: client.settings.DropKeyLifetime, Now: client.clock.Now()}
@@ -447,7 +441,7 @@ func (self *GkmGroupClient) AnchorRecovery(ctx context.Context, args *GkmRecover
 	}
 
 	// the config group's RK_g, from its RecoveryWrap
-	groupId, err := manager.formedGroupId(ctx)
+	groupId, err := manager.formedGroupId(ctx, state)
 	if err != nil {
 		return err
 	}
@@ -602,7 +596,7 @@ func (self *gkmGroupManager) recoverInFlow(ctx context.Context, args *GkmRecover
 	}
 
 	// open: the repo's RecoveryWrap where it is newer than what this device opened, else what gkm holds past it
-	groupId, err := self.formedGroupId(ctx)
+	groupId, err := self.formedGroupId(ctx, state)
 	if err != nil {
 		return finish(err)
 	}

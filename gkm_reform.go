@@ -134,6 +134,11 @@ type GkmReformApi interface {
 
 var _ GkmReformApi = (*GkmApi)(nil)
 
+// Reads the store's latest GroupForm independently of its ordinary forms cache.
+type gkmMigrationFormReader interface {
+	LatestMigrationForm(ctx context.Context, repoId Id) (*bridge.Signed, error)
+}
+
 // More of §8.6's admin right than a repo's rows show, a rule's admin action among them, for a state that can
 // compute it. A device it names may sign a GroupForm of a repo that is not owner-bound.
 type GkmRepoAdminView interface {
@@ -388,26 +393,38 @@ func (self *GkmGroupClient) learnForm(ctx context.Context, state GkmAuthView, re
 		if err := proto.Unmarshal(signedForms[index].GetBody(), body); err != nil || !bytes.Equal(body.GetGroupId(), groupId.Bytes()) {
 			continue
 		}
-		form, err := gkmParseGroupForm(state, repoId, signedForms[index])
+		form, err := self.verifyServedForm(state, repoId, signedForms[index])
 		if err != nil {
 			return nil, err
 		}
 		if form.previousGroupId == (Id{}) {
 			return nil, nil
 		}
-		verdict, err := gkmJudgeFormSigner(state, repoId, form)
-		if err != nil {
-			return nil, err
-		}
-		if verdict.Refused {
-			return nil, self.refuseForm(repoId, form, verdict)
-		}
-		if err := self.args.Secrets.Put(gkmFormRecordName(repoId), form.signedBytes); err != nil {
-			return nil, err
-		}
 		return form, nil
 	}
 	return nil, nil
+}
+
+// Verifies the selected form and keeps a re-form's evidence before its generations are interpreted.
+func (self *GkmGroupClient) verifyServedForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gkmVerifiedForm, error) {
+	form, err := gkmParseGroupForm(state, repoId, signed)
+	if err != nil {
+		return nil, err
+	}
+	if form.previousGroupId == (Id{}) {
+		return form, nil
+	}
+	verdict, err := gkmJudgeFormSigner(state, repoId, form)
+	if err != nil {
+		return nil, err
+	}
+	if verdict.Refused {
+		return nil, self.refuseForm(repoId, form, verdict)
+	}
+	if err := self.args.Secrets.Put(gkmFormRecordName(repoId), form.signedBytes); err != nil {
+		return nil, err
+	}
+	return form, nil
 }
 
 // gen/<k> as groupId serves it, verified under its signer's admitted key: the group's own statement, or, in a
@@ -423,16 +440,19 @@ func (self *GkmGroupClient) parseServedGeneration(ctx context.Context, state Gkm
 	if err := proto.Unmarshal(signed.GetBody(), rotate); err != nil {
 		return nil, fmt.Errorf("%w: GenRotate: %w", ErrGkmMalformed, err)
 	}
+	form, err := self.adoptedForm(repoId)
+	if err != nil {
+		return nil, err
+	}
+	if form != nil && form.moved != nil && form.groupId == groupId && generation <= form.generation {
+		return self.parseMovedGeneration(ctx, repoId, form, generation, signedBytes, signed)
+	}
 	if bytes.Equal(rotate.GetGroupId(), groupId.Bytes()) {
 		return ParseGenRotate(signedBytes, groupId, generation, GkmIdentityKeys(state))
 	}
 	namedGroupId, err := IdFromBytes(rotate.GetGroupId())
 	if err != nil {
 		return nil, fmt.Errorf("%w: gen/%d names no group", ErrGkmMalformed, generation)
-	}
-	form, err := self.adoptedForm(repoId)
-	if err != nil {
-		return nil, err
 	}
 	if form == nil || form.groupId != groupId {
 		if form, err = self.learnForm(ctx, state, repoId, groupId); err != nil {

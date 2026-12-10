@@ -8,9 +8,9 @@
 //	            by a delivery to a ReaderKey this device holds, and kept; one that fails is kept as poisoned and
 //	            alarmed; one this device cannot open yet is asked for late, at most once a LateAskInterval, and a
 //	            newer one it can open reaches it through the links
-//	first wrap  a repo this device holds nothing of: the group gkm's newest GroupForm names, which binds nothing by
-//	            itself, then the newest gen/, which names the repo, is signed by a holder the rotation checks hold
-//	            to the log, and is opened only by a delivery to this device's own ReaderKey
+//	first wrap  a repo this device holds nothing of: the group gkm's newest GroupForm names, with the moved form's
+//	            signature and ladder verified when it carries another log's history. The newest gen/ names the repo
+//	            and is opened only by a delivery to this device's own ReaderKey
 //	walk        RK_{g-1} from RK_g's GenLink, whose AAD carries g's cause, accepted only against gen/<g-1>'s C,
 //	            which gen/<g> names as its parent: each link is authenticated by the newer verified generation, and
 //	            each gen/<k> below is held to its signer's key, so its cause, pin and time are its rotator's. A wrong
@@ -220,7 +220,7 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 	if len(signedForms) == 0 {
 		return errGkmGroupUnformed
 	}
-	// what gkm answers here binds nothing: gen/<g> names the repo, and its signer is held to the log
+	// An ordinary group's gen/<g> names the repo and its signer is held to the log. A carry needs its signed form.
 	form := &protocol.GroupForm{}
 	if err := proto.Unmarshal(signedForms[len(signedForms)-1].GetBody(), form); err != nil {
 		return fmt.Errorf("%w: a GroupForm", ErrGkmReplyInvalid)
@@ -228,6 +228,11 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 	groupId, err := IdFromBytes(form.GetGroupId())
 	if err != nil || !bytes.Equal(form.GetRepoId(), self.repoId.Bytes()) {
 		return fmt.Errorf("%w: a GroupForm of another repo", ErrGkmReplyInvalid)
+	}
+	if len(form.GetMoved()) != 0 {
+		if _, err := client.verifyServedForm(state, self.repoId, signedForms[len(signedForms)-1]); err != nil {
+			return err
+		}
 	}
 	// the newest generation and its parent
 	var newest, parent *bridge.Signed

@@ -61,11 +61,6 @@ func storageMigrateGkmState(client *GkmGroupClient, genesis [sha256.Size]byte) (
 	return state, nil
 }
 
-// The source client proves its latest form through a direct read, independently of its ordinary Forms cache.
-type gkmMigrationFormReader interface {
-	LatestMigrationForm(ctx context.Context, repoId Id) (*bridge.Signed, error)
-}
-
 // A verified carry needs the migration identity before it can sign a GroupForm.
 func (self *verifiedStorageMigrateGkmKeys) Form(ctx context.Context, repoId Id) error {
 	return fmt.Errorf("%w: the carry has no migration identity", ErrStorageMigrationIncomplete)
