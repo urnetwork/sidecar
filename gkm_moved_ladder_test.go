@@ -4,6 +4,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"net/http"
@@ -93,6 +94,112 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 	destView := destination.stateFor()
 	repoId, groupId := destination.repoId, destination.groupId
 
+	carried := stageMovedGkmGroup(t, destination, destView, driver, writer)
+	driver.stateless = true
+
+	key, err := writer.client.EnsureWritable(destination.ctx, repoId)
+	if err != nil || key == nil || key.Generation() != 2 || key.GroupId() != groupId {
+		t.Fatalf("the destination writer's first key: %v %v", key, err)
+	}
+	rotation := destination.storedGeneration(destView, 2)
+	if rotation.SignerId != writer.id || sidecar.GkmCause(rotation.Rotate.GetCause()) != sidecar.GkmCauseRemove ||
+		!proto.Equal(rotation.Rotate.GetAuth(), destView.Pin()) ||
+		!bytes.Equal(rotation.Rotate.GetParentCommitment(), carried.key.Commitment()) {
+		t.Fatalf("the first destination rotation: %v", rotation.Rotate)
+	}
+	if len(writer.alarms) != 0 || destination.store.callCount("MovedLadderPage") != 1 {
+		t.Fatalf("the independent writer did not verify the carried ladder: %v", writer.alarms)
+	}
+	key, err = writer.client.EnsureWritable(destination.ctx, repoId)
+	if err != nil || key == nil || key.Generation() != 2 || destination.store.callCount("ClaimGeneration") != 1 {
+		t.Fatalf("a second write changed the first rotation: %v %v", key, err)
+	}
+}
+
+func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	driver, writer, recovering := world.flows[world.a], world.flows[world.b], world.flows[world.x]
+	for _, device := range []*gkmFlowDevice{driver, writer, recovering} {
+		device.mls = nil
+		device.restart()
+	}
+	memberId := sidecar.NewId()
+	member := &bridge.MemberRow{MemberId: memberId.Bytes()}
+	world.members = append(world.members, member)
+	recovering.row.MemberId = memberId.Bytes()
+	bind := func(label string) (*sidecar.GkmRecoveryBinding, *sidecar.GkmRecoveryKey) {
+		privateKey, digest := gkmTestRecoveryKey(t, label)
+		member.RecoveryKeySha256 = digest
+		member.Bindings = append(member.Bindings, &bridge.RecoveryBindingRow{KeySha256: digest, Signer: recovering.id.Bytes(), At: world.nextPosition()})
+		recovering.row.AdmissionSigners = [][]byte{digest}
+		return &sidecar.GkmRecoveryBinding{MemberId: memberId, PrivateKey: privateKey, KeySha256: digest},
+			&sidecar.GkmRecoveryKey{XwingPublicKey: privateKey.PublicKey().Bytes(), BindingKeySha256: digest}
+	}
+	binding, public := bind("before rotation")
+	world.recoveryKeys[memberId] = public
+	destView := world.stateFor()
+	carried := stageMovedGkmGroup(t, world, destView, driver, driver, writer)
+	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("the driver takes its carried generation: %v", err)
+	}
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
+		t.Fatalf("the destination's first moved recovery wrap: %v %v", result, err)
+	}
+	recover := func(binding *sidecar.GkmRecoveryBinding, want *sidecar.EvsRepoKey) {
+		t.Helper()
+		recovering.secrets = newGkmFakeSecrets()
+		recovering.restart()
+		args := &sidecar.GkmRecoverArgs{
+			Binding: binding, ConfigRepoId: world.repoId,
+			Anchor: func(ctx context.Context, key *sidecar.EvsRepoKey) error {
+				if key.Generation() != want.Generation() || !bytes.Equal(key.Commitment(), want.Commitment()) {
+					t.Fatalf("recovery opened gen/%d instead of gen/%d", key.Generation(), want.Generation())
+				}
+				return nil
+			},
+		}
+		if err := recovering.client.AnchorRecovery(world.ctx, args); err != nil {
+			t.Fatalf("a fresh device could not anchor on gen/%d: %v", want.Generation(), err)
+		}
+		progress, err := recovering.client.RunRecovery(world.ctx, args)
+		if err != nil || len(progress) != 1 || progress[0].Generation < want.Generation() {
+			t.Fatalf("fresh recovery of gen/%d: %+v %v", want.Generation(), progress, err)
+		}
+	}
+	recover(binding, carried.key)
+
+	driver.stateless = true
+	rotated, err := writer.client.EnsureWritable(world.ctx, world.repoId)
+	if err != nil || rotated == nil || rotated.Generation() != 2 {
+		t.Fatalf("an independent first rotation: %v %v", rotated, err)
+	}
+	recover(binding, rotated)
+	driver.stateless = false
+	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("the driver catches up past the carried generation: %v", err)
+	}
+	if _, _, generation, err := driver.client.TestPins(world.repoId); err != nil || generation != rotated.Generation() {
+		t.Fatalf("the driver's held tip should include the rotation: %d %v", generation, err)
+	}
+
+	newBinding, newPublic := bind("after rotation")
+	delete(world.recoveryKeys, memberId)
+	world.stateFor()
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits {
+		t.Fatalf("the first rotation covered a retired binding: %v %v", result, err)
+	}
+	world.recoveryKeys[memberId] = newPublic
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
+		t.Fatalf("the destination's rebound member: %v %v", result, err)
+	}
+	recover(newBinding, carried.key)
+}
+
+// Installs a cross-log carry from a signer and auth pin unknown to the destination.
+func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sidecar.GkmAuthView, driver *gkmFlowDevice, recipients ...*gkmFlowDevice) *gkmWorldGeneration {
+	t.Helper()
+	repoId, groupId := destination.repoId, destination.groupId
+
 	source := newGkmWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	source.repoId, source.repo.RepoId = repoId, repoId.Bytes()
 	sourceWriter := source.admit("source-only writer")
@@ -132,44 +239,28 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 	destination.store.repoForms[repoId] = []*bridge.Signed{form}
 	destination.store.groupGenerations[groupId] = []*bridge.Signed{carried.signed}
 
-	recipientKey := writer.readerPrivateKeys[string(writer.readerKeySha256)].PublicKey()
-	delivery, err := sidecar.SealGkmDelivery(carried.key, &sidecar.GkmDeliveryArgs{
-		GroupId: groupId, Type: sidecar.GkmWrapTypeReader, Recipient: writer.id.Bytes(),
-		RecipientPublicKey: recipientKey.Bytes(), Kind: sidecar.GkmDeliveryLate, Auth: destView.Pin(), Time: destination.now,
-	})
-	if err != nil {
-		t.Fatal(err)
+	for _, recipient := range recipients {
+		recipientKey := recipient.readerPrivateKeys[string(recipient.readerKeySha256)].PublicKey()
+		delivery, err := sidecar.SealGkmDelivery(carried.key, &sidecar.GkmDeliveryArgs{
+			GroupId: groupId, Type: sidecar.GkmWrapTypeReader, Recipient: recipient.id.Bytes(),
+			RecipientPublicKey: recipientKey.Bytes(), Kind: sidecar.GkmDeliveryLate, Auth: destView.Pin(), Time: destination.now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrap, err := sidecar.SignGkmDelivery(delivery, sidecar.GkmWrapTypeReader, driver.signer.Sign)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedWrap, err := proto.Marshal(wrap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := driver.api.UploadWraps(destination.ctx, repoId, groupId, 1, carried.key.Commitment(),
+			&protocol.GkmWrapBatch{Deliveries: [][]byte{signedWrap}})
+		if err != nil || len(reply.GetResults()) != 1 || reply.GetResults()[0].GetStatus() != http.StatusCreated {
+			t.Fatalf("stage the destination LATE delivery: %v %v", reply, err)
+		}
 	}
-	wrap, err := sidecar.SignGkmDelivery(delivery, sidecar.GkmWrapTypeReader, driver.signer.Sign)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signedWrap, err := proto.Marshal(wrap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reply, err := driver.api.UploadWraps(destination.ctx, repoId, groupId, 1, carried.key.Commitment(),
-		&protocol.GkmWrapBatch{Deliveries: [][]byte{signedWrap}})
-	if err != nil || len(reply.GetResults()) != 1 || reply.GetResults()[0].GetStatus() != http.StatusCreated {
-		t.Fatalf("stage the destination LATE delivery: %v %v", reply, err)
-	}
-	driver.stateless = true
-
-	key, err := writer.client.EnsureWritable(destination.ctx, repoId)
-	if err != nil || key == nil || key.Generation() != 2 || key.GroupId() != groupId {
-		t.Fatalf("the destination writer's first key: %v %v", key, err)
-	}
-	rotation := destination.storedGeneration(destView, 2)
-	if rotation.SignerId != writer.id || sidecar.GkmCause(rotation.Rotate.GetCause()) != sidecar.GkmCauseRemove ||
-		!proto.Equal(rotation.Rotate.GetAuth(), destView.Pin()) ||
-		!bytes.Equal(rotation.Rotate.GetParentCommitment(), carried.key.Commitment()) {
-		t.Fatalf("the first destination rotation: %v", rotation.Rotate)
-	}
-	if len(writer.alarms) != 0 || destination.store.callCount("MovedLadderPage") != 1 {
-		t.Fatalf("the independent writer did not verify the carried ladder: %v", writer.alarms)
-	}
-	key, err = writer.client.EnsureWritable(destination.ctx, repoId)
-	if err != nil || key == nil || key.Generation() != 2 || destination.store.callCount("ClaimGeneration") != 1 {
-		t.Fatalf("a second write changed the first rotation: %v %v", key, err)
-	}
+	return carried
 }

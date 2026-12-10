@@ -299,6 +299,16 @@ func (self *gkmGroupManager) openRecoveryWrapInFlow(ctx context.Context, state G
 	if err != nil {
 		return nil, err
 	}
+	moved, err := client.movedFormFor(self.repoId, groupId, generationNumber)
+	if err != nil {
+		return nil, err
+	}
+	if moved != nil {
+		if err := client.checkRecoveryLadderEntry(ctx, self.repoId, moved, generation); err != nil {
+			return nil, err
+		}
+		return &gkmHeldGeneration{generation: generation, key: key}, nil
+	}
 	checkArgs := &GkmRotationCheckArgs{RepoId: self.repoId, Generation: generation, DropKeyLifetime: client.settings.DropKeyLifetime, Now: client.clock.Now()}
 	if 1 < generationNumber {
 		if parent, err := client.heldGeneration(self.repoId, generationNumber-1); err == nil {
@@ -311,6 +321,16 @@ func (self *gkmGroupManager) openRecoveryWrapInFlow(ctx context.Context, state G
 			}
 		} else {
 			return nil, err
+		}
+		moved, err := client.movedFormFor(self.repoId, groupId, generationNumber-1)
+		if err != nil {
+			return nil, err
+		}
+		if moved != nil && moved.generation == generationNumber-1 {
+			if err := client.checkRecoveryLadderEntry(ctx, self.repoId, moved, checkArgs.Parent); err != nil {
+				return nil, err
+			}
+			checkArgs.movedParent = moved
 		}
 	}
 	verdict, err := CheckRotation(state, checkArgs)
@@ -325,6 +345,16 @@ func (self *gkmGroupManager) openRecoveryWrapInFlow(ctx context.Context, state G
 		})
 	}
 	return held, nil
+}
+
+// Requires the selected statement's exact bytes to belong to the authorized carried ladder.
+func (self *GkmGroupClient) checkRecoveryLadderEntry(ctx context.Context, repoId Id, moved *gkmVerifiedForm, generation *GkmGeneration) error {
+	raw, err := gkmSignedBytes(generation.Signed)
+	if err != nil {
+		return err
+	}
+	_, err = self.parseMovedGeneration(ctx, repoId, moved, generation.Rotate.GetGeneration(), raw, generation.Signed)
+	return err
 }
 
 // Keeps a generation a RecoveryWrap opened, moves the generation pin where its checks passed, and walks the ladder

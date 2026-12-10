@@ -643,6 +643,30 @@ func (self *gkmFakeApi) UploadRecoveryWraps(ctx context.Context, repoId sidecar.
 	return reply, err
 }
 
+// Stores moved recovery ciphertext at the destination group's canonical path.
+func (self *gkmFakeApi) UploadMovedRecoveryWraps(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, migrationId sidecar.Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error) {
+	if err := self.call("UploadMovedRecoveryWraps", func() error {
+		forms := self.store.repoForms[repoId]
+		if len(forms) == 0 {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
+		signed := forms[len(forms)-1]
+		form := &protocol.GroupForm{}
+		if err := proto.Unmarshal(signed.GetBody(), form); err != nil {
+			return err
+		}
+		move, err := sidecar.ParseGkmMovedLadder(form)
+		if err != nil || move == nil || move.MigrationId != migrationId || !bytes.Equal(form.GetGroupId(), groupId.Bytes()) ||
+			!bytes.Equal(signed.GetSignerId(), self.sidecarId.Bytes()) || form.GetGeneration() != generation {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return self.UploadRecoveryWraps(ctx, repoId, groupId, generation, commitment, batch)
+}
+
 func (self *gkmFakeApi) ReaderKey(ctx context.Context, sidecarId sidecar.Id) (*bridge.Signed, error) {
 	var readerKey *bridge.Signed
 	err := self.call("ReaderKey", func() error {
