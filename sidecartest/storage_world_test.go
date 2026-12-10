@@ -127,9 +127,51 @@ type migrateWorld struct {
 	records     sidecar.SidecarStore
 	migrationId sidecar.Id
 	holderId    sidecar.Id
+	keys        *migrateWorldKeys
 	// FI-33's oracle: the source's segments when the first engine was made, and the repos verified since
 	held     map[string][sha256.Size]byte
 	verified map[sidecar.Id]bool
+}
+
+// The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.
+type migrateWorldKeys struct {
+	world                     *migrateWorld
+	holder                    sidecar.GkmHolder
+	sourceUnavailable         bool
+	wait                      bool
+	forms, grants, deliveries int
+}
+
+func (self *migrateWorldKeys) SourceHolders(ctx context.Context, repoId sidecar.Id) (sidecar.GkmHolders, error) {
+	if self.sourceUnavailable {
+		return nil, errors.New("the source store closed")
+	}
+	return sidecar.GkmHolders{self.holder}, nil
+}
+
+func (self *migrateWorldKeys) DestinationHolders(ctx context.Context, repoId sidecar.Id) (sidecar.GkmHolders, error) {
+	return sidecar.GkmHolders{self.holder}, nil
+}
+
+func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error {
+	self.forms++
+	return self.world.copyGroups(ctx, self.world.migrationId, sidecar.StorageStoreRef{}, sidecar.StorageStoreRef{}, repoId)
+}
+
+func (self *migrateWorldKeys) Deliver(ctx context.Context, repoId sidecar.Id, holder sidecar.GkmHolder) error {
+	if self.wait {
+		return sidecar.ErrStorageMigrateKeysWaits
+	}
+	self.deliveries++
+	return nil
+}
+
+func (self *migrateWorldKeys) RecoveryWrap(ctx context.Context, repoId sidecar.Id, memberId []byte) error {
+	return errors.New("the test holder does not have a recovery binding")
+}
+
+func (self *migrateWorldKeys) MarkRotation(ctx context.Context, repoId sidecar.Id, cause sidecar.GkmCause) error {
+	return nil
 }
 
 func newMigrateWorld(t *testing.T) *migrateWorld {
@@ -239,6 +281,10 @@ func (self *migrateWorld) fi33(at sidecar.StorageMigrateBarrier, repoId sidecar.
 	if at == sidecar.StorageMigrateBarrierFree && !self.verified[repoId] {
 		return fmt.Errorf("FI-33: repo %s reached its free unverified", repoId)
 	}
+	switch at {
+	case sidecar.StorageMigrateBarrierFreed, sidecar.StorageMigrateBarrierKeysDeliver, sidecar.StorageMigrateBarrierKeysRecovery:
+		return nil
+	}
 	segments := self.sourceSegments()
 	for key, sum := range self.held {
 		if got, ok := segments[key]; !ok || got != sum {
@@ -278,8 +324,34 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 			}
 			return destinationClient, nil
 		},
-		Room:    func(ctx context.Context, ref sidecar.StorageStoreRef) (int64, error) { return 1 << 40, nil },
-		Groups:  self.copyGroups,
+		Room:   func(ctx context.Context, ref sidecar.StorageStoreRef) (int64, error) { return 1 << 40, nil },
+		Groups: self.copyGroups,
+		MergeAccess: func(ctx context.Context, source sidecar.StorageStoreRef, destination sidecar.StorageStoreRef, sourceNeeded bool) (*sidecar.StorageMigrationMergeAccess, error) {
+			if self.keys == nil {
+				return nil, sidecar.ErrStorageMigrationIncomplete
+			}
+			if self.keys.sourceUnavailable {
+				if sourceNeeded {
+					return nil, errors.New("the source store closed")
+				}
+				return &sidecar.StorageMigrationMergeAccess{Destination: destinationClient, Keys: self.keys}, nil
+			}
+			return &sidecar.StorageMigrationMergeAccess{
+				Source: sourceClient, Destination: destinationClient, Keys: self.keys,
+				Readmit: func(ctx context.Context) ([]*sidecar.StorageMigrateReadmit, error) {
+					if self.keys.sourceUnavailable {
+						return nil, errors.New("the source store closed")
+					}
+					return []*sidecar.StorageMigrateReadmit{{
+						SidecarId: self.holderId, Kind: sidecar.StorageMigrateReadmitAgent, DelegationId: []byte{1},
+					}}, nil
+				},
+				RefileGrants: func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error {
+					self.keys.grants++
+					return nil
+				},
+			}, nil
+		},
 		Barrier: checked,
 	})
 	if err != nil {
@@ -455,6 +527,10 @@ func TestStorageMigrateResumesAfterAKillAtEveryBarrier(t *testing.T) {
 
 func TestStorageMigrateFilesMovedBeforeActivationAndResumes(t *testing.T) {
 	world := newMigrateWorld(t)
+	world.keys = &migrateWorldKeys{
+		world: world, wait: true,
+		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+	}
 	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
 		if barrier == sidecar.StorageMigrateBarrierActivate {
 			return sidecar.StorageMigrateKill(barrier)
@@ -490,9 +566,36 @@ func TestStorageMigrateFilesMovedBeforeActivationAndResumes(t *testing.T) {
 		boundary.MigrationId != world.migrationId || !bytes.Equal(boundary.SourceGenesisSha256, sourceGenesis[:]) {
 		t.Fatalf("the activated repo did not carry its moved boundary: %+v", boundary)
 	}
+	killedAfterFree := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierFreed {
+			return sidecar.StorageMigrateKill(barrier)
+		}
+		return nil
+	})
+	if _, err := killedAfterFree.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed); err == nil ||
+		!strings.Contains(err.Error(), string(sidecar.StorageMigrateBarrierFreed)) {
+		t.Fatalf("the migration did not reach the post-free barrier: %v", err)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("the source after the free is %s", state)
+	}
+	if world.keys.forms != 1 || world.keys.grants != 1 || world.keys.deliveries != 0 {
+		t.Fatal("the form and grants should already be durable, with key delivery still pending")
+	}
+	world.keys.sourceUnavailable = true
+	waiting, err := world.engine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil || waiting.State != sidecar.SidecarMigrationPaused ||
+		waiting.Repos[0].Step != sidecar.SidecarMigrationStepDelivering {
+		t.Fatalf("waiting for the recipient's key: %+v %v", waiting, err)
+	}
+	world.keys.wait = false
 	migration, err := world.engine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if world.keys.forms != 1 || world.keys.grants != 1 || world.keys.deliveries != 1 ||
+		len(migration.Readmit) != 1 || migration.Readmit[0].SidecarId != world.holderId {
+		t.Fatalf("pending keys and readmission did not survive the restart: %+v", migration.Readmit)
 	}
 	world.checkMoved(migration, migrateWorldPaths())
 }

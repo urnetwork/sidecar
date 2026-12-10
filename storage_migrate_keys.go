@@ -34,8 +34,8 @@
 //
 // Incomplete, each failing closed:
 //
-//   - the engine runs Form through its Groups hook, but no step after its free calls Deliver or Resume, and
-//     Sidecar.StorageMigrations() wires no keys api (storage_migrate.go is the engine's);
+//   - a merge's engine forms the group before copying and resumes its deliveries after free; Sidecar.StorageMigrations
+//     still needs a provider for the two stores' independently verified policy and key clients;
 //   - gkm takes a RecoveryWrap of a generation gen/ already holds from the member's own device alone, and serves a
 //     member's wraps to that member alone, so the driver writes its own member's and can neither copy nor re-wrap
 //     another's: that member's waits (StorageMigrateKeysResult.Waiting) until the first write's rotation at the
@@ -239,24 +239,28 @@ func (self *StorageMigrateKeys) mark(ctx context.Context, record *storageMigrate
 	return self.save(record)
 }
 
-// The deliveries, recovery wraps and the rotation's mark of a moved repo, after its free (see the file header's
-// deliver, rotate and resume rows). Run again after a kill, it makes each act once.
-func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, repoId Id) (*StorageMigrateKeysResult, error) {
+// Records the holders and rotation cause before free, when the source's policy is still reachable.
+func (self *StorageMigrateKeys) PrepareDeliveries(ctx context.Context, migrationId Id, repoId Id) error {
 	record, err := self.load(migrationId, repoId)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	return self.prepareDeliveries(ctx, record)
+}
+
+// Preserves the delivery plan until the carry completes. The destination still rechecks each recipient at delivery.
+func (self *StorageMigrateKeys) prepareDeliveries(ctx context.Context, record *storageMigrateKeysRecord) error {
 	if !record.Formed {
-		return nil, fmt.Errorf("%w: repo %s's group is not formed at the destination", ErrStorageMigrationState, repoId)
+		return fmt.Errorf("%w: repo %s's group is not formed at the destination", ErrStorageMigrationState, record.RepoId)
 	}
 	if !record.Planned {
-		source, err := self.api.SourceHolders(ctx, repoId)
+		source, err := self.api.SourceHolders(ctx, record.RepoId)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		destination, err := self.api.DestinationHolders(ctx, repoId)
+		destination, err := self.api.DestinationHolders(ctx, record.RepoId)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		plan := PlanStorageMigrateKeys(source, destination)
 		record.Deliver = storageMigrateHolderNames(plan.Deliver)
@@ -269,11 +273,20 @@ func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, rep
 		}
 		record.Planned = true
 		if err := self.save(record); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	// the mark before any delivery: the driver's own deliveries and its rotation answer to the form's pin
-	if err := self.mark(ctx, record); err != nil {
+	return self.mark(ctx, record)
+}
+
+// Delivers the moved repo's keys after free, recording each result so a restart resumes at the next recipient.
+func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, repoId Id) (*StorageMigrateKeysResult, error) {
+	record, err := self.load(migrationId, repoId)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.prepareDeliveries(ctx, record); err != nil {
 		return nil, err
 	}
 	waiting := 0

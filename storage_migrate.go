@@ -25,7 +25,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"runtime"
@@ -98,6 +100,7 @@ const (
 	SidecarMigrationStepFinal       SidecarMigrationStep = "final"
 	SidecarMigrationStepVerified    SidecarMigrationStep = "verified"
 	SidecarMigrationStepActivated   SidecarMigrationStep = "activated"
+	SidecarMigrationStepDelivering  SidecarMigrationStep = "delivering_keys"
 	SidecarMigrationStepFreed       SidecarMigrationStep = "freed"
 	// A repo the person chose to leave where it is (a clash's skip): never cut over, never freed.
 	SidecarMigrationStepSkipped SidecarMigrationStep = "skipped"
@@ -114,6 +117,7 @@ const (
 	StorageMigrateBarrierVerify    StorageMigrateBarrier = "verify"
 	StorageMigrateBarrierActivate  StorageMigrateBarrier = "activate"
 	StorageMigrateBarrierFree      StorageMigrateBarrier = "free"
+	StorageMigrateBarrierFreed     StorageMigrateBarrier = "freed_before_deliveries"
 )
 
 // One repo of a migration (§18's SidecarMigrationRepo).
@@ -132,12 +136,14 @@ type SidecarMigrationRepo struct {
 	Step          SidecarMigrationStep `json:"step"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
+	// The destination accepted the source repo's admissible grants before the group was formed.
+	GrantsRefiled bool `json:"grants_refiled,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
 
-// Whether the repo is past its free or left where it is.
+// Whether a repo was freed and its key deliveries finished, or it was left at the source.
 func (self *SidecarMigrationRepo) Finished() bool {
 	return self.Step == SidecarMigrationStepFreed || self.Step == SidecarMigrationStepSkipped
 }
@@ -185,6 +191,9 @@ type SidecarMigration struct {
 	NeedsReview bool   `json:"needs_review,omitempty"`
 	Reviewed    bool   `json:"reviewed,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// The merge's re-admission list, derived while both verified policies were still available.
+	Readmit            []*StorageMigrateReadmit `json:"readmit,omitempty"`
+	AdmissionsPrepared bool                     `json:"admissions_prepared,omitempty"`
 }
 
 func (self *SidecarMigration) clone() *SidecarMigration {
@@ -207,6 +216,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 		clashCopy := *clash
 		copied.Clashes[i] = &clashCopy
 	}
+	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
 	return &copied
 }
 
@@ -235,6 +245,22 @@ type StorageMigrationReposFunction func(ctx context.Context, ref StorageStoreRef
 // which needs the newest GroupForm's gen/1.
 type StorageMigrationGroupsFunction func(ctx context.Context, migrationId Id, source StorageStoreRef, destination StorageStoreRef, repoId Id) error
 
+// The driver of a merge over the two stores' independently verified authorization states.
+type StorageMigrationMergeAccess struct {
+	Source      *EvsClient
+	Destination *EvsClient
+	Keys        StorageMigrateKeysApi
+	// The source-only admissions to show when the wizard completes.
+	Readmit func(ctx context.Context) ([]*StorageMigrateReadmit, error)
+	// Refiles the repo's admissible source grants under the destination's log, idempotently under migrationId.
+	RefileGrants func(ctx context.Context, migrationId Id, repoId Id) error
+	// Releases the store clients if this access opened them for the migration.
+	Close func()
+}
+
+// Opens a merge against the stores named by their trusted Genesis hashes. A delivery-only resume needs no source.
+type StorageMigrationMergeAccessFunction func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationMergeAccess, error)
+
 // What the engine is built on.
 type StorageMigrationEngineArgs struct {
 	// The mover's sealed store: migrate/ records and the mirrors the copy rounds read.
@@ -246,7 +272,8 @@ type StorageMigrationEngineArgs struct {
 	// engine does (incomplete): gkm's migrate route takes each object as stored, but no route serves a client the
 	// source's gkm objects as stored (a hosted store's), and the storage component does not hand the mover its own
 	// island's backend.
-	Groups StorageMigrationGroupsFunction
+	Groups      StorageMigrationGroupsFunction
+	MergeAccess StorageMigrationMergeAccessFunction
 	// A test's barrier (§11.13.1's resume row), nil in production: an error ends the run there as a kill would.
 	Barrier  func(barrier StorageMigrateBarrier, migrationId Id, repoId Id) error
 	Settings *SidecarStorageMigrateSettings
@@ -706,6 +733,9 @@ func (self *StorageMigrationEngine) run(ctx context.Context, migrationId Id) (*S
 	if err != nil {
 		return migration, err
 	}
+	if run.merge != nil && run.merge.Close != nil {
+		defer run.merge.Close()
+	}
 	err = run.drive(ctx)
 	return run.migration.clone(), err
 }
@@ -723,11 +753,22 @@ type storageMigrationRun struct {
 	migration   *SidecarMigration
 	source      *EvsClient
 	destination *EvsClient
+	merge       *StorageMigrationMergeAccess
+	keys        *StorageMigrateKeys
 }
 
 func (self *StorageMigrationEngine) newRun(ctx context.Context, migration *SidecarMigration) (*storageMigrationRun, error) {
 	if migration.Destination == nil {
 		return nil, fmt.Errorf("%w: no destination chosen", ErrStorageMigrationState)
+	}
+	sourceGenesis, destinationGenesis := migration.Source.GenesisSha256, migration.Destination.GenesisSha256
+	if 0 < len(sourceGenesis) || 0 < len(destinationGenesis) {
+		if len(sourceGenesis) != sha256.Size || len(destinationGenesis) != sha256.Size {
+			return nil, fmt.Errorf("%w: the migration needs the trusted Genesis of both stores", ErrStorageMigrationIncomplete)
+		}
+		if !bytes.Equal(sourceGenesis, destinationGenesis) {
+			return self.newMergeRun(ctx, migration)
+		}
 	}
 	source, err := self.args.Client(ctx, migration.Source)
 	if err != nil {
@@ -738,6 +779,41 @@ func (self *StorageMigrationEngine) newRun(ctx context.Context, migration *Sidec
 		return nil, err
 	}
 	return &storageMigrationRun{engine: self, migration: migration, source: source, destination: destination}, nil
+}
+
+// Opens both verified views before moving a repo, and the destination alone when only deliveries remain.
+func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *SidecarMigration) (*storageMigrationRun, error) {
+	if self.args.MergeAccess == nil {
+		return nil, fmt.Errorf("%w: independently verified EVS and GKM clients for both stores", ErrStorageMigrationIncomplete)
+	}
+	sourceNeeded := !storageMigrationInventoried(migration) || slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
+		return !repo.Finished() && repo.Step != SidecarMigrationStepDelivering
+	})
+	access, err := self.args.MergeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), sourceNeeded)
+	if err != nil {
+		return nil, err
+	}
+	if access == nil || access.Destination == nil || access.Keys == nil ||
+		(sourceNeeded && (access.Source == nil || access.Readmit == nil || access.RefileGrants == nil)) ||
+		(access.Source != nil && access.Source.NetworkId() != access.Destination.NetworkId()) {
+		if access != nil && access.Close != nil {
+			access.Close()
+		}
+		return nil, fmt.Errorf("%w: the merge provider did not open both store policies", ErrStorageMigrationIncomplete)
+	}
+	run := &storageMigrationRun{
+		engine: self, migration: migration, source: access.Source, destination: access.Destination, merge: access,
+	}
+	run.keys, err = NewStorageMigrateKeys(self.args.Store, access.Keys, func(at StorageMigrateBarrier, migrationId Id, repoId Id) error {
+		return run.barrier(ctx, at, repoId)
+	})
+	if err != nil {
+		if access.Close != nil {
+			access.Close()
+		}
+		return nil, err
+	}
+	return run, nil
 }
 
 // A barrier: the test's hook, and a pause asked. errStorageMigratePaused ends the run paused.
@@ -812,11 +888,16 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		migration.State = SidecarMigrationPaused
 		return self.save()
 	}
+	waitingForKeys := false
 	for _, repo := range migration.Repos {
 		if repo.Finished() {
 			continue
 		}
 		if err := self.moveRepo(ctx, repo); err != nil {
+			if errors.Is(err, ErrStorageMigrateKeysWaits) {
+				waitingForKeys = true
+				continue
+			}
 			var clash *storageMigrateClashError
 			if errors.As(err, &clash) {
 				repo.Error = clash.Error()
@@ -830,7 +911,11 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		migration.State = SidecarMigrationClashed
 		return self.save()
 	}
-	migration.State = SidecarMigrationDone
+	if waitingForKeys {
+		migration.State = SidecarMigrationPaused
+	} else {
+		migration.State = SidecarMigrationDone
+	}
 	return self.save()
 }
 
@@ -884,6 +969,8 @@ func storageMigrateBarrierAfter(step SidecarMigrationStep) StorageMigrateBarrier
 		return StorageMigrateBarrierFinal
 	case SidecarMigrationStepVerified:
 		return StorageMigrateBarrierVerify
+	case SidecarMigrationStepDelivering:
+		return StorageMigrateBarrierFreed
 	}
 	return ""
 }
@@ -910,7 +997,22 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 		if err := self.barrier(ctx, StorageMigrateBarrierActivate, repo.RepoId); err != nil {
 			return SidecarMigrationStepFreed, err
 		}
+		if self.keys != nil {
+			return SidecarMigrationStepDelivering, self.free(ctx, repo)
+		}
 		return SidecarMigrationStepFreed, self.free(ctx, repo)
+	case SidecarMigrationStepDelivering:
+		if self.keys == nil {
+			return repo.Step, fmt.Errorf("%w: the merged repo's key provider", ErrStorageMigrationIncomplete)
+		}
+		result, err := self.keys.Deliver(ctx, self.migration.MigrationId, repo.RepoId)
+		if err != nil {
+			return repo.Step, err
+		}
+		if result.Waiting != 0 {
+			return repo.Step, ErrStorageMigrateKeysWaits
+		}
+		return SidecarMigrationStepFreed, nil
 	}
 	return repo.Step, fmt.Errorf("%w: step %q", ErrStorageMigrationState, repo.Step)
 }

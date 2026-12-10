@@ -28,14 +28,26 @@ var ErrStorageMigrateCopy = errors.New("storage: the destination did not take th
 
 // The destination's arrival of the repo under the migration: a retry finds its own arrival and answers 200.
 func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrationRepo) error {
+	groups := self.engine.args.Groups
+	if self.keys == nil && groups == nil {
+		return fmt.Errorf("%w: no source for the whole move's GKM objects", ErrStorageMigrationIncomplete)
+	}
 	call := evsPlaceCall(repo.RepoId)
 	call.path += "?migration=" + evsUrlId(self.migration.MigrationId)
 	if err := self.destination.Repo(repo.RepoId).callLifecycle(ctx, call); err != nil {
 		return err
 	}
-	groups := self.engine.args.Groups
-	if groups == nil {
-		return fmt.Errorf("%w: the repo's gkm objects (no groups copy)", ErrStorageMigrationIncomplete)
+	if self.keys != nil {
+		if !repo.GrantsRefiled {
+			if err := self.merge.RefileGrants(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+				return err
+			}
+			repo.GrantsRefiled = true
+			if err := self.save(); err != nil {
+				return err
+			}
+		}
+		groups = self.keys.Groups()
 	}
 	return groups(ctx, self.migration.MigrationId, self.migration.Source, *self.migration.Destination, repo.RepoId)
 }

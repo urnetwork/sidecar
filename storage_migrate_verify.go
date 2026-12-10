@@ -15,7 +15,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -110,17 +109,30 @@ var errStorageMigrateStop = errors.New("storage: the walk stopped")
 
 // Files a merge's ref boundaries after verification, then moves the destination's repo/ from arriving to active.
 func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigrationRepo) error {
-	sourceGenesis := self.migration.Source.GenesisSha256
-	destinationGenesis := self.migration.Destination.GenesisSha256
-	merge := len(sourceGenesis) == sha256.Size && len(destinationGenesis) == sha256.Size &&
-		!bytes.Equal(sourceGenesis, destinationGenesis)
-	if merge && !repo.BoundaryFiled {
+	migration := self.migration
+	if self.merge != nil && !migration.AdmissionsPrepared {
+		readmit, err := self.merge.Readmit(ctx)
+		if err != nil {
+			return err
+		}
+		migration.Readmit = cloneStorageMigrateReadmit(readmit)
+		migration.AdmissionsPrepared = true
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	if self.keys != nil {
+		if err := self.keys.PrepareDeliveries(ctx, migration.MigrationId, repo.RepoId); err != nil {
+			return err
+		}
+	}
+	if self.merge != nil && !repo.BoundaryFiled {
 		mirror, err := self.mirror(repo.RepoId)
 		if err != nil {
 			return err
 		}
 		filed, err := self.destination.Repo(repo.RepoId).FileMoved(ctx, &EvsMovedFileArgs{
-			MigrationId: self.migration.MigrationId, SourceGenesisSha256: sourceGenesis, Mirror: mirror.Store(),
+			MigrationId: migration.MigrationId, SourceGenesisSha256: migration.Source.GenesisSha256, Mirror: mirror.Store(),
 		})
 		if err != nil {
 			return err
