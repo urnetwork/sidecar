@@ -26,6 +26,31 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Expiry alone cannot make a revoke renewable on a log that has not verified its signed view.
+func TestStoragePairRouteExpiryRequiresTheSignedChain(t *testing.T) {
+	net := newTestConfigNet(t)
+	state := net.log.State()
+	at := state.Pin()
+	row := &bridge.SidecarRow{AdmittedAt: at.GetVersion(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)}
+	if !islandPairingOriginalAdmissionStands(state, row, at) {
+		t.Fatal("the original standing admission was not recognized at its verified pin")
+	}
+	otherChain := bytes.Clone(at.GetChain())
+	otherChain[0] ^= 1
+	for _, pin := range []*bridge.AuthPin{
+		{Version: at.GetVersion(), Chain: otherChain},
+		{Version: at.GetVersion() + 1, Chain: at.GetChain()},
+	} {
+		if islandPairingOriginalAdmissionStands(state, row, pin) {
+			t.Fatalf("an unverified signed view at position %d made the revoke renewable", pin.GetVersion())
+		}
+	}
+	row.RevokedAt = at.GetVersion()
+	if islandPairingOriginalAdmissionStands(state, row, at) {
+		t.Fatal("a revoked admission made the signed work renewable")
+	}
+}
+
 // The dialed stream keeps the verified peer even if the generation that opened it has since been replaced.
 func TestStoragePairRouteUsesTheDialedStreamsHello(t *testing.T) {
 	clientId, sidecarId, networkId := NewId(), NewId(), NewId()

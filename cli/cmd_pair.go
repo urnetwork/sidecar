@@ -122,7 +122,7 @@ func urIslandPairStateText(pairing *sidecar.IslandPairing) string {
 	case sidecar.IslandPairingEnded:
 		switch {
 		case pairing.UnpairNeedsConfirmation:
-			return "the local unpairing expired before filing: confirm it again with `ur pair rm`"
+			return "the local unpairing expired before filing. Confirm it again with `ur pair rm`"
 		case pairing.UnpairedByPeer:
 			return "unpaired by the other device, which is refused here: `ur pair rm` it to end this island's side"
 		case pairing.HandOffPending:
@@ -316,7 +316,7 @@ func runUrIslandUnpair(ctx context.Context, cli *urCli, network string, device s
 	}
 	switch {
 	case reply.Pairing != nil && reply.Pairing.UnpairNeedsConfirmation:
-		cli.printf("the unpairing from %s expired before filing; confirm it again with `ur pair rm`\n", peerText)
+		cli.printf("the unpairing from %s expired before filing. Confirm it again with `ur pair rm`\n", peerText)
 	case reply.Pairing != nil && reply.Pairing.HandOffPending:
 		cli.printf("unpaired from %s here; the other device takes it once it is online\n", peerText)
 	default:

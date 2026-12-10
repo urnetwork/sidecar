@@ -197,13 +197,18 @@ func islandPairingRevokeAfterExpiry(ctx context.Context, sequencer *ConfigSequen
 				return nil
 			}
 		}
-		if row.GetRevokedAt() == 0 && configSequencerPaired(row) &&
-			0 < row.GetAdmittedAt() && row.GetAdmittedAt() <= header.GetAt().GetVersion() {
+		if islandPairingOriginalAdmissionStands(state, row, header.GetAt()) {
 			return errIslandPairingUnpairExpired
 		}
 		return replayErr
 	})
 	return pin, err
+}
+
+// Whether the verified log still holds the original paired admission on the signed revoke's chain.
+func islandPairingOriginalAdmissionStands(state *ConfigState, row *bridge.SidecarRow, at *bridge.AuthPin) bool {
+	return row.GetRevokedAt() == 0 && configSequencerPaired(row) &&
+		0 < row.GetAdmittedAt() && row.GetAdmittedAt() <= at.GetVersion() && state.OnChain(at)
 }
 
 // One form to candidate's pairing route over its evs/store, on a stream of its own.
