@@ -1,0 +1,172 @@
+// Community's storage settings (§5.4's SidecarStorageSettings; owner decision 816; D-CORE-24), on every leg: the
+// storage service a device runs for the store it holds (storage_service.go), and the cache, write queue, hints,
+// pairing and migration a device whose store another holds keeps. Hosts adjust them per class as for Search (§18.4),
+// and the person's cap and cache choices persist per network in §5.9's storage.state over them.
+//
+// This file is a shared list from storage-service on: a later track adds its fields to its sub-object here, keeping
+// every other track's at track-sync.
+
+package sidecar
+
+import (
+	"time"
+)
+
+// §5.4's Storage settings. Every number is positive but the two settings:"zero" byte counts, whose zero is unbounded.
+type SidecarStorageSettings struct {
+	// settings:"zero": Zero means none: the default leaves a held store unbounded, limited only by its disk; at a cap
+	// the service refuses the pushes that add payload, as §20.7's over-limit list does (§11.13.1).
+	CapByteCount int64 `settings:"zero"`
+	// settings:"zero": Zero means unbounded, the default on daemon hosts; 2 GiB on app hosts and every js leg:
+	// Community's cache of a store another device holds, evicting least recently used clean, unpinned content, never a
+	// queued write (§11.11).
+	CacheByteCount int64 `settings:"zero"`
+	// 64 MiB on daemon hosts, 4 MiB on app hosts and every js leg: a held store's in-process state (leases, the push
+	// sequence, hints, the head cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs.
+	MemoryByteCount int64
+	// 30 s, doubling to HolderRetryMaxInterval: redialing an unreachable holder, and at once at a foreground or the
+	// person's retry (§9.9).
+	HolderRetryInterval time.Duration
+	// 10 min: where HolderRetryInterval's doubling stops.
+	HolderRetryMaxInterval time.Duration
+	// 4 http streams a device keeps to its holder, beside one hints stream; the in-process transport's too.
+	StreamCount int
+	// 60 s: an idle http stream to the holder closes.
+	StreamIdleTimeout time.Duration
+	// 1,024: the holder's evs/store max_streams, so 200 devices' five each fit.
+	ListenStreamCount int
+	// 1 GiB: a held store refuses payload while its disk's free space is under it, as at its cap (§11.13.1's refusal
+	// row).
+	ReserveByteCount int64
+	// App hosts: true, the default: a phone's island rides its iCloud or Google backup, sealed objects only, its keys
+	// kept out (§5.9's backup; §11.13.1's backup row); the person's switch in storage settings persists over it.
+	OsBackup bool
+
+	// The hints a held store sends and a device takes over evs/store's kind 2 (§6.8, §9.9): storage-socket-hints and
+	// storage-hints-wake fill it.
+	Hints *SidecarStorageHintsSettings
+	// Island pairing (§7.9's pair row; owner decision 816's answer 19): storage-pair-route fills it.
+	Pairing *SidecarStoragePairingSettings
+	// Store migrations (§11.12): storage-migrate-routes and storage-migrate-engine fill it.
+	Migrate *SidecarStorageMigrateSettings
+	// The cache of a store another device holds (§11.11), beside CacheByteCount: storage-cache fills it.
+	Cache *SidecarStorageCacheSettings
+	// The write queue for a holder that is away (§11.11): storage-queue fills it.
+	Queue *SidecarStorageQueueSettings
+	// The storage component's own (storage-daemon-core): its status events and its cached limits.
+	Device *SidecarStorageDeviceSettings
+}
+
+// The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps: a held
+// store's router takes them (StorageHintRouterSettingsOf), and a device's dialer FrameMaxByteCount.
+type SidecarStorageHintsSettings struct {
+	// 100 ms: how long a holder's batch of hints for one stream waits from its first, coalesced as §6.8's listener
+	// coalesces.
+	CoalesceInterval time.Duration
+	// 64: the newest hints of a topic in a batch that keep their bytes (§6.8's TopicHintBodyCount).
+	TopicHintBodyCount int
+	// 1,024: the hints a holder keeps unsent for one stream; past it the stream closes and its next reset carries
+	// what moved.
+	StreamQueueMaxCount int
+	// 1 h: how long a holder keeps the versions of a client with no open hints stream, as {scp_<C>}ver lives.
+	ClientIdleLifetime time.Duration
+	// 2: the hints streams a holder keeps open for one client, its one (§9.9's count) and the one it opens as it
+	// reconnects before the holder sees the old one end; past it the client's oldest closes.
+	ClientStreamMaxCount int
+	// 8 MiB on daemon hosts, about 60,000 topics, and 512 KiB on app hosts and every js leg, within
+	// MemoryByteCount: what a holder's table of its clients' versions holds at most, past which it forgets the
+	// clients with no open stream that it hinted longest ago.
+	TableMaxByteCount int64
+	// 64 KiB: the largest hints frame a device reads from its holder, far past a reset part's 48 versions.
+	FrameMaxByteCount int
+}
+
+// The hints' defaults (§6.8; D-CORE-24).
+func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
+	return &SidecarStorageHintsSettings{
+		CoalesceInterval:     100 * time.Millisecond,
+		TopicHintBodyCount:   64,
+		StreamQueueMaxCount:  1024,
+		ClientIdleLifetime:   1 * time.Hour,
+		ClientStreamMaxCount: 2,
+		TableMaxByteCount:    8 * 1024 * 1024,
+		FrameMaxByteCount:    64 * 1024,
+	}
+}
+
+// Island pairing's settings.
+type SidecarStoragePairingSettings struct {
+}
+
+// Store migrations' settings (storage-migrate-engine).
+type SidecarStorageMigrateSettings struct {
+	// 3: copy rounds while the source keeps moving, before the cut-over and its final round (§11.13.1's copy row).
+	CopyRoundCount int
+	// 1 MiB: the most bytes one mirror read of a copy round asks, inside §11.15's 4 MiB working set.
+	CopyRangeByteCount int64
+	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row).
+	EstimateByteRate int64
+}
+
+// The cache's settings beyond its cap.
+type SidecarStorageCacheSettings struct {
+}
+
+// The write queue's settings.
+type SidecarStorageQueueSettings struct {
+}
+
+// The storage component's settings (§5.4's storage event, §20.5's limits).
+type SidecarStorageDeviceSettings struct {
+	// 5 s: a storage event that changes only Queued, the quiet sync status, is raised at most once in it; any other
+	// change raises one at once, carrying the queue count too.
+	StatusEventInterval time.Duration
+	// 15 min: how often the component asks api GET /sidecar/limits again while a generation runs, its last answer
+	// cached for the store's quota and StorageMode with no I/O.
+	LimitsRefreshInterval time.Duration
+}
+
+// D-CORE-24's defaults for this leg: a daemon's, but on the phone legs and js, which are app hosts and browsers, a
+// 2 GiB cache and 4 MiB of in-process state. A desktop app host applies the same where its leg does not
+// (ApplyAppHostStorageSettings).
+func DefaultSidecarStorageSettings() *SidecarStorageSettings {
+	settings := &SidecarStorageSettings{
+		CapByteCount:           0,
+		CacheByteCount:         0,
+		MemoryByteCount:        64 * 1024 * 1024,
+		HolderRetryInterval:    30 * time.Second,
+		HolderRetryMaxInterval: 10 * time.Minute,
+		StreamCount:            4,
+		StreamIdleTimeout:      60 * time.Second,
+		ListenStreamCount:      1024,
+		ReserveByteCount:       1024 * 1024 * 1024,
+		OsBackup:               true,
+		Hints:                  defaultSidecarStorageHintsSettings(),
+		Pairing:                &SidecarStoragePairingSettings{},
+		Migrate: &SidecarStorageMigrateSettings{
+			CopyRoundCount:     3,
+			CopyRangeByteCount: 1024 * 1024,
+			EstimateByteRate:   4 * 1024 * 1024,
+		},
+		Cache: &SidecarStorageCacheSettings{},
+		Queue: &SidecarStorageQueueSettings{},
+		Device: &SidecarStorageDeviceSettings{
+			StatusEventInterval:   5 * time.Second,
+			LimitsRefreshInterval: 15 * time.Minute,
+		},
+	}
+	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {
+		ApplyAppHostStorageSettings(settings)
+	}
+	return settings
+}
+
+// An app host's and a browser's values (D-CORE-24): a 2 GiB cache and 4 MiB of in-process state, a held store's
+// hints table 512 KiB of it.
+func ApplyAppHostStorageSettings(settings *SidecarStorageSettings) {
+	settings.CacheByteCount = 2 * 1024 * 1024 * 1024
+	settings.MemoryByteCount = 4 * 1024 * 1024
+	if settings.Hints != nil {
+		settings.Hints.TableMaxByteCount = 512 * 1024
+	}
+}

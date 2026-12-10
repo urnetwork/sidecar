@@ -76,7 +76,8 @@ func checkFormat2Gate(view *PushView) *EvsCheckRefusal {
 
 // repo/ active and of a format the instance writes: a repo/ past instanceFormat, a format-2 repo on a format-1
 // instance, answers 503 and writes nothing (plan-EVS1-format-unsupported#4). A repo/ step 4 did not read, or an
-// instance format the view does not give, refuses 503.
+// instance format the view does not give, refuses 503. A store migration's states answer checkMigrationState's
+// refusals (§11.12's Migration), which a push's 5c reads first and the path-epoch routes read here.
 func checkRepoState(repo *protocol.EvsRepoObject, instanceFormat uint32) *EvsCheckRefusal {
 	if repo == nil {
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, "no repo/ read")
@@ -93,6 +94,9 @@ func checkRepoState(repo *protocol.EvsRepoObject, instanceFormat uint32) *EvsChe
 	case protocol.EvsRepoState_EVS_REPO_SHREDDING, protocol.EvsRepoState_EVS_REPO_SHREDDED:
 		return newEvsCheckRefusal(EvsCheckReasonRepoShredding, "repo/ shredding or shredded")
 	default:
+		if refusal := checkMigrationState(repo); refusal != nil {
+			return refusal
+		}
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, fmt.Sprintf("repo/ state %d", repo.GetState()))
 	}
 	if instanceFormat < repo.GetFormat() {
@@ -340,6 +344,20 @@ func checkRemovalsOnly(view *PushView, detail string) *EvsCheckRefusal {
 	return refusal
 }
 
+// Whether the push is a mail deposit (QuotaPush.MailDeposit): to a DEPOSIT ref in a repo the newest verified state
+// projects as a MAILBOX, or as a general repo whose inbox is GROUP or ADMIN (D-MAIL-21). A repo the state does not
+// hold, or a view with no state, is no mail, which a grace refuses (fails closed).
+func checkMailDeposit(view *PushView) bool {
+	if view.Statement == nil || view.Auth == nil {
+		return false
+	}
+	row := view.Auth.Repo(view.RepoId)
+	if row == nil {
+		return false
+	}
+	return QuotaMailDeposit(view.Statement.Push.GetRefKind(), row.GetKind(), row.GetInbox())
+}
+
 // §11.13's storage limit through the quota gate, which classifies the push as payload or maintenance (QuotaPush):
 // a refusal is recorded, and a quota's rate refuses nothing. The network's own QuotaRefusal comes first, as for an
 // upload; then, while the repo's cluster stands at its cohort limit, what the storage limit refuses answers 507
@@ -352,6 +370,7 @@ func checkStorageLimit(view *PushView) *EvsCheckRefusal {
 		NetworkId:     connect.Id(view.NetworkId),
 		Flags:         view.Statement.Push.GetFlags(),
 		Authorization: view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_CONFIG || view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG,
+		MailDeposit:   checkMailDeposit(view),
 	}
 	for _, object := range view.Payload.NewObjects {
 		switch object.Kind {

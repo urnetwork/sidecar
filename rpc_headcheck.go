@@ -344,7 +344,8 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 		return nil, err
 	}
 	peer, ok := self.subprotocol.PeerIdentity(Id(clientId))
-	if !ok {
+	if !ok || peer.Restricted {
+		// a restricted peer is never a witness (D-PROTO-25)
 		return nil, errHeadCheckPeerUnresolved
 	}
 	peerSidecarId := peer.SidecarId
@@ -551,7 +552,7 @@ func (self *Subprotocol) verifiedClientOf(sidecarId Id) (connect.Id, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for sourceId, identity := range self.sourceIdIdentities {
-		if identity.peer != nil && identity.peer.SidecarId == sidecarId && now.Before(identity.expireTime) {
+		if identity.peer != nil && !identity.peer.Restricted && identity.peer.SidecarId == sidecarId && now.Before(identity.expireTime) {
 			return sourceId, true
 		}
 	}

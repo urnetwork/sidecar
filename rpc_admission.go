@@ -489,7 +489,7 @@ func (self *Subprotocol) selfAdmitted() bool {
 // compare. Under M1's first-use pins, or with no Hello standing, this answers true and changes nothing:
 // the gate's own check is the identity gate's.
 func (self *Subprotocol) peerAdmissionStands(sourceId connect.Id) bool {
-	if self.admissions == nil {
+	if self.admissions == nil && self.restrictedSessions == nil {
 		return true
 	}
 	var peer *SubprotocolPeerIdentity
@@ -501,6 +501,12 @@ func (self *Subprotocol) peerAdmissionStands(sourceId connect.Id) bool {
 		}
 	}()
 	if peer == nil {
+		return true
+	}
+	if peer.Restricted {
+		return self.restrictedStands(sourceId, peer)
+	}
+	if self.admissions == nil {
 		return true
 	}
 	authority := self.admissions.Authority()

@@ -306,7 +306,7 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 		t.Fatalf("the share's signer: %v, %v", use, err)
 	}
 	if _, err := bridge.VerifyShareCert(use.CertSigned, &bridge.ShareCertCheck{
-		ShareId: shareId.Bytes(), SharePublicKey: sharePublicKey, NowMs: world.clock.Now().UnixMilli(), Generation: 1,
+		ShareId: shareId.Bytes(), ShareKeySha256: testSigningKeyHash(sharePublicKey), NowMs: world.clock.Now().UnixMilli(), Generation: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}

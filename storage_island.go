@@ -1,0 +1,102 @@
+//go:build !ios_extension && !sidecar_http
+
+// Islands (STORAGE-814 T14; D-EVS-73, D-TEAM-34, D-CORE-25; DESIGN §7.9's Local stores, island and TOFU rows, and
+// Bootstrap's local row; owner decision 816):
+//
+//	first use     On Community (tier free) with no store indexer listed, StorageMode reads island and this device
+//	              holds the island. The config follower's first-use bootstrap (sidecar_config_bootstrap.go) then makes
+//	              the island's own Genesis, naming this device as its owner's first, and posts it and base 1 through
+//	              the island's handle.Log(): this device's own storage service in process, which sequences the log.
+//	              Never api: a Community bootstrap whose handle is not this device's own peer-authenticated service is
+//	              refused (ErrStorageIslandNotOwn), so no Genesis, entry, proj/ object or token of an island reaches api.
+//	              A device enrolled later reads its own island, empty, and makes a Genesis of its own; an invite or
+//	              auth key whose bundle names a store anchors the device to that store's Genesis, so its follower never
+//	              runs first use and no island Genesis is drawn. A repo named notes on two islands is two repos: each
+//	              Genesis draws its own config repo id and each island's evs knows only its own repos.
+//	genesis       Once an island's Genesis is the device's, its chain A_0 is the store's (SetCurrentStoreGenesis), so
+//	              the store ref names it and its listeners hear the new store.
+//	recovery      D-CORE-25: an island's first device, finding its member with no binding in the island's log, is
+//	              offered to bind the member's existing code (IslandRecoveryBindOffer): `ur keychain recovery-bind`
+//	              reads the 12 words from /dev/tty, derives the same keys, signs the island's genesis_sig in ur, and
+//	              hands the daemon only the public half (keychain.recovery_bind, BindRecovery's RecoveryBind).
+//
+// Pro and Team are unchanged: StorageMode reads hosted on them whatever else holds, and every rule here is conditioned
+// on the island mode.
+package sidecar
+
+import (
+	"errors"
+	"fmt"
+)
+
+var (
+	// A Community first use whose log handle is not this device's own storage service: the island's Genesis goes only
+	// to its own service, never api.
+	ErrStorageIslandNotOwn = errors.New("an island's genesis goes only to this device's own storage service")
+)
+
+// Whether this device's first use makes its island's Genesis: the mode is island and this device holds it. A
+// Community device with a store indexer listed reads network, and Pro and Team read hosted.
+func (self *Sidecar) StorageIslandFirstUse() bool {
+	mode, holderId, _ := self.storageModeAndHolder()
+	if mode != StorageModeIsland || holderId == nil {
+		return false
+	}
+	identity := self.currentIdentity()
+	return identity != nil && *holderId == identity.SidecarId
+}
+
+// The handle a first-use bootstrap posts its Genesis and base 1 through, with whether the store is an island. On
+// hosted it is today's (api); on Community it must be this device's own island, peer-authenticated in process, and
+// anything else is refused: a Community Genesis never goes to api.
+func (self *Sidecar) storageBootstrapHandle() (*StorageStoreHandle, bool, error) {
+	handle := self.CurrentStore()
+	ref := handle.Ref()
+	if ref.Mode == StorageModeHosted || ref.Mode == "" {
+		return handle, false, nil
+	}
+	if ref.Mode != StorageModeIsland || !self.StorageIslandFirstUse() {
+		// the network store's Genesis is its holder's, migrated or adopted, never a first use of this device
+		return nil, false, fmt.Errorf("%w: the store is %s", ErrStorageIslandNotOwn, ref.Mode)
+	}
+	if err := handle.Err(); err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrStorageIslandNotOwn, err)
+	}
+	if log := handle.Log(); !log.PeerAuthenticated || log.Token != nil {
+		return nil, false, ErrStorageIslandNotOwn
+	}
+	if _, isApi := handle.logClient.(*SidecarApi); isApi {
+		return nil, false, ErrStorageIslandNotOwn
+	}
+	return handle, true, nil
+}
+
+// Records an island's Genesis as its store's: the ref names its chain A_0 and the listeners hear the new store.
+func (self *Sidecar) storageIslandGenesisLanded(genesisChain []byte) {
+	if !self.StorageIslandFirstUse() {
+		return
+	}
+	self.SetCurrentStoreGenesis(genesisChain)
+}
+
+// D-CORE-25's offer: true where this device is an island's first device (it holds the island), recovery bindings are
+// on, the island's log has admitted this device's member and holds no binding for it. Then `ur login` and
+// `ur keychain recovery-bind` offer to bind the member's existing code before any new one is drawn. False on Pro,
+// Team and a network store, whose one log already carries the member's binding or its first code.
+func (self *Sidecar) IslandRecoveryBindOffer() (bool, error) {
+	if !self.settings.RecoveryBindings || !self.StorageIslandFirstUse() {
+		return false, nil
+	}
+	if _, _, err := self.RecoveryAnchor(); err != nil {
+		return false, err
+	}
+	authority := self.authority()
+	if authority == nil {
+		return false, ErrSidecarActNoAuthority
+	}
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok {
+		return false, nil
+	}
+	return authority.CurrentBinding(own.MemberId) == nil, nil
+}

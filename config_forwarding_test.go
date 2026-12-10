@@ -29,7 +29,7 @@ func (self *testConfigNet) forwardingStatement(device testConfigDevice, label st
 	key := testConfigDeviceKey("forwarding " + label)
 	return &protocol.Delegation{
 		Header:               self.header(),
-		Pubkey:               key.Public().(ed25519.PublicKey),
+		Pubkey:               testConfigSigningKeyOf(key).PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat(testConfigId("forwarding reader "+label).Bytes(), configXwingPublicKeyByteCount/len(Id{})),
 		Forward:              &bridge.ForwardScope{ForwardSidecarId: device.sidecarId.Bytes()},
 	}, key
@@ -81,7 +81,7 @@ func TestAForwardingDelegationTakesEffectFromItsOwnSidecar(t *testing.T) {
 		DelegationId:        verdict.StatementId[:],
 		Signer:              laptop.sidecarId.Bytes(),
 		At:                  verdict.Pin.GetVersion(),
-		PubkeySha256:        testSigningKeyHash(key.Public().(ed25519.PublicKey)),
+		PubkeySha256:        testSigningKeyHash(testConfigSigningKeyOf(key).PublicKey()),
 		ForwardSidecarId:    laptop.sidecarId.Bytes(),
 		HostClientId:        hostClientId.Bytes(),
 		HostClientPublicKey: hostClientKey,
@@ -97,7 +97,7 @@ func TestAForwardingDelegationTakesEffectFromItsOwnSidecar(t *testing.T) {
 		t.Error("the row is not its sidecar's live forwarding Delegation")
 	}
 	delegationId, publicKey, ok := state.ForwardingKey(laptop.sidecarId)
-	if !ok || !bytes.Equal(delegationId, verdict.StatementId[:]) || !bytes.Equal(publicKey, key.Public().(ed25519.PublicKey)) {
+	if !ok || !bytes.Equal(delegationId, verdict.StatementId[:]) || !bytes.Equal(publicKey, testConfigSigningKeyOf(key).PublicKey()) {
 		t.Errorf("the forwarding key in force: %x %x %v", delegationId, publicKey, ok)
 	}
 	if state.ForwardingDelegation(net.owner.sidecarId) != nil {
@@ -149,7 +149,7 @@ func TestAForwardingDelegationsRefusalsEachWithItsTwin(t *testing.T) {
 			delegation.ReaderXwingPublicKey = nil
 		}},
 		{name: "a short forwarding key", signer: phone, want: ErrConfigRule, mutate: func(delegation *protocol.Delegation) {
-			delegation.Pubkey = delegation.Pubkey[:ed25519.PublicKeySize-1]
+			delegation.Pubkey = delegation.Pubkey[:bridge.SigningPublicKeyByteCount-1]
 		}},
 		{name: "a short forward_sidecar_id", signer: phone, want: ErrConfigRule, mutate: func(delegation *protocol.Delegation) {
 			delegation.Forward.ForwardSidecarId = delegation.Forward.ForwardSidecarId[:8]
