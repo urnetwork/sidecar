@@ -67,6 +67,15 @@ const (
 	sidecarAuthlogClass         = "authlog"
 )
 
+// The authlog/ directory of a store: hosted keeps today's authlog/, and a store a device holds keeps its own per
+// genesis, so a log of another store (a new island, a store rebuilt on another genesis) never lands on the kept one.
+func sidecarAuthlogDirectoryFor(mode StorageMode, genesisChain [sha256.Size]byte) string {
+	if mode == StorageModeHosted || mode == "" {
+		return sidecarAuthlogDirectoryName
+	}
+	return fmt.Sprintf("%s-%s-%x", sidecarAuthlogDirectoryName, mode, genesisChain[:8])
+}
+
 var (
 	// A config follower runs on this Sidecar already: a network has one judge of its log.
 	ErrSidecarConfigFollowing = errors.New("a config follower runs for this network already")
@@ -705,7 +714,12 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.AnchorReadTimeout)
 	defer cancel()
-	projection, err := self.sidecar.sidecarApi.ReadConfigProjection(ctx, 0)
+	// the log of the store this device's clients use (sidecar_store_handle.go): api on hosted, as today
+	logClient, err := self.sidecar.storeLogClient()
+	if err != nil {
+		return err
+	}
+	projection, err := logClient.ReadConfigProjection(ctx, 0)
 	bootstrap := self.args.BootstrapFirstOwner && !self.sidecar.Paired()
 	if err != nil && !bootstrap {
 		return err
@@ -744,9 +758,15 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.
 func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha256.Size]byte) (*ConfigClient, error) {
-	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryName, sidecarAuthlogClass)
+	// the log of the store this device's clients use, and that store's own authlog/ (sidecar_store_handle.go)
+	handle := self.sidecar.CurrentStore()
+	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryFor(handle.Ref().Mode, genesisChain), sidecarAuthlogClass)
 	if err != nil {
 		return nil, err
+	}
+	if handle.Ref().Mode != StorageModeHosted && handle.Ref().Mode != "" {
+		// a genesis other than the one recorded is a new store, which the store's listeners hear
+		self.sidecar.SetCurrentStoreGenesis(genesisChain[:])
 	}
 	settings := DefaultConfigClientSettings()
 	if self.settings.ConfigClient != nil {
@@ -759,12 +779,16 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 	// the client's first read waits until the follower holds it, so VerifiedState answers for every base it checks
 	kept := make(chan struct{})
 	defer close(kept)
+	logClient, err := handle.LogClient()
+	if err != nil {
+		return nil, err
+	}
 	clientArgs := &ConfigClientArgs{
 		NetworkId:    networkId,
 		GenesisChain: genesisChain,
 		Projection: &sidecarConfigFollowerProjection{
 			follower:     self,
-			reader:       self.sidecar.sidecarApi,
+			reader:       logClient,
 			genesisChain: genesisChain,
 			kept:         kept,
 		},
@@ -803,14 +827,14 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		settings := DefaultConfigWriterSettings()
 		settings.Clock, settings.Log = self.clock, self.log
 		args := &ConfigWriterArgs{
-			SidecarId: identity.SidecarId, Client: client, Heads: ref, Publisher: self.sidecar.sidecarApi,
+			SidecarId: identity.SidecarId, Client: client, Heads: ref, Publisher: logClient,
 			Settings: settings,
 			Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 				return self.sidecar.Sign(purpose, signedType, body, nil)
 			},
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
-			BridgeBlock: WithBridgeBlock,
+			BridgeBlock: self.sidecar.withBridgeBlock,
 		}
 		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
 			args.BridgeFold = judge.Fold

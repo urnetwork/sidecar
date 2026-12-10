@@ -8,7 +8,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -220,7 +219,7 @@ func (self *tlsCtFixture) identity(label string) (Id, []byte) {
 	self.identities.stateLock.Lock()
 	defer self.identities.stateLock.Unlock()
 	if _, ok := self.identities.keys[sidecarId]; !ok {
-		self.identities.keys[sidecarId] = ed25519.NewKeyFromSeed(seed[:]).Public().(ed25519.PublicKey)
+		self.identities.keys[sidecarId] = testSigningKeyFromSeed(seed[:]).PublicKey()
 		self.identities.pinned[sidecarId] = time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
 	}
 	return sidecarId, seed[:]
@@ -441,7 +440,7 @@ func TestTlsCtWatchATamperedAttestationAlarms(t *testing.T) {
 			_, seed := fixture.identity("an operator")
 			fixture.identities.stateLock.Lock()
 			defer fixture.identities.stateLock.Unlock()
-			fixture.identities.keys[row.SidecarId] = ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+			fixture.identities.keys[row.SidecarId] = testSigningKeyFromSeed(seed).PublicKey()
 		}},
 		{name: "a sidecar verified config never admitted", change: func(fixture *tlsCtFixture, row *TlsCertRecord) {
 			fixture.identities.stateLock.Lock()

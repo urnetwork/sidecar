@@ -1,0 +1,191 @@
+//go:build !ios_extension
+
+// The network's authorization log over a store handle's transport (STORAGE-814 T13; §7.9's routes row; I-7): GET and
+// POST /network/config/projection, POST /network/config/delta and POST /network/config/reseed, with the bodies and
+// answers SidecarApi's routes take and give, and no credential. The store judges the caller by the peer its stream
+// carries; the api jwt and DPoP proof never reach a store a device holds. A refusal is a *SidecarApiError with the
+// body's code, as SidecarApi's are, so the callers' handling of 403, 409 and restore_required is one path for both
+// backends. Every answer is read under ReplyMaxByteCount.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// What NewStorageLogClient takes; nil takes the defaults.
+type StorageLogClientSettings struct {
+	// The largest answer read: a projection page as the log writes it.
+	ReplyMaxByteCount int64
+	// nil is real time.
+	Clock Clock
+}
+
+// The defaults: answers up to 16 MiB, on real time.
+func DefaultStorageLogClientSettings() *StorageLogClientSettings {
+	return &StorageLogClientSettings{ReplyMaxByteCount: 16 * 1024 * 1024}
+}
+
+// The log's client over a transport with no credential.
+type StorageLogClient struct {
+	baseUrl   string
+	transport http.RoundTripper
+	settings  StorageLogClientSettings
+	clock     Clock
+}
+
+var _ ConfigLogClient = (*StorageLogClient)(nil)
+
+// A client of the log at baseUrl (absolute, no trailing slash) over transport.
+func NewStorageLogClient(baseUrl string, transport http.RoundTripper, settings *StorageLogClientSettings) *StorageLogClient {
+	if settings == nil {
+		settings = DefaultStorageLogClientSettings()
+	}
+	return &StorageLogClient{baseUrl: baseUrl, transport: transport, settings: *settings, clock: clockOrReal(settings.Clock)}
+}
+
+// Sends one request with no credential and reads its JSON answer into result.
+func (self *StorageLogClient) send(ctx context.Context, route string, method string, path string, args any, result any) error {
+	var body []byte
+	if args != nil {
+		var err error
+		if body, err = json.Marshal(args); err != nil {
+			return fmt.Errorf("storage log %s: %w", route, ErrSidecarApiArgs)
+		}
+	}
+	request, err := http.NewRequestWithContext(ctx, method, self.baseUrl+path, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("storage log %s: a request that does not build", route)
+	}
+	if args != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := self.transport.RoundTrip(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("storage log %s: %w", route, err)
+	}
+	defer response.Body.Close()
+	reply, more, err := readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
+	if err != nil {
+		return fmt.Errorf("storage log %s: the answer was cut short: %w", route, ErrSidecarApiReply)
+	}
+	if response.StatusCode < 200 || 300 <= response.StatusCode {
+		return newSidecarApiError(route, response, reply, self.clock.Now)
+	}
+	if more {
+		return fmt.Errorf("storage log %s: an answer past %d bytes: %w", route, self.settings.ReplyMaxByteCount, ErrSidecarApiReply)
+	}
+	if result != nil && json.Unmarshal(reply, result) != nil {
+		return fmt.Errorf("storage log %s: %w", route, ErrSidecarApiReply)
+	}
+	return nil
+}
+
+// The pin an answer carries, refused where it is no version and chain value.
+func storageLogPin(route string, reply *sidecarConfigPinReply) (*bridge.AuthPin, error) {
+	if reply == nil || reply.N == 0 || len(reply.Chain) != sha256.Size {
+		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiReply)
+	}
+	return &bridge.AuthPin{Version: reply.N, Chain: reply.Chain}, nil
+}
+
+// GET /network/config/projection?after=.
+func (self *StorageLogClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	route := "GET /network/config/projection"
+	query := url.Values{"after": []string{strconv.FormatUint(after, 10)}}
+	reply := &sidecarConfigProjectionReply{}
+	if err := self.send(ctx, route, http.MethodGet, "/network/config/projection?"+query.Encode(), nil, reply); err != nil {
+		return nil, err
+	}
+	projection := &ConfigProjection{SignedGenesis: reply.Genesis, Entries: reply.Entries, Rows: reply.Rows, More: reply.More}
+	if reply.Tip != nil {
+		tip, err := storageLogPin(route, reply.Tip)
+		if err != nil {
+			return nil, err
+		}
+		projection.Tip = tip
+	}
+	return projection, nil
+}
+
+// POST /network/config/delta.
+func (self *StorageLogClient) PostConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
+	route := "POST /network/config/delta"
+	if len(signed) == 0 {
+		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &sidecarConfigPinReply{}
+	if err := self.send(ctx, route, http.MethodPost, "/network/config/delta", &sidecarConfigDeltaWire{Signed: signed}, reply); err != nil {
+		return nil, err
+	}
+	return storageLogPin(route, reply)
+}
+
+// POST /network/config/projection: 409 is ErrConfigTipMoved and 403 ErrConfigRefused, as SidecarApi's.
+func (self *StorageLogClient) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	route := "POST /network/config/projection"
+	if base == nil || len(base.SignedHeader) == 0 || len(base.Rows) == 0 {
+		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &sidecarConfigPinReply{}
+	err := self.send(ctx, route, http.MethodPost, "/network/config/projection", &sidecarConfigProjectionPublishWire{
+		SignedHeader: base.SignedHeader, Rows: base.Rows, Genesis: base.Genesis, ConfigPushes: base.ConfigPushes,
+	}, reply)
+	if err != nil {
+		apiError := &SidecarApiError{}
+		if errors.As(err, &apiError) {
+			switch apiError.Status {
+			case http.StatusConflict:
+				return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
+			case http.StatusForbidden:
+				return nil, fmt.Errorf("%w: %w", ErrConfigRefused, err)
+			}
+		}
+		return nil, err
+	}
+	return storageLogPin(route, reply)
+}
+
+// ConfigBasePublisher.
+func (self *StorageLogClient) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	return self.PostConfigProjection(ctx, base)
+}
+
+// POST /network/config/reseed.
+func (self *StorageLogClient) PostConfigReseed(ctx context.Context, upload *ConfigReseedUpload) (*ConfigReseedAnswer, error) {
+	route := "POST /network/config/reseed"
+	if upload == nil {
+		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiArgs)
+	}
+	wire := &sidecarConfigReseedWire{
+		Genesis: upload.SignedGenesis, Entries: upload.Entries, Rows: upload.Rows, ConfigPushes: upload.ConfigPushes,
+	}
+	for _, pin := range upload.Pins {
+		wire.Pins = append(wire.Pins, &sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()})
+	}
+	reply := &sidecarConfigReseedReply{}
+	if err := self.send(ctx, route, http.MethodPost, "/network/config/reseed", wire, reply); err != nil {
+		return nil, err
+	}
+	answer := &ConfigReseedAnswer{StoppedAt: reply.StoppedAt, Written: reply.Written}
+	if reply.Tip != nil {
+		tip, err := storageLogPin(route, reply.Tip)
+		if err != nil {
+			return nil, err
+		}
+		answer.Tip = tip
+	}
+	return answer, nil
+}

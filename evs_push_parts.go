@@ -53,7 +53,7 @@ func (self *EvsRepo) sendParts(ctx context.Context, attempt *evsPushAttempt) (*p
 			return nil, err
 		}
 		seal := &protocol.EvsPushRequest{Statement: attempt.built.Statement.Bytes, PartPlaces: places, SlotBodies: attempt.built.SlotBodies}
-		reply, err := self.postPushAs(ctx, attempt.pushId, seal, attempt.scope)
+		reply, err := self.postPushRequest(ctx, attempt.pushId, seal, attempt.scope, attempt.beforeSend)
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) && tries < self.client.settings.PartsMissingRetryCount {
 			continue
 		}
@@ -144,12 +144,13 @@ func (self *EvsRepo) postPart(ctx context.Context, attempt *evsPushAttempt, inde
 		return nil, err
 	}
 	call := &evsCall{
-		route:   "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",
-		method:  http.MethodPost,
-		path:    "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push/" + evsUrlId(attempt.pushId) + "/" + strconv.Itoa(index+1),
-		repoId:  self.repoId,
-		role:    attempt.scope,
-		rawBody: body,
+		route:      "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",
+		method:     http.MethodPost,
+		path:       "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push/" + evsUrlId(attempt.pushId) + "/" + strconv.Itoa(index+1),
+		repoId:     self.repoId,
+		role:       attempt.scope,
+		rawBody:    body,
+		beforeSend: attempt.beforeSend,
 	}
 	reply := &protocol.EvsPushReply{}
 	err = self.client.retryRefusingNothing(ctx, func() error {

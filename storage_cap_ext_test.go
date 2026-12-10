@@ -272,7 +272,7 @@ func TestStorageCapReachesEvsGate(t *testing.T) {
 	if refusal == nil || refusal.LimitKey != sidecar.QuotaLimitKeyStoreCap || refusal.Upgrade || refusal.RetryAfterMs != 0 {
 		t.Fatalf("a 1-byte push at the cap: %+v", refusal)
 	}
-	if gate.CheckUpload(network, false) == nil {
+	if gate.CheckUpload(network, false, false) == nil {
 		t.Fatal("a segment upload at the cap passed")
 	}
 	for _, flag := range []protocol.EvsPushFlag{

@@ -207,7 +207,7 @@ type testRecordBodyWorld struct {
 }
 
 func newTestRecordBodyWorld() *testRecordBodyWorld {
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, ed25519.SeedSize))
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, bridge.SigningSeedByteCount))
 	writerId := Id(bytes.Repeat([]byte{0x11}, 16))
 	return &testRecordBodyWorld{
 		writerId: writerId,

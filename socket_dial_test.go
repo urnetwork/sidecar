@@ -245,6 +245,8 @@ type testDialFixture struct {
 	dialer      *socketDialer
 	nameToken   []byte
 	ticketCount int
+	// storeFindTicket marks its tickets direct-only, as a spent network's Find does (QD-1573)
+	storeDirectOnly bool
 }
 
 const testDialName = "db/primary"
@@ -683,6 +685,7 @@ func (self *testDialFixture) storeFindTicket(t testing.TB, listener *testDialLis
 		DialerNetworkId:  testRegistrarNetworkId.Bytes(),
 		IssueTimeMillis:  1,
 		ExpireTimeMillis: 30_001,
+		DirectOnly:       self.storeDirectOnly,
 	}
 	signedTicket, err := SignSocketTicket(testAdmissionKeyId, testAdmissionKey, ticket)
 	if err != nil {
@@ -814,6 +817,48 @@ func TestStorageDialChecksTheHolderBeforeOpen(t *testing.T) {
 	holder := connect.Id(testSocketId("holder"))
 	if err := checkSocketFindArgs(&SocketFindArgs{Name: "smtp/25/mx", NetworkId: (*connect.Id)(&testRegistrarNetworkId), Holder: &holder}); !errors.Is(err, errSocketFindInvalid) {
 		t.Errorf("a holder off evs/store: %v", err)
+	}
+}
+
+// A spent network's evs/store ticket, marked direct-only (§20.6; QD-1573), goes on a direct path alone, and no stream
+// here is held to one: the dialer refuses it before its Hello, so nothing is verified or opened, and the Dial ends at
+// once with quota after its one Find. Once the network reopens, the same holder's unmarked ticket opens.
+func TestStorageDialRefusesADirectOnlyTicket(t *testing.T) {
+	storeGenesis := bytes.Repeat([]byte{0x5a}, 32)
+	for _, directOnly := range []bool{true, false} {
+		listener := newTestDialListener("holder")
+		fixture := newTestDialFixture(t, listener)
+		fixture.policy.listen = map[Id]bool{}
+		fixture.storeDirectOnly = directOnly
+		finds := 0
+		fixture.dialer.find = newSocketFindClient(func(ctx context.Context, args *SocketFindArgs) (*SocketFindResult, error) {
+			finds += 1
+			return &SocketFindResult{Primary: fixture.storeFindTicket(t, listener, SocketStoreAppModeIsland, storeGenesis)}, nil
+		})
+		fixture.dialer.storeHolder = &StorageHolder{SidecarId: listener.signer.sidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: storeGenesis}
+		storeOpen, err := storeOpenEarlyData(protocol.StoreOpenKind_STORE_OPEN_HTTP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.dialer.storeOpen = storeOpen
+		conn, err := fixture.dialer.dial(context.Background(), &SocketAddress{Name: SocketStoreName}, nil, false)
+		fixture.opener.stateLock.Lock()
+		verified, opened := len(fixture.opener.verified), len(fixture.opener.opened)
+		fixture.opener.stateLock.Unlock()
+		if !directOnly {
+			if err != nil || verified != 1 || opened != 1 {
+				t.Fatalf("an unmarked ticket: %v, %d verified, %d opened", err, verified, opened)
+			}
+			conn.Close()
+			continue
+		}
+		var codeErr *SocketCodeError
+		if !errors.As(err, &codeErr) || !errors.Is(err, ErrSocketQuota) {
+			t.Fatalf("a direct-only ticket: %v", err)
+		}
+		if finds != 1 || verified != 0 || opened != 0 {
+			t.Fatalf("a direct-only ticket: %d finds, %d verified, %d opened", finds, verified, opened)
+		}
 	}
 }
 

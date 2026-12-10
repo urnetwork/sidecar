@@ -8,7 +8,6 @@ package computeservice
 // compute_budget_raise_t3_test.go. The gate refusing a caller whose verified state is not loaded is the engine's.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -30,13 +29,13 @@ import (
 type testBudgetRaiseDevice struct {
 	sidecarId sidecar.Id
 	memberId  sidecar.Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 }
 
 func newTestBudgetRaiseDevice(label string, memberId sidecar.Id) testBudgetRaiseDevice {
 	seed := sha256.Sum256([]byte("budget raise test " + label))
 	id := sha256.Sum256([]byte("budget raise test id " + label))
-	return testBudgetRaiseDevice{sidecarId: sidecar.Id(id[:16]), memberId: memberId, key: ed25519.NewKeyFromSeed(seed[:])}
+	return testBudgetRaiseDevice{sidecarId: sidecar.Id(id[:16]), memberId: memberId, key: testBudgetRaiseSigningKey(seed[:])}
 }
 
 // A spend state of fixed facts: the devices it admits, each approval-capable for its member, and one rule whose
@@ -65,7 +64,7 @@ func (self *testBudgetRaiseState) Forked() bool {
 func (self *testBudgetRaiseState) IdentityKey(sidecarId sidecar.Id) []byte {
 	for _, device := range self.devices {
 		if device.sidecarId == sidecarId {
-			return device.key.Public().(ed25519.PublicKey)
+			return device.key.PublicKey()
 		}
 	}
 	return nil
@@ -179,7 +178,7 @@ func (self *testBudgetRaiseWorld) decision(t testing.TB, action *sidecar.StoredC
 	signed, err := proto.Marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bodyBytes)),
+		Signature: signer.key.Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bodyBytes),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	})
 	if err != nil {
@@ -401,4 +400,13 @@ func TestBudgetRaiseGateNeedsTheVerifiedState(t *testing.T) {
 	if computeRouteHandlers[ComputeRouteBudgetRaise] == nil {
 		t.Error("the route's handler is not registered")
 	}
+}
+
+// The device's identity key from its seed, through the signing seam.
+func testBudgetRaiseSigningKey(seed []byte) *bridge.SigningSeamKey {
+	key, err := bridge.SigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
 }
