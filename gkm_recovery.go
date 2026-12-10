@@ -304,19 +304,17 @@ func (self *GkmGroupClient) verifyRecoveryGroupForm(ctx context.Context, state G
 	if err != nil {
 		return nil, err
 	}
-	rotate := first.Rotate
-	if !bytes.Equal(rotate.GetRepoId(), repoId.Bytes()) {
-		return nil, fmt.Errorf("%w: a creation GroupForm disagrees with gen/1", ErrGkmAuthentication)
-	}
-	_, firstVerdict, err := gkmJudgedView(state, rotate.GetAuth())
+	firstVerdict, err := CheckRotation(state, &GkmRotationCheckArgs{
+		RepoId: repoId, Generation: first, DropKeyLifetime: self.settings.DropKeyLifetime, Now: self.clock.Now(),
+	})
 	if err != nil {
 		return nil, err
 	}
 	if firstVerdict.Refused {
-		return nil, fmt.Errorf("%w: gen/1's authorization pin: %s", ErrGkmAuthentication, firstVerdict.Detail)
+		return nil, fmt.Errorf("%w: gen/1: %s", ErrGkmAuthentication, firstVerdict.Detail)
 	}
 	if form.auth == nil {
-		form.auth = rotate.GetAuth()
+		form.auth = first.Rotate.GetAuth()
 	}
 	verdict, err := gkmJudgeFormSigner(state, repoId, form)
 	if err != nil {
