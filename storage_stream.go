@@ -199,7 +199,7 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 		cancel()
 	}()
 	for {
-		frame, err := stream.Next(ctx)
+		frame, err := stream.next(ctx)
 		if err != nil {
 			return err
 		}
@@ -209,6 +209,9 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 		}
 		if err := writeStorageHintFrame(conn, message); err != nil {
 			return err
+		}
+		if frame.Reset.GetComplete() {
+			stream.markResetDelivered()
 		}
 	}
 }
@@ -222,7 +225,10 @@ func writeStorageHintFrame(writer io.Writer, message proto.Message) error {
 	frame := make([]byte, 4+len(body))
 	binary.BigEndian.PutUint32(frame, uint32(len(body)))
 	copy(frame[4:], body)
-	_, err = writer.Write(frame)
+	written, err := writer.Write(frame)
+	if err == nil && written != len(frame) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

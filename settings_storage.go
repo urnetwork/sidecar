@@ -79,6 +79,22 @@ type SidecarStorageHintsSettings struct {
 	TableMaxByteCount int64
 	// 64 KiB: the largest hints frame a device reads from its holder, far past a reset part's 48 versions.
 	FrameMaxByteCount int
+	// 1 s: how long a holder's batch of wakes waits from its first, so a burst of pushes is one POST /sidecar/hint
+	// (D-PROTO-24; storage_backend_wake.go).
+	WakeBatchInterval time.Duration
+	// 64: the items one POST /sidecar/hint carries, D-PROTO-24's most; a larger value sends 64.
+	WakeItemMaxCount int
+	// 4,096: the (repo, sidecar) wakes a holder keeps to ask api for, the newest version of each; past it a new one is
+	// dropped, which its subscriber's next wake or resync covers.
+	WakePendingMaxCount int
+	// 30 s: how long a holder waits after a POST /sidecar/hint that failed other than by 429.
+	WakeRetryInterval time.Duration
+	// 1 s: how long it waits after a 429 that named no retry_after_ms.
+	WakeRateLimitInterval time.Duration
+	// 4,096: the clients whose sidecar a holder remembers, from their requests and their hints streams, so it can ask
+	// api for one whose stream is closed; past it the one named longest ago is forgotten, and is not woken until it
+	// reaches the store again.
+	WakeTargetMaxCount int
 }
 
 // The hints' defaults (§6.8; D-CORE-24).
@@ -91,6 +107,13 @@ func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
 		ClientStreamMaxCount: 2,
 		TableMaxByteCount:    8 * 1024 * 1024,
 		FrameMaxByteCount:    64 * 1024,
+
+		WakeBatchInterval:     1 * time.Second,
+		WakeItemMaxCount:      64,
+		WakePendingMaxCount:   4096,
+		WakeRetryInterval:     30 * time.Second,
+		WakeRateLimitInterval: 1 * time.Second,
+		WakeTargetMaxCount:    4096,
 	}
 }
 
@@ -174,11 +197,13 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 }
 
 // An app host's and a browser's values (D-CORE-24): a 2 GiB cache and 4 MiB of in-process state, a held store's
-// hints table 512 KiB of it.
+// hints table 512 KiB of it, and its wakes through api 512 waiting and 512 clients' sidecars kept, some 100 KiB.
 func ApplyAppHostStorageSettings(settings *SidecarStorageSettings) {
 	settings.CacheByteCount = 2 * 1024 * 1024 * 1024
 	settings.MemoryByteCount = 4 * 1024 * 1024
 	if settings.Hints != nil {
 		settings.Hints.TableMaxByteCount = 512 * 1024
+		settings.Hints.WakePendingMaxCount = 512
+		settings.Hints.WakeTargetMaxCount = 512
 	}
 }
