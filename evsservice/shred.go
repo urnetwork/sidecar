@@ -460,7 +460,7 @@ func (self *evsShredRun) holdsAtDelete(ctx context.Context) error {
 // segment cluster objects.
 func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	repoKey := sidecar.EvsKeyId(self.repoId) + "/"
-	for _, prefix := range []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix} {
+	for _, prefix := range []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, mergeWitnessUpdatePrefix} {
 		if err := self.deletePrefix(ctx, self.cluster, prefix+repoKey); err != nil {
 			return err
 		}

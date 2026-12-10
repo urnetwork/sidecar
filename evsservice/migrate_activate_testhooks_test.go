@@ -3,6 +3,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"net/http"
 	"testing"
 
@@ -56,5 +57,33 @@ func TestMigrateSealRechecksTheBoundaryOnResume(t *testing.T) {
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 2)
 	if recorder := world.activate(); recorder.Code != http.StatusOK {
 		t.Fatalf("activate after refiling: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+}
+
+// Another replica can finish a paused witness write before it opens the repo. The first replica still has only
+// the original ETag, which has already settled.
+func TestMigrateActivationSettlesAPausedWitnessReplacement(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	world.check.authLog.Retain(current.Pin().GetVersion())
+	replacement := world.fileBoundary(world.genesis[:])
+	reached := atBarrierOnce(t, BarrierMigrateWitnessPutBefore, barrierRefKey(repoId, refId), func() {
+		if len(world.repoObject().GetMigrationWitnessUpdate()) == 0 {
+			t.Fatal("the replacement has no durable reservation")
+		}
+		if recorder := world.activate(); recorder.Code != http.StatusOK {
+			t.Fatalf("activate during a paused replacement: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+		}
+	})
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: replacement}), 1)
+	if *reached != 1 || world.repoObject().GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatal("the paused replacement did not settle before activation")
+	}
+	read := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
+	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), replacement) {
+		t.Fatal("the ref lost the settled witness")
 	}
 }

@@ -261,6 +261,8 @@ const (
 	// <repo>:<ref>, after the route read the head the statement names.
 	BarrierReseedStatementPutBefore = "evs.reseed.statement_put.before"
 	BarrierReseedStatementPutAfter  = "evs.reseed.statement_put.after"
+	// A cross-log witness replacement after its repo/ reservation, keyed by <repo>:<ref>.
+	BarrierMigrateWitnessPutBefore = "evs.migrate.witness_put.before"
 	// Around a part call's EVS_BATCH_RESEED record of a re-seeded push in parts (QD-818, QD-836), keyed by <repo>:<ref>,
 	// after its 5a read of the head: a call held here writes a record no seal names yet, and a seal of the push that
 	// commits meanwhile leaves it for evacuation.

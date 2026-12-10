@@ -119,6 +119,30 @@ func TestMigrateMergeTakesSourceOnlyHistoryAndRequiresItsBoundary(t *testing.T) 
 	world.requireCommitted(world.push(next), 2)
 }
 
+func TestMigrateMergeRefreshesPrunedWitnessWhileHidden(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	original := world.fileBoundary(world.genesis[:])
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: original}), 1)
+	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	world.check.authLog.Retain(current.Pin().GetVersion())
+	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: original}), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	replacement := world.fileBoundary(world.genesis[:])
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: replacement}), 1)
+	if recorder := world.activate(); recorder.Code != http.StatusOK {
+		t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}),
+		http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+	read := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
+	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), replacement) {
+		t.Fatal("the active ref did not serve the refreshed witness")
+	}
+}
+
 func TestMigrateMergePlacementBindsTheSourceGenesis(t *testing.T) {
 	fixture := newEvsFixture(t)
 	repoId, admin := testId("cross-log repo"), testId("cross-log admin")

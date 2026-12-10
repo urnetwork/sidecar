@@ -213,6 +213,12 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 	}
 	request.Note("migrate_moved")
 	request.NoteRefIds(boundary.RefId)
-	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed,
-		repo.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED)
+	var merge *mergeWitnessOffer
+	if sidecar.EvsRepoMergeArrival(repo.GetState()) {
+		if !self.finishMergeWitnessUpdate(request, repo) {
+			return
+		}
+		merge = &mergeWitnessOffer{arrival: repo, view: view}
+	}
+	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed, merge)
 }

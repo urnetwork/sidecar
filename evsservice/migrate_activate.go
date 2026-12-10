@@ -15,6 +15,9 @@ import (
 // every replay that read the old repo/ state. After this pass the only way to open the repo is an exact boundary
 // for every nonempty head (QD-1555).
 func (self *EvsEngine) serveActivateMerge(request *EvsRequest, arrival *protocol.EvsRepoObject) {
+	if !self.finishMergeWitnessUpdate(request, arrival) {
+		return
+	}
 	groupReady, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount)
 	if !self.answerTransition(request, err) {
 		return
@@ -24,36 +27,46 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest, arrival *protocol
 		return
 	}
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
-		if !self.verifyMergeHeads(request, arrival, false) || !self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED) {
+		if !self.verifyMergeHeads(request, arrival, false) {
+			return
+		}
+		arrival = self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED)
+		if arrival == nil {
+			return
+		}
+		if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			request.Reply(nil)
 			return
 		}
 	}
-	if self.verifyMergeHeads(request, arrival, true) && self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_ACTIVE) {
+	if self.verifyMergeHeads(request, arrival, true) && self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_ACTIVE) != nil {
 		request.Reply(nil)
 	}
 }
 
 // Advances exactly this arrival. A concurrent successful activation has already performed the fenced check.
-func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protocol.EvsRepoObject, to protocol.EvsRepoState) bool {
+func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protocol.EvsRepoObject, to protocol.EvsRepoState) *protocol.EvsRepoObject {
 	raw, err := sidecar.MarshalEvsRepoObject(arrival)
 	if !self.answerTransition(request, err) {
-		return false
+		return nil
 	}
 	grant, ok := self.admitOne(request, WriteOperationOverwrite, int64(len(raw)))
 	if !ok {
-		return false
+		return nil
 	}
 	defer grant.Close()
-	_, err = transitionRepo(grant.Context(), request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
+	read, err := transitionRepo(grant.Context(), request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
 		func(ctx context.Context, objectByteCount int) context.Context { return ctx }, func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 			held := read.Object
 			state := held.GetState()
 			if state == protocol.EvsRepoState_EVS_REPO_ACTIVE {
 				return nil, nil
 			}
-			if !sidecar.EvsRepoMergeArrival(state) || !bytes.Equal(held.GetMigrationId(), arrival.GetMigrationId()) ||
-				!bytes.Equal(held.GetMigrationSourceGenesis(), arrival.GetMigrationSourceGenesis()) {
+			if !sameMergeArrival(held, arrival) {
 				return nil, repoStateRefusal(held)
+			}
+			if len(held.GetMigrationWitnessUpdate()) != 0 {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "a cross-log witness replacement is pending")
 			}
 			if state == to {
 				return nil, nil
@@ -67,7 +80,10 @@ func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protoco
 			}
 			return next, nil
 		})
-	return self.answerTransition(request, err)
+	if !self.answerTransition(request, err) {
+		return nil
+	}
+	return read.Object
 }
 
 // The scan includes placeholders: a first-version writer can still hold a prior head of version zero.

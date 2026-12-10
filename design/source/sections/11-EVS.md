@@ -3373,7 +3373,11 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           serves it with the head as it serves an EvsReseed; readers take the history at or below it as the driver
           verified it in the source, checking its chain and the refs-table rules no right excuses but judging no pin,
           as for a statement pinned before their retained window (11.9's judged row), the group's forms and
-          generations likewise (§10.9), and judge every later push in the destination's log; `ur evs log` marks the
+          generations likewise (§10.9), and judge every later push in the destination's log; if the witness's
+          destination pin is pruned before activation, the driver verifies the source's stopped head again and files
+          a witness of that same head at a retained destination pin. Only the hidden arrival can replace it. The
+          replacement's signed bytes are staged by SHA-256 and its prior ETag is reserved in repo/ until settled,
+          so activation and retry cannot change an active repo's witness. `ur evs log` marks the
           boundary as moved from that store; a merged record-class singleton, a member's vault, takes its source's
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault

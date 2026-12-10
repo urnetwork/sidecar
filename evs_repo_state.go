@@ -57,6 +57,9 @@ const EvsRepoObjectKeyPrefix = "repo/"
 // §11.8's bound on repo/'s bytes.
 const EvsRepoObjectMaxByteCount = 4 * 1024
 
+// EvsMergeWitnessEtagMaxByteCount bounds the previous witness ETag held by a cross-log arrival.
+const EvsMergeWitnessEtagMaxByteCount = 256
+
 var (
 	// No repo/ object: a placed repo whose create has not written it yet, or a key never created.
 	ErrEvsRepoNotFound = errors.New("evs repo not found")
@@ -129,8 +132,13 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 			len(object.GetDeletionId()) != 0 || len(object.GetStateSigner()) != 0 {
 			return nil, fmt.Errorf("%w: an invalid cross-log arrival", ErrEvsRepoInvalid)
 		}
-	} else if len(object.GetMigrationSourceGenesis()) != 0 {
-		return nil, fmt.Errorf("%w: a source Genesis outside a cross-log arrival", ErrEvsRepoInvalid)
+		const updatePrefixByteCount = len(Id{}) + sha256.Size
+		updateSize := len(object.GetMigrationWitnessUpdate())
+		if updateSize != 0 && (updateSize <= updatePrefixByteCount || updateSize > updatePrefixByteCount+EvsMergeWitnessEtagMaxByteCount) {
+			return nil, fmt.Errorf("%w: an invalid cross-log witness update", ErrEvsRepoInvalid)
+		}
+	} else if len(object.GetMigrationSourceGenesis()) != 0 || len(object.GetMigrationWitnessUpdate()) != 0 {
+		return nil, fmt.Errorf("%w: merge metadata outside a cross-log arrival", ErrEvsRepoInvalid)
 	}
 	return object, nil
 }
@@ -209,7 +217,14 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) {
 			return refuse("a write in %s changing its deletion or migration", to)
 		}
+		heldUpdate, nextUpdate := prior.GetMigrationWitnessUpdate(), next.GetMigrationWitnessUpdate()
+		if len(heldUpdate) != 0 && len(nextUpdate) != 0 && !bytes.Equal(heldUpdate, nextUpdate) {
+			return refuse("an unsettled cross-log witness update")
+		}
 		return nil
+	}
+	if len(prior.GetMigrationWitnessUpdate()) != 0 || len(next.GetMigrationWitnessUpdate()) != 0 {
+		return refuse("a state change during a cross-log witness update")
 	}
 	if err := deletionFields(); err != nil {
 		return err

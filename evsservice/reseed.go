@@ -1208,12 +1208,12 @@ func (self *EvsEngine) serveReseedStatement(request *EvsRequest, body *protocol.
 		request.Refuse(newEvsCheckRefusal(EvsCheckReasonSignature, "a reseed's signature").Reply(sidecar.Id{}))
 		return
 	}
-	self.fileReseedStatement(request, statement.RefId, statement.Version, statement.Chain, statement.Bytes, false)
+	self.fileReseedStatement(request, statement.RefId, statement.Version, statement.Chain, statement.Bytes, nil)
 }
 
 // Files the verified statement over the head it names. A sealed cross-log arrival can advance its boundary to a
 // later in-flight commit that won before fencing. A destination-authored head can never be replaced this way.
-func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte, signed []byte, sealed bool) {
+func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte, signed []byte, merge *mergeWitnessOffer) {
 	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
 	if err != nil {
 		request.Unavailable(nil)
@@ -1265,15 +1265,32 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 		}
 		if sidecar.EvsSignedIsMoved(stored) {
 			held, offered, same := movedWitnessesOfOneRef(stored, signed)
-			if same && held.GetVersion() == offered.GetVersion() && bytes.Equal(held.GetChain(), offered.GetChain()) {
-				// A retry can sign at a newer position, or use a different signature of the same body.
-				request.Reply(&protocol.EvsPushReply{Version: version})
-				return
-			}
-			if !same || !sealed || head.Head.GetAuth() != nil || held.GetVersion() >= offered.GetVersion() {
+			switch {
+			case same && held.GetVersion() == offered.GetVersion() && bytes.Equal(held.GetChain(), offered.GetChain()):
+				if merge == nil {
+					request.Reply(&protocol.EvsPushReply{Version: version})
+					return
+				}
+				if _, err := sidecar.VerifyEvsMoved(merge.view, stored, request.RepoId, refId); err == nil {
+					// Preserve a valid witness even when the retry offers a new pin or signature.
+					request.Reply(&protocol.EvsPushReply{Version: version})
+					return
+				} else if !errors.Is(err, sidecar.ErrGkmAuthNotRetained) || held.GetAuth() == nil ||
+					offered.GetAuth().GetVersion() <= held.GetAuth().GetVersion() {
+					request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+					return
+				}
+			case !same || merge == nil || merge.arrival.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED ||
+				head.Head.GetAuth() != nil || held.GetVersion() >= offered.GetVersion():
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 				return
 			}
+		}
+		if merge != nil {
+			if !self.replaceMergeWitness(request, merge.arrival, refId, object.Etag, signed) {
+				return
+			}
+			continue
 		}
 		// an earlier statement of the ref: the one naming the head evs serves now replaces it, since a reader accepts
 		// only that one
