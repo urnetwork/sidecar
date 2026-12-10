@@ -382,7 +382,7 @@ func NewConfigLog(settings *ConfigLogSettings, signedGenesis []byte) (*ConfigLog
 	return self, nil
 }
 
-// Parses and checks a Signed Genesis: its type, its ids' sizes and its signature under the key it names.
+// Checks a Signed Genesis's fields, owner identity signer and signature under the key the body names.
 func configParseGenesis(signedGenesis []byte) (*bridge.Genesis, error) {
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(signedGenesis, signed); err != nil {
@@ -397,6 +397,9 @@ func configParseGenesis(signedGenesis []byte) (*bridge.Genesis, error) {
 		len(genesis.GetOwnerMemberId()) != len(Id{}) || len(genesis.GetOwnerSidecarId()) != len(Id{}) ||
 		!configIdentityKeyValid(genesis.GetOwnerIdentityPublicKey(), "") {
 		return nil, fmt.Errorf("%w: genesis fields", ErrConfigEntryMalformed)
+	}
+	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 {
+		return nil, fmt.Errorf("%w: genesis identity signer", ErrConfigEntryMalformed)
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS,
 		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {

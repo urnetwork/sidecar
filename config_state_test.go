@@ -490,6 +490,36 @@ func TestConfigStateAtGenesisHasItsOwnerAsTheOneWriter(t *testing.T) {
 	}
 }
 
+// A first-use anchor comes only from a Genesis whose envelope names the identity signer the body names.
+func TestConfigGenesisRequiresItsOwnerAsIdentitySigner(t *testing.T) {
+	net := newTestConfigNet(t)
+	if log, err := NewConfigLog(testConfigLogSettings(), net.signedGenesis); err != nil || log == nil {
+		t.Fatalf("the owner's Genesis: %v", err)
+	}
+	for _, test := range []struct {
+		name     string
+		signerId []byte
+		keyId    []byte
+	}{
+		{name: "missing signer id"},
+		{name: "another signer id", signerId: testConfigId("another genesis signer").Bytes()},
+		{name: "a key id", signerId: net.owner.sidecarId.Bytes(), keyId: make([]byte, bridge.SigningKeyHashSize)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var signed bridge.Signed
+			if err := proto.Unmarshal(net.signedGenesis, &signed); err != nil {
+				t.Fatal(err)
+			}
+			signed.SignerId = test.signerId
+			signed.KeyId = test.keyId
+			encoded := testConfigMarshal(t, &signed)
+			if log, err := NewConfigLog(testConfigLogSettings(), encoded); !errors.Is(err, ErrConfigEntryMalformed) || log != nil {
+				t.Fatalf("first use with the changed Genesis envelope returned a log %t and error %v", log != nil, err)
+			}
+		})
+	}
+}
+
 // Base 1's rows are S(1): its owner an Owner, its device a config writer, k = 1, and its pin A_1 by §7.9's formula.
 func TestConfigStateAtBaseOneHoldsItsRows(t *testing.T) {
 	net := newTestConfigNet(t)
