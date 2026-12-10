@@ -136,7 +136,7 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 	if err != nil {
 		return nil, err
 	}
-	posture, decision := NewPosture(store, settings.PostureSettings)
+	posture, decision := newPosture(store, settings.PostureSettings, settings)
 	cancelCtx, cancel := context.WithCancel(ctx)
 	reject := NewBridgeRejectClient(nil, settings)
 	self := &Bridge{

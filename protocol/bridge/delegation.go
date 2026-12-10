@@ -19,12 +19,14 @@
 // comes from what the verifier established itself, passed in WindowDelegationCheck.
 //
 // A share link's delegation (§17.9's share signers; DESIGN-DETAILS 12.2.8) is the third shape: signer_id is the
-// share_id, 16 bytes, and key_id the SHA-256 of the ShareSigner's key, which its share_cert certifies. Its signing key
-// rides its own body, so this one path reads the body before the signature: the body names the share, the check's
-// Share answers that share's pinned ShareKey and ratchet, VerifyShareCert holds the cert to them, and only then is the
-// delegation verified under the cert's signer key. A share delegation names no subject the host can check: the host
-// verifies that a current reader of the accepting network's config signed, never which (§17.12). A check with no
-// Share admits none.
+// share_id, 16 bytes, and key_id the SigningKeyHash of the ShareSigner's key, which its share_cert certifies. A
+// ShareSigner is a double signing key (§6.9, owner decision 821; share_cert.go), so its delegation's signature is
+// Ed25519 and ML-DSA-65 together, both of which must verify, and its Signed carries the 1,984-byte key in public_key,
+// which must be the certified one. Its signing key rides its own body, so this one path reads the body before the
+// signature: the body names the share, the check's Share answers that share's ShareKey hash and ratchet,
+// VerifyShareCert holds the cert to them, and only then is the delegation verified under the cert's signer key. A
+// share delegation names no subject the host can check: the host verifies that a current reader of the accepting
+// network's config signed, never which (§17.12). A check with no Share admits none.
 //
 // Errors name the check that failed, never a value (I-13). Package-level functions are safe for concurrent use.
 
@@ -106,7 +108,7 @@ type WindowDelegationCheck struct {
 	// answers the key the delegation carries in Signed.public_key once its SigningKeyHash is that hash. Nil admits no
 	// forwarding key. Called at most once, before the signature is checked.
 	ForwardingKey func(delegationId []byte) (sidecarId []byte, publicKey []byte, ok bool)
-	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey hash and its ratchet,
+	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey hash and ratchet,
 	// and false for a share the verifier's state did not compile. Nil admits no share. Called at most once, before
 	// any signature is checked.
 	Share func(shareId []byte) (share *WindowDelegationShare, ok bool)
@@ -116,7 +118,7 @@ type WindowDelegationCheck struct {
 
 // What a host holds of a share it serves, for a share link's delegation (§17.9's admit row).
 type WindowDelegationShare struct {
-	// The pinned ShareKey's hash. The signed ShareCert carries the key.
+	// The pinned ShareKey hash (ShareCertCheck.ShareKeySha256).
 	ShareKeySha256 []byte
 	// The newest generation this host verified and kept for the share; 0 before any.
 	Generation uint64
@@ -276,13 +278,17 @@ func windowDelegationMatches(delegation *WindowDelegation, check *WindowDelegati
 
 // §17.9's admit row for a share link's delegation (the file's comment): signed is a Signed of type 0x1908 whose
 // signer_id is 16 bytes and whose key_id is set. Its body is read first, for the share and the cert alone; nothing of
-// it is believed until the cert verifies under the pinned ShareKey and the delegation under the cert's signer key.
+// it is believed until the cert verifies under the pinned ShareKey and the delegation under the cert's signer key, each
+// a double signature.
 func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (*WindowDelegationAdmission, error) {
 	if check.Share == nil {
 		return nil, fmt.Errorf("%w: no share is admitted here", ErrWindowDelegationShare)
 	}
 	if len(signed.GetKeyId()) != windowDelegationDigestByteCount {
 		return nil, fmt.Errorf("%w: a share signer with a key_id of %d bytes", ErrWindowDelegationMalformed, len(signed.GetKeyId()))
+	}
+	if signed.GetWebauthn() != nil {
+		return nil, fmt.Errorf("window delegation: %w", ErrSignedEvidence)
 	}
 	delegation := &WindowDelegation{}
 	if err := proto.Unmarshal(signed.GetBody(), delegation); err != nil {
@@ -305,10 +311,12 @@ func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (
 	if err != nil {
 		return nil, fmt.Errorf("window delegation: %w", err)
 	}
-	if keyDigest := SigningPublicKeyHash(cert.GetSignerPublicKey()); !bytes.Equal(signed.GetKeyId(), keyDigest[:]) {
+	if keyHash := SigningKeyHash(cert.GetSignerPublicKey()); !bytes.Equal(signed.GetKeyId(), keyHash[:]) {
 		return nil, fmt.Errorf("%w: a key_id that is not the certified signer's", ErrWindowDelegationSigner)
 	}
-	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, SignedKeyAlgSigning, cert.GetSignerPublicKey()); err != nil {
+	// both halves, under the key the cert certifies: the key the delegation carries is held to it, never used in its
+	// place
+	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, SignedKeyAlgDouble, cert.GetSignerPublicKey()); err != nil {
 		return nil, fmt.Errorf("window delegation: %w", err)
 	}
 	if len(delegation.GetSubjectSidecarId()) != windowDelegationIdByteCount {

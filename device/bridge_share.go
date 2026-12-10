@@ -312,6 +312,7 @@ func (self *BridgeEgressPolicy) verifySharePrincipal(
 		return nil
 	}
 	now := self.clock.Now()
+	var verifiedShareKeySha256 []byte
 	self.principalVerifiedCount.Add(1)
 	admission, err := bridge.VerifyWindowDelegationAdmission(delegationBytes, &bridge.WindowDelegationCheck{
 		NetworkId:             sealedNetwork[:],
@@ -331,6 +332,7 @@ func (self *BridgeEgressPolicy) verifySharePrincipal(
 			if share == nil || !share.admits(now) || share.acceptingNetworkId != sealedNetwork {
 				return nil, false
 			}
+			verifiedShareKeySha256 = share.keySha256
 			generation, _ := ratchet.ShareCertGeneration(shareId)
 			return &bridge.WindowDelegationShare{
 				ShareKeySha256: share.keySha256,
@@ -347,7 +349,11 @@ func (self *BridgeEgressPolicy) verifySharePrincipal(
 	shareId := connect.Id(delegation.GetShareId())
 	// committed before the contract is admitted: a kill between leaves the ratchet raised or the contract refused
 	testHookBarrier("bridge_principal.share_ratchet.before", shareId.String())
-	err = ratchet.RaiseShareCert(shareId[:], cert.GetConfigGeneration(), admission.ShareCertSigned)
+	if posture, ok := ratchet.(*Posture); ok {
+		err = posture.raiseShareCertForPin(shareId[:], verifiedShareKeySha256, cert.GetConfigGeneration(), admission.ShareCertSigned)
+	} else {
+		err = ratchet.RaiseShareCert(shareId[:], cert.GetConfigGeneration(), admission.ShareCertSigned)
+	}
 	testHookBarrier("bridge_principal.share_ratchet.after", shareId.String())
 	if err != nil {
 		self.shareRatchetRefusedCount.Add(1)
