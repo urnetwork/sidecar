@@ -97,6 +97,7 @@ type testBridgeSink struct {
 	installed    *bridge.BridgeState
 	refusedReach []Id
 	pendingReach bool
+	reachVersion uint64
 	// what SetState answers in place of taking a state, as a posture refuses one it cannot verify; nil takes it
 	refusal error
 }
@@ -145,11 +146,18 @@ func (self *testBridgeSink) SetState(state *bridge.BridgeState, log *BridgeState
 }
 
 // The test's device role can hold a reach refusal independently of its accepted state.
-func (self *testBridgeSink) SetLocalReachRefusals(sidecars []Id, pending bool) {
+func (self *testBridgeSink) SetLocalReachRefusals(version uint64, sidecars []Id, pending bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.reachVersion >= version {
+		return
+	}
+	self.reachVersion = version
 	self.refusedReach = slices.Clone(sidecars)
 	self.pendingReach = pending
+	if len(sidecars) != 0 || pending {
+		self.events.add(fmt.Sprintf("live reach limits %v pending %v", sidecars, pending))
+	}
 }
 
 // Checks the last accepted rules and the independent local refusal the device role applies to them.
@@ -375,7 +383,7 @@ func newTestBridgePairedSource(peers ...testConfigDevice) *testBridgePairedSourc
 }
 
 // The source's current storage mode.
-func (self *testBridgePairedSource) StorageMode() StorageMode {
+func (self *testBridgePairedSource) PairedBridgeStorageMode() StorageMode {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.mode
@@ -465,7 +473,7 @@ func (self *testBridgePairedSource) setMode(mode StorageMode) {
 
 // Notifies the daemon's subscribers of the source's current storage mode.
 func (self *testBridgePairedSource) storageChanged() {
-	event := SidecarEvent{Kind: SidecarEventStorage, Storage: &SidecarStorageState{Mode: string(self.StorageMode())}}
+	event := SidecarEvent{Kind: SidecarEventStorage, Storage: &SidecarStorageState{Mode: string(self.PairedBridgeStorageMode())}}
 	for _, callback := range self.callbacks.Get() {
 		callback(event)
 	}
@@ -563,6 +571,8 @@ func TestBridgePairedRefreshWithdrawsFailedAnswer(t *testing.T) {
 	firstAnswer := testBridgePairedAnswer(t, world.net.networkId, first.sidecarId, 0, "192.0.2.0/24")
 	secondAnswer := testBridgePairedAnswer(t, world.net.networkId, second.sidecarId, 0, "198.51.100.0/24")
 	paired := newTestBridgePairedSource(first, second)
+	heads := &testBridgePairedHeadReader{ConfigHeadReader: world.heads}
+	world.bridgeHeads = heads
 	component := world.pairedComponent(paired, first, second)
 	if err := component.SetDeviceRole(world.sink); err != nil {
 		t.Fatal(err)
@@ -576,12 +586,36 @@ func TestBridgePairedRefreshWithdrawsFailedAnswer(t *testing.T) {
 
 	component.paired.refresh()
 	paired.awaitAsk(t, first.sidecarId)
+	block := &testBridgePairedHeadBlock{waiting: make(chan struct{}, 1), release: make(chan struct{})}
+	defer func() {
+		if heads.block.CompareAndSwap(block, nil) {
+			close(block.release)
+		}
+	}()
+	heads.block.Store(block)
+	if err := component.onRun(func() { component.wantCompileAt(world.clock.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-block.waiting:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the compile did not block reading the head")
+	}
 	from := len(world.events.list())
 	paired.reply(t, nil, ErrIslandPairingRefused)
 	paired.awaitAsk(t, second.sidecarId)
 	if answers := component.PairedReachAnswers(); len(answers) != 1 || !sameBridgePairedPeer(answers[0], secondAnswer) {
 		t.Fatalf("the blocked second ask left the wrong status answers: %+v", answers)
 	}
+	wantLimit := fmt.Sprintf("live reach limits %v pending false", []Id{first.sidecarId})
+	world.events.waitFor(t, "the failed peer's live route refusal during the blocked compile", func(event string) bool {
+		return event == wantLimit
+	})
+	if world.sink.pairedLinkInForce(t, first.sidecarId) || !world.sink.pairedLinkInForce(t, second.sidecarId) {
+		t.Fatal("the live router did not narrow only the first peer during the blocked compile")
+	}
+	heads.block.Store(nil)
+	close(block.release)
 	rules := world.pairedRules(component, from, "[[] [198.51.100.0/24]]")
 	if testBridgePairedLinked(rules, first.sidecarId) || !testBridgePairedLinked(rules, second.sidecarId) ||
 		testBridgeCompileEntry(rules, testBridgePairedWire(t, firstAnswer.Address+"/32")) != nil ||
@@ -644,12 +678,30 @@ func TestBridgePairedAttachInvalidatesOldReach(t *testing.T) {
 type testBridgePairedHeadReader struct {
 	ConfigHeadReader
 	unavailable atomic.Bool
+	block       atomic.Pointer[testBridgePairedHeadBlock]
+}
+
+// The barrier a test holds in a bridge head read.
+type testBridgePairedHeadBlock struct {
+	waiting chan struct{}
+	release chan struct{}
 }
 
 // Reads the head unless this test is simulating a failure to obtain its bytes.
 func (self *testBridgePairedHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	if self.unavailable.Load() {
 		return nil, ErrConfigHeadUnavailable
+	}
+	if block := self.block.Load(); block != nil {
+		select {
+		case block.waiting <- struct{}{}:
+		default:
+		}
+		select {
+		case <-block.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return self.ConfigHeadReader.ReadConfigHead(ctx, configVersion, configHeadSha256)
 }
@@ -658,13 +710,15 @@ func (self *testBridgePairedHeadReader) ReadConfigHead(ctx context.Context, conf
 // its first compile. The retry replaces the old state before releasing the local refusal.
 func TestBridgePairedInstalledFenceSurvivesCompileFailure(t *testing.T) {
 	for _, scenario := range []struct {
-		name       string
-		headFails  bool
-		changeMode bool
+		name         string
+		headFails    bool
+		changeMode   bool
+		localRefusal bool
 	}{
 		{name: "attach with unreadable head", headFails: true},
 		{name: "attach with rejected state"},
 		{name: "network store transition with rejected state", changeMode: true},
+		{name: "local refusal with blocked peer and rejected state", localRefusal: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			world := newTestBridgeComponentWorld(t)
@@ -691,9 +745,15 @@ func TestBridgePairedInstalledFenceSurvivesCompileFailure(t *testing.T) {
 			world.sink.stateLock.Unlock()
 			heads.unavailable.Store(scenario.headFails)
 			from := len(world.events.list())
-			if scenario.changeMode {
-				paired.setMode(StorageModeNetwork)
-				world.events.waitFor(t, "the mode transition's rejected state", func(event string) bool {
+			if scenario.changeMode || scenario.localRefusal {
+				if scenario.changeMode {
+					paired.setMode(StorageModeNetwork)
+				} else {
+					component.paired.refresh()
+					paired.awaitAsk(t, peer.sidecarId)
+					paired.refuse(peer.sidecarId)
+				}
+				world.events.waitFor(t, "the rejected state", func(event string) bool {
 					return strings.HasSuffix(event, " refused")
 				})
 			} else {
@@ -778,7 +838,7 @@ func TestTheComponentHandsEachCompilesRoutesInForceToTheEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.events.waitFor(t, "the first compile's routes", func(event string) bool { return event == "routes []" })
-	if engine.servedRoutes.Load() == nil {
+	if engine.effectiveServedRoutes() == nil {
 		t.Error("the engine holds no routes after a compile that answered none in force")
 	}
 
@@ -786,7 +846,7 @@ func TestTheComponentHandsEachCompilesRoutesInForceToTheEngine(t *testing.T) {
 	n := world.post(world.peer, bridge.SignedType_SIGNED_BRIDGE_ROUTE, route)
 	world.events.waitFor(t, "the route's compile", func(event string) bool { return event == "routes [192.168.7.0/24]" })
 	world.events.waitFor(t, "a state at the route", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", n)) })
-	served := engine.servedRoutes.Load()
+	served := engine.effectiveServedRoutes()
 	if !served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.7.20")) || served.serves(world.host.sidecarId, netip.MustParseAddr("192.168.7.20")) ||
 		served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.8.20")) {
 		t.Errorf("the engine's routes: the desktop's %v, the laptop's %v", served.Prefixes(world.peer.sidecarId), served.Prefixes(world.host.sidecarId))
@@ -853,7 +913,7 @@ func TestAStateTheDeviceRoleDoesNotHoldHandsTheEngineNoRoutes(t *testing.T) {
 			t.Fatalf("a state the role did not hold handed the engine routes: %v", events[from:to])
 		}
 	}
-	if served := engine.servedRoutes.Load(); !served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.10.20")) {
+	if served := engine.effectiveServedRoutes(); !served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.10.20")) {
 		t.Errorf("the engine's routes once the role took a state again: %v", served.Prefixes(world.peer.sidecarId))
 	}
 }

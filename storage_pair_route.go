@@ -420,7 +420,7 @@ func (self *pairReachSource) answer(askerId Id) ([]string, []*PairReachSocket) {
 	asker := AclSidecarSubject(askerId)
 	if self.engine != nil {
 		via := AclSidecarSubject(self.self)
-		for _, prefix := range self.engine.servedRoutes.Load().Prefixes(self.self) {
+		for _, prefix := range self.engine.effectiveServedRoutes().Prefixes(self.self) {
 			if self.engine.AllowRoute(asker, prefix.Addr(), 0, 0, via, self.now).Allowed &&
 				self.engine.AllowRoute(asker, pairReachLastAddress(prefix), 0, 0, via, self.now).Allowed {
 				routes = append(routes, prefix.String())

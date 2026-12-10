@@ -181,19 +181,24 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 				engine.InstallRoutes(servedRoutes)
 			}
 		}
+		var routeRefusals func(uint64, []sidecar.Id, bool)
+		if engine := follower.AclEngine(); engine != nil {
+			routeRefusals = engine.NewBridgeRouteRefusals()
+		}
 		wire, err := newUrBridgeWire(ctx, &urBridgeWireArgs{
-			NetworkId:       networkId,
-			Sidecar:         running,
-			Config:          client,
-			Heads:           follower.Heads(),
-			Rows:            follower.Rows(),
-			RepoKeyAt:       follower.RepoKeyAt,
-			AclLocal:        follower.AclLocal,
-			ServedRoutes:    installRoutes,
-			StateDirectory:  args.StateDirectory,
-			DaemonListeners: args.daemonListeners,
-			SidecarSettings: args.Settings,
-			Log:             args.Log,
+			NetworkId:        networkId,
+			Sidecar:          running,
+			Config:           client,
+			Heads:            follower.Heads(),
+			Rows:             follower.Rows(),
+			RepoKeyAt:        follower.RepoKeyAt,
+			AclLocal:         follower.AclLocal,
+			ServedRoutes:     installRoutes,
+			AclReachRefusals: routeRefusals,
+			StateDirectory:   args.StateDirectory,
+			DaemonListeners:  args.daemonListeners,
+			SidecarSettings:  args.Settings,
+			Log:              args.Log,
 		})
 		if err != nil {
 			return nil, err

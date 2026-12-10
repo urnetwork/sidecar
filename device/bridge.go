@@ -95,10 +95,10 @@ type Bridge struct {
 	operationLock sync.Mutex
 	// Revoke's narrowing, each held until a state at or past its position; under operationLock
 	revocations []PostureOverlayEntry
-	// The daemon's temporary reach restrictions, under operationLock.
-	localReachRefusals []PostureOverlayEntry
-	localReachPending  bool
-	localReachChanged  bool
+	// Temporary reach restrictions are visible to packets before a pending posture write finishes.
+	localReach atomic.Pointer[bridgeLocalReach]
+	// The reach restriction last incorporated in the compiled hook and DNS zone, under operationLock.
+	adoptedLocalReach *bridgeLocalReach
 	// when the hook's state was last published; under operationLock
 	publishedAt time.Time
 	// under operationLock: this device's local addresses, nil while unknown (SetLocalAddresses); each link entry's

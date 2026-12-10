@@ -277,13 +277,15 @@ func TestBridgePairedAddressRequiresReach(t *testing.T) {
 	}
 	badAnswer := testBridgePairedAnswer(t, net.networkId, paired.sidecarId, 0)
 	badAnswer.Derivation = CommunityBridgeDerivationCount
+	unknown := net.local()
+	unknown.StorageModeUnverified = true
 	for _, test := range []struct {
 		name  string
 		local *BridgeCompileLocal
 	}{
 		{"no answer", net.pairedLocal()},
 		{"invalid answer", net.pairedLocal(badAnswer)},
-		{"unknown storage mode", net.local()},
+		{"unknown storage mode", unknown},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			compiled, rules := testBridgeCompile(t, net.view(), test.local)
@@ -306,6 +308,32 @@ func TestBridgePairedAddressRequiresReach(t *testing.T) {
 	}
 }
 
+// A known hosted tier retains the normal verified ledger routes for a bit-5 admission.
+func TestBridgePairedKnownHostedUsesTheLocalLedger(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	paired := net.paired("hosted peer with bit 5")
+	address := testBridgeIpv4(100, 80, 6, 7)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, net.bridgeAddress(paired, address))
+	const subnet = "192.0.2.0/24"
+	net.standingRoute(paired, "hosted subnet", testBridgePairedWire(t, subnet))
+	local := net.local()
+	local.AnswerServedRoutes = true
+	compiled, rules := testBridgeCompile(t, net.view(), local)
+	for _, prefix := range []*bridge.BridgeIpv4Prefix{testBridgePairedHost(address), testBridgePairedWire(t, subnet)} {
+		if got := testBridgePairedTargets(testBridgeCompileEntry(rules, prefix)); !slices.Equal(got, []Id{paired.sidecarId}) {
+			t.Fatalf("a known hosted rule for %v lost its link: %v", prefix, got)
+		}
+	}
+	if got := compiled.ServedRoutes.Prefixes(paired.sidecarId); !slices.Equal(got, []netip.Prefix{netip.MustParsePrefix(subnet)}) {
+		t.Fatalf("the hosted subnet was absent: %v", got)
+	}
+	local.StorageModeUnverified = true
+	compiled, rules = testBridgeCompile(t, net.view(), local)
+	if testBridgePairedLinked(rules, paired.sidecarId) || len(compiled.ServedRoutes.Prefixes(paired.sidecarId)) != 0 {
+		t.Fatal("unknown mode used the hosted addresses and subnet")
+	}
+}
+
 // A paired peer's signed local subnet and delegated client cannot supply reach. Its authenticated answer is the
 // only subnet input and both links use its own verified binding.
 func TestBridgePairedUsesOwnBindingAndReachRoutes(t *testing.T) {
@@ -321,6 +349,8 @@ func TestBridgePairedUsesOwnBindingAndReachRoutes(t *testing.T) {
 	const localOnly = "198.51.100.0/24"
 	net.standingRoute(peer, "paired local route also in reach", testBridgePairedWire(t, declared))
 	net.standingRoute(peer, "paired route only in the local ledger", testBridgePairedWire(t, localOnly))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(net.host.sidecarId,
+		bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, &bridge.BridgeEgressBody{ExitSidecarIds: [][]byte{peer.sidecarId.Bytes()}, RequireDefaultEgress: true}))
 	answer := testBridgePairedAnswer(t, net.networkId, peer.sidecarId, 0, declared)
 	noReach := net.pairedLocal()
 	noReach.AnswerServedRoutes = true
@@ -341,6 +371,9 @@ func TestBridgePairedUsesOwnBindingAndReachRoutes(t *testing.T) {
 	if testBridgeCompileEntry(rules, testBridgePairedWire(t, localOnly)) != nil ||
 		!slices.Equal(compiled.ServedRoutes.Prefixes(peer.sidecarId), []netip.Prefix{netip.MustParsePrefix(declared)}) {
 		t.Fatal("a subnet absent from checked reach remained routed")
+	}
+	if egress := rules.GetEgress(); !egress.GetRequireDefaultEgress() || len(egress.GetExits()) != 0 {
+		t.Fatalf("the paired peer became a default exit or the required egress policy was lost: %v", egress)
 	}
 }
 

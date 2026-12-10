@@ -463,6 +463,9 @@ var bridgePairedDropAlarms = []struct {
 // Projects paired addresses and routes. A bit-5 claim is never a route on its own, even when the tier is unknown. On
 // Community the check reads the island's signed claims before projecting the peer's checked address.
 func (self *bridgeCompiler) pairedPass() {
+	if !self.local.Community && !self.local.StorageModeUnverified {
+		return
+	}
 	var claims []Id
 	for _, reach := range self.reach {
 		if configRowPaired(reach.row) && self.ledger.Address(reach.sidecarId) != nil {
@@ -476,6 +479,11 @@ func (self *bridgeCompiler) pairedPass() {
 	if len(claims) != 0 || len(addresses) != 0 {
 		self.ledger = self.ledger.withPairedAddresses(claims, addresses)
 	}
+}
+
+// Whether this device must take a bit-5 peer's link information from island reach.
+func (self *bridgeCompiler) pairedReachOnly(row *bridge.SidecarRow) bool {
+	return (self.local.Community || self.local.StorageModeUnverified) && configRowPaired(row)
 }
 
 // Checks the standing paired peers' answers in pairing order, records each accepted subnet and reports refusals,

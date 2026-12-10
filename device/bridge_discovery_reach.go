@@ -77,5 +77,12 @@ func (self *Bridge) RouteTargets(address netip.Addr) []connect.Id {
 	if routeEntry.state == nil {
 		return nil
 	}
-	return slices.Clone(routeEntry.targets)
+	targets := slices.Clone(routeEntry.targets)
+	if limit := self.localReach.Load(); limit != nil {
+		if limit.pending {
+			return nil
+		}
+		targets = slices.DeleteFunc(targets, func(sidecarId connect.Id) bool { return limit.refused[sidecarId] })
+	}
+	return targets
 }

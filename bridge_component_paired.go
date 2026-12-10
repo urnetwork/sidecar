@@ -12,16 +12,16 @@ import (
 
 // The Sidecar's source of verified island reach answers and local unpairing refusals.
 type BridgePairingSource interface {
-	StorageMode() StorageMode
+	PairedBridgeStorageMode() StorageMode
 	PairedPeers() []PairedPeer
 	IslandPairReach(ctx context.Context, peerId Id) (*PairReach, error)
 	IslandPairingPeerRefused(peerId Id) bool
 	AddEventCallback(callback SidecarEventFunction) func()
 }
 
-// The daemon role can narrow its live bridge while a restored or previous generation's state remains installed.
+// A versioned runtime limit. The sink takes it without waiting on posture I/O or calling the component back.
 type bridgePairedReachSink interface {
-	SetLocalReachRefusals(sidecars []Id, pending bool)
+	SetLocalReachRefusals(version uint64, sidecars []Id, pending bool)
 }
 
 // Fetches reach answers on its own goroutine, leaving the bridge's compile free to take entries and denials.
@@ -30,46 +30,45 @@ type bridgeComponentPaired struct {
 	wake        chan struct{}
 	changed     chan time.Time
 	done        chan struct{}
+	fenceWake   chan struct{}
+	fenceDone   chan struct{}
 	removeEvent func()
 
-	stateLock  sync.Mutex
-	answers    map[Id]*BridgePairedPeer
-	cancelPass context.CancelFunc
+	observeLock sync.Mutex
+	stateLock   sync.Mutex
+	answers     map[Id]*BridgePairedPeer
+	cancelPass  context.CancelFunc
 	// The answers that must stay narrowed until a matching compile installs. The first revision fences restored state.
 	fenceRevision uint64
 	fenceAll      bool
 	fencePeers    map[Id]bool
+	localRefusals map[Id]bool
 	// The last mode reported by a storage event, or the mode at construction before one arrives.
 	storageMode StorageMode
 }
 
 // Subscribes to storage changes and starts the reach worker for this component's lifetime.
 func (self *BridgeComponent) startPairedReach() *bridgeComponentPaired {
+	mode := self.args.Pairing.PairedBridgeStorageMode()
 	paired := &bridgeComponentPaired{
 		source:        self.args.Pairing,
 		wake:          make(chan struct{}, 1),
 		changed:       make(chan time.Time, 1),
 		done:          make(chan struct{}),
+		fenceWake:     make(chan struct{}, 1),
+		fenceDone:     make(chan struct{}),
 		answers:       map[Id]*BridgePairedPeer{},
 		fenceRevision: 1,
-		fenceAll:      true,
+		fenceAll:      mode != StorageModeHosted,
 		fencePeers:    map[Id]bool{},
-		storageMode:   self.args.Pairing.StorageMode(),
+		storageMode:   mode,
 	}
 	paired.removeEvent = paired.source.AddEventCallback(func(event SidecarEvent) {
 		if event.Kind != SidecarEventStorage || event.Storage == nil {
 			return
 		}
-		mode := StorageMode(event.Storage.Mode)
-		at := self.clock.Now()
-		if paired.setMode(mode, at) {
-			return
-		}
-		if mode == StorageModeHosted {
-			return
-		}
-		// A local unpairing or designation must affect the next compile even while a remote ask waits.
-		paired.requestCompile(at)
+		// The publisher checks local state even while a remote ask or a compile waits.
+		paired.requestFence()
 		paired.refresh()
 	})
 	go paired.run(self.ctx, self.clock, self.settings)
@@ -79,7 +78,7 @@ func (self *BridgeComponent) startPairedReach() *bridgeComponentPaired {
 // Discards answers and cancels the in-flight pass at a client generation or storage mode change.
 func (self *bridgeComponentPaired) invalidate(at time.Time) {
 	self.stateLock.Lock()
-	self.invalidateWithLock()
+	self.invalidateWithLock(self.storageMode != StorageModeHosted)
 	self.stateLock.Unlock()
 	self.requestCompile(at)
 	self.refresh()
@@ -93,20 +92,21 @@ func (self *bridgeComponentPaired) setMode(mode StorageMode, at time.Time) bool 
 		return false
 	}
 	self.storageMode = mode
-	self.invalidateWithLock()
+	self.invalidateWithLock(true)
 	self.requestCompile(at)
 	self.refresh()
 	return true
 }
 
 // Clears every answer and invalidates results from the pass that was already in flight.
-func (self *bridgeComponentPaired) invalidateWithLock() {
+func (self *bridgeComponentPaired) invalidateWithLock(holdAll bool) {
 	if self.cancelPass != nil {
 		self.cancelPass()
 	}
 	clear(self.answers)
+	clear(self.localRefusals)
 	self.fenceRevision++
-	self.fenceAll = true
+	self.fenceAll = self.fenceAll || holdAll
 	clear(self.fencePeers)
 }
 
@@ -118,7 +118,7 @@ func (self *bridgeComponentPaired) revision() uint64 {
 }
 
 // Releases the hold associated with a successfully installed compile of the same proof revision.
-func (self *bridgeComponentPaired) installed(revision uint64) bool {
+func (self *bridgeComponentPaired) installed(revision uint64, sink bridgePairedReachSink) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if revision != self.fenceRevision {
@@ -126,38 +126,83 @@ func (self *bridgeComponentPaired) installed(revision uint64) bool {
 	}
 	self.fenceAll = false
 	clear(self.fencePeers)
+	// The release follows its hold, but precedes every subsequent revision at the sink.
+	sink.SetLocalReachRefusals(revision*2+1, nil, false)
 	return true
 }
 
-// On the component's run goroutine, holds stale paired reach in the installed posture until a matching compile
-// succeeds. After a generation change, the installed state's exact verified rows identify the paired subjects.
-func (self *BridgeComponent) holdPairedReach(sink BridgeStateSink) uint64 {
+// Refreshes the local refusals from the current authenticated admissions. A pending unpair can hold even while the
+// worker is blocked on a remote ask and the compiler cannot read the config head.
+func (self *bridgeComponentPaired) observeLocalRefusals(state *ConfigState, mode StorageMode, at time.Time) {
+	self.observeLock.Lock()
+	defer self.observeLock.Unlock()
+	if state == nil || mode != StorageModeIsland {
+		return
+	}
+	refusals := map[Id]bool{}
+	for _, sidecarId := range state.SidecarIds() {
+		if configRowPaired(state.SidecarRow(sidecarId)) && self.source.IslandPairingPeerRefused(sidecarId) {
+			refusals[sidecarId] = true
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if maps.Equal(self.localRefusals, refusals) {
+		return
+	}
+	for sidecarId := range refusals {
+		if !self.localRefusals[sidecarId] {
+			self.fencePeers[sidecarId] = true
+			delete(self.answers, sidecarId)
+		}
+	}
+	self.localRefusals = refusals
+	self.fenceRevision++
+	self.requestCompile(at)
+}
+
+// Publishes restrictions independently of head reads and posture writes on the compiler's goroutine.
+func (self *BridgeComponent) publishPairedRefusals() {
+	defer close(self.paired.fenceDone)
+	for self.ctx.Err() == nil {
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-self.paired.fenceWake:
+			self.holdPairedReach(self.currentSink())
+		}
+	}
+}
+
+// Holds stale paired reach until a matching compile succeeds. After a generation change the installed state's
+// exact verified rows identify the paired subjects.
+func (self *BridgeComponent) holdPairedReach(sink BridgeStateSink) (uint64, bool) {
 	if self.paired == nil || sink == nil {
-		return 0
+		return 0, false
+	}
+	log := self.args.Config.Log()
+	at := self.clock.Now()
+	mode := self.paired.source.PairedBridgeStorageMode()
+	self.paired.setMode(mode, at)
+	if log != nil {
+		self.paired.observeLocalRefusals(log.State(), mode, at)
 	}
 	self.paired.stateLock.Lock()
 	revision, all := self.paired.fenceRevision, self.paired.fenceAll
-	if revision == self.pairedFenceRevision {
-		self.paired.stateLock.Unlock()
-		return revision
-	}
 	peers := slices.Collect(maps.Keys(self.paired.fencePeers))
 	self.paired.stateLock.Unlock()
-	self.pairedFenceRevision = revision
 	reachSink := sink.(bridgePairedReachSink)
 	if !all {
 		slices.SortFunc(peers, Id.Cmp)
-		reachSink.SetLocalReachRefusals(peers, false)
-		self.pairedFenceHeld = len(peers) != 0
-		return revision
+		reachSink.SetLocalReachRefusals(revision*2, peers, false)
+		return revision, len(peers) != 0
 	}
 	pin := sink.Decision().StatePin
 	if pin == nil {
-		reachSink.SetLocalReachRefusals(nil, false)
-		self.pairedFenceHeld = false
-		return revision
+		reachSink.SetLocalReachRefusals(revision*2, nil, false)
+		return revision, false
 	}
-	if log := self.args.Config.Log(); log != nil {
+	if log != nil {
 		if state, err := log.StateAt(pin); err == nil {
 			var paired []Id
 			for _, sidecarId := range state.SidecarIds() {
@@ -165,14 +210,12 @@ func (self *BridgeComponent) holdPairedReach(sink BridgeStateSink) uint64 {
 					paired = append(paired, sidecarId)
 				}
 			}
-			reachSink.SetLocalReachRefusals(paired, false)
-			self.pairedFenceHeld = len(paired) != 0
-			return revision
+			reachSink.SetLocalReachRefusals(revision*2, paired, false)
+			return revision, len(paired) != 0
 		}
 	}
-	reachSink.SetLocalReachRefusals(nil, true)
-	self.pairedFenceHeld = true
-	return revision
+	reachSink.SetLocalReachRefusals(revision*2, nil, true)
+	return revision, true
 }
 
 // Queues a refresh, coalescing with one already waiting.
@@ -183,8 +226,17 @@ func (self *bridgeComponentPaired) refresh() {
 	}
 }
 
+// Notifies the independent publisher of a possible local reach restriction.
+func (self *bridgeComponentPaired) requestFence() {
+	select {
+	case self.fenceWake <- struct{}{}:
+	default:
+	}
+}
+
 // Queues a compile after a reach answer or a local pairing decision changes.
 func (self *bridgeComponentPaired) requestCompile(at time.Time) {
+	self.requestFence()
 	select {
 	case self.changed <- at:
 	default:
@@ -207,7 +259,7 @@ func (self *bridgeComponentPaired) run(ctx context.Context, clock Clock, setting
 		self.stateLock.Lock()
 		self.cancelPass = cancel
 		self.stateLock.Unlock()
-		mode := self.source.StorageMode()
+		mode := self.source.PairedBridgeStorageMode()
 		self.setMode(mode, clock.Now())
 		island := mode == StorageModeIsland
 		var peers []PairedPeer
@@ -285,6 +337,9 @@ func (self *bridgeComponentPaired) recordAnswer(ctx context.Context, at time.Tim
 	if ctx.Err() != nil {
 		return
 	}
+	if self.localRefusals[peerId] {
+		answer = nil
+	}
 	previous := self.answers[peerId]
 	if previous == answer || previous != nil && answer != nil && sameBridgePairedPeer(previous, answer) {
 		return
@@ -303,7 +358,7 @@ func (self *bridgeComponentPaired) recordAnswer(ctx context.Context, at time.Tim
 
 // The daemon's cached paired reach answers for the status listing. The returned answers are immutable.
 func (self *BridgeComponent) PairedReachAnswers() []*BridgePairedPeer {
-	if self.paired == nil || self.paired.source.StorageMode() != StorageModeIsland {
+	if self.paired == nil || self.paired.source.PairedBridgeStorageMode() != StorageModeIsland {
 		return nil
 	}
 	return self.paired.reachAnswers()
@@ -326,8 +381,12 @@ func (self *BridgeComponent) pairedCompileLocal(state *ConfigState, local *Bridg
 	if self.paired == nil {
 		return
 	}
-	mode := self.paired.source.StorageMode()
+	mode := self.paired.source.PairedBridgeStorageMode()
 	local.Community = mode == StorageModeIsland || mode == StorageModeNetwork
+	local.StorageModeUnverified = mode == ""
+	if mode == StorageModeHosted {
+		return
+	}
 	if mode == StorageModeIsland {
 		local.PairedPeers = self.paired.reachAnswers()
 	}

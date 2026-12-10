@@ -271,9 +271,6 @@ type BridgeComponent struct {
 	shareTables *BridgeShareTableView
 	// The Community reach worker and cache, when the daemon provides island pairing.
 	paired *bridgeComponentPaired
-	// The reach revision whose fence the run goroutine installed in the device role.
-	pairedFenceRevision uint64
-	pairedFenceHeld     bool
 
 	stateLock sync.Mutex
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
@@ -384,6 +381,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 	}
 	if args.Pairing != nil {
 		self.paired = self.startPairedReach()
+		go self.publishPairedRefusals()
 	}
 	go self.run()
 	go self.fetchBindings()
@@ -511,9 +509,7 @@ func (self *BridgeComponent) Attach(env *SidecarEnv) error {
 	}()
 	if self.paired != nil {
 		self.paired.invalidate(self.clock.Now())
-		if err := self.onRun(func() { self.holdPairedReach(self.currentSink()) }); err != nil {
-			return err
-		}
+		self.holdPairedReach(sink)
 	}
 	// the generation's dispatcher provides FriendsAndFamily while a share this host serves stands (bridge_share.go)
 	self.shareMode.attach(env.Ctx, env.Subprotocol)
@@ -680,6 +676,7 @@ func (self *BridgeComponent) Close() {
 	if self.paired != nil {
 		self.paired.removeEvent()
 		<-self.paired.done
+		<-self.paired.fenceDone
 	}
 	self.stopReach()
 }
@@ -969,7 +966,7 @@ func (self *BridgeComponent) compileNow() {
 		}
 	}
 	sink := self.currentSink()
-	pairedRevision := self.holdPairedReach(sink)
+	pairedRevision, pairedFenceHeld := self.holdPairedReach(sink)
 	log := self.args.Config.Log()
 	identity := self.identity()
 	if sink == nil || log == nil || identity == nil || self.args.Heads == nil {
@@ -1042,29 +1039,25 @@ func (self *BridgeComponent) compileNow() {
 			self.log.Warningf("[bridge]%s the device role refused the state at %d: %v", self.args.NetworkId, state.Pin().GetVersion(), setErr)
 		}
 		accepted := setErr == nil && proto.Equal(sink.Decision().StatePin, compiled.State.GetAuth())
+		if accepted && self.args.ServedRoutes != nil {
+			self.args.ServedRoutes(compiled.ServedRoutes)
+		}
 		if self.paired != nil {
 			current := pairedRevision == self.paired.revision()
 			if accepted {
-				current = self.paired.installed(pairedRevision)
+				current = self.paired.installed(pairedRevision, sink.(bridgePairedReachSink))
 			}
 			if !current {
 				self.holdPairedReach(sink)
 				self.wantCompileAt(outcomeAt)
 				return nil
 			}
-			if accepted && self.pairedFenceHeld {
-				sink.(bridgePairedReachSink).SetLocalReachRefusals(nil, false)
-				self.pairedFenceHeld = false
-			}
-			if !accepted && self.pairedFenceHeld {
+			if !accepted && pairedFenceHeld {
 				if setErr != nil {
 					return setErr
 				}
 				return fmt.Errorf("%w: the role did not take the paired reach compile", ErrBridgeCompileRefused)
 			}
-		}
-		if accepted && self.args.ServedRoutes != nil {
-			self.args.ServedRoutes(compiled.ServedRoutes)
 		}
 		self.block, self.blockRecord = compiled.Block, compiled.BlockRecord
 		func() {

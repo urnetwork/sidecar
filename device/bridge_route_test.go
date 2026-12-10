@@ -59,6 +59,8 @@ func TestBridgePairedLocalReachRefusalHoldsRestoredRules(t *testing.T) {
 	fixture := routeTestFixture()
 	fixture.Entries = append(fixture.Entries,
 		sidecartest.BridgeRulesFixtureEntry{Prefix: "198.51.100.0/24", Links: []sidecartest.BridgeRulesFixtureLink{{Target: 4, Route: 2}}})
+	fixture.Egress = &sidecartest.BridgeRulesFixtureEgress{Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS,
+		Exits: []sidecartest.BridgeRulesFixtureLink{{Target: 7, Route: 3}}, RequireDefaultEgress: true}
 	test := newRouteTest(t, fixture, nil)
 	peer := connect.Id(sidecartest.BridgeFixtureSidecarId(4))
 	sibling := connect.Id(sidecartest.BridgeFixtureSidecarId(7))
@@ -76,7 +78,7 @@ func TestBridgePairedLocalReachRefusalHoldsRestoredRules(t *testing.T) {
 		}
 	}
 	check([]connect.Id{peer}, []connect.Id{sibling})
-	test.bridge.SetLocalReachRefusals([]connect.Id{peer}, false)
+	test.bridge.SetLocalReachRefusals(1, []connect.Id{peer}, false)
 	installed := test.bridge.Decision().BridgeState
 	bad := proto.CloneOf(installed)
 	bad.HasDocument = !installed.HasDocument
@@ -88,9 +90,19 @@ func TestBridgePairedLocalReachRefusalHoldsRestoredRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(nil, []connect.Id{sibling})
-	test.bridge.SetLocalReachRefusals(nil, true)
+	test.bridge.SetLocalReachRefusals(2, nil, true)
+	test.bridge.SetLocalReachRefusals(1, nil, false)
 	check(nil, nil)
-	test.bridge.SetLocalReachRefusals(nil, false)
+	for _, address := range append(slices.Clone(peerPrefixes), ordinary) {
+		packet := routeTestPacket(17, "100.80.1.2", address.String(), make([]byte, 8))
+		if _, ok := test.bridge.Route(packet).(*device.BridgeRejectClient); !ok {
+			t.Fatalf("%s could escape via the tun's default route while the posture's rows were unknown", address)
+		}
+	}
+	if route := test.bridge.Route(routeTestPacket(17, "100.80.1.2", "203.0.113.20", make([]byte, 8))); route == nil {
+		t.Fatal("required default egress fell through while the posture's rows were unknown")
+	}
+	test.bridge.SetLocalReachRefusals(3, nil, false)
 	check([]connect.Id{peer}, []connect.Id{sibling})
 }
 
