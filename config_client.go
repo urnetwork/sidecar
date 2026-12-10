@@ -92,6 +92,8 @@ type ConfigProjection struct {
 	Tip *bridge.AuthPin
 	// More entries follow the last one.
 	More bool
+	// The active storage selection that supplied this page, set by the native follower.
+	sourceSelection uint64
 }
 
 // Where a ConfigClient reads the log: SidecarApi.GetConfigProjection, or a test's fake.
@@ -206,7 +208,7 @@ type ConfigClientArgs struct {
 	beforeWork sidecarWorkWait
 	// Keeps the verified store join floor before authlog/ can discard the older proof. The preceding
 	// state, if present, is the same log's state before a contiguous, verified apply.
-	keepJoinFloor func(before, state *ConfigState) error
+	keepJoinFloor func(before, state *ConfigState, sourceSelection uint64) error
 }
 
 // One network's follower of the log.
@@ -637,7 +639,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	if self.saveDue {
 		// an earlier write to authlog/ failed: the store catches up before more is applied where it can, and the
 		// follow goes on either way, so a store that stays broken never stops the log
-		if saveErr = self.save(nil); saveErr == nil {
+		if saveErr = self.save(nil, 0); saveErr == nil {
 			self.saveDue = false
 		}
 	}
@@ -773,7 +775,7 @@ func (self *ConfigClient) confirm(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	started, _, err := self.start(ctx, nil, projection, false)
+	started, last, err := self.start(ctx, nil, projection, false)
 	if err != nil {
 		return err
 	}
@@ -781,7 +783,7 @@ func (self *ConfigClient) confirm(ctx context.Context) error {
 		// no base to confirm yet
 		return nil
 	}
-	err = self.publish(started, nil, nil)
+	err = self.publish(started, nil, nil, last.sourceSelection)
 	self.position.Set(started.Pin().GetVersion())
 	return err
 }
@@ -850,7 +852,7 @@ func (self *ConfigClient) publishUnconfirmed(log *ConfigLog, configRepoId Id) er
 		defer self.stateLock.Unlock()
 		self.raiseFloorWithLock(state.Pin())
 	}()
-	saveErr := self.save(nil)
+	saveErr := self.save(nil, 0)
 	self.saveDue = saveErr != nil
 	if saveErr != nil {
 		self.log.Warningf("[config]%s the rows-only log through %d was not kept: %v", self.args.NetworkId, state.Pin().GetVersion(), saveErr)
@@ -954,11 +956,11 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 		if log != nil && self.args.keepJoinFloor != nil {
 			// A retained replacement lacks a verified consecutive prefix from the old live log.
 			// It must independently carry the durable join proof before replacing that authority.
-			if err := self.args.keepJoinFloor(nil, started.State()); err != nil {
+			if err := self.args.keepJoinFloor(nil, started.State(), last.sourceSelection); err != nil {
 				return false, nil, err
 			}
 		}
-		err = self.publish(started, nil, nil)
+		err = self.publish(started, nil, nil, last.sourceSelection)
 		self.position.Set(started.Pin().GetVersion())
 		return last.More, last, err
 	}
@@ -970,7 +972,7 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 	verdicts, err := log.ApplyRun(projection.Entries, self.pageRowsSource(ctx, projection))
 	// kept before a callback or WaitFor hears of it, so whoever acted on an entry or waited on a position finds it
 	// kept across a restart
-	if saveErr := self.publish(log, before, verdicts); saveErr != nil && err == nil {
+	if saveErr := self.publish(log, before, verdicts, projection.sourceSelection); saveErr != nil && err == nil {
 		err = saveErr
 	}
 	self.position.Set(log.Pin().GetVersion())
@@ -1143,7 +1145,7 @@ func configStartFork(err error, entries [][]byte) *ConfigForkError {
 //
 // A joining device's first confirmed base ends its rows-only pass (QD-817): the full pass that publishes it re-read
 // every base that pass applied and holds its pin, so the rows-only log goes, and nothing judges by it again.
-func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts []ConfigVerdict) error {
+func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts []ConfigVerdict, sourceSelection uint64) error {
 	state := log.State()
 	confirming := state.Base() != nil && self.unconfirmed.Load() != nil
 	if confirming {
@@ -1159,7 +1161,7 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 		defer self.stateLock.Unlock()
 		self.raiseFloorWithLock(state.Pin())
 	}()
-	saveErr := self.save(before)
+	saveErr := self.save(before, sourceSelection)
 	self.saveDue = saveErr != nil
 	if saveErr != nil {
 		self.log.Warningf("[config]%s the log through %d was not kept: %v", self.args.NetworkId, state.Pin().GetVersion(), saveErr)

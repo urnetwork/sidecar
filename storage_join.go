@@ -1264,17 +1264,24 @@ func (self *Sidecar) storageJoinKeep() {
 	if identity == nil || !initialized || provisional || inUse.Mode == "" {
 		return
 	}
+	network := inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId != identity.SidecarId
+	verifiedSelection := false
+	if network {
+		if follower := self.ConfigFollower(); follower != nil && follower.Client() != nil {
+			ref, active := self.storeTracker().activeSelection(follower.storeJoinSelection(), false)
+			verifiedSelection = active && ref.Equal(inUse)
+		}
+	}
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	joined := join.joined
-	network := inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId != identity.SidecarId
 	left := join.usedNetwork && joined != nil && (!network ||
 		(len(inUse.GenesisSha256) != 0 && !bytes.Equal(joined.GenesisSha256, inUse.GenesisSha256)))
 	if network {
 		join.usedNetwork = true
 	}
 	var moved *StorageJoinCandidate
-	if network && !left && joined != nil && joined.HolderId != *inUse.HolderId {
+	if verifiedSelection && !left && joined != nil && joined.HolderId != *inUse.HolderId {
 		moved = joined.clone()
 		moved.HolderId = *inUse.HolderId
 		join.joined = moved

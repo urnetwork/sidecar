@@ -913,16 +913,27 @@ func TestStorageJoinFloorSurvivesCompactionAndRestart(t *testing.T) {
 	if after.OnChain(initial.Head) {
 		t.Fatal("the fixture did not compact its original join pin")
 	}
-	keep := newStorageJoinFloorKeeper(sidecar.ConfigFollower())
-	if err := keep(nil, after); !errors.Is(err, ErrSidecarAnchorMismatch) {
+	follower := sidecar.ConfigFollower()
+	selection := follower.storeJoinSelection()
+	keep := newStorageJoinFloorKeeper(follower, initial)
+	if err := keep(nil, after, selection); !errors.Is(err, ErrSidecarAnchorMismatch) {
 		t.Fatalf("a retained projection without overlap advanced the join floor: %v", err)
 	}
 	if still, err := sidecar.joinedStorageAnchor(ref); err != nil || still == nil || !proto.Equal(still.Head, initial.Head) {
 		t.Fatalf("the refusal changed the saved proof: %v, %v", still, err)
 	}
-	// The same live follower verified this run forward from before, which carries the durable floor.
-	if err := keep(before, after); err != nil {
-		t.Fatal(err)
+	// The live verifier witnessed continuity even when enrollment blocked the first durable write.
+	sidecar.enrollLock.Lock()
+	err = keep(before, after, selection)
+	sidecar.enrollLock.Unlock()
+	if !errors.Is(err, ErrSidecarNoIdentity) {
+		t.Fatalf("the held enrollment did not defer the write: %v", err)
+	}
+	if still, err := sidecar.joinedStorageAnchor(ref); err != nil || still == nil || !proto.Equal(still.Head, initial.Head) {
+		t.Fatalf("the deferred write changed the saved proof: %v, %v", still, err)
+	}
+	if err := keep(nil, after, 0); err != nil {
+		t.Fatalf("the deferred write lost the witnessed continuity: %v", err)
 	}
 	world.store.publish(log)
 	restarted := device.restart()
@@ -932,6 +943,70 @@ func TestStorageJoinFloorSurvivesCompactionAndRestart(t *testing.T) {
 	}
 	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
 		t.Fatalf("the restart could not restore the verified join: %+v", status)
+	}
+}
+
+func TestStorageJoinFloorFollowsVerifiedHolderHandoff(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+	sidecar := device.sidecar
+	device.ownIsland(log)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	original := sidecar.CurrentStore()
+	initial, err := sidecar.joinedStorageAnchor(original.Ref())
+	if err != nil || initial == nil {
+		t.Fatalf("the original holder's join pin was absent: %v, %v", initial, err)
+	}
+	follower := sidecar.ConfigFollower()
+	keep := newStorageJoinFloorKeeper(follower, initial)
+	successor := log.device("continuing holder", log.ownerMemberId)
+	log.admitDevice(log.owner, successor, 0)
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: log.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(successor))
+	before := log.log.State()
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &successor.sidecarId, "", true })
+	if _, err := sidecar.followStoreMoved(&original.selection, StorageMoveClaim{Mode: StorageModeNetwork, HolderId: &successor.sidecarId}); err != nil {
+		t.Fatal(err)
+	}
+	for version := uint64(2); version <= 4; version++ {
+		if verdict := log.fold(log.owner, log.log.Pin().GetVersion(), version); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	device.holders.serve(successor.sidecarId, newStorageJoinTestStore(log))
+	ready := make(chan struct{})
+	close(ready)
+	projection := &sidecarConfigFollowerProjection{
+		follower: follower, genesisChain: [sha256.Size]byte(initial.GenesisSha256), kept: ready, source: original.Ref(),
+	}
+	page, err := projection.ReadConfigProjection(t.Context(), before.Pin().GetVersion())
+	if err != nil || page == nil || page.sourceSelection == original.selection || page.sourceSelection == 0 {
+		t.Fatalf("the successor's projection lacked its new active proof: %v, %v", page, err)
+	}
+	after := log.log.State()
+	if after.OnChain(initial.Head) {
+		t.Fatal("the successor did not compact the original pin")
+	}
+	if err := keep(before, after, original.selection); !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("the old holder's selection advanced the pin: %v", err)
+	}
+	if err := keep(before, after, page.sourceSelection); err != nil || follower.storeJoinSelection() != page.sourceSelection {
+		t.Fatalf("the verified successor did not bind the continuing floor: %v", err)
+	}
+	restarted := device.restart()
+	retained, err := restarted.joinedStorageAnchor(restarted.CurrentStore().Ref())
+	if err != nil || retained == nil || !proto.Equal(retained.Head, after.Pin()) {
+		t.Fatalf("the successor's proof was lost at restart: %v, %v", retained, err)
+	}
+	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != successor.sidecarId {
+		t.Fatalf("the restart did not restore the verified successor: %+v", status)
 	}
 }
 
