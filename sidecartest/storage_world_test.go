@@ -519,6 +519,9 @@ func TestStorageMigrateMismatchStopsTheRepoAndLeavesTheSource(t *testing.T) {
 	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
 		t.Fatalf("the source after the mismatch is %s", state)
 	}
+	if state := world.repoState(world.destination); state != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		t.Fatalf("the destination after the mismatch is %s", state)
+	}
 	if _, err := world.writer.write("ledger/after", []byte("the source takes writes again")); err != nil {
 		t.Fatalf("the source after the mismatch: %v", err)
 	}

@@ -7,15 +7,8 @@
 // nothing a clash stops, or the person skips, is freed. A match moves the source's repo to moved naming the
 // destination's mode, which frees its objects by the shred's phases under the migration's id (evsservice/shred.go).
 //
-// The destination's repo is activated (arriving to active) before its verification, where §11.13.1 verifies first:
-// storage-migrate-routes' GET .../objects answers an arriving repo its refusal (409 REPO_KEYING's family), so an
-// arriving copy cannot be listed. The source stays moving through the verification, so no device writes to the
-// activated copy before the free, and a mismatch moves the source back to active; the activated copy is then left
-// unused under the migration (a retry cannot place it again: the place's arrive-again takes a moved tombstone only).
-// Design mismatch reported to storage-migrate-routes: its list should serve an arriving repo to its admin.
-//
-// Incomplete: the list holds pmap, reseed, seg and slot alone (storage-migrate-routes' objects_list.go), so a statement
-// or record that evacuation moved is verified only by the copy's own checks.
+// The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
+// for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
 
 package sidecar
 

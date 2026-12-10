@@ -881,8 +881,6 @@ func storageMigrateBarrierAfter(step SidecarMigrationStep) StorageMigrateBarrier
 		return StorageMigrateBarrierFinal
 	case SidecarMigrationStepVerified:
 		return StorageMigrateBarrierVerify
-	case SidecarMigrationStepActivated:
-		return StorageMigrateBarrierActivate
 	}
 	return ""
 }
@@ -898,13 +896,17 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 		return SidecarMigrationStepCut, self.cutOver(ctx, repo)
 	case SidecarMigrationStepCut:
 		return SidecarMigrationStepFinal, self.copyRound(ctx, repo)
-	case SidecarMigrationStepFinal:
-		// activated before its verification: storage-migrate-routes' list route serves active, moving and moved repos
-		// alone, never an arriving one (storage_migrate_verify.go's header)
-		return SidecarMigrationStepActivated, self.activate(ctx, repo)
-	case SidecarMigrationStepActivated:
+	case SidecarMigrationStepFinal, SidecarMigrationStepActivated:
+		// An older record may have activated the destination before verifying its objects.
 		return SidecarMigrationStepVerified, self.verify(ctx, repo)
 	case SidecarMigrationStepVerified:
+		// Activation is idempotent. An interruption here can resume from the verified record.
+		if err := self.activate(ctx, repo); err != nil {
+			return SidecarMigrationStepFreed, err
+		}
+		if err := self.barrier(ctx, StorageMigrateBarrierActivate, repo.RepoId); err != nil {
+			return SidecarMigrationStepFreed, err
+		}
 		return SidecarMigrationStepFreed, self.free(ctx, repo)
 	}
 	return repo.Step, fmt.Errorf("%w: step %q", ErrStorageMigrationState, repo.Step)
