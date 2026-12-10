@@ -257,7 +257,7 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 	}
 	// the position first, so the admission read after it is at least as new
 	stateVersion := authority.Pin().GetVersion()
-	admission := authority.Admission(sidecarId)
+	admission := admissionForKeyHash(authority, sidecarId)
 	if admission == nil {
 		if self.unknownAt(sidecarId, stateVersion) {
 			// a catch-up already left it unknown here, and the state has not moved since
@@ -271,7 +271,7 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 			return nil, errHelloNotAdmitted
 		}
 		stateVersion = authority.Pin().GetVersion()
-		admission = authority.Admission(sidecarId)
+		admission = admissionForKeyHash(authority, sidecarId)
 		if admission == nil {
 			self.noteUnknown(sidecarId, stateVersion)
 			return nil, errHelloUnadmitted
@@ -303,7 +303,9 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 			return nil, err
 		}
 	}
-	return &identityPinAdmission{admission: cloneAclSidecar(admission), stateVersion: stateVersion}, nil
+	verifiedAdmission := cloneAclSidecar(admission)
+	verifiedAdmission.IdentityKey = bytes.Clone(identityPublicKey)
+	return &identityPinAdmission{admission: verifiedAdmission, stateVersion: stateVersion}, nil
 }
 
 // Runs the authority's catch-up, or joins one in flight, waiting at most DefaultCallTimeout on this
@@ -404,7 +406,7 @@ func (self *admissionIdentityPins) dropFirstUsePinsWithLock(authority SidecarAut
 			pin = nil
 		}
 		if pin != nil {
-			if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil && !pin.namedBy(admission) {
+			if admission := admissionForKeyHash(authority, sidecarId); admission != nil && admission.Row != nil && !pin.namedBy(admission) {
 				conflictId := sidecarId
 				self.raiseEvent(SidecarEvent{Kind: SidecarEventKeyChanged, SidecarId: &conflictId})
 			}
@@ -520,7 +522,7 @@ func (self *Subprotocol) peerAdmissionStands(sourceId connect.Id) bool {
 		}
 		return true
 	}
-	if !self.admissions.Admitted() || admissionStanding(authority.Admission(peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) != nil {
+	if !self.admissions.Admitted() || admissionStanding(admissionForKeyHash(authority, peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) != nil {
 		self.forgetPeerIdentity(sourceId, peer)
 		return false
 	}

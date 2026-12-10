@@ -343,6 +343,29 @@ func TestHelloRefusesAKeyNotTheAdmissions(t *testing.T) {
 	}
 }
 
+func TestConfigAdmissionForKeyHashSkipsSigningKeyLookup(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, peer := net.consentedMember("a peer with a cold key")
+	state := configCopyState(net.log.State())
+	api := newTestSigningKeyApi(peer.publicKey())
+	state.signingKeys = newTestSigningKeyStore(t, &SigningKeyStoreArgs{Api: api})
+	net.log.state.Store(state)
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	authority := client.Authority()
+
+	admission := admissionForKeyHash(authority, peer.sidecarId)
+	if keyHash, ok := admissionIdentityKeySha256(admission); !ok || keyHash != bridge.SigningKeyHash(peer.publicKey()) {
+		t.Fatal("the admission view did not return the peer's verified row hash")
+	}
+	if calls := api.askedCount(); calls != 0 {
+		t.Fatalf("the row view made %d signing-key lookups", calls)
+	}
+	if admission := authority.Admission(peer.sidecarId); admission == nil || !bytes.Equal(admission.IdentityKey, peer.publicKey()) || api.askedCount() != 1 {
+		t.Fatal("the full admission view did not look up the key")
+	}
+}
+
 // A peer whose admission landed after the responder last followed the log: one catch-up applies it, with
 // no alarm, and the Hello passes. A second unknown peer, whose catch-up applies nothing, is refused.
 func TestHelloLateAdmissionPassesAfterCatchUp(t *testing.T) {

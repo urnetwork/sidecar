@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"time"
@@ -85,6 +86,27 @@ func (self *ConfigAuthority) Admission(sidecarId Id) *AclSidecar {
 		return nil
 	}
 	return configCloneAclSidecar(state.Sidecar(sidecarId))
+}
+
+// Reads the verified row for a hash comparison. The Genesis itself supplies the owner's key if its row has no hash.
+func (self *ConfigAuthority) admissionForKeyHash(sidecarId Id) *AclSidecar {
+	state := self.client.State()
+	if state == nil {
+		return nil
+	}
+	admission := state.sidecarAdmission(sidecarId)
+	if admission != nil && len(admission.Row.GetIdentityKeySha256()) == 0 {
+		admission.IdentityKey = state.IdentityKey(sidecarId)
+	}
+	return configCloneAclSidecar(admission)
+}
+
+// Reads only the admission row where the authority offers that view. Other authorities supply their existing view.
+func admissionForKeyHash(authority SidecarAuthority, sidecarId Id) *AclSidecar {
+	if reader, ok := authority.(interface{ admissionForKeyHash(Id) *AclSidecar }); ok {
+		return reader.admissionForKeyHash(sidecarId)
+	}
+	return authority.Admission(sidecarId)
 }
 
 // Every sidecar whose untagged admission names memberId, revoked ones included, in id order.
@@ -227,6 +249,7 @@ func configCloneAclSidecar(admission *AclSidecar) *AclSidecar {
 		return nil
 	}
 	clone := *admission
+	clone.IdentityKey = bytes.Clone(admission.IdentityKey)
 	clone.TagIds = append([]Id(nil), admission.TagIds...)
 	if admission.Row != nil {
 		clone.Row = proto.Clone(admission.Row).(*bridge.SidecarRow)

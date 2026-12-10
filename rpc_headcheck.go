@@ -32,7 +32,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -526,7 +525,7 @@ func (self *headCheckTransport) resolve(ctx context.Context, sidecarId Id) (conn
 	if authority == nil {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
-	admission := authority.Admission(sidecarId)
+	admission := admissionForKeyHash(authority, sidecarId)
 	if admissionStanding(admission, sidecarId, self.clock.Now().UnixMilli()) != nil {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
@@ -538,8 +537,9 @@ func (self *headCheckTransport) resolve(ctx context.Context, sidecarId Id) (conn
 	if err != nil {
 		return connect.Id{}, fmt.Errorf("%w: %w", errHeadCheckPeerUnresolved, err)
 	}
+	admittedKeyHash, known := admissionIdentityKeySha256(admission)
 	if binding.SidecarId != sidecarId || binding.NetworkId != self.stop.env.NetworkId ||
-		!slices.Equal(binding.IdentityPublicKey, admission.IdentityKey) {
+		!known || admittedKeyHash != binding.IdentityKeySha256() {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
 	return connect.Id(binding.ClientId), nil
