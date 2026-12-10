@@ -23,6 +23,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -502,6 +503,8 @@ func (self *FakeSocketStore) ApplyPage(ctx context.Context, page *socketsservice
 				group.listeners[page.ListenerClientId] = listener
 				group.version += 1
 			}
+			// a tls/ entry's stated expiry among the rest, as server's m:<L> keeps it, which a Community ticket's grant
+			// end reads (sock-1; QD-1576)
 			listener.registration = copySocketRegistration(registration)
 			listener.sidecarId = copySocketId(page.SidecarId)
 			listener.policyVersion = max(page.PolicyVersion, listener.policyVersion)
@@ -928,6 +931,32 @@ func (self *FakeSocketStore) ListNames(ctx context.Context, networkId connect.Id
 		return nil, "", err
 	}
 	return names, nextCursor, nil
+}
+
+// See socketsservice.SocketStore: the live groups of the network whose edge name begins prefix, exclude's left out.
+func (self *FakeSocketStore) CountLiveNames(ctx context.Context, networkId connect.Id, prefix string, exclude []string) (int, error) {
+	count := 0
+	err := self.call(ctx, "CountLiveNames", func(nowMillis int64) error {
+		for key := range self.groups {
+			if key.networkId != networkId || !strings.HasPrefix(key.nameKey, prefix) || slices.Contains(exclude, key.nameKey) {
+				continue
+			}
+			group := self.liveGroupWithLock(key, nowMillis)
+			if group == nil {
+				continue
+			}
+			// an edge name, never a token path whose bytes happen to begin prefix
+			if group.listeners[fakeSocketSortedListenerIds(group)[0]].registration.Name == "" {
+				continue
+			}
+			count += 1
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // See socketsservice.SocketStore.

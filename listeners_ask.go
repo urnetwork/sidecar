@@ -532,7 +532,7 @@ func (self *Sidecar) listenersHostClient(ctx context.Context, subprotocol *Subpr
 		return Id{}, fmt.Errorf("%w: %w", errListenersAskPeer, err)
 	}
 	if binding.SidecarId != hostId || binding.NetworkId != state.NetworkId() ||
-		!bytes.Equal(binding.IdentityPublicKey, admission.Row.GetIdentityPublicKey()) {
+		!bytes.Equal(binding.IdentityPublicKey, admission.IdentityKey) {
 		return Id{}, errListenersAskPeer
 	}
 	return binding.ClientId, nil

@@ -39,6 +39,10 @@ func (self *Sidecar) storageJoinIdentityMatches(candidate *StorageJoinCandidate)
 }
 
 func (self *Sidecar) keepStorageJoinAnchor(candidate *StorageJoinCandidate) error {
+	if !self.enrollLock.TryLock() {
+		return ErrSidecarNoIdentity
+	}
+	defer self.enrollLock.Unlock()
 	identity := self.currentIdentity()
 	if identity == nil || candidate.joiningSidecarId != identity.SidecarId ||
 		candidate.joiningKeySha256 != sha256.Sum256(identity.IdentityPublicKey) ||
@@ -114,9 +118,9 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 
 // Recovers the public join state from the durable selected store, even if power failed before status was saved.
 func (self *Sidecar) restoreSelectedStorageJoin() bool {
-	ref, initialized := self.storageJoinInUse()
-	if !initialized {
-		return false
+	ref, err := self.refreshCurrentStore()
+	if err != nil {
+		return true
 	}
 	anchor, err := self.joinedStorageAnchor(ref)
 	if err != nil {

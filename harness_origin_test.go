@@ -63,7 +63,7 @@ func testHarnessSignAttachOrigin(t *testing.T, statement *protocol.HarnessAttach
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &bridge.Signed{Body: body, Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType)}
+	return &bridge.Signed{Body: body, Signature: testRecordSigningKey(privateKey).Sign(purpose, signedType, body), Type: uint32(signedType)}
 }
 
 // The statement signs through the sidecar's identity key as attach-origin, SIGNED_ATTACH_ORIGIN (0x1808), and verifies
@@ -271,7 +271,7 @@ func TestHarnessAttachOriginEnclaveBytesUnchanged(t *testing.T) {
 	binding.SidecarId = Id(countingBytes(17, len(Id{})))
 	_, clientSeed := testBindingSeeds()
 	keys := &sidecarIdentityKeys{
-		identitySeed:  bytes.Repeat([]byte{0x42}, ed25519.SeedSize),
+		identitySeed:  bytes.Repeat([]byte{0x42}, bridge.SigningSeedByteCount),
 		clientKeySeed: clientSeed,
 	}
 	defer keys.erase()

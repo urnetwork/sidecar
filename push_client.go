@@ -95,7 +95,7 @@ func newPushClient(ctx context.Context, env *PushClientEnv, versions pushVersion
 	return self, nil
 }
 
-// Takes the client off its dispatcher and stops its resync loop.
+// Takes the client off its dispatcher, stops its resync loop and waits for accepted version writes.
 func (self *PushClient) Close() {
 	for _, remove := range self.removes {
 		remove()

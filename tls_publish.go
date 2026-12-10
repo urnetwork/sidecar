@@ -503,7 +503,7 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		return nil, err
 	}

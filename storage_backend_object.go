@@ -291,6 +291,8 @@ func (self *StorageBackend) store(key string, path string, body []byte, options 
 	if err != nil {
 		return "", err
 	}
+	// an export's hold keeps the object this replaces (StorageBackend.HoldExport)
+	self.holdBefore(key, path, header.lastModified, false)
 	if err := self.land(temp, key, path, deadline); err != nil {
 		return "", err
 	}
@@ -437,7 +439,11 @@ func (self *StorageBackend) removeFile(key string, path string, deadline time.Ti
 		if err := self.landable(deadline); err != nil {
 			return err
 		}
-		removeErr := self.root.Remove(path)
+		// an export's hold keeps a standing object aside in place of removing it (StorageBackend.HoldExport)
+		var removeErr error
+		if !self.holdBefore(key, path, time.Time{}, true) {
+			removeErr = self.root.Remove(path)
+		}
 		if removeErr == nil {
 			testHookBarrier("storage.backend.delete.after", barrierKey)
 		}
@@ -525,6 +531,8 @@ func (self *StorageBackend) putStream(ctx context.Context, key string, body io.R
 		if err := self.syncTemp(temp, barrierKey); err != nil {
 			return err
 		}
+		// an export's hold tells this write from its snapshot (StorageBackend.HoldExport)
+		self.holdBefore(key, path, header.lastModified, false)
 		if err := self.land(temp, key, path, deadline); err != nil {
 			return err
 		}

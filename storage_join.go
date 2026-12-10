@@ -719,10 +719,8 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	}
 	switch {
 	case !known:
-		if self.StorageMode() == StorageModeNetwork {
-			self.storageJoinRestore()
-		}
-		// Discovery waits for the tier. A verified join can use the last saved network mode.
+		// Discovery waits for the tier. A verified selection already saved by a join can still be restored.
+		self.storageJoinRestore()
 		return join.nextRetry(settings, interval)
 	case limits.Tier != storageTierCommunity:
 		join.closeNetworkListener()
@@ -1110,16 +1108,17 @@ func storageJoinAdmits(state *ConfigState, identity *SidecarIdentity, now time.T
 // storage.state keep it so a restart uses the network store, InUse moves to it under the Genesis compared, and then the
 // status shows it joined and the listeners and waiters hear.
 func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *StorageJoinCandidate) bool {
-	inUse := self.RefreshCurrentStore()
+	inUse, err := self.refreshCurrentStore()
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
 	if !bytes.Equal(inUse.GenesisSha256, candidate.GenesisSha256) {
 		if follower := self.ConfigFollower(); follower != nil {
 			return self.startStorageJoinTransition(ctx, candidate, follower)
 		}
+		// A running host can retry once it has installed the follower that will rebuild its clients.
 		if self.ctx != nil {
-			if err := self.keepStorageJoinAnchor(candidate); err != nil {
-				return false
-			}
-			self.InstallAuthority(nil)
+			return false
 		}
 	}
 	if !self.storageJoinMove(candidate) {
@@ -1156,6 +1155,11 @@ func (self *Sidecar) storageJoinMove(candidate *StorageJoinCandidate) bool {
 }
 
 func (self *Sidecar) moveToVerifiedStorageJoin(candidate *StorageJoinCandidate) bool {
+	// An enrollment change can wait for the worker that is completing this join.
+	if !self.enrollLock.TryLock() {
+		return false
+	}
+	defer self.enrollLock.Unlock()
 	if candidate.joiningSidecarId != (Id{}) && !self.storageJoinIdentityMatches(candidate) {
 		return false
 	}
@@ -1256,9 +1260,9 @@ func (self *Sidecar) writeStorageJoinRecord(record *storageJoinRecord) error {
 func (self *Sidecar) storageJoinRestore() {
 	join := self.storageJoin()
 	join.stateLock.Lock()
-	restored := join.restored || join.joined != nil
+	restored, joined := join.restored, join.joined != nil
 	join.stateLock.Unlock()
-	if restored || self.restoreSelectedStorageJoin() {
+	if joined || self.restoreSelectedStorageJoin() || restored {
 		return
 	}
 	join.stateLock.Lock()
@@ -1274,7 +1278,7 @@ func (self *Sidecar) storageJoinRestore() {
 	if record == nil {
 		return
 	}
-	if self.ConfigFollower() != nil {
+	if self.ctx != nil {
 		anchor, err := self.Anchor()
 		if err != nil || !bytes.Equal(anchor.GenesisSha256, record.GenesisSha256) {
 			// An older storage.join has no verified head for a different Genesis.

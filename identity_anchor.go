@@ -172,7 +172,11 @@ func sidecarAnchorOfCredential(credential *SidecarEnrollCredential, bundle *Auth
 // trusts any of the log. ErrSidecarStoreAbsent when none is recorded, which a ConfigClient answers with
 // TrustFirstUse on a `ur login` device and by refusing everywhere else.
 func (self *Sidecar) Anchor() (*SidecarAnchor, error) {
-	secrets := self.currentCoreSecrets()
+	return readSidecarAnchor(self.currentCoreSecrets())
+}
+
+// Reads the enrollment anchor from the caller's specific keychain namespace.
+func readSidecarAnchor(secrets SidecarSecrets) (*SidecarAnchor, error) {
 	if secrets == nil {
 		return nil, ErrSidecarNoIdentity
 	}
@@ -187,16 +191,17 @@ func (self *Sidecar) Anchor() (*SidecarAnchor, error) {
 // genesis row): its admitter then compares SafetyNumber. A recorded anchor is never replaced: one already recorded
 // answers its own Check of genesisSha256, so another network's genesis is refused here too.
 func (self *Sidecar) TrustFirstUse(genesisSha256 []byte) error {
-	existing, err := self.Anchor()
+	return trustFirstUseInSecrets(self.currentCoreSecrets(), genesisSha256)
+}
+
+// Checks and records a first-use anchor within a single keychain namespace.
+func trustFirstUseInSecrets(secrets SidecarSecrets, genesisSha256 []byte) error {
+	existing, err := readSidecarAnchor(secrets)
 	switch {
 	case err == nil:
 		return existing.Check(genesisSha256, existing.Head)
 	case !errors.Is(err, ErrSidecarStoreAbsent):
 		return err
-	}
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return ErrSidecarNoIdentity
 	}
 	return persistSidecarAnchor(secrets, &SidecarAnchor{GenesisSha256: bytes.Clone(genesisSha256), Source: SidecarAnchorFirstUse})
 }

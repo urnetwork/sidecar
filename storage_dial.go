@@ -23,6 +23,12 @@
 // Relayed bytes debit transfer through connect's same-network contract as any §6 stream's do (D-QUOTA-15), and a
 // direct path nothing; nothing here counts bytes of its own. Nothing here logs a name or a digest (I-13). Safe for
 // concurrent use.
+//
+// A spent network (§20.6; storage-plan-spent-direct-path, QD-1573): its Find marks the holder's ticket direct-only,
+// which no relayed path may carry, so the dial refuses it before any byte leaves (socket_dial.go's evs/store
+// paragraph) and answers quota. StorageHolderLink takes quota as away: the link goes offline, its error quota beside
+// ErrStorageHolderOffline, the device works from its cache and queues its writes, and a redial finds the holder again
+// once a grant reopens the network.
 
 package sidecar
 
@@ -222,9 +228,10 @@ func NewStorageHolderLink(args *StorageHolderLinkArgs) (*StorageHolderLink, erro
 }
 
 // Whether a dial's error says the holder is away: no listener, or no ACCEPT within the accept timeout, which the
-// dialer reports as no listener too (§9.6).
+// dialer reports as no listener too (§9.6); or quota, a spent network with no direct path to its holder (§20.6;
+// QD-1573), which leaves the device on its cache and its queue as an away holder does.
 func storageHolderAway(err error) bool {
-	return errors.Is(err, ErrSocketNoListener)
+	return errors.Is(err, ErrSocketNoListener) || errors.Is(err, ErrSocketQuota)
 }
 
 // One stream of kind to the holder, or ErrStorageHolderOffline at once while the link is offline.

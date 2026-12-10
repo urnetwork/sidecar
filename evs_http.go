@@ -238,6 +238,8 @@ type evsCall struct {
 	retry bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
+	// The local check immediately before transport of a confirmed file write's signed request.
+	beforeSend func() error
 }
 
 // A segment PUT's raw bytes, or a push part's or a path-map part's request, as a call streams them (owner decisions 814
@@ -399,6 +401,8 @@ type evsHttpEndpoint struct {
 	forgetServiceToken EvsForgetServiceTokenFunction
 	// no token is minted or sent and a 401 re-mints nothing (sidecar_store_handle.go)
 	peerAuthenticated bool
+	// The selection that sent the attempt receives any typed move refusal.
+	observeStoreMove func(error)
 }
 
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
@@ -409,7 +413,7 @@ func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	}
 	self.endpoint.Store(&evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
-		peerAuthenticated: endpoint.PeerAuthenticated,
+		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
 	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -596,6 +600,16 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
+	if call.beforeSend != nil {
+		if err := call.beforeSend(); err != nil {
+			if raw != nil {
+				raw.close()
+			}
+			stop()
+			cancel()
+			return nil, err
+		}
+	}
 	response, err := endpoint.transport.RoundTrip(request)
 	if err != nil {
 		stop()
@@ -638,8 +652,13 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 		// decides it alone
 		return nil, fmt.Errorf("%w: %s", ErrEvsUnauthorized, call.route)
 	}
-	refusalBody, _ := io.ReadAll(io.LimitReader(response.Body, self.settings.ReplyMaxByteCount))
-	return nil, evsErrorOfAnswer(response, refusalBody)
+	refusalBody, more, readErr := readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
+	refusal := evsErrorOfAnswer(response, refusalBody)
+	if readErr == nil && !more && ctx.Err() == nil && endpoint.observeStoreMove != nil &&
+		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+		endpoint.observeStoreMove(refusal)
+	}
+	return nil, refusal
 }
 
 // A 200's body, which ends the call's deadline when closed.

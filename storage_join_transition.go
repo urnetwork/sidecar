@@ -97,9 +97,18 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 		return false
 	}
 	client := follower.Client()
-	anchor := &SidecarAnchor{GenesisSha256: candidate.GenesisSha256, Head: candidate.head}
-	if client == nil || checkStorageJoinFollower(self, anchor, client.State()) != nil {
+	if client == nil {
 		return false
+	}
+	state := client.State()
+	anchor := &SidecarAnchor{GenesisSha256: candidate.GenesisSha256, Head: candidate.head}
+	if checkStorageJoinFollower(self, anchor, state) != nil {
+		return false
+	}
+	if indexer, _ := state.StoreIndexer(); indexer.SidecarId != candidate.HolderId {
+		// A continuing log can move to another signed holder while its new follower catches up.
+		candidate = candidate.clone()
+		candidate.HolderId = indexer.SidecarId
 	}
 	self.markStorageJoinComplete(candidate)
 	self.keepCompletedStorageJoin(candidate)
@@ -129,7 +138,10 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	presence := replica.presence
 	replica.presenceLock.Unlock()
 	options := &memberReplicaStoreJoin{presence: presence}
-	RetireStorageClientEndpoints(replica.evs, replica.gkmApi)
+	replica.storeLock.Lock()
+	RetireStorageClientEndpoints(replica.storeEvs, replica.storeGkm)
+	replica.storeEvs, replica.storeGkm = nil, nil
+	replica.storeLock.Unlock()
 	if self.detachMemberEvsForJoin(replica.evs) {
 		options.attach = func(replacement *MemberReplica) error {
 			remove, err := self.AddComponent(replacement.EvsComponent())
@@ -159,7 +171,10 @@ func (self *Sidecar) detachMemberEvsForJoin(client *EvsClient) bool {
 
 type retiredStorageEndpoint struct{}
 
-func (retiredStorageEndpoint) RoundTrip(*http.Request) (*http.Response, error) {
+func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Body != nil {
+		request.Body.Close()
+	}
 	return nil, ErrStorageStoreUnreachable
 }
 

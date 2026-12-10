@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -330,6 +332,84 @@ func TestTlsSessionVersionsDoNotCross(t *testing.T) {
 		sealed[0] = 3
 		if opened := sealer.openSession(base64.RawURLEncoding.EncodeToString(sealed), tlsFrontTestOrigin, now); opened != nil {
 			t.Errorf("%s at version 3 opened %+v", name, opened)
+		}
+	}
+}
+
+// A session's value is set in parts of tlsSessionCookiePartByteCount and read back joined in order alone: the parts
+// open it in whatever order the Cookie header lists them; the first part alone, a part missing, two parts in each
+// other's place, or no first part open nothing; a stale part after a short session's one is never read; and a session
+// set where a longer one stood ends each later part the request carried, and no other cookie.
+func TestTlsSessionPartsJoinInOrderAlone(t *testing.T) {
+	sealer, err := newTlsSessionSealer(newTlsFrontTestSecrets(), NewId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
+	long := &tlsSession{kind: tlsSessionKindMembers, memberId: NewId(), issueTime: now, expireTime: now.Add(time.Hour),
+		chargeGrant: strings.Repeat("g", 2*tlsSessionCookiePartByteCount)}
+	longValue, err := sealer.sealSession(tlsFrontTestOrigin, long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	tlsSetSessionCookies(recorder, httptest.NewRequest(http.MethodGet, "/", nil), longValue, 3600)
+	parts := (&http.Response{Header: recorder.Header()}).Cookies()
+	if len(parts) != 3 {
+		t.Fatalf("%d parts", len(parts))
+	}
+	for index, part := range parts {
+		if part.Name != tlsSessionCookiePartName(index) || tlsSessionCookiePartByteCount < len(part.Value) || part.MaxAge != 3600 {
+			t.Errorf("part %d: %s of %d bytes", index, part.Name, len(part.Value))
+		}
+	}
+	open := func(cookies ...*http.Cookie) *tlsSession {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		for _, cookie := range cookies {
+			request.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+		}
+		return sealer.openSession(tlsSessionCookieValue(request), tlsFrontTestOrigin, now)
+	}
+	if session := open(parts[2], parts[0], parts[1]); session == nil || session.chargeGrant != long.chargeGrant {
+		t.Fatal("the parts did not open the session whole")
+	}
+	for name, cookies := range map[string][]*http.Cookie{
+		"the first part alone":   {parts[0]},
+		"a part missing":         {parts[0], parts[2]},
+		"two parts swapped":      {parts[0], {Name: parts[1].Name, Value: parts[2].Value}, {Name: parts[2].Name, Value: parts[1].Value}},
+		"no first part":          {parts[1], parts[2]},
+		"a part's value doubled": {parts[0], parts[1], {Name: parts[2].Name, Value: parts[1].Value}},
+	} {
+		if open(cookies...) != nil {
+			t.Errorf("%s opened", name)
+		}
+	}
+	shortValue, err := sealer.sealSession(tlsFrontTestOrigin, &tlsSession{kind: tlsSessionKindMembers, memberId: NewId(), issueTime: now,
+		expireTime: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := &http.Cookie{Name: tlsSessionCookieName, Value: shortValue}
+	if open(short, parts[1], parts[2]) == nil {
+		t.Error("a short session did not open beside a longer one's stale parts")
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, part := range append(parts, &http.Cookie{Name: "theme", Value: "dark"}) {
+		request.AddCookie(&http.Cookie{Name: part.Name, Value: part.Value})
+	}
+	recorder = httptest.NewRecorder()
+	tlsSetSessionCookies(recorder, request, shortValue, 3600)
+	set := map[string]*http.Cookie{}
+	for _, cookie := range (&http.Response{Header: recorder.Header()}).Cookies() {
+		set[cookie.Name] = cookie
+	}
+	if len(set) != 3 || set[tlsSessionCookieName] == nil || set[tlsSessionCookieName].Value != shortValue {
+		t.Fatalf("the short session set %d cookies", len(set))
+	}
+	for _, part := range parts[1:] {
+		if ended := set[part.Name]; ended == nil || ended.Value != "" || 0 <= ended.MaxAge || !ended.Secure || !ended.HttpOnly || ended.Path != "/" {
+			t.Errorf("%s was not ended", part.Name)
 		}
 	}
 }

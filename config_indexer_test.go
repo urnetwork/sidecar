@@ -636,8 +636,8 @@ func TestSearchIndexersForAPersonalNetworksIndexerAnswersItsOwner(t *testing.T) 
 
 // IndexerSet.store's verdicts on every tier (FS-129's and FS-142's reader clauses): a store-only designation by an
 // Owner's device at network scope holds with no services, its row keeping store through a fold at every reader, and
-// StoreIndexer answers the earliest that stands; member scope, an Admin's device, an ephemeral, read_only or paired
-// subject are refused.
+// StoreIndexer answers the earliest that stands; member scope, an Admin's device, an ephemeral or read_only subject are
+// refused (a paired subject's store designation is TestIndexerStoreNamesThePairedDaemon's).
 func TestIndexerStoreDesignation(t *testing.T) {
 	net := newTestConfigNet(t)
 	if _, ok := net.log.State().StoreIndexer(); ok {

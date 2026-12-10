@@ -10,12 +10,16 @@
 //
 // IndexerSet.store (Indexers; owner decision 816) names a Community network's store indexer, the holder of its network
 // store. Readers know no tier, so its verdicts are every reader's on every tier: network scope by an Owner's device; the
-// subject neither ephemeral, read_only, an agents' enclave's incarnation (bit 3) nor a paired device (bit 5), an
-// indexer enclave only with bit 4 (persistent_disk); a store-only designation valid with no services. The apply copies
-// it into IndexerRow.store, ConfigIndexer.Store carries it and StoreIndexer answers the earliest that stands. It is
-// honored only on Community ("ignored on Pro and Team"): the readers that act on it, a Community store's, read the tier
-// themselves. Under the enclaves feature a designation by enclave_id never carries it: that form's bit-4 check is not
-// built, so it is refused (the closed direction).
+// subject neither ephemeral, read_only nor an agents' enclave's incarnation (bit 3), an indexer enclave only with bit 4
+// (persistent_disk); a store-only designation valid with no services. Its subject may be a device the designating
+// island admits with bit 5, the daemon an Owner's app is paired with (Indexers' "a member device it is paired with";
+// D-TEAM-35), whose bit-5 admission the designation then retires (acl_state.go); a designation of a paired device for
+// anything but the store, its retirement aside, is refused, since a bit-5 admission is for reach alone (§7.9's pair
+// row). The apply copies it into IndexerRow.store, ConfigIndexer.Store carries it and StoreIndexer answers the earliest
+// that stands. It is honored only on Community ("ignored on Pro and Team"): the readers that act on it, a Community
+// store's, read the tier themselves. Under the enclaves feature a designation by enclave_id never carries it: that
+// form's bit-4 check, on the incarnation the designation follows (D-TEAM-35, D-ENC-19), is not built, so it is refused
+// (the closed direction).
 //
 // A designation grants no key, grant or read: it names who runs a service within what it already reads. api sees its
 // signer, subject, scope and retire; services is sealed to the config's current generation (IndexerServices,
@@ -88,8 +92,10 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 		return fmt.Errorf("%w: a designation of no admitted sidecar", ErrConfigRule)
 	case subject.GetEphemeral() || configRowReadOnly(subject):
 		return fmt.Errorf("%w: an ephemeral or read_only subject serves nothing", ErrConfigRule)
-	case configRowPaired(subject):
-		return fmt.Errorf("%w: a paired device serves nothing of the store it is paired with", ErrConfigRule)
+	case configRowPaired(subject) && !store && !designation.GetRetire():
+		// a bit-5 admission is for reach alone (§7.9's pair row), so it is designated for the store alone, as the
+		// daemon an Owner's app is paired with (Indexers; D-TEAM-35), and that designation's retirement
+		return fmt.Errorf("%w: a paired device is designated for the store alone", ErrConfigRule)
 	case designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK && designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_MEMBER:
 		return fmt.Errorf("%w: scope %d", ErrConfigRule, designation.GetScope())
 	case !designation.GetRetire() && !store && len(designation.GetSealedServices()) == 0:

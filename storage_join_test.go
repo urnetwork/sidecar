@@ -64,7 +64,7 @@ func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string)
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
 			IdentityAlg:       configIdentityAlgEd25519,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
@@ -506,12 +506,12 @@ func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
 		t.Fatal("a joined device listed again")
 	}
 
-	// When the limits are unknown, a restart reads the recorded holder before it has the Genesis needed to dial it.
+	// With the limits unknown, the first refresh still reads the verified holder and Genesis from durable InUse.
 	limits := device.limits
 	device.limits = nil
 	restarted := device.restart()
-	if ref := restarted.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || len(ref.GenesisSha256) != 0 {
-		t.Fatalf("the recorded mode before the join is restored: %+v", ref)
+	if ref := restarted.RefreshCurrentStore(); !ref.Equal(inUse) {
+		t.Fatalf("the selected store before the join is restored: %+v", ref)
 	}
 	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != holderId {
 		t.Fatalf("the kept join did not restore: %+v", status)
@@ -521,10 +521,11 @@ func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
 	}
 	device.limits = limits
 
-	// a restart that read the mode before the join's source was set uses its island, until the first pass takes the
-	// kept join's store again, under the Genesis compared, with no second comparison and no list
+	// The verified selection also survives a restart with known limits before the join installs its holder source.
 	restarted = device.restart()
-	restarted.RefreshCurrentStore()
+	if ref := restarted.RefreshCurrentStore(); !ref.Equal(inUse) {
+		t.Fatalf("the selected store with known limits: %+v", ref)
+	}
 	device.listing.lists = 0
 	status = device.pass()
 	if status.Joined == nil || status.Joined.HolderId != holderId || device.listing.lists != 0 {
@@ -648,6 +649,21 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	if err := checkStorageJoinFollower(sidecar, anchor, world.net.log.State()); err != nil {
 		t.Fatal(err)
 	}
+	// A restart before the follower can publish the join uses the durable selection and its verified pin.
+	device.limits = nil
+	restarted := device.restart()
+	if ref := restarted.RefreshCurrentStore(); !ref.Equal(destination) {
+		t.Fatalf("the restart did not recover the exact joined store: %+v", ref)
+	}
+	follower := &SidecarConfigFollower{sidecar: restarted, settings: DefaultSidecarConfigFollowerSettings()}
+	retained, err := follower.anchor(world.net.networkId)
+	if err != nil || retained == nil || retained.Source != SidecarAnchorStoreJoin || !proto.Equal(retained.Head, candidate.head) {
+		t.Fatalf("the selected store did not recover its join anchor: %+v, %v", retained, err)
+	}
+	if restarted.storageJoinRestore(); restarted.StoreJoinStatus().Joined != nil {
+		t.Fatal("the restart published the join before its follower stood")
+	}
+
 	client := &ConfigClient{}
 	client.configLog.Store(world.net.log)
 	replacement.client = client
@@ -655,14 +671,23 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	if !sidecar.advanceStorageJoin(ctx) || sidecar.StoreJoinStatus().Joined == nil || sidecar.StorageJoinRebinding() {
 		t.Fatal("the verified follower did not complete the join")
 	}
+}
 
-	restarted := device.restart()
-	restarted.setStorageHolderSource(func() (*Id, string, bool) { return &candidate.HolderId, "", true })
-	restarted.SetCurrentStoreGenesis(candidate.GenesisSha256)
-	follower := &SidecarConfigFollower{sidecar: restarted, settings: DefaultSidecarConfigFollowerSettings()}
-	retained, err := follower.anchor(world.net.networkId)
-	if err != nil || retained == nil || retained.Source != SidecarAnchorStoreJoin || !proto.Equal(retained.Head, candidate.head) {
-		t.Fatalf("the selected store did not recover its join anchor: %+v, %v", retained, err)
+func TestStorageJoinWaitsForHostFollower(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("join without a follower", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	sidecar := device.sidecar
+	sidecar.ctx = t.Context()
+	before := sidecar.RefreshCurrentStore()
+	candidate := &StorageJoinCandidate{
+		HolderId: world.holder.sidecarId, GenesisSha256: storageJoinTestGenesis(world.net), head: world.net.log.State().Pin(),
+		networkId: world.net.networkId, joiningSidecarId: joiner.sidecarId, joiningKeySha256: sha256.Sum256(joiner.publicKey()),
+		Verified: true, Confirmed: true, Admitted: true,
+	}
+	if sidecar.storageJoinComplete(t.Context(), candidate) || sidecar.StoreJoinStatus().Joined != nil || !sidecar.RefreshCurrentStore().Equal(before) {
+		t.Fatal("the joined store was selected without a host follower to rebuild its clients")
 	}
 }
 

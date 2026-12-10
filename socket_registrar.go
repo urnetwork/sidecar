@@ -14,13 +14,14 @@
 //
 // When it calls. A round sends the whole set: a sweep from the start of all keys in pages of at most 1,024, each page
 // cut from the set as it stands when that page goes, under the round's one set_version. A change (a Listen, an
-// unlisten, serving, draining, new rows under a new ring or identity key, a rotation's overlap ending), a SocketHint
-// on topic sock and a new generation each ask for a round at once, after any round in progress; otherwise a round goes
-// every HeartbeatInterval ± Jitter, carrying each entry's in-flight count. Between rounds an entry whose count moved
-// from what the service last saw by max(EagerReportMinMove, EagerReportMoveFraction of its max_streams) has its own
-// page sent alone, under a set_version of its own, at most one such page every EagerReportInterval (§9.5, §9.7). A
-// hint changes nothing by itself, since the answer is authoritative (§9.5); a forced drain is only handed to the entry
-// it names, for SOCK-M5-11's listener, a drain being a denial a server may originate (I-4).
+// unlisten, serving, draining, a tls/ entry's ALPN ids, lists or stated expiry, new rows under a new ring or identity
+// key, a rotation's overlap ending), a SocketHint on topic sock and a new generation each ask for a round at once,
+// after any round in progress; otherwise a round goes every HeartbeatInterval ± Jitter, carrying each entry's in-flight
+// count. Between rounds an entry whose count moved from what the service last saw by max(EagerReportMinMove,
+// EagerReportMoveFraction of its max_streams) has its own page sent alone, under a set_version of its own, at most one
+// such page every EagerReportInterval (§9.5, §9.7). A hint changes nothing by itself, since the answer is authoritative
+// (§9.5); a forced drain is only handed to the entry it names, for SOCK-M5-11's listener, a drain being a denial a
+// server may originate (I-4).
 //
 // set_version is millisecond time, raised past the last one used, so a restarted daemon's first set is newer than what
 // it sent before, and a stale refusal's stored value is jumped past at once (plan reading 11).
@@ -107,6 +108,9 @@ type socketRegistrationArgs struct {
 	MaxStreams int
 	Exclusive  bool
 	Affinity   bool
+	// tls/: the expiry the registration states at first (SocketRegistration.GrantExpireMillis), in Unix milliseconds,
+	// 0 for none, which setGrantExpire moves as the listener's own config moves. Any other name: 0.
+	GrantExpireMillis int64
 	// The entry starts not serving, so its lease takes no ticket until SetServing: an smtp/ receiver's until its key
 	// is published (§15.5).
 	NotServing bool
@@ -135,7 +139,9 @@ type socketRegistrarEntry struct {
 	maxStreams   int
 	exclusive    bool
 	affinity     bool
-	owner        *socketRegistration
+	// tls/: the expiry each call states (SocketRegistration.GrantExpireMillis), 0 for none; its claim does not cover it
+	grantExpireMillis int64
+	owner             *socketRegistration
 	// tls/: DESIGN-DETAILS 17.2.10's two lists, which UpdateTls changes with alpns
 	certifiedNames []string
 	acmeNames      []*SocketAcmeName
@@ -215,6 +221,8 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		return nil, fmt.Errorf("%w: an app_mode the namespace does not take", errSocketRegistrationInvalid)
 	case !storeValid:
 		return nil, fmt.Errorf("%w: a store_genesis, protocol or version evs/store does not take", errSocketRegistrationInvalid)
+	case args.GrantExpireMillis < 0 || (args.GrantExpireMillis != 0 && namespace != SocketNamespaceTls):
+		return nil, fmt.Errorf("%w: only a tls/ registration states an expiry", errSocketRegistrationInvalid)
 	}
 	return &socketRegistrarEntry{
 		listenId:     args.ListenId,
@@ -230,6 +238,8 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		exclusive:    args.Exclusive,
 		affinity:     args.Affinity,
 		serving:      !args.NotServing,
+
+		grantExpireMillis: args.GrantExpireMillis,
 	}, nil
 }
 
@@ -288,6 +298,9 @@ func (self *socketRegistrarEntry) registration(row *socketRegistrarRow) *SocketR
 		Draining:     self.draining,
 		Inflight:     self.inflight,
 		Claim:        row.claim,
+	}
+	if self.namespace == SocketNamespaceTls && 0 < self.grantExpireMillis {
+		registration.GrantExpireMillis = self.grantExpireMillis
 	}
 	registration.CertifiedNames = slices.Clone(self.certifiedNames)
 	for _, acmeName := range self.acmeNames {
@@ -601,6 +614,19 @@ func (self *socketRegistrarState) setTls(listenId Id, alpns []string, certifiedN
 	for _, acmeName := range acmeNames {
 		entry.acmeNames = append(entry.acmeNames, &SocketAcmeName{Name: acmeName.Name, ClaimSeq: acmeName.ClaimSeq})
 	}
+	self.roundPending = true
+	return true
+}
+
+// A tls/ entry's stated expiry, 0 for none (SocketRegistration.GrantExpireMillis; D-TLS-16), which its claim does not
+// cover, so its rows stand. True when it changed the set, which a round then sends at once: the service judges an
+// entry on what its newest call states.
+func (self *socketRegistrarState) setGrantExpire(listenId Id, grantExpireMillis int64) bool {
+	entry := self.entries[listenId]
+	if entry == nil || entry.namespace != SocketNamespaceTls || grantExpireMillis < 0 || entry.grantExpireMillis == grantExpireMillis {
+		return false
+	}
+	entry.grantExpireMillis = grantExpireMillis
 	self.roundPending = true
 	return true
 }
@@ -1161,6 +1187,13 @@ func (self *socketRegistration) setServing(serving bool) {
 func (self *socketRegistration) setTls(alpns []string, certifiedNames []string, acmeNames []*SocketAcmeName) {
 	self.registrar.update(func(state *socketRegistrarState) bool {
 		return state.setTls(self.listenId, alpns, certifiedNames, acmeNames)
+	})
+}
+
+// A tls/ entry's stated expiry, 0 for none, sent at once under the same listen_id where it moved.
+func (self *socketRegistration) setGrantExpire(grantExpireMillis int64) {
+	self.registrar.update(func(state *socketRegistrarState) bool {
+		return state.setGrantExpire(self.listenId, grantExpireMillis)
 	})
 }
 

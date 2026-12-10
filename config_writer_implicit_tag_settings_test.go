@@ -201,7 +201,7 @@ func (self *testImplicitTagWriterWorld) prospectiveSettings() []byte {
 		t.Fatal("the prospective settings do not carry the authenticated Owner")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgSigning, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("prospective settings signature: %v", err)
 	}
 	if err := sidecar.CheckServiceSettings(settings); err != nil {

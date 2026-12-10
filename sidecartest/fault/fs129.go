@@ -533,6 +533,7 @@ type fs129Log struct {
 	clock     sidecar.Clock
 	owner     *sidecartest.AdmissionDevice
 	chain     [sha256.Size]byte
+	heads     *sidecartest.FakeConfigHeads
 
 	// the tip and the last nonce, moved by the steps that post
 	tip   *bridge.AuthPin
@@ -557,6 +558,7 @@ func newFs129Log(ctx context.Context, net *Net, networkId sidecar.Id, name strin
 	owner := &sidecartest.AdmissionDevice{Name: name + " owner", SidecarId: label("owner device"), MemberId: label("owner member"), Key: ed25519.NewKeyFromSeed(seed[:])}
 	self := &fs129Log{name: name, networkId: networkId, api: tier.NewApi(net.Clock(), cluster), clock: net.Clock(), owner: owner}
 	configRepoId := label("config repo")
+	self.heads = sidecartest.NewFakeConfigHeads(configRepoId)
 	result, err := sidecar.BootstrapNetwork(ctx, &sidecar.ConfigBootstrapArgs{
 		NetworkId:         networkId,
 		OwnerMemberId:     owner.MemberId,
@@ -564,7 +566,7 @@ func newFs129Log(ctx context.Context, net *Net, networkId sidecar.Id, name strin
 		IdentityPublicKey: owner.PublicKey(),
 		Sign:              self.sign,
 		ConfigRepoId:      configRepoId,
-		Heads:             sidecartest.NewFakeConfigHeads(configRepoId).For(owner.SidecarId, owner.Key),
+		Heads:             self.heads.For(owner.SidecarId, owner.Key),
 		Publisher:         fs129LogPublisher{log: self},
 		Projection:        self,
 		Clock:             net.Clock(),
@@ -886,6 +888,18 @@ func (self *fs129JoinWorld) setup(forged bool) *Step {
 				return err
 			}
 			self.honest = honest
+			joiner := self.joiner()
+			if _, err := joiner.FollowConfig(&sidecar.SidecarConfigFollowerArgs{
+				PrepareStoreJoin: func() (func() error, error) {
+					return func() error {
+						// Serve the fixture's sealed heads to the production follower on the selected log.
+						_, err := joiner.FollowConfig(&sidecar.SidecarConfigFollowerArgs{Heads: honest.heads})
+						return err
+					}, nil
+				},
+			}); err != nil {
+				return err
+			}
 			for _, name := range []string{"store", fs129Successor} {
 				if err := honest.admit(ctx, self.socket.Device(name)); err != nil {
 					return err

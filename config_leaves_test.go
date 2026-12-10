@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -27,7 +26,7 @@ func TestTheThousandAndFirstDeviceReadsByWrap(t *testing.T) {
 		device := testConfigId(fmt.Sprintf("seated device %d", i))
 		rows.Sidecars = append(rows.Sidecars, &bridge.SidecarRow{
 			SidecarId: device.Bytes(), AdmissionSigners: [][]byte{net.owner.sidecarId.Bytes()}, AdmittedAt: 1, LiveSince: 1,
-			IdentityPublicKey: testConfigDeviceKey("seated").Public().(ed25519.PublicKey), IdentityAlg: configIdentityAlgEd25519,
+			IdentityKeySha256: testSigningKeyHash(testConfigSigningKey("seated").PublicKey()), IdentityAlg: configIdentityAlgEd25519,
 			MemberId: member.Bytes(),
 		})
 		seated = append(seated, device)

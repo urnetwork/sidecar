@@ -15,11 +15,13 @@
 // request none of whose scopes it grants is refused invalid_scope, a client it does not admit invalid_grant
 // (exchange_scopes.go's refused-whole rows), and a network whose state it cannot judge by yet temporarily_unavailable,
 // 503, which the client asks again past. A world running the real gate installs one over it (sidecartest/enginenet).
-// A network whose log is in a local store (SetLocalStore) takes the Community rule in place of the source: no admission,
-// no evs or gkm audience, no repo: scope and proj_v 0 (D-ACL-26, D-TEAM-38). Until a test installs one the api grants
-// no scope at all: a request for any scope is refused invalid_scope, and a
-// request for none gets a token that grants nothing but names its client. That is the fake's own stand-in for a world
-// with no gate; server's exchange with no source installed asks a projection source over no gate, which answers
+// A network whose log is in a local store (SetLocalStore) takes §7.8's Community rule in place of the source, as
+// server's exchangeCommunityGrant does (D-ACL-26, D-TEAM-38): no admission checked and no projection read; sockets,
+// dns, certs, mail and compute tokens to an active client bound to a sidecar, never a forwarding one, with no scope, no
+// member and proj_v 0; and no evs or gkm audience, which only a downgrade's grace issues, and this api holds none.
+// Until a test installs a source the api grants no scope at all: a request for any scope is refused invalid_scope, and
+// a request for none gets a token that grants nothing but names its client. That is the fake's own stand-in for a
+// world with no gate; server's exchange with no source installed asks a projection source over no gate, which answers
 // temporarily_unavailable. A client acts as itself here, so a token never carries ur_subject_client_id, and the act
 // claim has no place in sidecar.Principal. Other grants are not served: ur-cli's run on T3 (TEAM-M1-08). Tokens are
 // never kept.
@@ -356,9 +358,9 @@ func (self *FakeApi) exchangeToken(ctx context.Context, args *fakeApiExchangeArg
 		sidecarId = &boundSidecarId
 	}
 	if self.LocalStore(client.networkId) {
-		// the exchange's Community rule (D-ACL-26, D-TEAM-38): no admission check and no projection, proj_v 0; no evs
-		// or gkm audience outside a downgrade's grace, which this api does not hold, the local store authorizing its
-		// callers by socket identity; no repo: scope
+		// §7.8's Community rule (D-ACL-26, D-TEAM-38): no admission check and no projection, proj_v 0; no evs or gkm
+		// audience outside a downgrade's grace, which this api does not hold, the local store authorizing its callers by
+		// socket identity; and no scope, since no rows grant one
 		return self.exchangeLocalStore(client, audience, scopes, sidecarId, now)
 	}
 	grant, err := scopeSource(ctx, &FakeApiScopeRequest{
@@ -417,27 +419,42 @@ func (self *FakeApi) exchangeToken(ctx context.Context, args *fakeApiExchangeArg
 	}, nil
 }
 
-// The exchange for a client of a network whose log is in a local store (SetLocalStore): any active client, its proof
-// already checked, gets the service audience it asks but evs's and gkm's, with the scopes it asks but repo: ones, and
-// no proj_v or member.
+// The audiences §7.8's Community row issues with no admission, and compute's, issued as sockets' is (D-CACL-9):
+// server's exchangeCommunityAudiences.
+var fakeApiCommunityAudiences = map[string]bool{
+	"sockets": true,
+	"dns":     true,
+	"certs":   true,
+	"mail":    true,
+	"compute": true,
+}
+
+// The exchange for a client of a network whose log is in a local store (SetLocalStore), its proof already checked, in
+// server's exchangeCommunityGrant's order: an audience outside the Community row, evs's or gkm's, is refused
+// invalid_target; any scope invalid_scope, since no rows grant one; a forwarding client invalid_scope, its exchange
+// being the config's r at evs and gkm alone; and a client bound to no sidecar invalid_grant, being no sidecar client.
+// Any other gets a token naming its sidecar, with no scope, no member and proj_v 0.
 func (self *FakeApi) exchangeLocalStore(client *fakeApiClient, audience string, scopes []string, sidecarId *sidecar.Id, now time.Time) (*fakeApiExchangeResult, error) {
-	if audience == "evs" || audience == "gkm" {
+	if !fakeApiCommunityAudiences[audience] {
 		return nil, fmt.Errorf("%w: a local store's network takes no %s audience", errFakeApiInvalidTarget, audience)
 	}
-	if 0 < fakeApiRepoScopeCount(scopes) {
-		return nil, fmt.Errorf("%w: a local store's network takes no repo: scope", ErrFakeApiInvalidScope)
+	if 0 < len(scopes) {
+		return nil, fmt.Errorf("%w: a local store's network's tokens carry no scope", ErrFakeApiInvalidScope)
 	}
+	if client.forwardOnly {
+		return nil, fmt.Errorf("%w: a forwarding client exchanges for the config's r at evs and gkm alone", ErrFakeApiInvalidScope)
+	}
+	if sidecarId == nil {
+		return nil, fmt.Errorf("%w: a client bound to no sidecar is no sidecar client", ErrFakeApiInvalidGrant)
+	}
+	claimId := connect.Id(*sidecarId)
 	principal := &sidecar.Principal{
 		NetworkId: connect.Id(client.networkId),
 		ClientId:  connect.Id(client.clientId),
+		SidecarId: &claimId,
 		Audience:  audience,
-		Scopes:    slices.Clone(scopes),
 		IssuedAt:  now,
 		ExpiresAt: now.Add(self.settings.ServiceTokenTimeout),
-	}
-	if sidecarId != nil {
-		claimId := connect.Id(*sidecarId)
-		principal.SidecarId = &claimId
 	}
 	if err := principal.Validate(); err != nil {
 		return nil, fmt.Errorf("service token: %w", err)
@@ -447,7 +464,6 @@ func (self *FakeApi) exchangeLocalStore(client *fakeApiClient, audience string, 
 		IssuedTokenType: fakeApiExchangeIssuedTokenType,
 		TokenType:       "Bearer",
 		ExpiresIn:       int64(self.settings.ServiceTokenTimeout / time.Second),
-		Scope:           strings.Join(scopes, " "),
 	}, nil
 }
 

@@ -19,6 +19,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
@@ -69,7 +70,7 @@ type ForwardingSignerArgs struct {
 	SidecarId Id
 	// The forwarding Delegation's id and the public key it names.
 	DelegationId [sha256.Size]byte
-	PublicKey    ed25519.PublicKey
+	PublicKey    []byte
 	// Signs message with the forwarding private key, which stays with its holder.
 	Sign func(message []byte) ([]byte, error)
 	// The sidecars the state in force links to, and false while none is in force: the Forwarder's last compile.
@@ -89,7 +90,7 @@ type ForwardingSigner struct {
 // A signer over args, whose ids, key, Sign and LinkTargets are required.
 func NewForwardingSigner(args *ForwardingSignerArgs) (*ForwardingSigner, error) {
 	if args == nil || args.NetworkId == (Id{}) || args.SidecarId == (Id{}) || args.DelegationId == ([sha256.Size]byte{}) ||
-		len(args.PublicKey) != ed25519.PublicKeySize || args.Sign == nil || args.LinkTargets == nil {
+		len(args.PublicKey) != bridge.SigningPublicKeyByteCount || args.Sign == nil || args.LinkTargets == nil {
 		return nil, fmt.Errorf("%w: a forwarding signer needs its network, sidecar, delegation, key and state", errInvalidSettings)
 	}
 	settings := args.Settings
@@ -100,7 +101,7 @@ func NewForwardingSigner(args *ForwardingSignerArgs) (*ForwardingSigner, error) 
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &ForwardingSigner{args: args, settings: settings, clock: clock, keyId: sha256.Sum256(args.PublicKey)}, nil
+	return &ForwardingSigner{args: args, settings: settings, clock: clock, keyId: bridge.SigningPublicKeyHash(args.PublicKey)}, nil
 }
 
 // Signs a link's WindowDelegation with the forwarding key, or refuses it with ErrForwardingDelegationRefused (the
@@ -155,7 +156,7 @@ func (self *ForwardingSigner) sign(purpose string, signedType bridge.SignedType,
 	if err != nil {
 		return nil, err
 	}
-	if len(signature) != ed25519.SignatureSize {
+	if len(signature) != bridge.SigningSignatureByteCount {
 		return nil, errors.New("a signature of the wrong length")
 	}
 	return &bridge.Signed{
@@ -164,6 +165,8 @@ func (self *ForwardingSigner) sign(purpose string, signedType bridge.SignedType,
 		KeyId:     self.keyId[:],
 		Signature: signature,
 		Type:      uint32(signedType),
+		// the host holds the key's hash alone (BridgeIdentity.forward_key_sha256; D-TEAM-44)
+		PublicKey: bytes.Clone(self.args.PublicKey),
 	}, nil
 }
 
