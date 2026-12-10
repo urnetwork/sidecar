@@ -605,8 +605,12 @@ func (self *pushAttempt) takeOver(key string, origin EvsSlotOrigin, stored []byt
 // A page-out that cannot finish pages nothing, and past 255 versions answers 429 FOLD_BEHIND.
 func (self *pushAttempt) nextHead() (*protocol.EvsHead, *pushOutcome) {
 	engine := self.engine
+	var arrival *protocol.EvsRepoObject
+	if self.reseed != nil {
+		arrival = self.reseed.arrival
+	}
 	if self.statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
-		if outcome := self.foldEverything(); outcome != nil {
+		if outcome := self.foldEverything(arrival); outcome != nil {
 			return nil, outcome
 		}
 	}
@@ -618,6 +622,7 @@ func (self *pushAttempt) nextHead() (*protocol.EvsHead, *pushOutcome) {
 		Cached:     self.head.Cached,
 		HeadReadAt: self.reads.readAt,
 		Deadline:   self.reads.readAt.Add(self.settings.PushStepSevenWindow - self.settings.PushPageOutReserve),
+		arrival:    arrival,
 	})
 	var behind *EvsFoldBehindError
 	switch {
@@ -639,15 +644,19 @@ func (self *pushAttempt) nextHead() (*protocol.EvsHead, *pushOutcome) {
 
 // §11.7's when row (4): a PATH_EPOCH's own process folds every version through the head it commits on, so its step-7
 // head sets folded_through = v; a fold that cannot finish within step 7's window answers 503, refusing nothing.
-func (self *pushAttempt) foldEverything() *pushOutcome {
+func (self *pushAttempt) foldEverything(arrival *protocol.EvsRepoObject) *pushOutcome {
 	engine := self.engine
-	readAt := engine.clock.Now()
-	head, err := engine.heads.ReadCluster(self.ctx, self.cluster, self.repoId, self.refId)
-	if err != nil {
-		return self.unavailableOn(err)
+	head, readAt := self.head, self.reads.readAt
+	if arrival == nil {
+		readAt = engine.clock.Now()
+		var err error
+		head, err = engine.heads.ReadCluster(self.ctx, self.cluster, self.repoId, self.refId)
+		if err != nil {
+			return self.unavailableOn(err)
+		}
 	}
 	deadline := self.reads.readAt.Add(self.settings.PushStepSevenWindow - self.settings.PushPageOutReserve)
-	if _, err := engine.folder.FoldAll(self.writeCtx, self.cluster, self.repoId, self.refId, head, readAt, deadline); err != nil {
+	if _, err := engine.folder.foldAll(self.writeCtx, self.cluster, self.repoId, self.refId, head, readAt, deadline, arrival); err != nil {
 		return self.unavailable()
 	}
 	if engine.folder.Horizon(self.repoId, self.refId, self.head.Head) < self.head.Version() {

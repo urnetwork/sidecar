@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -119,6 +120,9 @@ func TestMigratePathMapChecksPartsBeforePublishing(t *testing.T) {
 	put(good, 1, parts[0])
 	fixture.requireCommitted(postMigrationMapPush(fixture, good, body), head.Version()+1)
 	fixture.requireCommitted(postMigrationMapPush(fixture, good, body), head.Version()+1)
+	if got := fixture.head().Head.GetFoldedThrough(); got != head.Version() {
+		t.Fatalf("hidden PATH_EPOCH folded through %d, want %d", got, head.Version())
+	}
 	for i, part := range parts {
 		requireMigrationMapPart(t, fixture, PathMapKey(fixture.check.repoId, fixture.check.refId, 2, mapHash, uint32(i+1)), part)
 	}
@@ -127,6 +131,46 @@ func TestMigratePathMapChecksPartsBeforePublishing(t *testing.T) {
 		http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	if reply := fixture.postRoute("/path-epoch", &protocol.EvsPathMapRequest{PathMapSha256: mapHash, Part: parts[0]}); reply.Code != http.StatusOK {
 		t.Fatalf("the ordinary mapper's upload changed: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+	}
+}
+
+func TestMigrationFoldRequiresItsExactOpenArrival(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	plan := fixture.plan()
+	fixture.create(plan, "unfolded")
+	fixture.requireCommitted(fixture.push(plan), 1)
+	fixture.awaitStepEights()
+	fixture.arriving()
+	ctx, cluster := t.Context(), fixture.cluster
+	repoId, refId := fixture.check.repoId, fixture.check.refId
+	head, now := fixture.head(), fixture.clock.Now()
+	arrival := fixture.repoObject()
+	fold := func(authorization *protocol.EvsRepoObject) error {
+		_, err := fixture.engine.folder.foldAll(ctx, cluster, repoId, refId, head, now, now.Add(time.Minute), authorization)
+		return err
+	}
+	refuses := func(label string, authorization *protocol.EvsRepoObject) {
+		t.Helper()
+		if err := fold(authorization); !errors.Is(err, ErrEvsFoldRepoState) {
+			t.Fatalf("%s: %v", label, err)
+		}
+	}
+	refuses("background fold", nil)
+	other := cloneEvsRepoObject(arrival)
+	other.MigrationId = testId("another arrival").Bytes()
+	refuses("another migration", other)
+	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+	refuses("stale arrival on an active repo", arrival)
+	fixture.arriving()
+	if _, err := cluster.PutIfNoneMatch(ctx, migrationPathMapClosedKey(repoId, arrival), []byte{1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	refuses("closed same-log arrival", arrival)
+	if got := fixture.engine.folder.Horizon(repoId, refId, head.Head); got != 0 {
+		t.Fatalf("a refused scope folded through %d", got)
+	}
+	if _, err := cluster.Head(ctx, IndexEntryKey(repoId, refId, 1, checkTestPath("unfolded"))); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("a refused scope wrote an index entry: %v", err)
 	}
 }
 
