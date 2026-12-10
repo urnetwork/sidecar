@@ -25,6 +25,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -498,7 +501,7 @@ func newStorageJoinTestWorld(t *testing.T) *storageJoinTestWorld {
 // The joining device E's number for the world's store: the one a device of that store shows for E.
 func (self *storageJoinTestWorld) number(t *testing.T, device testConfigDevice) string {
 	t.Helper()
-	number, err := SafetyNumber(storageJoinTestGenesis(self.net), device.publicKey())
+	number, err := SafetyNumber(storageJoinTestGenesis(self.net), bridge.SigningKeyHash(device.publicKey()))
 	if err != nil {
 		t.Fatal(err)
 	}

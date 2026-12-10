@@ -8,8 +8,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The join pass owns this state until the selected store's follower stands.

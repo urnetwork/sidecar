@@ -996,7 +996,11 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 				candidate.Refused = "the store's log does not reach the recorded join pin"
 				break
 			}
-			number, err := SafetyNumber(verified.genesisSha256[:], identity.IdentityPublicKey)
+			if !isSigningKeyLength(identity.IdentityPublicKey) {
+				candidate.Refused = "no safety number for this device's identity key"
+				break
+			}
+			number, err := SafetyNumber(verified.genesisSha256[:], bridge.SigningKeyHash(identity.IdentityPublicKey))
 			if err != nil {
 				candidate.Refused = "no safety number for this device's identity key"
 				break
@@ -1099,15 +1103,14 @@ func storageJoinPairedWith(state *ConfigState, genesis *bridge.Genesis, now time
 		return false
 	}
 	row, standing := state.standingSidecar(ownerId, max(state.timeMs, now.UnixMilli()))
-	key := state.IdentityKey(ownerId)
-	return standing && configRowPaired(row) && len(key) != 0 && bytes.Equal(key, genesis.GetOwnerIdentityPublicKey())
+	return standing && configRowPaired(row) && state.IdentityKeyMatches(ownerId, genesis.GetOwnerIdentityPublicKey())
 }
 
 // Whether state admits this device standing, unpaired, unsuspended and under its identity key.
 func storageJoinAdmits(state *ConfigState, identity *SidecarIdentity, now time.Time) bool {
 	row, standing := state.standingSidecar(identity.SidecarId, max(state.timeMs, now.UnixMilli()))
 	return standing && !configRowPaired(row) && !state.Suspended(identity.SidecarId) &&
-		len(identity.IdentityPublicKey) != 0 && bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey)
+		state.IdentityKeyMatches(identity.SidecarId, identity.IdentityPublicKey)
 }
 
 // A fresh follower must reach the joined store's pinned head before it can publish readiness.
@@ -1507,7 +1510,7 @@ func storageJoinVerify(ctx context.Context, settings *ConfigLogSettings, network
 		if !ok || indexer.SidecarId != entry.SidecarId {
 			return nil, storageJoinRefused("the store's log designates another store indexer, or none")
 		}
-		if len(entry.IdentityPublicKey) != 0 && !bytes.Equal(state.IdentityKey(entry.SidecarId), entry.IdentityPublicKey) {
+		if len(entry.IdentityPublicKey) != 0 && !state.IdentityKeyMatches(entry.SidecarId, entry.IdentityPublicKey) {
 			return nil, storageJoinRefused("the store's log admits its holder under another identity key")
 		}
 		return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: genesisSha256, state: state}, nil

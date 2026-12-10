@@ -670,7 +670,7 @@ func (self *fs129Log) designate(ctx context.Context, device *sidecartest.Storage
 
 // The number the network's own device shows for device under the log's Genesis, which the person reads there.
 func (self *fs129Log) number(device *sidecartest.StorageSocketDevice) (string, error) {
-	return sidecar.SafetyNumber(self.chain[:], device.Identity.IdentityPublicKey)
+	return sidecar.SafetyNumber(self.chain[:], bridge.SigningKeyHash(device.Identity.IdentityPublicKey))
 }
 
 // GET /network/config/projection's answer on the wire.
