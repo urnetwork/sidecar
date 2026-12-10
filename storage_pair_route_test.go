@@ -369,18 +369,21 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 	}
 }
 
-// The Sidecar's post reads its stream's denial at the peer store's step 6, SR_DENIED as ErrSocketDenied, as the peer
-// reached and refusing this device (errIslandPairingDenied), which ends a hand-off at its count, whether the dial's
-// error or the transport's carries it; every other failure, no listener, busy, unavailable or a stream that did not
-// open, is the peer away.
-func TestStoragePairRoutePostReadsADeniedStreamAsARefusal(t *testing.T) {
-	denied := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketDenied}}
+// A refusal from the admitted peer counts when the dial's error or the transport's carries it.
+func TestStoragePairRoutePostReadsAnAuthenticatedDenialAsARefusal(t *testing.T) {
+	candidate := &IslandPairingCandidate{
+		SidecarId:         testConfigId("store denying unpair"),
+		expectedKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("admitted store denying unpair").PublicKey()),
+	}
+	denied := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{
+		Err: ErrSocketDenied, deniedBy: streamRejectPeer{sidecarId: candidate.SidecarId, identityKeySha256: candidate.expectedKeySha256},
+	}}
 	for name, errs := range map[string][2]error{
 		"the dial's":      {fmt.Errorf("the transport: %w", errors.New("dial failed")), denied},
 		"the transport's": {fmt.Errorf("the transport: %w", denied), nil},
 		"both":            {denied, denied},
 	} {
-		err := islandPairingPostErr(errs[0], errs[1])
+		err := islandPairingPostErr(candidate, errs[0], errs[1])
 		if !errors.Is(err, errIslandPairingDenied) || !errors.Is(err, errs[0]) {
 			t.Errorf("a denial in %s error reads %v", name, err)
 		}
@@ -389,14 +392,34 @@ func TestStoragePairRoutePostReadsADeniedStreamAsARefusal(t *testing.T) {
 			t.Errorf("a denial in %s error, wrapped, reads %v", name, wrapped)
 		}
 	}
-	for _, other := range []error{ErrSocketNoListener, ErrSocketBusy, ErrSocketUnavailable, ErrSocketQuota} {
-		dialErr := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: other}}
-		if err := islandPairingPostErr(dialErr, dialErr); errors.Is(err, errIslandPairingDenied) || !errors.Is(err, other) {
-			t.Errorf("%v reads %v", other, err)
+}
+
+// Unauthenticated failures leave the hand-off pending.
+func TestStoragePairRoutePostRequiresTheAdmittedPeerForDenials(t *testing.T) {
+	candidate := &IslandPairingCandidate{
+		SidecarId:         testConfigId("store denying unpair"),
+		expectedKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("admitted store denying unpair").PublicKey()),
+	}
+	for _, denied := range []*SocketCodeError{
+		{Err: ErrSocketNoListener},
+		{Err: ErrSocketBusy},
+		{Err: ErrSocketUnavailable},
+		{Err: ErrSocketQuota},
+		{Err: ErrSocketDenied},
+		{Err: ErrSocketDenied, deniedBy: streamRejectPeer{
+			sidecarId: candidate.SidecarId, identityKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("other store denying unpair").PublicKey()),
+		}},
+		{Err: ErrSocketDenied, deniedBy: streamRejectPeer{
+			sidecarId: testConfigId("another store denying unpair"), identityKeySha256: candidate.expectedKeySha256,
+		}},
+	} {
+		dialErr := &net.OpError{Op: "dial", Net: "ur", Err: denied}
+		if err := islandPairingPostErr(candidate, dialErr, dialErr); err != dialErr {
+			t.Errorf("%v counted as authenticated: %v", denied, err)
 		}
 	}
 	away := errors.New("the stream did not open")
-	if err := islandPairingPostErr(away, nil); err != away {
+	if err := islandPairingPostErr(candidate, away, nil); err != away {
 		t.Errorf("a stream that did not open reads %v", err)
 	}
 }

@@ -118,9 +118,7 @@ var (
 	ErrIslandPairingOffline = errors.New("the other device is not online for pairing")
 )
 
-// A post's cause where the peer's store denied this device's stream at its step 6 (§9.6), which it does to a device
-// its config revoked and while its state is not loaded: the peer reached, and refusing this device, beneath
-// ErrIslandPairingOffline.
+// A post's cause where the stream's verified peer matches the admission and denied OPEN at step 6 (§9.6).
 var errIslandPairingDenied = errors.New("the other device's store refused this device's stream")
 
 // A hand-off whose dial proves a different identity key from the peer's verified admission.

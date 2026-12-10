@@ -28,6 +28,7 @@ import (
 	connectprotocol "github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The target the tests listen on.
@@ -458,6 +459,11 @@ func TestStreamOpenRefusedPastItsBudget(t *testing.T) {
 // RETRY; the data held before the answer is discarded and its credit given back.
 func TestStreamRejectCodesOneToOneWithSockets(t *testing.T) {
 	_, a, b := newTestStreamSides(t, nil)
+	binding, err := VerifySidecarIdentityBinding(a.binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedBy := streamRejectPeer{sidecarId: a.sidecarId, identityKeySha256: bridge.SigningKeyHash(binding.IdentityPublicKey)}
 	refusals := make(chan error, 1)
 	if _, err := a.subprotocol.Listen(testStreamTarget, func(ctx context.Context, incoming *StreamIncoming) error {
 		return <-refusals
@@ -492,6 +498,10 @@ func TestStreamRejectCodesOneToOneWithSockets(t *testing.T) {
 		var rejectErr *StreamRejectError
 		if !errors.As(err, &rejectErr) || rejectErr.Code != c.want || rejectErr.RetryAfter != c.wait || rejectErr.Local {
 			t.Errorf("%v: answered %v", c.refusal, err)
+			continue
+		}
+		if c.want == protocol.StreamRejectCode_SR_DENIED && rejectErr.deniedBy != deniedBy {
+			t.Errorf("the denied OPEN did not carry the verified listener identity")
 		}
 	}
 	testStreamsSettled(t, a)
@@ -500,7 +510,7 @@ func TestStreamRejectCodesOneToOneWithSockets(t *testing.T) {
 		t.Errorf("rejected %d", stats.RejectedCount)
 	}
 	// a target nobody listens on is RETRY, as a ticket that raced an unlisten is (§9.6)
-	_, err := b.subprotocol.OpenStream(t.Context(), Id(a.clientId), &StreamOpenRequest{Target: "examplenet:ur/nobody"})
+	_, err = b.subprotocol.OpenStream(t.Context(), Id(a.clientId), &StreamOpenRequest{Target: "examplenet:ur/nobody"})
 	var rejectErr *StreamRejectError
 	if !errors.As(err, &rejectErr) || rejectErr.Code != protocol.StreamRejectCode_SR_RETRY {
 		t.Errorf("no listener: %v", err)

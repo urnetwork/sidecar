@@ -45,6 +45,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A stream ended by a reset, from either end: what Read and Write return once it has.
@@ -71,6 +72,14 @@ type StreamRejectError struct {
 	RetryAfter time.Duration
 	// This end refused.
 	Local bool
+	// Set on a remote denial by the session that opened the stream. Never carried on the wire.
+	deniedBy streamRejectPeer
+}
+
+// The identity pinned by the stream when it sent OPEN.
+type streamRejectPeer struct {
+	sidecarId         Id
+	identityKeySha256 [bridge.SigningKeyHashSize]byte
 }
 
 // The code and the wait.

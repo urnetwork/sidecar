@@ -206,6 +206,7 @@ type socketAttempt struct {
 	kind       socketAttemptKind
 	conn       *SocketConn
 	retryAfter time.Duration
+	deniedBy   streamRejectPeer
 }
 
 // The Dial's target for address: see the file header's resolution. allowShare lets share/ through, for `ur share get`.
@@ -554,7 +555,7 @@ func (self *socketDialer) openAttempt(ctx context.Context, attemptCtx context.Co
 		case protocol.StreamRejectCode_SR_BUSY:
 			return &socketAttempt{kind: socketAttemptBusy, retryAfter: rejectErr.RetryAfter}
 		case protocol.StreamRejectCode_SR_DENIED:
-			return &socketAttempt{kind: socketAttemptDenied}
+			return &socketAttempt{kind: socketAttemptDenied, deniedBy: rejectErr.deniedBy}
 		case protocol.StreamRejectCode_SR_QUOTA:
 			return &socketAttempt{kind: socketAttemptQuota, retryAfter: rejectErr.RetryAfter}
 		}
@@ -675,7 +676,7 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 			case socketAttemptAccepted:
 				return attempt.conn, nil
 			case socketAttemptDenied:
-				return nil, &SocketCodeError{Err: ErrSocketDenied}
+				return nil, &SocketCodeError{Err: ErrSocketDenied, deniedBy: attempt.deniedBy}
 			case socketAttemptSpent:
 				// every Find marks the network's tickets alike until a grant reopens it (§20.6), so none is asked again
 				return nil, &SocketCodeError{Err: ErrSocketQuota}
