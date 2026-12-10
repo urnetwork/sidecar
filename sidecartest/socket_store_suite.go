@@ -166,6 +166,7 @@ func socketSuiteCases() []socketSuiteCase {
 		{name: "a removal says whether each listener's set still holds an edge name", run: caseSocketRemovalSaysWhetherEdgeEntriesRemain},
 		{name: SocketSuiteCaseHolderPick, run: caseSocketHolderPick},
 		{name: SocketSuiteCaseCountLiveNames, run: caseSocketCountLiveNames},
+		{name: SocketSuiteCaseStatedExpiry, run: caseSocketLeaseKeepsTheStatedExpiry},
 	}
 }
 
@@ -2545,6 +2546,83 @@ func caseSocketCountLiveNames(env *socketSuiteEnv) error {
 	}
 	if got != 2 {
 		return fmt.Errorf("once the first client's leases end: %d live names, want 2", got)
+	}
+	return nil
+}
+
+// What a tls/ registration states as its expiry, kept with its lease (sock-1; QD-1576; storage-community-tls).
+const SocketSuiteCaseStatedExpiry = "a lease keeps the expiry its registration's newest call states"
+
+// A lease keeps what its registration states as its expiry, which a Community tls/ ticket carries as its grant's end:
+// a listing and a pick read it back, the next call's replaces it, a call stating none reads none, and another listener
+// of the name keeps its own.
+func caseSocketLeaseKeepsTheStatedExpiry(env *socketSuiteEnv) error {
+	networkId := socketSuiteId()
+	clientId := socketSuiteId()
+	otherClientId := socketSuiteId()
+	name := socketSuiteEdgeName()
+	stated := env.clock.Now().Add(time.Hour).UnixMilli()
+	registration := socketSuiteRegistration(name)
+	registration.GrantExpireMillis = stated
+	other := socketSuiteRegistration(name)
+	other.GrantExpireMillis = stated + time.Minute.Milliseconds()
+	if err := env.mustApplyWhole(networkId, clientId, 1, registration); err != nil {
+		return err
+	}
+	if err := env.mustApplyWhole(networkId, otherClientId, 1, other); err != nil {
+		return err
+	}
+	// what the listing and every pick read for each listener
+	read := func() (map[connect.Id]int64, error) {
+		stateds := map[connect.Id]int64{}
+		listeners, err := env.store.ListListeners(env.ctx, networkId, registration.NameKey())
+		if err != nil {
+			return nil, err
+		}
+		for _, listener := range listeners {
+			stateds[listener.Candidate.ListenerClientId] = listener.Registration.GrantExpireMillis
+		}
+		for _, draw := range []uint32{0, 1 << 31} {
+			pick, err := env.pick(networkId, registration.NameKey(), socketSuiteId(), draw, draw)
+			if err != nil {
+				return nil, err
+			}
+			if pick.Outcome != socketsservice.SocketPickFound || pick.Primary == nil {
+				return nil, fmt.Errorf("a pick answered %v", pick.Outcome)
+			}
+			for _, listener := range []*socketsservice.SocketStoreListener{pick.Primary, pick.Backup} {
+				if listener == nil {
+					continue
+				}
+				if listed, found := stateds[listener.Candidate.ListenerClientId]; !found || listed != listener.Registration.GrantExpireMillis {
+					return nil, fmt.Errorf("a pick reads %d where the listing reads %d", listener.Registration.GrantExpireMillis, listed)
+				}
+			}
+		}
+		return stateds, nil
+	}
+	for _, want := range []struct {
+		setVersion uint64
+		stated     int64
+	}{
+		{setVersion: 0, stated: stated},
+		// the next call states a later expiry, as a listener whose publish was renewed sends at once
+		{setVersion: 2, stated: stated + time.Hour.Milliseconds()},
+		{setVersion: 3, stated: 0},
+	} {
+		if 0 < want.setVersion {
+			registration.GrantExpireMillis = want.stated
+			if err := env.mustApplyWhole(networkId, clientId, want.setVersion, registration); err != nil {
+				return err
+			}
+		}
+		stateds, err := read()
+		if err != nil {
+			return err
+		}
+		if stateds[clientId] != want.stated || stateds[otherClientId] != other.GrantExpireMillis {
+			return fmt.Errorf("the leases read %d and %d, want %d and %d", stateds[clientId], stateds[otherClientId], want.stated, other.GrantExpireMillis)
+		}
 	}
 	return nil
 }

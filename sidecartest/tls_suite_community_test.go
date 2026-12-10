@@ -10,8 +10,10 @@
 //     next heartbeat.
 //   - A registration stating 8 days is refused and one stating 7 passes; one stating none is refused; a lease is
 //     revoked at the heartbeat that reaches the expiry it stated.
-//   - An edge's Find of a live name gets a ticket at policy_version 0 with no grant, and none once the heartbeat at the
-//     stated expiry has revoked the lease.
+//   - An edge's Find of a live name gets a ticket at policy_version 0 with no grant id, its grant ending at the expiry
+//     the registration stated (QD-1576), and none once the heartbeat at the stated expiry has revoked the lease. A
+//     call stating a later expiry moves the next ticket's end, a member's own Find carries it too, and a Find between
+//     the stated expiry and the heartbeat refuses the lease and removes it.
 //   - An unverified network publishes nothing.
 //
 // Nothing sleeps: the facts are read through LoadFacts, and time is the Net's FakeClock.
@@ -298,8 +300,22 @@ func (self *tlsCommunityWorld) edgeFind(name string) *sidecar.SocketFindResult {
 	return result
 }
 
-// D-TLS-16's Find: a live registration of the host is found on membership alone, its ticket naming nothing of §8, and
-// the revocation at the heartbeat that reaches its stated expiry ends it, so the next Find signs nothing.
+// found's primary ticket, verified under the engine's keys at now; a Find that signed none fails the test.
+func (self *tlsCommunityWorld) primaryTicket(found *sidecar.SocketFindResult) *protocol.SocketTicket {
+	self.t.Helper()
+	if found.Error != nil || found.Primary == nil {
+		self.t.Fatalf("the Find answered %+v", found.Error)
+	}
+	ticket, err := sidecar.VerifySocketTicket(found.Primary.Ticket, self.ticketKeys.VerifyKeys(), uint64(self.net.Clock().Now().UnixMilli()))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return ticket
+}
+
+// D-TLS-16's Find: a live registration of the host is found on membership alone, its ticket naming no grant of §8 and
+// ending where the registration said its publish ends (QD-1576), and the revocation at the heartbeat that reaches its
+// stated expiry ends it, so the next Find signs nothing.
 func TestTlsSuiteCommunityEdgeFindsALiveName(t *testing.T) {
 	world := newTlsCommunityWorld(t)
 	client := world.newCertifiedClient()
@@ -307,16 +323,12 @@ func TestTlsSuiteCommunityEdgeFindsALiveName(t *testing.T) {
 	if status := world.status(client, 1, blog); status != sidecar.SocketRegistrationStatusOk {
 		t.Fatalf("30 s answered %s", status)
 	}
-	found := world.edgeFind("tls/443/blog")
-	if found.Error != nil || found.Primary == nil {
-		t.Fatalf("the edge's Find answered %+v", found)
-	}
-	ticket, err := sidecar.VerifySocketTicket(found.Primary.Ticket, world.ticketKeys.VerifyKeys(), uint64(world.net.Clock().Now().UnixMilli()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	ticket := world.primaryTicket(world.edgeFind("tls/443/blog"))
 	if ticket.GetPolicyVersion() != 0 || len(ticket.GetGrantId()) != 0 {
 		t.Fatalf("the ticket carries policy_version %d and grant %x", ticket.GetPolicyVersion(), ticket.GetGrantId())
+	}
+	if ticket.GetGrantExpireTimeMillis() != uint64(blog.GrantExpireMillis) {
+		t.Fatalf("the ticket's grant ends at %d, not at the stated %d", ticket.GetGrantExpireTimeMillis(), blog.GrantExpireMillis)
 	}
 	if !bytesEqualId(ticket.GetListenerClientId(), client.clientId) {
 		t.Fatal("the ticket names another listener")
@@ -326,9 +338,57 @@ func TestTlsSuiteCommunityEdgeFindsALiveName(t *testing.T) {
 	if status := world.status(client, 2, blog); status != sidecar.SocketRegistrationStatusRevoked {
 		t.Fatalf("the heartbeat at the stated expiry answered %s", status)
 	}
-	found = world.edgeFind("tls/443/blog")
+	found := world.edgeFind("tls/443/blog")
 	if found.Error == nil || found.Error.Code != sidecar.SocketErrorCodeNoListener || found.Primary != nil {
 		t.Fatalf("after the revocation the edge's Find answered %+v", found)
+	}
+}
+
+// QD-1576's ticket: the grant end a Community tls/ ticket carries is what the registration's newest call stated, so a
+// call stating a later expiry, as a listener whose publish was renewed sends at once under the same listen and claim,
+// moves the next ticket's end, and a sooner one moves it back.
+func TestTlsSuiteCommunityTicketsCarryTheNewestStatedExpiry(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	client := world.newCertifiedClient()
+	blog := world.tlsRegistration(client, "tls/443/blog", time.Hour)
+	now := world.net.Clock().Now()
+	for index, stated := range []int64{blog.GrantExpireMillis, now.Add(3 * time.Hour).UnixMilli(), now.Add(2 * time.Hour).UnixMilli()} {
+		blog.GrantExpireMillis = stated
+		if status := world.status(client, uint64(index+1), blog); status != sidecar.SocketRegistrationStatusOk {
+			t.Fatalf("call %d answered %s", index+1, status)
+		}
+		ticket := world.primaryTicket(world.edgeFind("tls/443/blog"))
+		if ticket.GetGrantExpireTimeMillis() != uint64(stated) || len(ticket.GetGrantId()) != 0 {
+			t.Fatalf("call %d: the ticket's grant %x ends at %d, not at the stated %d", index+1, ticket.GetGrantId(), ticket.GetGrantExpireTimeMillis(), stated)
+		}
+	}
+}
+
+// Find's time box between heartbeats: once the expiry a lease's registration stated has come, a Find refuses the lease
+// before its listener's next call and removes it, as it removes one whose grant ran out on Pro, so no ticket is signed
+// for a publish its listener said has ended, and the listener's next call stating a later expiry lists it again.
+func TestTlsSuiteCommunityFindRefusesALeasePastItsStatedExpiry(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	client := world.newCertifiedClient()
+	blog := world.tlsRegistration(client, "tls/443/blog", 10*time.Second)
+	if status := world.status(client, 1, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("10 s answered %s", status)
+	}
+	// within the lease, past what was stated
+	world.net.Clock().Advance(10 * time.Second)
+	found := world.edgeFind("tls/443/blog")
+	if found.Error == nil || found.Error.Code != sidecar.SocketErrorCodeNoListener || found.Primary != nil {
+		t.Fatalf("past the stated expiry the edge's Find answered %+v", found)
+	}
+	if live, err := world.store.CountLiveNames(world.ctx, world.networkId, "tls/", nil); err != nil || live != 0 {
+		t.Fatalf("the listing holds %d live tls/ names, %v", live, err)
+	}
+	blog.GrantExpireMillis = world.net.Clock().Now().Add(time.Hour).UnixMilli()
+	if status := world.status(client, 2, blog); status != sidecar.SocketRegistrationStatusOk {
+		t.Fatalf("a later stated expiry after the removal answered %s", status)
+	}
+	if ticket := world.primaryTicket(world.edgeFind("tls/443/blog")); ticket.GetGrantExpireTimeMillis() != uint64(blog.GrantExpireMillis) {
+		t.Fatalf("the ticket's grant ends at %d, not at the stated %d", ticket.GetGrantExpireTimeMillis(), blog.GrantExpireMillis)
 	}
 }
 

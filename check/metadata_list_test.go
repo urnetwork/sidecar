@@ -137,7 +137,8 @@ var metadataListAdditions = []metadataListAddition{
 		// storage-plan-metadata-rows (QD-1556), with storage-plan-tls-grant-expiry (QD-1576): sock-1's sees gains the
 		// expiry a tls/ registration states, SocketRegistration.grant_expire_millis, which Community's time box reads
 		// in place of a publish grant's (D-TLS-16; owner decision 816; storage-community-tls). The service judges it at
-		// each registration call and keeps it in no record; Pro and Team, whose time box is the grant's, read it nowhere
+		// each registration call and keeps the newest with the lease (m:<L>), which a Community ticket carries as its
+		// grant's end; Pro and Team, whose time box is the grant's, read it nowhere
 		question: "storage-plan-metadata-rows",
 		block:    "and the names it holds an ACME claim for with the claim sequence; per lease the listener's sidecar_id",
 		list:     "and the names it holds an ACME claim for with the claim sequence, and the expiry its registration states, which a Community network's time box reads at each call (D-TLS-16; owner decision 816); per lease the listener's sidecar_id",

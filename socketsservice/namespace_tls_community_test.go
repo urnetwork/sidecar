@@ -3,13 +3,16 @@
 // client; the time box reads the registration's stated expiry, 7 days or 24 h on probation; a name that holds a live
 // lease is a renewal and always passes, and a new one is counted with the network's other live tls/ names, the system
 // publish's never, and the names passed whose page is not written yet, against the facts' tls_endpoints; and the rows
-// that are no policy stand. Pro reads its grant as before.
+// that are no policy stand. Pro reads its grant as before. At Find, a Community tls/ ticket ends at the expiry its
+// listener's newest call stated, and a lease past it is refused (QD-1576); Pro's ticket keeps its grant's end.
 
 package socketsservice_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +22,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/socketsservice"
 )
 
@@ -423,6 +427,116 @@ func TestTlsCommunitySettingsRefuseNoTimeoutOrHold(t *testing.T) {
 		mutate(settings)
 		if err := settings.Validate(); !errors.Is(err, socketsservice.ErrSocketsSettingsRefused) {
 			t.Errorf("%s: validated with %v", name, err)
+		}
+	}
+}
+
+// QD-1576 at the engine, on FakeSocketGate's Community view: a tls/ ticket carries no grant id and, as its grant's
+// end, the expiry the listener's newest call stated, which the store kept with the lease; a Find once that expiry has
+// come refuses the lease and removes it. On Pro a ticket keeps the publish grant's end, and a Find past what the entry
+// stated passes, whatever it states.
+func TestTlsCommunityTicketsCarryTheStatedExpiry(t *testing.T) {
+	world := newTestSocketWorld(t)
+	process := world.newProcess(nil)
+	if err := process.service.RegisterNamespace(sidecar.SocketNamespaceTls, &testSocketRecordingHooks{}); err != nil {
+		t.Fatal(err)
+	}
+	name := "tls/443/blog"
+	edge := world.newEdge(1)
+	find := func(networkId connect.Id) *sidecar.SocketFindResult {
+		t.Helper()
+		code, result := process.find(edge.token, &sidecar.SocketFindArgs{Name: name, NetworkId: &networkId, ClientIds: edge.clientIdArgs()})
+		if code != http.StatusOK {
+			t.Fatalf("the edge's Find answered %d", code)
+		}
+		return result
+	}
+
+	listener := world.newSidecar(testSocketId())
+	process.gate.SetCommunity(listener.networkId, true)
+	registration := listener.edgeRegistration(t, name, "tls", "http")
+	// a call, and the next stating a sooner expiry
+	for index, stated := range []time.Duration{time.Hour, 10 * time.Second} {
+		registration.GrantExpireMillis = world.clock.Now().Add(stated).UnixMilli()
+		process.registerOk(listener, uint64(index+1), registration)
+		result := find(listener.networkId)
+		if result.Error != nil || result.Primary == nil {
+			t.Fatalf("call %d: a Community Find answered %+v", index+1, result.Error)
+		}
+		ticket := world.verifyTicket(result.Primary)
+		if ticket.GetGrantExpireTimeMillis() != uint64(registration.GrantExpireMillis) || len(ticket.GetGrantId()) != 0 || ticket.GetPolicyVersion() != 0 {
+			t.Fatalf("call %d: a Community ticket's grant %x ends at %d at policy_version %d, not at the stated %d",
+				index+1, ticket.GetGrantId(), ticket.GetGrantExpireTimeMillis(), ticket.GetPolicyVersion(), registration.GrantExpireMillis)
+		}
+	}
+	// within the lease, past the newest stated expiry
+	world.clock.Advance(10 * time.Second)
+	if result := find(listener.networkId); result.Error == nil || result.Error.Code != sidecar.SocketErrorCodeNoListener || result.Primary != nil {
+		t.Fatalf("past the stated expiry the Find answered %+v", result)
+	}
+	if listeners, err := world.fakeStore.ListListeners(world.ctx, listener.networkId, []byte(name)); err != nil || len(listeners) != 0 {
+		t.Fatalf("past the stated expiry the group holds %d leases, %v", len(listeners), err)
+	}
+
+	proListener := world.newSidecar(testSocketId())
+	proNetworkId := proListener.networkId
+	grantExpireMillis := uint64(world.clock.Now().Add(2 * time.Hour).UnixMilli())
+	process.gate.SetIdentityKey(proNetworkId, proListener.sidecarId, proListener.publicKey())
+	process.gate.AllowListen(proNetworkId, proListener.sidecarId, []byte(name), testSocketGrant("listen"))
+	process.gate.AllowPublicDial(proNetworkId, []byte(name), testSocketGrant("public"))
+	process.gate.AllowPublish(proNetworkId, []byte(name), sidecartest.FakeSocketGrant{GrantId: []byte("publish"), ExpireMillis: grantExpireMillis})
+	process.gate.Load(proNetworkId)
+	proRegistration := proListener.edgeRegistration(t, name, "tls", "http")
+	proRegistration.GrantExpireMillis = world.clock.Now().Add(10 * time.Second).UnixMilli()
+	process.registerOk(proListener, 1, proRegistration)
+	world.clock.Advance(10 * time.Second)
+	result := find(proNetworkId)
+	if result.Error != nil || result.Primary == nil {
+		t.Fatalf("a Pro Find past what its entry stated answered %+v", result.Error)
+	}
+	if ticket := world.verifyTicket(result.Primary); ticket.GetGrantExpireTimeMillis() != grantExpireMillis || !bytes.Equal(ticket.GetGrantId(), []byte("publish")) {
+		t.Fatalf("a Pro ticket's grant %x ends at %d, not at the grant's %d", ticket.GetGrantId(), ticket.GetGrantExpireTimeMillis(), grantExpireMillis)
+	}
+}
+
+// sock-1 holds a stated expiry for a tls/ listener alone: an entry stating one on any other name, or a negative one on
+// tls/, is invalid and nothing of it is kept, while a tls/ entry stating one is judged by its namespace.
+func TestTlsCommunityOnlyATlsEntryStatesAnExpiry(t *testing.T) {
+	world := newTestSocketWorld(t)
+	process := world.newProcess(nil)
+	if err := process.service.RegisterNamespace(sidecar.SocketNamespaceTls, &testSocketRecordingHooks{}); err != nil {
+		t.Fatal(err)
+	}
+	listener := world.newSidecar(testSocketId())
+	process.gate.SetCommunity(listener.networkId, true)
+	stated := world.clock.Now().Add(time.Hour).UnixMilli()
+	blinded := listener.blindedRegistration(t, testSocketTokenPath(t, 2))
+	blinded.GrantExpireMillis = stated
+	negative := listener.edgeRegistration(t, "tls/443/blog", "tls", "http")
+	negative.GrantExpireMillis = -1
+	stating := listener.edgeRegistration(t, "tls/443/blog", "tls", "http")
+	stating.GrantExpireMillis = stated
+	for index, c := range []struct {
+		registration *sidecar.SocketRegistration
+		status       sidecar.SocketRegistrationStatus
+	}{
+		{registration: blinded, status: sidecar.SocketRegistrationStatusInvalid},
+		{registration: negative, status: sidecar.SocketRegistrationStatusInvalid},
+		{registration: stating, status: sidecar.SocketRegistrationStatusOk},
+	} {
+		code, result := process.register(listener.token, &sidecar.SocketRegistrationsArgs{
+			SetVersion:    uint64(index + 1),
+			Registrations: []*sidecar.SocketRegistration{c.registration},
+		})
+		if code != http.StatusOK || result.Error != nil || len(result.Statuses) != 1 || result.Statuses[0] != c.status {
+			t.Fatalf("entry %d answered %d, %+v, want %s", index, code, result, c.status)
+		}
+		listeners, err := world.fakeStore.ListListeners(world.ctx, listener.networkId, c.registration.NameKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept := len(listeners) == 1 && listeners[0].Registration.GrantExpireMillis == stated; kept != (c.status == sidecar.SocketRegistrationStatusOk) {
+			t.Fatalf("entry %d: the store holds %d leases", index, len(listeners))
 		}
 	}
 }

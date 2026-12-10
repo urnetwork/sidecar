@@ -49,9 +49,10 @@
 // where the config holds no such grant, or one that never ends, both of which Community's service refuses. The
 // listener states it at the listen and again at each PolicyChanged, so a publish renewed, revoked or ended reaches the
 // service with the next call, which the registrar sends at once; Pro's and Team's service reads its own projection and
-// ignores it. A Community ticket carries no grant end, so a stream this listener admits there ends when the first call
-// past what was stated is answered revoked, which resets every stream of the entry. The system publish, which holds no
-// tls/ grant of its own, and every other namespace state none.
+// ignores it. The service keeps what the newest call stated with the lease and signs it into a Community ticket as its
+// grant_expire_time_millis (QD-1576), so a stream this listener admits there ends at it, as a Pro stream ends at its
+// grant's, and the first call past it is answered revoked, which resets every stream of the entry. The system publish,
+// which holds no tls/ grant of its own, and every other namespace state none.
 //
 // evs/store is a Community store holder's (§9.9, D-SOCK-17; owner decision 816), reached only from storage_listen.go
 // through listenStore: its registration carries the store's mark in app_mode and its Genesis digest in store_genesis,

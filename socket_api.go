@@ -84,9 +84,10 @@ type SocketRegistration struct {
 	// publish grant's (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): on a Community network
 	// ValidateListen refuses one past, one more than 7 days ahead, 24 h on probation, and a registration that states
 	// none. A listener states the end of its own publish grant as its device's config reads it (socket_listen.go), and
-	// each call states it again, so the heartbeat that reaches it revokes the lease. Pro and Team read their grant's
-	// expiry and ignore it. 0 states none, and is absent from the wire. Outside the signed claim, since the service
-	// only caps it.
+	// each call states it again, so the heartbeat that reaches it revokes the lease; the service keeps the newest with
+	// the lease, and a Community ticket carries it as its grant_expire_time_millis. Pro and Team read their grant's
+	// expiry and ignore it. 0 states none, and is absent from the wire; the service refuses one on any other namespace.
+	// Outside the signed claim, since the service only caps it.
 	GrantExpireMillis int64 `json:"grant_expire_millis,omitempty"`
 }
 
