@@ -8,9 +8,11 @@
 //
 //	16 bytes  the subject's sidecar_id: its identity key signed, and key_id is empty, as §6.9's Signers row has an
 //	          identity key sign. A daemon's sidecar role signs so.
-//	32 bytes  a delegation_id: the key of the subject's forwarding Delegation signed (owner decision 197), and key_id is
-//	          the SHA-256 of that key. It verifies only under the forwarding key the verifier's state lists for that id,
-//	          live, and only for the sidecar the state lists it under. An app's VPN component signs so.
+//	32 bytes  a delegation_id: the key of the subject's forwarding Delegation signed (owner decision 197), a double
+//	          signing key (§6.9; owner decision 821), so both halves must verify; key_id is that key's SigningKeyHash,
+//	          and the Signed carries the key in public_key for a verifier that holds its hash alone. It verifies only
+//	          under the forwarding key the verifier's state lists for that id, live, and only for the sidecar the state
+//	          lists it under. An app's VPN component signs so.
 //
 // The signature covers the body as received, never a re-marshal, and nothing parses the body until it verifies. C13's
 // seal is the operator's statement, a consistency check only (D-BRIDGE-17), so every value a delegation is held to here
@@ -43,23 +45,24 @@ const (
 	SignedPurposeWindowDelegation = "window-delegation"
 	// The length of the ids a delegation names: sidecar, client and network ids (§5).
 	windowDelegationIdByteCount = 16
-	// The length of a delegation_id, the SHA-256 of a Signed Delegation (§10.5), and of a key_id that is a key's SHA-256.
+	// The length of a delegation_id, the SHA-256 of a Signed Delegation (§10.5), and of a key_id, the hash of the key that
+	// signed.
 	windowDelegationDigestByteCount = sha256.Size
 )
 
 // The format's limits, which a signer and a verifier share, so their default lives here and each side's settings
 // carry it.
 type WindowDelegationSettings struct {
-	// The most bytes a Signed WindowDelegation takes: 2 KiB, where one is about 200 B, about 280 B under a forwarding
-	// key and about 350 B with a ShareCert (§17.9's cost row), with room for the encoding's overhead. A longer one is
-	// refused unread. Positive.
+	// A Signed WindowDelegation may take up to 16 KiB. A double-signed share delegation takes about 13 KB with the
+	// ShareSigner in the delegation and the pinned ShareKey in its ShareCert (§17.9 and QD-1730). Connect bounds
+	// the complete contract's H1 envelope separately. A longer delegation is refused unread. Positive.
 	MaxByteCount int
 }
 
 // The format's own values.
 func DefaultWindowDelegationSettings() *WindowDelegationSettings {
 	return &WindowDelegationSettings{
-		MaxByteCount: 2 * 1024,
+		MaxByteCount: 16 * 1024,
 	}
 }
 
@@ -98,8 +101,10 @@ type WindowDelegationCheck struct {
 	// is unknown, revoked or suspended at the verifier's state. Called at most once, before the signature is checked.
 	IdentityKey func(sidecarId []byte) (publicKey []byte, ok bool)
 	// The forwarding Delegation a delegation_id names at the verifier's state: the sidecar whose identity lists it and
-	// its Ed25519 key, and false for an id no admitted subject's identity lists live, a superseded or revoked one
-	// included. Nil admits no forwarding key. Called at most once, before the signature is checked.
+	// its double key, 1,984 B (§6.9), and false for an id no admitted subject's identity lists live, a superseded or
+	// revoked one included. A verifier whose state holds the key's hash alone (BridgeIdentity.forward_key_sha256)
+	// answers the key the delegation carries in Signed.public_key once its SigningKeyHash is that hash. Nil admits no
+	// forwarding key. Called at most once, before the signature is checked.
 	ForwardingKey func(delegationId []byte) (sidecarId []byte, publicKey []byte, ok bool)
 	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey hash and its ratchet,
 	// and false for a share the verifier's state did not compile. Nil admits no share. Called at most once, before
@@ -145,11 +150,11 @@ func VerifyWindowDelegation(signedBytes []byte, check *WindowDelegationCheck) (*
 // Verifies a window client's delegation as its contract carried it, and returns it only when every check passes: a
 // Signed of type 0x1908 under purpose window-delegation; its signer by signer_id's length (the file's comment), a
 // sidecar_id the check's IdentityKey admits with no key_id, or a delegation_id the check's ForwardingKey admits with
-// key_id the SHA-256 of that key; the signature over the body as received; then the body, whose subject_sidecar_id
-// must be the signer, or the sidecar the forwarding Delegation is listed under, whose network_id, window_client_id,
-// window_client_public_key and target_sidecar_id must equal the check's, and whose not_after_ms must be ahead of the
-// check's time. A share signer's delegation takes verifyShareWindowDelegation's path; a share's fields on any other
-// delegation are refused (the file's comment).
+// key_id that double key's SigningKeyHash; the signature over the body as received, both halves of a forwarding key's
+// (owner decision 821); then the body, whose subject_sidecar_id must be the signer, or the sidecar the forwarding
+// Delegation is listed under, whose network_id, window_client_id, window_client_public_key and target_sidecar_id must
+// equal the check's, and whose not_after_ms must be ahead of the check's time. A share signer's delegation takes
+// verifyShareWindowDelegation's path; a share's fields on any other delegation are refused (the file's comment).
 func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegationCheck) (*WindowDelegationAdmission, error) {
 	if check == nil || check.IdentityKey == nil {
 		return nil, fmt.Errorf("%w: no check to hold the delegation to", ErrWindowDelegationMismatch)
@@ -170,9 +175,11 @@ func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegation
 		return nil, fmt.Errorf("%w: got %d, expected %d", ErrSignedTypeMismatch, signed.GetType(),
 			int32(SignedType_SIGNED_WINDOW_DELEGATION))
 	}
-	// the path by the signer's length alone: no key is tried under an id of the other kind
+	// the path by the signer's length alone: no key is tried under an id of the other kind, and each path checks one
+	// form of signature, its kind of key's, never another
 	signerId := signed.GetSignerId()
 	var publicKey []byte
+	var keyAlg SignedKeyAlg
 	// the sidecar the body must name as its subject
 	var subjectId []byte
 	var forwardDelegationId []byte
@@ -186,8 +193,12 @@ func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegation
 		if !ok {
 			return nil, fmt.Errorf("%w: a subject with no admitted identity key", ErrWindowDelegationSigner)
 		}
-		publicKey, subjectId = identityKey, signerId
+		publicKey, subjectId, keyAlg = identityKey, signerId, SignedKeyAlgSigning
 	case windowDelegationDigestByteCount:
+		// Section 6.9 permits presence countersignatures only beside an identity signature.
+		if signed.GetWebauthn() != nil {
+			return nil, fmt.Errorf("%w: evidence beside a forwarding signature", ErrSignedEvidence)
+		}
 		keyId := signed.GetKeyId()
 		if len(keyId) != windowDelegationDigestByteCount {
 			return nil, fmt.Errorf("%w: a forwarding signer with a key_id of %d bytes", ErrWindowDelegationMalformed, len(keyId))
@@ -196,17 +207,18 @@ func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegation
 			return nil, fmt.Errorf("%w: no forwarding key is admitted here", ErrWindowDelegationSigner)
 		}
 		forwardSidecarId, forwardKey, ok := check.ForwardingKey(signerId)
-		if !ok || len(forwardSidecarId) != windowDelegationIdByteCount || len(forwardKey) != SigningPublicKeyByteCount {
+		if !ok || len(forwardSidecarId) != windowDelegationIdByteCount || len(forwardKey) != SigningPublicKeySize {
 			return nil, fmt.Errorf("%w: no live forwarding Delegation of that id", ErrWindowDelegationSigner)
 		}
-		if keyDigest := SigningPublicKeyHash(forwardKey); !bytes.Equal(keyId, keyDigest[:]) {
+		if keyHash := SigningKeyHash(forwardKey); !bytes.Equal(keyId, keyHash[:]) {
 			return nil, fmt.Errorf("%w: a key_id that is not the forwarding key's", ErrWindowDelegationSigner)
 		}
-		publicKey, subjectId, forwardDelegationId = forwardKey, forwardSidecarId, bytes.Clone(signerId)
+		// the double key (§6.9): a carried public_key must be this one, and both halves must verify
+		publicKey, subjectId, forwardDelegationId, keyAlg = forwardKey, forwardSidecarId, bytes.Clone(signerId), SignedKeyAlgDouble
 	default:
 		return nil, fmt.Errorf("%w: a signer_id of %d bytes", ErrWindowDelegationMalformed, len(signerId))
 	}
-	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, SignedKeyAlgSigning, publicKey); err != nil {
+	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_WINDOW_DELEGATION, keyAlg, publicKey); err != nil {
 		return nil, fmt.Errorf("window delegation: %w", err)
 	}
 

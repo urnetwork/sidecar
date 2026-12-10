@@ -1076,7 +1076,8 @@ func (self *BridgeNet) RevokeDevice(device *BridgeNetDevice) uint64 {
 type BridgeNetForwarding struct {
 	Subject      *BridgeNetDevice
 	DelegationId []byte
-	Key          ed25519.PrivateKey
+	// A double signing key (§6.9; owner decision 821), whose 1,984-byte public key the Delegation names.
+	Key *bridge.SigningKey
 	// The X-Wing reader key the Delegation names, which each DelegationWrap of the config's generations is sealed to.
 	ReaderKey hpke.PrivateKey
 	At        uint64
@@ -1090,15 +1091,12 @@ type BridgeNetForwarding struct {
 func (self *BridgeNet) FileForwarding(device *BridgeNetDevice, label string) *BridgeNetForwarding {
 	self.t.Helper()
 	statement, _ := self.admission.DelegationStatement("bridge forwarding "+label, nil, 0, 0)
-	// the forwarding key, Ed25519 until that kind of key switches (owner decision 821), of the seed the suite's
-	// Delegation from the same label takes
-	seed := sha256.Sum256(append(self.NetworkId().Bytes(), []byte("admission suite delegation bridge forwarding "+label)...))
-	key := ed25519.NewKeyFromSeed(seed[:])
-	statement.Pubkey = key.Public().(ed25519.PublicKey)
+	key := TestForwardingKey(self.NetworkId().String() + " bridge forwarding " + label)
 	readerKey, err := bridgeNetReaderKey(self.NetworkId(), label)
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	statement.Pubkey = key.PublicKey()
 	statement.ReaderXwingPublicKey = readerKey.PublicKey().Bytes()
 	statement.Forward = &bridge.ForwardScope{ForwardSidecarId: device.SidecarId().Bytes()}
 	signed := self.admission.Sign(device.Device, bridge.SignedType_SIGNED_DELEGATION, statement)
@@ -1125,8 +1123,9 @@ func (self *BridgeNet) RevokeForwarding(signer *BridgeNetDevice, forwarding *Bri
 
 // A window's WindowDelegation as an app's forwarding signer writes it (§18.6's Signing; §17.9's sign row): the
 // subject's own over this window client and its key, to the window's host, lapsing DelegationLifetime past the Net's
-// clock, signed by forwarding's key with signer_id the Delegation's 32-byte id and key_id the SHA-256 of the key.
-// edit, nil for none, changes the body before it is signed and keyId, nil for the key's digest, the key id it names.
+// clock, signed by forwarding's key with signer_id the Delegation's 32-byte id, key_id the key's bridge.SigningKeyHash
+// and the key in public_key. edit, nil for none, changes the body before it is signed and keyId, nil for the key's
+// hash, the key id it names.
 func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forwarding *BridgeNetForwarding, edit func(delegation *bridge.WindowDelegation), keyId []byte) []byte {
 	self.t.Helper()
 	delegation := &bridge.WindowDelegation{
@@ -1141,8 +1140,7 @@ func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forward
 		edit(delegation)
 	}
 	if keyId == nil {
-		keySha256 := bridge.SigningPublicKeyHash(forwarding.Key.Public().(ed25519.PublicKey))
-		keyId = keySha256[:]
+		keyId = SigningKeyHashOf(forwarding.Key.PublicKey())
 	}
 	// written whole here, not through bridge.WindowDelegationSigned, whose own checks refuse to sign the malformed
 	// key ids a refusal must reach the host with
@@ -1151,13 +1149,17 @@ func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forward
 		self.t.Fatal(err)
 	}
 	signedType := bridge.SignedType_SIGNED_WINDOW_DELEGATION
+	signature, err := forwarding.Key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body)
+	if err != nil {
+		self.t.Fatal(err)
+	}
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  bytes.Clone(forwarding.DelegationId),
 		KeyId:     bytes.Clone(keyId),
-		Signature: SigningKeyOf(forwarding.Key).Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
+		Signature: signature,
 		Type:      uint32(signedType),
-		PublicKey: SigningKeyOf(forwarding.Key).PublicKey(),
+		PublicKey: forwarding.Key.PublicKey(),
 	})
 	if err != nil {
 		self.t.Fatal(err)

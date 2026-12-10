@@ -752,7 +752,7 @@ func (x *Pending) GetForwardDelegationId() []byte {
 type ForwardingKeys struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
 	KeySetId             []byte                 `protobuf:"bytes,1,opt,name=key_set_id,json=keySetId,proto3" json:"key_set_id,omitempty"`                                       // 16 random bytes naming this set of keys
-	ForwardPublicKey     []byte                 `protobuf:"bytes,2,opt,name=forward_public_key,json=forwardPublicKey,proto3" json:"forward_public_key,omitempty"`               // Ed25519, 32 B
+	ForwardPublicKey     []byte                 `protobuf:"bytes,2,opt,name=forward_public_key,json=forwardPublicKey,proto3" json:"forward_public_key,omitempty"`               // a double signing key's, 1,984 B (§6.9; owner decision 821)
 	ReaderXwingPublicKey []byte                 `protobuf:"bytes,3,opt,name=reader_xwing_public_key,json=readerXwingPublicKey,proto3" json:"reader_xwing_public_key,omitempty"` // 1,216 B
 	ClientPublicKey      []byte                 `protobuf:"bytes,4,opt,name=client_public_key,json=clientPublicKey,proto3" json:"client_public_key,omitempty"`                  // F's ClientKey public key
 	HostClientId         []byte                 `protobuf:"bytes,5,opt,name=host_client_id,json=hostClientId,proto3" json:"host_client_id,omitempty"`                           // D, where this network is D's
