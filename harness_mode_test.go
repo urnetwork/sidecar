@@ -28,6 +28,8 @@ const (
 	harnessModeTestSkillText   = "Answer briefly."
 )
 
+var errHarnessModeTestJournal = errors.New("planted Harness journal interruption")
+
 // The Sidecar's router with a change made as one call reaches admission, after its context was built and rendered.
 type harnessModeTestRouter struct {
 	*harnessSidecarRouter
@@ -59,15 +61,19 @@ type harnessModeTestJournal struct {
 
 	stateLock sync.Mutex
 	nodes     []*HarnessJournalNode
+	refuseAt  int
 }
 
 // Keeps node, then journals it.
 func (self *harnessModeTestJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.nodes = append(self.nodes, node)
-	}()
+	self.stateLock.Lock()
+	if 0 < self.refuseAt && len(self.nodes) == self.refuseAt {
+		self.refuseAt = 0
+		self.stateLock.Unlock()
+		return errHarnessModeTestJournal
+	}
+	self.nodes = append(self.nodes, node)
+	self.stateLock.Unlock()
 	return self.HarnessContextJournal.Journal(ctx, node)
 }
 
@@ -797,6 +803,55 @@ func TestHarnessModeReopenWaitsForTheRecordedModel(t *testing.T) {
 	if len(reopened) != 1 || err != nil || reopened[0].Run().Id() != agent.Run().Id() ||
 		reopened[0].(*harnessAgent).currentModel() != harnessModeTestGuidedModel {
 		t.Fatalf("did not reopen the run on its recorded model: %d runs, %v", len(reopened), err)
+	}
+}
+
+// The open and restarted agent keep the previous path after the intent, model_change or first system batch journals.
+func TestHarnessModeReopenRecoversAnInterruptedTransition(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.SystemToolByteCount = 1
+	extra := map[string]*HarnessToolSpec{"extra": harnessModeTestWideTool("extra", 1)}
+	for _, appended := range []int{1, 2, 3} {
+		world := newHarnessModeTestWorldWith(t, settings, extra)
+		agent := world.agent(t, harnessModeTestLeanModel)
+		leafId, systemId := agent.leafNodeId, agent.systemNodeId
+		if err := agent.SetModel(harnessModeTestGuidedModel); err != nil {
+			t.Fatal(err)
+		}
+		world.journal.stateLock.Lock()
+		world.journal.refuseAt = len(world.journal.nodes) + appended
+		world.journal.stateLock.Unlock()
+		if err := agent.applyPendingModel(t.Context()); !errors.Is(err, errHarnessModeTestJournal) {
+			t.Fatalf("after %d transition entries the journal answered %v", appended, err)
+		}
+		if agent.leafNodeId != leafId || agent.systemNodeId != systemId || !agent.leanMode() {
+			t.Errorf("the active path changed after %d transition entries", appended)
+		}
+
+		restarted, err := NewHarness(&HarnessArgs{Settings: settings, Router: world.router, Journal: world.journal, Runs: world.runs,
+			Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+			TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(restarted.Close)
+		reopened, err := restarted.Reopen(t.Context())
+		if err != nil || len(reopened) != 1 {
+			t.Fatalf("reopened %d runs after %d transition entries: %v", len(reopened), appended, err)
+		}
+		again := reopened[0].(*harnessAgent)
+		if again.leafNodeId != leafId || again.systemNodeId != systemId || !again.leanMode() || again.currentModel() != harnessModeTestLeanModel {
+			t.Fatalf("reopened the interrupted branch after %d transition entries", appended)
+		}
+		world.prompt(t, again, "Name a shape.")
+		calls := world.check.direct.called()
+		if len(calls) != 1 {
+			t.Fatalf("got %d direct calls after recovering %d transition entries", len(calls), appended)
+		}
+		system, tools := harnessModeTestRequest(t, calls[0].Request)
+		if system != again.saltLine+"\n"+harnessLeanPrompt+"\n\n"+harnessModeTestSkillText || !slices.Equal(tools, agent.toolSet.names) {
+			t.Errorf("the recovered call included an interrupted transition after %d entries", appended)
+		}
 	}
 }
 

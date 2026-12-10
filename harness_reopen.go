@@ -350,6 +350,12 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		key, _ = node.Entry.ParentId()
 	}
 	slices.Reverse(path)
+	path = harnessCompleteModePath(path)
+	if 0 < len(path) {
+		leafKey = path[len(path)-1].Entry.Id()
+	} else {
+		leafKey = ""
+	}
 	systemKey := ""
 	firstSaltKey := ""
 	var recordedSkill string
@@ -531,6 +537,34 @@ func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
 	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: self.reopenedSaltedSkill}}
 	message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
 	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
+}
+
+// Keeps only the path before a mode change whose last system entry did not reach the journal.
+func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
+	for i, node := range path {
+		entry := node.Entry
+		if entry.Type() != HarnessPiEntryCustom || entry.object.str("customType") != harnessModeTransitionCustomType {
+			continue
+		}
+		var tailId string
+		if !entry.object.decode("data", &tailId) || tailId == "" || i+1 >= len(path) || path[i+1].Entry.Type() != HarnessPiEntryModelChange {
+			return path[:i]
+		}
+		complete := false
+		for _, patch := range path[i+2:] {
+			if !sessionHarnessIsSystem(patch.Entry) {
+				break
+			}
+			if patch.Entry.Id() == tailId {
+				complete = true
+				break
+			}
+		}
+		if !complete {
+			return path[:i]
+		}
+	}
+	return path
 }
 
 // Where on path the run's newest mode change gave its system message, -1 for none, and the sections its mode changes

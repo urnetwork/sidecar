@@ -10,10 +10,11 @@
 // change of mode alone, a policy refresh's, is a model_change of the same name by policy. Where the mode changes the
 // Harness journals a system message after it that gives the mode's skill section and adds the mode's tools, those past
 // HarnessSettings.SystemToolByteCount in the system messages right after it, as a run's start does, so each stays
-// within the session record's item; a later system message cannot take a tool back, so the run keeps declaring the
-// tools it had. A genuine model change checks the declared tools and the skill against the new model's tool budget and
-// tool support first, and refuses the change where they do not fit. Reopen reads the mode from the run's own record,
-// never from the current policy, and the next call records any change the current policy makes.
+// within the session record's item. A custom entry before a mode-changing selection names the last system message
+// so Reopen can recover the previous path after an interruption. A later system message cannot take a tool back, so
+// the run keeps declaring the tools it had. A genuine model change checks the declared tools and the skill against
+// the new model's tool budget and tool support first, and refuses the change where they do not fit. Reopen reads the
+// mode from the run's own record, and the next call records any change the current policy makes.
 //
 // Lean runs only on a router that admits a call under its selection (harnessSelectionRouter): elsewhere every model
 // runs guided. Lean keeps the turn cap guided has until run-budget admission lands (harness-run-budget-accounting).
@@ -22,8 +23,10 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // Who changed a run's model or mode where the selected model's verified record did: a signed policy refresh that
@@ -32,6 +35,9 @@ const HarnessModelChangedByPolicy = "policy"
 
 // The model_change member naming the mode the run is in from that change on. An older record without it ran guided.
 const harnessModelChangeModeMember = "harnessMode"
+
+// The Pi customType whose data names the last system entry a mode change needs to take effect.
+const harnessModeTransitionCustomType = "ur-harness-mode-transition"
 
 // A router that admits a call only under the catalog selection its context was built from: INFER's own and a
 // Sidecar's adapter to it. expected nil admits the call as Infer does; observed, where given, receives the dispatch.
@@ -57,8 +63,8 @@ func harnessModelChangeMode(entry *HarnessPiEntry) HarnessMode {
 }
 
 // A model_change entry naming the mode the run is in from it on.
-func newHarnessModeChangeEntry(parentId string, at *harnessAgent, change *HarnessPiModelChange, mode HarnessMode) *HarnessPiEntry {
-	entry := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), parentId, at.harness.clock.Now(), change)
+func newHarnessModeChangeEntry(parentId string, now time.Time, change *HarnessPiModelChange, mode HarnessMode) *HarnessPiEntry {
+	entry := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), parentId, now, change)
 	entry.object.set(harnessModelChangeModeMember, string(mode.effective()))
 	return entry
 }
@@ -170,33 +176,37 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	change := newHarnessModeChangeEntry(leaf, self, &HarnessPiModelChange{Provider: selection.Entry.Provider,
-		ModelId: selection.Name, PreviousModelId: previous, ChangedBy: changedBy}, mode)
-	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
-		return err
-	}
+	modelChange := &HarnessPiModelChange{Provider: selection.Entry.Provider, ModelId: selection.Name,
+		PreviousModelId: previous, ChangedBy: changedBy}
+	now := self.harness.clock.Now()
 	if mode == current {
+		change := newHarnessModeChangeEntry(leaf, now, modelChange, mode)
+		if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
+			return err
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.model = selection.Name
 		return nil
 	}
-	now := self.harness.clock.Now()
-	// the added tools past what the patch carries go in system messages right after it
+	transitionId := NewHarnessPiEntryId()
+	change := newHarnessModeChangeEntry(transitionId, now, modelChange, mode)
 	toolRuns := harnessPiToolRuns(added, settings.SystemToolByteCount)
-	patch := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), change.Id(), now, NewHarnessPiSystemMessage(sections, toolRuns[0], now.UnixMilli()))
-	if err := self.journalWith(ctx, patch, nil, false, ""); err != nil {
-		return err
-	}
-	systemNodeId, err := self.journalToolRuns(ctx, patch.Id(), toolRuns[1:], now)
-	if err != nil {
-		return err
+	patches := harnessPiSystemEntries(change.Id(), sections, toolRuns, now)
+	systemNodeId := patches[len(patches)-1].Id()
+	tail, _ := json.Marshal(systemNodeId)
+	transition := NewHarnessPiCustomEntry(transitionId, leaf, now, harnessModeTransitionCustomType, tail)
+	for _, entry := range append([]*HarnessPiEntry{transition, change}, patches...) {
+		if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
+			return err
+		}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.model = selection.Name
 	self.mode = mode
 	self.toolSet = next
+	self.leafNodeId = systemNodeId
 	self.systemNodeId = systemNodeId
 	for _, node := range self.contextNodes {
 		node.needsModePatch = true

@@ -368,7 +368,6 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(self.toolSet), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
-	system := NewHarnessPiSystemMessage(sections, toolRuns[0], now.UnixMilli())
 	parentId := ""
 	var parentRunId *Id
 	if continuation != nil {
@@ -387,36 +386,33 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 		}
 		parentId = linkEntry.Id()
 	}
-	systemEntry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, system)
-	if err := self.journalWith(ctx, systemEntry, parentRunId, false, ""); err != nil {
-		return err
+	for _, entry := range harnessPiSystemEntries(parentId, sections, toolRuns, now) {
+		if err := self.journalWith(ctx, entry, parentRunId, false, ""); err != nil {
+			return err
+		}
+		parentRunId = nil
 	}
-	systemNodeId, err := self.journalToolRuns(ctx, systemEntry.Id(), toolRuns[1:], now)
-	if err != nil {
-		return err
-	}
-	self.systemNodeId = systemNodeId
+	self.systemNodeId = self.leafNodeId
 	modelChange := &HarnessPiModelChange{Provider: resolution.Entry.Provider, ModelId: resolution.Name, ChangedBy: HarnessModelChangedByPerson}
 	if continuation != nil && continuation.PreviousModel != resolution.Name {
 		// a continuation on another model than the continued run's: the change names the old one (§24.7)
 		modelChange.PreviousModelId = continuation.PreviousModel
 	}
 	// the run's first model_change records the mode it starts in
-	change := newHarnessModeChangeEntry(self.leafNodeId, self, modelChange, self.mode)
+	change := newHarnessModeChangeEntry(self.leafNodeId, self.harness.clock.Now(), modelChange, self.mode)
 	return self.journalWith(ctx, change, nil, false, "")
 }
 
-// Journals a system message adding each of runs after the system message at systemNodeId, each hanging from the one
-// before it: the tools one system message does not carry. The last one's id, systemNodeId's where runs is empty.
-func (self *harnessAgent) journalToolRuns(ctx context.Context, systemNodeId string, runs [][]*HarnessPiTool, now time.Time) (string, error) {
+// Builds the system message with sections and the first tool run, followed by messages that add the remaining tools.
+func harnessPiSystemEntries(parentId string, sections []*HarnessPiSection, runs [][]*HarnessPiTool, now time.Time) []*HarnessPiEntry {
+	entries := make([]*HarnessPiEntry, 0, len(runs))
 	for _, tools := range runs {
-		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), systemNodeId, now, NewHarnessPiSystemMessage(nil, tools, now.UnixMilli()))
-		if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
-			return "", err
-		}
-		systemNodeId = entry.Id()
+		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, NewHarnessPiSystemMessage(sections, tools, now.UnixMilli()))
+		entries = append(entries, entry)
+		parentId = entry.Id()
+		sections = nil
 	}
-	return systemNodeId, nil
+	return entries
 }
 
 // The cache salt's line of a run that starts on continuation, nil for none: the continued run's where it has one, else a
@@ -467,6 +463,17 @@ func (self *harnessAgent) journalWith(ctx context.Context, entry *HarnessPiEntry
 
 // journalWith, for a tool result naming its tool.
 func (self *harnessAgent) journalNode(ctx context.Context, entry *HarnessPiEntry, parentRunId *Id, untrusted bool, sender string, tool *HarnessJournalTool) error {
+	if err := self.appendJournalNode(ctx, entry, parentRunId, untrusted, sender, tool); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.leafNodeId = entry.Id()
+	return nil
+}
+
+// Writes a node while leaving the active path at its current leaf.
+func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessPiEntry, parentRunId *Id, untrusted bool, sender string, tool *HarnessJournalTool) error {
 	marks, err := self.run.Marks()
 	if err != nil {
 		// a run whose marks do not read journals every mark
@@ -486,11 +493,6 @@ func (self *harnessAgent) journalNode(ctx context.Context, entry *HarnessPiEntry
 	if err := self.harness.journal.Journal(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.leafNodeId = entry.Id()
-	}()
 	return nil
 }
 
