@@ -18,9 +18,10 @@
 // to it, so a call sent early is sent again. gkm stays keyless: every body is ciphertext or a signed object it
 // already serves byte for byte (I-1).
 //
-// Reading: the question's answer lives in .stack, which this track could not read. The body as the object's raw bytes
-// with its key in the query is this track's reading, which needs no protocol message; a different answer changes the
-// route's shape, not its checks.
+// QD-1547 (storage-plan-gkm-migrate-route's answer, option 1) fixes the route, one object a call, create-once while
+// the repo is arriving, and leaves the per-sidecar KeyPackages, ReaderKeys and welcomes to each device's upkeep, which
+// re-publishes them, so no call takes them. It does not fix the body's shape: the object's raw bytes with its key in
+// the query, which needs no protocol message, is this track's, kept as built at landing.
 
 package gkmservice
 

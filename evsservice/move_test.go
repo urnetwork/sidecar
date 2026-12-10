@@ -47,10 +47,10 @@ func (self *migrateFixture) move(migrationId sidecar.Id, to protocol.EvsRepoStat
 	return self.call(self.token(self.adminId, "admin"), http.MethodPost, "/move", &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo})
 }
 
-// The cut row on the source: the cut-over answers pushes 409 MOVING, which refuses nothing and records nothing, while
-// reads are served as before; an abort takes the repo back to active, where the same statement then commits; the
-// completion answers every route 409 MOVED naming the destination's mode, a stale client's push included, and queues
-// the frees. Each transition's retry answers 200.
+// The cut row on the source: the cut-over answers pushes and the path-epoch block 409 MOVING, which refuses nothing
+// and records nothing, while reads are served as before; an abort takes the repo back to active, where the same
+// statement then commits; the completion answers every route 409 MOVED naming the destination's mode, a stale
+// client's push and the path-epoch block included, and queues the frees. Each transition's retry answers 200.
 func TestMoveCutOverMovingThenMovedRefusesAStaleClientsPush(t *testing.T) {
 	fixture := newMigrateFixture(t)
 	first := fixture.plan()
@@ -71,6 +71,8 @@ func TestMoveCutOverMovingThenMovedRefusesAStaleClientsPush(t *testing.T) {
 	if refusalOf(t, recorder).GetRecorded() || fixture.head().Etag != before.Etag {
 		t.Fatal("MOVING recorded a refusal or wrote the head")
 	}
+	block := &protocol.EvsPathEpochBlockRequest{RefId: fixture.check.refId.Bytes(), Ms: 1000}
+	requireRefusal(t, fixture.call(fixture.token(fixture.check.signerId), http.MethodPost, "/path-epoch/block", block), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING)
 	if recorder := fixture.call(fixture.token(fixture.check.signerId), http.MethodGet, "/refs", nil); recorder.Code != http.StatusOK {
 		t.Fatalf("a moving repo's read: %d", recorder.Code)
 	}
@@ -101,6 +103,7 @@ func TestMoveCutOverMovingThenMovedRefusesAStaleClientsPush(t *testing.T) {
 	fixture.create(stale, "c")
 	for _, recorder := range []*httptest.ResponseRecorder{
 		fixture.push(stale),
+		fixture.call(fixture.token(fixture.check.signerId), http.MethodPost, "/path-epoch/block", block),
 		fixture.call(fixture.token(fixture.check.signerId), http.MethodGet, "/refs", nil),
 		fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodGet, "", nil),
 		fixture.move(fixture.migrationId, protocol.EvsRepoState_EVS_REPO_ACTIVE, 0),

@@ -22,9 +22,11 @@ import (
 // keeps no root key of its own. NewSidecar (sidecar_new_connect.go on connect legs) sets what is set
 // once, and the run loop (sidecar_core.go) alone starts and ends the client generations.
 type Sidecar struct {
-	host     SidecarHost
-	settings *SidecarSettings
-	log      Logger
+	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
+	restrictedSessions atomic.Bool
+	host               SidecarHost
+	settings           *SidecarSettings
+	log                Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi

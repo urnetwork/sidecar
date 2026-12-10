@@ -237,7 +237,15 @@ func (self *EvsClient) preDecrypt(ctx context.Context, repoId Id, refId Id, obje
 	if repo == nil {
 		return fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
 	}
-	if aclRepoKindOwnerBound(repo.GetKind()) && !slices.Contains(state.RepoWriters(repoId), self.args.Identity().SidecarId) {
+	if !aclRepoKindOwnerBound(repo.GetKind()) {
+		return nil
+	}
+	writers := state.RepoWriters(repoId)
+	identity := self.args.Identity()
+	if identity == nil {
+		return ErrEvsNoConfig
+	}
+	if !slices.Contains(writers, identity.SidecarId) {
 		return ErrEvsReceiptGate
 	}
 	return nil

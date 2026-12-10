@@ -112,7 +112,7 @@ func deriveEnclaveAdmitProposal(authority SidecarAuthority, identity *SidecarIde
 	if err != nil || !ok || !enclave.Agents {
 		return nil, fmt.Errorf("%w: it admits no agents' enclave", ErrEnclaveAdmitProposalUnknown)
 	}
-	identityKeySha256 := sha256.Sum256(admit.GetIdentityPublicKey())
+	identityKeySha256 := bridge.SigningPublicKeyHash(admit.GetIdentityPublicKey())
 	card := &EnclaveAdmitProposal{
 		ProposalId:              bytes.Clone(row.GetProposalId()),
 		SidecarId:               admission.sidecarId,
