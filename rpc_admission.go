@@ -17,7 +17,8 @@
 //     UNAUTHENTICATED, and it gets no second catch-up while the state stays at the position that one
 //     left it unknown at (HelloUnknownPeerCount of them remembered), so a peer cannot make each Hello
 //     cost a follow of the log;
-//   - the admission's identity key, else UNAUTHENTICATED and key_changed;
+//   - an identity key whose hash matches the admission row, or the Genesis owner's key if the row has no hash,
+//     else UNAUTHENTICATED and key_changed.
 //   - a generation no lower than the highest this side has seen for the sidecar_id, which persists as
 //     M1's pins did, so a replayed older binding cannot stand in for a newer one.
 //
@@ -286,7 +287,8 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 	if err := self.dropFirstUsePinsWithLock(authority); err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(admission.IdentityKey, identityPublicKey) {
+	admittedKeyHash, known := admissionIdentityKeySha256(admission)
+	if !known || admittedKeyHash != bridge.SigningKeyHash(identityPublicKey) {
 		return nil, errHelloPinMismatch
 	}
 	floor, err := self.loadGenerationWithLock(sidecarId)

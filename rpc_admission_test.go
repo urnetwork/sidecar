@@ -314,10 +314,13 @@ func TestHelloRefusesUnadmittedRevokedAndParkedPeers(t *testing.T) {
 	}
 }
 
-// A binding whose identity key is not the admission's is refused UNAUTHENTICATED and raises key_changed
-// naming the sidecar_id; the twin under the admission's key passes.
+// The admission row's hash is enough to check the key in a verified binding. A different key raises
+// key_changed and is refused UNAUTHENTICATED.
 func TestHelloRefusesAKeyNotTheAdmissions(t *testing.T) {
-	pair, _, aIdentity, bIdentity := newTestAdmissionPair(t)
+	pair, authority, aIdentity, bIdentity := newTestAdmissionPair(t)
+	authority.admit(aIdentity.sidecarId, aIdentity.identitySeed, func(admission *AclSidecar) {
+		admission.IdentityKey = nil
+	})
 	b := pair.add(bIdentity, nil)
 	impostor := newTestRpcIdentity()
 	impostor.sidecarId = aIdentity.sidecarId
