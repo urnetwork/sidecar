@@ -205,8 +205,8 @@ func testBrowserApproval(t *testing.T, mode string) {
 		digest := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
 		authority.stateLock.Lock()
 		defer authority.stateLock.Unlock()
-		authority.sidecars[target] = &AclSidecar{MemberId: world.memberId, Ephemeral: admit.GetEphemeral(), Row: &bridge.SidecarRow{
-			SidecarId: target.Bytes(), MemberId: world.memberId.Bytes(), IdentityPublicKey: verified.IdentityPublicKey,
+		authority.sidecars[target] = &AclSidecar{MemberId: world.memberId, Ephemeral: admit.GetEphemeral(), IdentityKey: bytes.Clone(verified.IdentityPublicKey), Row: &bridge.SidecarRow{
+			SidecarId: target.Bytes(), MemberId: world.memberId.Bytes(), IdentityKeySha256: testSigningKeyHash(verified.IdentityPublicKey),
 			Ephemeral: admit.GetEphemeral(), Capabilities: admit.GetCapabilities(), NotAfter: admit.GetNotAfter(),
 			AdmissionSigners: [][]byte{identity.SidecarId.Bytes()}, AdmissionSha256: digest[:]}}
 	}

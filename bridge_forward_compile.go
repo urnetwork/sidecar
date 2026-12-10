@@ -248,6 +248,12 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if logSettings.Log == nil {
 		logSettings.Log = self.log
 	}
+	// the keys the rows name by hash (§6.9's keys row): the forwarder's, kept across its compiles (signingKeys), api
+	// asked again this compile for any it did not answer before
+	if logSettings.SigningKeys == nil {
+		logSettings.SigningKeys = self.signingKeys
+		self.keyFetcher.forget()
+	}
 	// the head's rows are taken, never checked against a fold (4.2.1): no ReadHead
 	logSettings.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: repoKeyAt, Settings: self.settings.Ledger}
 	rowsSource := ConfigRowsOnlySource(func(networkId Id, rowsSha256 []byte) ([]byte, error) {
@@ -307,6 +313,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		if head, err = self.compileHead(state, base, anchor); err != nil {
 			return self.compileFailed(through, err), 0 < opened
 		}
+		self.signingHead.Store(head)
 		if size.HeadByteCount == 0 {
 			// a head read for the first time is counted now that its size is known, from what it keeps of each file
 			size.HeadByteCount = head.ByteCount()

@@ -218,7 +218,7 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 	live := state.ForwardingDelegation(world.hostId)
 	readerKeySha256 := sha256.Sum256(keys.GetReaderXwingPublicKey())
 	if live == nil || !bytes.Equal(live.GetDelegationId(), handOff.GetPending().GetForwardDelegationId()) || live.GetAt() != handOff.GetDelegationAt().GetVersion() ||
-		!bytes.Equal(live.GetPubkey(), keys.GetForwardPublicKey()) || !bytes.Equal(live.GetReaderKeySha256(), readerKeySha256[:]) {
+		!bytes.Equal(state.DelegationKey(live.GetDelegationId()), keys.GetForwardPublicKey()) || !bytes.Equal(live.GetReaderKeySha256(), readerKeySha256[:]) {
 		t.Fatalf("the live Delegation: %v, the hand-off %v", live, handOff)
 	}
 	if chain, _ := state.chainAt(live.GetAt()); !bytes.Equal(handOff.GetDelegationAt().GetChain(), chain[:]) {

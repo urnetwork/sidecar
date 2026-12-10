@@ -96,6 +96,7 @@ func cloneAclSidecar(admission *AclSidecar) *AclSidecar {
 	}
 	clone := *admission
 	clone.TagIds = slices.Clone(admission.TagIds)
+	clone.IdentityKey = bytes.Clone(admission.IdentityKey)
 	if admission.Row != nil {
 		clone.Row = proto.CloneOf(admission.Row)
 	}
@@ -285,7 +286,7 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 	if err := self.dropFirstUsePinsWithLock(authority); err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(admission.Row.GetIdentityPublicKey(), identityPublicKey) {
+	if !bytes.Equal(admission.IdentityKey, identityPublicKey) {
 		return nil, errHelloPinMismatch
 	}
 	floor, err := self.loadGenerationWithLock(sidecarId)
@@ -402,7 +403,7 @@ func (self *admissionIdentityPins) dropFirstUsePinsWithLock(authority SidecarAut
 		}
 		if pin != nil {
 			if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil &&
-				!bytes.Equal(admission.Row.GetIdentityPublicKey(), pin.identityPublicKey[:]) {
+				!bytes.Equal(admission.IdentityKey, pin.identityPublicKey[:]) {
 				conflictId := sidecarId
 				self.raiseEvent(SidecarEvent{Kind: SidecarEventKeyChanged, SidecarId: &conflictId})
 			}

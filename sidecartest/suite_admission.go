@@ -42,6 +42,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -435,8 +436,22 @@ func (self *AdmissionNet) logSettings() *sidecar.ConfigLogSettings {
 func admissionLogSettings() *sidecar.ConfigLogSettings {
 	settings := sidecar.DefaultConfigLogSettings()
 	settings.Log = sidecar.NewNoopLogger()
+	// every log here keeps the keys its statements carry in one store, as api answers any key of the network by its
+	// hash (GET /sidecar/signing-key), so a device that starts at a base finds the keys its rows name by hash
+	settings.SigningKeys = admissionSigningKeys
 	return settings
 }
+
+// The keys every log of the suite applied (admissionLogSettings), by hash.
+var admissionSigningKeys = func() *sidecar.SigningKeyStore {
+	keySettings := sidecar.DefaultSidecarSigningKeySettings()
+	keySettings.MemoryKeyCount = math.MaxInt
+	store, err := sidecar.NewSigningKeyStore(&sidecar.SigningKeyStoreArgs{Settings: keySettings})
+	if err != nil {
+		panic(err)
+	}
+	return store
+}()
 
 // The suite's stand-in for ACL's compile (C-05) until ACL-M2-04 registers CompileAcl: the log's acl statements as they
 // are, but for the tag owners a head's tags file declares, an AclRows whose atoms replace those of the same atom. Pure
@@ -560,6 +575,16 @@ type admissionProjection struct {
 
 func (self admissionProjection) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {
 	return self.api.ReadConfigProjection(ctx, self.networkId, after)
+}
+
+// GET /sidecar/signing-key/<hex hash> of this network (sidecar.SigningKeyFetcher), which a reader over this projection, a
+// Forwarder's compile among them, asks for a key its rows name by hash alone: the api's where it answers one, as
+// FakeApi does, else the keys every log of the suite applied (admissionSigningKeys).
+func (self admissionProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if fetcher, ok := self.api.(sidecar.SigningKeyFetcher); ok {
+		return fetcher.GetSigningKey(ctx, keyHash)
+	}
+	return admissionSigningKeys.Lookup(ctx, keyHash)
 }
 
 // POST /network/config/projection of one network, as SidecarApi answers it: a 409 ErrConfigTipMoved, a 403
@@ -724,12 +749,17 @@ func (self *AdmissionNet) SignedBy(device *AdmissionDevice, signedType bridge.Si
 	if !ok {
 		self.t.Fatalf("%s is no config statement", signedType)
 	}
-	return &bridge.Signed{
+	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  device.SidecarId.Bytes(),
 		Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
+	if sidecar.SignedCarriesSignerKey(signedType) {
+		// the device role holds the signer's key hash alone (QD-1732)
+		signed.PublicKey = SigningKeyOf(device.Key).PublicKey()
+	}
+	return signed
 }
 
 // body signed by device's identity key, as a Signed's bytes.
