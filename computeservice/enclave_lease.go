@@ -78,9 +78,10 @@ func (self *EnclaveOrchestrator) own(ctx context.Context, ref EnclaveIncarnation
 			}
 		}
 	}()
+	defer func() {
+		cancel(nil)
+		<-done
+	}()
 	record, err := run(leaseCtx, lease)
-	cause := context.Cause(leaseCtx)
-	cancel(nil)
-	<-done
-	return record, errors.Join(err, cause)
+	return record, errors.Join(err, context.Cause(leaseCtx))
 }
