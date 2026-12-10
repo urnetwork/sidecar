@@ -193,6 +193,7 @@ type SidecarConfigFollower struct {
 	networkId *Id
 	// from its start; Client answers it only once the follower stands, the hints reach it before
 	client          *ConfigClient
+	joinedSelection uint64
 	runDone         chan struct{}
 	aclEngine       *AclEngine
 	aclFollower     *AclFollower
@@ -408,6 +409,13 @@ func (self *SidecarConfigFollower) Client() *ConfigClient {
 		return nil
 	}
 	return self.client
+}
+
+// The exact store selection the follower opened under its verified join anchor.
+func (self *SidecarConfigFollower) storeJoinSelection() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.joinedSelection
 }
 
 // Waits until the follower stands and answers its client, or why it will not: its refusal, wrapping ErrSidecarConfigRefused,
@@ -644,7 +652,7 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 		return
 	}
 	if anchor.Source == SidecarAnchorStoreJoin && checkJoinedStoreFollower != nil {
-		if err := checkJoinedStoreFollower(self.sidecar, anchor, client.State()); err != nil {
+		if _, err := checkJoinedStoreFollower(self.sidecar, anchor, client.State(), self.storeJoinSelection()); err != nil {
 			self.refuse(err)
 			return
 		}
@@ -826,6 +834,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	}
 	directory := sidecarAuthlogDirectoryFor(ref.Mode, genesisChain)
 	if anchor.Source == SidecarAnchorStoreJoin {
+		if ref.Mode != StorageModeNetwork || ref.HolderId == nil || handle.selection == 0 {
+			return nil, ErrStorageStoreUnreachable
+		}
 		directory = fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesisChain)
 	}
 	store, err := self.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
@@ -931,6 +942,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			return false
 		}
 		self.client = client
+		if anchor.Source == SidecarAnchorStoreJoin {
+			self.joinedSelection = handle.selection
+		}
 		self.reason = ""
 		self.state.Set(SidecarConfigFollowerCatchingUp)
 		return true
@@ -1014,7 +1028,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	engine := NewAclEngine(sidecarId, &sidecarConfigFollowerAclStates{client: client}, self.aclAlarm, self.settings.AclEngine)
 	testHookBarrier("sidecar_config_follower.stand.before", networkId.String())
 	if anchor.Source == SidecarAnchorStoreJoin && checkJoinedStoreFollower != nil {
-		if err := checkJoinedStoreFollower(self.sidecar, anchor, client.State()); err != nil {
+		if _, err := checkJoinedStoreFollower(self.sidecar, anchor, client.State(), self.storeJoinSelection()); err != nil {
 			if removeRecord != nil {
 				removeRecord()
 			}
@@ -1091,7 +1105,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 // The storage join supplies these on legs that can follow a store held by another device.
 var (
 	readJoinedStoreAnchor       func(*Sidecar, StorageStoreRef) (*SidecarAnchor, error)
-	checkJoinedStoreFollower    func(*Sidecar, *SidecarAnchor, *ConfigState) error
+	checkJoinedStoreFollower    func(*Sidecar, *SidecarAnchor, *ConfigState, uint64) (StorageStoreRef, error)
 	storageJoinFollowerStanding func(*Sidecar)
 )
 

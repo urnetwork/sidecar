@@ -243,7 +243,6 @@ type storageJoin struct {
 	started   bool
 	installed bool
 	// the kept join was read, once for the Sidecar's life
-	restored bool
 	// InUse was a network store another device holds, in this Sidecar's life
 	usedNetwork bool
 	// the tier the last pass read, "" before api answered
@@ -1104,28 +1103,16 @@ func storageJoinAdmits(state *ConfigState, identity *SidecarIdentity, now time.T
 		len(identity.IdentityPublicKey) != 0 && bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey)
 }
 
-// The join verified (the file header's admission row): the holder source names its holder, storage.join and
-// storage.state keep it so a restart uses the network store, InUse moves to it under the Genesis compared, and then the
-// status shows it joined and the listeners and waiters hear.
+// A fresh follower must reach the joined store's pinned head before it can publish readiness.
 func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *StorageJoinCandidate) bool {
-	inUse, err := self.refreshCurrentStore()
-	if err != nil || ctx.Err() != nil {
+	if ctx.Err() != nil || !candidate.Verified || !candidate.Confirmed || !candidate.Admitted || !self.storageJoinIdentityMatches(candidate) {
 		return false
 	}
-	if !bytes.Equal(inUse.GenesisSha256, candidate.GenesisSha256) {
-		if follower := self.ConfigFollower(); follower != nil {
-			return self.startStorageJoinTransition(ctx, candidate, follower)
-		}
-		// A running host can retry once it has installed the follower that will rebuild its clients.
-		if self.ctx != nil {
-			return false
-		}
-	}
-	if !self.storageJoinMove(candidate) {
+	if _, err := self.refreshCurrentStore(); err != nil {
 		return false
 	}
-	self.keepCompletedStorageJoin(candidate)
-	return true
+	follower := self.ConfigFollower()
+	return follower != nil && self.startStorageJoinTransition(ctx, candidate, follower)
 }
 
 func (self *Sidecar) keepCompletedStorageJoin(candidate *StorageJoinCandidate) {
@@ -1145,22 +1132,13 @@ func (self *Sidecar) keepCompletedStorageJoin(candidate *StorageJoinCandidate) {
 	self.storageJoin().changed()
 }
 
-// Stages the holder while the tracker switches to the verified store. An open move leaves the join pending.
-func (self *Sidecar) storageJoinMove(candidate *StorageJoinCandidate) bool {
-	if !self.moveToVerifiedStorageJoin(candidate) {
-		return false
-	}
-	self.markStorageJoinComplete(candidate)
-	return true
-}
-
 func (self *Sidecar) moveToVerifiedStorageJoin(candidate *StorageJoinCandidate) bool {
 	// An enrollment change can wait for the worker that is completing this join.
 	if !self.enrollLock.TryLock() {
 		return false
 	}
 	defer self.enrollLock.Unlock()
-	if candidate.joiningSidecarId != (Id{}) && !self.storageJoinIdentityMatches(candidate) {
+	if !self.storageJoinIdentityMatches(candidate) {
 		return false
 	}
 	join := self.storageJoin()
@@ -1256,44 +1234,15 @@ func (self *Sidecar) writeStorageJoinRecord(record *storageJoinRecord) error {
 	return writer.Commit()
 }
 
-// Restores the kept join and its Genesis, even if the tracker already knows the network holder.
+// Only the sealed join pin and a standing follower can restore a completed join. The older
+// storage.join record describes a holder and Genesis but carries no proof of its log head.
 func (self *Sidecar) storageJoinRestore() {
 	join := self.storageJoin()
 	join.stateLock.Lock()
-	restored, joined := join.restored, join.joined != nil
+	joined := join.joined != nil
 	join.stateLock.Unlock()
-	if joined || self.restoreSelectedStorageJoin() || restored {
-		return
-	}
-	join.stateLock.Lock()
-	join.restored = true
-	join.stateLock.Unlock()
-	record, err := self.readStorageJoinRecord()
-	if err != nil {
-		if !errors.Is(err, errStorageStateNoNetwork) {
-			self.log.Warningf("[storage]the kept join was not read: %s", err)
-		}
-		return
-	}
-	if record == nil {
-		return
-	}
-	if self.ctx != nil {
-		anchor, err := self.Anchor()
-		if err != nil || !bytes.Equal(anchor.GenesisSha256, record.GenesisSha256) {
-			// An older storage.join has no verified head for a different Genesis.
-			return
-		}
-	}
-	candidate := &StorageJoinCandidate{HolderId: record.HolderId, GenesisSha256: record.GenesisSha256,
-		Verified: true, Confirmed: true, Admitted: true}
-	if self.storageJoinMove(candidate) {
-		self.StorageChanged()
-		join.changed()
-	} else {
-		join.stateLock.Lock()
-		join.restored = join.joined != nil
-		join.stateLock.Unlock()
+	if !joined {
+		self.restoreSelectedStorageJoin()
 	}
 }
 

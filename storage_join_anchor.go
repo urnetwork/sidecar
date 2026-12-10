@@ -117,25 +117,26 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 }
 
 // Recovers the public join state from the durable selected store, even if power failed before status was saved.
-func (self *Sidecar) restoreSelectedStorageJoin() bool {
+func (self *Sidecar) restoreSelectedStorageJoin() {
 	ref, err := self.refreshCurrentStore()
 	if err != nil {
-		return true
+		return
 	}
 	anchor, err := self.joinedStorageAnchor(ref)
-	if err != nil {
-		return true
-	}
-	if anchor == nil {
-		return false
+	if err != nil || anchor == nil {
+		return
 	}
 	follower := self.ConfigFollower()
 	if follower == nil {
-		return true
+		return
 	}
 	client := follower.Client()
-	if client == nil || checkStorageJoinFollower(self, anchor, client.State()) != nil {
-		return true
+	if client == nil {
+		return
+	}
+	active, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
+	if err != nil || !active.Equal(ref) {
+		return
 	}
 	candidate := &StorageJoinCandidate{
 		HolderId: *ref.HolderId, GenesisSha256: anchor.GenesisSha256, head: anchor.Head,
@@ -143,5 +144,4 @@ func (self *Sidecar) restoreSelectedStorageJoin() bool {
 	}
 	self.markStorageJoinComplete(candidate)
 	self.keepCompletedStorageJoin(candidate)
-	return true
 }

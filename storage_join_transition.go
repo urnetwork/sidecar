@@ -23,8 +23,8 @@ type storageJoinTransition struct {
 
 func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *StorageJoinCandidate, follower *SidecarConfigFollower) bool {
 	replica := self.registeredMemberReplica()
-	if (replica == nil || replica.follower != follower) && follower.args.PrepareStoreJoin == nil {
-		self.log.Warningf("[storage]the host cannot rebuild its clients for a different store Genesis")
+	if (replica == nil || replica.follower != follower) && (follower.args == nil || follower.args.PrepareStoreJoin == nil) {
+		self.log.Warningf("[storage]the host cannot rebuild its clients for the joined store")
 		return false
 	}
 	tracker := self.storeTracker()
@@ -100,15 +100,15 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	if client == nil {
 		return false
 	}
-	state := client.State()
 	anchor := &SidecarAnchor{GenesisSha256: candidate.GenesisSha256, Head: candidate.head}
-	if checkStorageJoinFollower(self, anchor, state) != nil {
+	ref, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
+	if err != nil || *ref.HolderId != candidate.HolderId {
 		return false
 	}
-	if indexer, _ := state.StoreIndexer(); indexer.SidecarId != candidate.HolderId {
-		// A continuing log can move to another signed holder while its new follower catches up.
-		candidate = candidate.clone()
-		candidate.HolderId = indexer.SidecarId
+	kept, err := self.joinedStorageAnchor(ref)
+	if err != nil || kept == nil || kept.Head.GetVersion() != anchor.Head.GetVersion() ||
+		!bytes.Equal(kept.Head.GetChain(), anchor.Head.GetChain()) {
+		return false
 	}
 	self.markStorageJoinComplete(candidate)
 	self.keepCompletedStorageJoin(candidate)
@@ -118,19 +118,26 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	return true
 }
 
-func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *ConfigState) error {
-	inUse, initialized := sidecar.storageJoinInUse()
-	identity := sidecar.currentIdentity()
+func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *ConfigState, selection uint64) (StorageStoreRef, error) {
 	if state == nil || !state.OnChain(anchor.Head) || !bytes.Equal(state.genesisChain[:], anchor.GenesisSha256) {
-		return fmt.Errorf("%w: the joined store does not reach the verified join pin", ErrSidecarAnchorMismatch)
+		return StorageStoreRef{}, fmt.Errorf("%w: the joined store does not reach the verified join pin", ErrSidecarAnchorMismatch)
 	}
+	inUse, active := sidecar.storeTracker().activeSelection(selection, false)
+	identity := sidecar.currentIdentity()
 	indexer, designated := state.StoreIndexer()
-	if !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
+	if !active || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
 		!bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) || !designated || indexer.SidecarId != *inUse.HolderId ||
 		identity == nil || !storageJoinAdmits(state, identity, sidecar.clock.Now()) {
-		return fmt.Errorf("%w: the joined store's designation or admission no longer holds", ErrSidecarAnchorMismatch)
+		return StorageStoreRef{}, fmt.Errorf("%w: the joined store's selection, designation or admission no longer holds", ErrSidecarAnchorMismatch)
 	}
-	return nil
+	record, err := sidecar.storageStateRecord()
+	if err != nil {
+		return StorageStoreRef{}, err
+	}
+	if record.StoreInUse == nil || !inUse.Equal(StorageStoreRef(*record.StoreInUse)) {
+		return StorageStoreRef{}, ErrStorageStoreUnreachable
+	}
+	return inUse, nil
 }
 
 func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() error {

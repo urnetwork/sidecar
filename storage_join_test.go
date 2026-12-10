@@ -97,6 +97,7 @@ type storageJoinTestStore struct {
 	entries       [][]byte
 	rows          [][]byte
 	tip           *sidecarConfigPinReply
+	log           *ConfigLog
 	refusal       *ConfigSequencerError
 	reads         int
 }
@@ -137,6 +138,10 @@ func (self *storageJoinTestStore) publishThrough(net *testConfigNet, n uint64) {
 	self.entries = entries
 	self.rows = rows
 	self.tip = tip
+	self.log = nil
+	if n == uint64(len(net.entries)) {
+		self.log = net.log
+	}
 }
 
 // Answers each read refusal from now on, nil to serve the log again.
@@ -246,6 +251,18 @@ func (self *storageJoinTestHolders) remoteDial(holder *StorageHolder) StorageHol
 		}
 		return dialerEnd, nil
 	}
+}
+
+func (self *storageJoinTestHolders) log(holderId Id) *ConfigLog {
+	self.stateLock.Lock()
+	store := self.stores[holderId]
+	self.stateLock.Unlock()
+	if store == nil {
+		return nil
+	}
+	store.stateLock.Lock()
+	defer store.stateLock.Unlock()
+	return store.log
 }
 
 func (self *storageJoinTestHolders) dials() []*StorageHolder {
@@ -377,7 +394,53 @@ func (self *storageJoinTestDevice) restart() *Sidecar {
 	sidecar.setStorageJoinList(self.listing.list)
 	sidecar.setStorageLimits(self.limits)
 	self.sidecar = sidecar
+	self.installFollower(sidecar)
 	return sidecar
+}
+
+// The fixture drives the host's follower lifecycle synchronously. Its full config log
+// stands only after the selection and head checks a production follower makes.
+func (self *storageJoinTestDevice) installFollower(sidecar *Sidecar) {
+	ctx, cancel := context.WithCancel(self.t.Context())
+	self.t.Cleanup(cancel)
+	follower := &SidecarConfigFollower{
+		sidecar: sidecar, ctx: ctx, cancel: cancel, settings: DefaultSidecarConfigFollowerSettings(),
+		state: NewMonitorValue(SidecarConfigFollowerWaiting),
+		args: &SidecarConfigFollowerArgs{
+			PrepareStoreJoin: func() (func() error, error) {
+				return func() error {
+					self.installFollower(sidecar)
+					return self.followJoinedStore(sidecar)
+				}, nil
+			},
+		},
+	}
+	sidecar.configFollower.Store(follower)
+}
+
+func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
+	follower := sidecar.ConfigFollower()
+	if follower == nil || follower.Client() != nil || follower.args == nil || follower.args.PrepareStoreJoin == nil {
+		return nil
+	}
+	handle := sidecar.CurrentStore()
+	ref := handle.Ref()
+	anchor, err := sidecar.joinedStorageAnchor(ref)
+	if err != nil || anchor == nil {
+		return err
+	}
+	log := self.holders.log(*ref.HolderId)
+	if log == nil {
+		return ErrStorageStoreUnreachable
+	}
+	if _, err := checkStorageJoinFollower(sidecar, anchor, log.State(), handle.selection); err != nil {
+		return err
+	}
+	client := &ConfigClient{cancel: follower.cancel}
+	client.configLog.Store(log)
+	follower.client, follower.joinedSelection = client, handle.selection
+	follower.moveTo(SidecarConfigFollowerStanding, "")
+	return nil
 }
 
 // Installs own, the log of this device's own island, as its verified state.
@@ -391,6 +454,10 @@ func (self *storageJoinTestDevice) ownIsland(own *testConfigNet) *storageJoinTes
 // One pass, a list forced as at a start.
 func (self *storageJoinTestDevice) pass() *StorageJoinStatus {
 	self.t.Helper()
+	// On restart the saved selection can stand before the join pass republishes it.
+	if err := self.followJoinedStore(self.sidecar); err != nil {
+		self.t.Fatal(err)
+	}
 	self.sidecar.storageJoin().signal(true)
 	self.sidecar.storageJoinPass(context.Background())
 	return self.sidecar.StoreJoinStatus()
@@ -618,6 +685,7 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 				if ref := device.inUse(); !ref.Equal(destination) {
 					t.Fatalf("the new follower started on another store: %+v", ref)
 				}
+				replacement.joinedSelection = sidecar.CurrentStore().selection
 				sidecar.configFollower.Store(replacement)
 				return nil
 			}, nil
@@ -643,10 +711,10 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	wrong := *anchor
 	wrong.Head = proto.Clone(anchor.Head).(*bridge.AuthPin)
 	wrong.Head.Chain[0] ^= 1
-	if err := checkStorageJoinFollower(sidecar, &wrong, world.net.log.State()); !errors.Is(err, ErrSidecarAnchorMismatch) {
+	if _, err := checkStorageJoinFollower(sidecar, &wrong, world.net.log.State(), replacement.joinedSelection); !errors.Is(err, ErrSidecarAnchorMismatch) {
 		t.Fatalf("an off-chain join pin was accepted: %v", err)
 	}
-	if err := checkStorageJoinFollower(sidecar, anchor, world.net.log.State()); err != nil {
+	if _, err := checkStorageJoinFollower(sidecar, anchor, world.net.log.State(), replacement.joinedSelection); err != nil {
 		t.Fatal(err)
 	}
 	// A restart before the follower can publish the join uses the durable selection and its verified pin.
@@ -680,6 +748,7 @@ func TestStorageJoinWaitsForHostFollower(t *testing.T) {
 	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
 	sidecar := device.sidecar
 	sidecar.ctx = t.Context()
+	sidecar.configFollower.Store((*SidecarConfigFollower)(nil))
 	before := sidecar.RefreshCurrentStore()
 	candidate := &StorageJoinCandidate{
 		HolderId: world.holder.sidecarId, GenesisSha256: storageJoinTestGenesis(world.net), head: world.net.log.State().Pin(),
@@ -688,6 +757,89 @@ func TestStorageJoinWaitsForHostFollower(t *testing.T) {
 	}
 	if sidecar.storageJoinComplete(t.Context(), candidate) || sidecar.StoreJoinStatus().Joined != nil || !sidecar.RefreshCurrentStore().Equal(before) {
 		t.Fatal("the joined store was selected without a host follower to rebuild its clients")
+	}
+}
+
+func TestStorageJoinSameGenesisWaitsForActiveFollowerPin(t *testing.T) {
+	ctx := t.Context()
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.owner
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	sidecar := device.sidecar
+	genesis := storageJoinTestGenesis(world.net)
+	sidecar.SetCurrentStoreGenesis(genesis)
+	device.ownIsland(world.net)
+	oldLog, err := NewConfigLogRowsOnly(testConfigLogSettings(), world.net.signedGenesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldLog.ApplyRun(world.net.entries, world.net.source); err != nil {
+		t.Fatal(err)
+	}
+	world.net.admitDevice(world.net.owner, world.net.device("admitted at the newer pin", world.net.ownerMemberId), 0)
+	world.store.publish(world.net)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, genesis))
+	followerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	replacement := &SidecarConfigFollower{
+		sidecar: sidecar, ctx: followerCtx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerStanding),
+		client: &ConfigClient{cancel: cancel},
+	}
+	replacement.client.configLog.Store(oldLog)
+	sidecar.ConfigFollower().args.PrepareStoreJoin = func() (func() error, error) {
+		return func() error {
+			replacement.joinedSelection = sidecar.CurrentStore().selection
+			sidecar.configFollower.Store(replacement)
+			return nil
+		}, nil
+	}
+	status := device.pass()
+	if candidate := status.Candidate(world.holder.sidecarId); status.Joined != nil || candidate == nil ||
+		candidate.ConfirmedBy != StorageJoinConfirmedOwn || !sidecar.StorageJoinRebinding() {
+		t.Fatalf("a same-Genesis join used the old follower's pin: %+v", status)
+	}
+	ref := sidecar.CurrentStore().Ref()
+	anchor, err := sidecar.joinedStorageAnchor(ref)
+	if err != nil || anchor == nil || !proto.Equal(anchor.Head, world.net.log.State().Pin()) {
+		t.Fatalf("the same-Genesis join did not persist its verified head: %+v, %v", anchor, err)
+	}
+	replacement.client.configLog.Store(world.net.log)
+	active := replacement.joinedSelection
+	replacement.joinedSelection = 0
+	if sidecar.advanceStorageJoin(ctx) || sidecar.StoreJoinStatus().Joined != nil {
+		t.Fatal("a follower from an inactive store selection completed the join")
+	}
+	replacement.joinedSelection = active
+	if !sidecar.advanceStorageJoin(ctx) || sidecar.StoreJoinStatus().Joined == nil {
+		t.Fatal("the exact current follower could not complete the same-Genesis join")
+	}
+}
+
+func TestStorageJoinLegacyRecordCannotPublishAdmission(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.owner
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	sidecar := device.sidecar
+	holder := world.holder.sidecarId
+	genesis := storageJoinTestGenesis(world.net)
+	if err := persistSidecarAnchor(sidecar.currentCoreSecrets(), &SidecarAnchor{Source: SidecarAnchorFirstUse, GenesisSha256: genesis}); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &holder, "", true })
+	if _, err := sidecar.CompleteStoreJoin(genesis); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.writeStorageJoinRecord(&storageJoinRecord{HolderId: holder, GenesisSha256: genesis}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := device.restart()
+	if ref := restarted.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holder) {
+		t.Fatalf("the legacy fixture did not retain its selected store: %+v", ref)
+	}
+	restarted.storageJoinRestore()
+	if restarted.StoreJoinStatus().Joined != nil {
+		t.Fatal("a legacy holder and Genesis declared admission without a verified join pin")
 	}
 }
 
