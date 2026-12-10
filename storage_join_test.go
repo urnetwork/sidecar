@@ -63,18 +63,12 @@ func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string)
 	}
 	self.log = log
 	self.statesAt[0] = log.State()
-	rows := &bridge.ProjectionRows{
-		Members: []*bridge.MemberRow{{MemberId: self.ownerMemberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
-		Sidecars: []*bridge.SidecarRow{{
-			SidecarId:         self.owner.sidecarId.Bytes(),
-			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
-			MemberId:          self.ownerMemberId.Bytes(),
-			AdmissionSha256:   self.chain[:],
-		}},
+	head := testConfigHead(t, self)
+	rows, err := CompileProjectionRows(head, configGenesisCompileRows(genesis, self.chain))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if verdict := self.pushBase(self.owner, rows, 0, 1, 0); !verdict.Accepted() {
+	if verdict := self.push(self.baseOverRows(self.owner, rows, 0, 1, 0)); !verdict.Accepted() {
 		t.Fatalf("base 1: %v", verdict.Refusal)
 	}
 	return self
@@ -240,9 +234,12 @@ func (self *storageJoinTestHolders) serve(holderId Id, store *storageJoinTestSto
 func (self *storageJoinTestHolders) remoteDial(holder *StorageHolder) StorageHolderDial {
 	self.stateLock.Lock()
 	self.dialed = append(self.dialed, holder.clone())
-	listener := self.listeners[holder.SidecarId]
 	self.stateLock.Unlock()
 	return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+		// As in the socket dialer, each attempt finds the listener the holder serves now.
+		self.stateLock.Lock()
+		listener := self.listeners[holder.SidecarId]
+		self.stateLock.Unlock()
 		if listener == nil {
 			return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
 		}
