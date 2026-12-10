@@ -17,10 +17,12 @@
 // The twin, Fs131UnderTheCap: the same store under a cap one byte past its size, where every push passes.
 //
 // Readings and gaps: the pushes are classified by the gate evs's step 5c and segment route ask (QuotaGate.CheckPush,
-// CheckUpload, ChargeClosure) rather than sent through an engine on the held store, which arrives with
-// storage-service's OpenStorageService; FI-31's oracle is not built (fault.FI(31) fails closed), so each schedule
-// checks the row's own invariant, the store's objects never lost to a cap, after every step instead; FI-2's ledger
-// holds no operation here, since no engine answers a push.
+// CheckUpload, ChargeClosure) rather than sent through an engine on the held store. OpenStorageService composes the
+// same cap and quota on its ServiceHost, and NewLocalEvs builds this gate over them with OverLimitEveryCheck, but a
+// push through the real local evs needs a client the held store admits, on its Genesis, which evs_world's local tier
+// (storage-conformance's holder H, §22.4) builds. FI-31's oracle is storage-conformance's too and not bound yet
+// (fault.FI(31) fails closed), so each schedule checks the row's own invariant, the store's objects never lost to a
+// cap, after every step instead; FI-2's ledger holds no operation here, since no engine answers a push.
 
 package fault
 
@@ -206,7 +208,7 @@ func (self *fs131World) expectPayload(refuse bool) func(context.Context, *Net) e
 				return err
 			}
 		}
-		return check("segment upload", self.gate.CheckUpload(self.network(), false))
+		return check("segment upload", self.gate.CheckUpload(self.network(), false, false))
 	}
 }
 
@@ -225,7 +227,8 @@ func (self *fs131World) intact() Invariant {
 	})
 }
 
-// api never hears of the held store: no stored bytes and no over-limit entry for its network.
+// api never hears of the held store: no stored bytes and no over-limit entry for its network, a downgrade's grace
+// (storage-tiers-server's GraceNetworks, §20.7) included.
 func (self *fs131World) apiNamesNothing(ctx context.Context, net *Net) error {
 	quota := net.Fakes().Quota
 	if delta := quota.StoredDelta(self.network()); delta != 0 {
@@ -235,7 +238,8 @@ func (self *fs131World) apiNamesNothing(ctx context.Context, net *Net) error {
 	if err != nil {
 		return err
 	}
-	if overLimit.StorageNetworkIdRefusals[self.network()] != nil || overLimit.SpentNetworkIdRefusals[self.network()] != nil {
+	if overLimit.StorageNetworkIdRefusals[self.network()] != nil || overLimit.SpentNetworkIdRefusals[self.network()] != nil ||
+		overLimit.GraceNetworks[self.network()] != nil {
 		return errors.New("api's over-limit list names the held store's network")
 	}
 	return nil

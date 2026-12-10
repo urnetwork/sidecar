@@ -1,13 +1,15 @@
 // The CLI's BridgeHost (bridge_host.go): a link's window client is minted through the Sidecar's api, the generator's
 // ClientCredentials, as a child of the sidecar's client, and never on connect's plain path, which a strict_exp bearer's
-// mint would fail; a build with no client generation, or for a share, is refused; a mint whose answer does not mark
-// admin_refused and strict_exp is refused; and the sink adapter reads the device role's decision.
+// mint would fail; its window transports follow the Sidecar's ServiceKeyExchange; a build with no client generation, or
+// for a share, is refused; a mint whose answer does not mark admin_refused and strict_exp is refused; and the sink
+// adapter reads the device role's decision.
 
 package main
 
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -85,6 +87,25 @@ func TestBridgeHostMintsThroughTheSidecarsApi(t *testing.T) {
 	defer plainLock.Unlock()
 	if plainMints != 0 {
 		t.Fatalf("%d mints on the plain path", plainMints)
+	}
+}
+
+// A link's window transports follow the Sidecar's ServiceKeyExchange as its strategy's dials do
+// (sidecar.ServicePlatformTransportSettingsGenerator; question sig-plan-chrome-hello): connect's own by default, with
+// no generator, and connect's own held to §6.9's rule, TLS 1.3 and X25519MLKEM768 alone, in post-quantum mode.
+func TestBridgeHostWindowTransportsFollowTheServiceKeyExchange(t *testing.T) {
+	if settings := urBridgeApiGeneratorSettings(&urBridgeGeneration{serviceKeyExchange: sidecar.DefaultServiceKeyExchangeSettings()}); settings.PlatformTransportSettingsGenerator != nil {
+		t.Error("by default a window's transports are not connect's own")
+	}
+	serviceKeyExchange := sidecar.DefaultServiceKeyExchangeSettings()
+	serviceKeyExchange.PlatformTransports = sidecar.ServicePlatformTransportsPostQuantum
+	settings := urBridgeApiGeneratorSettings(&urBridgeGeneration{serviceKeyExchange: serviceKeyExchange})
+	if settings.PlatformTransportSettingsGenerator == nil {
+		t.Fatal("in post-quantum mode a window's transports are connect's own")
+	}
+	tlsConfig := settings.PlatformTransportSettingsGenerator().QuicTlsConfig
+	if tlsConfig == nil || tlsConfig.MinVersion != tls.VersionTLS13 || !slices.Equal(tlsConfig.CurvePreferences, []tls.CurveID{tls.X25519MLKEM768}) || tlsConfig.VerifyConnection == nil {
+		t.Errorf("a window's h3 carriers' TLS %+v", tlsConfig)
 	}
 }
 

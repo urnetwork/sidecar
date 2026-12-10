@@ -235,7 +235,7 @@ func (self *testGateNetwork) sidecarOf(world *testSocketWorld, device *sidecarte
 		networkId:   self.networkId,
 		clientId:    testSocketId(),
 		sidecarId:   sidecarId,
-		identityKey: device.Key,
+		identityKey: sidecartest.SigningKeyOf(device.Key),
 	}
 	socketSidecar.token = world.authenticator.Issue(&sidecar.Principal{
 		NetworkId: self.networkId,

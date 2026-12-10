@@ -141,7 +141,7 @@ func (self *testForwarderSink) Decision() BridgeSinkDecision {
 type testForwarderKeys struct {
 	stateLock    sync.Mutex
 	delegationId [sha256.Size]byte
-	key          ed25519.PrivateKey
+	key          *bridge.SigningSeamKey
 	readerKeys   []ForwarderReaderKey
 }
 
@@ -151,13 +151,13 @@ func (self *testForwarderKeys) Delegation() ([sha256.Size]byte, ed25519.PublicKe
 	if self.key == nil {
 		return [sha256.Size]byte{}, nil, false
 	}
-	return self.delegationId, self.key.Public().(ed25519.PublicKey), true
+	return self.delegationId, ed25519.PublicKey(self.key.PublicKey()), true
 }
 
 func (self *testForwarderKeys) Sign(message []byte) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return ed25519.Sign(self.key, message), nil
+	return self.key.SignMessage(message), nil
 }
 
 func (self *testForwarderKeys) ReaderKeys() ([]ForwarderReaderKey, error) {
@@ -332,7 +332,7 @@ func newTestForwarderWorld(t *testing.T) *testForwarderWorld {
 	self.settings.CompileMinInterval = 0
 	self.settings.ConfigLog = testConfigLogSettings()
 
-	var forwardKey ed25519.PrivateKey
+	var forwardKey *bridge.SigningSeamKey
 	self.delegationId, self.readerKey, forwardKey = self.forward("host")
 	self.keys.delegationId, self.keys.key = [sha256.Size]byte(self.delegationId), forwardKey
 	self.keys.handOff(self.delegationId, self.readerKey)
@@ -344,13 +344,13 @@ func newTestForwarderWorld(t *testing.T) *testForwarderWorld {
 
 // Files a forwarding Delegation of the host under a real reader key from label: its id, the reader key and the
 // forwarding key.
-func (self *testForwarderWorld) forward(label string) ([]byte, hpke.PrivateKey, ed25519.PrivateKey) {
+func (self *testForwarderWorld) forward(label string) ([]byte, hpke.PrivateKey, *bridge.SigningSeamKey) {
 	self.t.Helper()
 	readerKey := testForwarderReaderKey(self.t, label)
 	statement, forwardKey := self.net.forwardingStatement(self.host, label)
 	statement.ReaderXwingPublicKey = readerKey.PublicKey().Bytes()
 	verdict := self.net.mustPost(self.host, bridge.SignedType_SIGNED_DELEGATION, statement)
-	return bytes.Clone(verdict.StatementId[:]), readerKey, forwardKey
+	return bytes.Clone(verdict.StatementId[:]), readerKey, bridgeTestSeamKeyOf(forwardKey)
 }
 
 // api's binding of a device to a client, signed by the device's identity key.

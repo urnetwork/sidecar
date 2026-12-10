@@ -6,7 +6,6 @@ package device
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -31,7 +30,7 @@ type postureFixtureMember struct {
 // A sidecar of the fixture network, with its identity key.
 type postureFixtureSidecar struct {
 	id       []byte
-	key      ed25519.PrivateKey
+	key      *bridge.SigningSeamKey
 	member   *postureFixtureMember
 	sponsor  *postureFixtureMember
 	readOnly bool
@@ -40,7 +39,7 @@ type postureFixtureSidecar struct {
 
 // The public half of the sidecar's identity key.
 func (self *postureFixtureSidecar) publicKey() []byte {
-	return self.key.Public().(ed25519.PublicKey)
+	return self.key.PublicKey()
 }
 
 // The network and its log, positions 1 on.
@@ -80,8 +79,8 @@ func postureFixtureId(seed byte) []byte {
 }
 
 // A synthetic identity key.
-func postureFixtureKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
+func postureFixtureKey(seed byte) *bridge.SigningSeamKey {
+	return postureSeamKey(bytes.Repeat([]byte{seed}, bridge.SigningSeedByteCount))
 }
 
 // The fixture network: an owner and a member, alice, with their devices, and no log yet.
@@ -118,7 +117,7 @@ func (self *postureFixture) sign(sidecar *postureFixtureSidecar, purpose string,
 	signed := &bridge.Signed{
 		Body:      body,
 		SignerId:  sidecar.id,
-		Signature: ed25519.Sign(sidecar.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecar.key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -486,4 +485,13 @@ func postureAlarmed(decision PostureDecision, kind PostureAlarmKind) bool {
 	return slices.ContainsFunc(decision.Alarms, func(alarm PostureAlarm) bool {
 		return alarm.Kind == kind
 	})
+}
+
+// The seam key of a test seed (protocol/bridge's signing seam): a switch track changes this line, not each test's key.
+func postureSeamKey(seed []byte) *bridge.SigningSeamKey {
+	key, err := bridge.SigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
 }

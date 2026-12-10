@@ -81,8 +81,8 @@ func (self *reseedFixture) appendState(signerKey ed25519.PrivateKey, writers []s
 	check.auth = check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows: rows,
 		IdentityKeys: map[sidecar.Id][]byte{
-			check.signerId: signerKey.Public().(ed25519.PublicKey),
-			check.otherId:  check.otherKey.Public().(ed25519.PublicKey),
+			check.signerId: checkTestPublicKey(signerKey),
+			check.otherId:  checkTestPublicKey(check.otherKey),
 		},
 		RepoReaders: map[sidecar.Id][]sidecar.Id{check.repoId: {check.signerId, check.otherId}},
 		RepoWriters: map[sidecar.Id][]sidecar.Id{check.repoId: writers},
@@ -363,7 +363,7 @@ func (self *reseedFixture) device() *reseedDevice {
 	sign := checkTestSign(check.otherKey, check.otherId)
 	identity := &sidecar.SidecarIdentity{
 		NetworkId: check.networkId, SidecarId: check.otherId, ClientId: check.clientId, Generation: 1,
-		IdentityPublicKey: check.otherKey.Public().(ed25519.PublicKey),
+		IdentityPublicKey: checkTestPublicKey(check.otherKey),
 	}
 	device := &reseedDevice{fixture: self}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
@@ -1246,7 +1246,7 @@ func TestReseedStatementIsKeptAndServedWithTheHead(t *testing.T) {
 	}
 	parsed, err := sidecar.ParseEvsReseedStatement(above.objects[0].GetBody(), fixture.settings.ReseedStatementMaxByteCount)
 	if err != nil || parsed.Version != above.head.GetVersion() || !bytes.Equal(parsed.Chain[:], above.head.GetChain()) ||
-		parsed.Verify(check.otherKey.Public().(ed25519.PublicKey)) != nil {
+		parsed.Verify(checkTestPublicKey(check.otherKey)) != nil {
 		t.Fatalf("the served statement does not name the served head: %v", err)
 	}
 	// at or below the head: none

@@ -354,7 +354,7 @@ func (self *pushAttempt) mapSourceBelowWindow(head *protocol.EvsHead, sourceVers
 // The signed path map part's signature: an identity key's statement of type SIGNED_EVS_PATH_MAP under the
 // purpose evs-path-epoch.
 func verifyEvsPathMapPart(signed *bridge.Signed, identityKey []byte) error {
-	return bridge.VerifySigned(signed, evsPathMapPurpose, bridge.SignedType_SIGNED_EVS_PATH_MAP, bridge.SignedKeyAlgEd25519, identityKey)
+	return bridge.VerifySigned(signed, evsPathMapPurpose, bridge.SignedType_SIGNED_EVS_PATH_MAP, bridge.SignedKeyAlgSigning, identityKey)
 }
 
 // §6.11's purpose for a path map part.

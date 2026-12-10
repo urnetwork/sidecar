@@ -107,7 +107,7 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 	if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE) || !decision.Binds(other) {
 		t.Errorf("the app's decision: %+v", decision.Decision)
 	}
-	if err := decision.Verify(bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+	if err := decision.Verify(bridge.SignedKeyAlgSigning, identity.IdentityPublicKey); err != nil {
 		t.Errorf("the app's decision does not verify under the daemon's identity key: %v", err)
 	}
 	// twin: the daemon's own host signs the same own request by presence

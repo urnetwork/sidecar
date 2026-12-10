@@ -7,6 +7,8 @@
 package sidecar
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"sync"
@@ -98,6 +100,203 @@ func testAttestNewestVersion(store *ComputePolicyStore) uint64 {
 		return newest.Version
 	}
 	return 0
+}
+
+// Signs a fixture policy after editing only its local disclosure.
+func (self *testAttestStoreWorld) policyWithLocalDisclosure(t *testing.T, version int, edit func(*ComputePolicyDisclosure)) ([]byte, []byte) {
+	t.Helper()
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(testAttestPolicyVersion(t, version), &document); err != nil {
+		t.Fatal(err)
+	}
+	var disclosures []json.RawMessage
+	if err := json.Unmarshal(document["disclosures"], &disclosures); err != nil {
+		t.Fatal(err)
+	}
+	if len(disclosures) == 0 {
+		t.Fatal("the fixture has no disclosures")
+	}
+	var local ComputePolicyDisclosure
+	if err := json.Unmarshal(disclosures[0], &local); err != nil {
+		t.Fatal(err)
+	}
+	if local.Id != "inference:local" {
+		t.Fatal("the fixture has no first local disclosure")
+	}
+	edit(&local)
+	localJSON, err := json.Marshal(&local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disclosures[0] = localJSON
+	disclosureJSON, err := json.Marshal(disclosures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document["disclosures"] = disclosureJSON
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data, testAttestSign(t, self.keys.policy, ComputePolicyNamespace, data)
+}
+
+// A core with the test policy verifier and the counted member vault and marks store.
+type testShownDisclosureWorld struct {
+	core   *Sidecar
+	attest *testAttestStoreWorld
+	store  *ComputePolicyStore
+	world  *testDisclosureAckWorld
+}
+
+// Assembles a core whose disclosure service renders and acts on the same signed policies.
+func newTestShownDisclosureWorld(t *testing.T) *testShownDisclosureWorld {
+	t.Helper()
+	attest := newTestAttestStoreWorld(t)
+	store := attest.open(t, 0)
+	world := newTestDisclosureAckWorld(t)
+	world.registry = newTestDisclosureRegistry(t, store)
+	world.acks = world.acksOf(t, world.config.store)
+	check, err := NewComputeDisclosureCheck(&ComputeDisclosureCheckArgs{
+		Registry: world.registry, Acks: world.acks, marks: world.marks, Now: world.clock.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := &Sidecar{log: NewNoopLogger()}
+	core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{{
+		registration: &sidecarComputeRegistration{name: computeDisclosureComponentName},
+		component:    &computeDisclosureComponent{sidecar: core, registry: world.registry, acks: world.acks, marks: world.marks, check: check},
+	}}})
+	return &testShownDisclosureWorld{core: core, attest: attest, store: store, world: world}
+}
+
+// The local disclosure as an app reads it.
+func (self *testShownDisclosureWorld) localView(t *testing.T, locale string) *ComputeDisclosureView {
+	t.Helper()
+	list, err := self.core.ComputeDisclosures(t.Context(), locale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range list.Disclosures {
+		if view.Id == "inference:local" {
+			return view
+		}
+	}
+	t.Fatal("the verified list has no local disclosure")
+	return nil
+}
+
+// The tuple an app acting on the displayed view would send.
+func testShownFromView(view *ComputeDisclosureView) ComputeDisclosureShown {
+	return ComputeDisclosureShown{Id: view.Id, Version: view.Version, Revision: view.Revision, Locale: view.Locale}
+}
+
+// The native acts compare the rendered text again, including when a competing vault write forces a retry.
+func TestComputeDisclosureShownActsOnVerifiedText(t *testing.T) {
+	fixture := newTestShownDisclosureWorld(t)
+	core, store, world := fixture.core, fixture.store, fixture.world
+	ctx := t.Context()
+	candidate, signature := fixture.attest.policy(t, 3)
+	if _, err := store.Offer(candidate, []byte("unverified fixture signature")); !errors.Is(err, ErrComputePolicyRefused) {
+		t.Fatalf("offering the unverified policy: %v", err)
+	}
+	unverified := ComputeDisclosureShown{Id: "inference:local", Version: 1, Locale: "en"}
+	for _, act := range []func(context.Context, ComputeDisclosureShown, SidecarActOrigin) error{
+		core.AckComputeDisclosureShown, core.OpenedComputeDisclosureShown,
+	} {
+		if err := act(ctx, unverified, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+			t.Fatalf("acting with no verified policy: %v", err)
+		}
+	}
+	if marks, _, err := world.marks.readWithLock(); err != nil || len(marks.Marks) != 0 || world.config.vault.writeCount != 0 {
+		t.Fatalf("the unverified acts left marks or acknowledgments: %+v, %v", marks, err)
+	}
+	if _, err := store.Offer(candidate, signature); err != nil {
+		t.Fatal(err)
+	}
+	first := fixture.localView(t, "en")
+	if _, err := store.Offer(fixture.attest.policyWithLocalDisclosure(t, 4, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Version = first.Version + 1
+		disclosure.Locales[0].Summary = "The test service keeps the receipt in the vault."
+	})); err != nil {
+		t.Fatal(err)
+	}
+	previous := fixture.localView(t, "en")
+	previousTranslation := fixture.localView(t, "de")
+	if _, err := store.Offer(fixture.attest.policyWithLocalDisclosure(t, 5, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Version, disclosure.Revision = previous.Version, previous.Revision+1
+		disclosure.Locales[0].Summary = "The test service saves a receipt to your vault."
+		disclosure.Locales = disclosure.Locales[:1]
+	})); err != nil {
+		t.Fatal(err)
+	}
+	revised := fixture.localView(t, "en")
+	if revised.Version != previous.Version || revised.Revision != previous.Revision+1 || revised.Summary == previous.Summary {
+		t.Fatalf("the signed revision did not change the displayed wording: %+v and %+v", previous, revised)
+	}
+	current := testShownFromView(revised)
+	olderVersion := current
+	olderVersion.Version = first.Version
+	removedTranslation := current
+	removedTranslation.Locale = previousTranslation.Locale
+	if removedTranslation.Locale != "de" || fixture.localView(t, "de").Locale != current.Locale {
+		t.Fatal("the fixture did not remove the German translation")
+	}
+	for _, shown := range []ComputeDisclosureShown{
+		olderVersion,
+		testShownFromView(previous),
+		removedTranslation,
+		{Id: current.Id, Version: current.Version, Revision: current.Revision, Locale: "en-US"},
+		{Id: "inference:removed", Version: current.Version, Revision: current.Revision, Locale: current.Locale},
+	} {
+		if err := core.AckComputeDisclosureShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+			t.Errorf("acknowledging %+v: %v", shown, err)
+		}
+		if err := core.OpenedComputeDisclosureShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+			t.Errorf("opening %+v: %v", shown, err)
+		}
+	}
+	if world.config.vault.writeCount != 0 || !fixture.localView(t, "en").Changed {
+		t.Fatal("a stale act wrote an acknowledgment or cleared the changed mark")
+	}
+	if err := core.OpenedComputeDisclosureShown(ctx, current, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.localView(t, "en").Changed || world.config.vault.writeCount != 0 {
+		t.Fatal("opening did not clear the mark by itself")
+	}
+
+	// A competing write makes the config retry, after another verified policy changed the wording.
+	document, signature := fixture.attest.policyWithLocalDisclosure(t, 6, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Version, disclosure.Revision = current.Version, current.Revision+1
+		disclosure.Locales[0].Summary = "The test service saves your receipt in the vault."
+		disclosure.Locales = disclosure.Locales[:1]
+	})
+	world.config.vault.beforeWrite = func() {
+		world.config.vault.put(world.config.laptop, []byte(`{"version":1}`))
+		if _, err := store.Offer(document, signature); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := core.AckComputeDisclosureShown(ctx, current, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("a stale acknowledgment after retry: %v", err)
+	}
+	if world.config.vault.writeCount != 0 {
+		t.Fatal("a stale acknowledgment landed")
+	}
+	afterRetry := fixture.localView(t, "en")
+	if afterRetry.Version != revised.Version || afterRetry.Revision != revised.Revision+1 || afterRetry.Summary == revised.Summary {
+		t.Fatalf("the retry did not see the newer wording: %+v and %+v", revised, afterRetry)
+	}
+	current = testShownFromView(afterRetry)
+	if err := core.AckComputeDisclosureShown(ctx, current, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	read, err := world.acks.Read(ctx)
+	if err != nil || read.Versions[current.Id] != current.Version || world.config.vault.writeCount != 1 {
+		t.Fatalf("acknowledgment after showing the current text: %+v, %v", read, err)
+	}
 }
 
 // A higher version is taken, an older one or one under the release's copy refused, the same document again is the

@@ -125,7 +125,7 @@ func (self *testAgentSubkeys) sign(agentId sidecar.Id, purpose string, message [
 	cert, err := proto.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  self.device.sidecarId.Bytes(),
-		Signature: ed25519.Sign(certKey, bridge.SignedBytes(sidecar.AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body)),
+		Signature: sidecartest.SigningKeyOf(certKey).Sign(sidecar.AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
 		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {

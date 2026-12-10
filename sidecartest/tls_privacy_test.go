@@ -526,7 +526,7 @@ func TestTlsNoCertificateRestsOnAKeyUrnetworkHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture.AddSecret("device tls key", keyDer)
-	capture.AddSecret("device tls key scalar", device.key.D.FillBytes(make([]byte, 32)))
+	capture.AddSecret("device tls key scalar", device.key.D.FillBytes(make([]byte, 48)))
 	capture.AddSource(func() []*sidecartest.PrivacyItem {
 		items := []*sidecartest.PrivacyItem{}
 		for _, row := range certs.store.Rows() {
