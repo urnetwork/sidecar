@@ -286,8 +286,8 @@ func (self *gkmGroupManager) formedGroupId(ctx context.Context, state GkmAuthVie
 	return form.groupId, nil
 }
 
-// A creation form and gen/1 share the signer's authority at the creation pin. An older creation form without
-// its own pin takes that pin from its signed gen/1. Re-forms authorize their ladder through their own form.
+// Judges the creation form at its own pin and independently authenticates gen/1. Legacy pinless creation forms
+// use the verified first generation's pin for the creation authority.
 func (self *GkmGroupClient) verifyRecoveryGroupForm(ctx context.Context, state GkmAuthView, repoId Id, signed *bridge.Signed) (*gkmVerifiedForm, error) {
 	form, err := self.verifyServedForm(state, repoId, signed)
 	if err != nil || form.previousGroupId != (Id{}) {
@@ -296,16 +296,28 @@ func (self *GkmGroupClient) verifyRecoveryGroupForm(ctx context.Context, state G
 	if form.generation != 1 {
 		return nil, fmt.Errorf("%w: a creation GroupForm must form generation 1", ErrGkmAuthentication)
 	}
-	first, err := self.fetchGeneration(ctx, state, repoId, form.groupId, 1)
+	rawFirst, err := self.fetchGenerationBytes(ctx, repoId, form.groupId, 1)
+	if err != nil {
+		return nil, err
+	}
+	first, err := ParseGenRotate(rawFirst, form.groupId, 1, GkmIdentityKeys(state))
 	if err != nil {
 		return nil, err
 	}
 	rotate := first.Rotate
-	if first.SignerId != form.signerId || !bytes.Equal(rotate.GetRepoId(), repoId.Bytes()) ||
-		!bytes.Equal(rotate.GetGroupId(), form.groupId.Bytes()) || form.auth != nil && !proto.Equal(form.auth, rotate.GetAuth()) {
+	if !bytes.Equal(rotate.GetRepoId(), repoId.Bytes()) {
 		return nil, fmt.Errorf("%w: a creation GroupForm disagrees with gen/1", ErrGkmAuthentication)
 	}
-	form.auth = rotate.GetAuth()
+	_, firstVerdict, err := gkmJudgedView(state, rotate.GetAuth())
+	if err != nil {
+		return nil, err
+	}
+	if firstVerdict.Refused {
+		return nil, fmt.Errorf("%w: gen/1's authorization pin: %s", ErrGkmAuthentication, firstVerdict.Detail)
+	}
+	if form.auth == nil {
+		form.auth = rotate.GetAuth()
+	}
 	verdict, err := gkmJudgeFormSigner(state, repoId, form)
 	if err != nil {
 		return nil, err

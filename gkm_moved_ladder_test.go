@@ -150,6 +150,10 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
 		t.Fatalf("the destination's first moved recovery wrap: %v %v", result, err)
 	}
+	floorSecrets := newGkmFakeSecrets()
+	for name, value := range driver.secrets.nameValues {
+		floorSecrets.nameValues[name] = bytes.Clone(value)
+	}
 	recover := func(binding *sidecar.GkmRecoveryBinding, want *sidecar.EvsRepoKey, pinned *gkmWorldGeneration) {
 		t.Helper()
 		recovering.secrets = newGkmFakeSecrets()
@@ -253,14 +257,31 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	if len(oldPaths) != 1 || !strings.Contains(oldPaths[0], "/00000000000000000002/") {
 		t.Fatalf("the previous binding must have only its newer wrap: %v", oldPaths)
 	}
-	shadowed, shadowedPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "shares the first binding prefix")
-	copy(shadowed.KeySha256[:8], binding.KeySha256[:8])
-	world.recoveryKeys[memberId] = shadowedPublic
-	world.stateFor()
-	uploads := world.store.callCount("UploadMovedRecoveryWraps")
-	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits ||
-		world.store.callCount("UploadMovedRecoveryWraps") != uploads {
-		t.Fatalf("the newer wrap for a different binding shadowed the carried floor: %v %v", result, err)
+	higherCiphertext := bytes.Clone(world.store.pathRecoveryWraps[oldPaths[0]])
+	driver.secrets = floorSecrets
+	driver.restart()
+	for _, test := range []struct {
+		label     string
+		sameBytes int
+	}{
+		{label: "same digest, different X-Wing key", sameBytes: sha256.Size},
+		{label: "different digest, same prefix", sameBytes: 8},
+	} {
+		shadowed, shadowedPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, test.label)
+		copy(shadowed.KeySha256[:test.sameBytes], binding.KeySha256[:test.sameBytes])
+		world.recoveryKeys[memberId] = shadowedPublic
+		state := world.stateFor()
+		newest := world.storedGeneration(state, 2)
+		if _, err := sidecar.OpenGkmRecoveryWrap(higherCiphertext, newest, &sidecar.GkmRecoveryArgs{
+			MemberId: memberId, GroupId: world.groupId, BindingKeySha256: shadowed.KeySha256,
+		}, shadowed.PrivateKey); !errors.Is(err, sidecar.ErrGkmAuthentication) {
+			t.Fatalf("%s: the higher wrap must be unusable: %v", test.label, err)
+		}
+		uploads := world.store.callCount("UploadMovedRecoveryWraps")
+		if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits ||
+			world.store.callCount("UploadMovedRecoveryWraps") != uploads {
+			t.Fatalf("%s: a higher wrap shadows the carried floor: %v %v", test.label, result, err)
+		}
 	}
 }
 

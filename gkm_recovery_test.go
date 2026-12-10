@@ -257,7 +257,7 @@ func TestACodeOnlyDeviceReadsOnlyItsWrapsBeforeAdmission(t *testing.T) {
 	}
 }
 
-func TestGkmRecoveryRejectsSubstitutedCreationForm(t *testing.T) {
+func TestGkmRecoveryCreationFormChecksItsOwnSignerAndPin(t *testing.T) {
 	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	view := world.stateFor()
 	body, err := proto.Marshal(&protocol.GroupForm{
@@ -266,13 +266,24 @@ func TestGkmRecoveryRejectsSubstitutedCreationForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	form, err := world.x.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, body, nil)
-	if err != nil {
-		t.Fatal(err)
+	fileForm := func(signer *gkmWorldDevice) {
+		t.Helper()
+		form, err := signer.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, body, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.store.repoForms[world.repoId][0] = form
 	}
-	world.store.repoForms[world.repoId][0] = form
-	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); !errors.Is(err, sidecar.ErrGkmAuthentication) || len(world.anchored) != 0 {
-		t.Fatalf("a signer unrelated to the original creation selected the recovery group: %v", err)
+	fileForm(world.x)
+	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); !errors.Is(err, sidecar.ErrGkmReformRefused) || len(world.anchored) != 0 {
+		t.Fatalf("a signer without creation authority selected the recovery group: %v", err)
+	}
+	if proto.Equal(view.Pin(), world.gen1.rotate.GetAuth()) || world.b.id == world.gen1.generation.SignerId {
+		t.Fatal("the creation form and first generation need distinct signers and authorization pins")
+	}
+	fileForm(world.b)
+	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); err != nil || len(world.anchored) != 1 {
+		t.Fatalf("the authorized form and independently signed first generation: %v", err)
 	}
 }
 

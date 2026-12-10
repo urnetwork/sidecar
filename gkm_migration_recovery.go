@@ -90,12 +90,16 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	bindings := member.GetBindings()
 	bindingAt := bindings[0].GetAt()
 	digest := recoveryKey.BindingKeySha256
+	reusedDigest := false
 	for _, binding := range bindings[1:] {
 		other := binding.GetKeySha256()
-		if len(other) == gkmDigestByteCount && !bytes.Equal(other, digest) &&
-			bytes.Equal(other[:gkmDigestPrefixByteCount], digest[:gkmDigestPrefixByteCount]) {
+		if len(other) != gkmDigestByteCount || !bytes.Equal(other[:gkmDigestPrefixByteCount], digest[:gkmDigestPrefixByteCount]) {
+			continue
+		}
+		if !bytes.Equal(other, digest) {
 			return GkmMigrationWaits, "", nil
 		}
+		reusedDigest = true
 	}
 	current, err := self.currentMigrationRecoveryGroup(ctx, state, repoId, pins.groupId, form)
 	if err != nil {
@@ -103,6 +107,20 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	}
 	if !current {
 		return GkmMigrationWaits, "", nil
+	}
+	if moved && reusedDigest {
+		// The public recovery encryption key can change while the Ed25519 digest stays the same. A later
+		// generation may still serve ciphertext to the earlier encryption key under this prefix.
+		if rotate.GetGeneration() > form.generation {
+			return GkmMigrationWaits, "", nil
+		}
+		isNewest, err := self.migrationRecoveryFloorIsNewest(ctx, repoId, form)
+		if err != nil {
+			return 0, "", err
+		}
+		if !isNewest {
+			return GkmMigrationWaits, "", nil
+		}
 	}
 	if moved {
 		top, err = self.heldGeneration(repoId, form.generation)
@@ -176,7 +194,22 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	if !accepted {
 		return GkmMigrationWaits, "", nil
 	}
+	if moved && reusedDigest {
+		isNewest, err := self.migrationRecoveryFloorIsNewest(ctx, repoId, form)
+		if err != nil {
+			return 0, "", err
+		}
+		if !isNewest {
+			return GkmMigrationWaits, "", nil
+		}
+	}
 	return GkmMigrationDelivered, receipt, nil
+}
+
+// A wrap can shadow the floor only after its generation wins.
+func (self *GkmGroupClient) migrationRecoveryFloorIsNewest(ctx context.Context, repoId Id, form *gkmVerifiedForm) (bool, error) {
+	later, err := self.movedLadderPage(ctx, repoId, form.groupId, form.generation)
+	return err == nil && len(later.GetGenerations()) == 0, err
 }
 
 // Checks that the verified group still stands at the holder before reusing a completion.
