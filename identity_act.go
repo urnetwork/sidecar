@@ -448,6 +448,49 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 // statement api refuses is dropped (ErrSidecarActRefused); one whose answer is lost stays pending with the rest of its
 // act, ErrSidecarActPending, and PostPendingStatements retries the same bytes in the same order.
 func (self *sidecarAct) Run(ctx context.Context, check SidecarPresenceCheck) ([]*bridge.AuthPin, error) {
+	signedStatements, err := self.sign(ctx, check)
+	if err != nil {
+		return nil, err
+	}
+	return self.file(ctx, signedStatements)
+}
+
+// A held act (§7.9's pair row): its statements signed, after the presence check where the log covers them, and kept
+// in memory alone, neither in the pending records nor posted, until File. Dropping it, or a kill, leaves nothing: no
+// record, no post, no entry.
+type sidecarHeldAct struct {
+	act              *sidecarAct
+	signedStatements []*sidecarPendingStatement
+	filed            bool
+}
+
+// Runs the act's check and signs its statements as Run does, but keeps them in memory alone: the answer files them on
+// demand. ErrSidecarActPresence and every other error of Run's signing half sign nothing.
+func (self *sidecarAct) Hold(ctx context.Context, check SidecarPresenceCheck) (*sidecarHeldAct, error) {
+	signedStatements, err := self.sign(ctx, check)
+	if err != nil {
+		return nil, err
+	}
+	return &sidecarHeldAct{act: self, signedStatements: signedStatements}, nil
+}
+
+// Files a held act's statements as Run's second half does: kept in the pending records, then posted in act order.
+// ErrSidecarActState once filed.
+func (self *sidecarHeldAct) File(ctx context.Context) ([]*bridge.AuthPin, error) {
+	if self == nil || self.filed {
+		return nil, ErrSidecarActState
+	}
+	self.filed = true
+	return self.act.file(ctx, self.signedStatements)
+}
+
+// The held statements' Signed bytes, in act order. Copies.
+func (self *sidecarHeldAct) Signed() [][]byte {
+	return self.act.Signed()
+}
+
+// Run's first half: the check where the log covers the act, then each statement signed, nothing kept or posted.
+func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([]*sidecarPendingStatement, error) {
 	if len(self.statements) == 0 || self.ran {
 		return nil, ErrSidecarActState
 	}
@@ -524,6 +567,11 @@ func (self *sidecarAct) Run(ctx context.Context, check SidecarPresenceCheck) ([]
 		}
 		self.signed = append(self.signed, bytes.Clone(signedBytes))
 	}
+	return signedStatements, nil
+}
+
+// Run's second half: keep the removals and statements, then post the removals at api before the log statements.
+func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPendingStatement) ([]*bridge.AuthPin, error) {
 	// on Community, each revocation's removal at api is kept first (identity_remove_api.go)
 	removes, err := self.keepRemovesAtApi(signedStatements)
 	if err != nil {
