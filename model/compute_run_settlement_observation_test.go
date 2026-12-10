@@ -235,6 +235,36 @@ func TestComputeRunSettlementObservationChecksBookedContinuity(t *testing.T) {
 	}
 }
 
+// Booking truncates submicrosecond JSON times to the instants stored in PostgreSQL.
+func TestComputeRunSettlementObservationMatchesBookedTimestampPrecision(t *testing.T) {
+	settings := DefaultComputeLedgerSettings()
+	identity, op, _ := testComputeRunSettlementOperation(t, 120)
+	op.State = ComputeOpStateApplied
+	op.Outcome.EndTime = op.Outcome.EndTime.Add(123456789 * time.Nanosecond)
+	op.Outcome.SettleTime = op.Outcome.SettleTime.Add(654321999 * time.Nanosecond)
+	raw, err := op.Outcome.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	booked, err := ComputeChargeOf(&op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	booked.EndTime = op.StartTime.Add(time.Minute + 123456*time.Microsecond)
+	booked.SettleTime = op.StartTime.Add(2*time.Minute + 654321*time.Microsecond)
+	got, err := observeComputeRunSettlement(settings, identity, &op, raw, booked)
+	if err != nil || got != (computeRunSettlementObservation{kind: computeRunSettlementObservedCharge, amountNanoUsd: 120}) {
+		t.Fatalf("booked timestamps at the persisted precision yielded %+v, %v", got, err)
+	}
+
+	wrongEnd := *booked
+	wrongEnd.EndTime = wrongEnd.EndTime.Add(time.Microsecond)
+	requireComputeRunSettlementRefusal(t, "booked end moved by one microsecond", identity, &op, raw, &wrongEnd)
+	wrongSettle := *booked
+	wrongSettle.SettleTime = wrongSettle.SettleTime.Add(time.Microsecond)
+	requireComputeRunSettlementRefusal(t, "booked settlement moved by one microsecond", identity, &op, raw, &wrongSettle)
+}
+
 // Any disagreement with the derived booked row leaves accounting without a terminal candidate.
 func TestComputeRunSettlementObservationRefusesConflictingRows(t *testing.T) {
 	settings := DefaultComputeLedgerSettings()

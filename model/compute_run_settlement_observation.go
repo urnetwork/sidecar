@@ -115,6 +115,10 @@ func observeComputeRunSettlement(settings *ComputeLedgerSettings, expected compu
 		if err != nil {
 			return empty, err
 		}
+		// Booking encodes these instants as PostgreSQL timestamptz, at microsecond precision.
+		// The operation outcome still carries its original JSON timestamps.
+		canonical.EndTime = canonical.EndTime.Truncate(time.Microsecond)
+		canonical.SettleTime = canonical.SettleTime.Truncate(time.Microsecond)
 		observed := *booked
 		observed.StartTime = observed.StartTime.UTC()
 		observed.EndTime, observed.SettleTime = observed.EndTime.UTC(), observed.SettleTime.UTC()
