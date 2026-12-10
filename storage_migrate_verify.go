@@ -189,6 +189,18 @@ func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) error
 	if err != nil {
 		return err
 	}
+	if len(refs) == 0 && len(heads) != 0 {
+		// An older driver may have recorded verification using its regular sealed mirror. Its heads still need to
+		// match this source exactly before it can contribute a boundary.
+		mirror, err = NewEvsMirror(self.source, repoId, nil)
+		if err != nil {
+			return err
+		}
+		refs, err = mirror.Store().Refs()
+		if err != nil {
+			return err
+		}
+	}
 	if err := storageMigrateCheckSourceRefs(heads, refs); err != nil {
 		return err
 	}
