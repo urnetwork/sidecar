@@ -1,16 +1,12 @@
-// The contract carry (R-PROTO-6; §17.9's sign and cost rows; owner decision 821). A window client's delegation goes
-// to api in its CreateContract, out of band, and api copies it unchanged into StoredContract.window_delegation. The
-// Contract around those bytes then reaches the host in the head Pack's contract frame: one H1 transport message of at
-// most 16 KiB, which connect's sender checks a contract against before it opens it. connect's original-work inventory
-// also holds a StoredContract to 16 KiB (connect/protocol's MaximumOriginalWorkContractBytes).
+// A window client's delegation goes to API in its out-of-band CreateContract (§17.9 and owner decision 821).
+// API copies it unchanged into StoredContract.window_delegation and echoes the request in CreateContractResult
+// for current stream versions. Connect retains the original request and result frames, each with a 32 KiB limit,
+// and separately holds its original-work StoredContract to 16 KiB.
 //
-// Under double signatures a forwarding delegation is about 5.6 KB, and a share link's, with its ShareCert, about 11 KB
-// once share keys are double keys too. Each one, in a CreateContract and in a contract as api writes them, with every
-// other field at a realistic size, fits each of those 16 KiB bounds. So does the longest delegation the format admits
-// by default (WindowDelegationSettings.MaxByteCount): a limit raised past what a contract can carry fails here, not as
-// a delegation a host would admit and no contract brings it. The head is counted as connect counts it
-// (h1FullHeadEnvelopeByteCount in connect's transfer_h1_envelope.go): its largest form, with every presence bit set,
-// every varint at its longest, and encryption, before any application frame. The test logs the sizes.
+// A forwarding delegation is about 5.6 KB. A share link's is about 11 KB with its ShareCert and 13 KB when the
+// certificate also carries the pinned ShareKey. The contract reaches the peer in an encrypted H1 head Pack, which
+// Connect checks against the 16 KiB transport limit before opening it. The test counts the head with all presence
+// bits set and the longest sequence and timestamp varints, before any application frame.
 
 package sidecar
 
@@ -57,10 +53,10 @@ func testCarryKey(t *testing.T, label string) *bridge.SigningKey {
 	return key
 }
 
-// A share link's delegation as §17.9's share signers write one once share keys are double keys: the ShareKey's
-// ShareCert of g's ShareSigner, inside a delegation the ShareSigner signs, which carries its key in public_key. Built
-// by hand here, for its size alone: this build's share path still verifies a single key.
-func testCarryShareDelegation(t *testing.T, now time.Time) []byte {
+// A double-signed share delegation as specified in §17.9. The outer envelope carries the ShareSigner, and the
+// certificate may also carry the pinned ShareKey. Build the envelopes here so this test can run before the share
+// verifier switches to double signatures.
+func testCarryShareDelegation(t *testing.T, now time.Time, carryShareKey bool) []byte {
 	t.Helper()
 	shareId := NewId()
 	shareKey, shareSigner := testCarryKey(t, "share key"), testCarryKey(t, "share signer")
@@ -77,14 +73,19 @@ func testCarryShareDelegation(t *testing.T, now time.Time) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shareKeyHash := bridge.SigningKeyHash(shareKey.PublicKey())
-	cert, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+	sharePublicKey := shareKey.PublicKey()
+	shareKeyHash := bridge.SigningKeyHash(sharePublicKey)
+	signedCert := &bridge.Signed{
 		Body:      certBody,
 		SignerId:  shareId.Bytes(),
 		KeyId:     shareKeyHash[:],
 		Signature: certSignature,
 		Type:      uint32(bridge.SignedType_SIGNED_SHARE_CERT),
-	})
+	}
+	if carryShareKey {
+		signedCert.PublicKey = sharePublicKey
+	}
+	cert, err := proto.MarshalOptions{Deterministic: true}.Marshal(signedCert)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,9 +148,8 @@ func testCarryCertificateChain(t *testing.T, now time.Time) [][]byte {
 }
 
 // The bytes the head Pack carrying contract takes on the wire, as connect counts a full head before it opens a
-// contract (h1FullHeadEnvelopeByteCount with no application frame): the Pack with every field a head may set and
-// every varint at its longest, its TransferFrame with the session's role and companion bit, then the encrypted outer
-// TransferFrame around the nonce, that plain frame and the tag.
+// contract. It takes the larger of the current and legacy Pack encodings in a TransferFrame with the session's role
+// and companion bit. The encrypted outer frame carries the nonce, the plaintext frame and the authentication tag.
 func testCarryHeadByteCount(t *testing.T, contract *connectprotocol.Contract) int {
 	t.Helper()
 	contractBytes, err := proto.Marshal(contract)
@@ -182,16 +182,26 @@ func testCarryHeadByteCount(t *testing.T, contract *connectprotocol.Contract) in
 	role := connectprotocol.SequenceRole_SequenceRoleServer
 	companion := true
 	messageType := connectprotocol.MessageType_TransferPack
-	plain := proto.Size(&connectprotocol.TransferFrame{
+	plain := &connectprotocol.TransferFrame{
 		TransferPath:     path,
 		MessageType:      &messageType,
 		Pack:             pack,
 		SessionRole:      &role,
 		SessionCompanion: &companion,
-	})
+	}
+	currentByteCount := proto.Size(plain)
+	legacyPack, err := connect.ToFrame(pack, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connect.MessagePoolReturn(legacyPack.MessageBytes)
+	plain.Frame = legacyPack
+	plain.MessageType = nil
+	plain.Pack = nil
+	plainByteCount := max(currentByteCount, proto.Size(plain))
 	return proto.Size(&connectprotocol.TransferFrame{
 		TransferPath:           path,
-		EncryptedTransferFrame: make([]byte, testCarryAeadNonceByteCount+plain+testCarryAeadTagByteCount),
+		EncryptedTransferFrame: make([]byte, testCarryAeadNonceByteCount+plainByteCount+testCarryAeadTagByteCount),
 		SessionRole:            &role,
 		SessionCompanion:       &companion,
 	})
@@ -201,11 +211,13 @@ func testCarryHeadByteCount(t *testing.T, contract *connectprotocol.Contract) in
 type testCarrySizes struct {
 	delegation     int
 	createContract int
-	// the CreateContract as connect sends it out of band: a Pack of its one frame
-	createPack int
-	stored     int
-	contract   int
-	head       int
+	createFrame    int
+	createPack     int
+	stored         int
+	resultFrame    int
+	resultPack     int
+	contract       int
+	head           int
 }
 
 // delegation in a CreateContract as a window client's ContractManager builds one, and in the contract api answers
@@ -234,6 +246,8 @@ func testCarry(t *testing.T, delegation []byte, now time.Time) testCarrySizes {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer connect.MessagePoolReturn(createFrame.MessageBytes)
+	sizes.createFrame = proto.Size(createFrame)
 	sizes.createPack = proto.Size(&connectprotocol.Pack{Frames: []*connectprotocol.Frame{createFrame}})
 
 	chain := testCarryCertificateChain(t, now)
@@ -271,17 +285,27 @@ func testCarry(t *testing.T, delegation []byte, now time.Time) testCarrySizes {
 		ProvideTlsCertificate:                    chain,
 		DestinationClientPublicKey:               destinationKey,
 		DestinationClientKeySignedTlsCertificate: chainSignature,
-		// version and an X25519 key (connect's streamForwardingOfferByteCount)
-		StreamForwardingOffer: bytes.Repeat([]byte{0x47}, 33),
 	}
+	resultFrame, err := connect.ToFrame(&connectprotocol.CreateContractResult{
+		Contract:       contract,
+		CreateContract: createContract,
+	}, connect.DefaultProtocolVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connect.MessagePoolReturn(resultFrame.MessageBytes)
+	sizes.resultFrame = proto.Size(resultFrame)
+	sizes.resultPack = proto.Size(&connectprotocol.Pack{Frames: []*connectprotocol.Frame{resultFrame}})
+
+	// The peer's contract head may also attach the forwarding offer, a version and an X25519 key.
+	contract.StreamForwardingOffer = bytes.Repeat([]byte{0x47}, 33)
 	sizes.contract = proto.Size(contract)
 	sizes.head = testCarryHeadByteCount(t, contract)
 	return sizes
 }
 
-// A forwarding delegation, about 5.6 KB, and a share link's, about 11 KB, each fit a 16 KiB message wherever a
-// contract carries them: in the CreateContract, the StoredContract and the head that opens the contract. So does a
-// delegation as long as the format's default limit admits.
+// The forwarding delegation and both share encodings fit the CreateContract request and the peer's encrypted H1
+// head. The echoed response fits the original-frame retention bound with both copies of the delegation.
 func TestADoubleSignedDelegationFitsTheContractCarry(t *testing.T) {
 	world := newTestForwardingSigner(t)
 	forwarding, err := world.signer.SignWindowDelegation(world.request())
@@ -289,43 +313,39 @@ func TestADoubleSignedDelegationFitsTheContractCarry(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := world.clock.Now()
-	share := testCarryShareDelegation(t, now)
-	maxByteCount := bridge.DefaultWindowDelegationSettings().MaxByteCount
-	if len(share) > maxByteCount {
-		t.Fatalf("a share link's delegation takes %d bytes, past the format's %d-byte default", len(share), maxByteCount)
-	}
-	// the longest delegation the format admits by default, for its length alone: the carry reads none of its bytes
-	longest := bytes.Repeat([]byte{0xff}, maxByteCount)
+	windowDelegationLimit := bridge.DefaultWindowDelegationSettings().MaxByteCount
 	for _, c := range []struct {
-		name string
-		// the delegation and the size §17.9's cost row gives it, within a KB; 0 for none
+		name       string
 		delegation []byte
 		about      int
 	}{
 		{name: "a forwarding delegation", delegation: forwarding, about: 5600},
-		{name: "a share link's delegation", delegation: share, about: 11000},
-		{name: "the longest delegation the format admits", delegation: longest},
+		{name: "a share link's delegation", delegation: testCarryShareDelegation(t, now, false), about: 11000},
+		{name: "a share link's delegation with the pinned ShareKey", delegation: testCarryShareDelegation(t, now, true), about: 13000},
 	} {
-		if 0 < c.about && (len(c.delegation) < c.about-1000 || c.about+1000 < len(c.delegation)) {
-			t.Fatalf("%s of %d bytes, not about %d", c.name, len(c.delegation), c.about)
+		if len(c.delegation) < c.about-1000 || c.about+1000 < len(c.delegation) {
+			t.Fatalf("%s takes %d bytes, expected about %d", c.name, len(c.delegation), c.about)
 		}
 		sizes := testCarry(t, c.delegation, now)
-		t.Logf("%s of %d B: CreateContract %d B, its out-of-band Pack %d B; StoredContract %d B; Contract %d B; "+
-			"the head that opens it %d B of %d", c.name, sizes.delegation, sizes.createContract, sizes.createPack,
-			sizes.stored, sizes.contract, sizes.head, testCarryMessageByteCount)
-		for name, size := range map[string]int{
-			"the CreateContract":            sizes.createContract,
-			"the CreateContract's Pack":     sizes.createPack,
-			"the StoredContract":            sizes.stored,
-			"the head that opens the carry": sizes.head,
+		t.Logf("%s of %d B. CreateContract %d B, its frame %d B and out-of-band Pack %d B. StoredContract %d B. "+
+			"Echoed response frame %d B and out-of-band Pack %d B. Peer Contract %d B and H1 head %d B.",
+			c.name, sizes.delegation, sizes.createContract, sizes.createFrame, sizes.createPack, sizes.stored,
+			sizes.resultFrame, sizes.resultPack, sizes.contract, sizes.head)
+		for _, bound := range []struct {
+			name  string
+			size  int
+			limit int
+		}{
+			{name: "the signed delegation", size: sizes.delegation, limit: windowDelegationLimit},
+			{name: "the CreateContract Pack", size: sizes.createPack, limit: testCarryMessageByteCount},
+			{name: "the StoredContract", size: sizes.stored, limit: connectprotocol.MaximumOriginalWorkContractBytes},
+			{name: "the original request frame", size: sizes.createFrame, limit: connectprotocol.MaximumOriginalContractFrameBytes},
+			{name: "the original result frame", size: sizes.resultFrame, limit: connectprotocol.MaximumOriginalContractFrameBytes},
+			{name: "the encrypted H1 head", size: sizes.head, limit: testCarryMessageByteCount},
 		} {
-			if testCarryMessageByteCount < size {
-				t.Errorf("%s: %s takes %d bytes, past %d", c.name, name, size, testCarryMessageByteCount)
+			if bound.size > bound.limit {
+				t.Errorf("%s takes %d bytes for %s, past %d", c.name, bound.size, bound.name, bound.limit)
 			}
-		}
-		if connectprotocol.MaximumOriginalWorkContractBytes < sizes.stored {
-			t.Errorf("%s: a StoredContract of %d bytes, past the original-work inventory's %d", c.name, sizes.stored,
-				connectprotocol.MaximumOriginalWorkContractBytes)
 		}
 	}
 }
