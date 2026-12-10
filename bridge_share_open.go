@@ -138,7 +138,7 @@ type BridgeShareOpened struct {
 	Targets            *bridge.BridgeShareTargets
 	// One alias a target, by index; nil for a share that was refused or has not completed.
 	Aliases *bridge.BridgeShareAliases
-	// Y's ShareKey, Ed25519; nil with no aliases.
+	// Y's ShareKey, a double signing key's 1,984 bytes (§6.9); nil with no aliases.
 	SharePublicKey []byte
 	// A refusal's figures, nil for an active share.
 	Shortfall *bridge.BridgeShareShortfall
@@ -202,7 +202,7 @@ func OpenBridgeShareRow(seal *BridgeShareSeal, row *BridgeShareRow, settings *Br
 		if err := seal.Open(BridgeShareLabelShareKey, row.AcceptingNetworkId, row.AliasTableVersion, accept.GetShareKey(), keyBody); err != nil {
 			return nil, err
 		}
-		if len(keyBody.GetSharePublicKey()) != bridge.SigningPublicKeyByteCount {
+		if len(keyBody.GetSharePublicKey()) != bridge.SigningPublicKeySize {
 			return nil, fmt.Errorf("%w: a ShareKey of %d bytes", ErrBridgeShareTableInvalid, len(keyBody.GetSharePublicKey()))
 		}
 		opened.SharePublicKey = keyBody.GetSharePublicKey()
