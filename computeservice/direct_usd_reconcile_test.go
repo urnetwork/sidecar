@@ -265,8 +265,8 @@ func TestComputeDirectUsdReconcileDuplicateProviderIdsAcrossMidnight(t *testing.
 	world.fixture.clock.AdvanceTo(day.Add(24*time.Hour - 30*time.Second))
 	world.readBalance(1500 * testDirectUsdDollar)
 	world.unbilled = true
-	billed := world.callDay("billed-that-day", 1)[0]
-	lookedUp := world.callDay("billed-next-day", 6)
+	billed := world.callDay("same-day", 1)[0]
+	lookedUp := world.callDay("next-day", 6)
 	// The broker recorded an extra charge for a request whose usage is also needed to check another request's provider id.
 	world.charges.add(&ComputeDirectUsdCharge{
 		RequestId:   lookedUp[4],
