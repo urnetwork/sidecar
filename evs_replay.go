@@ -57,48 +57,60 @@ func evsCheckWalkRules(walked []*EvsVerifiedStatement, fromVersion uint64, fromC
 		}
 		return walked[version-fromVersion-1].Chain, true
 	}
-	maxBaseLag := DefaultEvsFormatSettings().FileBaseMaxLag
 	var previous *protocol.EvsPush
 	for _, statement := range walked {
-		push := statement.Statement.Push
-		version := statement.Version
-		if version <= push.GetBaseVersion() {
-			return fmt.Errorf("%w: a push at version %d based at %d", ErrEvsChainBroken, version, push.GetBaseVersion())
+		if err := evsCheckWalkStep(previous, statement, false, chainAt); err != nil {
+			return err
 		}
-		switch protocol.EvsRefMode(push.GetRefMode()) {
-		case protocol.EvsRefMode_EVS_REF_GIT:
-			if push.GetBaseVersion() != version-1 {
-				return fmt.Errorf("%w: a git-mode push off the tip", ErrEvsChainBroken)
-			}
-		case protocol.EvsRefMode_EVS_REF_FILE:
-			if err := evsCheckExactHeadVersion(push, version); err != nil {
-				return err
-			}
-			if maxBaseLag < version-1-push.GetBaseVersion() {
-				return fmt.Errorf("%w: a file-mode push past the 64-version bound", ErrEvsChainBroken)
-			}
-		default:
-			return fmt.Errorf("%w: ref mode %d", ErrEvsChainBroken, push.GetRefMode())
-		}
-		if baseChain, ok := chainAt(push.GetBaseVersion()); ok {
-			if push.GetBaseVersion() == 0 && len(push.GetBaseChain()) == 0 && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) == 0 {
-				// a ref's first push may name C_0 or none
-			} else if !bytes.Equal(push.GetBaseChain(), baseChain[:]) {
-				return fmt.Errorf("%w: a push based on a chain the ref never held", ErrEvsChainBroken)
-			}
-		}
-		if previous != nil {
-			if push.GetRefMode() != previous.GetRefMode() || push.GetRefKind() != previous.GetRefKind() ||
-				!bytes.Equal(push.GetOwnerSidecarId(), previous.GetOwnerSidecarId()) {
-				return fmt.Errorf("%w: a ref whose kind, mode or owner changed", ErrEvsChainBroken)
-			}
-			if err := evsCheckPinsRise(previous, push); err != nil {
-				return err
-			}
-		}
-		previous = push
+		previous = statement.Statement.Push
 	}
 	return nil
+}
+
+// Checks one link using the chain at its signed base and the preceding push, including across a page boundary.
+func evsCheckWalkStep(previous *protocol.EvsPush, statement *EvsVerifiedStatement, movedSeam bool, chainAt func(uint64) ([sha256.Size]byte, bool)) error {
+	push := statement.Statement.Push
+	version := statement.Version
+	base := push.GetBaseVersion()
+	if version <= base {
+		return fmt.Errorf("%w: a push at version %d based at %d", ErrEvsChainBroken, version, base)
+	}
+	switch protocol.EvsRefMode(push.GetRefMode()) {
+	case protocol.EvsRefMode_EVS_REF_GIT:
+		if base != version-1 {
+			return fmt.Errorf("%w: a git-mode push off the tip", ErrEvsChainBroken)
+		}
+	case protocol.EvsRefMode_EVS_REF_FILE:
+		if err := evsCheckExactHeadVersion(push, version); err != nil {
+			return err
+		}
+		if DefaultEvsFormatSettings().FileBaseMaxLag < version-1-base {
+			return fmt.Errorf("%w: a file-mode push past the 64-version bound", ErrEvsChainBroken)
+		}
+	default:
+		return fmt.Errorf("%w: ref mode %d", ErrEvsChainBroken, push.GetRefMode())
+	}
+	if baseChain, ok := chainAt(base); ok {
+		firstWithoutChain := base == 0 && len(push.GetBaseChain()) == 0 && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) == 0
+		if !firstWithoutChain && !bytes.Equal(push.GetBaseChain(), baseChain[:]) {
+			return fmt.Errorf("%w: a push based on a chain the ref never held", ErrEvsChainBroken)
+		}
+	}
+	if previous == nil {
+		return nil
+	}
+	if push.GetRefMode() != previous.GetRefMode() || push.GetRefKind() != previous.GetRefKind() ||
+		!bytes.Equal(push.GetOwnerSidecarId(), previous.GetOwnerSidecarId()) {
+		return fmt.Errorf("%w: a ref whose kind, mode or owner changed", ErrEvsChainBroken)
+	}
+	if movedSeam {
+		// The authorization pins on either side belong to different logs.
+		previous = &protocol.EvsPush{
+			Auth: push.GetAuth(), Generation: previous.GetGeneration(), GroupId: previous.GetGroupId(),
+			GenerationCommitment: previous.GetGenerationCommitment(), PathEpoch: previous.GetPathEpoch(),
+		}
+	}
+	return evsCheckPinsRise(previous, push)
 }
 
 // The pins and the path epoch from one committed push to the next never fall (§11.8's fence row, §11.6).

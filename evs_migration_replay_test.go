@@ -1,0 +1,142 @@
+//go:build !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+func TestStorageMigrationColdReplayResumes(t *testing.T) {
+	world := newEvsTestWorld(t)
+	for version := 1; version <= 5; version++ {
+		world.push(&evsTestChange{path: "a.txt", content: []byte(fmt.Sprint(version))})
+	}
+	store := newEvsTestStore(t)
+	missingRecord := false
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if missingRecord && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
+			body, _ := io.ReadAll(request.Body)
+			request.Body = io.NopCloser(bytes.NewReader(body))
+			read := &protocol.EvsReadRequest{}
+			if proto.Unmarshal(body, read) == nil && len(read.GetPushes()) != 0 && read.GetPushes()[0].GetVersion() == 3 {
+				world.stateLock.Lock()
+				head := world.headSummaryWithLock()
+				world.stateLock.Unlock()
+				for _, frame := range []*protocol.EvsReadFrame{{Head: head}, {End: true}} {
+					encoded, err := EncodeEvsReadFrame(frame)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					writer.Write(encoded)
+				}
+				return
+			}
+		}
+		world.ServeHTTP(writer, request)
+	})
+	open := func() *EvsMirror {
+		t.Helper()
+		reader := evsTestReaderThrough(t, world, handler, store, world.gkm, evsTestId("migration reader"))
+		reader.client.settings.MovedFoldPageCount = 2
+		mirror, err := newEvsMigrationMirror(reader.client, world.repoId, evsTestId("migration"), DefaultEvsMirrorSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mirror
+	}
+	mirror := open()
+	world.omitVersion = 4
+	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("accepted a log with a gap: %v", err)
+	}
+	if held, ok, err := mirror.store.Ref(world.refId); err != nil || ok {
+		t.Fatalf("a rejected head made mirror progress: %+v, %v", held, err)
+	}
+
+	world.omitVersion = 0
+	missingRecord = true
+	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsReseedMirrorPartial) {
+		t.Fatalf("accepted a missing record: %v", err)
+	}
+	if held, ok, err := mirror.store.Ref(world.refId); err != nil || !ok || held.Version != 2 {
+		t.Fatalf("completed prefix: %+v, %v", held, err)
+	}
+	logPagesAfterVerification := world.logPageCount
+
+	missingRecord = false
+	mirror = open()
+	result, err := mirror.syncMigration(t.Context())
+	if err != nil || result.VersionCount != 3 || world.logPageCount != logPagesAfterVerification {
+		t.Fatalf("restart replayed more than the incomplete versions: %+v, %v", result, err)
+	}
+	version, chain := world.head()
+	if held, ok, err := mirror.store.Ref(world.refId); err != nil || !ok || held.Version != version || held.Chain != chain {
+		t.Fatalf("mirror did not reach the source: %+v, %v", held, err)
+	}
+}
+
+func TestStorageMigrationCopiesSlotBytesOnlyAfterTheFinalRound(t *testing.T) {
+	world := newEvsTestWorld(t)
+	slotId := evsTestId("slot to replay")
+	world.push(&evsTestChange{path: "a.txt", content: []byte("slot-keyed content"), slotId: &slotId})
+	reader := world.reader(t, evsTestId("migration reader"))
+	migrationId := evsTestId("migration")
+	mirror, err := newEvsMigrationMirror(reader.client, world.repoId, migrationId, DefaultEvsMirrorSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mirror.syncMigration(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	slots, versions := 0, 0
+	destination := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/migrate"):
+			body, _ := io.ReadAll(request.Body)
+			call := &protocol.EvsMigrateRequest{}
+			if err := proto.Unmarshal(body, call); err != nil {
+				t.Error(err)
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			reply := &protocol.EvsPushReply{}
+			if len(call.GetSlot()) == 0 {
+				payload, err := EvsRecordPayload(call.GetPayload())
+				if err != nil || !bytes.Equal(payload, call.GetPayload()) {
+					t.Error("slot bytes were sent in the history round")
+				}
+				versions++
+				reply.Version = 1
+			} else {
+				slots++
+				if versions != 1 || !bytes.Equal(slotId.Bytes(), call.GetSlotId()) || !bytes.Equal(world.slots[string(slotId.Bytes())], call.GetSlot()) {
+					t.Error("the copied slot or its replay order changed")
+				}
+			}
+			encoded, _ := proto.Marshal(reply)
+			writer.Write(encoded)
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}), newEvsTestStore(t))
+	repo := destination.client.Repo(world.repoId)
+	if result, err := repo.reseedMigration(t.Context(), mirror.store, migrationId, false); err != nil || !result.Whole() || slots != 0 || versions != 1 {
+		t.Fatalf("before cutover: slots %d, versions %d: %v", slots, versions, err)
+	}
+	for range 2 {
+		if result, err := repo.reseedMigration(t.Context(), mirror.store, migrationId, true); err != nil || !result.Whole() || slots != 1 || versions != 1 {
+			t.Fatalf("after cutover: slots %d, versions %d: %v", slots, versions, err)
+		}
+	}
+}
