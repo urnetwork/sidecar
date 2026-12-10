@@ -350,11 +350,21 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 		self.answerStoreError(request, err)
 		return
 	}
+	var carriedForm *protocol.GroupForm
+	var carry *sidecar.GkmMovedLadder
 	if 0 < len(forms) {
 		form := forms[len(forms)-1]
 		if 0 < len(form.Body.GetPreviousGroupId()) && generation <= form.Body.GetGeneration() {
 			request.Forbidden()
 			return
+		}
+		if form.GroupId == groupId && generation-1 == form.Body.GetGeneration() {
+			carry, err = sidecar.ParseGkmMovedLadder(form.Body)
+			if err != nil {
+				request.Unavailable()
+				return
+			}
+			carriedForm = form.Body
 		}
 	}
 	now := request.Now()
@@ -375,8 +385,16 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 		self.answerStoreError(request, err)
 		return
 	}
-	if !bytes.Equal(rotate.GetParentCommitment(), parent.commitment) ||
-		rotate.GetAuth().GetVersion() < parent.auth.GetVersion() {
+	floor := parent.auth
+	if carry != nil {
+		floor = carriedForm.GetAuth()
+		cause := sidecar.GkmCause(rotate.GetCause())
+		if cause != sidecar.GkmCauseRemove && (carry.Cause == sidecar.GkmCauseRemove || cause != sidecar.GkmCauseRequest) {
+			request.Forbidden()
+			return
+		}
+	}
+	if !bytes.Equal(rotate.GetParentCommitment(), parent.commitment) || rotate.GetAuth().GetVersion() < floor.GetVersion() {
 		request.Forbidden()
 		return
 	}

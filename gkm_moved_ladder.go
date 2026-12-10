@@ -13,7 +13,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// GkmMovedLadder is the source and placement a destination GroupForm attests to, with the signed ladder's digest
+// The source and placement a destination GroupForm attests to, with the signed ladder's digest
 // and the first generation's cause. Its bytes are part of the GroupForm's identity signature.
 type GkmMovedLadder struct {
 	MigrationId   Id
@@ -22,7 +22,38 @@ type GkmMovedLadder struct {
 	Cause         GkmCause
 }
 
-// ParseGkmMovedLadder checks the metadata's shape. A form with no carry has no moved ladder.
+// Checks a moved GroupForm at the exact destination authorization state at which its signer signed.
+func GkmVerifyMovedGroupForm(state GkmAuthView, repoId Id, raw []byte) (*protocol.GroupForm, *GkmMovedLadder, error) {
+	signed, form := &bridge.Signed{}, &protocol.GroupForm{}
+	if err := proto.Unmarshal(raw, signed); err != nil || proto.Unmarshal(signed.GetBody(), form) != nil {
+		return nil, nil, fmt.Errorf("%w: a moved GroupForm", ErrGkmMalformed)
+	}
+	move, err := ParseGkmMovedLadder(form)
+	if err != nil {
+		return nil, nil, err
+	}
+	if move == nil || state == nil {
+		return nil, nil, fmt.Errorf("%w: a moved GroupForm without a move or destination state", ErrGkmMalformed)
+	}
+	at, err := state.At(form.GetAuth())
+	if err != nil {
+		return nil, nil, err
+	}
+	if at == nil || at.Pin().GetVersion() != form.GetAuth().GetVersion() ||
+		!bytes.Equal(at.Pin().GetChain(), form.GetAuth().GetChain()) {
+		return nil, nil, ErrGkmAuthOffChain
+	}
+	verified, err := gkmParseGroupForm(at, repoId, signed)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := GkmFormSignerAllowed(at, repoId, verified.signerId); err != nil {
+		return nil, nil, err
+	}
+	return form, move, nil
+}
+
+// A GroupForm's moved ladder metadata, checked for shape. A form with no carry has no moved ladder.
 func ParseGkmMovedLadder(form *protocol.GroupForm) (*GkmMovedLadder, error) {
 	raw := form.GetMoved()
 	if len(raw) == 0 {
@@ -47,14 +78,14 @@ func ParseGkmMovedLadder(form *protocol.GroupForm) (*GkmMovedLadder, error) {
 	}, nil
 }
 
-// The GroupForm field, in the signed wire order.
-func (self *GkmMovedLadder) encode() []byte {
+// The GroupForm field in the signed wire order.
+func (self *GkmMovedLadder) Bytes() []byte {
 	raw := append(self.MigrationId.Bytes(), self.SourceGenesis[:]...)
 	raw = append(raw, self.Digest[:]...)
 	return append(raw, byte(self.Cause))
 }
 
-// GkmMovedLadderFold checks an ordered ladder one original signed generation at a time. A caller authenticates the
+// Checks an ordered ladder one original signed generation at a time. A caller authenticates the
 // source statements before signing its digest, or verifies a destination GroupForm attesting to that digest.
 type GkmMovedLadderFold struct {
 	repoId     Id
@@ -63,14 +94,14 @@ type GkmMovedLadderFold struct {
 	digest     hash.Hash
 }
 
-// NewGkmMovedLadderFold starts at generation zero. Each signed statement is length-delimited in the digest.
+// A fold starting at generation zero. Each signed statement is length-delimited in the digest.
 func NewGkmMovedLadderFold(repoId Id) *GkmMovedLadderFold {
 	digest := sha256.New()
 	digest.Write([]byte("urnetwork/gkm-moved-ladder/v1\x00"))
 	return &GkmMovedLadderFold{repoId: repoId, digest: digest}
 }
 
-// Add checks the next generation's repo, version, format and parent link before absorbing its exact signed bytes.
+// Checks the next generation's repo, version, format and parent link before absorbing its exact signed bytes.
 func (self *GkmMovedLadderFold) Add(raw []byte) error {
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(raw, signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GEN_ROTATE) ||
@@ -94,12 +125,12 @@ func (self *GkmMovedLadderFold) Add(raw []byte) error {
 	return nil
 }
 
-// Digest is the hash of the ordered signed bytes through the last added generation.
+// The hash of the ordered signed bytes through the last added generation.
 func (self *GkmMovedLadderFold) Digest() [sha256.Size]byte {
 	return [sha256.Size]byte(self.digest.Sum(nil))
 }
 
-// CheckForm checks the complete ladder against the position and digest the verified GroupForm names.
+// Checks the complete ladder against the position and digest the verified GroupForm names.
 func (self *GkmMovedLadderFold) CheckForm(form *protocol.GroupForm) error {
 	move, err := ParseGkmMovedLadder(form)
 	if err != nil {

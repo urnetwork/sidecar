@@ -485,7 +485,7 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 		request.BadRequest()
 		return
 	}
-	if !self.checkFormSigner(request, form) {
+	if !self.checkFormSigner(request, form) || !self.checkMovedFormArrival(request, form.body) {
 		return
 	}
 	prices := self.settings.Prices
@@ -515,7 +515,14 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 	}
 	request.Ctx = writeCtx
 	seq, retry, ok := self.formSeq(request, form, true)
-	if !ok || !self.createGroupOwner(request, form) {
+	if !ok {
+		return
+	}
+	if len(form.body.GetMoved()) != 0 && seq != 1 {
+		request.Forbidden()
+		return
+	}
+	if !self.createGroupOwner(request, form) {
 		return
 	}
 	// the fence (reform_fence.go): the group the form re-forms is closed before the form is filed, after the owner
