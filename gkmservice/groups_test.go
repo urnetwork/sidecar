@@ -70,6 +70,10 @@ func TestGkmLatestMigrationFormBypassesTheFormsCacheAndRefusesAClosingGroup(t *t
 	if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), served) != nil || !proto.Equal(served, nextForm) {
 		t.Fatalf("latest form with an old cached list: %d %v", response.Code, served)
 	}
+	wrongRepo := fixture.token(world.admin.sidecarId, repoScope(testId("another repo"), "admin"))
+	if response := fixture.serve(http.MethodGet, path+"/latest", wrongRepo, nil); response.Code != http.StatusForbidden {
+		t.Fatalf("latest form with another repo's scope: %d", response.Code)
+	}
 
 	closingForm := world.form(world.admin, testId("source-closing-group"), &nextGroup, 1)
 	fixture.put("meta-2", GkmGroupClosedKey(nextGroup), fixture.marshal(closingForm))
