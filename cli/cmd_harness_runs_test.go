@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -197,18 +196,10 @@ func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	vaultSyncs := sidecar.NewMonitorValue(0)
-	stopWatching := record.WatchSyncs(func(logId sidecar.Id) {
-		if logId == vault {
-			vaultSyncs.Update(func(count int) int { return count + 1 })
-		}
-	})
-	defer stopWatching()
 	searchCtx, cancel := context.WithTimeout(world.ctx, urTestTimeout)
 	defer cancel()
 	params := &sidecar.HarnessRunsSearchParams{Network: network.String(), SessionSearchFilter: sidecar.SessionSearchFilter{Query: text}}
 	for attempt := 1; ; attempt++ {
-		_, synced := vaultSyncs.Get()
 		var result sidecar.SessionSearchResult
 		if err := client.Call(searchCtx, sidecar.HarnessDaemonMethodRunsSearch, params, true, &result); err != nil {
 			t.Fatalf("confirmed search for run %s in vault %s on attempt %d: %v", run.RunId, vault, attempt, err)
@@ -222,13 +213,9 @@ func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
 			reply, _ := json.Marshal(&result)
 			t.Fatalf("confirmed search for run %s in vault %s returned %s", run.RunId, vault, reply)
 		}
-		// Sync hooks run before the reader unlocks. Retry even if that sync's lock outlasts its notification.
-		select {
-		case <-synced:
-		case <-time.After(50 * time.Millisecond):
-		case <-searchCtx.Done():
-			t.Fatalf("history unavailable for run %s in vault %s after %d attempts and %d sync notifications: %v",
-				run.RunId, vault, attempt, vaultSyncs.Value(), searchCtx.Err())
+		// Retry only after the daemon answers. The same deadline bounds every attempt.
+		if err := searchCtx.Err(); err != nil {
+			t.Fatalf("history unavailable for run %s in vault %s after %d attempts: %v", run.RunId, vault, attempt, err)
 		}
 	}
 
