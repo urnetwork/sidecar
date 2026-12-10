@@ -32,6 +32,7 @@ type bridgeComponentPaired struct {
 	storageMode StorageMode
 }
 
+// Subscribes to storage changes and starts the reach worker for this component's lifetime.
 func (self *BridgeComponent) startPairedReach() *bridgeComponentPaired {
 	paired := &bridgeComponentPaired{
 		source:      self.args.Pairing,
@@ -60,6 +61,7 @@ func (self *BridgeComponent) startPairedReach() *bridgeComponentPaired {
 	return paired
 }
 
+// Queues a refresh, coalescing with one already waiting.
 func (self *bridgeComponentPaired) refresh() {
 	select {
 	case self.wake <- struct{}{}:
@@ -67,6 +69,7 @@ func (self *bridgeComponentPaired) refresh() {
 	}
 }
 
+// Queues a compile after a reach answer or a local pairing decision changes.
 func (self *bridgeComponentPaired) requestCompile(at time.Time) {
 	select {
 	case self.changed <- at:
@@ -74,6 +77,7 @@ func (self *bridgeComponentPaired) requestCompile(at time.Time) {
 	}
 }
 
+// Refreshes the answer cache until the component ends. Only island mode asks paired devices.
 func (self *bridgeComponentPaired) run(ctx context.Context, clock Clock, settings *BridgeComponentSettings) {
 	defer close(self.done)
 	timeout, interval := settings.PairedReachTimeout, settings.PairedReachRefreshInterval
@@ -116,6 +120,7 @@ func (self *bridgeComponentPaired) run(ctx context.Context, clock Clock, setting
 	}
 }
 
+// Asks each admitted paired device for its verified reach answer within the per-device timeout.
 func (self *bridgeComponentPaired) fetch(ctx context.Context, clock Clock, timeout time.Duration) []*BridgePairedPeer {
 	var answers []*BridgePairedPeer
 	for _, peer := range self.source.PairedPeers() {
@@ -142,6 +147,7 @@ func (self *BridgeComponent) PairedReachAnswers() []*BridgePairedPeer {
 	return self.paired.reachAnswers()
 }
 
+// Reads the cached answers and applies current local refusals, including during a refresh.
 func (self *bridgeComponentPaired) reachAnswers() []*BridgePairedPeer {
 	self.stateLock.Lock()
 	answers := slices.Clone(self.answers)

@@ -128,8 +128,9 @@ type BridgeComponentSettings struct {
 	BindingMaxCount int
 	// The longest one binding fetch runs: 30 s.
 	BindingFetchTimeout time.Duration
-	// The longest an island waits for a paired device's reach answer, and the interval between refreshes.
-	PairedReachTimeout         time.Duration
+	// The longest an island waits for a paired device's reach answer: 10 s.
+	PairedReachTimeout time.Duration
+	// The time between a reach pass and the next refresh while on an island: 30 s.
 	PairedReachRefreshInterval time.Duration
 	// How often the rows of the shares this host serves are fetched again, beside each a compile waits for: 1 h
 	// (DESIGN-DETAILS 12.2.2's ShareTableRefreshInterval).
@@ -268,7 +269,8 @@ type BridgeComponent struct {
 	bindingsDone chan struct{}
 	// the rows of the shares this host serves, which the fetcher keeps and a compile reads (BridgeCompileLocal.ShareTables)
 	shareTables *BridgeShareTableView
-	paired      *bridgeComponentPaired
+	// The Community reach worker and cache, when the daemon provides island pairing.
+	paired *bridgeComponentPaired
 
 	stateLock sync.Mutex
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
@@ -655,9 +657,8 @@ func (self *BridgeComponent) currentSink() BridgeStateSink {
 	return self.sink
 }
 
-// Ends the component: its goroutines, and the entry callback. The device role is the caller's. The binding fetcher is
-// joined too, so no pass of its saves the cache once Close has returned: each of its steps ends with the component's
-// context, and it takes no lock Close's callers hold.
+// Ends the component and removes its config and storage callbacks. The device role is the caller's. Close joins the
+// binding fetcher and paired reach worker after canceling their work with the component's context.
 func (self *BridgeComponent) Close() {
 	self.cancel()
 	if self.removeEntry != nil {

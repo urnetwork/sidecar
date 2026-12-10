@@ -251,6 +251,55 @@ func TestBridgePairedLocalRefusalRemovesReach(t *testing.T) {
 	}
 }
 
+// An admin's local claim reserves its address. The peer's route and name require a checked reach answer.
+func TestBridgePairedAddressRequiresReach(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	addresses := net.ledgerOf(net.log).Addresses()
+	paired := net.paired(testBridgePairedLabel(t, "bridge assigned peer %d", func(sidecarId Id) bool {
+		first := testBridgePairedIpv4(t, net.networkId, sidecarId, 0)
+		second := testBridgePairedIpv4(t, net.networkId, sidecarId, 1)
+		return first != second && !slices.ContainsFunc(addresses, func(address *BridgeLedgerAddress) bool {
+			return address.HostBits == first&0xffff || address.HostBits == second&0xffff
+		})
+	}))
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: paired.sidecarId.Bytes(), Name: "paired"},
+	}})
+	claimed := testBridgePairedIpv4(t, net.networkId, paired.sidecarId, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, net.bridgeAddress(paired, claimed))
+	if address := net.ledgerOf(net.log).Address(paired.sidecarId); address == nil || address.HostBits != claimed&0xffff {
+		t.Fatalf("the test's signed local claim was not held: %+v", address)
+	}
+	badAnswer := testBridgePairedAnswer(t, net.networkId, paired.sidecarId, 0)
+	badAnswer.Derivation = CommunityBridgeDerivationCount
+	for _, test := range []struct {
+		name  string
+		local *BridgeCompileLocal
+	}{
+		{"no answer", net.pairedLocal()},
+		{"invalid answer", net.pairedLocal(badAnswer)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			compiled, rules := testBridgeCompile(t, net.view(), test.local)
+			if testBridgePairedLinked(rules, paired.sidecarId) || testBridgeCompileEntry(rules, testBridgePairedHost(claimed)) != nil {
+				t.Fatal("the local claim routed the peer without a checked answer")
+			}
+			if address, found := compiled.State.GetNames()["paired"]; found {
+				t.Fatalf("the local claim published the peer's name at %v", bridgeAddressOf(address))
+			}
+		})
+	}
+	checked := testBridgePairedIpv4(t, net.networkId, paired.sidecarId, 1)
+	answer := testBridgePairedAnswer(t, net.networkId, paired.sidecarId, 1)
+	compiled, rules := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
+	if targets := testBridgePairedTargets(testBridgeCompileEntry(rules, testBridgePairedHost(checked))); !slices.Equal(targets, []Id{paired.sidecarId}) {
+		t.Fatalf("the checked address links %v", targets)
+	}
+	if testBridgeCompileEntry(rules, testBridgePairedHost(claimed)) != nil || compiled.State.GetNames()["paired"] != checked {
+		t.Fatal("the local claim was routed or the checked address was absent from names")
+	}
+}
+
 // Route row: an island's own route wins a prefix of a paired device's that overlaps it, which is dropped and reported,
 // as is one in or around the block; of two paired devices' identical prefixes the earlier pairing's is kept; prefixes
 // that only nest across two pairings both stand.

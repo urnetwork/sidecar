@@ -300,43 +300,77 @@ func (self *testBridgeComponentWorld) awaitRunTurn(component *BridgeComponent) {
 	}
 }
 
+// A paired device whose reach answers and local refusal the test controls independently.
 type testBridgePairedSource struct {
-	peerId   Id
-	reach    *PairReach
-	released <-chan struct{}
+	peer      PairedPeer
+	asks      chan Id
+	replies   chan *PairReach
+	callbacks *CallbackList[SidecarEventFunction]
+
+	stateLock sync.Mutex
+	refused   bool
 }
 
+// The paired source is a Community island.
 func (self *testBridgePairedSource) StorageMode() StorageMode {
 	return StorageModeIsland
 }
 
+// The peer is reachable while it stands in the pairing.
 func (self *testBridgePairedSource) PairedPeers() []PairedPeer {
-	return []PairedPeer{{SidecarId: self.peerId}}
+	if self.IslandPairingPeerRefused(self.peer.SidecarId) {
+		return nil
+	}
+	return []PairedPeer{self.peer}
 }
 
+// Records the ask and waits for the test's answer or the worker's cancellation.
 func (self *testBridgePairedSource) IslandPairReach(ctx context.Context, peerId Id) (*PairReach, error) {
-	if peerId != self.peerId {
+	if peerId != self.peer.SidecarId {
 		return nil, ErrIslandPairingUnknown
+	}
+	select {
+	case self.asks <- peerId:
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-self.released:
-		return self.reach, nil
+	case answer := <-self.replies:
+		return answer, nil
 	}
 }
 
+// The local refusal, which the component reads even when a reach ask is in flight.
 func (self *testBridgePairedSource) IslandPairingPeerRefused(peerId Id) bool {
-	return false
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return peerId == self.peer.SidecarId && self.refused
 }
 
+// Registers a callback for local storage changes.
 func (self *testBridgePairedSource) AddEventCallback(callback SidecarEventFunction) func() {
-	return func() {}
+	id := self.callbacks.Add(callback)
+	return func() { self.callbacks.Remove(id) }
 }
 
-// The daemon can compile while a peer's reach ask is blocked. The verified answer then triggers a new compile.
+// Locally refuses the peer and delivers the storage event that a production pairing emits.
+func (self *testBridgePairedSource) refuse() {
+	self.stateLock.Lock()
+	self.refused = true
+	self.stateLock.Unlock()
+	event := SidecarEvent{Kind: SidecarEventStorage, Storage: &SidecarStorageState{Mode: string(StorageModeIsland)}}
+	for _, callback := range self.callbacks.Get() {
+		callback(event)
+	}
+}
+
+// A blocked reach ask leaves the daemon able to compile. A verified answer adds routes, and a local refusal removes
+// them and the cached status while the next ask is still blocked.
 func TestBridgePairedComponentCompilesWithTheReachAnswer(t *testing.T) {
 	world := newTestBridgeComponentWorld(t)
+	world.host = world.net.owner
 	peer := world.net.admitPaired("bridge component pair")
 	world.heads.stateLock.Lock()
 	world.heads.blockRecord = world.net.sign(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK,
@@ -345,45 +379,76 @@ func TestBridgePairedComponentCompilesWithTheReachAnswer(t *testing.T) {
 	world.publish()
 	world.caughtUp(world.client)
 
-	released := make(chan struct{})
-	answer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 0, "192.0.2.0/24")
-	world.pairing = &testBridgePairedSource{
-		peerId: peer.sidecarId, reach: &PairReach{Address: answer.Address, Derivation: answer.Derivation, Routes: answer.Routes},
-		released: released,
+	const subnet = "192.0.2.0/24"
+	answer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 2, subnet)
+	paired := &testBridgePairedSource{
+		peer:      PairedPeer{SidecarId: peer.sidecarId, IdentityKeySha256: bridge.SigningKeyHash(peer.publicKey())},
+		asks:      make(chan Id),
+		replies:   make(chan *PairReach),
+		callbacks: NewCallbackList[SidecarEventFunction](),
+	}
+	world.pairing = paired
+	world.servedRoutes = func(routes *AclServedRoutes) {
+		world.events.add(fmt.Sprintf("paired routes %v", routes.Prefixes(peer.sidecarId)))
 	}
 	component := world.component()
 	clientId := testBridgeCompileClientId(peer, 1)
 	component.bindings.Record(&BridgeBinding{
 		SidecarId: peer.sidecarId, ClientId: clientId, IdentityPublicKey: peer.publicKey(), Generation: 1,
 	}, world.clock.Now())
+	awaitAsk := func() {
+		t.Helper()
+		select {
+		case peerId := <-paired.asks:
+			if peerId != peer.sidecarId {
+				t.Fatalf("the worker asked a different peer %v", peerId)
+			}
+		case <-time.After(testScaled(time.Minute)):
+			t.Fatal("the worker did not ask the paired peer")
+		}
+	}
+	awaitAsk()
 	if err := component.SetDeviceRole(world.sink); err != nil {
 		t.Fatal(err)
 	}
-	isState := func(event string) bool { return strings.HasPrefix(event, "state ") }
-	world.events.waitFor(t, "the first compile while the reach ask waits", isState)
-	close(released)
-	world.events.waitFor(t, "the paired reach compile", func(event string) bool {
-		if !isState(event) {
-			return false
-		}
-		count := 0
-		for _, event := range world.events.list() {
-			if isState(event) {
-				count++
-			}
-		}
-		return 2 <= count
-	})
+	world.events.waitFor(t, "the first compile while the reach ask waits", func(event string) bool { return event == "paired routes []" })
+	select {
+	case paired.replies <- &PairReach{Address: answer.Address, Derivation: answer.Derivation, Routes: answer.Routes}:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the worker did not take the paired reach answer")
+	}
+	routed := "paired routes [" + subnet + "]"
+	world.events.waitFor(t, "the installed paired route", func(event string) bool { return event == routed })
 	world.awaitRunTurn(component)
 	rules := &bridge.BridgeRules{}
 	if err := proto.Unmarshal(component.Compiled().State.GetRules(), rules); err != nil {
 		t.Fatal(err)
 	}
-	for _, prefix := range []string{answer.Address + "/32", answer.Routes[0]} {
+	for _, prefix := range []string{answer.Address + "/32", subnet} {
 		entry := testBridgeCompileEntry(rules, testBridgePairedWire(t, prefix))
-		if links := entry.GetLinks(); len(links) != 1 || Id(links[0].GetTargetClientId()) != clientId {
+		if links := entry.GetLinks(); len(links) != 1 || Id(links[0].GetTargetClientId()) != clientId ||
+			Id(links[0].GetTargetSidecarId()) != peer.sidecarId {
 			t.Fatalf("the paired route for %s: %v", prefix, entry)
 		}
+	}
+
+	component.paired.refresh()
+	awaitAsk()
+	paired.refuse()
+	if answers := component.PairedReachAnswers(); len(answers) != 0 {
+		t.Fatalf("the status still lists locally refused reach: %+v", answers)
+	}
+	world.events.waitFor(t, "the paired routes removed while refresh waits", func(event string) bool {
+		events := world.events.list()
+		installed := slices.Index(events, routed)
+		return 0 <= installed && slices.Contains(events[installed+1:], "paired routes []")
+	})
+	world.awaitRunTurn(component)
+	if err := proto.Unmarshal(component.Compiled().State.GetRules(), rules); err != nil {
+		t.Fatal(err)
+	}
+	if testBridgePairedLinked(rules, peer.sidecarId) || testBridgeCompileEntry(rules, testBridgePairedWire(t, subnet)) != nil {
+		t.Fatal("a locally refused peer retained a route while its reach refresh was blocked")
 	}
 }
 

@@ -284,6 +284,7 @@ func (self *urBridgeBackend) List(ctx context.Context) (*sidecar.DaemonBridgeLis
 	return list, nil
 }
 
+// Reads the network's checked paired routes for the daemon status listing.
 func (self *urBridgeBackend) PairedRoutes(ctx context.Context) ([]*sidecar.BridgePairedRoute, error) {
 	if self.config.PairedRoutes == nil {
 		return nil, nil

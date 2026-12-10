@@ -416,14 +416,15 @@ func (self *bridgePairedIsland) check(candidates []bridgePairedCandidate) []*Bri
 	return routes
 }
 
-// A copy of the ledger that also holds each address, as §17.4's claim row has a reader hold a paired device's address
-// as its reach answer states it, beside every claim of its own store: what the compile's addresses and names read from
-// then on, the device's address being the one its answer states where this island holds another for it. The ledger
-// itself stays as it was built. Each must be free in it or the device's own, as the paired check's meet leaves them.
-func (self *BridgeLedger) withPairedAddresses(addresses []*BridgeLedgerAddress) *BridgeLedger {
+// The compiler's ledger projects checked paired /32s into its address lookups for routes and names. Signed local
+// claims continue to reserve their slots for the meeting check, and a paired peer's routed address comes from reach.
+func (self *BridgeLedger) withPairedAddresses(claims []Id, addresses []*BridgeLedgerAddress) *BridgeLedger {
 	held := *self
 	held.bySidecar = maps.Clone(self.bySidecar)
 	held.byHostBits = maps.Clone(self.byHostBits)
+	for _, sidecarId := range claims {
+		delete(held.bySidecar, sidecarId)
+	}
 	for _, address := range addresses {
 		if held.byHostBits[address.HostBits] == nil && address.HostBits < bridgeUpperHostBits {
 			held.lowerCount += 1
@@ -454,14 +455,30 @@ var bridgePairedDropAlarms = []struct {
 	{reason: SidecarBridgeAlarmBlockConflict, drop: BridgePairedDropEarlier, detail: "%d of a paired device's routes are an earlier pairing's: dropped, the earlier kept"},
 }
 
-// Step 2's paired devices (the file's comment): on Community, each answer local.PairedPeers hands for a sidecar the
-// pass reached that the rows admit with bit 5, checked in pairing order; the alarms of what is refused, dropped or met;
-// each routed address held by the compile's ledger from here on; and each routed prefix on its reach. On Pro and Team,
-// or with no answer, it does nothing, so the compile is as before; nor does S, denied, which routes nothing.
+// Step 2's paired devices on Community. The check reads the island's signed claims before the compiler projects the
+// paired peers' checked addresses into routes and names.
 func (self *bridgeCompiler) pairedPass() {
-	if !self.local.Community || len(self.local.PairedPeers) == 0 || self.selfDenied {
+	if !self.local.Community {
 		return
 	}
+	var claims []Id
+	for _, reach := range self.reach {
+		if configRowPaired(reach.row) && self.ledger.Address(reach.sidecarId) != nil {
+			claims = append(claims, reach.sidecarId)
+		}
+	}
+	var addresses []*BridgeLedgerAddress
+	if len(self.local.PairedPeers) != 0 && !self.selfDenied {
+		addresses = self.checkPairedReach()
+	}
+	if len(claims) != 0 || len(addresses) != 0 {
+		self.ledger = self.ledger.withPairedAddresses(claims, addresses)
+	}
+}
+
+// Checks the standing paired peers' answers in pairing order, records each accepted subnet and reports refusals,
+// drops and meetings. The returned addresses have cleared the derivation and meeting checks.
+func (self *bridgeCompiler) checkPairedReach() []*BridgeLedgerAddress {
 	answers, conflicted := bridgePairedAnswers(self.local.PairedPeers)
 	for _, sidecarId := range conflicted {
 		self.alarm(SidecarBridgeAlarmStateUnverified, 0, sidecarId, "a paired device's reach answers disagree: none is taken")
@@ -471,7 +488,7 @@ func (self *bridgeCompiler) pairedPass() {
 	})
 	candidates := bridgePairedCandidates(self.state, self.acl, reached, self.t)
 	if len(candidates) == 0 {
-		return
+		return nil
 	}
 	island := newBridgePairedIsland(self.state.NetworkId(), self.blocks, self.ledger, self.settings.PairedRouteMaxCount)
 	if 0 < len(self.blocks) && !island.routable {
@@ -492,9 +509,7 @@ func (self *bridgeCompiler) pairedPass() {
 			held = append(held, &BridgeLedgerAddress{SidecarId: route.SidecarId, HostBits: bridgePairedBits(route.Address) & 0xffff})
 		}
 	}
-	if 0 < len(held) {
-		self.ledger = self.ledger.withPairedAddresses(held)
-	}
+	return held
 }
 
 // The alarms of one paired answer: its refusal, its meeting, and its dropped prefixes by reason, with their count.
