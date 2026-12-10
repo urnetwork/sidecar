@@ -137,8 +137,13 @@ func (self *headCheckTransport) askProof(ctx context.Context, act headCheckAct) 
 		if err != nil {
 			return nil, false
 		}
-		answer, err := self.subprotocol.Call(ctx, Id(clientId), protocol.MessageType_HEAD_CHECK_PROOF_REQUEST, body, &CallOptions{Timeout: self.settings.HeadCheckTimeout})
-		if err != nil {
+		answer, err := self.subprotocol.Call(ctx, Id(clientId), protocol.MessageType_HEAD_CHECK_PROOF_REQUEST, body, &CallOptions{
+			Timeout: self.settings.HeadCheckTimeout,
+			checkPeer: func(peer *SubprotocolPeerIdentity) bool {
+				return self.headCheckPeerMayRead(peer, act.peerId, false)
+			},
+		})
+		if err != nil || !self.headCheckCallPeer(Id(clientId), act.peerId, false) {
 			return nil, false
 		}
 		entries, ok := readHeadCheckProof(answer, self.settings.HeadCheckMaxProofByteCount)
