@@ -377,6 +377,61 @@ func TestEvsMirrorCacheKeepsARepoOffline(t *testing.T) {
 	}
 }
 
+func TestEvsMirrorCacheRefillsAnIndexedSegmentAfterAnInterruptedWrite(t *testing.T) {
+	test := evsMirrorCacheTestClient(t)
+	repoId := evsTestId("interrupted")
+	segmentId, content := evsMirrorCacheTestSegment("interrupted", 1000)
+	evsMirrorCacheTestPut(t, test, repoId, segmentId, content, 0)
+	store, err := test.client.mirrorCache().repoStore(repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave the durable state of a kill between committing the index and committing the file.
+	if err := store.Remove(evsCacheSegmentName(segmentId)); err != nil {
+		t.Fatal(err)
+	}
+	again := newEvsTestClient(t, http.NotFoundHandler(), test.client.args.Store)
+	evsMirrorCacheTestPut(t, again, repoId, segmentId, content, 0)
+	if indexed, stored := evsMirrorCacheTestHeld(t, again, repoId, segmentId); !indexed || !stored {
+		t.Fatal("a refetch did not restore the segment")
+	}
+	if usage := evsMirrorCacheTestUsage(t, again); usage.FileCount != 1 || usage.ByteCount != int64(len(content)) {
+		t.Fatalf("usage after the refetch: %+v", usage)
+	}
+}
+
+func TestEvsMirrorCacheUsesTheDurableOfflineChoiceAfterRestart(t *testing.T) {
+	test := evsMirrorCacheTestClient(t)
+	repoId := evsTestId("durable offline choice")
+	segmentId, content := evsMirrorCacheTestSegment("before the offline choice", 1000)
+	evsMirrorCacheTestPut(t, test, repoId, segmentId, content, 0)
+	// The choice committed before any page recorded the pin.
+	if err := test.client.mirrorCache().writeOfflineWithLock(map[Id]bool{repoId: true}); err != nil {
+		t.Fatal(err)
+	}
+	again := newEvsTestClient(t, http.NotFoundHandler(), test.client.args.Store)
+	if err := again.client.SetCacheCap(1); err != nil {
+		t.Fatal(err)
+	}
+	if indexed, stored := evsMirrorCacheTestHeld(t, again, repoId, segmentId); !indexed || !stored {
+		t.Fatal("the persisted offline choice did not protect the segment")
+	}
+
+	laterId, later := evsMirrorCacheTestSegment("after the offline choice", 1000)
+	evsMirrorCacheTestPut(t, again, repoId, laterId, later, 0)
+	// Removing the choice committed before pages carrying its pin could be updated.
+	if err := again.client.mirrorCache().writeOfflineWithLock(map[Id]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	last := newEvsTestClient(t, http.NotFoundHandler(), test.client.args.Store)
+	if err := last.client.SetCacheCap(1); err != nil {
+		t.Fatal(err)
+	}
+	if usage := evsMirrorCacheTestUsage(t, last); usage.FileCount != 0 || usage.PinnedByteCount != 0 {
+		t.Fatalf("usage after clearing the persisted offline choice: %+v", usage)
+	}
+}
+
 // What a full sync holds is the mirror's own family's: the cache never evicts or counts it, a family's listing never
 // shows a cache-only file, and a segment the cache holds moves into the family at the sync, leaving the cache; a
 // cached copy that is not its id's is dropped, never moved. Forget takes the cache with the mirror.

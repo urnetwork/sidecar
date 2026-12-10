@@ -455,45 +455,23 @@ func (self *EvsClient) SetCacheKeepOffline(repoId Id, keep bool) error {
 	if err := cache.loadWithLock(); err != nil {
 		return err
 	}
-	if cache.offline[repoId] == keep {
-		return nil
-	}
-	offline := map[Id]bool{}
-	for id := range cache.offline {
-		offline[id] = true
-	}
-	if keep {
-		offline[repoId] = true
-	} else {
-		delete(offline, repoId)
-	}
-	if err := cache.writeOfflineWithLock(offline); err != nil {
-		return err
-	}
-	cache.offline = offline
-	// every page, since a repo's files hash across them: a person's act, rare
-	for page := range cache.pages {
-		entries, err := cache.readPage(page)
-		if err != nil {
+	if cache.offline[repoId] != keep {
+		offline := map[Id]bool{}
+		for id := range cache.offline {
+			offline[id] = true
+		}
+		if keep {
+			offline[repoId] = true
+		} else {
+			delete(offline, repoId)
+		}
+		// Rebuild the summaries from the durable choice before using them for eviction.
+		cache.loaded = false
+		if err := cache.writeOfflineWithLock(offline); err != nil {
 			return err
 		}
-		changed := false
-		for _, entry := range entries {
-			if entry.repoId != repoId {
-				continue
-			}
-			pins := entry.pins &^ EvsCachePinOffline
-			if keep {
-				pins |= EvsCachePinOffline
-			}
-			if pins != entry.pins {
-				entry.pins, changed = pins, true
-			}
-		}
-		if changed {
-			if err := cache.writePageWithLock(page, entries); err != nil {
-				return err
-			}
+		if err := cache.loadWithLock(); err != nil {
+			return err
 		}
 	}
 	_, err := cache.evictWithLock()
@@ -736,7 +714,18 @@ func (self *evsMirrorCache) readPage(page int) ([]*evsCacheEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeEvsCachePage(data)
+	entries, err := decodeEvsCachePage(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		// The repo's choice lives in one file. Pages written before it changed may carry an older pin.
+		entry.pins &^= EvsCachePinOffline
+		if self.offline[entry.repoId] {
+			entry.pins |= EvsCachePinOffline
+		}
+	}
+	return entries, nil
 }
 
 // Replaces a page, its file gone where it holds nothing, and its summary with it.
@@ -814,9 +803,8 @@ func evsCacheFind(entries []*evsCacheEntry, repoId Id, name string) int {
 }
 
 // Keeps a file in repo's cache: its entry first, then the file, which write writes, byteCount bytes long. A segment,
-// range or inline record held already is only touched, since its bytes are its name's; a slot copy or a version is
-// replaced. pins add to
-// what the entry holds. A write that fails takes the entry and any file away.
+// range or inline record is only touched when its file is present, since its bytes are its name's. Pins add to
+// what the entry holds. A failed write of a new file takes its entry away.
 func (self *evsMirrorCache) putWithLock(repoId Id, entry *evsCacheEntry, now time.Time, write func(writer io.Writer) error) error {
 	page := self.objectPage(repoId, entry.name)
 	if entry.kind == evsCacheVersion {
@@ -828,17 +816,26 @@ func (self *evsMirrorCache) putWithLock(repoId Id, entry *evsCacheEntry, now tim
 	}
 	accessed := self.accessedAt(now)
 	index := evsCacheFind(entries, repoId, entry.name)
-	if 0 <= index && (entry.kind == evsCacheSegment || entry.kind == evsCacheRange || entry.kind == evsCacheInline) {
-		held := entries[index]
-		if accessed <= held.accessed && held.pins|entry.pins == held.pins {
-			return nil
-		}
-		held.accessed = max(held.accessed, accessed)
-		held.pins |= entry.pins
-		return self.writePageWithLock(page, entries)
-	}
+	var previous *evsCacheEntry
 	if 0 <= index {
 		held := entries[index]
+		exists, err := self.fileExists(repoId, entry.name)
+		if err != nil {
+			return err
+		}
+		immutable := entry.kind == evsCacheSegment || entry.kind == evsCacheRange || entry.kind == evsCacheInline
+		switch {
+		case exists && immutable:
+			if accessed <= held.accessed && held.pins|entry.pins == held.pins {
+				return nil
+			}
+			held.accessed = max(held.accessed, accessed)
+			held.pins |= entry.pins
+			return self.writePageWithLock(page, entries)
+		case exists:
+			saved := *held
+			previous = &saved
+		}
 		held.byteCount, held.accessed, held.pins = entry.byteCount, max(held.accessed, accessed), held.pins|entry.pins
 		held.pathKey, held.version = entry.pathKey, entry.version
 	} else {
@@ -850,13 +847,32 @@ func (self *evsMirrorCache) putWithLock(repoId Id, entry *evsCacheEntry, now tim
 		return err
 	}
 	if err := self.writeFile(repoId, entry.name, write); err != nil {
-		// the entry goes with the file it promised
+		if previous != nil {
+			// A failed replacement can leave the prior sealed file readable.
+			entries[index] = previous
+			return errors.Join(err, self.writePageWithLock(page, entries))
+		}
 		if dropErr := self.removeWithLock(repoId, entry.name, page); dropErr != nil {
 			return errors.Join(err, dropErr)
 		}
 		return err
 	}
 	return nil
+}
+
+func (self *evsMirrorCache) fileExists(repoId Id, name string) (bool, error) {
+	store, err := self.repoStore(repoId)
+	if err != nil {
+		return false, err
+	}
+	reader, err := store.Open(name)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, reader.Close()
 }
 
 // Writes a file of repo's cache through write, durably.
@@ -969,13 +985,22 @@ func (self *evsMirrorCache) unpinWithLock(repoId Id, names []string, pins EvsCac
 	return nil
 }
 
-// Whether an object's entry is held.
+// Whether an object is held. Discard an entry left without its file by an interrupted write or eviction.
 func (self *evsMirrorCache) heldWithLock(repoId Id, name string) (bool, error) {
-	entries, err := self.readPage(self.objectPage(repoId, name))
+	page := self.objectPage(repoId, name)
+	entries, err := self.readPage(page)
 	if err != nil {
 		return false, err
 	}
-	return 0 <= evsCacheFind(entries, repoId, name), nil
+	index := evsCacheFind(entries, repoId, name)
+	if index < 0 {
+		return false, nil
+	}
+	exists, err := self.fileExists(repoId, name)
+	if err != nil || exists {
+		return exists, err
+	}
+	return false, self.writePageWithLock(page, slices.Delete(entries, index, index+1))
 }
 
 // Past the cap, takes the least recently used files nothing pins away, the page holding the oldest such access first
