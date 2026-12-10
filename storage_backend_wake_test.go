@@ -279,13 +279,15 @@ func TestStorageWakeWaitsRetryAfterOnRateLimit(t *testing.T) {
 // pending hint even if the stream closes again before the send.
 func TestStorageWakeRevalidatesBatchedAndRetriedEvsHints(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		retry bool
-		all   bool
+		name       string
+		retry      bool
+		all        bool
+		resetFails bool
 	}{
 		{name: "batch"},
 		{name: "retry", retry: true},
 		{name: "all expired", all: true},
+		{name: "incomplete reset", resetFails: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			api := &storageWakeTestApi{}
@@ -338,11 +340,14 @@ func TestStorageWakeRevalidatesBatchedAndRetriedEvsHints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			frame, err := stream.Next(t.Context())
-			stream.Close()
-			if err != nil || frame == nil || !frame.Reset.GetComplete() {
-				t.Fatalf("reconnect reset: %+v, %v", frame, err)
+			if !test.resetFails {
+				frame, err := stream.Next(t.Context())
+				if err != nil || frame == nil || !frame.Reset.GetComplete() {
+					stream.Close()
+					t.Fatalf("reconnect reset: %+v, %v", frame, err)
+				}
 			}
+			stream.Close()
 			world.clock.Advance(wait)
 			if test.all {
 				storageWakeTestAwait(t, world.wake, "discarded batch", func(stats sidecar.StorageWakeStats) bool {
@@ -353,14 +358,58 @@ func TestStorageWakeRevalidatesBatchedAndRetriedEvsHints(t *testing.T) {
 				}
 				return
 			}
-			storageWakeTestAwait(t, world.wake, "eligible wake", func(stats sidecar.StorageWakeStats) bool {
-				return stats.CallCount == 1 && stats.SkippedCount == 2 && stats.ItemCount == 1
+			eligible := []sidecar.Id{stillAsleep.SidecarId}
+			if test.resetFails {
+				eligible = append([]sidecar.Id{reconnected.SidecarId}, eligible...)
+			}
+			storageWakeTestAwait(t, world.wake, "eligible wakes", func(stats sidecar.StorageWakeStats) bool {
+				return stats.CallCount == 1 && stats.SkippedCount == uint64(3-len(eligible)) &&
+					stats.ItemCount == uint64(len(eligible))
 			})
-			if items := api.call(t, callIndex); len(items) != 1 || items[0].SidecarId != stillAsleep.SidecarId {
-				t.Fatalf("the eligible subscriber's wake: %+v", items)
+			for i, item := range api.call(t, callIndex) {
+				if item.SidecarId != eligible[i] {
+					t.Fatalf("item %d is for %v, want %v", i, item.SidecarId, eligible[i])
+				}
 			}
 		})
 	}
+}
+
+// Forgetting an idle router row is not evidence of a reconnect since the wake was queued.
+func TestStorageWakeRetainsALiveLeaseAfterRouterEviction(t *testing.T) {
+	api := &storageWakeTestApi{}
+	world := storageWakeTestNew(t, api, func(hints *sidecar.SidecarStorageHintsSettings) {
+		hints.ClientIdleLifetime = 100 * time.Millisecond
+	})
+	peer := storageTestAdmittedPeer(sidecar.NewId())
+	stream, err := world.push.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := stream.Next(t.Context())
+	stream.Close()
+	if err != nil || frame == nil || !frame.Reset.GetComplete() {
+		t.Fatalf("initial reset: %+v, %v", frame, err)
+	}
+	hint := storageTestHint(sidecar.PushTopicEvs(sidecar.NewId()), 4, "delta")
+	hasLiveLease := func(_ context.Context, clientId sidecar.Id, sidecarId sidecar.Id) bool {
+		return clientId == peer.ClientId && sidecarId == peer.SidecarId
+	}
+	if err := world.push.HintEvs(t.Context(), storageWakeTestClients(peer), hint, hasLiveLease); err != nil {
+		t.Fatal(err)
+	}
+	wait := storageWakeTestTimer(t, world.clock)
+	world.clock.Advance(wait / 2)
+	if err := world.router.Hint(t.Context(), nil, storageTestHint(sidecar.PushTopicGkm, 1, "")); err != nil {
+		t.Fatal(err)
+	}
+	if stats := world.router.Stats(); stats.ForgottenCount != 1 {
+		t.Fatalf("router did not evict the subscriber: %+v", stats)
+	}
+	world.clock.Advance(wait / 2)
+	storageWakeTestAwait(t, world.wake, "the live lease's wake", func(stats sidecar.StorageWakeStats) bool {
+		return stats.ItemCount == 1
+	})
 }
 
 // A 429 that names no wait waits the rate limit interval; a call that fails any other way waits the retry interval,

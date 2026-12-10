@@ -135,8 +135,8 @@ type storageHintClient struct {
 	// what the table counts for it (TableMaxByteCount)
 	byteCount int64
 	// its open streams, oldest first
-	streams         []*StorageHintStream
-	lastStreamEpoch uint64
+	streams        []*StorageHintStream
+	lastResetEpoch uint64
 	// when a hint last reached it or a stream of its opened or ended, and the router's tick then, for its life and the
 	// table's bound
 	touchedAt   time.Time
@@ -433,7 +433,6 @@ func (self *StorageHintRouter) openStream(peer *StoragePeer, cancel context.Canc
 		stream.resetVersions = append(stream.resetVersions, topicVersions[topic])
 	}
 	client.streams = append(client.streams, stream)
-	client.lastStreamEpoch = stream.resetEpoch
 	self.streamCount += 1
 	if peer.SidecarId != (Id{}) {
 		self.sidecarClientIds[peer.SidecarId] = peer.ClientId
@@ -561,6 +560,24 @@ func (self *StorageHintStream) resetPartWithLock() *protocol.PushReset {
 // The next frame: the reset's parts in order, then each hint with its seq, waiting until one is queued. The stream's
 // end is its error, ErrStorageHintStreamReset or ErrStorageHintStreamClosed, and ctx's end is ctx's error.
 func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, error) {
+	frame, err := self.next(ctx)
+	if err == nil && frame.Reset.GetComplete() {
+		self.markResetDelivered()
+	}
+	return frame, err
+}
+
+// Records a reset after its last part reached the subscriber.
+func (self *StorageHintStream) markResetDelivered() {
+	self.router.stateLock.Lock()
+	defer self.router.stateLock.Unlock()
+	if client := self.router.clients[self.clientId]; client != nil {
+		client.lastResetEpoch = max(client.lastResetEpoch, self.resetEpoch)
+	}
+}
+
+// Reads the next frame without treating it as written on the socket.
+func (self *StorageHintStream) next(ctx context.Context) (*StorageHintFrame, error) {
 	// the wait for the open batch's end, armed once for the batch however often a hint wakes this: a wait for a time,
 	// never a timeout from a reading (QD-1425)
 	var dueAt time.Time

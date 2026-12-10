@@ -559,8 +559,8 @@ func (self *StorageWakePush) HintSidecars(ctx context.Context, sidecarIds []conn
 	return nil
 }
 
-// A queued wake still belongs to its original binding and stream epoch when it is sent or retried. A reconnect
-// after it queued gets the router's reset, even if the stream closes again before the next attempt.
+// A queued wake still belongs to its original binding when it is sent or retried. Once a reconnect completes
+// its reset, it covers the wake even if the stream closes again before the next attempt.
 func (self *StorageWakePush) queueWake(clientId Id, sidecarId Id, hint *ClientHint,
 	hasLiveLease func(context.Context, Id, Id) bool,
 ) {
@@ -578,7 +578,7 @@ func (self *StorageWakePush) queueWake(clientId Id, sidecarId Id, hint *ClientHi
 				return false
 			}
 			currentEpoch, open := self.router.wakeStreamState(clientId, sidecarId)
-			return !open && currentEpoch == epoch
+			return !open && currentEpoch <= epoch
 		},
 	})
 }
@@ -656,7 +656,7 @@ func (self *StorageHintRouter) streamSidecarClients() map[Id]Id {
 	return maps.Clone(self.sidecarClientIds)
 }
 
-// The newest stream epoch and whether a stream is open for the client or the sidecar's latest client.
+// The newest completed reset epoch and whether a stream is open for the client or the sidecar's latest client.
 func (self *StorageHintRouter) wakeStreamState(clientId Id, sidecarId Id) (uint64, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -664,7 +664,7 @@ func (self *StorageHintRouter) wakeStreamState(clientId Id, sidecarId Id) (uint6
 	open := false
 	for _, id := range [2]Id{clientId, self.sidecarClientIds[sidecarId]} {
 		if client := self.clients[id]; client != nil {
-			epoch = max(epoch, client.lastStreamEpoch)
+			epoch = max(epoch, client.lastResetEpoch)
 			open = open || len(client.streams) != 0
 		}
 	}
