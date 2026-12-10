@@ -264,7 +264,7 @@ func TestALostRevocationDropsTheDelegationsKey(t *testing.T) {
 	for i, agent := range agents {
 		rows.Sidecars = append(rows.Sidecars, &bridge.SidecarRow{
 			SidecarId: agent.sidecarId.Bytes(), AdmittedAt: 1, DelegationId: delegationId[:], NotAfter: expiry,
-			IdentityPublicKey: agent.publicKey(), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
+			IdentityKeySha256: testSigningKeyHash(agent.publicKey()), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
 			Ephemeral: i == 1,
 		})
 	}

@@ -66,6 +66,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The codes that ask for the push to be built again under a new push id (§11.8's outcomes; EVS1-M2-26's rebuild row).
@@ -132,6 +133,8 @@ type evsPushAttempt struct {
 	refId        Id
 	// the token scope it posts under
 	scope string
+	// A confirmed file write's local check before each signed request, including a retry.
+	beforeSend func() error
 	// a git-mode push in parts: when it last took its seal lease, which renewLease takes again
 	leaseLock sync.Mutex
 	leaseAt   time.Time
@@ -146,6 +149,11 @@ func (self *evsPushAttempt) close() {
 
 // Builds sealed's push under pushId, its segments' receipts in hand. The caller closes the attempt.
 func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, pushId Id) (*evsPushAttempt, error) {
+	return self.buildPushChecked(ctx, sealed, pushId, nil)
+}
+
+// Builds a push using the operation's guard, if one was supplied for this file write.
+func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrite, pushId Id, guard *evsFileWriteGuard) (*evsPushAttempt, error) {
 	plan := sealed.Plan
 	repoKey := sealed.RepoKey
 	state, err := self.client.verifier.config()
@@ -161,6 +169,9 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 		return nil, err
 	}
 	identity := self.client.args.Identity()
+	if guard != nil && identity == nil {
+		return nil, ErrEvsNoConfig
+	}
 	timeMs := self.client.clock.Now().UnixMilli()
 	if plan.SignedTimeMs != 0 {
 		// the index's entries name this time, and their buckets are chosen by it (§11.14's in-ref row)
@@ -282,7 +293,15 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 	}
 	// a push's parts go to blobs as they are built, in the push's one budget, a DROP's lists read from theirs (owner
 	// decision 815: writers build parts in blobs); the caller closes the attempt
-	builder := NewEvsStatementBuilder(self.client.args.Sign).spillingTo(self.client.args.Store, self.client.newBlobBudget())
+	sign := self.client.args.Sign
+	if guard != nil {
+		sign = func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			return guard.sign(pushPlan, func() (*bridge.Signed, error) {
+				return self.client.args.Sign(purpose, signedType, body, agentId)
+			})
+		}
+	}
+	builder := NewEvsStatementBuilder(sign).spillingTo(self.client.args.Store, self.client.newBlobBudget())
 	var built *EvsBuiltPush
 	if format2 {
 		built, err = builder.BuildFormat2(pushPlan)
@@ -305,6 +324,9 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 		}
 	}
 	attempt.built = built
+	if guard != nil {
+		attempt.beforeSend = func() error { return guard.beforeSend(built.Statement) }
+	}
 	if len(built.Parts) == 0 {
 		attempt.staged = EvsEncodeStaged(allStaged)
 	}
@@ -416,7 +438,7 @@ func (self *EvsRepo) sendPush(ctx context.Context, attempt *evsPushAttempt) (*pr
 		Statement: attempt.built.Statement.Bytes, Payload: attempt.built.Payload, Receipts: attempt.receipts,
 		Staged: attempt.staged,
 	}
-	return self.postPushAs(ctx, attempt.pushId, request, attempt.scope)
+	return self.postPushRequest(ctx, attempt.pushId, request, attempt.scope, attempt.beforeSend)
 }
 
 // POST .../push, the same bytes until it answers anything but a 429, a 503 or nothing.
@@ -426,13 +448,19 @@ func (self *EvsRepo) postPush(ctx context.Context, pushId Id, request *protocol.
 
 // postPush under the token scope scope: a deposit's deposit, or rw.
 func (self *EvsRepo) postPushAs(ctx context.Context, pushId Id, request *protocol.EvsPushRequest, scope string) (*protocol.EvsPushReply, error) {
+	return self.postPushRequest(ctx, pushId, request, scope, nil)
+}
+
+// Posts the signed request under scope with an optional local check on every attempt to send it.
+func (self *EvsRepo) postPushRequest(ctx context.Context, pushId Id, request *protocol.EvsPushRequest, scope string, beforeSend func() error) (*protocol.EvsPushReply, error) {
 	call := &evsCall{
-		route:  "POST /evs/v1/repos/{repo_id}/push",
-		method: http.MethodPost,
-		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push",
-		repoId: self.repoId,
-		role:   scope,
-		body:   request,
+		route:      "POST /evs/v1/repos/{repo_id}/push",
+		method:     http.MethodPost,
+		path:       "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push",
+		repoId:     self.repoId,
+		role:       scope,
+		body:       request,
+		beforeSend: beforeSend,
 	}
 	reply := &protocol.EvsPushReply{}
 	err := self.client.retryRefusingNothing(ctx, func() error {
@@ -462,6 +490,11 @@ func (self *EvsRepo) sendSealed(ctx context.Context, sealed *EvsSealedWrite, reb
 // sendSealed, noting each push id before anything is sent under it, nil for none: what a git publish judges a moved
 // head by, since an attempt it sent may be in the history (DESIGN-DETAILS 8.2.5's 409 row).
 func (self *EvsRepo) sendSealedNoting(ctx context.Context, sealed *EvsSealedWrite, rebuilds *int, note func(pushId Id), beforePost func(attempt *evsPushAttempt) error) (Id, *protocol.EvsPushReply, error) {
+	return self.sendSealedChecked(ctx, sealed, rebuilds, note, beforePost, nil)
+}
+
+// Sends a sealed write with its optional file-write guard and the existing git journaling hooks.
+func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWrite, rebuilds *int, note func(pushId Id), beforePost func(attempt *evsPushAttempt) error, guard *evsFileWriteGuard) (Id, *protocol.EvsPushReply, error) {
 	if *rebuilds == 0 {
 		// a write's first build: a refusal kept for an earlier write of the ref is not this one's
 		self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
@@ -478,7 +511,7 @@ func (self *EvsRepo) sendSealedNoting(ctx context.Context, sealed *EvsSealedWrit
 		if err := self.uploadSegments(ctx, sealed, pushId); err != nil {
 			return pushId, nil, err
 		}
-		attempt, err := self.buildPush(ctx, sealed, pushId)
+		attempt, err := self.buildPushChecked(ctx, sealed, pushId, guard)
 		if err != nil {
 			return pushId, nil, err
 		}

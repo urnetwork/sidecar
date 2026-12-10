@@ -1,5 +1,5 @@
-// QD-1200 at the compile: a BridgeState carries the key its newest base verified under at S(b-1)
-// (base_signer_identity_public_key), its signer's identity key, which the device role's posture tries for that base's
+// QD-1200 at the compile: a BridgeState carries the hash of the key its newest base verified under at S(b-1)
+// (base_signer_identity_key_sha256), its signer's identity key, which the device role's posture tries for that base's
 // signer under the state (device/posture_apply.go's readBase). The compile names it whatever reaches the host and
 // whatever happened to the signer since: for an admin's device admitted after the last fold whose ACL save no rule lets
 // reach the host, for a personal network's second device revoked after its save, and for a member's device the tail
@@ -73,7 +73,7 @@ func (self *testConfigNet) baseVerifiesUnder(n uint64, key []byte) bool {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	return bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedKeyAlgEd25519, key) == nil
+	return bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedKeyAlgSigning, key) == nil
 }
 
 // Whether rows name a sidecar a config writer: a standing member's device, not read_only, whose member's role is in the
@@ -178,7 +178,7 @@ func (self testBridgeCompileLaterSave) compileOnEveryReader(t testing.TB) *Bridg
 		if !state.GetHasDocument() || testBridgeCompileSubject(rules, self.signer.sidecarId) != nil || testBridgeStateNames(state, self.signer.sidecarId) {
 			t.Fatalf("%s: has_document %t, or the save's signer a subject or named", reader.name, state.GetHasDocument())
 		}
-		if key := state.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, self.signer.publicKey()) || !net.baseVerifiesUnder(self.saved, key) {
+		if key := state.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(self.signer.publicKey())) || !net.baseVerifiesUnder(self.saved, self.signer.publicKey()) {
 			t.Errorf("%s: the state names %x", reader.name, key)
 		}
 		if present == nil {
@@ -195,13 +195,13 @@ func (self testBridgeCompileLaterSave) compileOnEveryReader(t testing.TB) *Bridg
 func TestCompileNamesTheKeyItsNewestBaseVerifiedUnder(t *testing.T) {
 	net := newTestBridgeCompileNet(t)
 	compiled, _ := testBridgeCompile(t, net.view(), net.local())
-	if key := compiled.State.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, net.owner.publicKey()) || !net.baseVerifiesUnder(1, key) {
+	if key := compiled.State.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(net.owner.publicKey())) || !net.baseVerifiesUnder(1, net.owner.publicKey()) {
 		t.Fatalf("on base 1 the state names %x", key)
 	}
 	net.foldLedger(net.n, nil)
 	folded := net.n
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
-	if key := compiled.State.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, net.owner.publicKey()) || !net.baseVerifiesUnder(folded, key) {
+	if key := compiled.State.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(net.owner.publicKey())) || !net.baseVerifiesUnder(folded, net.owner.publicKey()) {
 		t.Fatalf("on the fold the state names %x", key)
 	}
 	if key := bridgeCompileBaseSignerKey(net.statesAt[0]); key != nil {
@@ -212,7 +212,17 @@ func TestCompileNamesTheKeyItsNewestBaseVerifiedUnder(t *testing.T) {
 // An admin's device admitted after the last fold saves an ACL document no rule of which lets it reach the host: every
 // reader's state names the key the save verified under.
 func TestCompileNamesALaterAdminsKeyThatNoRuleLetsReachTheHost(t *testing.T) {
-	newTestBridgeCompileLaterAdminSave(t).compileOnEveryReader(t)
+	save := newTestBridgeCompileLaterAdminSave(t)
+	save.compileOnEveryReader(t)
+
+	// The signed base carries the writer's key even when the compiler has only its authenticated hash.
+	view := save.net.view()
+	view.state = configCopyState(view.state)
+	view.state.signingKeys = nil
+	compiled, _ := testBridgeCompile(t, view, save.net.local())
+	if keyHash := compiled.State.GetBaseSignerIdentityKeySha256(); !bytes.Equal(keyHash, testSigningKeyHash(save.signer.publicKey())) {
+		t.Fatalf("with an empty key store the state names %x", keyHash)
+	}
 }
 
 // A personal network's second device saves an ACL document and is revoked before the next compile: every reader's state
@@ -255,7 +265,7 @@ func TestTheForwardersStateNamesTheKeyOfALaterWritersSave(t *testing.T) {
 		t.Fatalf("the sink was handed %d states: %v", len(handed), world.events.list())
 	}
 	state := handed[0]
-	if key := state.GetBaseSignerIdentityPublicKey(); !bytes.Equal(key, second.publicKey()) || !net.baseVerifiesUnder(saved, key) || testBridgeStateNames(state, second.sidecarId) {
+	if key := state.GetBaseSignerIdentityKeySha256(); !bytes.Equal(key, testSigningKeyHash(second.publicKey())) || !net.baseVerifiesUnder(saved, second.publicKey()) || testBridgeStateNames(state, second.sidecarId) {
 		t.Errorf("the handed state names %x", key)
 	}
 	if !slices.Contains(world.events.list(), fmt.Sprintf("state %d of %d entries", net.n, net.n-saved+1)) {

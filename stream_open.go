@@ -90,7 +90,7 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 				return nil, helloTime, openFailure(err)
 			}
 			helloTime, _ = self.sessionTime(peerId)
-			if refusal := self.restrictedOpenRefusal(peerId, request); refusal != nil {
+			if refusal := self.restrictedOpenRefusal(peerId, request.Restricted); refusal != nil {
 				return nil, helloTime, refusal
 			}
 		}

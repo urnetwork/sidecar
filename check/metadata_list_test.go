@@ -137,7 +137,8 @@ var metadataListAdditions = []metadataListAddition{
 		// storage-plan-metadata-rows (QD-1556), with storage-plan-tls-grant-expiry (QD-1576): sock-1's sees gains the
 		// expiry a tls/ registration states, SocketRegistration.grant_expire_millis, which Community's time box reads
 		// in place of a publish grant's (D-TLS-16; owner decision 816; storage-community-tls). The service judges it at
-		// each registration call and keeps it in no record; Pro and Team, whose time box is the grant's, read it nowhere
+		// each registration call and keeps the newest with the lease (m:<L>), which a Community ticket carries as its
+		// grant's end; Pro and Team, whose time box is the grant's, read it nowhere
 		question: "storage-plan-metadata-rows",
 		block:    "and the names it holds an ACME claim for with the claim sequence; per lease the listener's sidecar_id",
 		list:     "and the names it holds an ACME claim for with the claim sequence, and the expiry its registration states, which a Community network's time box reads at each call (D-TLS-16; owner decision 816); per lease the listener's sidecar_id",
@@ -215,6 +216,22 @@ var metadataListAdditions = []metadataListAddition{
 		question: "bal-overrun-charge-network-charge-past-room-figure",
 		block:    "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), times;",
 		list:     "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation, times;",
+	},
+	{
+		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
+		question: "storage-plan-renewal-handback",
+		block:    "network_acl_head; Redis {acl_<networkId>}v",
+		list:     "network_acl_head, network_config_handback; Redis {acl_<networkId>}v",
+	},
+	{
+		question: "storage-plan-renewal-handback",
+		block:    "each network's newest position and statement and base counts per minute and day for the append limits; the config repo",
+		list:     "each network's newest position and statement and base counts per minute and day for the append limits; a paid renewal's hand-back id, frozen hosted pin, request SHA-256, config version and adopted pin (QD-1569); the config repo",
+	},
+	{
+		question: "storage-plan-renewal-handback",
+		block:    "network_acl_head with its network; {acl_}v",
+		list:     "network_acl_head with its network, and the renewal's hand-back receipt until a later renewal replaces it or the head is deleted; {acl_}v",
 	},
 }
 

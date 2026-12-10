@@ -48,7 +48,7 @@ func (self *testRecordRightsGone) Writes(repoId Id, sidecarId Id) bool {
 // Entries queued for a log this device lost every right to wait, backing off: the next wake is ahead, past the
 // interval, rather than due at once.
 func TestRecordWriterBacksOffALogItCannotReach(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	key := ed25519.NewKeyFromSeed(make([]byte, bridge.SigningSeedByteCount))
 	writerId := NewId()
 	logId := NewId()
 	admitted := &fuzzRecordAuth{

@@ -8,7 +8,6 @@ package evsservice
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -191,7 +190,7 @@ func newWalkedTestReader(fixture *pushFixture) *walkedTestReader {
 	sign := checkTestSign(check.otherKey, check.otherId)
 	identity := &sidecar.SidecarIdentity{
 		NetworkId: check.networkId, SidecarId: check.otherId, ClientId: check.clientId, Generation: 1,
-		IdentityPublicKey: check.otherKey.Public().(ed25519.PublicKey),
+		IdentityPublicKey: checkTestPublicKey(check.otherKey),
 	}
 	reader := &walkedTestReader{fixture: fixture}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{

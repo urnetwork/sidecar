@@ -171,7 +171,8 @@ type SocketStorePageResult struct {
 
 // One listener as the store holds it: what it registered and what a pick reads.
 type SocketStoreListener struct {
-	// The registration as last written. Inflight is the last report.
+	// The registration as last written, a tls/ entry's stated expiry among it (GrantExpireMillis; sock-1), which a
+	// Community ticket's grant end reads (D-TLS-16, QD-1576). Inflight is the last report.
 	Registration *sidecar.SocketRegistration
 	// §9.7's view of it at the store's now, defaults applied, with its dialers' shares.
 	Candidate *SocketCandidate

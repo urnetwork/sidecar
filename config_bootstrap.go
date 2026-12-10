@@ -65,7 +65,8 @@ import (
 type ConfigBootstrapArgs struct {
 	NetworkId     Id
 	OwnerMemberId Id
-	// This device, the owner's first and untagged, and its Ed25519 identity key.
+	// This device, the owner's first and untagged, and its identity key, which the Genesis carries whole and its owner's
+	// row by its hash (identity_key_sha256; D-TEAM-44), as an invite fragment, a pin and its safety number do.
 	SidecarId         Id
 	IdentityPublicKey []byte
 	Sign              ConfigSignFunction
@@ -92,6 +93,9 @@ type ConfigBootstrapArgs struct {
 	Files map[string][]byte
 	// The first bridge block's draw (the file header); nil is crypto/rand's reader.
 	BridgeBlockRandom io.Reader
+	// An island's Genesis on Community: the first head takes the network's derived block, never a draw (§17.4's
+	// Community addresses; D-BRIDGE-30).
+	Community bool
 	// The Genesis's time_ms; nil is real time.
 	Clock Clock
 }
@@ -169,7 +173,11 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	}
 	files[ConfigHeadGenesisPath] = signedGenesis
 	if files[ConfigHeadBridgeBlockPath] == nil {
-		if files[ConfigHeadBridgeBlockPath], err = bridgeFirstBlockRecord(args.Sign, args.BridgeBlockRandom); err != nil {
+		var policy bridgeAddressPolicy = hostedBridgeAddressPolicy{}
+		if args.Community {
+			policy = newCommunityBridgeAddressPolicy(args.NetworkId, bridgeCommunityBlockNarrowed)
+		}
+		if files[ConfigHeadBridgeBlockPath], err = bridgePolicyFirstBlockRecord(policy, args.Sign, args.BridgeBlockRandom); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first bridge block: %w", err)
 		}
 	}

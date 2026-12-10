@@ -6,11 +6,13 @@
 //   - MayListen and MayDial allow when the caller's network is the name's: any client of the network, its sidecars
 //     and its app devices, which the service token's network already proves. An urnetwork-edge caller's dial on a
 //     tls/ name passes too, as MayPublish does for it, since an edge Find passes for any live registration.
-//   - MayPublish allows for the network's own callers and an edge's Find; PublishGrant answers nil, so a tls/
-//     registration's ValidateListen refuses until Community's tls/ is built (storage-community-tls).
+//   - MayPublish allows for the network's own callers and an edge's Find; PublishGrant answers nil, so tls/'s
+//     ValidateListen judges a Community registration by its own rows, the stated expiry and the live names, and reads
+//     no grant (namespace_tls.go; storage-community-tls).
 //   - IdentityKey is not found: api holds no SidecarRow. claimHolds then checks only the claim's body against the
 //     entry, and the dialers verify its signature under the identity key their own store's log admits.
-//   - The position is 0: tickets carry policy_version 0 and no grant, and leases are stamped 0.
+//   - The position is 0: tickets carry policy_version 0 and no grant id, a tls/ ticket's grant end being the expiry its
+//     listener's registration stated (namespace_tls.go), and leases are stamped 0.
 //
 // Every check that is no policy still stands where it always ran: the spent mark (Spent), the removed-client set,
 // the kill set and the caller's bucket. The network's devices and its store's holder enforce its signed policy, so

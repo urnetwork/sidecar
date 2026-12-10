@@ -276,7 +276,7 @@ func (self *Sidecar) checkForwardingKeys(keys *bridge.ForwardingKeys) ([]byte, e
 	switch {
 	case len(keys.GetKeySetId()) != len(Id{}):
 		return nil, fmt.Errorf("%w: a key_set_id of %d bytes", ErrForwardingSetupRefused, len(keys.GetKeySetId()))
-	case len(keys.GetForwardPublicKey()) != ed25519.PublicKeySize:
+	case len(keys.GetForwardPublicKey()) != bridge.SigningPublicKeyByteCount:
 		return nil, fmt.Errorf("%w: a forwarding key of %d bytes", ErrForwardingSetupRefused, len(keys.GetForwardPublicKey()))
 	case len(keys.GetReaderXwingPublicKey()) != configXwingPublicKeyByteCount:
 		return nil, fmt.Errorf("%w: a reader key of %d bytes", ErrForwardingSetupRefused, len(keys.GetReaderXwingPublicKey()))

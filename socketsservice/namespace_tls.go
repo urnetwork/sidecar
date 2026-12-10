@@ -60,8 +60,11 @@
 // network, screen, cert and 17.2.10's narrowing. The time box reads the registration's stated expiry
 // (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead of now and at most CommunityPublishMaxLifetime
 // ahead, ProbationPublishMaxLifetime on probation or restricted; none is refused. Each call states it again and is
-// judged again, so the heartbeat that reaches a stated expiry revokes the lease. Pro and Team, whose time box is the
-// grant's, and the system publish, which has no expiry of its own, never read what an entry states.
+// judged again, so the heartbeat that reaches a stated expiry revokes the lease. The store keeps what the last call
+// stated with the lease, and Find (find.go) carries it as the ticket's grant_expire_time_millis, so the listener and the
+// edge end the ticket's streams there, and refuses a lease whose stated expiry has come, as it refuses a run-out grant
+// elsewhere (QD-1576). Pro and Team, whose time box is the grant's, and the system publish, which has no expiry of its
+// own, never read what an entry states.
 // Last, tls_endpoints (SocketLiveNames, the engine's store): an entry whose name holds a live lease is a renewal and
 // always passes (STORAGE-814's section 7 reading); a new (host, port) is refused once the network's other live tls/
 // names in the listing, the system publish's never counted, are at or past the facts' TlsEndpoints. A page's entries
@@ -883,6 +886,26 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	}
 	check.Registration.CertifiedNames, check.Registration.AcmeNames = certifiedNames, acmeNames
 	return nil
+}
+
+// Whether a Community tls/ lease's registration stated an expiry still ahead of now, the time box ValidateListen held
+// it to at its last call (D-TLS-16): Find's step 7 refuses one whose expiry has come, as it refuses a run-out grant on
+// Pro and Team, so no ticket is signed for a publish its listener said has ended. A lease that states none, which no
+// Community registration passes with, is refused too.
+func tlsCommunityStatedLive(listener *SocketStoreListener, now time.Time) bool {
+	return listener.Registration != nil && now.UnixMilli() < listener.Registration.GrantExpireMillis
+}
+
+// The grant a Community tls/ ticket rests on (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): no grant id,
+// none reaching the service, and as its grant_expire_time_millis the expiry the listener's registration stated at its
+// last call, which the store keeps with the lease, so the listener and the edge end the ticket's streams there and an
+// edge's {svc_} pair lives no longer.
+func tlsCommunityTicketGrant(listener *SocketStoreListener) *socketTicketGrant {
+	grant := &socketTicketGrant{}
+	if listener.Registration != nil && 0 < listener.Registration.GrantExpireMillis {
+		grant.grantExpireMillis = uint64(listener.Registration.GrantExpireMillis)
+	}
+	return grant
 }
 
 // §20.7's tls_endpoints on Community (D-TLS-16, D-SOCK-19) for the entry name at now, against limit, negative for

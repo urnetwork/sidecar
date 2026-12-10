@@ -503,10 +503,9 @@ func (self *FakeSocketStore) ApplyPage(ctx context.Context, page *socketsservice
 				group.listeners[page.ListenerClientId] = listener
 				group.version += 1
 			}
+			// a tls/ entry's stated expiry among the rest, as server's m:<L> keeps it, which a Community ticket's grant
+			// end reads (sock-1; QD-1576)
 			listener.registration = copySocketRegistration(registration)
-			// what a tls/ entry states as its expiry is judged at each call and kept nowhere: server's m:<L> holds no
-			// field for it (sock-1)
-			listener.registration.GrantExpireMillis = 0
 			listener.sidecarId = copySocketId(page.SidecarId)
 			listener.policyVersion = max(page.PolicyVersion, listener.policyVersion)
 			listener.setVersion = page.SetVersion

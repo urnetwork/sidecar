@@ -953,8 +953,10 @@ barrier rpc.hello_catch_up.after rpc_admission.go
 barrier rpc.hello_catch_up.before rpc_admission.go
 barrier rpc.hello_pin.after rpc_admission.go
 barrier rpc.hello_pin.after rpc_pins.go
+barrier rpc.hello_pin.after rpc_restricted.go
 barrier rpc.hello_pin.before rpc_admission.go
 barrier rpc.hello_pin.before rpc_pins.go
+barrier rpc.hello_pin.before rpc_restricted.go
 barrier rpc.hello_result.after rpc_hello.go
 barrier rpc.hello_result.before rpc_hello.go
 barrier rpc.peer_take.before rpc_peer.go
@@ -1012,6 +1014,7 @@ barrier sidecar.generation.start.after sidecar_generation.go
 barrier sidecar.generation.start.before sidecar_generation.go
 barrier sidecar.generation.stop.after sidecar_generation.go
 barrier sidecar.generation.stop.before sidecar_generation.go
+barrier sidecar.store_opened.before sidecar_component.go
 barrier sidecar_config_follower.stand.after sidecar_config_follower.go
 barrier sidecar_config_follower.stand.before sidecar_config_follower.go
 barrier smtp.dkim_answer.after smtp_dkim_answer.go
@@ -1094,6 +1097,8 @@ barrier storage.backend.sync.after storage_backend_object.go
 barrier storage.backend.sync.before storage_backend_object.go
 barrier storage.backend.write.after storage_backend_object.go
 barrier storage.backend.write.before storage_backend_object.go
+barrier storage_backend_wake.send.after storage_backend_wake.go
+barrier storage_backend_wake.send.before storage_backend_wake.go
 barrier storage_clock.deletion.after storage_clock.go
 barrier storage_clock.deletion.before storage_clock.go
 barrier storage_gates.inbound.begin.after storage_gates.go
@@ -1297,10 +1302,12 @@ secret reader_private_key record_secret_match.go
 secret record_entry_key record_capture.go
 secret record_entry_key record_chain.go
 secret record_entry_key record_deposit.go
+secret record_entry_key record_open_stream.go
 secret record_entry_key record_seal.go
 secret record_entry_salt record_capture.go
 secret record_entry_salt record_chain.go
 secret record_entry_salt record_deposit.go
+secret record_entry_salt record_open_stream.go
 secret record_entry_salt record_seal.go
 secret record_log_key record_log.go
 secret record_reach_visitor_key record_reach.go

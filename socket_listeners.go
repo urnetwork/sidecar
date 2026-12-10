@@ -28,7 +28,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"sync"
 	"time"
 
@@ -317,7 +316,7 @@ func socketListenerBindingKey(record *SidecarIdentityRecord, networkId Id, sidec
 		if 0 < len(record.IdentityPublicKey) && !bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
 			continue
 		}
-		if len(binding.IdentityPublicKey) != ed25519.PublicKeySize {
+		if len(binding.IdentityPublicKey) != bridge.SigningPublicKeyByteCount {
 			continue
 		}
 		return binding.IdentityPublicKey, true
@@ -332,7 +331,8 @@ func socketListenerClaimHolds(entry *SocketListenersEntry, query *socketListener
 	if err := proto.Unmarshal(entry.Claim, signed); err != nil {
 		return false
 	}
-	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgEd25519, identityPublicKey)
+	// the identity key is one of decision 821's, so it is checked under the signing seam's names
+	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgSigning, identityPublicKey)
 	if err != nil {
 		return false
 	}

@@ -151,7 +151,7 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 	if err != nil {
 		return nil, "", err
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityPublicKey)
+	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityKeySha256())
 	if err != nil {
 		return nil, "", err
 	}
@@ -214,7 +214,7 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 	if existing != nil {
 		if existing.Row == nil || existing.Row.GetRevokedAt() != 0 || existing.MemberId != request.MemberId ||
 			len(existing.TagIds) != 0 || existing.Row.GetCapabilities() != request.Capabilities || existing.Row.GetNotAfter() != terms.NotAfterMs ||
-			!bytes.Equal(existing.Row.GetIdentityPublicKey(), request.IdentityPublicKey) {
+			!bytes.Equal(existing.IdentityKey, request.IdentityPublicKey) {
 			return ErrSidecarApprovalAuthority
 		}
 		if terms.Mode == BrowserAdmissionBurner {

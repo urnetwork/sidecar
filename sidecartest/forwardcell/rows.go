@@ -174,7 +174,7 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 			ConfirmSigner:     owner,
 			ConfirmedAt:       at,
 			LiveSince:         at,
-			IdentityPublicKey: IdentityKey(i).Public().(ed25519.PublicKey),
+			IdentityKeySha256: rowsKeyHash(IdentityKey(i).Public().(ed25519.PublicKey)),
 			IdentityAlg:       "ed25519",
 			MemberId:          MemberId(memberIndex),
 			AdmittedTimeMs:    settings.AdmittedTimeMs + int64(i),
@@ -193,7 +193,7 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 			DelegationId:        DelegationId(i),
 			Signer:              sidecarId,
 			At:                  uint64(deviceCount + 2 + i),
-			Pubkey:              ForwardKey(i).Public().(ed25519.PublicKey),
+			PubkeySha256:        rowsKeyHash(ForwardKey(i).Public().(ed25519.PublicKey)),
 			ForwardSidecarId:    sidecarId,
 			HostClientId:        HostClientId(i),
 			HostClientPublicKey: HostClientKey(i).Public().(ed25519.PublicKey),
@@ -230,4 +230,10 @@ func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
 		panic(err)
 	}
 	return seamKey
+}
+
+// The hash a row holds of a key (D-TEAM-44; QD-1729).
+func rowsKeyHash(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

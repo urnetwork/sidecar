@@ -877,11 +877,14 @@ func TestLastModifiedReadsTheInjectedClock(t *testing.T) {
 }
 
 // Writes keys in order to a fresh store's first cluster: what the store reported, as it reported it, and what it
-// holds as violations.
+// holds as violations. On the memory engine whatever SIDECAR_STORE_BACKEND names: its callers write keys that break
+// the store's key rules, which a local backend refuses itself (sidecar.ErrStorageKey) where the memory engine stores
+// them and reports.
 func writeKeysForReports(t *testing.T, keys []string) ([]string, []string) {
 	t.Helper()
 	reported := []string{}
 	settings := DefaultFakeBlobsSettings()
+	settings.Backend = FakeBlobsBackendMemory
 	settings.Report = func(violation string) { reported = append(reported, violation) }
 	store := NewFakeBlobs(nil, nil, nil, settings)
 	cluster, err := store.FirstCluster()

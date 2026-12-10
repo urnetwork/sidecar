@@ -313,12 +313,17 @@ func (self *Subprotocol) sendOutcome(reply *rpcReplyTarget, outcome *idempotency
 		self.sendRefusal(reply, outcome.refusal)
 		return
 	}
-	envelopes, err := chunkBody(&protocol.Envelope{
+	resultType := reply.messageType + 1
+	maxBodyByteCount := int64(MaxReassemblyBodyByteCount)
+	if resultType == protocol.MessageType_HEAD_CHECK_PROOF {
+		maxBodyByteCount = self.settings.headCheckMaxProofBodyByteCount()
+	}
+	envelopes, err := chunkBodyWithin(&protocol.Envelope{
 		Version:   WireVersionMajor,
-		Type:      uint32(reply.messageType + 1),
+		Type:      uint32(resultType),
 		RequestId: reply.requestId,
 		Flags:     EnvelopeFlagResponse,
-	}, outcome.body)
+	}, outcome.body, maxBodyByteCount)
 	if err != nil {
 		self.sendRefusal(reply, &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE})
 		return

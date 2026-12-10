@@ -65,7 +65,7 @@ func fsForwardingCompiled(world *fsBridgeWorld, forwarding *sidecartest.BridgeNe
 			continue
 		}
 		if !bytes.Equal(identity.GetForwardDelegationId(), forwarding.DelegationId) ||
-			!bytes.Equal(identity.GetForwardPublicKey(), forwarding.Key.Public().(ed25519.PublicKey)) {
+			!bytes.Equal(identity.GetForwardKeySha256(), sidecartest.SigningKeyHashOf(forwarding.Key.Public().(ed25519.PublicKey))) {
 			return fmt.Errorf("the host's state lists %x as %s's forwarding Delegation, not %x", identity.GetForwardDelegationId(),
 				forwarding.Subject.Name, forwarding.DelegationId)
 		}
