@@ -178,7 +178,8 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 		return nil
 	}
 	result, err := self.depositBody(ctx, &online, body)
-	if offline, ok := EvsHolderOfflineOf(err); ok && ctx.Err() == nil {
+	offline, away := EvsHolderOfflineOf(err)
+	if ctx.Err() == nil && (away || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING)) {
 		return queue.enqueueDeposit(self, &evsQueueDepositInput{args: args, body: body, offline: offline, request: prepared})
 	}
 	return result, err
@@ -239,7 +240,9 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 		}
 		if err != nil && args.prepare != nil {
 			refusal, ok := EvsErrorOf(err)
-			if !ok || refusal.OutcomeUnknown || refusal.RefusesNothing() || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+			if !ok || refusal.OutcomeUnknown || refusal.RefusesNothing() ||
+				refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED ||
+				refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVING {
 				return nil, err
 			}
 			if saveErr := args.prepare(nil); saveErr != nil {

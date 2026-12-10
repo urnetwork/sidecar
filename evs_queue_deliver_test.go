@@ -444,6 +444,38 @@ func TestEvsQueueChecksRevocationsBetweenDeliveredChanges(t *testing.T) {
 	writer.requireCommittedOnceInOrder(t, firstId, secondId)
 }
 
+// A moving repo refuses nothing. An online try and an already queued write both retain their content.
+func TestEvsQueueKeepsChangesDuringRepositoryCutover(t *testing.T) {
+	for _, name := range []string{"online", "queued"} {
+		t.Run(name, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			writer.commit(t, "a.txt", []byte("committed"))
+			writer.server.stateLock.Lock()
+			writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
+				status: http.StatusConflict,
+				reply:  &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING},
+			})
+			writer.server.stateLock.Unlock()
+			if name == "queued" {
+				writer.holder.goAway()
+			}
+			queueId := writer.queue(t, "a.txt", []byte("waiting during the move"), 1, nil)
+			if name == "queued" {
+				writer.holder.comeBack()
+				err := writer.test.client.DeliverQueue(t.Context())
+				if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING) {
+					t.Fatalf("delivery during cutover: %v", err)
+				}
+			}
+			writer.restart(t)
+			waiting, err := writer.test.client.QueueWaiting(true)
+			if err != nil || len(waiting) != 1 || waiting[0].QueueId != queueId {
+				t.Fatalf("change retained after cutover refusal and restart: %+v, %v", waiting, err)
+			}
+		})
+	}
+}
+
 // Outcomes: a queued push whose repo the holder's config dropped meanwhile is refused with its code (REPO_DELETED),
 // and the queue goes on to the next; a failure evs answered nothing to stops the round, counted, and past
 // QueueFailureCount ends the change refused with EVS_QUEUE_FAILED; a change's outcome is kept QueueOutcomeKeep and

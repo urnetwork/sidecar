@@ -277,6 +277,10 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil {
 		return err
 	}
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING) {
+		// The cut-over refuses nothing. Keep the staged content and attempt for the next round.
+		return err
+	}
 	if evsError, ok := EvsErrorOf(err); ok && !evsError.OutcomeUnknown {
 		record.Attempts = nil
 		if !evsError.RefusesNothing() && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
@@ -459,6 +463,8 @@ func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord
 	case errors.Is(err, ErrEvsQueueContent):
 		record.State, record.Code = EvsQueueRefused, EvsQueueCodeContent
 		return self.end(record)
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING):
+		return err
 	}
 	if record.Deposit != nil {
 		// its request is kept: replayed at the next round, never sealed again, until evs answers it. A refusal of a

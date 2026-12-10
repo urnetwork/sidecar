@@ -178,7 +178,8 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		}
 	}
 	result, err := self.WritePaths(ctx, writePathsArgs)
-	if offline, ok := EvsHolderOfflineOf(err); ok && queue != nil && ctx.Err() == nil {
+	offline, away := EvsHolderOfflineOf(err)
+	if queue != nil && ctx.Err() == nil && (away || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING)) {
 		return queue.enqueueWrite(ctx, self, &evsQueueWriteInput{args: args, content: content, offline: offline, attempts: attempts})
 	}
 	if err != nil {
