@@ -108,7 +108,7 @@ type StorageEndpoint struct {
 	GrantedToken GkmGrantedServiceTokenFunction
 	// The store judges the caller by the peer its stream carries, not by a token.
 	PeerAuthenticated bool
-	// The active store's observer for a typed move refusal.
+	// Optional observer for typed move refusals from the active store.
 	observeStoreMove func(error)
 }
 
