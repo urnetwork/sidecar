@@ -28,8 +28,8 @@
 // cacl-m13-01-config-signer-consent holds that reading, and until it is answered these checks add bit 3 alone.
 //
 // auto_capable's enclave half reads the identity, sponsor, bit 3 and enclave tags from the admission row. It applies
-// only where the view reports the enclaves feature on (§16.6's feature table). evs_member, network_tags and
-// mailbox_seat are CACL-M14-01's.
+// only where the view reports the enclaves feature on (§16.6's feature table). evs_member uses that same admission
+// shape and the sponsor's scoped consent to decide whose device the incarnation is for repo access.
 //
 // Pure, on every leg, the page Worker's included: root Id, no connect type. Nothing here creates, derives or unwraps a
 // key, and nothing linearizes.
@@ -38,6 +38,8 @@ package sidecar
 
 import (
 	"bytes"
+	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -76,18 +78,50 @@ func (self *AclState) AutoCapable(sidecarId Id, memberId Id, nowMs int64) bool {
 	if self.sidecarConfigSigner(sidecar) {
 		return true
 	}
+	return self.agentsEnclaveAdmission(sidecar) && !sidecar.revoked && !sidecar.parked && !sidecar.suspended &&
+		nowMs < sidecar.notAfterMs
+}
+
+// Whether the row names a well-formed agents' enclave under the network's enclaves feature. Standing and the purpose
+// for which the admission counts are decided by the caller.
+func (self *AclState) agentsEnclaveAdmission(sidecar *aclSidecarState) bool {
 	row := sidecar.facts.Row
-	if row.GetCapabilities() != configCapabilityEnclave || self.view.Member(memberId) == nil {
+	if row.GetCapabilities() != configCapabilityEnclave || self.view.Member(sidecar.memberId) == nil {
 		return false
 	}
 	if features, tells := self.view.(aclAuthFeatureView); !tells || !features.AuthFeatureOn(AuthFeatureEnclaves) {
 		return false
 	}
 	enclave, ok := ConfigRowEnclaveAdmission(row)
-	if !ok || !enclave.Agents || enclave.MemberId != memberId || !bytes.Equal(row.GetSidecarId(), sidecarId.Bytes()) {
+	if !ok || !enclave.Agents || enclave.MemberId != sidecar.memberId || !bytes.Equal(row.GetSidecarId(), sidecar.id.Bytes()) {
 		return false
 	}
 	notAfter := row.GetNotAfter()
-	return !sidecar.revoked && !sidecar.parked && !sidecar.suspended && !sidecar.ephemeral && !row.GetEphemeral() &&
-		notAfter != 0 && row.GetAdmittedTimeMs() < notAfter && nowMs < notAfter
+	return !sidecar.ephemeral && !row.GetEphemeral() && notAfter != 0 && row.GetAdmittedTimeMs() < notAfter
+}
+
+// The consent that counts for an owner's repo at this position. An agents' enclave counts through the sponsor's
+// consented admission signer at the admission's position, outside every compromise cascade.
+func (self *AclState) sidecarEvsConsented(sidecar *aclSidecarState) bool {
+	if !configRowEnclave(sidecar.facts.Row) {
+		return self.sidecarConsented(sidecar)
+	}
+	if !sidecar.tagged || sidecar.revoked || sidecar.parked || !self.agentsEnclaveAdmission(sidecar) {
+		return false
+	}
+	row := sidecar.facts.Row
+	if !bytes.Equal(row.GetSponsor(), sidecar.memberId.Bytes()) {
+		return false
+	}
+	return slices.ContainsFunc(row.GetAdmissionSigners(), func(signer []byte) bool {
+		return self.consentSignerCounts(signer, sidecar.memberId, row.GetAdmittedAt())
+	})
+}
+
+// Whether the sidecar is a standing, consented device of memberId for evs. This establishes its member identity for
+// repo access. Each repo's rights are evaluated at the operation's authorization check.
+func (self *AclState) EvsMember(sidecarId Id, memberId Id, now time.Time) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && memberId != (Id{}) && sidecar.memberId == memberId && !sidecar.suspended &&
+		(sidecar.notAfterMs == 0 || now.UnixMilli() < sidecar.notAfterMs) && self.sidecarEvsConsented(sidecar)
 }
