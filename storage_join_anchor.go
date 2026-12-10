@@ -62,6 +62,10 @@ func (self *Sidecar) keepStorageJoinAnchor(candidate *StorageJoinCandidate) erro
 		IdentitySha256: candidate.joiningKeySha256[:], GenesisSha256: candidate.GenesisSha256,
 		HeadVersion: candidate.head.GetVersion(), HeadChain: candidate.head.GetChain(),
 	}
+	return writeStorageJoinAnchor(store, &record)
+}
+
+func writeStorageJoinAnchor(store SidecarStore, record *storageJoinAnchorRecord) error {
 	body, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -114,6 +118,75 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,
 		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain},
 	}, nil
+}
+
+// Called under the live ConfigClient's follow lock. A failed write leaves the durable pin intact
+// and keeps the proven pair in memory for the retry, while authlog/ keeps its previous document.
+func newStorageJoinFloorKeeper(follower *SidecarConfigFollower) func(*ConfigState, *ConfigState) error {
+	var previouslyKept, pending *bridge.AuthPin
+	return func(before, state *ConfigState) error {
+		sidecar := follower.sidecar
+		join := sidecar.storageJoin()
+		join.stateLock.Lock()
+		joined := join.joined != nil
+		join.stateLock.Unlock()
+		if !joined || sidecar.ConfigFollower() != follower || follower.Client() == nil {
+			return nil
+		}
+		if !sidecar.enrollLock.TryLock() {
+			return ErrSidecarNoIdentity
+		}
+		defer sidecar.enrollLock.Unlock()
+		tracker := sidecar.storeTracker()
+		tracker.notifyLock.Lock()
+		defer tracker.notifyLock.Unlock()
+		selection := follower.storeJoinSelection()
+		ref, active := tracker.activeSelection(selection, false)
+		if !active || ref.Mode != StorageModeNetwork {
+			return nil
+		}
+		anchor, err := sidecar.joinedStorageAnchor(ref)
+		if err != nil {
+			return err
+		}
+		if anchor == nil {
+			return ErrSidecarAnchorMismatch
+		}
+		if state.Base().GetVersion() <= anchor.Head.GetVersion() && state.OnChain(anchor.Head) {
+			return nil
+		}
+		reaches := func(pin *bridge.AuthPin) bool {
+			return state.OnChain(pin) || (before != nil && before.OnChain(pin) && before.NetworkId() == state.NetworkId() &&
+				before.genesisChain == state.genesisChain)
+		}
+		if !reaches(anchor.Head) && !(pending != nil && previouslyKept.GetVersion() == anchor.Head.GetVersion() &&
+			bytes.Equal(previouslyKept.GetChain(), anchor.Head.GetChain()) && reaches(pending)) {
+			return fmt.Errorf("%w: the current log cannot extend the durable join pin", ErrSidecarAnchorMismatch)
+		}
+		pin := state.Pin()
+		advanced := &SidecarAnchor{GenesisSha256: anchor.GenesisSha256, Head: pin}
+		if _, err := checkStorageJoinFollower(sidecar, advanced, state, selection); err != nil {
+			return err
+		}
+		identity := sidecar.currentIdentity()
+		if identity == nil {
+			return ErrSidecarNoIdentity
+		}
+		identityHash := sha256.Sum256(identity.IdentityPublicKey)
+		previouslyKept, pending = anchor.Head, pin
+		store, _, err := sidecar.storageStateStore()
+		if err != nil {
+			return err
+		}
+		err = writeStorageJoinAnchor(store, &storageJoinAnchorRecord{
+			Version: storageJoinAnchorRecordVersion, HolderId: *ref.HolderId, SidecarId: identity.SidecarId,
+			IdentitySha256: identityHash[:], GenesisSha256: anchor.GenesisSha256, HeadVersion: pin.GetVersion(), HeadChain: pin.GetChain(),
+		})
+		if err == nil {
+			previouslyKept, pending = nil, nil
+		}
+		return err
+	}
 }
 
 // Recovers the public join state from the durable selected store, even if power failed before status was saved.

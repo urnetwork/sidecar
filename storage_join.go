@@ -92,6 +92,7 @@ func init() {
 	sidecarStorageForeground = (*Sidecar).RefreshStoreJoin
 	readJoinedStoreAnchor = (*Sidecar).joinedStorageAnchor
 	checkJoinedStoreFollower = checkStorageJoinFollower
+	keepJoinedStoreFloor = newStorageJoinFloorKeeper
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
 	}

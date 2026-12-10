@@ -204,6 +204,9 @@ type ConfigClientArgs struct {
 	Settings   *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
+	// Keeps the verified store join floor before authlog/ can discard the older proof. The preceding
+	// state, if present, is the same log's state before a contiguous, verified apply.
+	keepJoinFloor func(before, state *ConfigState) error
 }
 
 // One network's follower of the log.
@@ -634,7 +637,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	if self.saveDue {
 		// an earlier write to authlog/ failed: the store catches up before more is applied where it can, and the
 		// follow goes on either way, so a store that stays broken never stops the log
-		if saveErr = self.save(); saveErr == nil {
+		if saveErr = self.save(nil); saveErr == nil {
 			self.saveDue = false
 		}
 	}
@@ -847,7 +850,7 @@ func (self *ConfigClient) publishUnconfirmed(log *ConfigLog, configRepoId Id) er
 		defer self.stateLock.Unlock()
 		self.raiseFloorWithLock(state.Pin())
 	}()
-	saveErr := self.save()
+	saveErr := self.save(nil)
 	self.saveDue = saveErr != nil
 	if saveErr != nil {
 		self.log.Warningf("[config]%s the rows-only log through %d was not kept: %v", self.args.NetworkId, state.Pin().GetVersion(), saveErr)
@@ -947,6 +950,13 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 		}
 		if started == nil {
 			return false, projection, nil
+		}
+		if log != nil && self.args.keepJoinFloor != nil {
+			// A retained replacement lacks a verified consecutive prefix from the old live log.
+			// It must independently carry the durable join proof before replacing that authority.
+			if err := self.args.keepJoinFloor(nil, started.State()); err != nil {
+				return false, nil, err
+			}
 		}
 		err = self.publish(started, nil, nil)
 		self.position.Set(started.Pin().GetVersion())
@@ -1149,7 +1159,7 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 		defer self.stateLock.Unlock()
 		self.raiseFloorWithLock(state.Pin())
 	}()
-	saveErr := self.save()
+	saveErr := self.save(before)
 	self.saveDue = saveErr != nil
 	if saveErr != nil {
 		self.log.Warningf("[config]%s the log through %d was not kept: %v", self.args.NetworkId, state.Pin().GetVersion(), saveErr)

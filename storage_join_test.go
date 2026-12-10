@@ -824,6 +824,54 @@ func TestStorageJoinSameGenesisWaitsForActiveFollowerPin(t *testing.T) {
 	}
 }
 
+func TestStorageJoinFloorSurvivesCompactionAndRestart(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+	sidecar := device.sidecar
+	device.ownIsland(log)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	ref := sidecar.CurrentStore().Ref()
+	initial, err := sidecar.joinedStorageAnchor(ref)
+	if err != nil || initial == nil {
+		t.Fatalf("the first join pin: %v, %v", initial, err)
+	}
+	before := log.log.State()
+	for version := uint64(2); version <= 4; version++ {
+		if verdict := log.fold(log.owner, log.log.Pin().GetVersion(), version); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	after := log.log.State()
+	if after.OnChain(initial.Head) {
+		t.Fatal("the fixture did not compact its original join pin")
+	}
+	keep := newStorageJoinFloorKeeper(sidecar.ConfigFollower())
+	if err := keep(nil, after); !errors.Is(err, ErrSidecarAnchorMismatch) {
+		t.Fatalf("a retained projection without overlap advanced the join floor: %v", err)
+	}
+	if still, err := sidecar.joinedStorageAnchor(ref); err != nil || still == nil || !proto.Equal(still.Head, initial.Head) {
+		t.Fatalf("the refusal changed the saved proof: %v, %v", still, err)
+	}
+	// The same live follower verified this run forward from before, which carries the durable floor.
+	if err := keep(before, after); err != nil {
+		t.Fatal(err)
+	}
+	world.store.publish(log)
+	restarted := device.restart()
+	anchor, err := (&SidecarConfigFollower{sidecar: restarted, settings: DefaultSidecarConfigFollowerSettings()}).anchor(log.networkId)
+	if err != nil || anchor == nil || !proto.Equal(anchor.Head, after.Pin()) {
+		t.Fatalf("the restart lost the continuing proof: %v, %v", anchor, err)
+	}
+	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
+		t.Fatalf("the restart could not restore the verified join: %+v", status)
+	}
+}
+
 func TestStorageJoinLegacyRecordCannotPublishAdmission(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	joiner := world.net.owner

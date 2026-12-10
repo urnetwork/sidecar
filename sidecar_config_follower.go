@@ -881,6 +881,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		Settings:     settings,
 		beforeWork:   self.sidecar.awaitWorkItem,
 	}
+	if anchor.Source == SidecarAnchorStoreJoin && keepJoinedStoreFloor != nil {
+		clientArgs.keepJoinFloor = keepJoinedStoreFloor(self)
+	}
 	if self.gkm != nil {
 		clientArgs.Gkm = self.gkm
 	}
@@ -1106,6 +1109,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 var (
 	readJoinedStoreAnchor       func(*Sidecar, StorageStoreRef) (*SidecarAnchor, error)
 	checkJoinedStoreFollower    func(*Sidecar, *SidecarAnchor, *ConfigState, uint64) (StorageStoreRef, error)
+	keepJoinedStoreFloor        func(*SidecarConfigFollower) func(*ConfigState, *ConfigState) error
 	storageJoinFollowerStanding func(*Sidecar)
 )
 

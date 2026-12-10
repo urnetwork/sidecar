@@ -95,11 +95,15 @@ type configClientRecoveryRecord struct {
 
 // Writes what the log keeps now to authlog/, a joining device's rows-only log while no log is confirmed. No store keeps
 // nothing.
-func (self *ConfigClient) save() error {
+func (self *ConfigClient) save(before *ConfigState) error {
 	store := self.args.Store
 	log := self.configLog.Load()
 	if log == nil {
 		log = self.unconfirmed.Load()
+	} else if self.args.keepJoinFloor != nil && log.Fork() == nil {
+		if err := self.args.keepJoinFloor(before, log.State()); err != nil {
+			return err
+		}
 	}
 	if store == nil || log == nil {
 		return nil
