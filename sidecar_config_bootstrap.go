@@ -129,15 +129,24 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 	if !ok {
 		return nil, ErrGkmUnavailable
 	}
+	// The bootstrap's EVS and log writes use the same store selection.
+	handle, island, err := running.storageBootstrapHandle()
+	if err != nil {
+		return nil, err
+	}
+	logClient, err := handle.LogClient()
+	if err != nil {
+		return nil, err
+	}
 	var landed atomic.Pointer[ConfigState]
-	evsArgs, err := running.EvsClientArgs(gkm, func() GkmAuthView {
+	evsArgs, err := running.evsClientArgs(gkm, func() GkmAuthView {
 		if state := landed.Load(); state != nil {
 			return state
 		}
 		return nil
 	}, func(context.Context, bridge.SignedType, proto.Message) error {
 		return errors.New("the config repo is named in Genesis")
-	})
+	}, handle)
 	if err != nil {
 		return nil, err
 	}
@@ -148,15 +157,6 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 		return nil, err
 	}
 	defer evs.Close()
-	// hosted: api, as today; Community: the island's own service, refused for anything else (storage_island.go)
-	handle, island, err := running.storageBootstrapHandle()
-	if err != nil {
-		return nil, err
-	}
-	logClient, err := handle.LogClient()
-	if err != nil {
-		return nil, err
-	}
 	result, err := BootstrapNetwork(ctx, &ConfigBootstrapArgs{
 		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
 		OwnerMemberId: draft.OwnerMemberId, ConfigRepoId: draft.RepoId, GenesisTime: time.UnixMilli(draft.TimeMillis),
@@ -237,7 +237,9 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 	}
 	if island && result.Won {
 		genesisChain := bridge.GenesisChain(result.SignedGenesis)
-		running.storageIslandGenesisLanded(genesisChain[:])
+		if err := running.storageIslandGenesisLanded(handle, genesisChain[:]); err != nil {
+			return nil, err
+		}
 	}
 	return result.SignedGenesis, secrets.Delete(sidecarFirstConfigDraftName)
 }

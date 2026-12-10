@@ -53,6 +53,9 @@ func (self *Sidecar) storageBootstrapHandle() (*StorageStoreHandle, bool, error)
 	handle := self.CurrentStore()
 	ref := handle.Ref()
 	if ref.Mode == StorageModeHosted || ref.Mode == "" {
+		if self.StorageMode() != StorageModeHosted {
+			return nil, false, ErrStorageIslandNotOwn
+		}
 		return handle, false, nil
 	}
 	if ref.Mode != StorageModeIsland || !self.StorageIslandFirstUse() {
@@ -72,11 +75,12 @@ func (self *Sidecar) storageBootstrapHandle() (*StorageStoreHandle, bool, error)
 }
 
 // Records an island's Genesis as its store's: the ref names its chain A_0 and the listeners hear the new store.
-func (self *Sidecar) storageIslandGenesisLanded(genesisChain []byte) {
-	if !self.StorageIslandFirstUse() {
-		return
+func (self *Sidecar) storageIslandGenesisLanded(source *StorageStoreHandle, genesisChain []byte) error {
+	if source == nil || source.Ref().Mode != StorageModeIsland {
+		return ErrStorageIslandNotOwn
 	}
-	self.SetCurrentStoreGenesis(genesisChain)
+	_, err := self.setCurrentStoreGenesis(genesisChain, source, false)
+	return err
 }
 
 // D-CORE-25's offer: true where this device is an island's first device (it holds the island), recovery bindings are

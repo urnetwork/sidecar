@@ -267,9 +267,6 @@ func (self *Sidecar) CurrentStore() *StorageStoreHandle {
 // Binds the active handle's move observer to its selection. Explicit handles for other stores do not change InUse.
 func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle {
 	handle := self.StoreHandle(ref)
-	if handle.Err() != nil {
-		return handle
-	}
 	tracker := self.storeTracker()
 	tracker.stateLock.Lock()
 	active := tracker.initialized && tracker.inUse.Equal(ref)
@@ -277,9 +274,14 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 	tracker.stateLock.Unlock()
 	if active {
 		handle.selection = selection
+	}
+	if active && handle.Err() == nil {
 		observe := func(err error) {
 			claim, ok := StorageMoveClaimOf(err)
-			if sidecar := tracker.sidecar.Value(); ok && sidecar != nil {
+			if !ok {
+				return
+			}
+			if sidecar := tracker.sidecar.Value(); sidecar != nil {
 				_, _ = sidecar.followStoreMoved(&selection, claim)
 			}
 		}

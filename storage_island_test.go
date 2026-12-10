@@ -77,7 +77,9 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 		t.Fatalf("before the genesis: %+v", ref)
 	}
 	chain := bytes.Repeat([]byte{0x14}, 32)
-	sidecar.storageIslandGenesisLanded(chain)
+	if err := sidecar.storageIslandGenesisLanded(sidecar.CurrentStore(), chain); err != nil {
+		t.Fatal(err)
+	}
 	_, inUse := sidecar.StorageStoreRefs()
 	if !bytes.Equal(inUse.GenesisSha256, chain) || inUse.HolderId == nil || *inUse.HolderId != thisId {
 		t.Fatalf("the island's store: %+v", inUse)
@@ -85,10 +87,26 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 	if len(heard) != 1 || !bytes.Equal(heard[0].GenesisSha256, chain) {
 		t.Fatalf("listeners heard %+v", heard)
 	}
+	source := sidecar.CurrentStore()
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	newGenesis := bytes.Repeat([]byte{0x28}, 32)
+	target := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: newGenesis}
+	if _, err := sidecar.CompleteStoreMoveTo(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.storageIslandGenesisLanded(source, chain); !errors.Is(err, ErrStorageMoveUnnamed) {
+		t.Fatalf("a delayed bootstrap commit changed the selected hosted store: %v", err)
+	}
+	if _, inUse := sidecar.StorageStoreRefs(); !inUse.Equal(target) {
+		t.Fatalf("a delayed bootstrap commit replaced the verified selection: %+v", inUse)
+	}
 
-	other := newTestStorageSidecar(t, instance, NewId())
+	otherInstance, _, _ := enrolledInstance(t)
+	other := newTestStorageSidecar(t, otherInstance, NewId())
 	other.setStorageLimits(&QuotaLimits{Tier: "pro"})
-	other.storageIslandGenesisLanded(chain)
+	if err := other.storageIslandGenesisLanded(other.CurrentStore(), chain); !errors.Is(err, ErrStorageIslandNotOwn) {
+		t.Fatalf("a hosted device accepted an island's Genesis: %v", err)
+	}
 	if _, inUse := other.StorageStoreRefs(); inUse.GenesisSha256 != nil {
 		t.Fatalf("a hosted device's store took an island genesis: %+v", inUse)
 	}
