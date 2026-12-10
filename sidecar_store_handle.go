@@ -436,20 +436,53 @@ func (self *Sidecar) allowsHostedAnchorProbe(source *StorageStoreHandle) bool {
 	return active && storageRefHosted(inUse) && self.storageModeKnown() && storageRefHosted(self.currentStoreRef())
 }
 
-// Checks the store that served the verified Genesis before making it this device's enrollment anchor.
-func (self *Sidecar) trustFirstUseAtStore(networkId Id, source *StorageStoreHandle, genesisSha256 []byte, clearDraft func() error) error {
+// The store and enrollment that a first-use Genesis read must still belong to when it finishes.
+type storageFirstUse struct {
+	handle   *StorageStoreHandle
+	identity *SidecarIdentity
+	secrets  SidecarSecrets
+}
+
+// Binds the check to the original enrollment's keychain before issuing the network read.
+func (self *Sidecar) firstUseStore(networkId Id) (*storageFirstUse, error) {
+	identity := self.currentIdentity()
+	if self.instance == nil || identity == nil || identity.NetworkId != networkId {
+		return nil, ErrSidecarNoIdentity
+	}
+	return &storageFirstUse{handle: self.CurrentStore(), identity: identity,
+		secrets: self.instance.secrets(networkId, sidecarCoreSecretsNamespace)}, nil
+}
+
+// Checks the store and enrollment that served the verified Genesis before persisting its anchor.
+func (self *Sidecar) trustFirstUseAtStore(source *storageFirstUse, genesisSha256 []byte, clearDraft func() error) error {
+	// Logout may be waiting for this work item to finish while it holds enrollLock.
+	if !self.enrollLock.TryLock() {
+		return ErrSidecarNoIdentity
+	}
+	defer self.enrollLock.Unlock()
+
 	tracker := self.storeTracker()
 	tracker.notifyLock.Lock()
 	defer tracker.notifyLock.Unlock()
 
+	enrolled := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		current, expected := self.identity, source.identity
+		return !self.closed && self.networkId != nil && *self.networkId == expected.NetworkId && current != nil &&
+			current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
+			current.ClientId == expected.ClientId && current.Generation == expected.Generation
+	}()
+	if !enrolled {
+		return ErrSidecarNoIdentity
+	}
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
 	if _, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known); err != nil {
 		return err
 	}
-	selected, active := tracker.activeSelection(source.selection, false)
-	enrolled := self.enrolledNetworkId()
-	if !active || enrolled == nil || *enrolled != networkId {
+	selected, active := tracker.activeSelection(source.handle.selection, false)
+	if !active {
 		return fmt.Errorf("%w: the first-use store selection changed", ErrStorageMoveUnnamed)
 	}
 	if len(selected.GenesisSha256) != 0 && !bytes.Equal(selected.GenesisSha256, genesisSha256) {
@@ -465,7 +498,7 @@ func (self *Sidecar) trustFirstUseAtStore(networkId Id, source *StorageStoreHand
 			return err
 		}
 	}
-	return self.TrustFirstUse(genesisSha256)
+	return trustFirstUseInSecrets(source.secrets, genesisSha256)
 }
 
 // Adds a listener of InUse's changes, called outside any lock with the new handle, in order of change. The answer

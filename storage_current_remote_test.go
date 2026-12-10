@@ -591,6 +591,56 @@ func TestStorageCurrentRemoteFirstUseRejectsGenesisFromBeforeJoin(t *testing.T) 
 	}
 }
 
+// An enrollment change cannot redirect a verified first-use write into another network's keychain.
+func TestStorageCurrentRemoteFirstUseAnchorKeepsItsEnrollment(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	enrollTestNetwork(t, instance, otherTestNetworkId)
+	deviceId := NewId()
+	device := newTestStorageSidecar(t, instance, deviceId)
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: deviceId})
+	device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	source, err := device.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSecrets := instance.secrets(otherTestNetworkId, sidecarCoreSecretsNamespace)
+	otherId := NewId()
+	replaceEnrollment := func() {
+		device.stateLock.Lock()
+		defer device.stateLock.Unlock()
+		networkId := otherTestNetworkId
+		device.networkId = &networkId
+		device.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: otherId}
+		device.coreSecrets = newSecrets
+	}
+	genesis := storageCurrentTestGenesis("the original enrollment")
+	if err := device.trustFirstUseAtStore(source, genesis, func() error {
+		// Enrollment takes this lock before changing the identity and its keychain.
+		if device.enrollLock.TryLock() {
+			replaceEnrollment()
+			device.enrollLock.Unlock()
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if networkId := device.enrolledNetworkId(); networkId == nil || *networkId != testNetworkId {
+		t.Fatal("enrollment changed during the guarded anchor write")
+	}
+	if anchor, err := readSidecarAnchor(source.secrets); err != nil || !bytes.Equal(anchor.GenesisSha256, genesis) {
+		t.Fatalf("the original enrollment's anchor: %+v, %v", anchor, err)
+	}
+	device.enrollLock.Lock()
+	replaceEnrollment()
+	device.enrollLock.Unlock()
+	if err := device.trustFirstUseAtStore(source, genesis, nil); !errors.Is(err, ErrSidecarNoIdentity) {
+		t.Fatalf("an earlier enrollment's proof was not refused: %v", err)
+	}
+	if anchor, err := readSidecarAnchor(newSecrets); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("another enrollment received the old Genesis: %+v, %v", anchor, err)
+	}
+}
+
 func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testing.T) {
 	for _, matched := range []bool{true, false} {
 		name := "matching log"

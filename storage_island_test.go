@@ -70,6 +70,7 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId := NewId()
 	sidecar := newTestStorageSidecar(t, instance, thisId)
+	sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
 	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	heard := []StorageStoreRef{}
 	remove := sidecar.AddStoreListener(func(handle *StorageStoreHandle) { heard = append(heard, handle.Ref()) })
@@ -78,7 +79,11 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 		t.Fatalf("before the genesis: %+v", ref)
 	}
 	chain := bytes.Repeat([]byte{0x14}, 32)
-	if err := sidecar.trustFirstUseAtStore(testNetworkId, sidecar.CurrentStore(), chain, nil); err != nil {
+	source, err := sidecar.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.trustFirstUseAtStore(source, chain, nil); err != nil {
 		t.Fatal(err)
 	}
 	if anchor, err := sidecar.Anchor(); err != nil || !bytes.Equal(anchor.GenesisSha256, chain) {
@@ -91,14 +96,17 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 	if len(heard) != 1 || !bytes.Equal(heard[0].GenesisSha256, chain) {
 		t.Fatalf("listeners heard %+v", heard)
 	}
-	source := sidecar.CurrentStore()
+	source, err = sidecar.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
 	newGenesis := bytes.Repeat([]byte{0x28}, 32)
 	target := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: newGenesis}
 	if _, err := sidecar.CompleteStoreMoveTo(target); err != nil {
 		t.Fatal(err)
 	}
-	if err := sidecar.trustFirstUseAtStore(testNetworkId, source, chain, nil); !errors.Is(err, ErrStorageMoveUnnamed) {
+	if err := sidecar.trustFirstUseAtStore(source, chain, nil); !errors.Is(err, ErrStorageMoveUnnamed) {
 		t.Fatalf("a delayed bootstrap commit changed the selected hosted store: %v", err)
 	}
 	if _, inUse := sidecar.StorageStoreRefs(); !inUse.Equal(target) {
@@ -106,9 +114,15 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 	}
 
 	otherInstance, _, _ := enrolledInstance(t)
-	other := newTestStorageSidecar(t, otherInstance, NewId())
+	otherId := NewId()
+	other := newTestStorageSidecar(t, otherInstance, otherId)
+	other.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: otherId})
 	other.setStorageLimits(&QuotaLimits{Tier: "pro"})
-	if err := other.trustFirstUseAtStore(testNetworkId, other.CurrentStore(), chain, nil); err != nil {
+	otherSource, err := other.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.trustFirstUseAtStore(otherSource, chain, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, inUse := other.StorageStoreRefs(); inUse.GenesisSha256 != nil {

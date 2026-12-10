@@ -69,13 +69,11 @@ func (self *sidecarFirstConfigDraft) keep(secrets SidecarSecrets) error {
 
 // Completes an existing winning draft's repo and first head even if a prior process published base 1.
 // The verified winner becomes the anchor only while this selection remains in use.
-func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, networkId Id, source *StorageStoreHandle, served []byte, readErr error) error {
+func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, source *storageFirstUse, served []byte, readErr error) error {
 	running := self.sidecar
-	identity := running.Identity()
-	if identity == nil || identity.NetworkId != networkId {
-		return ErrSidecarNoIdentity
-	}
-	secrets := running.instance.secrets(networkId, sidecarCoreSecretsNamespace)
+	identity := source.identity
+	networkId := identity.NetworkId
+	secrets := source.secrets
 	clearDraft := func() error { return secrets.Delete(sidecarFirstConfigDraftName) }
 	draft := &sidecarFirstConfigDraft{}
 	record, err := secrets.Get(sidecarFirstConfigDraftName)
@@ -92,7 +90,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, n
 			}
 			genesis := log.State().Genesis()
 			if !bytes.Equal(genesis.GetOwnerSidecarId(), identity.SidecarId.Bytes()) || !bytes.Equal(genesis.GetConfigRepoId(), draft.RepoId.Bytes()) {
-				return self.trustFirstUseGenesis(networkId, source, served, clearDraft)
+				return self.trustFirstUseGenesis(source, served, clearDraft)
 			}
 		}
 	case errors.Is(err, ErrSidecarStoreAbsent):
@@ -101,7 +99,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, n
 			return readErr
 		}
 		if len(served) > 0 {
-			return self.trustFirstUseGenesis(networkId, source, served, nil)
+			return self.trustFirstUseGenesis(source, served, nil)
 		}
 		draft = nil
 	default:
@@ -109,11 +107,11 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, n
 	}
 
 	// The bootstrap's EVS and log writes use the same store selection.
-	island, err := running.storageBootstrapIsIsland(source)
+	island, err := running.storageBootstrapIsIsland(source.handle)
 	if err != nil {
 		return err
 	}
-	logClient, err := source.LogClient()
+	logClient, err := source.handle.LogClient()
 	if err != nil {
 		return err
 	}
@@ -151,7 +149,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, n
 		return nil
 	}, func(context.Context, bridge.SignedType, proto.Message) error {
 		return errors.New("the config repo is named in Genesis")
-	}, source)
+	}, source.handle)
 	if err != nil {
 		return err
 	}
@@ -234,7 +232,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, n
 	if err != nil {
 		return fmt.Errorf("the first configuration is pending: %w", err)
 	}
-	return self.trustFirstUseGenesis(networkId, source, result.SignedGenesis, clearDraft)
+	return self.trustFirstUseGenesis(source, result.SignedGenesis, clearDraft)
 }
 
 // A retry of the exact already-sealed Team head. Empty table files are significant.

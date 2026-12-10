@@ -714,8 +714,11 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.AnchorReadTimeout)
 	defer cancel()
-	source := self.sidecar.CurrentStore()
-	logClient, err := source.LogClient()
+	source, err := self.sidecar.firstUseStore(networkId)
+	if err != nil {
+		return err
+	}
+	logClient, err := source.handle.LogClient()
 	if err != nil {
 		return err
 	}
@@ -728,12 +731,14 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		projection = &ConfigProjection{}
 	}
 	if bootstrap {
-		return self.trustFirstOwnerGenesis(ctx, networkId, source, projection.SignedGenesis, err)
+		return self.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
 	}
-	return self.trustFirstUseGenesis(networkId, source, projection.SignedGenesis, nil)
+	return self.trustFirstUseGenesis(source, projection.SignedGenesis, nil)
 }
 
-func (self *SidecarConfigFollower) trustFirstUseGenesis(networkId Id, source *StorageStoreHandle, signedGenesis []byte, clearDraft func() error) error {
+// Verifies the signed first-use Genesis and binds the enrollment anchor to the store that served it.
+func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse, signedGenesis []byte, clearDraft func() error) error {
+	networkId := source.identity.NetworkId
 	if len(signedGenesis) == 0 {
 		return errors.New("api serves no genesis yet")
 	}
@@ -747,7 +752,7 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(networkId Id, source *St
 		return errors.New("api serves another network's genesis")
 	}
 	genesisChain := bridge.GenesisChain(signedGenesis)
-	if err := self.sidecar.trustFirstUseAtStore(networkId, source, genesisChain[:], clearDraft); err != nil {
+	if err := self.sidecar.trustFirstUseAtStore(source, genesisChain[:], clearDraft); err != nil {
 		if errors.Is(err, ErrSidecarAnchorMismatch) {
 			return fmt.Errorf("%w: %w", ErrSidecarConfigRefused, err)
 		}
