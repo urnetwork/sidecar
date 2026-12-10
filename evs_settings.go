@@ -46,12 +46,11 @@ type EvsSettings struct {
 	PushPartReadCount int
 	// The most versions one History walks: 1,000, a page of the log's.
 	HistoryVersionCount int
-	// The versions of a merged ref's log one read of its boundary's proof asks for, and the least distance between two
-	// chains the proof keeps (§11.13.1's boundary row; storage_migrate_boundary.go): 1,000, a page of the log's, so the
-	// fold holds one log reply at a time whatever the moved history's length and asks for no version twice. evs
-	// serves a page of 1,000 from the version asked whatever the reader keeps of it (§11.9's log row), so a lower
-	// value reads the same replies and drops the rest of each.
+	// Versions requested per page of a merged history's proof (§11.13.1): 128, keeping a page of double-signed
+	// statements inside MovedFoldReplyByteCount.
 	MovedFoldPageCount int
+	// The reply bound for one page of a moved history's proof, up to 640 KiB to leave room to decode it under §11.15.
+	MovedFoldReplyByteCount int64
 	// The most chains a merged ref's boundary proof keeps in memory, C_0 and the boundary's own beside them: 1,024,
 	// under 64 KiB for any history, a longer one keeping them further apart.
 	MovedVouchChainCount int
@@ -388,7 +387,8 @@ func DefaultEvsSettings() *EvsSettings {
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
-		MovedFoldPageCount:       1000,
+		MovedFoldPageCount:       128,
+		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
 		MovedVouchChainCount:     1024,
 		TreeCacheByteCount:       64 * 1024 * 1024,
 		ObjectSinkChunkByteCount: 64 * 1024 * 1024,

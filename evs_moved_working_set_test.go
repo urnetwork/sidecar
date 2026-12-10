@@ -10,6 +10,7 @@
 //	       under it, grows the heap by less than evsTestWorkingSetByteCount
 //	whole  the same log read into memory in one piece grows it past twice that: the measure that fails a fold that
 //	       holds the history it reads
+//	large-page  the page reader consumes several pages of 4,334-byte wire statements within the same bound
 //
 // It is beside evs_moved_statement_test.go, whose long log it reads, because the probe builds off js alone.
 
@@ -25,17 +26,21 @@ import (
 )
 
 func TestEvsMovedFoldWorkingSet(t *testing.T) {
-	caseName, parent := evsHeapProbeCaseInChild(t, []string{"fold", "whole"})
+	caseName, parent := evsHeapProbeCaseInChild(t, []string{"fold", "whole", "large-page"})
 	if parent {
 		return
 	}
-	const versionCount = 60 * evsMovedTestLogPageCount
+	versionCount := uint64(60 * evsMovedTestLogPageCount)
+	if caseName == "large-page" {
+		versionCount = uint64(16 * DefaultEvsSettings().MovedFoldPageCount)
+	}
 	log := newEvsMovedTestLongLog(t, versionCount)
 	reader, boundary := log.reader(t)
 	ctx := context.Background()
 	verifier := reader.client.verifier
 	statementByteCount := len(log.statement(1))
-	if historyByteCount := versionCount * statementByteCount; historyByteCount < 4*evsTestWorkingSetByteCount {
+	if historyByteCount := versionCount * uint64(statementByteCount); caseName != "large-page" &&
+		historyByteCount < 4*evsTestWorkingSetByteCount {
 		t.Fatalf("a history of %d bytes is no measure of a %d-byte bound", historyByteCount, evsTestWorkingSetByteCount)
 	}
 
@@ -62,7 +67,7 @@ func TestEvsMovedFoldWorkingSet(t *testing.T) {
 		var held []*protocol.EvsReadStatement
 		growth := evsHeapGrowthWhile(t, func() {
 			statements, err := reader.client.readLog(ctx, log.repoId, log.refId, 1, versionCount)
-			if err != nil || len(statements) != versionCount {
+			if err != nil || uint64(len(statements)) != versionCount {
 				t.Errorf("the log read whole: %d statements, %v", len(statements), err)
 			}
 			held = statements
@@ -71,6 +76,24 @@ func TestEvsMovedFoldWorkingSet(t *testing.T) {
 		t.Logf("whole: the heap grew %d bytes holding %d statements of %d bytes", growth, len(held), statementByteCount)
 		if growth < 2*evsTestWorkingSetByteCount {
 			t.Errorf("the log held whole grew the heap only %d bytes: the measure would not catch a fold that holds its history", growth)
+		}
+	case "large-page":
+		// Use the double-signature wire size even while the deployed statement codec accepts only the seam signature.
+		log.wireStatement = make([]byte, 4334)
+		pageCount, replyByteLimit := verifier.movedFoldPageCount(), verifier.movedFoldReplyByteCount()
+		growth := evsHeapGrowthWhile(t, func() {
+			for since := uint64(1); since <= versionCount; since += pageCount {
+				through := min(since+pageCount-1, versionCount)
+				statements, err := reader.client.readLogWithin(ctx, log.repoId, log.refId, since, through, replyByteLimit)
+				if err != nil || uint64(len(statements)) != through-since+1 {
+					t.Errorf("the log page: %d statements, %v", len(statements), err)
+					return
+				}
+			}
+		})
+		t.Logf("large-page: the heap grew %d bytes reading %d statements of %d bytes", growth, versionCount, len(log.wireStatement))
+		if evsTestWorkingSetByteCount <= growth {
+			t.Errorf("large log pages grew the heap %d bytes, past %d", growth, evsTestWorkingSetByteCount)
 		}
 	}
 	runtime.KeepAlive(log)

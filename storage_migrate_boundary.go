@@ -38,12 +38,24 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The versions one read of a boundary's fold asks for, and the least distance between two chains it keeps
-// (EvsSettings.MovedFoldPageCount): what bounds the fold's memory, one log reply's statements at a time, whatever the
-// history's length. Its default is the log route's own page, so each reply is folded whole and no version is read
-// twice; a setting that is not positive reads a version a page.
+// The default and ceiling for a moved-history log page, with room for the response buffer and decoded statements.
+const evsMovedFoldReplyDefaultByteCount int64 = 640 * 1024
+
+// The reply limit for the fold, shared by its request sizing and response reader.
+func (self *EvsVerifier) movedFoldReplyByteCount() int64 {
+	limit := self.client.settings.MovedFoldReplyByteCount
+	if limit <= 0 {
+		return evsMovedFoldReplyDefaultByteCount
+	}
+	return min(limit, evsMovedFoldReplyDefaultByteCount)
+}
+
+// The versions asked for in one page, capped so even maximum-size statements can fit within the page budget.
 func (self *EvsVerifier) movedFoldPageCount() uint64 {
-	return uint64(max(1, self.client.settings.MovedFoldPageCount))
+	// Reserve 32 bytes per statement for protobuf tags, lengths and its version.
+	statementWireBytes := int64(DefaultEvsFormatSettings().StatementMaxByteCount) + 32
+	maxCount := int(self.movedFoldReplyByteCount() / statementWireBytes)
+	return uint64(max(1, min(self.client.settings.MovedFoldPageCount, maxCount)))
 }
 
 // The distance between two chains the proof of a history of versionCount versions keeps: a page's, or further apart
@@ -170,9 +182,10 @@ func evsMovedLink(statementBytes []byte) (Id, [sha256.Size]byte, error) {
 // EvsSettings.MovedFoldPageCount versions a read, visit seeing each version's statement hash and the chain there. A
 // log that skips a version or stops short is ErrEvsChainBroken.
 func (self *EvsVerifier) foldMoved(ctx context.Context, repoId Id, refId Id, since uint64, chain [sha256.Size]byte, through uint64, visit func(version uint64, statementSha256 [sha256.Size]byte, chain [sha256.Size]byte)) ([sha256.Size]byte, error) {
+	pageCount, replyByteLimit := self.movedFoldPageCount(), self.movedFoldReplyByteCount()
 	for since < through {
-		pageThrough := min(through, since+self.movedFoldPageCount())
-		statements, err := self.client.readLog(ctx, repoId, refId, since+1, pageThrough)
+		pageThrough := since + min(through-since, pageCount)
+		statements, err := self.client.readLogWithin(ctx, repoId, refId, since+1, pageThrough, replyByteLimit)
 		if err != nil {
 			return chain, err
 		}

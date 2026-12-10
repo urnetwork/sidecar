@@ -1162,6 +1162,9 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		reply := &protocol.EvsLogReply{}
 		head := uint64(len(self.commits))
 		pageSize := uint64(16)
+		if limit, err := strconv.ParseUint(request.URL.Query().Get("limit"), 10, 64); err == nil && limit != 0 {
+			pageSize = min(pageSize, limit)
+		}
 		for version := since; version <= head && version < since+pageSize; version += 1 {
 			if version == self.omitVersion {
 				continue

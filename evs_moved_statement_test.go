@@ -759,6 +759,8 @@ type evsMovedTestLongLog struct {
 	// writer's over that one push, which a fold never checks
 	signed *bridge.Signed
 	push   *protocol.EvsPush
+	// A synthetic statement body for testing the page reader at the larger signature size.
+	wireStatement []byte
 
 	stateLock sync.Mutex
 	// the log calls answered, and the statements they carried
@@ -787,6 +789,9 @@ func (self *evsMovedTestLongLog) pushId(version uint64) Id {
 
 // The statement at version, the same bytes at every call.
 func (self *evsMovedTestLongLog) statement(version uint64) []byte {
+	if self.wireStatement != nil {
+		return self.wireStatement
+	}
 	push := proto.Clone(self.push).(*protocol.EvsPush)
 	push.PushId = self.pushId(version).Bytes()
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(push)
@@ -812,17 +817,27 @@ func (self *evsMovedTestLongLog) chainAt(version uint64) [sha256.Size]byte {
 }
 
 func (self *evsMovedTestLongLog) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	since, err := strconv.ParseUint(request.URL.Query().Get("since"), 10, 64)
+	query := request.URL.Query()
+	since, err := strconv.ParseUint(query.Get("since"), 10, 64)
 	if err != nil || since == 0 || request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/log") {
 		writer.WriteHeader(http.StatusNotFound)
 		return
 	}
+	limit := uint64(evsMovedTestLogPageCount)
+	if query.Has("limit") {
+		requested, err := strconv.ParseUint(query.Get("limit"), 10, 64)
+		if err != nil || requested == 0 {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		limit = min(limit, requested)
+	}
 	reply := &protocol.EvsLogReply{}
-	for version := since; version <= self.versionCount && version < since+evsMovedTestLogPageCount; version += 1 {
+	for version := since; version <= self.versionCount && version < since+limit; version += 1 {
 		reply.Statements = append(reply.Statements, &protocol.EvsReadStatement{Version: version, Statement: self.statement(version)})
 	}
-	if since+evsMovedTestLogPageCount <= self.versionCount {
-		reply.NextVersion = since + evsMovedTestLogPageCount
+	if since+limit <= self.versionCount {
+		reply.NextVersion = since + limit
 	}
 	self.stateLock.Lock()
 	self.callCount += 1
@@ -853,12 +868,10 @@ func (self *evsMovedTestLongLog) reader(t *testing.T) (*evsTestClient, *EvsMoved
 	return reader, boundary
 }
 
-// A boundary's proof reads the moved history's log once, a page of evs's at a time, and keeps a chain a page: a
-// history of two pages and a half costs three log calls to fold, none to ask for again, and one for each statement or
-// walk's end it then vouches for; a reader set to ask for less than evs's page proves the same and reads each page
-// over, which is why the setting's default is the page.
+// The fold reads each moved version once, whether it uses the default page limit or a smaller page setting.
 func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
-	const versionCount = 2*evsMovedTestLogPageCount + evsMovedTestLogPageCount/2
+	pageCount := uint64(DefaultEvsSettings().MovedFoldPageCount)
+	versionCount := 2*pageCount + pageCount/2
 	log := newEvsMovedTestLongLog(t, versionCount)
 	reader, boundary := log.reader(t)
 	ctx := context.Background()
@@ -870,15 +883,15 @@ func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stride != evsMovedTestLogPageCount || len(chains) != 4 || chains[versionCount] != boundary.Chain ||
-			chains[evsMovedTestLogPageCount] != log.chainAt(evsMovedTestLogPageCount) {
+		if stride != pageCount || len(chains) != 4 || chains[versionCount] != boundary.Chain ||
+			chains[pageCount] != log.chainAt(pageCount) {
 			t.Fatalf("the proof keeps %d chains %d apart", len(chains), stride)
 		}
-		if calls, statements := log.served(); calls != 3 || statements != versionCount {
+		if calls, statements := log.served(); calls != 3 || uint64(statements) != versionCount {
 			t.Fatalf("the fold of %d versions read %d statements in %d log calls", versionCount, statements, calls)
 		}
 	}
-	for i, version := range []uint64{1, evsMovedTestLogPageCount, evsMovedTestLogPageCount + 1, versionCount} {
+	for i, version := range []uint64{1, pageCount, pageCount + 1, versionCount} {
 		if err := verifier.vouchMovedStatement(ctx, boundary, version, sha256.Sum256(log.statement(version))); err != nil {
 			t.Errorf("the history's statement at %d: %v", version, err)
 		}
@@ -891,13 +904,13 @@ func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
 	}
 	// a walk's end at a kept chain reads nothing, and one between two reads on to the next
 	calls, _ := log.served()
-	if err := verifier.vouchMovedChain(ctx, boundary, 2*evsMovedTestLogPageCount, log.chainAt(2*evsMovedTestLogPageCount)); err != nil {
+	if err := verifier.vouchMovedChain(ctx, boundary, 2*pageCount, log.chainAt(2*pageCount)); err != nil {
 		t.Errorf("a walk's end at a kept chain: %v", err)
 	}
 	if after, _ := log.served(); after != calls {
 		t.Errorf("a walk's end at a kept chain read %d log pages", after-calls)
 	}
-	const between = evsMovedTestLogPageCount + evsMovedTestLogPageCount/2
+	between := pageCount + pageCount/2
 	if err := verifier.vouchMovedChain(ctx, boundary, between, log.chainAt(between)); err != nil {
 		t.Errorf("a walk's end between two kept chains: %v", err)
 	}
@@ -908,15 +921,27 @@ func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
 		t.Errorf("a walk's end the history does not hold: %v", err)
 	}
 
-	// asking for a quarter of evs's page proves the same history and reads every page four times over
+	// Smaller pages prove the same history without fetching any statements twice.
 	quarter, kept := log.reader(t)
-	quarter.client.settings.MovedFoldPageCount = evsMovedTestLogPageCount / 4
+	quarter.client.settings.MovedFoldPageCount = int(pageCount / 4)
 	calls, statements := log.served()
 	stride, chains, err := quarter.client.verifier.movedChains(ctx, kept)
-	if err != nil || stride != evsMovedTestLogPageCount/4 || len(chains) != 11 || chains[versionCount] != boundary.Chain {
+	if err != nil || stride != pageCount/4 || len(chains) != 11 || chains[versionCount] != boundary.Chain {
 		t.Fatalf("a reader of quarter pages keeps %d chains %d apart: %v", len(chains), stride, err)
 	}
-	if afterCalls, afterStatements := log.served(); afterCalls-calls != 10 || afterStatements-statements <= versionCount {
+	if afterCalls, afterStatements := log.served(); afterCalls-calls != 10 || uint64(afterStatements-statements) != versionCount {
 		t.Errorf("a reader of quarter pages read %d statements in %d log calls", afterStatements-statements, afterCalls-calls)
+	}
+}
+
+func TestEvsMovedFoldRefusesExcessStatementObjects(t *testing.T) {
+	serve := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		// Two empty EvsLogReply.statements fields fit easily in the byte budget, but the request asks for one.
+		writer.Write([]byte{0x0a, 0, 0x0a, 0})
+	})
+	reader := newEvsTestClient(t, serve, newEvsTestStore(t))
+	_, err := reader.client.readLogWithin(t.Context(), evsTestId("repo"), evsTestId("ref"), 1, 1, evsMovedFoldReplyDefaultByteCount)
+	if !errors.Is(err, ErrEvsReplyInvalid) {
+		t.Fatalf("a page with excess statement objects: %v", err)
 	}
 }
