@@ -103,3 +103,24 @@ func TestGkmBoundsHoldSection106sObjects(t *testing.T) {
 		t.Errorf("a reader-keys answer of %d B, past the client's %d", size, client.ReplyMaxByteCount)
 	}
 }
+
+// Both a staged and a late DelegationWrap carry the full double signature and fit the delivery limit.
+func TestGkmDelegationWrapFitsDeliveryBound(t *testing.T) {
+	world := newGkmCommitWorld(t)
+	recipient := newGkmTestForwardingKey(t, "delivery size")
+	key, _ := world.nextGeneration(world.admin, world.key1, nil)
+	maxByteCount := DefaultGkmServiceSettings().DeliveryMaxByteCount
+	for _, kind := range []sidecar.GkmDeliveryKind{sidecar.GkmDeliveryStaged, sidecar.GkmDeliveryLate} {
+		encoded := world.delegationWrap(world.admin, key, recipient.delegationId, recipient.publicKey,
+			kind, fakeGkmPin(10), world.fixture.clock.Now())
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(encoded, signed); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("DelegationWrap kind %d: %d bytes", kind, len(encoded))
+		if len(signed.GetSignature()) != bridge.SigningSignatureSize || maxByteCount < int64(len(encoded)) {
+			t.Errorf("DelegationWrap kind %d has a %d-byte signature and occupies %d bytes of %d",
+				kind, len(signed.GetSignature()), len(encoded), maxByteCount)
+		}
+	}
+}
