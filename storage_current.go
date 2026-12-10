@@ -6,7 +6,20 @@
 // is sent, which the service and the log routes take as the holder's own sidecar (storage_peer.go). No token is minted
 // or sent: each endpoint is PeerAuthenticated, and the service strips Authorization anyway. Current and InUse are
 // sidecar_store_handle.go's.
+//
+// The handle's transport carries the service's hints too (StorageHintSource; STORAGE-814 T43): a kind 2 stream in
+// process, as the same peer, which the evs component keeps open into its generation's push feed, so the holder's own
+// clients hear what other devices pushed to its store as those devices hear it over evs/store (§11.13.1's hints row).
+// A store another device holds is storage_current_remote.go's.
 package sidecar
+
+import (
+	"context"
+	"net"
+	"net/http"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
 
 // Gives the store handle the device's own service on the legs that run one.
 func init() {
@@ -36,7 +49,7 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 // A handle whose every endpoint is service's, in process as peer: no token, peer-authenticated. The island's own
 // Sidecar's handle, and a test's.
 func NewStorageInProcessStoreHandle(ref StorageStoreRef, service *StorageService, peer *StoragePeer) *StorageStoreHandle {
-	transport := service.Transport(peer)
+	transport := &storageOwnTransport{transport: service.Transport(peer), service: service, peer: peer.clone()}
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: transport, PeerAuthenticated: true}
 	return &StorageStoreHandle{
 		ref:       ref.clone(),
@@ -45,4 +58,50 @@ func NewStorageInProcessStoreHandle(ref StorageStoreRef, service *StorageService
 		log:       endpoint,
 		logClient: NewStorageLogClient(StorageServiceUrl, transport, nil),
 	}
+}
+
+// The transport to a service in process as one peer, and that service's hints beside its routes.
+type storageOwnTransport struct {
+	transport http.RoundTripper
+	service   *StorageService
+	peer      *StoragePeer
+}
+
+var _ StorageHintSource = (*storageOwnTransport)(nil)
+
+// See http.RoundTripper: one request over a kind 1 stream in process.
+func (self *storageOwnTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return self.transport.RoundTrip(request)
+}
+
+// Closes the idle streams.
+func (self *storageOwnTransport) CloseIdleConnections() {
+	if closer, ok := self.transport.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+// The holder is the peer's own sidecar: the service runs in its process.
+func (self *storageOwnTransport) HintHolderId() Id {
+	return self.peer.SidecarId
+}
+
+// Keeps one kind 2 stream to the service open into lane, in process, until ctx ends or stop
+// (StorageHintSource.FeedHints): storage_hints.go's dialer over DialStream, so a service that closed and opened again
+// is found again at its retry, and opened runs at each stream's reset, a service that restarted having lost its
+// leases.
+func (self *storageOwnTransport) FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (func(), error) {
+	dialer, err := NewStorageHintDialer(ctx, &StorageHintDialerArgs{
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			return self.service.DialStream(ctx, self.peer, protocol.StoreOpenKind_STORE_OPEN_HINTS)
+		},
+		Lane:     lane,
+		Opened:   opened,
+		Settings: self.service.settings,
+		Clock:    self.service.clock,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return dialer.Close, nil
 }
