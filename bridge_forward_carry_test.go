@@ -290,8 +290,12 @@ func TestADoubleSignedDelegationFitsTheContractCarry(t *testing.T) {
 	}
 	now := world.clock.Now()
 	share := testCarryShareDelegation(t, now)
+	maxByteCount := bridge.DefaultWindowDelegationSettings().MaxByteCount
+	if len(share) > maxByteCount {
+		t.Fatalf("a share link's delegation takes %d bytes, past the format's %d-byte default", len(share), maxByteCount)
+	}
 	// the longest delegation the format admits by default, for its length alone: the carry reads none of its bytes
-	longest := bytes.Repeat([]byte{0xff}, bridge.DefaultWindowDelegationSettings().MaxByteCount)
+	longest := bytes.Repeat([]byte{0xff}, maxByteCount)
 	for _, c := range []struct {
 		name string
 		// the delegation and the size §17.9's cost row gives it, within a KB; 0 for none

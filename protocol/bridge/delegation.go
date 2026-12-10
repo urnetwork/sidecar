@@ -53,17 +53,18 @@ const (
 // The format's limits, which a signer and a verifier share, so their default lives here and each side's settings
 // carry it.
 type WindowDelegationSettings struct {
-	// The most bytes a Signed WindowDelegation takes: 8 KiB, where one under a forwarding key is about 5.6 KB, its
-	// Signed carrying the double key's 1,984-byte public key and 3,373-byte signature (§17.9's cost row; owner
-	// decision 821), and one by an identity key or with a ShareCert, a single key at this landing, about 200 B and
-	// 350 B, with room for the encoding's overhead. A longer one is refused unread. Positive.
+	// The most bytes a Signed WindowDelegation takes: 12 KiB, where one under a forwarding key is about 5.6 KB, its
+	// Signed carrying the double key's 1,984-byte public key and 3,373-byte signature, and a share link's about 11 KB,
+	// its ShareCert and the ShareSigner's double signature and key among it (§17.9's cost row; owner decision 821),
+	// with room for the encoding's overhead. A longer one is refused unread. Positive. At most what a contract's head
+	// Pack carries in connect's 16 KiB transport message beside the rest of a contract (bridge_forward_carry_test.go).
 	MaxByteCount int
 }
 
 // The format's own values.
 func DefaultWindowDelegationSettings() *WindowDelegationSettings {
 	return &WindowDelegationSettings{
-		MaxByteCount: 8 * 1024,
+		MaxByteCount: 12 * 1024,
 	}
 }
 
