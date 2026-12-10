@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -16,6 +18,15 @@ import (
 // Replays the migration's sealed mirror in the same erasure-first order as ordinary reseeding. The arrival's
 // acknowledged versions and slot names are durable, so a retry can go straight to the first incomplete version.
 func (self *EvsRepo) reseedMigration(ctx context.Context, mirror *EvsMirrorStore, migrationId Id, final bool) (*EvsReseedResult, error) {
+	return self.replayMigration(ctx, mirror, migrationId, final, false)
+}
+
+// A whole move continues the same log and preserves its original per-ref markers.
+func (self *EvsRepo) reseedWholeMigration(ctx context.Context, mirror *EvsMirrorStore, migrationId Id, final bool) (*EvsReseedResult, error) {
+	return self.replayMigration(ctx, mirror, migrationId, final, true)
+}
+
+func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore, migrationId Id, final bool, carryPrior bool) (*EvsReseedResult, error) {
 	result := &EvsReseedResult{}
 	refs, err := mirror.Refs()
 	if err != nil {
@@ -30,7 +41,7 @@ func (self *EvsRepo) reseedMigration(ctx context.Context, mirror *EvsMirrorStore
 	for _, ref := range refs {
 		walk := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
 		result.Refs = append(result.Refs, walk)
-		if err := run.reseedMigrationRef(ctx, slots, walk, ref.Chain); err != nil {
+		if err := run.reseedMigrationRef(ctx, slots, walk, ref.Chain, carryPrior); err != nil {
 			walk.Stopped = err
 			return result, err
 		}
@@ -42,8 +53,21 @@ func (self *EvsRepo) reseedMigration(ctx context.Context, mirror *EvsMirrorStore
 	return result, run.reseedMigrationSlots(ctx, slots)
 }
 
-func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigrationSlots, ref *EvsReseedRef, throughChain [sha256.Size]byte) error {
+func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigrationSlots, ref *EvsReseedRef, throughChain [sha256.Size]byte, carryPrior bool) error {
 	log := &evsMigrationLog{store: self.store.store, repoId: self.repo.repoId, refId: ref.RefId}
+	var marker *evsMigrationPriorMarker
+	if carryPrior {
+		var err error
+		marker, err = log.priorMarker(ref.MirrorVersion)
+		if err != nil {
+			return err
+		}
+		if marker != nil {
+			if err := self.postPriorMigrationMarker(ctx, marker, "stage"); err != nil {
+				return err
+			}
+		}
+	}
 	cursor := log.name("arrived")
 	version, err := evsMigrationReadVersion(log.store, cursor)
 	if err != nil {
@@ -63,7 +87,12 @@ func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigr
 			return err
 		}
 		next := ref.Version + 1
-		if err := self.reseedMigrationVersion(ctx, log, slots, ref, next); err != nil {
+		if marker != nil && marker.moved {
+			self.priorVersion = next
+		}
+		err := self.reseedMigrationVersion(ctx, log, slots, ref, next)
+		self.priorVersion = 0
+		if err != nil {
 			return err
 		}
 		if err := evsMigrationWriteVersion(log.store, cursor, next); err != nil {
@@ -72,6 +101,85 @@ func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigr
 	}
 	if ref.Chain != throughChain {
 		return fmt.Errorf("%w: the arrival cursor does not reach the source mirror", ErrEvsChainBroken)
+	}
+	if marker != nil {
+		return self.postPriorMigrationMarker(ctx, marker, "verify")
+	}
+	return nil
+}
+
+type evsMigrationPriorMarker struct {
+	raw     []byte
+	version uint64
+	moved   bool
+}
+
+// Reads the exact marker whose head was already checked in the source's sealed replay.
+func (self *evsMigrationLog) priorMarker(through uint64) (*evsMigrationPriorMarker, error) {
+	file, err := self.store.Open(self.name("prior-witness"))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	limit := DefaultEvsFormatSettings().ReseedStatementMaxByteCount
+	raw, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	if limit < len(raw) {
+		return nil, ErrEvsStatementRefused
+	}
+	marker := &evsMigrationPriorMarker{raw: raw, moved: EvsSignedIsMoved(raw)}
+	var chain [sha256.Size]byte
+	if marker.moved {
+		_, boundary, err := parseEvsMoved(raw)
+		if err != nil || boundary.RepoId != self.repoId || boundary.RefId != self.refId || boundary.Auth == nil {
+			return nil, ErrEvsStatementRefused
+		}
+		marker.version, chain = boundary.Version, boundary.Chain
+	} else {
+		statement, err := ParseEvsReseedStatement(raw, limit)
+		if err != nil || statement.RepoId != self.repoId || statement.RefId != self.refId {
+			return nil, ErrEvsStatementRefused
+		}
+		marker.version, chain = statement.Version, statement.Chain
+	}
+	if through < marker.version {
+		return nil, ErrEvsReadStale
+	}
+	at, err := self.chainAt(marker.version)
+	if err != nil {
+		return nil, err
+	}
+	if chain != at {
+		return nil, fmt.Errorf("%w: the prior signed marker names another chain", ErrEvsChainBroken)
+	}
+	return marker, nil
+}
+
+func (self *evsReseedRun) postPriorMigrationMarker(ctx context.Context, marker *evsMigrationPriorMarker, phase string) error {
+	body := &protocol.EvsMigrateRequest{}
+	if marker.moved {
+		body.Moved = marker.raw
+	} else {
+		body.Statement = marker.raw
+	}
+	call := &evsCall{
+		route: "POST /evs/v1/repos/{repo_id}/migrate", method: http.MethodPost,
+		path:   "/evs/v1/repos/" + evsUrlId(self.repo.repoId) + "/migrate?migration=" + evsUrlId(self.migrationId) + "&prior_witness=" + phase,
+		repoId: self.repo.repoId, role: evsScopeAdmin, body: body,
+	}
+	reply := &protocol.EvsPushReply{}
+	if err := self.repo.client.retryRefusingNothing(ctx, func() error {
+		return self.repo.client.http.callMessage(ctx, call, reply)
+	}); err != nil {
+		return err
+	}
+	if reply.GetVersion() != marker.version {
+		return ErrEvsReplyInvalid
 	}
 	return nil
 }

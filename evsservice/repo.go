@@ -160,6 +160,7 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 		return
 	}
 	arrival := read.Object
+	var carriedFloor uint64
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
 		ready, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
 		if !self.answerTransition(request, err) {
@@ -169,7 +170,11 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 			return
 		}
-		if !self.completeOrdinaryArrivalPathMaps(request, arrival) {
+		if !self.completeOrdinaryArrivalReplay(request, arrival) {
+			return
+		}
+		carriedFloor, err = self.wholeMigrationGkmFloor(request, arrival)
+		if !self.answerTransition(request, err) {
 			return
 		}
 	}
@@ -192,7 +197,11 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 			if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && current.Object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE && !sameOpenArrival(current.Object, arrival) {
 				return nil, repoStateRefusal(current.Object)
 			}
-			return decide(current)
+			next, err := decide(current)
+			if next != nil && arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
+				next.MovedGkmFloor = carriedFloor
+			}
+			return next, err
 		})
 	if !self.answerTransition(request, err) {
 		return
@@ -248,7 +257,12 @@ func evsNewestGroupForm(ctx context.Context, cluster sidecar.BlobCluster, repoId
 	if newestKey == "" {
 		return nil, nil, nil
 	}
-	object, err := cluster.Get(ctx, newestKey)
+	return evsReadGroupForm(ctx, cluster, repoId, newestKey, maxByteCount)
+}
+
+// Reads one GroupForm at the holder's own key, for group readiness or historical ladder verification.
+func evsReadGroupForm(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, key string, maxByteCount int64) (*protocol.GroupForm, []byte, error) {
+	object, err := cluster.Get(ctx, key)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
 		return nil, nil, nil
 	}

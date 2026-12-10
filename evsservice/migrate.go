@@ -94,6 +94,20 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 			return
 		}
 	}
+	if values := query["prior_witness"]; len(values) != 0 {
+		marker := body.GetMoved()
+		reseed := migrateReseedRequest(body)
+		if len(marker) == 0 && sidecar.EvsSignedIsReseed(reseed.GetStatement()) {
+			marker, reseed.Statement = reseed.Statement, nil
+		}
+		if len(values) != 1 || !query.Has("migration") || query.Has("prior_version") ||
+			query.Has("map_stage") || proto.Size(reseed) != 0 {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+		self.servePriorMigrationWitness(request, repo, marker, values[0])
+		return
+	}
 	if len(body.GetMoved()) != 0 {
 		reseed := migrateReseedRequest(body)
 		if proto.Size(reseed) != 0 {
@@ -147,7 +161,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 				return
 			}
 		}
-		if (merge || isMap) && !self.registerMergeHead(request, attempt.refId) {
+		if (merge || isMap || attempt.reseed.priorWitness != nil) && !self.registerMergeHead(request, attempt.refId) {
 			attempt.cancel()
 			return
 		}

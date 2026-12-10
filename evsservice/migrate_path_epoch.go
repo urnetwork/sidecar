@@ -19,7 +19,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An arrival's unfinished path maps live outside pmap/. Each ready record names a checked map and the exact source
+// An arrival's path maps and prior witnesses are staged here. A map's ready record names the exact source
 // statement that committed its hash. Ordinary reads and exports never use or list these staging objects.
 const migrationPathMapPrefix = sidecar.EvsMigrationPathMapKeyPrefix
 
@@ -110,7 +110,11 @@ func (self *EvsEngine) stageMigrationPathMapPart(request *EvsRequest) {
 		request.Unavailable(nil)
 		return
 	}
-	pin, refusal := (&reseedAttempt{arrival: arrival}).pin(view, statement.Push)
+	witness, version, ok := self.priorMigrationReplay(request, view, arrival, sidecar.Id(statement.Push.GetRefId()))
+	if !ok {
+		return
+	}
+	pin, refusal := (&reseedAttempt{arrival: arrival, priorWitness: witness, priorVersion: version}).pin(view, statement.Push)
 	if refusal == nil {
 		refusal = checkReseedSignature(&PushView{RepoId: request.RepoId, Statement: statement}, pin)
 	}
@@ -292,7 +296,7 @@ func (self *EvsEngine) prepareMigrationPathMap(attempt *pushAttempt, stage sidec
 		return false
 	}
 	root := migrationPathMapRoot(attempt.repoId, reseed.arrival)
-	moved := sidecar.EvsRepoMergeArrival(reseed.arrival.GetState())
+	moved := reseed.movedAuthorization()
 	checked, err := readMigrationPathMap(request.Ctx, attempt.cluster, root, attempt.statement, stage, view, moved)
 	switch {
 	case errors.Is(err, sidecar.ErrBlobNotFound), errors.Is(err, errMigrationPathMapInvalid):
@@ -476,7 +480,15 @@ func (self *EvsEngine) completeFencedMigrationPathMap(request *EvsRequest, view 
 			return errMigrationPathMapInvalid
 		}
 	}
-	checked, err := readMigrationPathMap(ctx, cluster, root, statement, stage, view, sidecar.EvsRepoMergeArrival(arrival.GetState()))
+	moved := sidecar.EvsRepoMergeArrival(arrival.GetState())
+	if !moved {
+		prior, err := self.readPriorMigrationWitness(request, view, arrival, refId)
+		if err != nil {
+			return err
+		}
+		moved = prior != nil && prior.moved && standing.Version <= prior.version
+	}
+	checked, err := readMigrationPathMap(ctx, cluster, root, statement, stage, view, moved)
 	if err != nil {
 		return err
 	}
@@ -501,13 +513,18 @@ func migrationPathMapClosed(ctx context.Context, cluster sidecar.BlobCluster, re
 	return err == nil, err
 }
 
-// Same-log arrivals do not need EvsMoved. They nonetheless close their map replay before activation: every PATH_EPOCH
-// writer registers its ref before checking this marker in step 5. Fencing the registered heads settles in-flight CASes
-// that observed an open arrival, so only actual committed maps are published before the repo opens to ordinary reads.
-func (self *EvsEngine) completeOrdinaryArrivalPathMaps(request *EvsRequest, arrival *protocol.EvsRepoObject) bool {
+// Whole moves preserve older witnesses and close their witnessed and map replay before activation. Writers handling
+// either register their refs before checking the close in step 5. Fencing settles their in-flight head CASes.
+func (self *EvsEngine) completeOrdinaryArrivalReplay(request *EvsRequest, arrival *protocol.EvsRepoObject) bool {
+	if !self.checkPriorMigrationWitnesses(request, arrival, false) {
+		return false
+	}
 	key := migrationPathMapClosedKey(request.RepoId, arrival)
 	if err := self.recordVerifiedMigrationPathMap(request, request.Cluster, key, []byte{1}); err != nil {
 		return migrationPathMapWriteFailed(request, err)
+	}
+	if !self.checkPriorMigrationWitnesses(request, arrival, true) {
+		return false
 	}
 	prefix := HeadRepoPrefix(request.RepoId)
 	for after := ""; ; {

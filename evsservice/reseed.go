@@ -103,6 +103,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -146,8 +147,10 @@ type reseedAttempt struct {
 	// The unrestored RepoDelete a restorable repo's repo/ names while it takes its history; nil for a live repo.
 	deletion *EvsRepoDeletionFacts
 	// A migration's take row (migrate.go): the repo arriving, and 5c's storage limit kept (owner decision 816).
-	arrival *protocol.EvsRepoObject
-	pathMap *verifiedMigrationPathMap
+	arrival      *protocol.EvsRepoObject
+	pathMap      *verifiedMigrationPathMap
+	priorWitness *migrationPriorWitness
+	priorVersion uint64
 	// Each new segment's object size on the segment cluster, by id, read once per attempt; one seg/ does not hold has
 	// no entry.
 	segments     map[[32]byte]int64
@@ -416,8 +419,8 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 		attempt.recordPayloadBytes = recordPayload
 	}
 
-	// the signature before any store read, at the statement's own auth pin, or under its signer's retained key for a
-	// pin evs no longer retains: a statement nobody the log admitted signed costs evs nothing
+	// Judge the signature at its original pin before loading the push's objects. A replay carrying unjudged source
+	// statements needs its arrival and prior-witness checks before the signature can be judged.
 	attempt.networkId = attempt.tokenNetworkId
 	if self.deps.GateViews == nil {
 		request.Unavailable(nil)
@@ -428,6 +431,13 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 	if answer != EvsAuthAllowed || gateView == nil {
 		request.Unavailable(nil)
 		return nil, false
+	}
+	if arrival != nil {
+		witness, version, ok := self.priorMigrationReplay(request, gateView, arrival, attempt.refId)
+		if !ok {
+			return nil, false
+		}
+		attempt.reseed.priorWitness, attempt.reseed.priorVersion = witness, version
 	}
 	pin, refusal := attempt.reseed.pin(gateView, push)
 	if refusal == nil {
@@ -462,13 +472,19 @@ type reseedPin struct {
 
 // The local authorization state for a replay, or the key and scope rules of an unjudged cross-log arrival.
 func (self *reseedAttempt) pin(newest sidecar.GkmAuthView, push *protocol.EvsPush) (*reseedPin, *EvsCheckRefusal) {
-	if self.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+	if self.movedAuthorization() {
 		if newest == nil {
 			return nil, newEvsCheckRefusal(EvsCheckReasonGateUnknown, "no authorization state")
 		}
 		return &reseedPin{auth: &reseedUnjudgedAuth{GkmAuthView: newest}, newest: newest, unjudged: true, moved: true}, nil
 	}
 	return reseedPinState(newest, push)
+}
+
+// An original authorization pin judged on the other side of a verified migration boundary.
+func (self *reseedAttempt) movedAuthorization() bool {
+	return self.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING ||
+		(self.priorWitness != nil && self.priorVersion <= self.priorWitness.version)
 }
 
 // The state at the statement's own auth pin on evs's chain, which its signature, the refs table and format 2's rules
@@ -566,6 +582,25 @@ func (self *pushAttempt) checkReseed() *EvsCheckRefusal {
 	view.TokenClientId = sidecar.Id(push.GetClientId())
 	view.Rights = reseedSignerRights(pin, self.repoId, signerId, push)
 	view.Receipts = nil
+	if witness := self.reseed.priorWitness; witness != nil {
+		headVersion := view.Head.GetVersion()
+		if headVersion == math.MaxUint64 || headVersion+1 != self.reseed.priorVersion {
+			return newEvsCheckRefusal(EvsCheckReasonBaseStale, "a replay outside its prior witness's stated position")
+		}
+		if self.reseed.priorVersion == witness.version {
+			chain := sidecar.EvsChainStart(self.repoId, self.refId)
+			if headVersion != 0 {
+				base, err := sidecar.EvsChainFromBytes(view.Head.GetChain())
+				if err != nil {
+					return newEvsCheckRefusal(EvsCheckReasonUnchecked, "an invalid prior head chain")
+				}
+				chain = base
+			}
+			if sidecar.EvsChainNext(chain, self.pushId, self.statement.Sha256) != witness.chain {
+				return newEvsCheckRefusal(EvsCheckReasonBaseStale, "a replay that differs from its prior signed boundary")
+			}
+		}
+	}
 	if refusal := self.readReseedSegments(); refusal != nil {
 		return refusal
 	}
@@ -579,7 +614,10 @@ func (self *pushAttempt) checkReseed() *EvsCheckRefusal {
 		self.checkMigrationStorageLimit,
 		// format 2's gate and 5c (reseed_format2.go); a format-1 push passes
 		self.checkReseedFormat2,
-		checkReseedPins,
+		func(view *PushView) *EvsCheckRefusal {
+			prior := self.reseed.priorWitness
+			return checkReseedPins(view, pin.moved || (prior != nil && prior.version == view.Head.GetVersion()))
+		},
 		CheckPathEpoch,
 		// the push route's own 5f and 5g, its window included (QD-815)
 		CheckBase,
@@ -654,10 +692,10 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 		if view.InstanceFormat < repo.GetFormat() {
 			return newEvsCheckRefusal(EvsCheckReasonRepoFormat, fmt.Sprintf("a repo of format %d at an instance of format %d", repo.GetFormat(), view.InstanceFormat))
 		}
-		if repo.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && self.reseed.pathMap != nil {
+		if repo.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && (self.reseed.pathMap != nil || self.reseed.priorWitness != nil) {
 			closed, err := migrationPathMapClosed(self.ctx, self.cluster, self.repoId, arrival)
 			if err != nil || closed {
-				return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "the arrival is closing its path maps")
+				return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "the arrival is closing its witnessed replay")
 			}
 		}
 		return nil
@@ -685,7 +723,7 @@ func sameOpenArrival(repo *protocol.EvsRepoObject, arrival *protocol.EvsRepoObje
 
 // 5d's fence alone: neither pin of the statement lies below the head's, equal versions needing equal chains and
 // commitments. A history's pins never fall, so one replayed in order passes.
-func checkReseedPins(view *PushView) *EvsCheckRefusal {
+func checkReseedPins(view *PushView, waiveAuth bool) *EvsCheckRefusal {
 	if !view.headExists() {
 		return nil
 	}
@@ -694,7 +732,7 @@ func checkReseedPins(view *PushView) *EvsCheckRefusal {
 	pinBelow := func(detail string) *EvsCheckRefusal {
 		return newEvsCheckRefusal(EvsCheckReasonPinBelowHead, detail)
 	}
-	if headAuth := head.GetAuth(); headAuth != nil {
+	if headAuth := head.GetAuth(); headAuth != nil && !waiveAuth {
 		switch {
 		case push.GetAuth().GetVersion() < headAuth.GetVersion():
 			return pinBelow(fmt.Sprintf("auth pin %d below the head's %d", push.GetAuth().GetVersion(), headAuth.GetVersion()))

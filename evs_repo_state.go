@@ -180,8 +180,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		return refuse("format %d after %d", next.GetFormat(), prior.GetFormat())
 	}
 	from, to := prior.GetState(), next.GetState()
-	if prior.GetMovedGkmFloor() != next.GetMovedGkmFloor() && (from != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED ||
-		to != protocol.EvsRepoState_EVS_REPO_ACTIVE || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
+	activation := to == protocol.EvsRepoState_EVS_REPO_ACTIVE &&
+		(from == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED || from == protocol.EvsRepoState_EVS_REPO_ARRIVING)
+	if prior.GetMovedGkmFloor() != next.GetMovedGkmFloor() && (!activation || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
 		return refuse("a change of the moved generation floor")
 	}
 	deletionFields := func() error {

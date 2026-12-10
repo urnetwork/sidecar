@@ -105,6 +105,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -357,8 +358,9 @@ type evsReseedRun struct {
 	// the client reads format 2, so the mirror may hold a format-2 repo
 	format2 bool
 	// a migration's copy: calls go to .../migrate (EvsReseedArgs.MigrationId)
-	migrationId Id
-	mapStage    Id
+	migrationId  Id
+	mapStage     Id
+	priorVersion uint64
 }
 
 // Re-seeds the repo from this device's mirror. See the file header. An error is the mirror's or the context's; what
@@ -461,6 +463,9 @@ func (self *evsReseedRun) post(ctx context.Context, request *protocol.EvsReseedR
 		call.path = "/evs/v1/repos/" + evsUrlId(repo.repoId) + "/migrate?migration=" + evsUrlId(self.migrationId)
 		if self.mapStage != (Id{}) {
 			call.path += "&map_stage=" + evsUrlId(self.mapStage)
+		}
+		if self.priorVersion != 0 {
+			call.path += "&prior_version=" + strconv.FormatUint(self.priorVersion, 10)
 		}
 		call.body = &protocol.EvsMigrateRequest{
 			Statement: request.GetStatement(), Payload: request.GetPayload(), Parts: request.GetParts(),

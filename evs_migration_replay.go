@@ -171,24 +171,22 @@ func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask 
 		verifier.alarmFork(self.repoId, self.refId, &EvsPin{RepoId: self.repoId, RefId: self.refId, Version: version, Chain: chain}, headVersion, headChain)
 		return ErrEvsMirrorHeadLower
 	}
-	if client.MovedBoundary(self.repoId, self.refId) == nil {
-		// A read above the head serves the source's prior EvsMoved without its ordinary statement window.
-		reply, objects, err := client.postRead(ctx, self.repoId, &protocol.EvsReadRequest{
-			RefId: self.refId.Bytes(), PinVersion: math.MaxUint64 - 1, Fresh: true,
-		})
-		if err != nil {
-			return err
-		}
-		objects.close()
-		if !bytes.Equal(reply.head.GetRefId(), self.refId.Bytes()) {
-			return fmt.Errorf("%w: a head of another ref", ErrEvsReplyInvalid)
-		}
-		if reply.head.GetVersion() < headVersion {
-			return ErrEvsReadStale
-		}
-		if reply.head.GetVersion() == headVersion && !bytes.Equal(reply.head.GetChain(), headChain[:]) {
-			return fmt.Errorf("%w: the source changed the chain of its listed head", ErrEvsChainBroken)
-		}
+	// A read above the head serves any previous witness without its ordinary statement window.
+	reply, objects, err := client.postRead(ctx, self.repoId, &protocol.EvsReadRequest{
+		RefId: self.refId.Bytes(), PinVersion: math.MaxUint64 - 1, Fresh: true,
+	})
+	if err != nil {
+		return err
+	}
+	objects.close()
+	if !bytes.Equal(reply.head.GetRefId(), self.refId.Bytes()) {
+		return fmt.Errorf("%w: a head of another ref", ErrEvsReplyInvalid)
+	}
+	if reply.head.GetVersion() < headVersion {
+		return ErrEvsReadStale
+	}
+	if reply.head.GetVersion() == headVersion && !bytes.Equal(reply.head.GetChain(), headChain[:]) {
+		return fmt.Errorf("%w: the source changed the chain of its listed head", ErrEvsChainBroken)
 	}
 	boundary := client.MovedBoundary(self.repoId, self.refId)
 	if boundary != nil && boundary.Version <= version {
@@ -246,7 +244,7 @@ func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask 
 			pushId, _ := IdFromBytes(statement.Push.GetPushId())
 			candidate := EvsChainNext(chain, pushId, statement.Sha256)
 			verified := &EvsVerifiedStatement{Statement: statement, Version: next, Chain: candidate}
-			if err := evsCheckWalkStep(previous, verified, boundary != nil && boundary.Version == version, baseOf); err != nil {
+			if err := evsCheckWalkStep(previous, verified, boundary != nil && version <= boundary.Version, baseOf); err != nil {
 				client.alarm(self.repoId, self.refId, SidecarEvsAlarmVersionRule, "", nil)
 				return err
 			}
@@ -280,6 +278,13 @@ func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask 
 		return ErrEvsReadStale
 	}
 	if err := self.checkPin(verifier, current.pin, version); err != nil {
+		return err
+	}
+	marker := reply.reseed
+	if len(reply.moved) != 0 {
+		marker = reply.moved
+	}
+	if err := aclPrefixWriteStoreFile(self.store, self.name("prior-witness"), marker); err != nil {
 		return err
 	}
 	return self.saveCheckpoint(version, chain)

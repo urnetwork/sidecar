@@ -48,6 +48,12 @@ func evsCheckExactHeadVersion(push *protocol.EvsPush, version uint64) error {
 
 // The rules every walk holds, from the chain at fromVersion on.
 func evsCheckWalkRules(walked []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte) error {
+	return evsCheckWalkRulesMoved(walked, fromVersion, fromChain, nil)
+}
+
+// A signed moved prefix and the first link after it can contain pins from older independent logs. The ref's
+// base chain, kind, owner, generation and path epoch still check throughout the walk.
+func evsCheckWalkRulesMoved(walked []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte, boundary *EvsMovedBoundary) error {
 	chainAt := func(version uint64) ([sha256.Size]byte, bool) {
 		if version == fromVersion {
 			return fromChain, true
@@ -59,7 +65,8 @@ func evsCheckWalkRules(walked []*EvsVerifiedStatement, fromVersion uint64, fromC
 	}
 	var previous *protocol.EvsPush
 	for _, statement := range walked {
-		if err := evsCheckWalkStep(previous, statement, false, chainAt); err != nil {
+		waiveAuth := boundary != nil && statement.Version-1 <= boundary.Version
+		if err := evsCheckWalkStep(previous, statement, waiveAuth, chainAt); err != nil {
 			return err
 		}
 		previous = statement.Statement.Push
@@ -68,7 +75,7 @@ func evsCheckWalkRules(walked []*EvsVerifiedStatement, fromVersion uint64, fromC
 }
 
 // Checks one link using the chain at its signed base and the preceding push, including across a page boundary.
-func evsCheckWalkStep(previous *protocol.EvsPush, statement *EvsVerifiedStatement, movedSeam bool, chainAt func(uint64) ([sha256.Size]byte, bool)) error {
+func evsCheckWalkStep(previous *protocol.EvsPush, statement *EvsVerifiedStatement, waiveAuth bool, chainAt func(uint64) ([sha256.Size]byte, bool)) error {
 	push := statement.Statement.Push
 	version := statement.Version
 	base := push.GetBaseVersion()
@@ -103,8 +110,7 @@ func evsCheckWalkStep(previous *protocol.EvsPush, statement *EvsVerifiedStatemen
 		!bytes.Equal(push.GetOwnerSidecarId(), previous.GetOwnerSidecarId()) {
 		return fmt.Errorf("%w: a ref whose kind, mode or owner changed", ErrEvsChainBroken)
 	}
-	if movedSeam {
-		// The authorization pins on either side belong to different logs.
+	if waiveAuth {
 		previous = &protocol.EvsPush{
 			Auth: push.GetAuth(), Generation: previous.GetGeneration(), GroupId: previous.GetGroupId(),
 			GenerationCommitment: previous.GetGenerationCommitment(), PathEpoch: previous.GetPathEpoch(),

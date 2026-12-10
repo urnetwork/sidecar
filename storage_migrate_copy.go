@@ -108,7 +108,12 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	if len(synced.LowerRefIds) != 0 {
 		return 0, fmt.Errorf("%w: ref %s no longer reaches its verified mirror", ErrStorageMigrateCopy, synced.LowerRefIds[0])
 	}
-	result, err := self.destination.Repo(repo.RepoId).reseedMigration(ctx, mirror.Store(), self.migration.MigrationId, final)
+	destination := self.destination.Repo(repo.RepoId)
+	replay := destination.reseedWholeMigration
+	if self.mergeAccess != nil {
+		replay = destination.reseedMigration
+	}
+	result, err := replay(ctx, mirror.Store(), self.migration.MigrationId, final)
 	if !result.Whole() {
 		for _, ref := range result.Refs {
 			if ref.Stopped != nil {

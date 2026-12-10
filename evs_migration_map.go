@@ -157,6 +157,9 @@ func (self *evsReseedRun) uploadMigrationPathMapPart(ctx context.Context, statem
 		"statement":   {base64.RawURLEncoding.EncodeToString(statement.Bytes)},
 		"part_sha256": {hex.EncodeToString(hash.Sum(nil))},
 	}
+	if self.priorVersion != 0 {
+		query.Set("prior_version", strconv.FormatUint(self.priorVersion, 10))
+	}
 	call := &evsCall{
 		route: "POST /evs/v1/repos/{repo_id}/migrate", method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(self.repo.repoId) + "/migrate?" + query.Encode(),

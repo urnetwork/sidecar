@@ -688,7 +688,7 @@ func (self *pushAttempt) buildNextHead(pageOut *EvsPageOut) (*protocol.EvsHead, 
 	next.Chain = nextChain[:]
 	next.PushId = self.pushId.Bytes()
 	next.Auth = push.GetAuth()
-	if self.reseed != nil && self.reseed.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+	if self.reseed != nil && self.reseed.movedAuthorization() {
 		// The original pin stays in the signed statement. The destination's next write starts its own auth fence.
 		next.Auth = nil
 	}

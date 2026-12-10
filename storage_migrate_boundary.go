@@ -33,8 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The default and ceiling for a moved-history log page, with room for the response buffer and decoded statements.
@@ -293,56 +291,6 @@ func (self *EvsVerifier) vouchMovedChain(ctx context.Context, boundary *EvsMoved
 	if chain != chains[through] {
 		self.client.alarm(boundary.RepoId, boundary.RefId, SidecarEvsAlarmTamper, "", nil)
 		return fmt.Errorf("%w: a walk below the EvsMoved that its history does not hold", ErrEvsChainBroken)
-	}
-	return nil
-}
-
-// evsCheckWalkRules over a walk that may cross boundary (see the file header's seam row): the statements at or below
-// it and those above it are each held to the walk's rules among themselves, a push above it based below it still to
-// the chain it names, and across the seam everything but the auth pins, which lie in two logs.
-func evsCheckWalkRulesMoved(walked []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte, boundary *EvsMovedBoundary) error {
-	if boundary == nil || boundary.Version <= fromVersion || uint64(len(walked)) <= boundary.Version-fromVersion {
-		// no boundary, or a walk wholly on one side of it
-		return evsCheckWalkRules(walked, fromVersion, fromChain)
-	}
-	split := int(boundary.Version - fromVersion)
-	below, above := walked[:split], walked[split:]
-	if err := evsCheckWalkRules(below, fromVersion, fromChain); err != nil {
-		return err
-	}
-	if err := evsCheckWalkRules(above, boundary.Version, below[split-1].Chain); err != nil {
-		return err
-	}
-	last, first := below[split-1].Statement.Push, above[0].Statement.Push
-	if first.GetRefMode() != last.GetRefMode() || first.GetRefKind() != last.GetRefKind() ||
-		!bytes.Equal(first.GetOwnerSidecarId(), last.GetOwnerSidecarId()) {
-		return fmt.Errorf("%w: a ref whose kind, mode or owner changed", ErrEvsChainBroken)
-	}
-	// the pins of evsCheckPinsRise, with the auth pin taken as the first's own
-	seam := &protocol.EvsPush{
-		Auth: first.GetAuth(), Generation: last.GetGeneration(), GroupId: last.GetGroupId(),
-		GenerationCommitment: last.GetGenerationCommitment(), PathEpoch: last.GetPathEpoch(),
-	}
-	if err := evsCheckPinsRise(seam, first); err != nil {
-		return err
-	}
-	for _, statement := range above {
-		push := statement.Statement.Push
-		base := push.GetBaseVersion()
-		if base < fromVersion || boundary.Version <= base {
-			// below what this walk holds, or held by the walk above the boundary, which checked it
-			continue
-		}
-		baseChain := fromChain
-		if fromVersion < base {
-			baseChain = walked[base-fromVersion-1].Chain
-		}
-		if base == 0 && len(push.GetBaseChain()) == 0 && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) == 0 {
-			continue
-		}
-		if !bytes.Equal(push.GetBaseChain(), baseChain[:]) {
-			return fmt.Errorf("%w: a push based on a chain the ref never held", ErrEvsChainBroken)
-		}
 	}
 	return nil
 }

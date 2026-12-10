@@ -107,6 +107,11 @@ func (self *EvsEngine) mergeGkmFloor(request *EvsRequest, arrival *protocol.EvsR
 		!bytes.Equal(move.SourceGenesis[:], arrival.GetMigrationSourceGenesis()) {
 		return 0, nil
 	}
+	return self.checkMovedGenerationLadder(request, form)
+}
+
+// Matches one historically authorized GroupForm to its unchanged, complete ladder.
+func (self *EvsEngine) checkMovedGenerationLadder(request *EvsRequest, form *protocol.GroupForm) (uint64, error) {
 	groupId := sidecar.Id(form.GetGroupId())
 	fold := sidecar.NewGkmMovedLadderFold(request.RepoId)
 	for generation := uint64(1); generation != 0 && generation <= form.GetGeneration(); generation++ {
@@ -117,7 +122,7 @@ func (self *EvsEngine) mergeGkmFloor(request *EvsRequest, arrival *protocol.EvsR
 		if err != nil {
 			return 0, err
 		}
-		raw, err := readAllLimited(object, limit)
+		raw, err := readAllLimited(object, self.settings.GenerationRecordMaxByteCount)
 		object.Body.Close()
 		if err != nil {
 			return 0, err
