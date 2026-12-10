@@ -68,7 +68,7 @@ type evacuateRefHeld struct {
 	// records by place, with the kind and id of a container holding each, a pack over a parcel
 	placeKinds     map[string]protocol.EvsContainerKind
 	placeParcelIds map[string]sidecar.Id
-	// log pages a pack holds
+	// Log pages named by a pack's index. The page itself is checked before deleting its direct copy.
 	logPages map[uint64]bool
 }
 
@@ -431,6 +431,11 @@ func (self *evacuateRun) moveRepo(repo *evacuateRepo) error {
 		}
 	}
 
+	packedPages, err = self.checkPackedLogPages(repoId, packedPages)
+	if err != nil {
+		return err
+	}
+
 	// the aged material's size as a container holds it, and its oldest
 	var agedByteCount int64
 	var oldest time.Time
@@ -482,8 +487,9 @@ func (self *evacuateRun) moveRepo(repo *evacuateRepo) error {
 
 	records := append(freshRecords, parcelRecords...)
 	logPages := make([]*ContainerLogPage, 0, len(unpackedPages))
+	newPages := make([]*evacuateLogPage, 0, len(unpackedPages))
 	for _, page := range unpackedPages {
-		pageBytes, err := self.readObject(page.key)
+		stored, err := readStoredLogPage(self.ctx, self.cluster, repoId, page.refId, page.page, self.evacuator.evsSettings.logPageMaxByteCount())
 		if errors.Is(err, sidecar.ErrBlobNotFound) {
 			// packed and deleted since the LIST
 			continue
@@ -491,8 +497,8 @@ func (self *evacuateRun) moveRepo(repo *evacuateRepo) error {
 		if err != nil {
 			return err
 		}
-		logPages = append(logPages, &ContainerLogPage{RefId: page.refId, Page: page.page, Bytes: pageBytes})
-		packedPages = append(packedPages, page)
+		logPages = append(logPages, &ContainerLogPage{RefId: page.refId, Page: page.page, Bytes: stored.Bytes})
+		newPages = append(newPages, page)
 	}
 	if 0 < len(records) || 0 < len(logPages) {
 		container, err := BuildContainer(protocol.EvsContainerKind_EVS_CONTAINER_PACK, records, logPages)
@@ -505,8 +511,12 @@ func (self *evacuateRun) moveRepo(repo *evacuateRepo) error {
 		self.result.PackCount += 1
 		self.result.PackedLogPageCount += len(logPages)
 	}
+	newPages, err = self.checkPackedLogPages(repoId, newPages)
+	if err != nil {
+		return err
+	}
 	// every replaceable parcel's records are now in a pack: this one, or an earlier run's
-	return self.deleteReplaced(repo, replaceable, packedPages)
+	return self.deleteReplaced(repo, replaceable, append(packedPages, newPages...))
 }
 
 // The parcels whose every record a pack already holds.
@@ -613,6 +623,35 @@ func (self *evacuateRun) immutableFault(key string, err error) error {
 		self.alarm("evacuate_immutable_mismatch", key, "%s on cluster %s holds other bytes than evacuation built for it", key, self.clusterId)
 	}
 	return err
+}
+
+// Checks every replacement before any delete. A missing direct copy needs no further work.
+func (self *evacuateRun) checkPackedLogPages(repoId sidecar.Id, pages []*evacuateLogPage) ([]*evacuateLogPage, error) {
+	if len(pages) == 0 {
+		return nil, nil
+	}
+	// Read the current index independently of any entries cached while preparing the pack.
+	locator := NewRecordLocator(self.evacuator.blobs, self.evacuator.locator.settings)
+	checked := make([]*evacuateLogPage, 0, len(pages))
+	maxByteCount := self.evacuator.evsSettings.logPageMaxByteCount()
+	for _, page := range pages {
+		stored, err := readStoredLogPage(self.ctx, self.cluster, repoId, page.refId, page.page, maxByteCount)
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		packed, err := self.evacuator.logPages.readPackedLogPage(self.ctx, locator, self.cluster, repoId, page.refId, page.page)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(stored.Bytes, packed.Bytes) {
+			return nil, fmt.Errorf("%w: packed log page %d differs from its direct copy", ErrEvsLogPageInvalid, page.page)
+		}
+		checked = append(checked, page)
+	}
+	return checked, nil
 }
 
 // Deletes what a pack replaced, after the pack and its entries stand: each parcel's pidx/ entries, then the parcel,

@@ -289,10 +289,20 @@ func ReadLogPage(ctx context.Context, cache *LogPageCache, cluster sidecar.BlobC
 		}
 		return cached, nil
 	}
-	object, err := cluster.Get(ctx, LogPageKey(repoId, refId, page))
+	logPage, err := readStoredLogPage(ctx, cluster, repoId, refId, page, maxByteCount)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
 		return nil, fmt.Errorf("%w: log page %d", ErrEvsRecordEvacuated, page)
 	}
+	if err != nil {
+		return nil, err
+	}
+	cache.Put(cluster.ClusterId(), repoId, refId, logPage)
+	return logPage, nil
+}
+
+// Reads and checks the current direct copy of a log page.
+func readStoredLogPage(ctx context.Context, cluster sidecar.BlobCluster, repoId, refId sidecar.Id, page uint64, maxByteCount int64) (*LogPage, error) {
+	object, err := cluster.Get(ctx, LogPageKey(repoId, refId, page))
 	if err != nil {
 		return nil, err
 	}
@@ -301,12 +311,7 @@ func ReadLogPage(ctx context.Context, cache *LogPageCache, cluster sidecar.BlobC
 	if err != nil {
 		return nil, err
 	}
-	logPage, err := parseLogPage(repoId, refId, page, pageBytes, maxByteCount)
-	if err != nil {
-		return nil, err
-	}
-	cache.Put(cluster.ClusterId(), repoId, refId, logPage)
-	return logPage, nil
+	return parseLogPage(repoId, refId, page, pageBytes, maxByteCount)
 }
 
 // Reads a packed page within the same bound as a page in log/.
