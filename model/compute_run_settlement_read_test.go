@@ -35,11 +35,14 @@ type testRunSettlementSnapshot struct {
 // Each callback receives the snapshot that stood at its start. The test can publish a successor
 // when the operation query closes, or retry after a callback returned a candidate.
 type testRunSettlementReadDb struct {
-	operator.Db
 	t              *testing.T
 	current        testRunSettlementSnapshot
 	afterOperation func()
 	beforeCommit   func() error
+}
+
+func (self *testRunSettlementReadDb) Db(context.Context, func(operator.DbConn) error, ...operator.DbOption) error {
+	return errors.New("settlement read opened a connection outside its transaction")
 }
 
 func (self *testRunSettlementReadDb) Tx(ctx context.Context, callback func(operator.DbTx) error, options ...operator.DbOption) error {
