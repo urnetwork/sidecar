@@ -429,7 +429,8 @@ func TestEvsQueueChecksRevocationsBetweenDeliveredChanges(t *testing.T) {
 		}
 		return nil
 	}
-	if err := client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueFirst) || !errors.Is(err, ErrSidecarActPending) {
+	err := client.DeliverQueue(t.Context())
+	if !errors.Is(err, errEvsQueueFirst) || !errors.Is(err, ErrSidecarActPending) {
 		t.Fatalf("delivery with a new pending revocation: %v", err)
 	}
 	writer.requireCommitted(t, firstId)

@@ -133,6 +133,8 @@ var (
 	ErrEvsQueueInvalid = errors.New("evs: a write queue record that does not read")
 	// A queued change's content that is gone from the cache, or reads as other bytes than were kept.
 	ErrEvsQueueContent = errors.New("evs: a queued change's content is not as it was kept")
+	// A pending revocation stopped delivery, leaving the queued change waiting.
+	errEvsQueueFirst = errors.New("evs: the write queue waits for a revocation to land first")
 )
 
 // The queue's files in the evs component's store.
@@ -331,6 +333,8 @@ type evsQueue struct {
 	wake chan struct{}
 	// one delivery round at a time, across a generation's end and the next one's start
 	deliverLock sync.Mutex
+	// both the file/deposit and git journals run the same pending-statement check
+	revocationLock sync.Mutex
 
 	// a test's kill: called at each of delivery's kill points (evs_queue_deliver.go), its error ending the round there
 	// as a kill would, nothing after it written. Nil in a build's own use.
@@ -356,6 +360,24 @@ func (self *EvsClient) runQueue(ctx context.Context) {
 func (self *EvsClient) DeliverQueue(ctx context.Context) error {
 	if deliver := evsQueueDeliverOnce; deliver != nil {
 		return deliver(ctx, self)
+	}
+	return nil
+}
+
+// The file/deposit and git journals both finish pending revocations before sending a queued change.
+func (self *EvsClient) checkQueuedRevocations(ctx context.Context) error {
+	first := self.args.QueueFirst
+	if first == nil {
+		return nil
+	}
+	queue := self.writeQueue()
+	queue.revocationLock.Lock()
+	defer queue.revocationLock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := first(ctx); err != nil {
+		return fmt.Errorf("%w: %w", errEvsQueueFirst, err)
 	}
 	return nil
 }

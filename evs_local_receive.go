@@ -1108,6 +1108,11 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	if err := evsLocalKilled(evsLocalReceiveKillHook, "queue.send"); err != nil {
 		return err
 	}
+	if self.client.queueApplies() {
+		if err := self.client.checkQueuedRevocations(ctx); err != nil {
+			return err
+		}
+	}
 	result, err := EvsLocalPublish(ctx, &EvsLocalPublishArgs{
 		Mount: self.mount, Repo: self.repo, RefName: refName, Old: record.Tip, New: local, BaseVersion: record.Version,
 		BaseChain: record.Chain, Deleted: record.Deleted, LastTip: record.LastTip, Tainted: record.Tainted, Base: record.Base,

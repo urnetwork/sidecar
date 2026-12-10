@@ -349,6 +349,55 @@ func TestEvsLocalReceiveOwnedRefQueues(t *testing.T) {
 	}
 }
 
+// The test transport carries the remote holder's identity as an evs/store stream would.
+type evsQueuedGitTestHolder struct {
+	http.RoundTripper
+	holderId Id
+}
+
+func (self *evsQueuedGitTestHolder) HintHolderId() Id {
+	return self.holderId
+}
+
+func (self *evsQueuedGitTestHolder) FeedHints(context.Context, *PushHolderLane, func()) (func(), error) {
+	return func() {}, nil
+}
+
+// Git has its own journal. It must post a pending revocation first even when the file queue is empty.
+func TestEvsLocalReceiveQueuesGitBehindPendingRevocation(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	client := publisher.writer.test.client
+	holder := &evsQueuedGitTestHolder{RoundTripper: client.args.Transport, holderId: evsTestId("git store holder")}
+	if err := client.SetStoreEndpoint(StorageEndpoint{
+		Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	owned := string(EvsOwnedRefName(client.args.Identity().SidecarId, "work"))
+	dir := receiver.clone()
+	receiver.commit(dir, map[string]string{"a.txt": "waiting\n"})
+	if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/"+owned); !ok {
+		t.Fatalf("queue the local ref: %s", out)
+	}
+	client.args.QueueFirst = func(context.Context) error { return ErrSidecarActPending }
+	refId := publisher.ref(owned).refId
+	ctx := t.Context()
+	if err := receiver.mount.receiver.publishQueued(ctx, refId); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("git delivery with a pending revocation: %v", err)
+	}
+	if version := receiver.headVersion(owned); version != 0 {
+		t.Fatalf("git pushed before the revocation at version %d", version)
+	}
+	client.args.QueueFirst = func(context.Context) error { return nil }
+	if err := receiver.mount.receiver.publishQueued(ctx, refId); err != nil {
+		t.Fatal(err)
+	}
+	if version := receiver.headVersion(owned); version != 1 {
+		t.Fatalf("git delivery after the revocation: version %d", version)
+	}
+}
+
 // A client's push to an import helper ref is refused before the journal, and its deletion is taken.
 func TestEvsLocalReceiveImportHelperTakesOnlyItsDeletion(t *testing.T) {
 	publisher := newEvsTestPublisher(t)

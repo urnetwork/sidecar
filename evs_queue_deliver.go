@@ -70,8 +70,6 @@ const (
 )
 
 var (
-	// A round stopped before a revocation this device signed landed (QueueFirst).
-	errEvsQueueFirst = errors.New("evs: the write queue waits for a revocation to land first")
 	// A round stopped at an attempt whose outcome the history does not yet show.
 	errEvsQueuePending = errors.New("evs: a queued change's attempt is not yet resolved")
 	// A round stopped at a change still being kept.
@@ -130,10 +128,8 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 			// its enqueue wakes the loop once its content is kept
 			return errEvsQueueFilling
 		}
-		if first := self.client.args.QueueFirst; first != nil {
-			if err := first(ctx); err != nil {
-				return fmt.Errorf("%w: %w", errEvsQueueFirst, err)
-			}
+		if err := self.client.checkQueuedRevocations(ctx); err != nil {
+			return err
 		}
 		if err := self.deliver(ctx, record); err != nil {
 			return err
