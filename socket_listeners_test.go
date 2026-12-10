@@ -108,7 +108,7 @@ func (self *testSocketListenersSource) newListener(t *testing.T) *testSocketList
 	self.records[listener.sidecarId] = &SidecarIdentityRecord{
 		SidecarId:         listener.sidecarId,
 		IdentityPublicKey: listener.identityKey.PublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		Status:            "active",
 		Binding:           binding,
 	}

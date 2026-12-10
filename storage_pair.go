@@ -1820,7 +1820,7 @@ func (self *Sidecar) holdIslandPairingAdmit(ctx context.Context, peerId Id, peer
 		NetworkId:         act.identity.NetworkId.Bytes(),
 		SidecarId:         peerId.Bytes(),
 		IdentityPublicKey: bytes.Clone(peerKey),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          memberId.Bytes(),
 		Capabilities:      uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
 	}); err != nil {
