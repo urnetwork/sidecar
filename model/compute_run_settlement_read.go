@@ -110,8 +110,12 @@ func readComputeRunSettlementBooking(ctx context.Context, tx operator.DbTx, expe
 		return nil, err
 	}
 	charge.Kind = ComputeChargeKind(kind)
-	if charge.Units, err = ParseComputeUnits([]byte(units)); err != nil {
-		return nil, err
+	unitsJSON := []byte(units)
+	if !validComputeRunSettlementUnitsEncoding(unitsJSON) {
+		return nil, fmt.Errorf("%w: invalid booked direct settlement units encoding", ErrComputeOpArgs)
+	}
+	if charge.Units, err = ParseComputeUnits(unitsJSON); err != nil {
+		return nil, fmt.Errorf("%w: invalid booked direct settlement units values", ErrComputeOpArgs)
 	}
 	return charge, nil
 }

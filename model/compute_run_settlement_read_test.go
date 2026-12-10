@@ -28,8 +28,9 @@ type testRunSettlementOperationRow struct {
 }
 
 type testRunSettlementSnapshot struct {
-	operations []testRunSettlementOperationRow
-	bookings   []ComputeCharge
+	operations  []testRunSettlementOperationRow
+	bookings    []ComputeCharge
+	bookedUnits *string
 }
 
 // Each callback receives the snapshot that stood at its start. The test can publish a successor
@@ -102,13 +103,19 @@ func (self *testRunSettlementReadTx) Query(ctx context.Context, sql string, args
 		}
 		for _, charge := range self.snapshot.bookings {
 			if charge.ChargeId == args[0] && charge.NetworkId == args[1] && charge.StartTime.Equal(start) {
-				units, err := charge.Units.Json()
-				if err != nil {
-					return nil, err
+				var units string
+				if self.snapshot.bookedUnits != nil {
+					units = *self.snapshot.bookedUnits
+				} else {
+					data, err := charge.Units.Json()
+					if err != nil {
+						return nil, err
+					}
+					units = string(data)
 				}
 				rows.values = append(rows.values, []any{
 					charge.ChargeId, charge.NetworkId, int16(charge.Kind), charge.SubjectRef, charge.SidecarId,
-					charge.AgentId, charge.MemberId, charge.EnclaveId, charge.CatalogId, charge.Provider, string(units),
+					charge.AgentId, charge.MemberId, charge.EnclaveId, charge.CatalogId, charge.Provider, units,
 					charge.AmountNanoUsd, charge.CostNanoUsd, charge.AbsorbedNanoUsd, charge.OverrunNanoUsd, charge.StartTime,
 					charge.EndTime, charge.SettleTime,
 				})
@@ -255,6 +262,44 @@ func TestComputeRunSettlementReadPreservesNullableOutcome(t *testing.T) {
 		want := computeRunSettlementObservation{kind: test.kind}
 		if got, err := db.read(expected); !errors.Is(err, test.err) || got != want {
 			t.Errorf("%s yielded %+v, %v, want %+v, %v", test.name, got, err, want, test.err)
+		}
+	}
+}
+
+func TestComputeRunSettlementReadRequiresBookedUnitsObject(t *testing.T) {
+	expected, operation, _ := testComputeRunSettlementOperation(t, 0)
+	operation.State = ComputeOpStateApplied
+	operation.Outcome.Units = ComputeUnits{}
+	raw, err := operation.Outcome.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	booked, err := ComputeChargeOf(&operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &testRunSettlementReadDb{t: t, current: testRunSettlementSnapshot{
+		operations: []testRunSettlementOperationRow{{op: operation, raw: new(string(raw))}},
+		bookings:   []ComputeCharge{*booked},
+	}}
+	for _, test := range []struct {
+		units string
+		err   error
+	}{
+		{units: `{}`},
+		{units: `{ "input_tokens": 0 }`},
+		{units: `null`, err: ErrComputeOpArgs},
+		{units: `{"input_tokens":null}`, err: ErrComputeOpArgs},
+		{units: `[]`, err: ErrComputeOpArgs},
+		{units: `{"input_tokens":"0"}`, err: ErrComputeOpArgs},
+	} {
+		db.current.bookedUnits = &test.units
+		want := computeRunSettlementObservation{}
+		if test.err == nil {
+			want.kind = computeRunSettlementObservedCharge
+		}
+		if got, err := db.read(expected); !errors.Is(err, test.err) || got != want {
+			t.Errorf("booked units %q yielded %+v, %v, want %+v, %v", test.units, got, err, want, test.err)
 		}
 	}
 }

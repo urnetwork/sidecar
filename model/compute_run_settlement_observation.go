@@ -155,6 +155,21 @@ func computeRunSettlementObject(data []byte) (map[string]json.RawMessage, bool) 
 	return fields, true
 }
 
+// Checks the raw units object before the typed decoder can give a present null count a zero value.
+// An absent count in a sparse object retains its existing zero default.
+func validComputeRunSettlementUnitsEncoding(data []byte) bool {
+	fields, ok := computeRunSettlementObject(data)
+	if !ok {
+		return false
+	}
+	for _, count := range fields {
+		if bytes.Equal(bytes.TrimSpace(count), []byte("null")) {
+			return false
+		}
+	}
+	return true
+}
+
 // Checks visible canonical JSON keys before the existing outcome decoder, which otherwise accepts
 // case-insensitive field names. The storage read can change key order and whitespace.
 func parseComputeRunSettlementOutcome(data []byte) (*ComputeOpOutcome, error) {
@@ -170,14 +185,8 @@ func parseComputeRunSettlementOutcome(data []byte) (*ComputeOpOutcome, error) {
 			return nil, malformed
 		}
 	}
-	units, ok := computeRunSettlementObject(fields["units"])
-	if !ok {
+	if !validComputeRunSettlementUnitsEncoding(fields["units"]) {
 		return nil, malformed
-	}
-	for _, count := range units {
-		if bytes.Equal(bytes.TrimSpace(count), []byte("null")) {
-			return nil, malformed
-		}
 	}
 	outcome, err := ParseComputeOpOutcome(data)
 	if err != nil {
