@@ -984,7 +984,7 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	if witnessed, err := peer.subprotocol.HeadCheckNow(t.Context(), Id(pageSide.clientId)); err == nil || witnessed {
 		t.Errorf("a page with no state answered: witnessed %t", witnessed)
 	}
-	if at := witness.witnessedAt(); !at.IsZero() {
+	if at := witness.WitnessedAt(); !at.IsZero() {
 		t.Errorf("a page with no state was witnessed at %s", at)
 	}
 
@@ -999,9 +999,9 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	}
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), testPageTimeout)
 	defer cancelWait()
-	for witness.witnessedAt().IsZero() {
+	for witness.WitnessedAt().IsZero() {
 		_, changed := transport.exchangeCount.Get()
-		if !witness.witnessedAt().IsZero() {
+		if !witness.WitnessedAt().IsZero() {
 			break
 		}
 		select {
@@ -1059,7 +1059,7 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 		fork:      func() *HeadFork { return nil },
 	}
 	witness := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
-	if _, err := witness.stopState(&SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}); err != nil {
+	if _, err := witness.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}}, StorageStoreRef{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := running.headSealAllowed(groupId); err != nil {
@@ -1085,13 +1085,13 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	}
 	held := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
 	defer held.close()
-	if _, err := held.stopState(&SidecarIdentity{NetworkId: otherEnrollment.networkId, SidecarId: otherEnrollment.sidecarId}); err != nil {
+	if _, err := held.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: otherEnrollment.networkId, SidecarId: otherEnrollment.sidecarId}}, StorageStoreRef{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := running.headSealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 		t.Errorf("a fork held from before: %v", err)
 	}
-	if _, err := witness.stopState(&SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}); !errors.Is(err, ErrSidecarClosed) {
+	if _, err := witness.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}}, StorageStoreRef{}); !errors.Is(err, ErrSidecarClosed) {
 		t.Errorf("a closed witness: %v", err)
 	}
 }
