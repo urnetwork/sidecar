@@ -251,16 +251,20 @@ func (self *Sidecar) currentStoreRef() StorageStoreRef {
 
 // The store this device's clients use (InUse, D-EVS-80), after re-reading Current.
 func (self *Sidecar) CurrentStore() *StorageStoreHandle {
-	return self.StoreHandle(self.RefreshCurrentStore())
+	ref, err := self.refreshCurrentStore()
+	if err != nil {
+		return unreachableStoreHandle(ref, err)
+	}
+	return self.StoreHandle(ref)
 }
 
 // The refs Current and InUse, after re-reading Current.
 func (self *Sidecar) StorageStoreRefs() (current StorageStoreRef, inUse StorageStoreRef) {
-	inUse = self.RefreshCurrentStore()
+	self.RefreshCurrentStore()
 	tracker := self.storeTracker()
 	tracker.stateLock.Lock()
 	defer tracker.stateLock.Unlock()
-	return tracker.current.clone(), inUse
+	return tracker.current.clone(), tracker.inUse.clone()
 }
 
 // Whether the mode is known: api answered the limits, or storage.state kept the last answer's mode. Until then
@@ -278,11 +282,20 @@ func (self *Sidecar) storageModeKnown() bool {
 // first known mode, and a new name, mode or Genesis of the same holder. Called at each CurrentStore, and by whatever
 // changes the mode.
 func (self *Sidecar) RefreshCurrentStore() StorageStoreRef {
+	ref, err := self.refreshCurrentStore()
+	if err != nil {
+		self.log.Warningf("[storage]the store selection was not kept: %s", err)
+	}
+	return ref
+}
+
+// Reads Current and returns a durable selection error before a client opens a store.
+func (self *Sidecar) refreshCurrentStore() (StorageStoreRef, error) {
 	// known is read first: an answer that lands between the two reads leaves InUse provisional one refresh longer
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	inUse, _ := self.storeTracker().move(&current, nil, storageSwitchRefresh, known)
-	return inUse
+	inUse, _, err := self.storeTracker().move(&current, nil, storageSwitchRefresh, known)
+	return inUse, err
 }
 
 // Opens a move: InUse stays where it is until CompleteStoreMove, whatever Current becomes (D-EVS-80). A person's
@@ -298,7 +311,10 @@ func (self *Sidecar) BeginStoreMove() {
 func (self *Sidecar) CompleteStoreMove() StorageStoreRef {
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	inUse, _ := self.storeTracker().move(&current, nil, storageSwitchComplete, known)
+	inUse, _, err := self.storeTracker().move(&current, nil, storageSwitchComplete, known)
+	if err != nil {
+		self.log.Warningf("[storage]the completed move was not kept: %s", err)
+	}
 	return inUse
 }
 
@@ -309,7 +325,10 @@ func (self *Sidecar) CompleteStoreMove() StorageStoreRef {
 func (self *Sidecar) SetCurrentStoreGenesis(genesisSha256 []byte) StorageStoreRef {
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	inUse, _ := self.storeTracker().move(&current, genesisSha256, storageSwitchGenesis, known)
+	inUse, _, err := self.storeTracker().move(&current, genesisSha256, storageSwitchGenesis, known)
+	if err != nil {
+		self.log.Warningf("[storage]the store Genesis was not kept: %s", err)
+	}
 	return inUse
 }
 
@@ -380,7 +399,7 @@ func (self *storageStoreTracker) update(current *StorageStoreRef, genesisSha256 
 	if complete {
 		reason = storageSwitchComplete
 	}
-	inUse, _ := self.move(current, genesisSha256, reason, true)
+	inUse, _, _ := self.move(current, genesisSha256, reason, true)
 	return inUse
 }
 
@@ -388,48 +407,79 @@ func (self *storageStoreTracker) update(current *StorageStoreRef, genesisSha256 
 // (storage_current_switch.go's rules): tells the listeners where InUse changed, closes the remote stores InUse no
 // longer names, and answers InUse with whether it is Current now. An open move refuses a named switch without
 // updating either ref. current is Current as currentStoreRef read it, under the Genesis kept so far. known is whether
-// the mode Current was read from is known (storageModeKnown).
-func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool) {
+// the mode Current was read from is known (storageModeKnown). A confirmed selection is kept durably before it takes
+// effect. On a restart the last use and the latest known network destination can differ.
+func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool, error) {
 	self.notifyLock.Lock()
 	defer self.notifyLock.Unlock()
 	self.stateLock.Lock()
 	if reason == storageSwitchNamed && self.moving {
 		inUse := self.inUse.clone()
 		self.stateLock.Unlock()
-		return inUse, false
+		return inUse, false, nil
 	}
-	self.current = current.clone()
+	sidecar := self.sidecar.Value()
+	initialized, previous, wasProvisional := self.initialized, self.inUse, self.provisional
+	nextCurrent := current.clone()
+	nextGenesis := self.genesisSha256
+	if !initialized && sidecar != nil {
+		record, err := sidecar.storageStateRecord()
+		if err != nil && !errors.Is(err, errStorageStateNoNetwork) {
+			self.stateLock.Unlock()
+			return previous.clone(), false, err
+		}
+		if record != nil && record.StoreInUse != nil {
+			initialized = true
+			previous = StorageStoreRef(*record.StoreInUse)
+			if storageSameStore(previous, nextCurrent) {
+				nextGenesis = bytes.Clone(previous.GenesisSha256)
+				nextCurrent.GenesisSha256 = nextGenesis
+			}
+		}
+	}
 	// the Genesis the follower read is the store in use's: Current's only where Current names that store
 	inUseAlone := false
 	if reason == storageSwitchGenesis {
 		reason = storageSwitchRefresh
-		inUseAlone = self.initialized && !storageSameStore(self.inUse, self.current)
+		inUseAlone = initialized && !storageSameStore(previous, nextCurrent)
 	}
 	if genesisSha256 != nil && !inUseAlone {
-		self.genesisSha256 = bytes.Clone(genesisSha256)
-		self.current.GenesisSha256 = bytes.Clone(genesisSha256)
+		nextGenesis = bytes.Clone(genesisSha256)
+		nextCurrent.GenesisSha256 = nextGenesis
 	}
-	if reason == storageSwitchComplete {
-		self.moving = false
-	}
-	changed := false
+	moving := self.moving && reason != storageSwitchComplete
+	inUse, provisional := previous, wasProvisional
 	switch {
-	case !self.initialized:
-		self.initialized = true
-		self.inUse = self.current.clone()
-		self.provisional = !known
-	case self.inUse.Equal(self.current):
-		self.provisional = self.provisional && !known
-	case storageSwitchAllowed(self.inUse, self.current, reason, self.moving, self.provisional):
-		self.inUse = self.current.clone()
-		self.provisional = !known
-		changed = true
-	case inUseAlone && genesisSha256 != nil && !bytes.Equal(self.inUse.GenesisSha256, genesisSha256):
-		// the store in use under the Genesis its log gave: a new store to its listeners, and no move to Current
-		self.inUse.GenesisSha256 = bytes.Clone(genesisSha256)
-		changed = true
+	case !initialized:
+		inUse, provisional = nextCurrent, !known
+	case previous.Equal(nextCurrent):
+		provisional = wasProvisional && !known
+	case storageSwitchAllowed(previous, nextCurrent, reason, moving, wasProvisional):
+		inUse, provisional = nextCurrent, !known
+	case inUseAlone && genesisSha256 != nil:
+		// The follower read the store in use's own Genesis while Current already named another store.
+		inUse.GenesisSha256 = bytes.Clone(genesisSha256)
 	}
-	inUse := self.inUse.clone()
+	changed := initialized && !inUse.Equal(previous)
+	if sidecar != nil && !provisional && (changed || !initialized || wasProvisional) {
+		kept := storageStateStoreRef(inUse)
+		if kept.valid() {
+			err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+				record.StoreInUse = &kept
+			})
+			if err != nil && !errors.Is(err, errStorageStateNoNetwork) {
+				self.stateLock.Unlock()
+				return previous.clone(), false, err
+			}
+		}
+	}
+	self.initialized = true
+	self.current = nextCurrent
+	self.inUse = inUse.clone()
+	self.genesisSha256 = nextGenesis
+	self.moving = moving
+	self.provisional = provisional
+	inUse = self.inUse.clone()
 	atCurrent := self.inUse.Equal(self.current)
 	listeners := make([]storeListenerEntry, len(self.listeners))
 	copy(listeners, self.listeners)
@@ -447,7 +497,7 @@ func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []
 	}
 	self.stateLock.Unlock()
 	if changed {
-		if sidecar := self.sidecar.Value(); sidecar != nil {
+		if sidecar != nil {
 			handle := sidecar.StoreHandle(inUse)
 			for _, entry := range listeners {
 				entry.listener(handle)
@@ -458,7 +508,7 @@ func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []
 			remote.close()
 		}
 	}
-	return inUse, atCurrent
+	return inUse, atCurrent, nil
 }
 
 var (

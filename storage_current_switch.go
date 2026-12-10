@@ -29,8 +29,7 @@
 // local_store_moved names the device that took the store, which is not the island Current names for them, so
 // FollowStoreMoved refuses it and their switch is the removal's own completion (storage-moves).
 //
-// InUse is kept in memory: a device that restarts reads Current, since §5.9's storage.state records the last mode
-// alone.
+// storage.state keeps the last selected InUse separately from the network's latest mode and holder.
 package sidecar
 
 import (
@@ -158,7 +157,10 @@ func (self *Sidecar) FollowStoreMoved(claim StorageMoveClaim) (StorageStoreRef, 
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
 	tracker := self.storeTracker()
-	inUse, _ := tracker.move(&current, nil, storageSwitchRefresh, known)
+	inUse, _, err := tracker.move(&current, nil, storageSwitchRefresh, known)
+	if err != nil {
+		return inUse, err
+	}
 	if !known || storageSameStore(inUse, current) {
 		return inUse, fmt.Errorf("%w: the store in use is the one they name", ErrStorageMoveUnnamed)
 	}
@@ -184,7 +186,10 @@ func (self *Sidecar) FollowStoreMoved(claim StorageMoveClaim) (StorageStoreRef, 
 			return inUse, fmt.Errorf("%w: the answer names another holder", ErrStorageMoveUnnamed)
 		}
 	}
-	inUse, atCurrent := tracker.move(&current, nil, storageSwitchNamed, known)
+	inUse, atCurrent, err := tracker.move(&current, nil, storageSwitchNamed, known)
+	if err != nil {
+		return inUse, err
+	}
 	if !atCurrent {
 		return inUse, ErrStorageMoveOpen
 	}
@@ -206,10 +211,16 @@ func (self *Sidecar) completeStoreJoin(genesisSha256 []byte, holderId *Id) (Stor
 	tracker := self.storeTracker()
 	if len(genesisSha256) != sha256.Size || !known || current.Mode != StorageModeNetwork || current.HolderId == nil ||
 		(holderId != nil && *holderId != *current.HolderId) {
-		inUse, _ := tracker.move(&current, nil, storageSwitchRefresh, known)
+		inUse, _, err := tracker.move(&current, nil, storageSwitchRefresh, known)
+		if err != nil {
+			return inUse, err
+		}
 		return inUse, fmt.Errorf("%w: a join needs the designated network store and its Genesis", ErrStorageMoveUnnamed)
 	}
-	inUse, atCurrent := tracker.move(&current, genesisSha256, storageSwitchNamed, known)
+	inUse, atCurrent, err := tracker.move(&current, genesisSha256, storageSwitchNamed, known)
+	if err != nil {
+		return inUse, err
+	}
 	if !atCurrent {
 		return inUse, ErrStorageMoveOpen
 	}

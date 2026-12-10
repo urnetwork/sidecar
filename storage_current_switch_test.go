@@ -242,6 +242,41 @@ func TestStorageCurrentSwitchFirstKnownModeReplacesHostedForWantOfAnAnswer(t *te
 	}
 }
 
+// A quota reply can name the hosted destination before the migration has moved the device's island.
+func TestStorageCurrentSwitchQuotaKeepsInUseAcrossRestart(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	deviceId := NewId()
+	first := newTestStorageSidecar(t, instance, deviceId)
+	community := newTestSidecarApi(t, answerWith(http.StatusOK, "{\"tier\":\"free\",\"limits\":{}}"))
+	if err := first.refreshStorageLimits(t.Context(), community); err != nil {
+		t.Fatal(err)
+	}
+	original := first.SetCurrentStoreGenesis(storageCurrentTestGenesis("island before the upgrade"))
+	if !storageCurrentTestIs(original, StorageModeIsland, &deviceId) {
+		t.Fatalf("initial store: %+v", original)
+	}
+	first.BeginStoreMove()
+	paid := newTestSidecarApi(t, answerWith(http.StatusOK, "{\"tier\":\"pro\",\"limits\":{}}"))
+	if err := first.refreshStorageLimits(t.Context(), paid); err != nil {
+		t.Fatal(err)
+	}
+	if current, inUse := first.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !inUse.Equal(original) {
+		t.Fatalf("after tier change: Current %+v, InUse %+v", current, inUse)
+	}
+
+	restarted := newTestStorageSidecar(t, instance, deviceId)
+	if current, inUse := restarted.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !inUse.Equal(original) {
+		t.Fatalf("offline restart before completion: Current %+v, InUse %+v", current, inUse)
+	}
+	if completed := restarted.CompleteStoreMove(); !storageCurrentTestIs(completed, StorageModeHosted, nil) {
+		t.Fatalf("completed store: %+v", completed)
+	}
+	reopened := newTestStorageSidecar(t, instance, deviceId)
+	if current, inUse := reopened.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !current.Equal(inUse) {
+		t.Fatalf("offline restart after completion: Current %+v, InUse %+v", current, inUse)
+	}
+}
+
 func TestStorageCurrentSwitchJoinMovesInUseToTheDesignatedStore(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
