@@ -321,12 +321,13 @@ func (self *pageWitnessSources) HeadCheckPeer(sidecarId Id) HeadCheckPeer {
 
 // How state holds a sidecar: nothing for one it never admitted, which counts for nothing; a paired device of another
 // island, its row carrying capability bit 5, as of another current store, whose log its auth pin names (D-PROTO-26).
+// The verified row establishes the admission. Hello checks the peer's key against that admission before any exchange.
 func pageWitnessPeer(state *ConfigState, sidecarId Id) HeadCheckPeer {
 	if state == nil {
 		return HeadCheckPeer{}
 	}
 	row := state.SidecarRow(sidecarId)
-	if row == nil || len(state.IdentityKey(sidecarId)) == 0 {
+	if row == nil {
 		return HeadCheckPeer{}
 	}
 	return HeadCheckPeer{
@@ -341,14 +342,12 @@ func pageWitnessPeer(state *ConfigState, sidecarId Id) HeadCheckPeer {
 // The member a sidecar answers to: the member a device is of, or the sponsor of a tagged one. False for one whose
 // member the state does not name.
 func pageWitnessMember(state *ConfigState, sidecarId Id) (Id, bool) {
-	admission := state.Sidecar(sidecarId)
-	if admission == nil {
-		return Id{}, false
-	}
-	if 0 < len(admission.TagIds) {
+	row := state.SidecarRow(sidecarId)
+	if 0 < len(row.GetTagIds()) {
 		return state.Sponsor(sidecarId)
 	}
-	return admission.MemberId, admission.MemberId != (Id{})
+	memberId, known := configRowMember(row)
+	return memberId, known && memberId != (Id{})
 }
 
 // The sidecars a round may pick, in id order: every other one state admits and has not revoked, each with whether it

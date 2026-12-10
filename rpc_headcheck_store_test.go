@@ -431,6 +431,44 @@ func TestHeadCheckPageWitnessHoldsAPairedDeviceAsAnotherStore(t *testing.T) {
 	}
 }
 
+// A verified admission still counts in HeadCheck when its signing key is absent from memory and disk.
+func TestHeadCheckStoreWitnessUsesAdmissionWithColdSigningKey(t *testing.T) {
+	net := newTestConfigNet(t)
+	peer := net.device("head check cold key", net.ownerMemberId)
+	net.admitDevice(net.owner, peer, 0)
+	state := net.log.State()
+	cold := &ConfigState{
+		genesis:  state.genesis,
+		n:        state.n,
+		chain:    state.chain,
+		timeMs:   state.timeMs,
+		base:     state.base,
+		members:  state.members,
+		sidecars: map[Id]*bridge.SidecarRow{},
+		aclRows:  state.aclRows,
+	}
+	for _, row := range state.Rows().Sidecars {
+		cold.sidecars[Id(row.GetSidecarId())] = row
+	}
+	row := cold.SidecarRow(peer.sidecarId).ProtoReflect()
+	// The older row format stores the key inline. Simulate a cold lookup on that base as well.
+	if inlineKey := row.Descriptor().Fields().ByName("identity_public_key"); inlineKey != nil {
+		row.Clear(inlineKey)
+	}
+	if len(cold.IdentityKey(peer.sidecarId)) != 0 {
+		t.Fatal("the fixture unexpectedly has the signing key")
+	}
+	if peerState := pageWitnessPeer(cold, peer.sidecarId); !headCheckStanding(peerState) || peerState.OtherStore {
+		t.Fatalf("a same-store admission did not stand with a cold signing key: %+v", peerState)
+	}
+	candidates := pageWitnessCandidates(cold, net.owner.sidecarId)
+	if !slices.ContainsFunc(candidates, func(candidate HeadCheckCandidate) bool {
+		return candidate.SidecarId == peer.sidecarId && candidate.Own
+	}) {
+		t.Fatalf("a verified member device was absent from the round: %+v", candidates)
+	}
+}
+
 // The selected store can change before its follower reopens. A transport can only see the client for its own log.
 func TestHeadCheckStoreFollowerMustBeCurrent(t *testing.T) {
 	running := &Sidecar{}

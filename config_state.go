@@ -358,6 +358,11 @@ func (self *ConfigState) SidecarRow(sidecarId Id) *bridge.SidecarRow {
 // AclAuthView's admission of a sidecar: its row and what the row says it names. Nil when the state never admitted
 // it, or holds a row whose member or tag ids are malformed, which a base refuses to carry.
 func (self *ConfigState) Sidecar(sidecarId Id) *AclSidecar {
+	return self.sidecarAdmission(sidecarId)
+}
+
+// Reads the admission and its subject fields from the verified row.
+func (self *ConfigState) sidecarAdmission(sidecarId Id) *AclSidecar {
 	row := self.sidecars[sidecarId]
 	if row == nil {
 		return nil
