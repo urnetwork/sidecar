@@ -1,22 +1,16 @@
 //go:build !ios_extension && !sidecar_http
 
-// The release's copy of the compute policy (DESIGN-COMPUTE §5.4's Distribution): each `ur` release carries the policy
-// current at its build, embedded from attest_policy_release/, which ATTEST-M12-02's publish step writes before a
-// release. A source build holds no copy there, only its README. The copy is verified as any policy is, under this
-// build's pins, and a device never takes a policy older than it (ComputePolicyStore).
+// Each `ur` release carries the compute policy current at its build (DESIGN-COMPUTE §5.4). The build's pin embeds
+// the matching policy and signature from attest_policy_release/ after the publish step writes them. A source build
+// without a published copy starts with no policy. The device verifies the copy under this build's pins and uses it
+// as a lower bound for future policies (ComputePolicyStore).
 
 package sidecar
 
 import (
-	"embed"
 	"errors"
 	"io/fs"
 )
-
-// attest_policy_release/ as the build found it.
-//
-//go:embed attest_policy_release
-var computePolicyReleaseFiles embed.FS
 
 // The directory the copy is embedded from.
 const computePolicyReleaseDirectory = "attest_policy_release"
