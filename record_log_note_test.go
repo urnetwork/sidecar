@@ -13,8 +13,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -139,9 +139,9 @@ func TestRecordLogKeyHalvesAndIdsAreSection10_2s(t *testing.T) {
 }
 
 // A note carries the log key's two lines, the Ed25519 half's first: each under the origin and its half's key id, the
-// ML-DSA-44 one a cosignature at the time given, over "cosignature/v1", that time and the body, and both verify.
+// ML-DSA-44 one a cosignature over the C2SP binary checkpoint message at the given time, and both verify.
 func TestRecordLogNoteCarriesBothHalves(t *testing.T) {
-	origin := sidecar.RecordLogOrigin(sidecar.NewId())
+	origin := "example.com/log"
 	key, ed25519Key, mlDsaKey := testRecordLogKey(t, "both", origin)
 	root := sha256.Sum256([]byte("a root"))
 	note, err := sidecar.SignRecordLogNote(origin, 7, root, key, 1762387200)
@@ -165,9 +165,15 @@ func TestRecordLogNoteCarriesBothHalves(t *testing.T) {
 	if !ed25519.Verify(key.Ed25519PublicKey(), parsed.Body, first.Signature) {
 		t.Fatal("the Ed25519 line does not sign the body")
 	}
-	// the bytes type 0x06 signs, as this build reads c2sp.org/tlog-cosignature: type 0x04's message
+	// C2SP's CosignedSubtree for example.com/log, seconds 1762387200, and the range [0, 7).
+	signed, err := hex.DecodeString("737562747265652f76310a00" +
+		"0f6578616d706c652e636f6d2f6c6f6700000000690be500" +
+		"0f6578616d706c652e636f6d2f6c6f6700000000000000000000000000000007" +
+		"50b312f5cbc716759f5620d73a7cc11415707349f41b0ce0b7cf7b7807ec31da")
+	if err != nil {
+		t.Fatal(err)
+	}
 	timeSeconds := binary.BigEndian.Uint64(second.Signature[:8])
-	signed := append([]byte("cosignature/v1\ntime "+strconv.FormatUint(timeSeconds, 10)+"\n"), parsed.Body...)
 	publicKey, err := mldsa.NewPublicKey(mldsa.MLDSA44(), key.MlDsa44PublicKey())
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +347,22 @@ func TestRecordLogWitnessMlDsa44CosignatureVerifies(t *testing.T) {
 	}
 	if _, err := vkey.Verify(sidecar.RecordLogNoteBody(origin, 6, parsed.Root), signatures[0]); !errors.Is(err, sidecar.ErrRecordLogNote) {
 		t.Fatalf("a cosignature over another note: %v", err)
+	}
+	noncanonicalBody := bytes.Replace(parsed.Body, []byte("=\n"), []byte("=\r\n"), 1)
+	if _, err := vkey.Verify(noncanonicalBody, signatures[0]); !errors.Is(err, sidecar.ErrRecordLogNote) {
+		t.Fatalf("a checkpoint with noncanonical base64: %v", err)
+	}
+	otherName, err := sidecar.NewRecordLogVerifierKey("another-auditor", sidecar.RecordLogKeyTypeCosignMlDsa44, vkey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongName := *signatures[0]
+	wrongName.Name, wrongName.KeyId = otherName.Name, otherName.KeyId
+	if _, err := otherName.Verify(parsed.Body, &wrongName); !errors.Is(err, sidecar.ErrRecordLogNote) {
+		t.Fatalf("a cosignature under the same key with another name: %v", err)
+	}
+	if _, err := sidecar.RecordLogCosignMlDsa44(parsed.Body, strings.Repeat("a", 256), witnessKey, 1762387260); !errors.Is(err, sidecar.ErrRecordLogNote) {
+		t.Fatalf("a cosignature with a name longer than 255 bytes: %v", err)
 	}
 	withLine, err := sidecar.ParseRecordLogNote(append(bytes.Clone(note), line...))
 	if err != nil {

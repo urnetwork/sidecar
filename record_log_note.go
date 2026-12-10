@@ -11,13 +11,8 @@
 //	            HKDF-SHA256(seed, salt empty, its info, 32 B), as §6.9's double key draws its halves
 //	cosignature type 0x04, Ed25519 over "cosignature/v1" || 0x0A || "time " || seconds || 0x0A || the body, the line's
 //	            signature being the time as 8 big-endian bytes and then the 64-byte signature; type 0x06, ML-DSA-44
-//	            (FIPS 204, the empty context) over the same bytes, the time and then the 2,420-byte signature
+//	            (FIPS 204, empty context) over the binary CosignedSubtree, the time and then the 2,420-byte signature
 //	vkey        name, '+', the key id in hex, '+', base64 of the type byte and the public key
-//
-// RECORD.md section 10.2 names type 0x06 and builds no message of its own, so the bytes 0x06 signs are this file's
-// reading of c2sp.org/tlog-cosignature, which the owner checks against that text (an owner step of decision 821's
-// build plan, .stack/plan/SIGNATURES-821.md section 7): recordLogMlDsa44CosignedBytes is the one place another message
-// would go.
 //
 // Everything here is pure, so the offline verifier needs nothing else, and safe for concurrent use. A log key is no
 // key of decision 821's double form: its halves sign c2sp's formats, never §6.9's Signed, so it signs through
@@ -52,8 +47,11 @@ const (
 	recordLogKeyIdByteCount           = 4
 	recordLogCosignatureHeader        = "cosignature/v1\n"
 	recordLogCosignatureTimePrefix    = "time "
+	recordLogMlDsa44SubtreeHeader     = "subtree/v1\n\x00"
 	recordLogCosignatureTimeByteCount = 8
-	recordLogSignaturePrefix          = "— "
+	// A cosigner name and log origin each take a one-byte length in CosignedSubtree.
+	recordLogKeyNameMaxByteCount = 255
+	recordLogSignaturePrefix     = "— "
 	// c2sp.org/signed-note bounds a note's signature lines
 	recordLogNoteSignatureCount = 100
 	// a note here holds three lines and its signatures, the log key's two about 3.4 KB: far under this
@@ -161,9 +159,9 @@ func recordLogKeyId(name string, keyType byte, publicKey []byte) [recordLogKeyId
 	return [recordLogKeyIdByteCount]byte(hash.Sum(nil)[:recordLogKeyIdByteCount])
 }
 
-// Whether name can be a key's: not empty, no space, no plus and nothing unprintable (c2sp.org/signed-note).
+// Whether name can identify a log or cosigner under the C2SP checkpoint formats.
 func recordLogKeyNameValid(name string) bool {
-	if name == "" || !utf8.ValidString(name) {
+	if name == "" || recordLogKeyNameMaxByteCount < len(name) || !utf8.ValidString(name) {
 		return false
 	}
 	for _, r := range name {
@@ -295,17 +293,9 @@ func ParseRecordLogNote(note []byte) (*RecordLogNote, error) {
 		return nil, fmt.Errorf("%w: no signature block", ErrRecordLogNote)
 	}
 	body := note[:split+1]
-	lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
-	if len(lines) != 3 || lines[0] == "" {
-		return nil, fmt.Errorf("%w: a checkpoint of %d lines", ErrRecordLogNote, len(lines))
-	}
-	size, err := strconv.ParseUint(lines[1], 10, 64)
-	if err != nil || strconv.FormatUint(size, 10) != lines[1] {
-		return nil, fmt.Errorf("%w: a checkpoint's size", ErrRecordLogNote)
-	}
-	root, err := base64.StdEncoding.DecodeString(lines[2])
-	if err != nil || len(root) != sha256.Size {
-		return nil, fmt.Errorf("%w: a checkpoint's root", ErrRecordLogNote)
+	checkpoint, err := parseRecordLogNoteBody(body)
+	if err != nil {
+		return nil, err
 	}
 	signatures, err := ParseRecordLogSignatureLines(note[split+2:])
 	if err != nil {
@@ -314,7 +304,33 @@ func ParseRecordLogNote(note []byte) (*RecordLogNote, error) {
 	if len(signatures) == 0 {
 		return nil, fmt.Errorf("%w: no signature", ErrRecordLogNote)
 	}
-	return &RecordLogNote{Origin: lines[0], Size: size, Root: [sha256.Size]byte(root), Body: bytes.Clone(body), Signatures: signatures}, nil
+	checkpoint.Body = bytes.Clone(body)
+	checkpoint.Signatures = signatures
+	return checkpoint, nil
+}
+
+// Reads the three canonical checkpoint lines used to build an ML-DSA-44 cosignature.
+func parseRecordLogNoteBody(body []byte) (*RecordLogNote, error) {
+	if recordLogNoteByteCount < len(body) {
+		return nil, fmt.Errorf("%w: a checkpoint body of %d bytes", ErrRecordLogNote, len(body))
+	}
+	text, terminated := strings.CutSuffix(string(body), "\n")
+	lines := strings.SplitN(text, "\n", 4)
+	if !terminated || len(lines) != 3 {
+		return nil, fmt.Errorf("%w: a checkpoint's three lines", ErrRecordLogNote)
+	}
+	if !recordLogKeyNameValid(lines[0]) {
+		return nil, fmt.Errorf("%w: a checkpoint's origin", ErrRecordLogNote)
+	}
+	size, err := strconv.ParseUint(lines[1], 10, 64)
+	if err != nil || strconv.FormatUint(size, 10) != lines[1] {
+		return nil, fmt.Errorf("%w: a checkpoint's size", ErrRecordLogNote)
+	}
+	root, err := base64.StdEncoding.DecodeString(lines[2])
+	if err != nil || len(root) != sha256.Size || base64.StdEncoding.EncodeToString(root) != lines[2] {
+		return nil, fmt.Errorf("%w: a checkpoint's root", ErrRecordLogNote)
+	}
+	return &RecordLogNote{Origin: lines[0], Size: size, Root: [sha256.Size]byte(root)}, nil
 }
 
 // Signs a checkpoint with a log key, whose name is the origin: the Ed25519 half's line, then the ML-DSA-44 half's
@@ -329,7 +345,8 @@ func SignRecordLogNote(origin string, size uint64, root [sha256.Size]byte, logKe
 	}
 	body := RecordLogNoteBody(origin, size, root)
 	signature := &RecordLogNoteSignature{Name: origin, KeyId: ed25519Key.KeyId, Signature: ed25519.Sign(logKey.ed25519Key, body)}
-	cosignature, err := recordLogCosignMlDsa44(body, mlDsaKey, logKey.mlDsaKey, timeSeconds)
+	checkpoint := &RecordLogNote{Origin: origin, Size: size, Root: root}
+	cosignature, err := recordLogCosignMlDsa44(checkpoint, mlDsaKey, logKey.mlDsaKey, timeSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -342,15 +359,21 @@ func recordLogCosignedBytes(body []byte, timeSeconds uint64) []byte {
 	return append([]byte(recordLogCosignatureHeader+recordLogCosignatureTimePrefix+strconv.FormatUint(timeSeconds, 10)+"\n"), body...)
 }
 
-// The bytes an ML-DSA-44 cosignature at timeSeconds signs over a checkpoint's body: type 0x06's, which are type
-// 0x04's as this file reads c2sp.org/tlog-cosignature, pending the owner's check of its text.
-func recordLogMlDsa44CosignedBytes(body []byte, timeSeconds uint64) []byte {
-	return recordLogCosignedBytes(body, timeSeconds)
+// The binary CosignedSubtree from c2sp.org/tlog-cosignature. A checkpoint covers the range from zero to its tree size.
+func recordLogMlDsa44CosignedBytes(checkpoint *RecordLogNote, cosignerName string, timeSeconds uint64) []byte {
+	message := append([]byte(recordLogMlDsa44SubtreeHeader), byte(len(cosignerName)))
+	message = append(message, cosignerName...)
+	message = binary.BigEndian.AppendUint64(message, timeSeconds)
+	message = append(message, byte(len(checkpoint.Origin)))
+	message = append(message, checkpoint.Origin...)
+	message = binary.BigEndian.AppendUint64(message, 0)
+	message = binary.BigEndian.AppendUint64(message, checkpoint.Size)
+	return append(message, checkpoint.Root[:]...)
 }
 
-// key's ML-DSA-44 cosignature over a checkpoint's body at timeSeconds, under its verifier key's name and id.
-func recordLogCosignMlDsa44(body []byte, verifierKey *RecordLogVerifierKey, key *mldsa.PrivateKey, timeSeconds uint64) (*RecordLogNoteSignature, error) {
-	signed, err := key.Sign(nil, recordLogMlDsa44CosignedBytes(body, timeSeconds), nil)
+// The ML-DSA-44 cosignature over a checkpoint, under the verifier key's name and id.
+func recordLogCosignMlDsa44(checkpoint *RecordLogNote, verifierKey *RecordLogVerifierKey, key *mldsa.PrivateKey, timeSeconds uint64) (*RecordLogNoteSignature, error) {
+	signed, err := key.Sign(nil, recordLogMlDsa44CosignedBytes(checkpoint, verifierKey.Name, timeSeconds), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +406,11 @@ func RecordLogCosignMlDsa44(body []byte, name string, witnessKey *mldsa.PrivateK
 	if err != nil {
 		return nil, err
 	}
-	signature, err := recordLogCosignMlDsa44(body, key, witnessKey, timeSeconds)
+	checkpoint, err := parseRecordLogNoteBody(body)
+	if err != nil {
+		return nil, err
+	}
+	signature, err := recordLogCosignMlDsa44(checkpoint, key, witnessKey, timeSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -411,8 +438,13 @@ func (self *RecordLogVerifierKey) Verify(body []byte, signature *RecordLogNoteSi
 		}
 	case RecordLogKeyTypeCosignMlDsa44:
 		if self.mlDsaKey != nil && len(signature.Signature) == recordLogCosignatureTimeByteCount+recordLogMlDsa44SignatureByteCount {
+			checkpoint, err := parseRecordLogNoteBody(body)
+			if err != nil {
+				return 0, err
+			}
 			timeSeconds := binary.BigEndian.Uint64(signature.Signature[:recordLogCosignatureTimeByteCount])
-			if mldsa.Verify(self.mlDsaKey, recordLogMlDsa44CosignedBytes(body, timeSeconds), signature.Signature[recordLogCosignatureTimeByteCount:], nil) == nil {
+			message := recordLogMlDsa44CosignedBytes(checkpoint, self.Name, timeSeconds)
+			if mldsa.Verify(self.mlDsaKey, message, signature.Signature[recordLogCosignatureTimeByteCount:], nil) == nil {
 				return timeSeconds, nil
 			}
 		}
