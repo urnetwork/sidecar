@@ -49,34 +49,31 @@ func (self *Sidecar) StorageIslandFirstUse() bool {
 // The handle a first-use bootstrap posts its Genesis and base 1 through, with whether the store is an island. On
 // hosted it is today's (api); on Community it must be this device's own island, peer-authenticated in process, and
 // anything else is refused: a Community Genesis never goes to api.
-func (self *Sidecar) storageBootstrapHandle() (*StorageStoreHandle, bool, error) {
-	handle := self.CurrentStore()
+func (self *Sidecar) storageBootstrapIsIsland(handle *StorageStoreHandle) (bool, error) {
+	if _, active := self.storeTracker().activeSelection(handle.selection, false); !active {
+		return false, ErrStorageMoveUnnamed
+	}
 	ref := handle.Ref()
 	if ref.Mode == StorageModeHosted || ref.Mode == "" {
-		return handle, false, nil
+		if self.StorageMode() != StorageModeHosted {
+			return false, ErrStorageIslandNotOwn
+		}
+		return false, nil
 	}
 	if ref.Mode != StorageModeIsland || !self.StorageIslandFirstUse() {
 		// the network store's Genesis is its holder's, migrated or adopted, never a first use of this device
-		return nil, false, fmt.Errorf("%w: the store is %s", ErrStorageIslandNotOwn, ref.Mode)
+		return false, fmt.Errorf("%w: the store is %s", ErrStorageIslandNotOwn, ref.Mode)
 	}
 	if err := handle.Err(); err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrStorageIslandNotOwn, err)
+		return false, fmt.Errorf("%w: %w", ErrStorageIslandNotOwn, err)
 	}
 	if log := handle.Log(); !log.PeerAuthenticated || log.Token != nil {
-		return nil, false, ErrStorageIslandNotOwn
+		return false, ErrStorageIslandNotOwn
 	}
 	if _, isApi := handle.logClient.(*SidecarApi); isApi {
-		return nil, false, ErrStorageIslandNotOwn
+		return false, ErrStorageIslandNotOwn
 	}
-	return handle, true, nil
-}
-
-// Records an island's Genesis as its store's: the ref names its chain A_0 and the listeners hear the new store.
-func (self *Sidecar) storageIslandGenesisLanded(genesisChain []byte) {
-	if !self.StorageIslandFirstUse() {
-		return
-	}
-	self.SetCurrentStoreGenesis(genesisChain)
+	return true, nil
 }
 
 // D-CORE-25's offer: true where this device is an island's first device (it holds the island), recovery bindings are

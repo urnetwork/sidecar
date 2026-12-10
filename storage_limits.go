@@ -50,6 +50,15 @@ func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
 	self.storage.stateLock.Unlock()
 	mode, holderId, holderName := self.storageModeAndHolder()
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		// Older records have only the last-known store. Keep that selection before replacing the recorded tier.
+		if record.StoreInUse == nil {
+			previous := &storageStateStoreRef{
+				Mode: StorageMode(record.LastMode), HolderId: record.LastHolderId, Name: record.LastHolder,
+			}
+			if previous.valid() {
+				record.StoreInUse = previous
+			}
+		}
 		record.LastMode = string(mode)
 		record.LastHolderId = holderId
 		record.LastHolder = holderName

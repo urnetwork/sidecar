@@ -486,13 +486,17 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 // An upload whose own bytes could not be read, a blob or mirror file failing its seal or a source not its length,
 // ends the call at once with that error (owner decision 814): it is neither evs's answer nor a lost one, which would
 // send the bytes again.
+//
+// A store whose holder is another device that could not be dialed (*EvsHolderOfflineError; storage_current_remote.go)
+// ends the call at once too: nothing was sent, the holder's link redials on its own, and the caller queues the write
+// or shows the holder offline (D-SDK-37), which PushRetryCount tries a second apart would only delay.
 func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() error) error {
 	// the first of the exchange's invalid_scope answers to this call, zero while none came
 	var scopeRefusedAt time.Time
 	for attempt := 0; ; attempt += 1 {
 		err := call()
 		if err == nil || ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) ||
-			errors.Is(err, errEvsRawBodyUnread) {
+			errors.Is(err, errEvsRawBodyUnread) || errors.Is(err, ErrEvsHolderOffline) {
 			return err
 		}
 		if self.settings.PushRetryCount <= attempt {
