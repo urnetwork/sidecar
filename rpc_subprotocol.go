@@ -734,8 +734,8 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	testHookBarrier("rpc.dispatch.after", barrierKey)
 }
 
-// What bounds the body item starts or extends past reassembly's own caps (§6.5's Hello row): a Hello or a
-// HelloResult is held to HelloMaxBodyByteCount, and from a peer with no verified Hello to one partial body of each at
+// What bounds the body item starts or extends (§6.5). A solicited HeadCheckProof uses the proof's wire limit.
+// A Hello or HelloResult is held to HelloMaxBodyByteCount, and from a peer with no verified Hello to one partial body of each at
 // a time, for HelloPartialTimeout from its first chunk. Each source's groups are its own, so no two peers share one.
 // An unchunked envelope needs no bound.
 func (self *Subprotocol) reassemblyBoundOf(item *subprotocolInbound) reassemblyBound {
@@ -752,6 +752,17 @@ func (self *Subprotocol) reassemblyBoundOf(item *subprotocolInbound) reassemblyB
 		if !response {
 			return reassemblyBound{}
 		}
+	case protocol.MessageType_HEAD_CHECK_PROOF:
+		if item.chunkIndex != 0 {
+			return reassemblyBound{}
+		}
+		self.stateLock.Lock()
+		expecting := self.expectingHeadCheckProofWithLock(item)
+		self.stateLock.Unlock()
+		if expecting {
+			return reassemblyBound{maxBodyByteCount: self.settings.headCheckMaxProofBodyByteCount(), headCheckProof: true}
+		}
+		return reassemblyBound{}
 	default:
 		return reassemblyBound{}
 	}
@@ -761,6 +772,15 @@ func (self *Subprotocol) reassemblyBoundOf(item *subprotocolInbound) reassemblyB
 		bound.solitary = true
 	}
 	return bound
+}
+
+func (self *Subprotocol) expectingHeadCheckProofWithLock(item *subprotocolInbound) bool {
+	if !item.hasChunk || protocol.MessageType(item.messageType) != protocol.MessageType_HEAD_CHECK_PROOF ||
+		item.flags&(EnvelopeFlagResponse|EnvelopeFlagError|EnvelopeFlagNoReply) != EnvelopeFlagResponse {
+		return false
+	}
+	pending := self.pendingRequests[rpcPendingKey{peerId: item.sourceId, requestId: item.requestId}]
+	return pending != nil && pending.resultType == protocol.MessageType_HEAD_CHECK_PROOF
 }
 
 // Routes one complete envelope: a response to the response dispatch, a Ping to its Pong, a request to
