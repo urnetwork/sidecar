@@ -908,6 +908,29 @@ func TestComputeDirectUsdTopUpPausesOnAPartialRead(t *testing.T) {
 	world.requireCapacity(world.call(testComputeId("partial-read")), ComputeDirectUsdCapacityPaused, "900")
 }
 
+// A failed payment read pauses new calls even with a fresh balance. A complete read can lift the pause.
+func TestComputeDirectUsdTopUpPausesOnPaymentReadError(t *testing.T) {
+	world := newTestDirectUsdWorld(t, nil)
+	world.readBalance(1500 * testDirectUsdDollar)
+	world.requireAdmitted(testComputeId("before-payment-read-error"))
+
+	world.treasury.failing = true
+	if err := world.job.Run(world.fixture.ctx); !errors.Is(err, errTestDirectUsd) {
+		t.Fatalf("the failed payment read returned %v", err)
+	}
+	if _, pause := world.store.state(); pause == nil || pause.paymentId != (operator.Id{}) {
+		t.Fatalf("the pause for an unreadable transfer history: %+v", pause)
+	}
+	if world.pages(ComputeAlarmDirectUsdBalance) != 1 {
+		t.Fatal("the failed payment read did not page")
+	}
+	world.requireCapacity(world.call(testComputeId("payment-read-error")), ComputeDirectUsdCapacityPaused, "900")
+
+	world.treasury.failing = false
+	world.runJob()
+	world.requireAdmitted(testComputeId("after-payment-read-recovered"))
+}
+
 // The engine's own account names no provider, payment, stop reader or store: every call through the route is refused
 // capacity, reason provider, and the job over the defaults reads nothing.
 func TestComputeDirectUsdEngineAccountRefusesEveryCall(t *testing.T) {

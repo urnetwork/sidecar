@@ -18,7 +18,8 @@
 //	         payout record`), the bank's own approvals bounding a mistake
 //	credit   a recorded transfer the provider has not credited UncreditedPastLead (2 days) past the rail's lead time
 //	         pauses the provider's calls and pages, naming the agreement's notice clause; the pause lifts at the first
-//	         run that finds no such transfer. A credit below what was sent pages, once, at the run after it is marked
+//	         complete read that finds no such transfer. A failed or incomplete payment read also pauses calls. A
+//	         credit below what was sent pages, once, at the run after it is marked
 //	gamma    no gamma is minted or spent for the provider: a gamma payment recorded for it pages, once
 //
 // What stays open (K-108, and the provider's written commitment): the provider is withheld until it commits in
@@ -437,12 +438,12 @@ func (self *ComputeDirectUsdTopUpJob) run(ctx context.Context) (*ComputeDirectUs
 
 	// the transfers first, so a balance that cannot be read still pauses calls a late transfer should
 	payments, err := self.treasury.payments(ctx, self.settings.PaymentReadMaxCount)
-	if err != nil {
-		return fail(err)
+	var late *model.ComputePayment
+	if err == nil {
+		late, err = self.payments(account, int16(code), payments, now, result)
 	}
-	late, err := self.payments(account, int16(code), payments, now, result)
 	if err != nil {
-		// a read that may have left a late transfer out pauses, as one found would
+		// A read that cannot rule out a late transfer pauses calls.
 		if pauseErr := self.store.setPause(ctx, account, &computeDirectUsdPause{since: now}); pauseErr != nil {
 			return fail(errors.Join(err, pauseErr))
 		}
