@@ -182,7 +182,7 @@ func (self *directoryFiles) judgeRepoFile(auth DirectoryAuthView, recordAuth Rec
 		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
 	}
 	key := recordAuth.IdentityKey(signerId)
-	if len(key) == 0 || bridge.VerifySigned(stored.Signed, DirectorySignedPurpose, bridge.SignedType_SIGNED_DIRECTORY_REPO, bridge.SignedKeyAlgEd25519, key) != nil {
+	if len(key) == 0 || bridge.VerifySigned(stored.Signed, DirectorySignedPurpose, bridge.SignedType_SIGNED_DIRECTORY_REPO, bridge.SignedKeyAlgSigning, key) != nil {
 		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
 	}
 	if repoFile.GetSeq() <= self.seqAt(file.Path) {

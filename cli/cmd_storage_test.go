@@ -95,7 +95,8 @@ func TestUrStorageParsesSizes(t *testing.T) {
 	}
 }
 
-// FS-128: ur storage status reads mode island with this device as holder.
+// FS-128: ur storage status reads mode island with this device as holder, under the owner's sentence on where the
+// data lives (owner decision 816's answer 16).
 func TestUrStorageStatusReadsTheIsland(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
 	daemon := startTestStorageDaemon(t, storage)
@@ -104,13 +105,54 @@ func TestUrStorageStatusReadsTheIsland(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	out := stdout.String()
-	if !strings.HasPrefix(out, "Your data lives on this device (desk), an island of its own") ||
+	if !strings.HasPrefix(out, "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.\n"+
+		"On this device (desk).\n") ||
 		!strings.Contains(out, "mode:       island") || !strings.Contains(out, "holder:     this device (desk)") ||
 		!strings.Contains(out, "store:      3 MiB, no cap; disk 100 GiB, 40 GiB free") {
 		t.Errorf("status: %q", out)
 	}
 	if calls := storage.callsOf(sidecar.DaemonMethodStorageStatus); len(calls) != 1 || calls[0].confirmed {
 		t.Errorf("status calls %+v", calls)
+	}
+}
+
+// FS-141's CLI part: ur storage status prints the state Status holds, field for field: the network store's holder
+// by name and its reachability, its bytes and cap, this device's cache and its cap, the queue in the app's words for
+// sync, full in its words for full, and the migrations waiting with their bytes; hosted reads Pro's and Team's line.
+func TestUrStorageStatusPrintsTheState(t *testing.T) {
+	indexerId := sidecar.NewId()
+	network := urStorageStatusLines(&sidecar.DaemonStorageState{
+		Mode: "network", Holder: "nas", HolderId: &indexerId, HolderReachable: false,
+		StoreBytes: 3 << 30, CapBytes: 4 << 30, Full: true, CacheBytes: 512 << 20, CacheCapBytes: 2 << 30,
+		Queued: 12, Migrations: 1, Migration: "pending", MigrationBytes: 5 << 20,
+	})
+	for i, want := range []string{
+		"Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.",
+		"On nas, your store indexer.",
+		"mode:       network",
+		"holder:     nas " + indexerId.String() + ", offline",
+		"store:      3 GiB of a 4 GiB cap",
+		"full:       Storage full on nas: writes that add data are refused until space is freed or the cap is lifted",
+		"cache:      512 MiB of 2 GiB",
+		"queued:     12 changes waiting for nas",
+		"migrations: 1, the newest pending; 5 MiB of local content waits to move",
+	} {
+		if len(network) <= i || network[i] != want {
+			t.Fatalf("line %d: got %q, want %q", i, network, want)
+		}
+	}
+	if len(network) != 9 {
+		t.Errorf("network: %q", network)
+	}
+	// this device as the store indexer, its cache not shown
+	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
+	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {
+		t.Errorf("this device's network store: %q", this)
+	}
+	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
+	if len(hosted) != 2 || hosted[0] != "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
+		hosted[1] != "mode:       hosted" {
+		t.Errorf("hosted: %q", hosted)
 	}
 }
 

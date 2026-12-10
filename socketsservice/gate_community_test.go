@@ -6,7 +6,6 @@ package socketsservice_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/socketsservice"
 )
 
@@ -120,10 +120,8 @@ func TestGateCommunityClaimSignatureIsTheDialers(t *testing.T) {
 	process := world.newProcess(nil)
 	community := world.newSidecar(testSocketId())
 	process.gate.SetCommunity(community.networkId, true)
-	_, unrelated, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// a claim is signed by an identity key, through the signing seam: this one no sidecar of the world holds
+	unrelated := sidecartest.TestSigningKey("an unrelated identity key")
 	nameToken := testSocketTokenPath(t, 1)
 	registration := community.blindedRegistration(t, nameToken)
 	registration.Claim = testSocketSignClaim(t, unrelated, &protocol.SocketRegistrationClaim{

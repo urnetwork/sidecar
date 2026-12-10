@@ -493,7 +493,8 @@ func TestAlarmRevokeAnswerRunsRevokeDevice(t *testing.T) {
 	ctx := context.Background()
 	byAdmin := NewId()
 	world.admit(byAdmin, world.memberId, world.n+1)
-	world.editRow(byAdmin, func(row *bridge.SidecarRow) { row.IdentityPublicKey = bytes.Repeat([]byte{7}, 32) })
+	world.editRow(byAdmin, func(row *bridge.SidecarRow) { row.IdentityKeySha256 = testSigningKeyHash(bytes.Repeat([]byte{7}, 32)) })
+	world.authority.edit(func() { world.authority.sidecars[byAdmin].IdentityKey = bytes.Repeat([]byte{7}, 32) })
 	alarmed := world.apply(func(entry *SidecarAuthorityEntry) {
 		entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}
 	})

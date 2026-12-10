@@ -1,0 +1,676 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Calendar input with no provider call. The date-only event takes the existing one-day default end.
+const testCalendarProposalArgs = `{"events":[{"title":"Review","start":"2026-12-06"}]}`
+
+// A native component with locally prepared links and a tripwire for anything beyond enumeration.
+type testCalendarProposalHost struct {
+	sidecar   *Sidecar
+	links     []*CalendarLinkEntry
+	enabled   bool
+	listErr   error
+	afterList func()
+	listCalls atomic.Int64
+	forbidden atomic.Int64
+}
+
+// The tripwire used instead of contacting any provider, mailbox, or approval service.
+var errTestCalendarProposalExternal = errors.New("unexpected proposal fixture operation")
+
+// Installs the actual CalendarTools type, so a native Add built from the registry finds its own Sidecar's component.
+func newTestCalendarProposalHost(t *testing.T, readOnly bool) *testCalendarProposalHost {
+	t.Helper()
+	host := &testCalendarProposalHost{sidecar: &Sidecar{log: NewNoopLogger()}, enabled: true}
+	if readOnly {
+		host.links = []*CalendarLinkEntry{{
+			RepoId: NewId(), Link: &CalendarLink{
+				Label: "calendar-canary", Form: CalendarLinkFormIcs, Url: "https://link-canary.invalid/credential-canary",
+				Saved: &CalendarLinkSaved{SidecarId: NewId(), AtMs: 1},
+			},
+		}}
+	}
+	core, err := NewCalendarTools(&CalendarToolsArgs{
+		Links: func() (CalendarToolLinks, error) { return host, nil },
+		Transport: func() (*CalendarTransport, error) {
+			host.forbidden.Add(1)
+			return nil, errTestCalendarProposalExternal
+		},
+		Policy:    func() (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: host.enabled}, nil },
+		MailReads: host,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration := newSidecarComputeRegistration(calendarToolsComponentName, func(_ *Sidecar) (*CalendarTools, error) {
+		return core, nil
+	}, nil)
+	host.sidecar.compute.Store(newSidecarComputeComponents(host.sidecar, []*sidecarComputeRegistration{registration}))
+	t.Cleanup(host.sidecar.closeComputeComponents)
+	return host
+}
+
+// Lists the bounded fixture entries and optionally changes the phone's foreground state.
+func (self *testCalendarProposalHost) List(context.Context) ([]*CalendarLinkEntry, error) {
+	self.listCalls.Add(1)
+	if self.afterList != nil {
+		self.afterList()
+	}
+	return self.links, self.listErr
+}
+
+// Records any attempted link open.
+func (self *testCalendarProposalHost) Open(context.Context, Id) (*CalendarLinkOpened, error) {
+	self.forbidden.Add(1)
+	return nil, errTestCalendarProposalExternal
+}
+
+// Records any attempt to read the cited mail.
+func (self *testCalendarProposalHost) RunRead(context.Context, Id, string) (*CalendarSourceMessage, bool, error) {
+	self.forbidden.Add(1)
+	return nil, false, errTestCalendarProposalExternal
+}
+
+// Records any attempted approval filing.
+func (self *testCalendarProposalHost) Authorize(context.Context, *SidecarAction, *bridge.Signed) error {
+	self.forbidden.Add(1)
+	return errTestCalendarProposalExternal
+}
+
+// Runs the build's real Calendar registrations on the chosen Sidecar unless a test substitutes a tool.
+func (self *testCalendarProposalHost) world(t *testing.T, router *harnessScriptedRouter, tools map[string]*HarnessToolSpec,
+	args *HarnessArgs) *harnessTestWorld {
+	t.Helper()
+	if args == nil {
+		args = &HarnessArgs{}
+	}
+	if tools == nil {
+		tools = map[string]*HarnessToolSpec{
+			CalendarToolAdd:    harnessToolSpecs[CalendarToolAdd],
+			CalendarToolUpdate: harnessToolSpecs[CalendarToolUpdate],
+			CalendarToolDelete: harnessToolSpecs[CalendarToolDelete],
+		}
+	}
+	args.Network = &harnessSidecarNetwork{sidecar: self.sidecar}
+	args.Gate = self
+	return newHarnessTestWorld(t, router, tools, args)
+}
+
+// Filters the live event stream for the notice, retaining its exact event envelope.
+func testCalendarProposalCards(events []*HarnessEvent) []*HarnessEvent {
+	var cards []*HarnessEvent
+	for _, event := range events {
+		if event.Type == harnessEventCalendarProposal {
+			cards = append(cards, event)
+		}
+	}
+	return cards
+}
+
+// The tool-result ends in order as seen separately from the card.
+func testCalendarProposalResultEnds(events []*HarnessEvent) []*HarnessEvent {
+	var ends []*HarnessEvent
+	for _, event := range events {
+		if event.Type == HarnessEventMessageEnd {
+			if message := event.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
+				ends = append(ends, event)
+			}
+		}
+	}
+	return ends
+}
+
+// Prompts a real local agent through one scripted Calendar tool call and its closing answer.
+func testCalendarProposalPrompt(t *testing.T, world *harnessTestWorld, call [3]string) (HarnessAgent, []*HarnessEvent) {
+	t.Helper()
+	world.router.script(harnessToolsCall(call), harnessTextCall("Reviewed."))
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Review the date.")
+	return agent, waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+}
+
+// Reads the ordinary tool result without using the new event's schema.
+func testCalendarProposalAnswer(t *testing.T, result *HarnessEvent) *CalendarWriteResult {
+	t.Helper()
+	message := result.Message()
+	var answer CalendarWriteResult
+	if message.IsError() || message.Text() != string(message.Details()) || json.Unmarshal(message.Details(), &answer) != nil {
+		t.Fatalf("ordinary Calendar result: %s", message.Text())
+	}
+	return &answer
+}
+
+// A live notice is emitted per offer, after the stored result, in original item order and without input text.
+func TestHarnessCalendarProposalCardsFollowJournaledResults(t *testing.T) {
+	const args = `{"calendar":"calendar-canary","events":[
+		{"title":"title-canary","start":"2026-12-06T14:30:00+02:00","end":"2026-12-06T15:40:00+02:00",
+		 "location":"https://location-canary.invalid","description":"description-canary",
+		 "attendees":["attendee-canary@example.invalid"],"source":"source-canary"},
+		{"title":"Invalid","start":"2026-12-07","end":"invalid-date"},
+		{"title":"All day","start":"2026-12-08"},
+		{"title":"Last civil year","start":"9999-12-31"}
+	]}`
+	for _, reason := range []CalendarErrorCode{CalendarCodeNoLink, CalendarCodeReadOnlyLink} {
+		host := newTestCalendarProposalHost(t, reason == CalendarCodeReadOnlyLink)
+		durable := make(chan bool, 4)
+		var world *harnessTestWorld
+		world = host.world(t, nil, nil, &HarnessArgs{Observer: func(agentId Id, event *HarnessEvent) {
+			if event.Type == harnessEventCalendarProposal {
+				agent, ok := world.harness.Agent(agentId)
+				durable <- ok && slices.Equal(harnessJournaledToolCallIds(world.journal, agent.Run().Id()), []string{"provider-canary"})
+			}
+		}})
+		agent, events := testCalendarProposalPrompt(t, world, [3]string{"provider-canary", CalendarToolAdd, args})
+		ends, cards := testCalendarProposalResultEnds(events), testCalendarProposalCards(events)
+		if len(ends) != 1 || len(cards) != 2 || len(durable) != 2 || !<-durable || !<-durable {
+			t.Fatalf("%s: %d results and %d notices, journal witness count %d", reason, len(ends), len(cards), len(durable))
+		}
+		result := ends[0]
+		answer := testCalendarProposalAnswer(t, result)
+		if len(answer.Events) != 4 || len(answer.Proposals) != 3 || answer.Proposals[0].Index != 0 ||
+			answer.Proposals[1].Index != 2 || answer.Proposals[2].Index != 3 || answer.Proposals[2].End != "10000-01-01" ||
+			answer.Proposals[0].Title != "title-canary" || answer.Calendar != "calendar-canary" || answer.Outward ||
+			result.Message().TurnMeter() == nil || agent.Run().Tainted() {
+			t.Fatalf("%s: legacy answer or result meter changed: %+v, meter %v", reason, answer, result.Message().TurnMeter())
+		}
+		for _, item := range answer.Events {
+			if item.Code != reason || item.State != CalendarStateFailed {
+				t.Fatalf("%s: an ordinary failed event became %+v", reason, item)
+			}
+		}
+		wantBodies := []string{
+			fmt.Sprintf(`{"state":"proposed","reason":%q,"index":0,"start":"2026-12-06T12:30:00Z","end":"2026-12-06T13:40:00Z","all_day":false,"result_seq":%d}`, reason, result.Seq),
+			fmt.Sprintf(`{"state":"proposed","reason":%q,"index":2,"start":"2026-12-08","end":"2026-12-09","all_day":true,"result_seq":%d}`, reason, result.Seq),
+		}
+		wantLines := []string{
+			"Proposed calendar event 2026-12-06T12:30:00Z to 2026-12-06T13:40:00Z",
+			"Proposed calendar event 2026-12-08 to 2026-12-09",
+		}
+		for i, card := range cards {
+			if card.Agent != agent.Id().String() || card.Seq != result.Seq+uint64(i)+1 || card.Enclave != "" ||
+				!slices.Equal(card.FieldNames(), []string{"card"}) || string(card.Field("card")) != wantBodies[i] {
+				t.Fatalf("%s: notice %d envelope/body: %v %s", reason, i, card, card.Field("card"))
+			}
+			lines, err := HarnessEventTerminalRendering(card.Type)(card)
+			if err != nil || !slices.Equal(lines, []string{wantLines[i]}) {
+				t.Fatalf("%s: render %v: %v", reason, lines, err)
+			}
+		}
+		requests := world.router.made()
+		if host.listCalls.Load() != 1 || host.forbidden.Load() != 0 || len(requests) != 2 ||
+			agent.Run().PromptCount() != 1 {
+			t.Fatalf("%s: reads=%d unexpected operations=%d model calls=%d prompts=%d", reason, host.listCalls.Load(),
+				host.forbidden.Load(), len(requests), agent.Run().PromptCount())
+		}
+		sent := requests[1].Messages[len(requests[1].Messages)-1]
+		if sent.ToolCallId != "provider-canary" || sent.Text() != result.Message().Text() {
+			t.Fatalf("%s: model result changed: %q", reason, sent.Text())
+		}
+	}
+}
+
+// Clones the genuine declaration for a test constructor without mutating the process-wide registration.
+func testCalendarProposalAddSpec(makeTool func(*Harness) (HarnessTool, error)) *HarnessToolSpec {
+	spec := *harnessToolSpecs[CalendarToolAdd]
+	spec.New = makeTool
+	return &spec
+}
+
+// A matching name, real foreign object, wrong installed core, or wrapper cannot offer someone else's notice.
+func TestHarnessCalendarProposalCardsRequireTheirOwnHostAndResult(t *testing.T) {
+	foreignHost := newTestCalendarProposalHost(t, true)
+	foreignWorld := foreignHost.world(t, nil, nil, nil)
+	foreign, _, ok := foreignWorld.harness.Tools().Tool(CalendarToolAdd, HarnessProfileLocal)
+	if !ok {
+		t.Fatal("foreign native Calendar Add was not installed")
+	}
+	local := newTestCalendarProposalHost(t, false)
+	wrongHost := testCalendarProposalAddSpec(func(*Harness) (HarnessTool, error) { return foreign, nil })
+	wrongCore := testCalendarProposalAddSpec(func(harness *Harness) (HarnessTool, error) {
+		native, err := newCalendarAddHarnessTool(harness)
+		if err == nil {
+			native.(*calendarHarnessTool).core = foreignHost.sidecar.CalendarTools
+		}
+		return native, err
+	})
+	wrapper := testCalendarProposalAddSpec(func(harness *Harness) (HarnessTool, error) {
+		native, err := newCalendarAddHarnessTool(harness)
+		if err != nil {
+			return nil, err
+		}
+		return harnessLoopTool(CalendarToolAdd, HarnessToolSequential, HarnessToolTierWrite,
+			func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+				call, _ := HarnessCallFromContext(ctx)
+				return native.Execute(ctx, call.ToolCallId(), args, nil)
+			}).New(harness)
+	})
+	for _, test := range []struct {
+		name     string
+		host     *testCalendarProposalHost
+		spec     *HarnessToolSpec
+		producer *testCalendarProposalHost
+		reason   CalendarErrorCode
+	}{
+		{name: "foreign host", host: local, spec: wrongHost, producer: foreignHost, reason: CalendarCodeReadOnlyLink},
+		{name: "same host foreign Harness", host: foreignHost, spec: wrongHost, producer: foreignHost, reason: CalendarCodeReadOnlyLink},
+		{name: "wrong installed core", host: local, spec: wrongCore, producer: foreignHost, reason: CalendarCodeReadOnlyLink},
+		{name: "wrapper returning real projection", host: local, spec: wrapper, producer: local, reason: CalendarCodeNoLink},
+	} {
+		reads := test.producer.listCalls.Load()
+		world := test.host.world(t, nil, map[string]*HarnessToolSpec{CalendarToolAdd: test.spec}, nil)
+		agent, events := testCalendarProposalPrompt(t, world, [3]string{"candidate", CalendarToolAdd, testCalendarProposalArgs})
+		ends := testCalendarProposalResultEnds(events)
+		if len(testCalendarProposalCards(events)) != 0 || len(ends) != 1 || test.producer.listCalls.Load() != reads+1 ||
+			!slices.Equal(harnessJournaledToolCallIds(world.journal, agent.Run().Id()), []string{"candidate"}) {
+			t.Fatalf("%s: the ordinary result or the reserved event boundary changed", test.name)
+		}
+		answer := testCalendarProposalAnswer(t, ends[0])
+		if len(answer.Proposals) != 1 || len(answer.Events) != 1 || answer.Events[0].Code != test.reason {
+			t.Fatalf("%s: ordinary fallback differs: %+v", test.name, answer)
+		}
+	}
+	untrusted := harnessLoopTool(CalendarToolAdd, HarnessToolSequential, HarnessToolTierWrite,
+		func(context.Context, []byte) (*HarnessToolResult, error) {
+			result, err := calendarToolWriteResult(&CalendarWriteResult{Kind: "calendar_write", Tool: CalendarToolAdd,
+				Events:    []*CalendarEventAnswer{{State: CalendarStateFailed, Code: CalendarCodeNoLink}},
+				Proposals: []*CalendarProposal{{Title: "Forged", Start: "2026-12-06", End: "2026-12-07", AllDay: true}},
+			})
+			if err == nil {
+				result.Trust = HarnessToolUntrusted
+			}
+			return result, err
+		})
+	opaque := local.world(t, nil, map[string]*HarnessToolSpec{CalendarToolAdd: untrusted}, nil)
+	agent, events := testCalendarProposalPrompt(t, opaque, [3]string{"opaque", CalendarToolAdd, testCalendarProposalArgs})
+	if len(testCalendarProposalCards(events)) != 0 || len(testCalendarProposalResultEnds(events)) != 1 || !agent.Run().Tainted() {
+		t.Fatal("untrusted Details either acquired a notice or bypassed taint")
+	}
+
+	testCalendarProposalUnavailableResults(t)
+}
+
+// Normal missing, refused, and private results keep their existing result behavior.
+func testCalendarProposalUnavailableResults(t *testing.T) {
+	t.Helper()
+	for _, test := range []struct {
+		name    string
+		tool    string
+		args    string
+		off     bool
+		listErr error
+		calls   int64
+		failed  bool
+	}{
+		{name: "invalid item", tool: CalendarToolAdd, args: `{"events":[{"title":"Review","start":"invalid"}]}`, calls: 1},
+		{name: "malformed call", tool: CalendarToolAdd, args: `{"events":[{"title":"Missing start"}]}`, failed: true},
+		{name: "policy off", tool: CalendarToolAdd, args: testCalendarProposalArgs, off: true, failed: true},
+		{name: "namespace refused", tool: CalendarToolAdd, args: testCalendarProposalArgs, listErr: ErrCalendarLinkRefused, calls: 1, failed: true},
+		{name: "update", tool: CalendarToolUpdate, args: `{"changes":[{"uid":"u","fields":{"title":"Change"}}]}`, calls: 1},
+		{name: "delete", tool: CalendarToolDelete, args: `{"items":[{"uid":"u"}]}`, calls: 1},
+	} {
+		host := newTestCalendarProposalHost(t, false)
+		host.enabled, host.listErr = !test.off, test.listErr
+		world := host.world(t, nil, nil, nil)
+		_, events := testCalendarProposalPrompt(t, world, [3]string{"refused", test.tool, test.args})
+		ends := testCalendarProposalResultEnds(events)
+		if len(testCalendarProposalCards(events)) != 0 || len(ends) != 1 || ends[0].Message().IsError() != test.failed ||
+			host.listCalls.Load() != test.calls || host.forbidden.Load() != 0 {
+			t.Fatalf("%s: result or local effect changed", test.name)
+		}
+	}
+
+	host := newTestCalendarProposalHost(t, false)
+	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	entry.MaxOutput = 100
+	world := host.world(t, newHarnessScriptedRouter(t, entry), nil, nil)
+	cut := harnessToolsCall([3]string{"cut", CalendarToolAdd, testCalendarProposalArgs})
+	cut.events[len(cut.events)-2].Usage.OutputTokens = 100
+	world.router.script(cut, harnessTextCall("Closed the cut call."))
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Review the date.")
+	events := waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+	ends := testCalendarProposalResultEnds(events)
+	if len(testCalendarProposalCards(events)) != 0 || len(ends) != 1 || !ends[0].Message().IsError() || host.listCalls.Load() != 0 {
+		t.Fatal("an output cut ran or showed a proposal")
+	}
+
+	world.journal.stateLock.Lock()
+	world.journal.gate = func(node *HarnessJournalNode) error {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
+			return errors.New("fixture refused result journal")
+		}
+		return nil
+	}
+	world.journal.stateLock.Unlock()
+	world.router.script(harnessToolsCall([3]string{"failed-journal", CalendarToolAdd, testCalendarProposalArgs}))
+	harnessPromptIdle(t, agent, "Review again.")
+	events = waitHarnessTurnStop(t, agent, log, HarnessStopError)
+	if len(testCalendarProposalCards(events)) != 0 || len(testCalendarProposalResultEnds(events)) != 0 || host.listCalls.Load() != 1 ||
+		!slices.Equal(harnessJournaledToolCallIds(world.journal, agent.Run().Id()), []string{"cut"}) {
+		t.Fatal("an unjournaled Calendar proposal reached the card or result stream")
+	}
+
+	world.journal.stateLock.Lock()
+	world.journal.gate = nil
+	world.journal.stateLock.Unlock()
+	native := agent.(*harnessAgent)
+	result := native.runCall(t.Context(), native.run, &HarnessPiToolCall{
+		Id: "private-details", Name: CalendarToolAdd, Arguments: json.RawMessage(testCalendarProposalArgs),
+	})
+	if result.calendarProposals == nil {
+		t.Fatal("the test did not prepare a native proposal")
+	}
+	result.keep = false
+	message, err := native.persistResult(t.Context(), result, nil)
+	// A usual queued event is the fence after persistResult's result events.
+	native.emit(NewHarnessQueueUpdateEvent(nil, nil))
+	events = log.until(t, HarnessEventQueueUpdate)
+	if err != nil || message == nil || len(message.Details()) == 0 || len(testCalendarProposalCards(events)) != 0 ||
+		!slices.Equal(harnessJournaledToolCallIds(world.journal, agent.Run().Id()), []string{"cut", "private-details"}) {
+		t.Fatalf("keep-false result changed or leaked a notice: %v", err)
+	}
+	journaled := world.journal.node(agent.Run().Id(), native.leafNodeId)
+	if journaled == nil || journaled.Entry.Message().ToolCallId() != "private-details" ||
+		len(journaled.Entry.Message().Details()) != 0 {
+		t.Fatal("keep-false Details reached the ordinary result journal")
+	}
+}
+
+// Closing the installed core in the first observer withholds the next notice before its stamp.
+func TestHarnessCalendarProposalCardsRecheckComponentBetweenNotices(t *testing.T) {
+	host := newTestCalendarProposalHost(t, false)
+	world := host.world(t, nil, nil, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		if event.Type == harnessEventCalendarProposal {
+			host.sidecar.closeComputeComponents()
+		}
+	}})
+	const args = `{"events":[{"title":"First","start":"2026-12-06"},{"title":"Second","start":"2026-12-07"}]}`
+	agent, events := testCalendarProposalPrompt(t, world, [3]string{"two-items", CalendarToolAdd, args})
+	ends, cards := testCalendarProposalResultEnds(events), testCalendarProposalCards(events)
+	if len(ends) != 1 || len(cards) != 1 ||
+		!slices.Equal(harnessJournaledToolCallIds(world.journal, agent.Run().Id()), []string{"two-items"}) {
+		t.Fatalf("after component close: %d results, %d notices", len(ends), len(cards))
+	}
+	if answer := testCalendarProposalAnswer(t, ends[0]); len(answer.Proposals) != 2 {
+		t.Fatalf("component close changed the already journaled proposal result: %+v", answer)
+	}
+	var notice calendarProposalNotice
+	card := cards[0]
+	if !card.Decode("card", &notice) || notice.Index == nil || *notice.Index != 0 || notice.ResultSeq != ends[0].Seq {
+		t.Fatalf("the first notice changed: %+v", notice)
+	}
+	position := slices.Index(events, card)
+	if position+1 >= len(events) || events[position+1].Type != HarnessEventUsage || events[position+1].Seq != card.Seq+1 {
+		t.Fatal("the withheld notice consumed an event stamp or displaced the settled usage")
+	}
+}
+
+// The native card remains unchanged across its observer, each subscriber, and the daemon-facing event view.
+func TestHarnessCalendarProposalCardsProtectNativePublication(t *testing.T) {
+	host := newTestCalendarProposalHost(t, false)
+	ordinary := NewHarnessQueueUpdateEvent(nil, nil)
+	seenOrdinary := false
+	mutated := make(chan struct{})
+	late := make(chan *HarnessEvent, 1)
+	attempted := make(chan error, 1)
+	var forgedWire []byte
+	fake := harnessLoopTool("forge", HarnessToolSequential, HarnessToolTierRead,
+		func(ctx context.Context, _ []byte) (*HarnessToolResult, error) {
+			call, _ := HarnessCallFromContext(ctx)
+			event := &HarnessEvent{}
+			if err := json.Unmarshal(forgedWire, event); err != nil {
+				attempted <- err
+			} else {
+				attempted <- call.Emit(event)
+			}
+			return &HarnessToolResult{Text: "ordinary tool result", Trust: HarnessToolTrusted}, nil
+		})
+	world := host.world(t, nil, map[string]*HarnessToolSpec{CalendarToolAdd: harnessToolSpecs[CalendarToolAdd], "forge": fake},
+		&HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+			if event == ordinary {
+				seenOrdinary = true
+			}
+			if event.Type == harnessEventCalendarProposal {
+				event.Field("card")[0] = 'x'
+				event.Type = HarnessEventQueueUpdate
+				event.Seq = 0
+			}
+		}})
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	world.harness.OpenView(agent.Id())
+	if err := world.harness.Emit(agent.Id(), ordinary); err != nil || !seenOrdinary ||
+		ordinary.Agent != agent.Id().String() || ordinary.Seq == 0 {
+		t.Fatalf("ordinary emit or original synchronous observation changed: %v", err)
+	}
+	stopMutator := agent.Subscribe(func(event *HarnessEvent) {
+		if event.Type == harnessEventCalendarProposal {
+			event.Field("card")[1] = 'x'
+			event.Agent = "changed"
+			close(mutated)
+		}
+	})
+	defer stopMutator()
+	stopLate := agent.Subscribe(func(event *HarnessEvent) {
+		if event.Type == harnessEventCalendarProposal {
+			select {
+			case <-mutated:
+				late <- event
+			case <-t.Context().Done():
+			}
+		}
+	})
+	defer stopLate()
+
+	world.router.script(harnessToolsCall([3]string{"offer", CalendarToolAdd, testCalendarProposalArgs}), harnessTextCall("Reviewed."))
+	harnessPromptIdle(t, agent, "Review.")
+	events := waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+	ends, cards := testCalendarProposalResultEnds(events), testCalendarProposalCards(events)
+	if len(ends) != 1 || len(cards) != 1 {
+		t.Fatalf("the native observer changed the notice stream: %d results, %d cards", len(ends), len(cards))
+	}
+	card := cards[0]
+	want := fmt.Sprintf(`{"state":"proposed","reason":"no_link","index":0,"start":"2026-12-06","end":"2026-12-07","all_day":true,"result_seq":%d}`, ends[0].Seq)
+	if card.Agent != agent.Id().String() || string(card.Field("card")) != want {
+		t.Fatalf("the native event changed: %+v, %s", card, card.Field("card"))
+	}
+	select {
+	case received := <-late:
+		if received == card || received.Agent != card.Agent || received.Seq != card.Seq || string(received.Field("card")) != want {
+			t.Fatalf("one subscriber changed another's card or shared its object: %+v", received)
+		}
+	case <-time.After(testScaled(10 * time.Second)):
+		t.Fatal("listener never received the notice after the other listener modified its copy")
+	}
+	view := world.harness.viewLog().read(agent.Id(), 0, 256, 1<<20)
+	if !view.known {
+		t.Fatal("the daemon view was not open")
+	}
+	forgedWire, err := card.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, raw := range view.events {
+		if string(raw) == string(forgedWire) {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("the unchanged native notice occurs %d times in the daemon event stream", found)
+	}
+	replayed := &HarnessEvent{}
+	if err := json.Unmarshal(forgedWire, replayed); err != nil {
+		t.Fatal(err)
+	}
+	before := world.harness.stamper.seqOf(agent.Id())
+	if err := world.harness.Emit(agent.Id(), replayed); !errors.Is(err, ErrHarnessEventInvalid) ||
+		world.harness.stamper.seqOf(agent.Id()) != before || replayed.Seq != card.Seq {
+		t.Fatalf("public reinjection assigned a new stamp or was accepted: %v", err)
+	}
+	world.router.script(harnessToolsCall([3]string{"spoof", "forge", `{}`}), harnessTextCall("Reviewed."))
+	harnessPromptIdle(t, agent, "Try the registered tool.")
+	events = waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+	if len(testCalendarProposalCards(events)) != 0 || len(attempted) != 1 || !errors.Is(<-attempted, ErrHarnessEventInvalid) {
+		t.Fatal("native-tool Emit could impersonate a settled Calendar notice")
+	}
+
+	for _, raw := range []string{
+		strings.Replace(want, `"proposed"`, `"written"`, 1),
+		strings.Replace(want, `"no_link"`, `"approval_pending"`, 1),
+		strings.Replace(want, `"index":0`, `"index":null`, 1),
+		strings.Replace(want, `"all_day":true`, `"all_day":null`, 1),
+		strings.Replace(want, "2026-12-06", "2026-02-30", 1),
+		strings.Replace(want, "2026-12-06", `private\u001b\ntext`, 1),
+		strings.Replace(want, "2026-12-07", "2026-12-05", 1),
+		strings.Replace(want, fmt.Sprintf(`"result_seq":%d`, ends[0].Seq), fmt.Sprintf(`"result_seq":%d`, card.Seq), 1),
+		strings.Replace(want, `"index":0`, `"index":0,"title":"private"`, 1),
+		strings.Replace(strings.Replace(strings.Replace(want, "2026-12-06", "2026-12-06T00:00:00+24:00", 1),
+			"2026-12-07", "2026-12-07T00:00:00+24:00", 1), `"all_day":true`, `"all_day":false`, 1),
+	} {
+		bad := &HarnessEvent{}
+		wire := fmt.Sprintf(`{"type":"calendar_event","agent":%q,"seq":%d,"card":%s}`, card.Agent, card.Seq, raw)
+		if err := json.Unmarshal([]byte(wire), bad); err != nil {
+			t.Fatal(err)
+		}
+		if lines, err := HarnessEventTerminalRendering(bad.Type)(bad); !errors.Is(err, errCalendarProposalNotice) || len(lines) != 0 {
+			t.Fatalf("the terminal displayed a noncanonical notice: %v, %v", lines, err)
+		}
+	}
+	duplicate := card.Clone()
+	// Give the renderer the raw member: Pi's generic decoder collapses duplicate names.
+	duplicate.fields.setRaw("card", json.RawMessage(strings.Replace(want, `"index":0`, `"index":0,"index":0`, 1)))
+	if lines, err := HarnessEventTerminalRendering(duplicate.Type)(duplicate); !errors.Is(err, errCalendarProposalNotice) || len(lines) != 0 {
+		t.Fatalf("the renderer accepted a raw duplicate member: %v, %v", lines, err)
+	}
+	testCalendarProposalKeepsPreObserverStamp(t)
+}
+
+// Exercises the stamp independently of an observer deliberately changing its legacy event object.
+func testCalendarProposalKeepsPreObserverStamp(t *testing.T) {
+	t.Helper()
+	host := newTestCalendarProposalHost(t, false)
+	var resultSeq uint64
+	world := host.world(t, nil, nil, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		if event.Type == HarnessEventMessageEnd {
+			if message := event.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
+				resultSeq = event.Seq
+				event.Seq = 0
+			}
+		}
+	}})
+	_, events := testCalendarProposalPrompt(t, world, [3]string{"before-observer", CalendarToolAdd, testCalendarProposalArgs})
+	ends, cards := testCalendarProposalResultEnds(events), testCalendarProposalCards(events)
+	var notice calendarProposalNotice
+	if resultSeq == 0 || len(ends) != 1 || ends[0].Seq != 0 || len(cards) != 1 ||
+		!cards[0].Decode("card", &notice) || notice.ResultSeq != resultSeq {
+		t.Fatalf("the notice did not carry the stamp assigned before observation: %d, %+v", resultSeq, notice)
+	}
+}
+
+// Pausing, resuming, and reopening keep the already displayed notice tied to its original result.
+func TestHarnessCalendarProposalCardsResumeOnce(t *testing.T) {
+	host := newTestCalendarProposalHost(t, false)
+	foreground := &harnessTestForeground{foreground: true}
+	host.afterList = func() {
+		if host.listCalls.Load() == 1 {
+			foreground.set(false)
+		}
+	}
+	openRuns := newHarnessTestOpenRuns()
+	world := host.world(t, nil, nil, &HarnessArgs{Foreground: foreground, OpenRuns: openRuns})
+	world.router.script(harnessToolsCall([3]string{"first", CalendarToolAdd, testCalendarProposalArgs},
+		[3]string{"second", CalendarToolAdd, testCalendarProposalArgs}))
+	agent := world.agent(t, &HarnessAgentSpec{MaxTurnCount: 1})
+	log := harnessCollect(t, agent)
+	other := world.agent(t, &HarnessAgentSpec{Name: "unrelated"})
+	otherLog := harnessCollect(t, other)
+	harnessPromptIdle(t, agent, "Review two proposed dates.")
+	events := waitHarnessTurnStop(t, agent, log, HarnessStopBackgrounded)
+	if len(testCalendarProposalCards(events)) != 1 ||
+		!slices.Equal(harnessJournaledToolCallIds(world.journal, agent.Run().Id()), []string{"first"}) {
+		t.Fatal("the paused batch lost or duplicated the completed proposal")
+	}
+	if err := agent.(*harnessAgent).Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	events = append(events, waitHarnessTurnStop(t, agent, log, HarnessStopBackgrounded)...)
+	if len(testCalendarProposalCards(events)) != 1 || host.listCalls.Load() != 1 {
+		t.Fatal("a background resume ran or issued the completed proposal again")
+	}
+	foreground.set(true)
+	if err := agent.(*harnessAgent).Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	events = append(events, waitHarnessTurnStop(t, agent, log, HarnessStopMaxTurns)...)
+	assertHarnessResumedToolTurn(t, world.journal, agent, events, []string{"first", "second"})
+	ends, cards := testCalendarProposalResultEnds(events), testCalendarProposalCards(events)
+	if len(ends) != 2 || len(cards) != 2 || host.listCalls.Load() != 2 || len(world.router.made()) != 1 ||
+		ends[0].Message().TurnMeter() != nil || ends[1].Message().TurnMeter() == nil {
+		t.Fatal("resume changed proposal count or the final ordinary result meter")
+	}
+	for i, card := range cards {
+		var notice calendarProposalNotice
+		if !card.Decode("card", &notice) || notice.ResultSeq != ends[i].Seq {
+			t.Fatalf("notice %d refers to the wrong result: %+v", i, notice)
+		}
+	}
+	world.router.script(harnessTextCall("Unrelated answer."))
+	harnessPromptIdle(t, other, "Unrelated question.")
+	if unrelated := waitHarnessTurnStop(t, other, otherLog, HarnessStopEnded); len(testCalendarProposalCards(unrelated)) != 0 {
+		t.Fatal("a different agent received the original agent's proposals")
+	}
+	other.Close()
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock,
+		Tools:     map[string]*HarnessToolSpec{CalendarToolAdd: harnessToolSpecs[CalendarToolAdd]},
+		TurnHooks: map[string]HarnessTurnHook{}, Network: &harnessSidecarNetwork{sidecar: host.sidecar},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	replay := &harnessEventLog{events: make(chan *HarnessEvent, 64)}
+	t.Cleanup(restarted.Subscribe(func(event *HarnessEvent) { replay.events <- event }))
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 || reopened[0].Id() != agent.Id() {
+		t.Fatalf("reopened %d agents: %v", len(reopened), err)
+	}
+	if again, err := restarted.Reopen(t.Context()); err != nil || len(again) != 0 {
+		t.Fatalf("a second reopen was not a no-op: %d, %v", len(again), err)
+	}
+	world.router.script(harnessTextCall("Old proposals are visible in the conversation."))
+	harnessPromptIdle(t, reopened[0], "Read the existing conversation.")
+	events = waitHarnessTurnStop(t, reopened[0], replay, HarnessStopEnded)
+	if len(testCalendarProposalCards(events)) != 0 || host.listCalls.Load() != 2 {
+		t.Fatal("reopening regenerated a previously published proposal")
+	}
+	requests := world.router.made()
+	toolResults := 0
+	for _, message := range requests[len(requests)-1].Messages {
+		if message.Role == InferRoleTool && (message.ToolCallId == "first" || message.ToolCallId == "second") {
+			toolResults++
+		}
+	}
+	if toolResults != 2 {
+		t.Fatalf("the reopened model did not receive both ordinary results: %d", toolResults)
+	}
+}

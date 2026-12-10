@@ -5,13 +5,104 @@ package sidecar
 // The storage component (storage_component.go): it opens the island this device holds at Unlock, with no client
 // generation and no api, from the last mode storage.state kept; it closes the store at a lock, so the store opens again
 // (its lock released, its files synced); the network store is held only by a daemon host, which then holds the
-// instance off auto-lock, and an app host refuses it; Pro and Team open nothing. On this system's disk under the
-// test's temporary directory. Synthetic values only.
+// instance off auto-lock, and an app host refuses it; Pro and Team open nothing; restricted sessions follow the mode.
+// The run loop (sidecar_core.go) calls a store component's Opened at each Open transition before that open's first
+// generation, and its Locked once the generation has ended. On this system's disk under the test's temporary
+// directory. Synthetic values only.
 
 import (
 	"errors"
+	"fmt"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 )
+
+// A store component the run loop drives, which records each Opened with the clients the platform had opened by then,
+// and each Locked with whether the newest generation it was attached to had ended by then.
+type testStoreComponent struct {
+	*testComponent
+	platform *testSidecarPlatform
+	called   *MonitorValue[int]
+
+	callLock sync.Mutex
+	calls    []string
+}
+
+func (self *testStoreComponent) record(call string) {
+	self.callLock.Lock()
+	self.calls = append(self.calls, call)
+	self.callLock.Unlock()
+	self.called.Update(func(count int) int { return count + 1 })
+}
+
+func (self *testStoreComponent) Opened(env *SidecarStoreEnv) {
+	self.record(fmt.Sprintf("opened %s with %d clients", env.NetworkId, len(self.platform.openedClients())))
+}
+
+func (self *testStoreComponent) Locked() {
+	self.testComponent.stateLock.Lock()
+	ended := 0 < len(self.envs) && self.envs[len(self.envs)-1].Ctx.Err() != nil
+	self.testComponent.stateLock.Unlock()
+	self.record(fmt.Sprintf("locked, the generation ended %t", ended))
+}
+
+// Waits until count calls were made, and answers them all.
+func (self *testStoreComponent) awaitCalls(t *testing.T, count int) []string {
+	t.Helper()
+	deadline := time.After(sidecarTestTimeout)
+	for {
+		called, changed := self.called.Get()
+		if count <= called {
+			self.callLock.Lock()
+			defer self.callLock.Unlock()
+			return slices.Clone(self.calls)
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("%d store calls, want %d", called, count)
+		}
+	}
+}
+
+// The run loop opens a store component at Unlock before the generation's first client, once per Open transition
+// however often the loop reconciles meanwhile, and locks it after the generation ended; Unlock opens it again before
+// the next client.
+func TestStorageStoreComponentServesBeforeTheFirstGeneration(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	store := &testStoreComponent{testComponent: newTestComponent("store"), platform: platform, called: NewMonitorValue(0)}
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform), store)
+
+	opened := fmt.Sprintf("opened %s with 0 clients", enrollment.networkId)
+	if calls := store.awaitCalls(t, 1); calls[0] != opened {
+		t.Fatalf("at the first Open: %q, want %q", calls, opened)
+	}
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	store.awaitAttached(t, 1)
+
+	instance.Lock()
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateLocked, 1))
+	if calls := store.awaitCalls(t, 2); !slices.Equal(calls, []string{opened, "locked, the generation ended true"}) {
+		t.Fatalf("at the lock: %q", calls)
+	}
+
+	if err := sidecar.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	reopened := fmt.Sprintf("opened %s with 1 clients", enrollment.networkId)
+	if calls := store.awaitCalls(t, 3); calls[2] != reopened {
+		t.Fatalf("at the next Open: %q, want %q", calls, reopened)
+	}
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	platform.awaitOpened(t, 2)
+	if calls := store.awaitCalls(t, 3); len(calls) != 3 {
+		t.Fatalf("calls past the next Open: %q", calls)
+	}
+}
 
 // A storage component over sidecar on a fresh disk, as a daemon host or an app host.
 func newTestStorageComponent(t *testing.T, sidecar *Sidecar, appHost bool) *storageComponent {
@@ -128,6 +219,47 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 	daemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
 	if daemon.Service() != nil {
 		t.Fatal("a Pro network opened a store")
+	}
+}
+
+// D-PROTO-25's restricted sessions follow the mode at each Opened and each limits answer: on for an island and for a
+// network store another device holds, off for Pro and Team; nothing is set while the instance is locked, and the
+// component a host's settings make takes the Sidecar's switch exactly where the build has one.
+func TestStorageComponentSetsRestrictedSessionsByTheMode(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	otherId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	component := newTestStorageComponent(t, sidecar, false)
+	set := []bool{}
+	component.restrictedSessions = func(on bool) {
+		set = append(set, on)
+	}
+
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	component.reconcile()
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "nas", true })
+	component.reconcile()
+	if want := []bool{true, false, true}; !slices.Equal(set, want) {
+		t.Fatalf("restricted sessions set %v, want %v", set, want)
+	}
+	component.Locked()
+	component.reconcile()
+	if len(set) != 3 {
+		t.Fatalf("a locked component set restricted sessions: %v", set)
+	}
+
+	built, ok := sidecarStorageComponentFor(sidecar, &SidecarSettings{Connect: &SidecarConnectSettings{
+		StorageEngines: component.engines,
+	}}).(*storageComponent)
+	if !ok {
+		t.Fatal("settings with engines made no storage component")
+	}
+	_, switchable := any(sidecar).(storageRestrictedSessionsSwitch)
+	if (built.restrictedSessions != nil) != switchable {
+		t.Fatalf("the component took the switch %t where the Sidecar has one %t", built.restrictedSessions != nil, switchable)
 	}
 }
 

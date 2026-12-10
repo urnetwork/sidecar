@@ -9,8 +9,9 @@
 //	          signed bytes); evidence that does not verify against a live key of this sidecar's signs nothing
 //	sign      each statement by the identity key (Sidecar.Sign), the countersignature riding each with its own
 //	          inclusion path
-//	remove    on Community, each SidecarRevoke but unpaired and each MemberRevoke kept as pending-remove/<id> and posted
-//	          to api's remove-client {signed} first (identity_remove_api.go); Pro and Team keep none
+//	remove    on Community, each SidecarRevoke but unpaired and each MemberRevoke kept as pending-remove/<id> before the
+//	          statements are, and posted to api's remove-client {signed} once they are kept, ahead of every config post
+//	          (identity_remove_api.go); Pro and Team keep none
 //	keep      every signed statement in keychain.ur's pending records (identity_pending.go) before any is posted
 //	post      each to POST /network/config/delta in act order, testHookBarrier around each, a stale revocation re-checked
 //	          first; a statement whose answer is lost stays pending with the rest of its act, and PostPendingStatements
@@ -569,19 +570,23 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 	return signedStatements, nil
 }
 
-// Run's second half: the removal at api first, then every statement kept, then each posted in act order.
+// Run's second half: keep the removals and statements, then post the removals at api before the log statements.
 func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPendingStatement) ([]*bridge.AuthPin, error) {
-	// on Community, each revocation's removal at api is kept and posted first, ahead of the write queue and whatever
-	// the holder's state (identity_remove_api.go)
-	if err := self.removeAtApi(ctx, signedStatements); err != nil {
+	// on Community, each revocation's removal at api is kept first (identity_remove_api.go)
+	removes, err := self.keepRemovesAtApi(signedStatements)
+	if err != nil {
 		return nil, err
 	}
 	// every statement is kept before any is posted, so a kill between two posts retries the rest's same bytes
-	for _, pending := range signedStatements {
+	for index, pending := range signedStatements {
 		if err := self.sidecar.keepPendingStatement(pending); err != nil {
+			// no removal is left to go to api for a statement this act did not keep
+			self.takeBackRemovesAtApi(removes, signedStatements[index:])
 			return nil, err
 		}
 	}
+	// the removals at api go at once, ahead of the write queue and whatever the holder's state
+	self.sidecar.postRemovesAtApi(ctx, removes)
 	pins := make([]*bridge.AuthPin, 0, len(signedStatements))
 	for _, pending := range signedStatements {
 		pin, err := self.sidecar.postPendingInOrder(ctx, pending)

@@ -45,7 +45,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -57,6 +56,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -96,6 +96,7 @@ func cloneAclSidecar(admission *AclSidecar) *AclSidecar {
 	}
 	clone := *admission
 	clone.TagIds = slices.Clone(admission.TagIds)
+	clone.IdentityKey = bytes.Clone(admission.IdentityKey)
 	if admission.Row != nil {
 		clone.Row = proto.CloneOf(admission.Row)
 	}
@@ -246,7 +247,7 @@ func (self *admissionIdentityPins) noteKnown(sidecarId Id) {
 // See identityPinSource and the file header: the admission must stand and name the binding's key, and
 // the generation reach the floor, which a higher one raises before this answers.
 func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, identityPublicKey []byte, generation int64) (*identityPinAdmission, error) {
-	if len(identityPublicKey) != ed25519.PublicKeySize || generation < 1 {
+	if len(identityPublicKey) != bridge.SigningPublicKeyByteCount || generation < 1 {
 		return nil, errHelloPinMismatch
 	}
 	authority := self.admissions.Authority()
@@ -285,7 +286,7 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 	if err := self.dropFirstUsePinsWithLock(authority); err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(admission.Row.GetIdentityPublicKey(), identityPublicKey) {
+	if !bytes.Equal(admission.IdentityKey, identityPublicKey) {
 		return nil, errHelloPinMismatch
 	}
 	floor, err := self.loadGenerationWithLock(sidecarId)
@@ -402,7 +403,7 @@ func (self *admissionIdentityPins) dropFirstUsePinsWithLock(authority SidecarAut
 		}
 		if pin != nil {
 			if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil &&
-				!bytes.Equal(admission.Row.GetIdentityPublicKey(), pin.identityPublicKey[:]) {
+				!bytes.Equal(admission.IdentityKey, pin.identityPublicKey[:]) {
 				conflictId := sidecarId
 				self.raiseEvent(SidecarEvent{Kind: SidecarEventKeyChanged, SidecarId: &conflictId})
 			}

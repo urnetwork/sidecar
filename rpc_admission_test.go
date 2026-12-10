@@ -12,7 +12,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"sync"
@@ -46,7 +45,7 @@ func newTestAdmissionAuthority() *testAdmissionAuthority {
 // Admits a sidecar whose identity key comes from seed, untagged under a member of its own unless
 // edit says otherwise, at the next position.
 func (self *testAdmissionAuthority) admit(sidecarId Id, identitySeed []byte, edit func(admission *AclSidecar)) {
-	identityPublicKey := ed25519.NewKeyFromSeed(identitySeed).Public().(ed25519.PublicKey)
+	identityPublicKey := testSigningPublicKeyFromSeed(identitySeed)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	memberId := NewId()
@@ -54,11 +53,12 @@ func (self *testAdmissionAuthority) admit(sidecarId Id, identitySeed []byte, edi
 		Row: &bridge.SidecarRow{
 			SidecarId:         sidecarId.Bytes(),
 			AdmittedAt:        self.pin.GetVersion() + 1,
-			IdentityPublicKey: bytes.Clone(identityPublicKey),
+			IdentityKeySha256: testSigningKeyHash(bytes.Clone(identityPublicKey)),
 			IdentityAlg:       "ed25519",
 			MemberId:          memberId.Bytes(),
 		},
-		MemberId: memberId,
+		MemberId:    memberId,
+		IdentityKey: bytes.Clone(identityPublicKey),
 	}
 	if edit != nil {
 		edit(admission)
@@ -444,7 +444,7 @@ func TestHelloResolvesAFirstUsePinForTheAdmission(t *testing.T) {
 	// b's store holds M1's pins: a's under another key at generation 3, and one for a sidecar that
 	// agrees with nothing the state names
 	conflicting := &identityPin{generation: 3}
-	copy(conflicting.identityPublicKey[:], ed25519.NewKeyFromSeed(newTestRpcIdentity().identitySeed).Public().(ed25519.PublicKey))
+	copy(conflicting.identityPublicKey[:], testSigningPublicKeyFromSeed(newTestRpcIdentity().identitySeed))
 	unknownId := NewId()
 	for sidecarId, pin := range map[Id]*identityPin{aIdentity.sidecarId: conflicting, unknownId: {generation: 1}} {
 		writer, err := bIdentity.store.Create(identityPinName(sidecarId))

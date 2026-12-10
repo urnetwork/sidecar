@@ -57,8 +57,41 @@ type SidecarStorageSettings struct {
 	Device *SidecarStorageDeviceSettings
 }
 
-// The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps.
+// The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps: a held
+// store's router takes them (StorageHintRouterSettingsOf), and a device's dialer FrameMaxByteCount.
 type SidecarStorageHintsSettings struct {
+	// 100 ms: how long a holder's batch of hints for one stream waits from its first, coalesced as §6.8's listener
+	// coalesces.
+	CoalesceInterval time.Duration
+	// 64: the newest hints of a topic in a batch that keep their bytes (§6.8's TopicHintBodyCount).
+	TopicHintBodyCount int
+	// 1,024: the hints a holder keeps unsent for one stream; past it the stream closes and its next reset carries
+	// what moved.
+	StreamQueueMaxCount int
+	// 1 h: how long a holder keeps the versions of a client with no open hints stream, as {scp_<C>}ver lives.
+	ClientIdleLifetime time.Duration
+	// 2: the hints streams a holder keeps open for one client, its one (§9.9's count) and the one it opens as it
+	// reconnects before the holder sees the old one end; past it the client's oldest closes.
+	ClientStreamMaxCount int
+	// 8 MiB on daemon hosts, about 60,000 topics, and 512 KiB on app hosts and every js leg, within
+	// MemoryByteCount: what a holder's table of its clients' versions holds at most, past which it forgets the
+	// clients with no open stream that it hinted longest ago.
+	TableMaxByteCount int64
+	// 64 KiB: the largest hints frame a device reads from its holder, far past a reset part's 48 versions.
+	FrameMaxByteCount int
+}
+
+// The hints' defaults (§6.8; D-CORE-24).
+func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
+	return &SidecarStorageHintsSettings{
+		CoalesceInterval:     100 * time.Millisecond,
+		TopicHintBodyCount:   64,
+		StreamQueueMaxCount:  1024,
+		ClientIdleLifetime:   1 * time.Hour,
+		ClientStreamMaxCount: 2,
+		TableMaxByteCount:    8 * 1024 * 1024,
+		FrameMaxByteCount:    64 * 1024,
+	}
 }
 
 // Island pairing's settings (§7.9's pair and unpair rows; STORAGE-814.md's limits as settings).
@@ -78,8 +111,14 @@ type SidecarStoragePairingSettings struct {
 	UnpairRefusedTryCount int
 }
 
-// Store migrations' settings.
+// Store migrations' settings (storage-migrate-engine).
 type SidecarStorageMigrateSettings struct {
+	// 3: copy rounds while the source keeps moving, before the cut-over and its final round (§11.13.1's copy row).
+	CopyRoundCount int
+	// 1 MiB: the most bytes one mirror read of a copy round asks, inside §11.15's 4 MiB working set.
+	CopyRangeByteCount int64
+	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row).
+	EstimateByteRate int64
 }
 
 // The cache's settings beyond its cap.
@@ -115,11 +154,20 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		ListenStreamCount:      1024,
 		ReserveByteCount:       1024 * 1024 * 1024,
 		OsBackup:               true,
-		Hints:                  &SidecarStorageHintsSettings{},
-		Pairing:                &SidecarStoragePairingSettings{PairingOpenTimeout: 5 * time.Minute, EndedRetention: 7 * 24 * time.Hour, UnpairRetryInterval: 30 * time.Second, UnpairRefusedTryCount: 10},
-		Migrate:                &SidecarStorageMigrateSettings{},
-		Cache:                  &SidecarStorageCacheSettings{},
-		Queue:                  &SidecarStorageQueueSettings{},
+		Hints:                  defaultSidecarStorageHintsSettings(),
+		Pairing: &SidecarStoragePairingSettings{
+			PairingOpenTimeout:    5 * time.Minute,
+			EndedRetention:        7 * 24 * time.Hour,
+			UnpairRetryInterval:   30 * time.Second,
+			UnpairRefusedTryCount: 10,
+		},
+		Migrate: &SidecarStorageMigrateSettings{
+			CopyRoundCount:     3,
+			CopyRangeByteCount: 1024 * 1024,
+			EstimateByteRate:   4 * 1024 * 1024,
+		},
+		Cache: &SidecarStorageCacheSettings{},
+		Queue: &SidecarStorageQueueSettings{},
 		Device: &SidecarStorageDeviceSettings{
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
@@ -131,8 +179,12 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 	return settings
 }
 
-// An app host's and a browser's values (D-CORE-24): a 2 GiB cache and 4 MiB of in-process state.
+// An app host's and a browser's values (D-CORE-24): a 2 GiB cache and 4 MiB of in-process state, a held store's
+// hints table 512 KiB of it.
 func ApplyAppHostStorageSettings(settings *SidecarStorageSettings) {
 	settings.CacheByteCount = 2 * 1024 * 1024 * 1024
 	settings.MemoryByteCount = 4 * 1024 * 1024
+	if settings.Hints != nil {
+		settings.Hints.TableMaxByteCount = 512 * 1024
+	}
 }
