@@ -395,9 +395,10 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           A reader checks this digest and the commitment chain before taking the carried generations. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
-          at or below the form's generation, as the delivery row compares the group_id; each reading member's
-          current binding takes a RecoveryWrap of RK_g at its own b8 path, as a rebind's re-wrap does; and the
-          first write there waits for a rotation at the destination's pin, cause REMOVE where a source holder
+          at or below the form's generation, as the delivery row compares the group_id. Each reading member's
+          current binding takes a RecoveryWrap of RK_g at its own b8 path. The form's signer, still a destination
+          repo admin, files that wrap under the move's id, and the store checks its current binding as it does
+          for a rebind's re-wrap. The first write waits for a rotation at the destination's pin, cause REMOVE where a source holder
           is no destination holder, else REQUEST, since a generation whose pin lies off the destination's
           chain covers nothing there (§7.9's coverage)
 recovery  RecoveryWraps live in the store: a store lost with no export loses them, so a code opens nothing of

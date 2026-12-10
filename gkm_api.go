@@ -1213,22 +1213,33 @@ func gkmUrlCommitmentPrefix(commitment []byte) (string, error) {
 // POST /gkm/groups/<id>/wraps/<g>/<c8>: 1 to 256 Signed deliveries of generation g, staged or late, answered one
 // result each, in order (QD-066).
 func (self *GkmApi) UploadWraps(ctx context.Context, repoId Id, groupId Id, generation uint64, commitment []byte, batch *protocol.GkmWrapBatch) (*protocol.GkmWrapBatchReply, error) {
-	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/wraps/{g}/{c8}", "/wraps/", groupId, generation, commitment, batch, len(batch.GetDeliveries()))
+	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/wraps/{g}/{c8}", "/wraps/", groupId, generation, commitment, batch, len(batch.GetDeliveries()), nil)
 }
 
 // POST /gkm/groups/<id>/recovery-wraps/<g>/<c8>: a rotator's RecoveryWraps of generation g, answered as UploadWraps
 // is, a 412's winner being the stored ciphertext.
 func (self *GkmApi) UploadRecoveryWraps(ctx context.Context, repoId Id, groupId Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error) {
-	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", "/recovery-wraps/", groupId, generation, commitment, batch, len(batch.GetItems()))
+	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", "/recovery-wraps/", groupId, generation, commitment, batch, len(batch.GetItems()), nil)
+}
+
+// The migration form signer's recovery wraps of the verified carried generation.
+func (self *GkmApi) UploadMovedRecoveryWraps(ctx context.Context, repoId Id, groupId Id, migrationId Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error) {
+	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", "/recovery-wraps/", groupId, generation, commitment, batch, len(batch.GetItems()), &migrationId)
 }
 
 // One batch upload, its reply held to one result per item.
-func (self *GkmApi) uploadBatch(ctx context.Context, repoId Id, route string, segment string, groupId Id, generation uint64, commitment []byte, batch proto.Message, itemCount int) (*protocol.GkmWrapBatchReply, error) {
+func (self *GkmApi) uploadBatch(ctx context.Context, repoId Id, route string, segment string, groupId Id, generation uint64, commitment []byte, batch proto.Message, itemCount int, migrationId *Id) (*protocol.GkmWrapBatchReply, error) {
 	c8, err := gkmUrlCommitmentPrefix(commitment)
 	if err != nil {
 		return nil, err
 	}
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	role := GkmScopeRoleRead
+	path := gkmGroupPath(groupId, segment+strconv.FormatUint(generation, 10)+"/"+c8)
+	if migrationId != nil {
+		role = GkmScopeRoleAdmin
+		path += "?migration=" + gkmUrlId(*migrationId)
+	}
+	scopes, err := self.scopesFor(&repoId, role)
 	if err != nil {
 		return nil, err
 	}
@@ -1236,7 +1247,6 @@ func (self *GkmApi) uploadBatch(ctx context.Context, repoId Id, route string, se
 	if err != nil {
 		return nil, err
 	}
-	path := gkmGroupPath(groupId, segment+strconv.FormatUint(generation, 10)+"/"+c8)
 	reply := &protocol.GkmWrapBatchReply{}
 	if err := self.callMessage(ctx, &gkmCall{route: route, method: http.MethodPost, path: path, scopes: scopes, body: body}, reply); err != nil {
 		return nil, err

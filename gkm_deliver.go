@@ -521,8 +521,8 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 //	rotated     the group holds a generation past its form's, claimed at this store's pin: that rotation staged every
 //	            reading member's RecoveryWrap, as any rotation does or is refused (D-KEYS-18), and its ladder opens
 //	            RK_g, so the merge owes nothing more
-//	own member  gkm takes a wrap of a generation gen/ already holds from the member's own device alone, so this
-//	            device writes its own member's; a wrap that stands there is an earlier try's
+//	carry       the moved form's author wraps to a reading member's newest destination binding
+//	own member  for an ordinary group, gkm takes a re-wrap from the member's own device
 //	waits       another member's before that rotation, a binding whose key has not reached this device, or a
 //	            generation this device holds no key of: nothing is written, and a later call answers again; the
 //	            first write's rotation (MarkMigrationRotation) covers every member it leaves waiting
@@ -561,8 +561,11 @@ func (self *GkmGroupClient) RecoveryWrapMigration(ctx context.Context, repoId Id
 	if form != nil && form.groupId == pins.groupId && form.generation < rotate.GetGeneration() && !top.poisoned {
 		return GkmMigrationDelivered, nil
 	}
+	moved := form != nil && form.moved != nil && form.groupId == pins.groupId && form.generation == rotate.GetGeneration() &&
+		form.signerId == self.args.SidecarId
 	selfRow := state.SidecarRow(self.args.SidecarId)
-	if top.key == nil || top.poisoned || !gkmRowStanding(selfRow) || !bytes.Equal(selfRow.GetMemberId(), memberId.Bytes()) {
+	if top.key == nil || top.poisoned || !gkmRowStanding(selfRow) ||
+		!moved && !bytes.Equal(selfRow.GetMemberId(), memberId.Bytes()) {
 		return GkmMigrationWaits, nil
 	}
 	var recoveryKey *GkmRecoveryKey
@@ -579,6 +582,9 @@ func (self *GkmGroupClient) RecoveryWrapMigration(ctx context.Context, repoId Id
 		len(recoveryKey.BindingKeySha256) != gkmDigestByteCount || !bytes.Equal(recoveryKey.BindingKeySha256, state.Member(memberId).GetRecoveryKeySha256()) {
 		return GkmMigrationWaits, nil
 	}
+	if moved {
+		return self.uploadMovedRecoveryWrap(ctx, repoId, pins.groupId, form, top.key, memberId, recoveryKey)
+	}
 	api, err := self.recoveryApi()
 	if err != nil {
 		return 0, err
@@ -591,6 +597,40 @@ func (self *GkmGroupClient) RecoveryWrapMigration(ctx context.Context, repoId Id
 		return GkmMigrationWaits, nil
 	}
 	return 0, err
+}
+
+// The recovery batch extension holds this upload to the migration author and a current destination binding.
+type gkmMovedRecoveryWriter interface {
+	UploadMovedRecoveryWraps(ctx context.Context, repoId Id, groupId Id, migrationId Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error)
+}
+
+// Seals the carried key directly to one reading member's current recovery binding.
+func (self *GkmGroupClient) uploadMovedRecoveryWrap(ctx context.Context, repoId Id, groupId Id, form *gkmVerifiedForm, key *EvsRepoKey, memberId Id, binding *GkmRecoveryKey) (GkmMigrationDelivery, error) {
+	api, ok := self.args.Api.(gkmMovedRecoveryWriter)
+	if !ok {
+		return GkmMigrationWaits, nil
+	}
+	sealed, err := SealGkmRecoveryWrap(key, &GkmRecoveryArgs{
+		MemberId: memberId, GroupId: groupId, RecoveryPublicKey: binding.XwingPublicKey, BindingKeySha256: binding.BindingKeySha256,
+	})
+	if err != nil {
+		return 0, err
+	}
+	batch := &protocol.GkmRecoveryWrapBatch{Items: []*protocol.GkmRecoveryWrapItem{{
+		MemberId: memberId.Bytes(), BindingPrefix: binding.BindingKeySha256[:gkmDigestPrefixByteCount], Ciphertext: sealed,
+	}}}
+	reply, err := api.UploadMovedRecoveryWraps(ctx, repoId, groupId, form.moved.MigrationId, key.Generation(), key.Commitment(), batch)
+	if err != nil {
+		return 0, err
+	}
+	if len(reply.GetResults()) != 1 {
+		return 0, ErrGkmReplyInvalid
+	}
+	switch reply.GetResults()[0].GetStatus() {
+	case http.StatusCreated, http.StatusPreconditionFailed:
+		return GkmMigrationDelivered, nil
+	}
+	return GkmMigrationWaits, nil
 }
 
 // Whether this device is the granting device of a delivery of repoId to recipient at its newest verified state

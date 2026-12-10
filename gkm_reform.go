@@ -364,8 +364,12 @@ func (self *GkmGroupClient) adoptedForm(repoId Id) (*gkmVerifiedForm, error) {
 	if err != nil {
 		return nil, err
 	}
+	signerId, err := IdFromBytes(signed.GetSignerId())
+	if err != nil && moved != nil {
+		return nil, fmt.Errorf("%w: a stored moved GroupForm's signer", ErrGkmMalformed)
+	}
 	return &gkmVerifiedForm{
-		signedBytes: encoded, groupId: groupId, previousGroupId: previousGroupId,
+		signedBytes: encoded, signerId: signerId, groupId: groupId, previousGroupId: previousGroupId,
 		generation: body.GetGeneration(), auth: body.GetAuth(), moved: moved,
 	}, nil
 }
