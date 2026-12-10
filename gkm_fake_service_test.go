@@ -485,6 +485,19 @@ func (self *gkmFakeApi) Generations(ctx context.Context, repoId sidecar.Id, grou
 	return reply, err
 }
 
+// Returns one bounded page of the carried ladder.
+func (self *gkmFakeApi) MovedLadderPage(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	reply := &protocol.GkmGenerationsReply{}
+	err := self.call("MovedLadderPage", func() error {
+		generations := self.store.groupGenerations[groupId]
+		if since < uint64(len(generations)) {
+			reply.Generations = []*bridge.Signed{generations[since]}
+		}
+		return nil
+	})
+	return reply, err
+}
+
 func (self *gkmFakeApi) ClaimGeneration(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, generation uint64, rotate *bridge.Signed) error {
 	return self.call("ClaimGeneration", func() error {
 		store := self.store
