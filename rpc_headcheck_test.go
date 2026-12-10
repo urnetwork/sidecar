@@ -80,19 +80,17 @@ func testHeadEntry(networkId Id, chain testHeadChain, n uint64) []byte {
 		TimeMs:    int64(n),
 		Body:      []byte(name + "/"),
 	}
-	for padding := 0; ; padding += 1 {
-		entry.Body = append([]byte(name+"/"), bytes.Repeat([]byte{'p'}, padding)...)
-		encoded, err := proto.Marshal(entry)
-		if err != nil {
-			panic(err)
-		}
-		if len(encoded) == testHeadEntryByteCount {
-			return encoded
-		}
-		if testHeadEntryByteCount < len(encoded) {
-			panic("a synthetic entry cannot reach its size")
-		}
+	// The length prefix grows from one byte to two as the body is padded.
+	padding := testHeadEntryByteCount - proto.Size(entry) - 1
+	entry.Body = append(entry.Body, bytes.Repeat([]byte{'p'}, padding)...)
+	encoded, err := proto.Marshal(entry)
+	if err != nil {
+		panic(err)
 	}
+	if len(encoded) != testHeadEntryByteCount {
+		panic("a synthetic entry has the wrong size")
+	}
+	return encoded
 }
 
 // A device's sources with working acts: its authorization view over a testHeadCheckApi, its pins, and
@@ -525,8 +523,7 @@ func TestHeadCheckAtItsCapsIsTwoEnvelopes(t *testing.T) {
 }
 
 // A proof serves exactly its settings' cap of entries, and one entry over answers NOT_FOUND, from a retain of that
-// cap as from the transport's own cap over a source that keeps more. Over the wire with a 64 KiB cap, set as a
-// setting (QD-702), since a call body stops at ReassemblyMaxBodyByteCount.
+// cap as from the transport's own cap over a source that keeps more. This test overrides the cap to 64 KiB (QD-702).
 func TestHeadCheckProofAtItsCap(t *testing.T) {
 	const capByteCount = 64 * 1024
 	adjust := func(settings *SidecarProtocolSettings) {
@@ -569,8 +566,8 @@ func TestHeadCheckProofAtItsCap(t *testing.T) {
 	}
 }
 
-// The default cap is §7.9's retain row, 1 MiB (owner decision 821): a gap of exactly 1 MiB of entries proves, and
-// one entry past it answers NOT_FOUND, whatever the entries' count.
+// The default 1 MiB of entries (§7.9) crosses the dispatchers and verifies on desktop and phone budgets.
+// One entry beyond the cap returns NOT_FOUND even when the source kept it.
 func TestHeadCheckProofOfOneMiB(t *testing.T) {
 	settings := DefaultSidecarProtocolSettings()
 	if settings.HeadCheckMaxProofByteCount != 1024*1024 || DefaultConfigClientSettings().RetainedEntryByteCount != settings.HeadCheckMaxProofByteCount {
@@ -578,25 +575,90 @@ func TestHeadCheckProofOfOneMiB(t *testing.T) {
 	}
 	entryCount := uint64(settings.HeadCheckMaxProofByteCount / testHeadEntryByteCount)
 	tip := entryCount + 40
-	world := newTestHeadCheckWorldOf(t, tip)
-	b := world.add(testMainChain, tip, nil)
-	transport := b.subprotocol.headCheck.Load()
-	entries, err := transport.proofFor(tip - entryCount)
-	if err != nil {
-		t.Fatalf("a 1 MiB gap: %v", err)
+	for _, leg := range []struct {
+		name   string
+		adjust func(*SidecarProtocolSettings)
+	}{
+		{name: "desktop"},
+		{name: "mobile", adjust: ApplyMobileSidecarProtocolSettings},
+	} {
+		t.Run(leg.name, func(t *testing.T) {
+			world := newTestHeadCheckWorldOf(t, tip)
+			a := world.add(testMainChain, tip-entryCount, leg.adjust)
+			b := world.add(testMainChain, tip, leg.adjust)
+			ask := func(after uint64) ([]byte, error) {
+				body, err := proto.Marshal(&protocol.HeadCheckProofRequest{After: after})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				type result struct {
+					answer []byte
+					err    error
+				}
+				results := make(chan result, 1)
+				go func() {
+					answer, err := a.subprotocol.Call(ctx, Id(b.clientId), protocol.MessageType_HEAD_CHECK_PROOF_REQUEST, body, nil)
+					results <- result{answer: answer, err: err}
+				}()
+				reply := testAwait(t, results, "HeadCheckProof response")
+				return reply.answer, reply.err
+			}
+
+			answer, err := ask(tip - entryCount)
+			if err != nil {
+				t.Fatalf("a 1 MiB gap: %v", err)
+			}
+			entries, ok := readHeadCheckProof(answer, settings.HeadCheckMaxProofByteCount)
+			if !ok {
+				t.Fatal("the delivered proof did not decode within its entry limit")
+			}
+			if uint64(len(entries)) != entryCount || headCheckProofByteCount(entries) != settings.HeadCheckMaxProofByteCount {
+				t.Fatalf("%d entries, %d B", len(entries), headCheckProofByteCount(entries))
+			}
+			if err := a.source.VerifyAuthProof(t.Context(), entries, b.source.Pin()); err != nil {
+				t.Fatalf("verifying the delivered proof: %v", err)
+			}
+			_, err = ask(tip - entryCount - 1)
+			if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_NOT_FOUND {
+				t.Fatalf("past the retained 1 MiB: %v", err)
+			}
+			b.source.actLock.Lock()
+			b.source.retainByteCount = 4 * settings.HeadCheckMaxProofByteCount
+			b.source.actLock.Unlock()
+			_, err = ask(tip - entryCount - 1)
+			if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_NOT_FOUND {
+				t.Fatalf("past the transport's 1 MiB: %v", err)
+			}
+		})
 	}
-	if uint64(len(entries)) != entryCount || headCheckProofByteCount(entries) != settings.HeadCheckMaxProofByteCount {
-		t.Errorf("%d entries, %d B", len(entries), headCheckProofByteCount(entries))
+}
+
+func TestHeadCheckProofDecodeBounds(t *testing.T) {
+	entry := testHeadEntry(NewId(), testMainChain, 1)
+	encode := func(entries ...[]byte) []byte {
+		t.Helper()
+		body, err := proto.Marshal(&protocol.HeadCheckProof{Entries: entries})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
 	}
-	if _, err := transport.proofFor(tip - entryCount - 1); func() protocol.ErrorCode { code, _ := SubprotocolErrorCode(err); return code }() != protocol.ErrorCode_ERR_NOT_FOUND {
-		t.Errorf("past 1 MiB: %v", err)
-	}
-	// the transport's cap holds over a source that keeps more
-	b.source.actLock.Lock()
-	b.source.retainByteCount = 4 * settings.HeadCheckMaxProofByteCount
-	b.source.actLock.Unlock()
-	if _, err := transport.proofFor(tip - entryCount - 1); func() protocol.ErrorCode { code, _ := SubprotocolErrorCode(err); return code }() != protocol.ErrorCode_ERR_NOT_FOUND {
-		t.Errorf("past the transport's 1 MiB: %v", err)
+	body := encode(entry)
+	for _, input := range []struct {
+		name string
+		body []byte
+	}{
+		{name: "empty entry", body: encode(nil)},
+		{name: "over the byte limit", body: encode(entry, entry)},
+		{name: "truncated entry", body: body[:len(body)-1]},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			if _, ok := readHeadCheckProof(input.body, len(entry)); ok {
+				t.Fatal("decoded an invalid proof")
+			}
+		})
 	}
 }
 

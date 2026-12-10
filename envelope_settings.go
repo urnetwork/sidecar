@@ -7,8 +7,11 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // §6.6's table. Defaults are the desktop's, mobile on the phone and js legs; a mobile value follows a semicolon.
@@ -208,6 +211,20 @@ func ApplyMobileSidecarProtocolSettings(settings *SidecarProtocolSettings) {
 	settings.StreamProcessCreditByteCount = 8 * 1024 * 1024
 }
 
+// The wire body includes a tag and length for each retained entry. An AuthEntry includes
+// its previous chain digest (field 3), which alone takes 34 bytes. The proof's framing
+// costs two bytes at that size and a smaller fraction for longer entries.
+func (self *SidecarProtocolSettings) headCheckMaxProofBodyByteCount() int64 {
+	minEntryByteCount := minHeadCheckProofEntryByteCount()
+	framingByteCount := protowire.SizeTag(1) + protowire.SizeVarint(uint64(minEntryByteCount))
+	entryByteCount := int64(self.HeadCheckMaxProofByteCount)
+	return entryByteCount + entryByteCount*int64(framingByteCount)/int64(minEntryByteCount)
+}
+
+func minHeadCheckProofEntryByteCount() int {
+	return protowire.SizeTag(3) + protowire.SizeBytes(sha256.Size)
+}
+
 // §6.6's protocol maximums, which no adjustment may pass: a call past MaxCallTimeout outlives its
 // sequence, and a body past MaxReassemblyBodyByteCount is no peer's to take.
 func (self *SidecarProtocolSettings) validate() error {
@@ -225,6 +242,9 @@ func (self *SidecarProtocolSettings) validate() error {
 	}
 	if self.HeadCheckMaxProofByteCount <= 0 {
 		return fmt.Errorf("%w: ProtocolSettings.HeadCheckMaxProofByteCount is unset", errInvalidSettings)
+	}
+	if MaxReassemblyBodyByteCount < self.HeadCheckMaxProofByteCount {
+		return fmt.Errorf("%w: ProtocolSettings.HeadCheckMaxProofByteCount exceeds the protocol's entry maximum", errInvalidSettings)
 	}
 	if self.Search.RequestByteCount <= 0 || self.Search.StepByteCount <= 0 || self.Search.MaxStepCount <= 0 {
 		return fmt.Errorf("%w: ProtocolSettings.Search is unset", errInvalidSettings)
