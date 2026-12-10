@@ -291,7 +291,7 @@ func TestASignerIsUsedOnlyAsItsFileCertifies(t *testing.T) {
 		TargetSidecarId: delegation.TargetSidecarId, NowMs: nowMs,
 		IdentityKey: func(sidecarId []byte) ([]byte, bool) { return nil, false },
 		Share: func(got []byte) (*bridge.WindowDelegationShare, bool) {
-			return &bridge.WindowDelegationShare{SharePublicKey: sharePublicKey, Generation: 7}, bytes.Equal(got, shareId.Bytes())
+			return &bridge.WindowDelegationShare{ShareKeySha256: testSigningKeyHash(sharePublicKey), Generation: 7}, bytes.Equal(got, shareId.Bytes())
 		},
 	})
 	if err != nil || admission.ShareCert.GetConfigGeneration() != 7 {

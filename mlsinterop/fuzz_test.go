@@ -24,8 +24,6 @@ package mlsinterop
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -326,15 +324,15 @@ func TestFuzzMlsHeaderSeedsReachEveryRule(t *testing.T) {
 // A sidecar identity for engines made here, signing as Sidecar.Sign does.
 type fuzzMlsIdentity struct {
 	sidecarId  sidecar.Id
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
+	publicKey  []byte
+	privateKey *bridge.SigningSeamKey
 }
 
 func (self *fuzzMlsIdentity) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.privateKey.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -343,14 +341,12 @@ func (self *fuzzMlsIdentity) sign(purpose string, signedType bridge.SignedType, 
 // seeds need groups, not admission, which KEYS-M2-19 checks.
 func newFuzzMlsEngine(t testing.TB) sidecar.MlsEngine {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := &fuzzMlsIdentity{sidecarId: sidecar.NewId(), publicKey: publicKey, privateKey: privateKey}
+	sidecarId := sidecar.NewId()
+	privateKey := bridge.TestSigningKey("fuzz identity " + sidecarId.String())
+	identity := &fuzzMlsIdentity{sidecarId: sidecarId, publicKey: privateKey.PublicKey(), privateKey: privateKey}
 	engine, err := sidecar.NewMlsEngine(&sidecar.MlsEngineArgs{
 		SidecarId:         identity.sidecarId,
-		IdentityPublicKey: publicKey,
+		IdentityPublicKey: identity.publicKey,
 		AdmissionSha256:   make([]byte, 32),
 		Sign:              identity.sign,
 		Store:             sidecartest.NewFakeStore().Root(),

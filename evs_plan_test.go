@@ -1226,7 +1226,7 @@ func (self *evsTestPushServer) commitPathEpoch(statement *EvsStatement, payload 
 
 // Whether signed's signature verifies under publicKey as a path map part's.
 func ed25519Verify(publicKey []byte, signed *bridge.Signed) bool {
-	return bridge.VerifySigned(signed, "evs-path-epoch", bridge.SignedType_SIGNED_EVS_PATH_MAP, bridge.SignedKeyAlgEd25519, publicKey) == nil
+	return bridge.VerifySigned(signed, "evs-path-epoch", bridge.SignedType_SIGNED_EVS_PATH_MAP, bridge.SignedKeyAlgSigning, publicKey) == nil
 }
 
 // DESIGN-DETAILS 8.2.10's rekey on a git-mode ref, at the planner: a rekey write, a forced checkpoint held to the

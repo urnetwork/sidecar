@@ -185,6 +185,12 @@ type FakeApiConfigReader struct {
 	NetworkId sidecar.Id
 }
 
+// GET /sidecar/signing-key/<hex hash> at the api, which a ConfigClient over this reader asks for a key its rows name
+// by hash alone (sidecar.SigningKeyFetcher).
+func (self *FakeApiConfigReader) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.Api.GetSigningKey(ctx, keyHash)
+}
+
 func (self *FakeApiConfigReader) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {
 	read, err := self.Api.ReadProjection(ctx, self.NetworkId, after, true)
 	if err != nil {

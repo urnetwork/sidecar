@@ -1,7 +1,8 @@
 // ur storage (§5.8's storage methods; D-CORE-22; owner decision 816; FS-128's, FS-131's and FS-141's CLI cases):
 //
-//	ur storage status          where the network's content lives, as this device sees it: the mode, its holder,
-//	                           the holder's disk figures, this device's cache and the queue (storage.status)
+//	ur storage status          where the network's content lives, as this device sees it: the owner's sentence and
+//	                           which device holds it, then the mode, its holder, the holder's disk figures, this
+//	                           device's cache, the queue and the migrations waiting (storage.status)
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
 //	ur storage cache <size>|none|default
@@ -232,17 +233,26 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 	}
 }
 
-// Where the data lives, the owner's sentence for the mode: the first line `ur storage status` prints.
-func urStorageSentence(state *sidecar.DaemonStorageState) string {
+// The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
+// decision 816's answer 16), and Pro's and Team's one line (ST3).
+const (
+	urStorageWhereCommunity = "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on."
+	urStorageWhereHosted    = "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it."
+)
+
+// Where the data lives: the owner's sentence for the mode, then, on Community, which device holds the store, as the
+// storage screen says it (ST3: "On this device" for an island, "On nas, your store indexer"). The first lines `ur
+// storage status` prints.
+func urStorageWhereLines(state *sidecar.DaemonStorageState) []string {
 	switch state.Mode {
 	case "hosted":
-		return "Your data lives in URnetwork's hosted store, sealed so only your devices can read it."
-	case "network":
-		return fmt.Sprintf("Your data lives on %s, the network's store, which your other devices reach while it is online.", urStorageHolderText(state))
+		return []string{urStorageWhereHosted}
 	case "island":
-		return fmt.Sprintf("Your data lives on %s, an island of its own: no server and no other device holds it.", urStorageHolderText(state))
+		return []string{urStorageWhereCommunity, "On " + urStorageHolderText(state) + "."}
+	case "network":
+		return []string{urStorageWhereCommunity, "On " + urStorageHolderText(state) + ", your store indexer."}
 	default:
-		return "Where your data lives is not known yet."
+		return []string{"Where your data lives is not known yet."}
 	}
 }
 
@@ -251,7 +261,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state == nil {
 		return []string{"the daemon answered no storage state"}
 	}
-	lines := []string{urStorageSentence(state), "mode:       " + state.Mode}
+	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
 	if state.Mode == "hosted" {
 		return lines
 	}
@@ -278,7 +288,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	}
 	lines = append(lines, store)
 	if state.Full {
-		lines = append(lines, "full:       the store is at its cap or its disk's reserve: writes that add data are refused")
+		// the app's words for full (§18.5), then what they mean
+		lines = append(lines, fmt.Sprintf("full:       Storage full on %s: writes that add data are refused until space is freed or the cap is lifted",
+			urStorageHolderText(state)))
 	}
 	if !state.HolderThis {
 		cache := fmt.Sprintf("cache:      %s", urStorageSizeText(state.CacheBytes))
@@ -299,8 +311,16 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", state.GraceKind,
 			time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339)))
 	}
-	if 0 < state.Migrations {
-		lines = append(lines, fmt.Sprintf("migrations: %d, the newest %s", state.Migrations, state.Migration))
+	if 0 < state.Migrations || 0 < state.MigrationBytes {
+		// the bar's state: what waits and how much (FS-141), never the queue
+		migrations := fmt.Sprintf("migrations: %d", state.Migrations)
+		if state.Migration != "" {
+			migrations += ", the newest " + state.Migration
+		}
+		if 0 < state.MigrationBytes {
+			migrations += fmt.Sprintf("; %s of local content waits to move", urStorageSizeText(state.MigrationBytes))
+		}
+		lines = append(lines, migrations)
 	}
 	return lines
 }

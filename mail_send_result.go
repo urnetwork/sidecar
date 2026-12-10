@@ -57,6 +57,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -212,8 +214,8 @@ func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) ed25
 		if sidecar == nil || sidecar.facts == nil {
 			return nil
 		}
-		key := sidecar.facts.Row.GetIdentityPublicKey()
-		if len(key) != ed25519.PublicKeySize {
+		key := sidecar.facts.IdentityKey
+		if len(key) != bridge.SigningPublicKeyByteCount {
 			return nil
 		}
 		return ed25519.PublicKey(bytes.Clone(key))

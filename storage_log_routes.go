@@ -111,7 +111,8 @@ func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller
 	if len(caller.IdentityPublicKey) == 0 && caller.InProcess {
 		return true, nil
 	}
-	if !bytes.Equal(caller.IdentityPublicKey, row.GetIdentityPublicKey()) {
+	// the row holds the key's hash (D-TEAM-44): the caller's key is the row's when it hashes to it
+	if !state.IdentityKeyMatches(caller.SidecarId, caller.IdentityPublicKey) {
 		return false, configLogUnadmitted()
 	}
 	return true, nil

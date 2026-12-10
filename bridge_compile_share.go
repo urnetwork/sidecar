@@ -7,7 +7,7 @@
 //	             (BridgeCompileLocal.ShareTables) when its tables hash to the file's pins and open under the file's K: a
 //	             row at another hash or version is ignored with bridge_alarm share_table_mismatch, and a share with no
 //	             row waits for one. The rules carry the targets this host hosts, each with its alias's host bits and
-//	             length (BridgeRules.shares), and the state the share's pinned ShareKey (BridgeState.share_keys)
+//	             length (BridgeRules.shares). Both the rules and BridgeState.share_keys pin the ShareKey's hash.
 //	Y, a sender  an alias in force is an entry of the sender's table, its prefix the alias's host bits in each block,
 //	             when the state lets this sidecar reach network:X (§8.11's dial on the sharing network): a link to the
 //	             target's host naming the share and X, pinned to the host identity key the alias carries (QD-077), at the
@@ -21,7 +21,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"slices"
 
@@ -37,7 +36,6 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 		return shares, keys
 	}
 	networkId := self.state.NetworkId()
-	selfKey := self.state.IdentityKey(self.self)
 	for _, grant := range ReadBridgeShareGrants(head) {
 		shareId, err := IdFromBytes(grant.GetShareId())
 		acceptingNetworkId, networkErr := IdFromBytes(grant.GetAcceptingNetworkId())
@@ -67,7 +65,7 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 		share := &bridge.BridgeRuleShare{
 			ShareId:            shareId.Bytes(),
 			AcceptingNetworkId: acceptingNetworkId.Bytes(),
-			SharePublicKey:     bytes.Clone(grant.GetSharePublicKey()),
+			ShareKeySha256:     bytes.Clone(grant.GetShareKeySha256()),
 			GrantId:            bytes.Clone(grant.GetGrantId()),
 			Expires:            rule.expiresMs,
 		}
@@ -75,7 +73,7 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 			if !bytes.Equal(target.GetHostSidecarId(), self.self.Bytes()) {
 				continue
 			}
-			if !bytes.Equal(target.GetHostIdentityPublicKey(), selfKey) {
+			if !self.state.IdentityKeyMatches(self.self, target.GetHostIdentityPublicKey()) {
 				// the accepting network's routers pin the key the table sealed, which is no longer this host's
 				self.alarm(SidecarBridgeAlarmShareTableMismatch, 0, self.self,
 					"share "+hex.EncodeToString(shareId.Bytes())+": a target names this host under another identity key")
@@ -95,7 +93,7 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 			continue
 		}
 		shares = append(shares, share)
-		keys = append(keys, &bridge.BridgeShareKey{ShareId: shareId.Bytes(), PublicKey: bytes.Clone(grant.GetSharePublicKey())})
+		keys = append(keys, &bridge.BridgeShareKey{ShareId: shareId.Bytes(), KeySha256: bytes.Clone(grant.GetShareKeySha256())})
 	}
 	return shares, keys
 }
@@ -140,7 +138,7 @@ func (self *bridgeCompiler) shareEntries(find func(prefix bridgePrefix) *bridgeC
 		hostId, hostErr := IdFromBytes(body.GetHost())
 		sharingNetworkId, networkErr := IdFromBytes(body.GetSharingNetworkId())
 		hostKey := body.GetHostIdentityPublicKey()
-		if shareErr != nil || hostErr != nil || networkErr != nil || sharingNetworkId == networkId || len(hostKey) != ed25519.PublicKeySize {
+		if shareErr != nil || hostErr != nil || networkErr != nil || sharingNetworkId == networkId || len(hostKey) != bridge.SigningPublicKeyByteCount {
 			// an alias that names no host of another network under a key a link can check routes nothing
 			continue
 		}

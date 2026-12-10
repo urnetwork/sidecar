@@ -195,7 +195,7 @@ func (self *SocketsService) queueTurn(ctx context.Context, networkId connect.Id)
 
 // A name as a request carries it: an edge name in the clear, or a blinded name's token path.
 type socketParsedName struct {
-	// tls/, smtp/ and ur/ names only, canonical; "" for a token path.
+	// tls/, smtp/ and ur/ names and evs/store only, canonical; "" for a token path.
 	name string
 	// tls/'s and smtp/'s <host>; "" otherwise.
 	host string
@@ -226,8 +226,8 @@ func socketTokenPathFormed(nameToken []byte) bool {
 }
 
 // The name exactly one of name and nameToken carries, or false. A name in the clear must be canonical and an
-// edge name's (D-SOCK-13): the service refuses any other plaintext name, and never folds one, since the
-// bytes a client sends are the key it pages and claims by.
+// edge name's (D-SOCK-13), or evs/store, the store socket's, which is never blinded (D-SOCK-17): the service refuses
+// any other plaintext name, and never folds one, since the bytes a client sends are the key it pages and claims by.
 func parseSocketRequestName(name string, nameToken []byte) (*socketParsedName, bool) {
 	if (name == "") == (len(nameToken) == 0) {
 		return nil, false
@@ -251,6 +251,11 @@ func parseSocketRequestName(name string, nameToken []byte) (*socketParsedName, b
 		// <first>/<port>/<host>, which the grammar has checked
 		parsed.host = name[strings.LastIndexByte(name, '/')+1:]
 	case sidecar.SocketNamespacePlatform:
+	case sidecar.SocketNamespaceStore:
+		// evs/store, §9.9's store socket, in the clear and never blinded (D-SOCK-17): its one name alone
+		if name != sidecar.SocketStoreName {
+			return nil, false
+		}
 	default:
 		return nil, false
 	}
