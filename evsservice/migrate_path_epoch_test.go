@@ -27,7 +27,13 @@ func postMigrationMapPart(fixture *migrateFixture, migrationId sidecar.Id, stage
 		"map_part": {strconv.Itoa(number)}, "statement": {base64.RawURLEncoding.EncodeToString(statement)},
 		"part_sha256": {hex.EncodeToString(digest[:])},
 	}
-	return fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(fixture.check.repoId)+"/migrate?"+query.Encode(), fixture.token(fixture.adminId, "admin"), raw)
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(fixture.check.repoId) + "/migrate?" + query.Encode()
+	request := httptest.NewRequestWithContext(fixture.ctx, http.MethodPost, path, bytes.NewReader(raw))
+	request.Header.Set("Authorization", "Bearer "+fixture.token(fixture.adminId, "admin"))
+	request.Header.Set("Content-Type", "application/octet-stream")
+	response := httptest.NewRecorder()
+	fixture.engine.Handler().ServeHTTP(response, request)
+	return response
 }
 
 func postMigrationMapPush(fixture *migrateFixture, stage sidecar.Id, body *protocol.EvsReseedRequest) *httptest.ResponseRecorder {
