@@ -577,6 +577,16 @@ func (self admissionProjection) ReadConfigProjection(ctx context.Context, after 
 	return self.api.ReadConfigProjection(ctx, self.networkId, after)
 }
 
+// GET /sidecar/signing-key/<hex hash> of this network (sidecar.SigningKeyFetcher), which a reader over this projection, a
+// Forwarder's compile among them, asks for a key its rows name by hash alone: the api's where it answers one, as
+// FakeApi does, else the keys every log of the suite applied (admissionSigningKeys).
+func (self admissionProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if fetcher, ok := self.api.(sidecar.SigningKeyFetcher); ok {
+		return fetcher.GetSigningKey(ctx, keyHash)
+	}
+	return admissionSigningKeys.Lookup(ctx, keyHash)
+}
+
 // POST /network/config/projection of one network, as SidecarApi answers it: a 409 ErrConfigTipMoved, a 403
 // ErrConfigRefused.
 type admissionPublisher struct {
@@ -739,12 +749,17 @@ func (self *AdmissionNet) SignedBy(device *AdmissionDevice, signedType bridge.Si
 	if !ok {
 		self.t.Fatalf("%s is no config statement", signedType)
 	}
-	return &bridge.Signed{
+	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  device.SidecarId.Bytes(),
 		Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
+	if sidecar.SignedCarriesSignerKey(signedType) {
+		// the device role holds the signer's key hash alone (QD-1732)
+		signed.PublicKey = SigningKeyOf(device.Key).PublicKey()
+	}
+	return signed
 }
 
 // body signed by device's identity key, as a Signed's bytes.
