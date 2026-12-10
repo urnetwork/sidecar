@@ -566,7 +566,8 @@ func staleQuestionsForTest(catalog *Catalog, named func(rowId string, gate strin
 // FS-129's phone clause is the one gate set ahead of the design (question storage-plan-phasing, QD-1562). §22.8 and §23.6
 // put the whole row at M5's exit, but the route that wakes a sleeping phone, POST /sidecar/hint, lands at M8 (§6.18,
 // §9.17). So the wakes case is M8's on both tiers and reads missing there until its tests exist, M5 shows it only as not
-// yet due, and the row's other cases stay where the design puts them.
+// yet due, and the row's other cases stay where the design puts them. The M8 row lists the sleeping-phone clause on
+// the platforms that build it.
 func TestCatalogGatesFs129sWakesAtM8(t *testing.T) {
 	catalog := DefaultCatalog()
 	names := []string{}
@@ -613,8 +614,12 @@ func TestCatalogGatesFs129sWakesAtM8(t *testing.T) {
 	if row == nil {
 		t.Fatal("M8's gate has no row for FS-129's wakes")
 	}
-	if tests := gateRowNamesForTest(row); !slices.Equal(tests, []string{"TestFs129Wakes", "TestFs129WakesOnT3"}) || row.External != "" {
-		t.Errorf("FS-129's wakes at M8: %+v", row)
+	wantTests := []string{"TestFs129Wakes", "TestFs129WakesOnT3"}
+	if LookupClause("FS-129", "sleeping phone") != nil {
+		wantTests = append(wantTests, "TestFs129WakesSleepingPhone")
+	}
+	if tests := gateRowNamesForTest(row); !slices.Equal(tests, wantTests) || row.External != "" {
+		t.Errorf("FS-129's wakes at M8: tests %q, want %q, external %q", tests, wantTests, row.External)
 	}
 	for _, tier := range []Tier{TierT2, TierT3} {
 		if missing := newRegistry(catalog).missing("M8-out", tier); !slices.Contains(missing, wakes) {
