@@ -12,18 +12,22 @@
 //
 //	genesis   A_0 = SHA-256(Signed Genesis), the anchor the invitee's device refuses any other genesis by (§7.9)
 //	pin       the authorization pin (n, A_n) the inviting device stood at; the device refuses a lower one
-//	inviter   the inviting device's sidecar_id and Ed25519 identity key, which the invitee's device checks the
-//	          admitting statements against
+//	inviter   the inviting device's sidecar_id and its identity key's hash, bridge.SigningKeyHash (§6.9's key hash),
+//	          which the invitee's device checks the admitting statements against, by the key each carries
+//	          (bridge.VerifySignedByHash)
 //	join      a one-time secret, 32 random bytes, that MACs the join request of the invitee's first device; the
 //	          inviting device, an admin's, admits that device with SIDECAR_CAPABILITY_INVITED only once the MAC
 //	          verifies, and refuses an ephemeral or read_only join, so the invite's consent goes to the member's
 //	          first untagged device and never to an ephemeral one
 //
 // The fragment's bytes, version 1, 153 B, every field fixed-width so nothing is optional: u8 version || genesis_sha256
-// (32) || u64be pin version || pin chain (32) || inviter sidecar_id (16) || inviter identity key (32) || join secret
-// (32). A join's MAC is HMAC-SHA256(join secret, "urnetwork-sidecar-v1/invite-join" || 0x00 || network_id (16) ||
-// invite_id (16) || sidecar_id (16) || identity key (32) || member_id (16)). The inviting device keeps the join secret
-// until it admits under the invite; erasing its copy protects only it.
+// (32) || u64be pin version || pin chain (32) || inviter sidecar_id (16) || inviter identity key's hash (32) || join
+// secret (32). A join's MAC is HMAC-SHA256(join secret, "urnetwork-sidecar-v1/invite-join" || 0x00 || network_id (16)
+// || invite_id (16) || sidecar_id (16) || identity key's hash (32) || member_id (16)). Both hold a key by its hash, as
+// rows, pins and links do (owner decision 821; D-TEAM-44), so neither grows with the key: the double key's 1,984 B
+// ride in the statements that carry it and its hash stands here. The join request still carries the joining device's
+// whole key, which its SidecarAdmit names. The inviting device keeps the join secret until it admits under the
+// invite; erasing its copy protects only it.
 //
 // RedactMemberInvite covers both parts wherever the string may print, and CheckMemberInviteBody refuses a request
 // body that holds the fragment's prefix, as an auth key's bundle is kept out of requests. Errors never repeat any of
@@ -55,8 +59,8 @@ const (
 	memberInviteFragmentVersion = 1
 	// The bearer's secret and the fragment's join secret: 32 random bytes each.
 	memberInviteSecretByteCount = 32
-	// The fragment's fixed-width bytes: version, genesis, pin, inviter, join secret.
-	memberInviteFragmentByteCount = 1 + sha256.Size + 8 + sha256.Size + 16 + bridge.SigningPublicKeyByteCount + memberInviteSecretByteCount
+	// The fragment's fixed-width bytes: version, genesis, pin, inviter and its key's hash, join secret: 153.
+	memberInviteFragmentByteCount = 1 + sha256.Size + 8 + sha256.Size + 16 + bridge.SigningKeyHashSize + memberInviteSecretByteCount
 	// The domain of a join's MAC.
 	memberInviteJoinDomain = "urnetwork-sidecar-v1/invite-join"
 	// What RedactMemberInvite shows in place of what it covers.
@@ -144,9 +148,10 @@ type MemberInviteFragment struct {
 	// The authorization pin (n, A_n) the inviting device stood at.
 	PinVersion uint64
 	PinChain   []byte
-	// The inviting device and its Ed25519 identity key.
+	// The inviting device and its identity key's hash, bridge.SigningKeyHash, 32 B: the key itself rides in the
+	// admitting statement's Signed.public_key, which the invitee's device checks against this hash.
 	InviterSidecarId         Id
-	InviterIdentityPublicKey []byte
+	InviterIdentityKeySha256 []byte
 	// The one-time secret that MACs the invitee's first device's join request.
 	JoinSecret []byte
 }
@@ -172,12 +177,14 @@ func (self *MemberInviteFragment) Pin() *bridge.AuthPin {
 }
 
 // A fragment the inviting device makes for an invite: the network's genesis hash, the pin it stands at, itself and
-// its identity key, and a fresh join secret, which reaches testHookSecret as it is drawn.
+// its identity key's hash, and a fresh join secret, which reaches testHookSecret as it is drawn. inviterIdentityPublicKey
+// is the whole key, of a signing key's length; the fragment keeps its hash alone.
 func NewMemberInviteFragment(genesisSha256 []byte, pin *bridge.AuthPin, inviterSidecarId Id, inviterIdentityPublicKey []byte) (*MemberInviteFragment, error) {
 	if len(genesisSha256) != sha256.Size || pin == nil || pin.GetVersion() < 1 || len(pin.GetChain()) != sha256.Size ||
-		inviterSidecarId == (Id{}) || len(inviterIdentityPublicKey) != bridge.SigningPublicKeyByteCount {
+		inviterSidecarId == (Id{}) || !isSigningKeyLength(inviterIdentityPublicKey) {
 		return nil, fmt.Errorf("%w: a fragment needs a genesis, a pin past 0 and an inviter", ErrMemberInviteMalformed)
 	}
+	inviterIdentityKeySha256 := bridge.SigningKeyHash(inviterIdentityPublicKey)
 	joinSecret := make([]byte, memberInviteSecretByteCount)
 	// never fails: since Go 1.24 a broken system generator crashes the program instead
 	cryptorand.Read(joinSecret)
@@ -187,7 +194,7 @@ func NewMemberInviteFragment(genesisSha256 []byte, pin *bridge.AuthPin, inviterS
 		PinVersion:               pin.GetVersion(),
 		PinChain:                 bytes.Clone(pin.GetChain()),
 		InviterSidecarId:         inviterSidecarId,
-		InviterIdentityPublicKey: bytes.Clone(inviterIdentityPublicKey),
+		InviterIdentityKeySha256: inviterIdentityKeySha256[:],
 		JoinSecret:               joinSecret,
 	}, nil
 }
@@ -195,7 +202,7 @@ func NewMemberInviteFragment(genesisSha256 []byte, pin *bridge.AuthPin, inviterS
 // The fragment's version-1 bytes.
 func (self *MemberInviteFragment) encode() ([]byte, error) {
 	if len(self.GenesisSha256) != sha256.Size || self.PinVersion < 1 || len(self.PinChain) != sha256.Size ||
-		self.InviterSidecarId == (Id{}) || len(self.InviterIdentityPublicKey) != bridge.SigningPublicKeyByteCount ||
+		self.InviterSidecarId == (Id{}) || len(self.InviterIdentityKeySha256) != bridge.SigningKeyHashSize ||
 		len(self.JoinSecret) != memberInviteSecretByteCount {
 		return nil, fmt.Errorf("%w: a fragment of the wrong widths", ErrMemberInviteMalformed)
 	}
@@ -205,7 +212,7 @@ func (self *MemberInviteFragment) encode() ([]byte, error) {
 	encoded = binary.BigEndian.AppendUint64(encoded, self.PinVersion)
 	encoded = append(encoded, self.PinChain...)
 	encoded = append(encoded, self.InviterSidecarId.Bytes()...)
-	encoded = append(encoded, self.InviterIdentityPublicKey...)
+	encoded = append(encoded, self.InviterIdentityKeySha256...)
 	encoded = append(encoded, self.JoinSecret...)
 	return encoded, nil
 }
@@ -232,7 +239,7 @@ func decodeMemberInviteFragment(text string) (*MemberInviteFragment, error) {
 		return nil, ErrMemberInviteMalformed
 	}
 	fragment.InviterSidecarId = inviterSidecarId
-	fragment.InviterIdentityPublicKey = take(bridge.SigningPublicKeyByteCount)
+	fragment.InviterIdentityKeySha256 = take(bridge.SigningKeyHashSize)
 	fragment.JoinSecret = take(memberInviteSecretByteCount)
 	testHookSecret("invite_join_secret", fragment.JoinSecret)
 	return fragment, nil
@@ -310,7 +317,7 @@ func FormatMemberInvite(bearer string, fragment *MemberInviteFragment) (string, 
 type MemberInviteJoin struct {
 	NetworkId Id
 	InviteId  Id
-	// The joining device.
+	// The joining device and its whole identity key, which its SidecarAdmit carries; the MAC covers the key's hash.
 	SidecarId         Id
 	IdentityPublicKey []byte
 	// The member it joins as, the invitee's membership api made at the invite's accept.
@@ -320,19 +327,20 @@ type MemberInviteJoin struct {
 	ReadOnly  bool
 }
 
-// The bytes a join's MAC covers, false for a join that names no device or member.
+// The bytes a join's MAC covers, the identity key by its hash, false for a join that names no device, key or member.
 func memberInviteJoinBytes(join *MemberInviteJoin) ([]byte, bool) {
 	if join == nil || join.NetworkId == (Id{}) || join.InviteId == (Id{}) || join.SidecarId == (Id{}) || join.MemberId == (Id{}) ||
-		len(join.IdentityPublicKey) != bridge.SigningPublicKeyByteCount {
+		!isSigningKeyLength(join.IdentityPublicKey) {
 		return nil, false
 	}
-	message := make([]byte, 0, len(memberInviteJoinDomain)+1+16*4+bridge.SigningPublicKeyByteCount)
+	identityKeySha256 := bridge.SigningKeyHash(join.IdentityPublicKey)
+	message := make([]byte, 0, len(memberInviteJoinDomain)+1+16*4+bridge.SigningKeyHashSize)
 	message = append(message, memberInviteJoinDomain...)
 	message = append(message, 0)
 	message = append(message, join.NetworkId.Bytes()...)
 	message = append(message, join.InviteId.Bytes()...)
 	message = append(message, join.SidecarId.Bytes()...)
-	message = append(message, join.IdentityPublicKey...)
+	message = append(message, identityKeySha256[:]...)
 	message = append(message, join.MemberId.Bytes()...)
 	return message, true
 }

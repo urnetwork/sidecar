@@ -151,7 +151,7 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 	if err != nil {
 		return nil, "", err
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityPublicKey)
+	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityKeySha256())
 	if err != nil {
 		return nil, "", err
 	}

@@ -61,9 +61,10 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 }
 
 // Opens an admission item for a new device of this device's member, which PendingApprovals lists with its safety
-// number until a person decides it. Answers its id.
+// number, over the request's identity key's hash, until a person decides it. A request's key must have a signing key's
+// length, so the number is never missing from an item a person may approve. Answers its id.
 func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error) {
-	if request == nil || len(request.IdentityPublicKey) == 0 {
+	if request == nil || !isSigningKeyLength(request.IdentityPublicKey) {
 		return Id{}, ErrSidecarApprovalUnknown
 	}
 	self.alarms.stateLock.Lock()
