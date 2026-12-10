@@ -160,18 +160,23 @@ type sidecarDelegationAdmitArgs struct {
 }
 
 // The SidecarAdmit a pre-approved key's Delegation signs for this sidecar (§5.6, §7.8, C-03): exactly the bundle's
-// tag_ids and, unless ephemeral, the Delegation's not_after, which is no earlier than its own; signed_id the
-// delegation_id and key_id SHA-256 of the Delegation's public key (§6.9's Signers). Refuses a bundle whose Delegation
-// the row does not name, a Delegation that has ended, a bundle with no tags, a signing seed whose key is not the
-// Delegation's, and a row with no not_after. The signing seed is erased whatever the outcome; the caller keeps the
-// reader seed (keepDelegationReaderKey) and erases the bundle.
+// tag_ids and, unless ephemeral, the Delegation's not_after, which is no earlier than its own; signer_id the
+// delegation_id and key_id the hash of the Delegation's key, bridge.SigningKeyHash, the hash its row holds (§6.9's
+// Signers; QD-1729). The bundle's 32-byte signing seed makes the Delegation's double key (§6.9: an Ed25519 and an
+// ML-DSA-65 half, each derived from the seed), which signs it with both halves (owner decision 821). The bundle keeps
+// its size. The self-admission carries the public key so a verifier can check it against the row's hash even when its
+// store does not have the key yet (§6.9). Refuses a bundle whose Delegation the row does not name, a Delegation that
+// has ended, a bundle with no tags, a signing seed whose key is not the Delegation's, and a row with no not_after.
+// The signing seed is erased whatever the outcome; the caller keeps the reader seed (keepDelegationReaderKey) and
+// erases the bundle.
 func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed, error) {
-	bundle := args.bundle
-	if bundle == nil || args.identity == nil || args.delegation == nil || args.at == nil {
+	if args == nil || args.bundle == nil {
 		return nil, ErrSidecarDelegationAdmit
 	}
+	bundle := args.bundle
 	defer clear(bundle.DelegationSigningSeed)
-	if len(bundle.DelegationSigningSeed) != bridge.SigningSeedByteCount {
+	if args.identity == nil || args.delegation == nil || args.at == nil || args.random == nil ||
+		len(bundle.DelegationSigningSeed) != bridge.SigningKeySeedSize {
 		return nil, ErrSidecarDelegationAdmit
 	}
 	testHookSecret("delegation_signing_seed", bundle.DelegationSigningSeed)
@@ -188,18 +193,17 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 	if delegationNotAfter <= 0 {
 		return nil, fmt.Errorf("%w: the Delegation has no not_after", ErrSidecarDelegationAdmit)
 	}
-	signingKey, err := bridge.SigningKeyFromSeed(bundle.DelegationSigningSeed)
+	signingKey, err := bridge.NewSigningKey(bundle.DelegationSigningSeed)
 	if err != nil {
 		return nil, ErrSidecarDelegationAdmit
 	}
+	// the key whose hash the row's pubkey_sha256 holds is the one the log takes this Delegation's admissions from, and
+	// that hash is the statement's key_id (§6.9's Signers; QD-1729)
 	publicKey := signingKey.PublicKey()
-	// the key the row's pubkey_sha256 names is the one the log takes this Delegation's admissions from (§6.9's
-	// Signers; QD-1729)
-	publicKeyHash := bridge.SigningKeyHash(publicKey)
-	if !bytes.Equal(args.delegation.GetPubkeySha256(), publicKeyHash[:]) {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	if !bytes.Equal(args.delegation.GetPubkeySha256(), keyHash[:]) {
 		return nil, fmt.Errorf("%w: the signing seed is not the Delegation's key", ErrSidecarDelegationAdmit)
 	}
-	keyId := bridge.SigningPublicKeyHash(publicKey)
 	nonce := make([]byte, configNonceByteCount)
 	if _, err := io.ReadFull(args.random, nonce); err != nil {
 		return nil, fmt.Errorf("no randomness for a nonce: %w", err)
@@ -229,13 +233,17 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		return nil, err
 	}
 	signedType := bridge.SignedType_SIGNED_SIDECAR_ADMIT
-	signature := signingKey.Sign(bridge.SignedPurposeAuthority, signedType, body)
+	signature, err := signingKey.Sign(bridge.SignedPurposeAuthority, signedType, body)
+	if err != nil {
+		return nil, err
+	}
 	return &bridge.Signed{
 		Type:      uint32(signedType),
 		SignerId:  bytes.Clone(bundle.DelegationId),
-		KeyId:     keyId[:],
+		KeyId:     keyHash[:],
 		Body:      body,
 		Signature: signature,
+		PublicKey: publicKey,
 	}, nil
 }
 

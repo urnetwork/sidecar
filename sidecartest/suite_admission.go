@@ -267,10 +267,12 @@ func (self *AdmissionRecoveryKey) Sha256() []byte {
 	return digest[:]
 }
 
-// A Delegation the network declared (§7.8): its id, the signing key a bundle carries, and what it declared.
+// A Delegation the network declared (§7.8): its id, the 32-byte signing seed a bundle carries and the double key that
+// seed makes (§6.9; owner decision 821), and what it declared.
 type AdmissionDelegation struct {
 	Id       []byte
-	Key      ed25519.PrivateKey
+	Seed     []byte
+	Key      *bridge.SigningKey
 	TagIds   []sidecar.Id
 	NotAfter int64
 }
@@ -787,18 +789,23 @@ func (self *AdmissionNet) SignByRecovery(key *AdmissionRecoveryKey, signedType b
 	})
 }
 
-// body signed by a Delegation's key, as §6.9's Signers name it: signer_id its delegation_id, key_id its key's hash.
-// Whoever holds a copy of the bundle signs the same.
+// body signed by a Delegation's key, as §6.9's Signers name it: signer_id its delegation_id, key_id its key's hash
+// (bridge.SigningKeyHash), which its row holds, and the double signature, both halves. Whoever holds a copy of the
+// bundle signs the same.
 func (self *AdmissionNet) SignByDelegation(delegation *AdmissionDelegation, signedType bridge.SignedType, body proto.Message) []byte {
 	self.t.Helper()
 	bodyBytes := self.marshal(body)
 	purpose, _ := sidecar.ConfigStatementPurpose(signedType)
-	keySha256 := bridge.SigningPublicKeyHash(delegation.Key.Public().(ed25519.PublicKey))
+	signature, err := delegation.Key.Sign(purpose, signedType, bodyBytes)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	keyHash := bridge.SigningKeyHash(delegation.Key.PublicKey())
 	return self.marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  bytes.Clone(delegation.Id),
-		KeyId:     keySha256[:],
-		Signature: SigningKeyOf(delegation.Key).Sign(purpose, signedType, bodyBytes),
+		KeyId:     keyHash[:],
+		Signature: signature,
 		Type:      uint32(signedType),
 	})
 }
@@ -1382,13 +1389,18 @@ func (self *AdmissionNet) RecoveryVeto(proposalId []byte) *protocol.RecoveryVeto
 	return &protocol.RecoveryVeto{Header: self.Header(), ProposalId: bytes.Clone(proposalId)}
 }
 
-// A Delegation at the tip, its signing key from label, with tagIds, maxAdmits and notAfter.
-func (self *AdmissionNet) DelegationStatement(label string, tagIds []sidecar.Id, maxAdmits uint32, notAfter int64) (*protocol.Delegation, ed25519.PrivateKey) {
+// A Delegation at the tip, its signing seed from label, with tagIds, maxAdmits and notAfter, naming the seed's double
+// key (§6.9); and the Delegation it declares but for its id, which the log gives it.
+func (self *AdmissionNet) DelegationStatement(label string, tagIds []sidecar.Id, maxAdmits uint32, notAfter int64) (*protocol.Delegation, *AdmissionDelegation) {
+	self.t.Helper()
 	seed := sha256.Sum256(append(self.networkId.Bytes(), []byte("admission suite delegation "+label)...))
-	key := ed25519.NewKeyFromSeed(seed[:])
+	key, err := bridge.NewSigningKey(seed[:])
+	if err != nil {
+		self.t.Fatal(err)
+	}
 	delegation := &protocol.Delegation{
 		Header:               self.Header(),
-		Pubkey:               key.Public().(ed25519.PublicKey),
+		Pubkey:               key.PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat([]byte{0x5a}, 1216),
 		MaxAdmits:            maxAdmits,
 		NotAfter:             notAfter,
@@ -1396,16 +1408,17 @@ func (self *AdmissionNet) DelegationStatement(label string, tagIds []sidecar.Id,
 	for _, tagId := range tagIds {
 		delegation.TagIds = append(delegation.TagIds, tagId.Bytes())
 	}
-	return delegation, key
+	return delegation, &AdmissionDelegation{Seed: seed[:], Key: key, TagIds: tagIds, NotAfter: notAfter}
 }
 
 // Declares a Delegation signed by signer, which must land; its id is the statement's.
 func (self *AdmissionNet) Delegate(signer *AdmissionDevice, label string, tagIds []sidecar.Id, maxAdmits uint32, notAfter int64) *AdmissionDelegation {
 	self.t.Helper()
-	statement, key := self.DelegationStatement(label, tagIds, maxAdmits, notAfter)
+	statement, delegation := self.DelegationStatement(label, tagIds, maxAdmits, notAfter)
 	signed := self.Sign(signer, bridge.SignedType_SIGNED_DELEGATION, statement)
 	self.MustLand(signed)
-	return &AdmissionDelegation{Id: AdmissionStatementId(signed), Key: key, TagIds: tagIds, NotAfter: notAfter}
+	delegation.Id = AdmissionStatementId(signed)
+	return delegation
 }
 
 // A DelegationRevoke at the tip.
