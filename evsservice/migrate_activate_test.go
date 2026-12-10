@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -128,7 +129,28 @@ func (self *mergeArrivalFixture) take(body *protocol.EvsMigrateRequest) *httptes
 }
 
 func (self *mergeArrivalFixture) activate() *httptest.ResponseRecorder {
-	return self.call(self.token, http.MethodPost, "/activate", nil)
+	return self.call(self.token, http.MethodPost, self.activationPath(self.activationDigest()), nil)
+}
+
+// The test's expected cut-over covers the known committed ref and the signed fixture form.
+func (self *mergeArrivalFixture) activationDigest() [sha256.Size]byte {
+	self.t.Helper()
+	repoId, refId := self.check.repoId, self.check.refId
+	refs := sidecar.NewEvsMigrationRefsFold(repoId)
+	if head := self.head(); head.Version() != 0 {
+		refs.Add(refId, head.Version(), [sha256.Size]byte(head.Head.GetChain()))
+	}
+	_, form, err := evsNewestGroupForm(self.ctx, self.cluster, repoId,
+		self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return sidecar.EvsMergeActivationDigest(repoId, self.migrationId, self.genesis, refs.Digest(), sha256.Sum256(form))
+}
+
+// The exact migration activation or receipt check.
+func (self *mergeArrivalFixture) activationPath(digest [sha256.Size]byte) string {
+	return "/activate/migration?migration=" + sidecar.EvsKeyId(self.migrationId) + "&expect=" + hex.EncodeToString(digest[:])
 }
 
 func (self *mergeArrivalFixture) fileBoundary(sourceGenesis []byte) []byte {
@@ -153,6 +175,7 @@ func TestMigrateMergeTakesSourceOnlyHistoryAndRequiresItsBoundary(t *testing.T) 
 		t.Fatal("the destination inherited the source's authorization fence")
 	}
 	requireRefusal(t, world.call(world.token, http.MethodGet, "/refs", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	requireRefusal(t, world.call(world.token, http.MethodPost, "/activate", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
 	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
 		t.Fatalf("incomplete activation stopped replay from %s", state)
@@ -180,6 +203,34 @@ func TestMigrateMergeTakesSourceOnlyHistoryAndRequiresItsBoundary(t *testing.T) 
 	next := world.plan()
 	world.create(next, "another")
 	requireRefusal(t, world.push(next), http.StatusPreconditionFailed, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
+}
+
+func TestMigrateActivationDoesNotAcknowledgeASmallerCopyOfTheSameArrival(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	fullPath := world.activationPath(world.activationDigest())
+	if err := world.cluster.Delete(world.ctx, HeadKey(repoId, refId)); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, world.call(world.token, http.MethodPost, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("a missing ref moved the arrival to %s", state)
+	}
+	emptyPath := world.activationPath(world.activationDigest())
+	if response := world.call(world.token, http.MethodPost, emptyPath, nil); response.Code != http.StatusOK {
+		t.Fatalf("activation of an explicitly empty inventory: %d", response.Code)
+	}
+	requireRefusal(t, world.call(world.token, http.MethodPost, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	requireRefusal(t, world.call(world.token, http.MethodGet, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if response := world.call(world.token, http.MethodGet, emptyPath, nil); response.Code != http.StatusOK {
+		t.Fatalf("the active receipt for the exact empty move: %d", response.Code)
+	}
+	reader := world.pushFixture.token(world.adminId, "r")
+	requireRefusal(t, world.call(reader, http.MethodGet, emptyPath, nil), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	wrongMove := strings.Replace(emptyPath, sidecar.EvsKeyId(world.migrationId), sidecar.EvsKeyId(testId("another move")), 1)
+	requireRefusal(t, world.call(world.token, http.MethodGet, wrongMove, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 }
 
 func TestMigrateMergeRejectsACarriedLadderWithDifferentBytes(t *testing.T) {

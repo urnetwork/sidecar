@@ -107,6 +107,9 @@ func transitionRepo(ctx context.Context, cluster sidecar.BlobCluster, repos *Rep
 		if err != nil || next == nil {
 			return read, err
 		}
+		if read.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE && next.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			next.MigrationActivationReceipt = nil
+		}
 		if err := sidecar.CheckEvsRepoTransition(read.Object, next); err != nil {
 			return nil, err
 		}

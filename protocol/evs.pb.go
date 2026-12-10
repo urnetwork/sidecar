@@ -4182,14 +4182,15 @@ type EvsRepoObject struct {
 	// changed; a repo/ without one reads as held, so nothing is deleted
 	MigrationId []byte `protobuf:"bytes,11,opt,name=migration_id,json=migrationId,proto3" json:"migration_id,omitempty"` // arriving, moving and moved: the migration's identity, 16 random bytes, which a
 	// move back up turns arriving again by If-Match (QD-1559)
-	MovedTo                  EvsStoreMode `protobuf:"varint,12,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"`                  // moved: the destination's mode, which every route's 409 MOVED names
-	MigrationSourceGenesis   []byte       `protobuf:"bytes,13,opt,name=migration_source_genesis,json=migrationSourceGenesis,proto3" json:"migration_source_genesis,omitempty"`        // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
-	MigrationWitnessUpdate   []byte       `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"`        // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
-	MovedGkmFloor            uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                                  // the last carried generation; a hidden whole arrival expects the source's floor
-	MigrationWitnessRevision uint64       `protobuf:"varint,16,opt,name=migration_witness_revision,json=migrationWitnessRevision,proto3" json:"migration_witness_revision,omitempty"` // changes on each whole arrival registration; zero outside whole arrival
-	MigrationGroupForms      []byte       `protobuf:"bytes,17,opt,name=migration_group_forms,json=migrationGroupForms,proto3" json:"migration_group_forms,omitempty"`                 // whole arrival only: present once frozen source form count and digest are bound
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	MovedTo                    EvsStoreMode `protobuf:"varint,12,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"`                       // moved: the destination's mode, which every route's 409 MOVED names
+	MigrationSourceGenesis     []byte       `protobuf:"bytes,13,opt,name=migration_source_genesis,json=migrationSourceGenesis,proto3" json:"migration_source_genesis,omitempty"`             // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
+	MigrationWitnessUpdate     []byte       `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"`             // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
+	MovedGkmFloor              uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                                       // the last carried generation; a hidden whole arrival expects the source's floor
+	MigrationWitnessRevision   uint64       `protobuf:"varint,16,opt,name=migration_witness_revision,json=migrationWitnessRevision,proto3" json:"migration_witness_revision,omitempty"`      // changes on each whole arrival registration; zero outside whole arrival
+	MigrationGroupForms        []byte       `protobuf:"bytes,17,opt,name=migration_group_forms,json=migrationGroupForms,proto3" json:"migration_group_forms,omitempty"`                      // whole arrival only: present once frozen source form count and digest are bound
+	MigrationActivationReceipt []byte       `protobuf:"bytes,18,opt,name=migration_activation_receipt,json=migrationActivationReceipt,proto3" json:"migration_activation_receipt,omitempty"` // active cross-log arrival: migration id and digest of the verified source, refs and GroupForm
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *EvsRepoObject) Reset() {
@@ -4337,6 +4338,13 @@ func (x *EvsRepoObject) GetMigrationWitnessRevision() uint64 {
 func (x *EvsRepoObject) GetMigrationGroupForms() []byte {
 	if x != nil {
 		return x.MigrationGroupForms
+	}
+	return nil
+}
+
+func (x *EvsRepoObject) GetMigrationActivationReceipt() []byte {
+	if x != nil {
+		return x.MigrationActivationReceipt
 	}
 	return nil
 }
@@ -8990,7 +8998,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x06ref_id\x18\x01 \x01(\fR\x05refId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x14\n" +
 	"\x05chain\x18\x03 \x01(\fR\x05chain\x12\x17\n" +
-	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\xdc\x05\n" +
+	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\x9e\x06\n" +
 	"\rEvsRepoObject\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.urnetwork.sidecar.RepoKindR\x04kind\x12&\n" +
@@ -9012,7 +9020,8 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x18migration_witness_update\x18\x0e \x01(\fR\x16migrationWitnessUpdate\x12&\n" +
 	"\x0fmoved_gkm_floor\x18\x0f \x01(\x04R\rmovedGkmFloor\x12<\n" +
 	"\x1amigration_witness_revision\x18\x10 \x01(\x04R\x18migrationWitnessRevision\x122\n" +
-	"\x15migration_group_forms\x18\x11 \x01(\fR\x13migrationGroupForms\"_\n" +
+	"\x15migration_group_forms\x18\x11 \x01(\fR\x13migrationGroupForms\x12@\n" +
+	"\x1cmigration_activation_receipt\x18\x12 \x01(\fR\x1amigrationActivationReceipt\"_\n" +
 	"\x10EvsRepoPlacement\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12,\n" +

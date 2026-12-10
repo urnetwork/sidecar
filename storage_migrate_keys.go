@@ -34,6 +34,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -69,6 +70,11 @@ type StorageMigrateKeysApi interface {
 type storageMigrateVerifiedForms interface {
 	formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
 	checkMovedCutover(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
+}
+
+// The signed destination GroupForm selected by the key carry, needed to bind protected activation.
+type storageMigrateActivationKeys interface {
+	MigrationGroupFormDigest(migrationId Id, repoId Id) ([sha256.Size]byte, error)
 }
 
 // A delivery or a recovery wrap the destination's state refused when it was made: no holder there any more.

@@ -52,6 +52,8 @@ func (self *EvsEngine) repoRoutes() []*EvsRoute {
 		{Method: http.MethodDelete, Pattern: pattern, Name: evsRepoDeleteTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveDeleteRepo},
 		{Method: http.MethodPost, Pattern: pattern + "/restore", Name: evsRepoRestoreTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveRestoreRepo},
 		{Method: http.MethodPost, Pattern: pattern + "/activate", Name: evsRepoActivateTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveActivateRepo},
+		{Method: http.MethodPost, Pattern: pattern + "/activate/migration", Name: evsMergeActivateTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveActivateMerge},
+		{Method: http.MethodGet, Pattern: pattern + "/activate/migration", Name: evsMergeActivationTemplate, Rights: sidecar.AclEvsAdmin, Placed: true, Serve: self.serveCheckMergeActivation},
 	}
 }
 
@@ -152,7 +154,7 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 		request.Reply(nil)
 		return
 	case protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
-		self.serveActivateMerge(request, read.Object)
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 		return
 	case protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		self.serveActivateWholeMigration(request, read.Object)

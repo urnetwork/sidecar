@@ -144,6 +144,18 @@ func (self *verifiedStorageMigrateGkmKeys) MarkRotation(ctx context.Context, rep
 	return nil
 }
 
+// Returns the exact signed form selected by the independently verified key carry.
+func (self *verifiedStorageMigrateGkmKeys) MigrationGroupFormDigest(migrationId Id, repoId Id) ([sha256.Size]byte, error) {
+	form, err := self.destination.adoptedForm(repoId)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	if form == nil || form.moved == nil || form.moved.MigrationId != migrationId || form.moved.SourceGenesis != self.args.SourceGenesis {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: the destination holds no form of this migration", ErrGkmReformRefused)
+	}
+	return sha256.Sum256(form.signedBytes), nil
+}
+
 // Opens both store policies and proves the source's newest group and exact ladder. The caller releases the source
 // write fence after its use of these pins and cached statements.
 func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) (*gkmRepoPins, *GkmMovedLadder, func(), error) {

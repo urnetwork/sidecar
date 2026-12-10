@@ -25,6 +25,7 @@ EvsRepoObject.migration_witness_update: {number: 14, type: bytes, row: evs-1, se
 EvsRepoObject.moved_gkm_floor: {number: 15, type: uint64, row: evs-1, sees: "carried generation floor"}
 EvsRepoObject.migration_witness_revision: {number: 16, type: uint64, row: evs-1, sees: "whole arrival witness registration revision"}
 EvsRepoObject.migration_group_forms: {number: 17, type: bytes, row: evs-1, sees: "frozen source's ordered GroupForm inventory"}
+EvsRepoObject.migration_activation_receipt: {number: 18, type: bytes, row: evs-1, sees: "activation's migration id and digest of the source Genesis, ref heads and signed GroupForm"}
 
 EvsRepoPlacement.cluster_id: {number: 1, type: string, row: evs-25, sees: "which metadata cluster holds a repo's objects"}
 EvsRepoPlacement.creator_sidecar_id: {number: 2, type: bytes, row: evs-25, sees: "its creator's sidecar_id, set once at the repo's creation"}

@@ -136,6 +136,8 @@ type SidecarMigrationRepo struct {
 	Step          SidecarMigrationStep `json:"step"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
+	// The source's verified ref inventory and carried GroupForm, recorded before publication.
+	ActivationDigest []byte `json:"activation_digest,omitempty"`
 	// The destination accepted the source repo's admissible grants before the group was formed.
 	GrantsRefiled bool `json:"grants_refiled,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
@@ -210,6 +212,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	copied.Repos = make([]*SidecarMigrationRepo, len(self.Repos))
 	for i, repo := range self.Repos {
 		repoCopy := *repo
+		repoCopy.ActivationDigest = bytes.Clone(repo.ActivationDigest)
 		copied.Repos[i] = &repoCopy
 	}
 	copied.Clashes = make([]*SidecarMigrationClash, len(self.Clashes))
@@ -671,6 +674,7 @@ func (self *StorageMigrationEngine) Resume(ctx context.Context, migrationId Id, 
 		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
 	migration.State = SidecarMigrationRunning
+	migration.Error = ""
 	if err := self.save(migration); err != nil {
 		return nil, err
 	}
@@ -807,6 +811,12 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 		}
 		return nil, fmt.Errorf("%w: the merge provider did not open both store policies", ErrStorageMigrationIncomplete)
 	}
+	if _, ok := access.Keys.(storageMigrateActivationKeys); !ok {
+		if access.Close != nil {
+			access.Close()
+		}
+		return nil, fmt.Errorf("%w: the merge provider cannot prove its destination GroupForm", ErrStorageMigrationIncomplete)
+	}
 	run := &storageMigrationRun{
 		engine: self, migration: migration, source: access.Source, destination: access.Destination, mergeAccess: access,
 	}
@@ -857,6 +867,10 @@ func (self *storageMigrationRun) drive(ctx context.Context) error {
 	case errors.Is(err, errStorageMigratePaused):
 		migration.State = SidecarMigrationPaused
 		return self.save()
+	case errors.Is(err, errStorageMigrateActivationChanged):
+		migration.State = SidecarMigrationPaused
+		migration.Error = err.Error()
+		return errors.Join(err, self.save())
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.Is(err, errStorageMigrateKill):

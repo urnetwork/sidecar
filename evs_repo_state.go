@@ -130,6 +130,10 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 		return nil, fmt.Errorf("%w: a destination mode %d", ErrEvsRepoInvalid, object.GetMovedTo())
 	}
 	state := object.GetState()
+	if receipt := object.GetMigrationActivationReceipt(); len(receipt) != 0 &&
+		(len(receipt) != EvsMergeActivationReceiptByteCount || state != protocol.EvsRepoState_EVS_REPO_ACTIVE || Id(receipt[:len(Id{})]) == (Id{})) {
+		return nil, fmt.Errorf("%w: an activation receipt outside an active repo", ErrEvsRepoInvalid)
+	}
 	updateSize := len(object.GetMigrationWitnessUpdate())
 	if EvsRepoWholeArrival(state) {
 		migrationId, err := IdFromBytes(object.GetMigrationId())
@@ -258,7 +262,8 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	if from == to {
 		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs() ||
 			!bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || prior.GetMovedTo() != next.GetMovedTo() ||
-			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) {
+			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) ||
+			!bytes.Equal(prior.GetMigrationActivationReceipt(), next.GetMigrationActivationReceipt()) {
 			return refuse("a write in %s changing its deletion or migration", to)
 		}
 		heldUpdate, nextUpdate := prior.GetMigrationWitnessUpdate(), next.GetMigrationWitnessUpdate()
@@ -288,6 +293,11 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	}
 	if len(prior.GetMigrationWitnessUpdate()) != 0 || len(next.GetMigrationWitnessUpdate()) != 0 {
 		return refuse("a state change during a witness update")
+	}
+	receipt := next.GetMigrationActivationReceipt()
+	if mergeActivation && (len(receipt) != EvsMergeActivationReceiptByteCount || !bytes.Equal(receipt[:len(Id{})], prior.GetMigrationId())) ||
+		!mergeActivation && len(receipt) != 0 {
+		return refuse("an invalid activation receipt")
 	}
 	if err := deletionFields(); err != nil {
 		return err

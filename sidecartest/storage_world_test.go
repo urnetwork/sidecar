@@ -138,6 +138,7 @@ type migrateWorldKeys struct {
 	world                     *migrateWorld
 	holder                    sidecar.GkmHolder
 	sourceGenesis             [sha256.Size]byte
+	groupFormDigest           [sha256.Size]byte
 	sourceUnavailable         bool
 	wait                      bool
 	forms, grants, deliveries int
@@ -198,7 +199,18 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 		return err
 	}
 	_, err = world.destination.cluster.PutIfNoneMatch(ctx, gkmservice.GkmFormKey(repoId, 1), raw, nil)
+	if err == nil {
+		self.groupFormDigest = sha256.Sum256(raw)
+	}
 	return err
+}
+
+// The destination form selected by the fixture's carry.
+func (self *migrateWorldKeys) MigrationGroupFormDigest(migrationId sidecar.Id, repoId sidecar.Id) ([sha256.Size]byte, error) {
+	if migrationId != self.world.migrationId || repoId != self.world.repoId || self.groupFormDigest == ([sha256.Size]byte{}) {
+		return [sha256.Size]byte{}, sidecar.ErrGkmKeyMissing
+	}
+	return self.groupFormDigest, nil
 }
 
 func (self *migrateWorldKeys) Deliver(ctx context.Context, repoId sidecar.Id, holder sidecar.GkmHolder) error {
@@ -419,6 +431,23 @@ func (self *migrateWorld) propose(engine *sidecar.StorageMigrationEngine) {
 	}
 }
 
+// Proposes a repo into an independently authorized destination.
+func (self *migrateWorld) proposeMerge(engine *sidecar.StorageMigrationEngine) {
+	self.t.Helper()
+	destinationGenesis := sha256.Sum256([]byte("destination Genesis"))
+	_, err := engine.Propose(self.ctx, &sidecar.StorageMigrationProposal{
+		MigrationId: self.migrationId, Reason: sidecar.SidecarMigrationUpgrade,
+		Source: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.keys.sourceGenesis[:]},
+		Destinations: []sidecar.StorageStoreRef{{
+			Mode: sidecar.StorageModeIsland, HolderId: &self.holderId, GenesisSha256: destinationGenesis[:],
+		}},
+		Repos: []*sidecar.SidecarMigrationRepo{{RepoId: self.repoId, Admin: true}},
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // repo/ on store.
 func (self *migrateWorld) repoState(store *migrateStore) protocol.EvsRepoState {
 	self.t.Helper()
@@ -582,18 +611,7 @@ func TestStorageMigrateFilesMovedBeforeActivationAndResumes(t *testing.T) {
 		}
 		return nil
 	})
-	destinationGenesis := sha256.Sum256([]byte("destination Genesis"))
-	_, err := engine.Propose(world.ctx, &sidecar.StorageMigrationProposal{
-		MigrationId: world.migrationId, Reason: sidecar.SidecarMigrationUpgrade,
-		Source: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: sourceGenesis[:]},
-		Destinations: []sidecar.StorageStoreRef{{
-			Mode: sidecar.StorageModeIsland, HolderId: &world.holderId, GenesisSha256: destinationGenesis[:],
-		}},
-		Repos: []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	world.proposeMerge(engine)
 	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil ||
 		!strings.Contains(err.Error(), string(sidecar.StorageMigrateBarrierActivate)) {
 		t.Fatalf("the cut-over did not reach the activation barrier: %v", err)
@@ -640,6 +658,64 @@ func TestStorageMigrateFilesMovedBeforeActivationAndResumes(t *testing.T) {
 	if world.keys.forms != 1 || world.keys.grants != 1 || world.keys.deliveries != 1 ||
 		len(migration.Readmit) != 1 || migration.Readmit[0].SidecarId != world.holderId {
 		t.Fatalf("pending keys and readmission did not survive the restart: %+v", migration.Readmit)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
+}
+
+func TestStorageMigrateRetainsItsSourceWhenAnActiveDestinationWasReplaced(t *testing.T) {
+	world := newMigrateWorld(t)
+	world.keys = &migrateWorldKeys{
+		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
+		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+	}
+	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierActivate {
+			return sidecar.StorageMigrateKill(barrier)
+		}
+		return nil
+	})
+	world.proposeMerge(engine)
+	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil ||
+		!strings.Contains(err.Error(), string(sidecar.StorageMigrateBarrierActivate)) {
+		t.Fatalf("pause after activation: %v", err)
+	}
+	cluster := world.destination.cluster
+	key := evsservice.RepoKey(world.repoId)
+	record, err := cluster.Get(world.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := readAllAndClose(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := sidecar.ParseEvsRepoObject(world.repoId, original)
+	if err != nil || replacement.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE ||
+		len(replacement.GetMigrationActivationReceipt()) == 0 {
+		t.Fatalf("the exact active destination was missing: %v, %v", replacement, err)
+	}
+	replacement.MigrationActivationReceipt = nil
+	raw, err := sidecar.MarshalEvsRepoObject(replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag, err := cluster.PutIfMatch(world.ctx, key, record.Etag, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := world.engine(nil)
+	if _, err := restarted.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed); !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
+		t.Fatalf("an active incarnation with no matching publication receipt was accepted: %v", err)
+	}
+	if source := world.repoState(world.source); source != protocol.EvsRepoState_EVS_REPO_MOVING {
+		t.Fatalf("the replacement changed the source to %s", source)
+	}
+	if _, err := cluster.PutIfMatch(world.ctx, key, etag, original, nil); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := restarted.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
 	}
 	world.checkMoved(migration, migrateWorldPaths())
 }
