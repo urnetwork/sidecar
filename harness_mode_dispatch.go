@@ -39,6 +39,14 @@ const harnessModelChangeModeMember = "harnessMode"
 // The Pi customType whose data names the last system entry a mode change needs to take effect.
 const harnessModeTransitionCustomType = "ur-harness-mode-transition"
 
+// The last system entry a mode transition expects, and whether entry starts such a transition.
+func harnessModeTransitionTail(entry *HarnessPiEntry) (string, bool) {
+	if entry == nil || entry.Type() != HarnessPiEntryCustom || entry.object.str("customType") != harnessModeTransitionCustomType {
+		return "", false
+	}
+	return entry.object.str("data"), true
+}
+
 // A router that admits a call only under the catalog selection its context was built from: INFER's own and a
 // Sidecar's adapter to it. expected nil admits the call as Infer does; observed, where given, receives the dispatch.
 type harnessSelectionRouter interface {

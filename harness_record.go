@@ -175,7 +175,7 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 		return fmt.Errorf("%w: the journal answered %d nodes for one", ErrSessionNodeRefused, len(journaled))
 	}
 	native, _ := store.(*SessionJournal)
-	func() {
+	committedModelChange := func() *HarnessPiEntry {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		sessionRun, ok := self.runs[node.RunId]
@@ -184,12 +184,46 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 			self.runs[node.RunId] = sessionRun
 		}
 		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0], native: native}
+		if self.recorder != nil {
+			return harnessModelChangeAfterAppend(sessionRun, node.Entry)
+		}
+		return nil
 	}()
 	if receipt != nil {
 		receipt.takeAppend(self, native, node, sessionNode, journaled[0])
 	}
 	if self.recorder != nil {
-		self.recorder.journaled(ctx, node, journaled[0])
+		self.recorder.journaled(ctx, node, journaled[0], committedModelChange)
+	}
+	return nil
+}
+
+// A model change takes effect at its entry, or at the named tail of its system patch chain for a mode transition.
+func harnessModelChangeAfterAppend(run *harnessSessionRun, entry *HarnessPiEntry) *HarnessPiEntry {
+	if entry.Type() != HarnessPiEntryModelChange && !sessionHarnessIsSystem(entry) {
+		return nil
+	}
+	parentOf := func(entry *HarnessPiEntry) *HarnessPiEntry {
+		key, _ := entry.ParentId()
+		if parent, ok := run.keyNodes[key]; ok {
+			return parent.node.Entry
+		}
+		return nil
+	}
+	if entry.Type() == HarnessPiEntryModelChange {
+		if _, transition := harnessModeTransitionTail(parentOf(entry)); transition {
+			return nil
+		}
+		return entry
+	}
+	parent := parentOf(entry)
+	for parent != nil && sessionHarnessIsSystem(parent) {
+		parent = parentOf(parent)
+	}
+	if parent != nil && parent.Type() == HarnessPiEntryModelChange {
+		if tailId, transition := harnessModeTransitionTail(parentOf(parent)); transition && tailId == entry.Id() {
+			return parent
+		}
 	}
 	return nil
 }
@@ -717,36 +751,36 @@ func harnessUtf8Boundary(text string, at int) bool {
 	return at == len(text) || text[at]&0xC0 != 0x80
 }
 
-// What the journal tells the recorder of each node once it is journaled: a user's prompt, a model change, a tool's
-// result, whose tool_call names the session entry that holds it.
-func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournalNode, journaled *SessionJournaled) {
+// What the journal tells the recorder of each node once it is journaled: a user's prompt, a committed model change,
+// or a tool result whose tool_call names the session entry that holds it.
+func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournalNode, journaled *SessionJournaled, committedModelChange *HarnessPiEntry) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	run := self.runWithLock(node.RunId, node.AgentId)
-	switch node.Entry.Type() {
-	case HarnessPiEntryModelChange:
-		model := ""
-		node.Entry.object.decode("modelId", &model)
+	if committedModelChange != nil {
+		model := committedModelChange.object.str("modelId")
 		previous := run.model
 		run.model = model
 		if previous != "" && previous != model {
 			self.writeContextWithLock(ctx, node.RunId, run, 2)
 		}
-	case HarnessPiEntryMessage:
-		message := node.Entry.Message()
-		switch message.Role() {
-		case HarnessPiRoleUser:
-			run.prompts = append(run.prompts, self.redact(message.Text()))
-			if !run.started {
-				run.started = true
-				self.writeContextWithLock(ctx, node.RunId, run, 1)
-			}
-		case HarnessPiRoleAssistant:
-			// the response's node, journaled before its message_end
-			run.responseKey = node.Entry.Id()
-		case HarnessPiRoleToolResult:
-			self.writeToolCallWithLock(ctx, node, run, message, journaled)
+	}
+	if node.Entry.Type() != HarnessPiEntryMessage {
+		return
+	}
+	message := node.Entry.Message()
+	switch message.Role() {
+	case HarnessPiRoleUser:
+		run.prompts = append(run.prompts, self.redact(message.Text()))
+		if !run.started {
+			run.started = true
+			self.writeContextWithLock(ctx, node.RunId, run, 1)
 		}
+	case HarnessPiRoleAssistant:
+		// the response's node, journaled before its message_end
+		run.responseKey = node.Entry.Id()
+	case HarnessPiRoleToolResult:
+		self.writeToolCallWithLock(ctx, node, run, message, journaled)
 	}
 }
 

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const (
@@ -119,6 +121,7 @@ type harnessModeTestWorld struct {
 	measured *ComputePolicy
 	router   *harnessModeTestRouter
 	journal  *harnessModeTestJournal
+	record   *harnessTestRecordLog
 	runs     HarnessRunStore
 	tools    map[string]*HarnessToolSpec
 	openRuns *harnessTestOpenRuns
@@ -151,7 +154,8 @@ func newHarnessModeTestWorldWith(t *testing.T, settings *HarnessSettings, extra 
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: newHarnessTestRecordLog(), Store: store, Redactor: redactor,
+	record := newHarnessTestRecordLog()
+	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: store, Redactor: redactor,
 		Settings: DefaultSessionSettings(), Ingest: DefaultSidecarSettings().Ingest})
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +182,7 @@ func newHarnessModeTestWorldWith(t *testing.T, settings *HarnessSettings, extra 
 		t.Fatal(err)
 	}
 	t.Cleanup(harness.Close)
-	return &harnessModeTestWorld{check: check, measured: measured, router: router, journal: journal, runs: runs, tools: tools,
+	return &harnessModeTestWorld{check: check, measured: measured, router: router, journal: journal, record: record, runs: runs, tools: tools,
 		openRuns: openRuns, harness: harness}
 }
 
@@ -852,6 +856,49 @@ func TestHarnessModeReopenRecoversAnInterruptedTransition(t *testing.T) {
 		if system != again.saltLine+"\n"+harnessLeanPrompt+"\n\n"+harnessModeTestSkillText || !slices.Equal(tools, agent.toolSet.names) {
 			t.Errorf("the recovered call included an interrupted transition after %d entries", appended)
 		}
+	}
+}
+
+// The native recorder writes stage two for a new model once its complete mode patch is durable.
+func TestHarnessModeRecordsStageTwoAfterTheCompleteTransition(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.SystemToolByteCount = 1
+	extra := map[string]*HarnessToolSpec{"extra": harnessModeTestWideTool("extra", 1)}
+	world := newHarnessModeTestWorldWith(t, settings, extra)
+	journal := world.journal.HarnessContextJournal.(*harnessSessionJournal)
+	recorder := newHarnessRecorder(&harnessRecorderArgs{Writer: func() (RecordWriter, error) { return world.record, nil },
+		Clock: world.harness.clock, Runs: world.runs}, journal)
+	recorder.bind(world.harness)
+	agent := world.agent(t, harnessModeTestLeanModel)
+	world.prompt(t, agent, "Name a color.")
+	if err := agent.SetModel(harnessModeTestGuidedModel); err != nil {
+		t.Fatal(err)
+	}
+	world.journal.stateLock.Lock()
+	world.journal.refuseAt = len(world.journal.nodes) + 3
+	world.journal.stateLock.Unlock()
+	if err := agent.applyPendingModel(t.Context()); !errors.Is(err, errHarnessModeTestJournal) {
+		t.Fatalf("after the first system batch the journal answered %v", err)
+	}
+	if contexts, _ := world.record.ofKind(RecordKindContext); len(contexts) != 1 {
+		t.Errorf("the interrupted selection wrote %d context records, including stage one", len(contexts))
+	}
+
+	if err := agent.SetModel(harnessModeTestGuidedModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.applyPendingModel(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, contextRefs := world.record.ofKind(RecordKindContext)
+	_, sessionRefs := world.record.ofKind(RecordKindSessionEntry)
+	if len(contexts) != 2 || len(sessionRefs) == 0 || contextRefs[1].Seq <= sessionRefs[len(sessionRefs)-1].Seq {
+		t.Fatalf("got %d context entries, expected one at start and one after the last system batch", len(contexts))
+	}
+	stageTwo := harnessRecordBody(t, contexts[1], &protocol.ContextBody{})
+	if stageTwo.GetStage() != 2 || stageTwo.GetModel() != harnessModeTestGuidedModel ||
+		!slices.Equal(stageTwo.GetPrompts(), []string{"Name a color."}) {
+		t.Fatalf("the completed selection's context is %v", stageTwo)
 	}
 }
 

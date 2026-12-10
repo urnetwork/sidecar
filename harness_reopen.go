@@ -542,12 +542,11 @@ func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
 // Keeps only the path before a mode change whose last system entry did not reach the journal.
 func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
 	for i, node := range path {
-		entry := node.Entry
-		if entry.Type() != HarnessPiEntryCustom || entry.object.str("customType") != harnessModeTransitionCustomType {
+		tailId, transition := harnessModeTransitionTail(node.Entry)
+		if !transition {
 			continue
 		}
-		var tailId string
-		if !entry.object.decode("data", &tailId) || tailId == "" || i+1 >= len(path) || path[i+1].Entry.Type() != HarnessPiEntryModelChange {
+		if tailId == "" || i+1 >= len(path) || path[i+1].Entry.Type() != HarnessPiEntryModelChange {
 			return path[:i]
 		}
 		complete := false
