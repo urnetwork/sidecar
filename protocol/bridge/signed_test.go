@@ -1397,6 +1397,15 @@ func TestVerifyRecoverySignedKeepsVerifySignedsRules(t *testing.T) {
 			want:         ErrSignedEvidence,
 		},
 		{
+			name: "a presence countersignature beside a recovery signature",
+			mutate: func(signed *Signed) {
+				signed.Webauthn = &WebAuthnEvidence{KeyId: bytes.Repeat([]byte{0x08}, SigningKeyHashSize)}
+			},
+			purpose:      purpose,
+			expectedType: signedType,
+			want:         ErrSignedEvidence,
+		},
+		{
 			name: "the ed25519 half alone",
 			mutate: func(signed *Signed) {
 				signed.Signature = signed.Signature[:64]
