@@ -182,13 +182,16 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 	if err != nil {
 		return err
 	}
-	stream, err := self.hints.OpenStream(classified)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := self.hints.openStream(classified, cancel)
 	if err != nil {
 		return err
 	}
 	defer stream.Close()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// Closing the connection also wakes a write blocked on a slow subscriber.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	// the dialer writes nothing: a read returns only once it closed
 	go func() {
 		var discard [1]byte
