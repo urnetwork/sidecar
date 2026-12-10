@@ -77,6 +77,12 @@
 // past base 1 takes the same lock; a joining device's join at its unconfirmed state meets invalid_scope while api's
 // gate lags its admission, and the follower's reads of the config heads, which it needs to stand, take that lock.
 //
+// A store a device holds is reached through the endpoint SetStoreEndpoint swaps in, with no token (owner decision
+// 816). Where its holder is another device that cannot be reached, the transport's dial answers
+// *EvsHolderOfflineError (EVS_HOLDER_OFFLINE; storage_current_remote.go), which a call hands on as it hands any
+// transport error on: unchanged under its route, never retried here and never read as an answer of gkm's, so its
+// callers take gkm as unreachable (KF7) and may read the holder and since when from it (errors.As).
+//
 // Safe for concurrent use.
 
 package sidecar
@@ -94,6 +100,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -239,6 +246,9 @@ type GkmApiArgs struct {
 	// the answer (the file's comment). Nil for a token function that keeps no token, as one exchanging at each call
 	// does, whose retry mints a new one anyway; beside one that keeps a token, nil retries with the token refused.
 	ForgetServiceToken GkmForgetServiceTokenFunction
+	// The store handle's endpoint is peer-authenticated (sidecar_store_handle.go): no token is minted or sent, a 401
+	// re-mints nothing, and the token functions may be nil. False on Pro and Team.
+	PeerAuthenticated bool
 	// nil takes the defaults.
 	Settings *GkmSettings
 	// nil is real time.
@@ -254,6 +264,8 @@ type GkmApi struct {
 	forgetServiceToken GkmForgetServiceTokenFunction
 	settings           *GkmSettings
 	clock              Clock
+	// the store handle's endpoint where one was set (SetStoreEndpoint), which replaces the four fields above whole
+	endpoint atomic.Pointer[gkmApiEndpoint]
 
 	stateLock sync.Mutex
 	// each token's scopes, sorted by repo, at most 64 a batch
@@ -273,7 +285,7 @@ func NewGkmApi(args *GkmApiArgs) (*GkmApi, error) {
 	switch {
 	case args == nil:
 		return nil, fmt.Errorf("%w: no gkm api args", errInvalidSettings)
-	case args.Transport == nil || args.ServiceToken == nil && args.GrantedServiceToken == nil:
+	case args.Transport == nil || args.ServiceToken == nil && args.GrantedServiceToken == nil && !args.PeerAuthenticated:
 		return nil, fmt.Errorf("%w: a gkm api needs its transport and service token", errInvalidSettings)
 	}
 	if err := checkServiceUrl("GkmUrl", args.GkmUrl, "http", "https"); err != nil {
@@ -283,16 +295,8 @@ func NewGkmApi(args *GkmApiArgs) (*GkmApi, error) {
 	if settings == nil {
 		settings = DefaultGkmSettings()
 	}
-	serviceToken := args.GrantedServiceToken
-	if serviceToken == nil {
-		plainServiceToken := args.ServiceToken
-		serviceToken = func(ctx context.Context, resource string, scopes []string) (string, []string, error) {
-			// a keeper that names no grant: each scope asked is read as granted
-			token, err := plainServiceToken(ctx, resource, scopes)
-			return token, scopes, err
-		}
-	}
-	return &GkmApi{
+	serviceToken := gkmGrantedTokenOf(args.GrantedServiceToken, args.ServiceToken)
+	api := &GkmApi{
 		baseUrl:            args.GkmUrl,
 		transport:          args.Transport,
 		serviceToken:       serviceToken,
@@ -302,7 +306,59 @@ func NewGkmApi(args *GkmApiArgs) (*GkmApi, error) {
 		repoIdBatches:      map[Id]int{},
 		repoIdRoles:        map[Id]string{},
 		accessScopesHeld:   NewMonitorValue(false),
-	}, nil
+	}
+	if args.PeerAuthenticated {
+		api.endpoint.Store(&gkmApiEndpoint{baseUrl: args.GkmUrl, transport: args.Transport, peerAuthenticated: true})
+	}
+	return api, nil
+}
+
+// granted, or plain as a keeper that names no grant: each scope asked is read as granted. nil for neither.
+func gkmGrantedTokenOf(granted GkmGrantedServiceTokenFunction, plain GkmServiceTokenFunction) GkmGrantedServiceTokenFunction {
+	if granted != nil || plain == nil {
+		return granted
+	}
+	return func(ctx context.Context, resource string, scopes []string) (string, []string, error) {
+		token, err := plain(ctx, resource, scopes)
+		return token, scopes, err
+	}
+}
+
+// One endpoint as an attempt takes it, read once per attempt so a swap is atomic.
+type gkmApiEndpoint struct {
+	baseUrl            string
+	transport          http.RoundTripper
+	serviceToken       GkmGrantedServiceTokenFunction
+	forgetServiceToken GkmForgetServiceTokenFunction
+	// no token is minted or sent and a 401 re-mints nothing (sidecar_store_handle.go)
+	peerAuthenticated bool
+}
+
+// The endpoint an attempt takes now.
+func (self *GkmApi) currentEndpoint() *gkmApiEndpoint {
+	if endpoint := self.endpoint.Load(); endpoint != nil {
+		return endpoint
+	}
+	return &gkmApiEndpoint{
+		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
+	}
+}
+
+// Swaps the store the client reaches (the store handle's Gkm()), atomically for every later attempt. A
+// peer-authenticated endpoint sends no Authorization and re-mints nothing on 401.
+func (self *GkmApi) SetStoreEndpoint(endpoint StorageEndpoint) error {
+	serviceToken := gkmGrantedTokenOf(endpoint.GrantedToken, GkmServiceTokenFunction(endpoint.Token))
+	if endpoint.Transport == nil || (!endpoint.PeerAuthenticated && serviceToken == nil) {
+		return fmt.Errorf("%w: a gkm endpoint needs a transport and, unless peer-authenticated, a token", errInvalidSettings)
+	}
+	if err := checkServiceUrl("GkmUrl", endpoint.Url, "http", "https"); err != nil {
+		return err
+	}
+	self.endpoint.Store(&gkmApiEndpoint{
+		baseUrl: endpoint.Url, transport: endpoint.Transport, serviceToken: serviceToken,
+		forgetServiceToken: GkmForgetServiceTokenFunction(endpoint.ForgetToken), peerAuthenticated: endpoint.PeerAuthenticated,
+	})
+	return nil
 }
 
 // Replaces the scopes the client's state gives it, which its calls present in batches of at most 64: what the state
@@ -501,17 +557,18 @@ func (self *GkmApi) do(ctx context.Context, call *gkmCall) (int, []byte, error) 
 		// the scope wait's end, which the retry's wait does not pass, zero for none
 		var scopeWaitEnd time.Time
 		if errors.Is(err, ErrGkmTokenRefused) {
-			if tokenRenewed {
-				// a token minted after gkm's last 401: it does not authenticate there either, or rev/ voids its subject
+			endpoint := self.currentEndpoint()
+			if tokenRenewed || endpoint.peerAuthenticated {
+				// a peer-authenticated store judged the peer, which no token mends; else a token minted after gkm's last 401: it does not authenticate there either, or rev/ voids its subject
 				return 0, nil, err
 			}
 			// gkm refused the token before writing anything, which no wait mends and a new token may: drop it, and the
 			// narrowed retry's while the call may still go under it, and go again at once under tokens minted for it
 			tokenRenewed = true
-			if self.forgetServiceToken != nil {
-				self.forgetServiceToken(self.baseUrl, scopes)
+			if endpoint.forgetServiceToken != nil {
+				endpoint.forgetServiceToken(endpoint.baseUrl, scopes)
 				if !narrowed {
-					self.forgetServiceToken(self.baseUrl, call.scopes.narrowedScopes)
+					endpoint.forgetServiceToken(endpoint.baseUrl, call.scopes.narrowedScopes)
 				}
 			}
 			continue
@@ -601,9 +658,14 @@ func (self *GkmApi) do(ctx context.Context, call *gkmCall) (int, []byte, error) 
 // One attempt, presenting a token of scopes. Answers the scopes the exchange granted the token beside gkm's answer,
 // nil where no token could be had, which comes back carrying errGkmNoServiceToken.
 func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) (int, []byte, []string, error) {
-	token, grantedScopes, err := self.serviceToken(ctx, self.baseUrl, scopes)
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("gkm %s: %w: %w", call.route, errGkmNoServiceToken, err)
+	endpoint := self.currentEndpoint()
+	token, grantedScopes := "", scopes
+	if !endpoint.peerAuthenticated {
+		var err error
+		token, grantedScopes, err = endpoint.serviceToken(ctx, endpoint.baseUrl, scopes)
+		if err != nil {
+			return 0, nil, nil, fmt.Errorf("gkm %s: %w: %w", call.route, errGkmNoServiceToken, err)
+		}
 	}
 	callCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -613,15 +675,17 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 	if call.body != nil {
 		bodyReader = bytes.NewReader(call.body)
 	}
-	request, err := http.NewRequestWithContext(callCtx, call.method, self.baseUrl+call.path, bodyReader)
+	request, err := http.NewRequestWithContext(callCtx, call.method, endpoint.baseUrl+call.path, bodyReader)
 	if err != nil {
 		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: a request that does not build", call.route)
 	}
 	if call.body != nil {
 		request.Header.Set("Content-Type", gkmHttpContentType)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := self.transport.RoundTrip(request)
+	if !endpoint.peerAuthenticated {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := endpoint.transport.RoundTrip(request)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, nil, grantedScopes, ctx.Err()

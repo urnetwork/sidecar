@@ -77,7 +77,11 @@ func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 	invite, filing, sharePublicKey := world.activatedShare()
 	row := world.server.row(invite.ShareId)
 	local := &BridgeCompileLocal{SidecarId: world.hostId, ShareTables: []*BridgeShareRow{row}}
-	compiled, rules := testBridgeCompile(t, world.compileView(), local)
+	// The sealed targets carry the host's key, which can be checked against its admission row without a key store.
+	view := world.compileView()
+	view.state = configCopyState(view.state)
+	view.state.signingKeys = nil
+	compiled, rules := testBridgeCompile(t, view, local)
 	if len(rules.GetShares()) != 1 {
 		t.Fatalf("%d shares compiled: %v", len(rules.GetShares()), compiled.Alarms)
 	}

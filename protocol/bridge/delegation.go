@@ -201,7 +201,7 @@ func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegation
 		if !ok || len(forwardSidecarId) != windowDelegationIdByteCount || len(forwardKey) != SigningPublicKeyByteCount {
 			return nil, fmt.Errorf("%w: no live forwarding Delegation of that id", ErrWindowDelegationSigner)
 		}
-		if keyDigest := sha256.Sum256(forwardKey); !bytes.Equal(keyId, keyDigest[:]) {
+		if keyDigest := SigningPublicKeyHash(forwardKey); !bytes.Equal(keyId, keyDigest[:]) {
 			return nil, fmt.Errorf("%w: a key_id that is not the forwarding key's", ErrWindowDelegationSigner)
 		}
 		publicKey, subjectId, forwardDelegationId = forwardKey, forwardSidecarId, bytes.Clone(signerId)

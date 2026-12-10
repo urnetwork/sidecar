@@ -32,7 +32,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -345,7 +344,8 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 		return nil, err
 	}
 	peer, ok := self.subprotocol.PeerIdentity(Id(clientId))
-	if !ok {
+	if !ok || peer.Restricted {
+		// a restricted peer is never a witness (D-PROTO-25)
 		return nil, errHeadCheckPeerUnresolved
 	}
 	peerSidecarId := peer.SidecarId
@@ -526,7 +526,7 @@ func (self *headCheckTransport) resolve(ctx context.Context, sidecarId Id) (conn
 	if authority == nil {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
-	admission := authority.Admission(sidecarId)
+	admission := admissionForKeyHash(authority, sidecarId)
 	if admissionStanding(admission, sidecarId, self.clock.Now().UnixMilli()) != nil {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
@@ -538,8 +538,9 @@ func (self *headCheckTransport) resolve(ctx context.Context, sidecarId Id) (conn
 	if err != nil {
 		return connect.Id{}, fmt.Errorf("%w: %w", errHeadCheckPeerUnresolved, err)
 	}
+	admittedKeyHash, known := admissionIdentityKeySha256(admission)
 	if binding.SidecarId != sidecarId || binding.NetworkId != self.stop.env.NetworkId ||
-		!slices.Equal(binding.IdentityPublicKey, admission.IdentityKey) {
+		!known || admittedKeyHash != binding.IdentityKeySha256() {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
 	return connect.Id(binding.ClientId), nil
@@ -551,7 +552,7 @@ func (self *Subprotocol) verifiedClientOf(sidecarId Id) (connect.Id, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for sourceId, identity := range self.sourceIdIdentities {
-		if identity.peer != nil && identity.peer.SidecarId == sidecarId && now.Before(identity.expireTime) {
+		if identity.peer != nil && !identity.peer.Restricted && identity.peer.SidecarId == sidecarId && now.Before(identity.expireTime) {
 			return sourceId, true
 		}
 	}

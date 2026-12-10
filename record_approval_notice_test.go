@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/urnetwork/sidecar/sidecartest"
 	"maps"
 	"slices"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // One version of a notice path in the fake vault.

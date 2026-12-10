@@ -1,0 +1,270 @@
+// §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
+// under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
+// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
+// gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
+// cannot change the store after a restart.
+//
+// A file that is not there reads as no choice made. A file that fails to open or to decode reads Failed, never Absent:
+// nothing is written over it, and the component holds no store on it, so a fault cannot drop a person's cap.
+
+package sidecar
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+)
+
+// The directory, its class, and the file.
+const (
+	storageStateDirectoryName = "storage"
+	storageStateClass         = "storage"
+	storageStateFileName      = "storage.state"
+	storageStateVersion       = 1
+	// A storage.state is a few hundred bytes: one past this is not one.
+	storageStateMaxByteCount = 64 * 1024
+)
+
+// The cache choices (storage.cache {bytes|none|default}).
+const (
+	// The settings' CacheByteCount.
+	StorageCacheDefault = "default"
+	// Unbounded.
+	StorageCacheNone = "none"
+	// CacheByteCount bytes.
+	StorageCacheBytes = "bytes"
+)
+
+// No network to keep a storage.state for: not enrolled, or a Sidecar with no instance.
+var errStorageStateNoNetwork = errors.New("storage.state: no network")
+
+// What storage.state holds.
+type StorageStateRecord struct {
+	Version int `json:"version"`
+	// The person set a cap: CapByteCount, 0 being none (storage.cap none). False: the settings' CapByteCount.
+	CapSet       bool  `json:"cap_set,omitempty"`
+	CapByteCount int64 `json:"cap_byte_count,omitempty"`
+	// "", default: the settings' CacheByteCount; none: unbounded; bytes: CacheByteCount.
+	Cache          string `json:"cache,omitempty"`
+	CacheByteCount int64  `json:"cache_byte_count,omitempty"`
+	// The phone's backup switch: nil keeps the settings' OsBackup.
+	Backup *bool `json:"backup,omitempty"`
+	// The mode and holder the newest limits gave, for an offline start.
+	LastMode     string `json:"last_mode,omitempty"`
+	LastHolderId *Id    `json:"last_holder_id,omitempty"`
+	LastHolder   string `json:"last_holder,omitempty"`
+	// The store selected for this device's clients, independently of the mode and holder the network now names.
+	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
+	// Named switches are blocked while this device's durable migration is open or paused.
+	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+}
+
+// The sealed representation of one selected store, shared with the leg that compiles without store handles.
+type storageStateStoreRef struct {
+	Mode          StorageMode `json:"mode"`
+	HolderId      *Id         `json:"holder_id,omitempty"`
+	GenesisSha256 []byte      `json:"genesis_sha256,omitempty"`
+	Name          string      `json:"name,omitempty"`
+}
+
+// A record may keep a local store before the follower has read its Genesis, but its holder is already known.
+func (self *storageStateStoreRef) valid() bool {
+	if len(self.GenesisSha256) != 0 && len(self.GenesisSha256) != sha256.Size {
+		return false
+	}
+	switch self.Mode {
+	case StorageModeHosted:
+		return self.HolderId == nil
+	case StorageModeIsland, StorageModeNetwork:
+		return self.HolderId != nil && *self.HolderId != (Id{})
+	default:
+		return false
+	}
+}
+
+// A copy.
+func (self *StorageStateRecord) clone() *StorageStateRecord {
+	record := *self
+	if self.LastHolderId != nil {
+		id := *self.LastHolderId
+		record.LastHolderId = &id
+	}
+	if self.Backup != nil {
+		backup := *self.Backup
+		record.Backup = &backup
+	}
+	if self.StoreInUse != nil {
+		inUse := *self.StoreInUse
+		if inUse.HolderId != nil {
+			holderId := *inUse.HolderId
+			inUse.HolderId = &holderId
+		}
+		inUse.GenesisSha256 = bytes.Clone(inUse.GenesisSha256)
+		record.StoreInUse = &inUse
+	}
+	return &record
+}
+
+// The cap in force: the person's, else settings'. 0 is none.
+func (self *StorageStateRecord) capByteCount(settings *SidecarStorageSettings) int64 {
+	if self.CapSet {
+		return self.CapByteCount
+	}
+	return settings.CapByteCount
+}
+
+// The cache cap in force: the person's, else settings'. 0 is unbounded.
+func (self *StorageStateRecord) cacheByteCount(settings *SidecarStorageSettings) int64 {
+	switch self.Cache {
+	case StorageCacheNone:
+		return 0
+	case StorageCacheBytes:
+		return self.CacheByteCount
+	default:
+		return settings.CacheByteCount
+	}
+}
+
+// The cache of the record, by network.
+type storageStateCache struct {
+	// guarded by sidecarStorageDevice.stateLock
+	networkId *Id
+	record    *StorageStateRecord
+}
+
+// Reads storage.state from store: an empty record where none is there, ErrSidecarStoreFailed where it fails to open
+// or decode.
+func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
+	reader, err := store.Open(storageStateFileName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return &StorageStateRecord{Version: storageStateVersion}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: storage.state: %w", ErrSidecarStoreFailed, err)
+	}
+	defer reader.Close()
+	content, err := io.ReadAll(io.LimitReader(reader, storageStateMaxByteCount+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: storage.state: %w", ErrSidecarStoreFailed, err)
+	}
+	if storageStateMaxByteCount < len(content) {
+		return nil, fmt.Errorf("%w: storage.state is too long", ErrSidecarStoreFailed)
+	}
+	record := &StorageStateRecord{}
+	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) {
+		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
+	}
+	return record, nil
+}
+
+// Writes record to store, durably.
+func writeStorageStateRecord(store SidecarStore, record *StorageStateRecord) error {
+	record.Version = storageStateVersion
+	content, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	writer, err := store.Create(storageStateFileName)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write(content); err != nil {
+		return err
+	}
+	return writer.Commit()
+}
+
+// The network's storage directory, and the network.
+func (self *Sidecar) storageStateStore() (SidecarStore, Id, error) {
+	networkId := self.enrolledNetworkId()
+	if networkId == nil || self.instance == nil {
+		return nil, Id{}, errStorageStateNoNetwork
+	}
+	store, err := self.instance.Store(networkId).Directory(storageStateDirectoryName, storageStateClass)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	return store, *networkId, nil
+}
+
+// The network's storage.state, a copy: from memory once read, else from the store. See readStorageStateRecord.
+func (self *Sidecar) storageStateRecord() (*StorageStateRecord, error) {
+	store, networkId, err := self.storageStateStore()
+	if err != nil {
+		return nil, err
+	}
+	device := &self.storage
+	device.stateLock.Lock()
+	cached := device.record
+	device.stateLock.Unlock()
+	if cached.record != nil && cached.networkId != nil && *cached.networkId == networkId {
+		return cached.record.clone(), nil
+	}
+	record, err := readStorageStateRecord(store)
+	if err != nil {
+		return nil, err
+	}
+	device.stateLock.Lock()
+	defer device.stateLock.Unlock()
+	if cached := device.record; cached.record != nil && cached.networkId != nil && *cached.networkId == networkId {
+		return cached.record.clone(), nil
+	}
+	device.record = storageStateCache{networkId: &networkId, record: record.clone()}
+	return record, nil
+}
+
+// Changes the network's storage.state by change, writing it before the copy in memory moves. A record that reads Failed
+// is never written over.
+func (self *Sidecar) updateStorageStateRecord(change func(record *StorageStateRecord)) error {
+	self.storage.recordLock.Lock()
+	defer self.storage.recordLock.Unlock()
+	store, networkId, err := self.storageStateStore()
+	if err != nil {
+		return err
+	}
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return err
+	}
+	change(record)
+	if err := writeStorageStateRecord(store, record); err != nil {
+		return err
+	}
+	self.storage.stateLock.Lock()
+	self.storage.record = storageStateCache{networkId: &networkId, record: record.clone()}
+	self.storage.stateLock.Unlock()
+	return nil
+}
+
+// Forgets the copy in memory, so the next read opens the file: at a lock, whose next unlock may find another.
+func (self *Sidecar) forgetStorageStateRecord() {
+	self.storage.stateLock.Lock()
+	self.storage.record = storageStateCache{}
+	self.storage.stateLock.Unlock()
+}
+
+// The phone's backup switch: the person's, else settings'.
+func (self *Sidecar) storageBackupOn() bool {
+	settings := self.storageSettings()
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return false
+	}
+	if record.Backup != nil {
+		return *record.Backup
+	}
+	return settings.OsBackup
+}
+
+// §5.4's Storage settings, the defaults where none are set.
+func (self *Sidecar) storageSettings() *SidecarStorageSettings {
+	if self.settings != nil && self.settings.Storage != nil {
+		return self.settings.Storage
+	}
+	return DefaultSidecarStorageSettings()
+}

@@ -282,12 +282,18 @@ func TestRowsOnlyAndFullReadersAgreeOverGeneratedLogs(t *testing.T) {
 	RunAdmissionRow(t, "generated logs", admissionT2Tier(t))
 }
 
+// Bit 5, unpaired and IndexerSet.store at M2's readers (storage-auth-reserve; FS-148's config clauses, FS-129's and
+// FS-142's reader clauses), at api and every reader alike.
+func TestAdmissionPairedDevices(t *testing.T) {
+	RunAdmissionRow(t, "paired devices", admissionT2Tier(t))
+}
+
 // Every row has its T2 test above: a row added without one runs nowhere.
 func TestEveryAdmissionRowRunsOnT2(t *testing.T) {
 	tested := []string{
 		"signers", "outside the AdminSet", "the recovery window", "two first devices racing", "owner consent", "committers",
 		"seats", "agents cost no commit", "read-only page Workers", "the compromise cascade", "the cascade reads every confirmation",
-		"auth keys", "generated logs",
+		"auth keys", "generated logs", "paired devices",
 	}
 	rows := AdmissionRows()
 	if len(rows) != len(tested) {
