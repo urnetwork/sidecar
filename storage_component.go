@@ -61,6 +61,8 @@ type storageComponent struct {
 	stateLock sync.Mutex
 	networkId *Id
 	service   *StorageService
+	// the held store's wakes through api, closed with it (storage_backend_wake.go)
+	wake *StorageWake
 	// the store held is the network store
 	network      bool
 	releaseHold  func()
@@ -271,11 +273,20 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 			return errStorageNoDisk
 		}
 	}
+	// the engines' Push also asks api to wake the store's sleeping subscribers (storage_backend_wake.go); a store that
+	// does not open, or closes as it opens, keeps no wake
+	engines, wake := self.sidecar.storageWakeEngines(self.engines, &settings)
+	kept := false
+	defer func() {
+		if !kept {
+			wake.Close()
+		}
+	}()
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:      networkId,
 		Fs:             self.fs,
 		StateDirectory: stateDirectory,
-		Engines:        self.engines,
+		Engines:        engines,
 		Settings:       &settings,
 		AppHost:        self.appHost,
 		Clock:          self.sidecar.clock,
@@ -315,6 +326,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		return service.Close()
 	}
 	self.service = service
+	self.wake, kept = wake, true
 	self.network = network
 	self.releaseHold = releaseHold
 	self.removeSource = removeSource
@@ -327,9 +339,11 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 func (self *storageComponent) closeStore() {
 	self.stateLock.Lock()
 	service := self.service
+	wake := self.wake
 	releaseHold := self.releaseHold
 	removeSource := self.removeSource
 	self.service = nil
+	self.wake = nil
 	self.network = false
 	self.releaseHold = nil
 	self.removeSource = nil
@@ -343,6 +357,8 @@ func (self *storageComponent) closeStore() {
 	if err := service.Close(); err != nil {
 		self.sidecar.log.Warningf("[storage]the store closed with an error: %s", err)
 	}
+	// after the service, whose last pushes may still hint
+	wake.Close()
 	if releaseHold != nil {
 		releaseHold()
 	}
