@@ -32,7 +32,7 @@ func testBridgeServedShare(label string, expires time.Time) *bridge.BridgeRuleSh
 	share := &bridge.BridgeRuleShare{
 		ShareId:            testConfigId("share " + label).Bytes(),
 		AcceptingNetworkId: testConfigId("the accepting network").Bytes(),
-		SharePublicKey:     make([]byte, bridge.SigningPublicKeySize),
+		ShareKeySha256:     make([]byte, bridge.SigningKeyHashSize),
 		GrantId:            testBridgeShareGrantId(label),
 		Targets: []*bridge.BridgeRuleShareTarget{
 			{Index: 0, AliasHostBits: 0x8001, Length: 32, Target: testBridgePrefix(192, 168, 9, 9, 32)},

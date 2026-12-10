@@ -21,7 +21,7 @@
 // ShareSigner is a double signing key (§6.9, owner decision 821; share_cert.go), so its delegation's signature is
 // Ed25519 and ML-DSA-65 together, both of which must verify, and its Signed carries the 1,984-byte key in public_key,
 // which must be the certified one. Its signing key rides its own body, so this one path reads the body before the
-// signature: the body names the share, the check's Share answers that share's pinned ShareKey and ratchet,
+// signature: the body names the share, the check's Share answers that share's ShareKey hash and ratchet,
 // VerifyShareCert holds the cert to them, and only then is the delegation verified under the cert's signer key. A
 // share delegation names no subject the host can check: the host verifies that a current reader of the accepting
 // network's config signed, never which (§17.12). A check with no Share admits none.
@@ -52,9 +52,9 @@ const (
 // The format's limits, which a signer and a verifier share, so their default lives here and each side's settings
 // carry it.
 type WindowDelegationSettings struct {
-	// The most bytes a Signed WindowDelegation takes: 16 KiB, where a share link's is about 11 KB, its ShareCert and the
-	// ShareSigner's double signature and key among it (§17.9's cost row), with room for the encoding's overhead. A
-	// longer one is refused unread. Positive.
+	// A Signed WindowDelegation may use at most 16 KiB. A share link's delegation uses about 13 KB, including its
+	// ShareCert and both carried public keys (§17.9, QD-1730). Connect bounds the whole H1 contract separately.
+	// A longer delegation is refused unread. Positive.
 	MaxByteCount int
 }
 
@@ -103,7 +103,7 @@ type WindowDelegationCheck struct {
 	// its Ed25519 key, and false for an id no admitted subject's identity lists live, a superseded or revoked one
 	// included. Nil admits no forwarding key. Called at most once, before the signature is checked.
 	ForwardingKey func(delegationId []byte) (sidecarId []byte, publicKey []byte, ok bool)
-	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey and its ratchet,
+	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey hash and ratchet,
 	// and false for a share the verifier's state did not compile. Nil admits no share. Called at most once, before
 	// any signature is checked.
 	Share func(shareId []byte) (share *WindowDelegationShare, ok bool)
@@ -113,8 +113,8 @@ type WindowDelegationCheck struct {
 
 // What a host holds of a share it serves, for a share link's delegation (§17.9's admit row).
 type WindowDelegationShare struct {
-	// The pinned ShareKey, its 1,984 bytes (ShareCertCheck.SharePublicKey).
-	SharePublicKey []byte
+	// The pinned ShareKey hash (ShareCertCheck.ShareKeySha256).
+	ShareKeySha256 []byte
 	// The newest generation this host verified and kept for the share; 0 before any.
 	Generation uint64
 	// The ShareCert's limits; nil is DefaultShareCertSettings.
@@ -290,7 +290,7 @@ func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (
 		return nil, fmt.Errorf("%w: a share this host does not serve", ErrWindowDelegationShare)
 	}
 	cert, err := VerifyShareCert(delegation.GetShareCert(), &ShareCertCheck{
-		ShareId: delegation.GetShareId(), SharePublicKey: share.SharePublicKey, NowMs: check.NowMs, Generation: share.Generation,
+		ShareId: delegation.GetShareId(), ShareKeySha256: share.ShareKeySha256, NowMs: check.NowMs, Generation: share.Generation,
 		Settings: share.CertSettings,
 	})
 	if err != nil {

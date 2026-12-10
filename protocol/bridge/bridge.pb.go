@@ -1725,8 +1725,8 @@ type BridgeRuleShare struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ShareId            []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
 	AcceptingNetworkId []byte                 `protobuf:"bytes,2,opt,name=accepting_network_id,json=acceptingNetworkId,proto3" json:"accepting_network_id,omitempty"` // Y: the principal's network must be it
-	SharePublicKey     []byte                 `protobuf:"bytes,3,opt,name=share_public_key,json=sharePublicKey,proto3" json:"share_public_key,omitempty"`             // the ShareKey itself, opened from the share's sealed key body and held
-	//   to the hash X's pin and BridgeState.share_keys carry
+	ShareKeySha256     []byte                 `protobuf:"bytes,3,opt,name=share_key_sha256,json=shareKeySha256,proto3" json:"share_key_sha256,omitempty"`             // the ShareKey's hash, from X's pin and as BridgeState.share_keys carries it
+	//   (QD-1730); the Signed ShareCert carries the key itself
 	GrantId       []byte                   `protobuf:"bytes,4,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"` // a GrantRevoke of it ends the share between states
 	Expires       int64                    `protobuf:"varint,5,opt,name=expires,proto3" json:"expires,omitempty"`
 	Targets       []*BridgeRuleShareTarget `protobuf:"bytes,6,rep,name=targets,proto3" json:"targets,omitempty"` // the targets this host hosts, by index
@@ -1778,9 +1778,9 @@ func (x *BridgeRuleShare) GetAcceptingNetworkId() []byte {
 	return nil
 }
 
-func (x *BridgeRuleShare) GetSharePublicKey() []byte {
+func (x *BridgeRuleShare) GetShareKeySha256() []byte {
 	if x != nil {
-		return x.SharePublicKey
+		return x.ShareKeySha256
 	}
 	return nil
 }
@@ -3916,7 +3916,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0fBridgeRuleShare\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\fR\ashareId\x120\n" +
 	"\x14accepting_network_id\x18\x02 \x01(\fR\x12acceptingNetworkId\x12(\n" +
-	"\x10share_public_key\x18\x03 \x01(\fR\x0esharePublicKey\x12\x19\n" +
+	"\x10share_key_sha256\x18\x03 \x01(\fR\x0eshareKeySha256\x12\x19\n" +
 	"\bgrant_id\x18\x04 \x01(\fR\agrantId\x12\x18\n" +
 	"\aexpires\x18\x05 \x01(\x03R\aexpires\x12B\n" +
 	"\atargets\x18\x06 \x03(\v2(.urnetwork.sidecar.BridgeRuleShareTargetR\atargets\"\x80\x02\n" +

@@ -121,11 +121,20 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	if len(file.GetSignerSeed()) != bridge.SigningKeySeedSize {
 		return nil, fmt.Errorf("%w: a seed of %d bytes", ErrBridgeShareSignerRefused, len(file.GetSignerSeed()))
 	}
-	// the cert's signature is the host's to verify, under a ShareKey this network's sidecars do not pin: here it is
-	// held to the file
+	// The host verifies the signature under the pinned ShareKey. Here, check the envelope's form and its
+	// consistency with the file.
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(file.GetShareCert(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_SHARE_CERT) {
 		return nil, fmt.Errorf("%w: a cert that is no Signed ShareCert", ErrBridgeShareSignerRefused)
+	}
+	if len(signed.GetSignature()) != bridge.SigningSignatureSize || len(signed.GetKeyId()) != bridge.SigningKeyHashSize {
+		return nil, fmt.Errorf("%w: a cert with an invalid signature or key ID length", ErrBridgeShareSignerRefused)
+	}
+	if len(signed.GetPublicKey()) != bridge.SigningPublicKeySize {
+		return nil, fmt.Errorf("%w: a cert with an invalid public key length", ErrBridgeShareSignerRefused)
+	}
+	if keyHash := bridge.SigningKeyHash(signed.GetPublicKey()); !bytes.Equal(signed.GetKeyId(), keyHash[:]) {
+		return nil, fmt.Errorf("%w: a cert whose key ID and public key differ", ErrBridgeShareSignerRefused)
 	}
 	cert := &bridge.ShareCert{}
 	if err := proto.Unmarshal(signed.GetBody(), cert); err != nil || 0 < len(cert.ProtoReflect().GetUnknown()) {

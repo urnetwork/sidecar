@@ -10,15 +10,12 @@
 //
 // A ShareCert is a Signed of type 0x1909 under purpose window-delegation: signer_id is the share_id, key_id the
 // ShareKey's SigningKeyHash, and the body names the share, the generation g, g's ShareSigner's 1,984-byte public key
-// and a not_after_ms at most Lifetime ahead. A verifier resolves key_id to the ShareKey its own network's approving
-// admin pinned for that share (BridgeShareKey's hash, the key itself in BridgeRuleShare), never to a key the cert or
-// the delegation carries. So the cert carries no key in Signed.public_key: the host holds it, and one carried beside
-// it must be that key.
+// and a not_after_ms at most Lifetime ahead. The cert carries the ShareKey in Signed.public_key. The host checks it
+// against the ShareKey hash that its own network's approving admin pinned for the share (QD-1730).
 //
-// The admit row's checks, in order: the bytes' bound; the type; signer_id the share the check names; key_id the pinned
-// key's hash; the double signature over the body as received; then the body, whose share_id must be the check's, whose
-// signer key must be a double key's length, whose not_after_ms must be ahead and at most Lifetime and Skew away, and
-// whose generation must be at least the share's ratchet, the newest generation the host has verified and kept.
+// The verifier checks the size, type, and share's signer_id, then checks key_id and the carried key against the pin
+// and verifies both signatures. The body must name the share and a double signing key. Its not_after_ms must be
+// ahead and at most Lifetime and Skew away, and its generation must be at least the newest one the host has kept.
 // Raising the ratchet is the caller's, committed before the contract that carried the cert is admitted (QD-671).
 //
 // Errors name the check that failed, never a value (I-13). Package-level functions are safe for concurrent use.
@@ -37,9 +34,8 @@ import (
 // The format's limits, which the ShareKey's holder and every host share, so their default lives here and each side's
 // settings carry it.
 type ShareCertSettings struct {
-	// The most bytes a Signed ShareCert takes: 8 KiB, where one is about 5.4 KB, a 1,984-byte signer key in its body
-	// and a 3,373-byte double signature beside it, with room for a ShareKey a signer carries in Signed.public_key. A
-	// longer one is refused unread. Positive.
+	// A Signed ShareCert may use at most 8 KiB. It uses about 7.4 KB with the ShareSigner's key in the body and
+	// the ShareKey and double signature in the envelope. A longer certificate is refused unread. Positive.
 	MaxByteCount int
 	// The longest a cert runs from its signing, and so the furthest ahead of a verifier's time its not_after_ms may
 	// lie, beside Skew: 168 h, §17.9's 7 days. Positive.
@@ -75,9 +71,8 @@ var (
 type ShareCertCheck struct {
 	// The share the delegation names, which this host's state compiled.
 	ShareId []byte
-	// That share's pinned ShareKey, its 1,984 bytes (BridgeRuleShare.share_public_key, opened from the share's sealed
-	// key body and held to the hash the pin and BridgeShareKey.key_sha256 carry).
-	SharePublicKey []byte
+	// The share's pinned ShareKey hash (BridgeRuleShare.share_key_sha256).
+	ShareKeySha256 []byte
 	// The verifier's time in ms since the epoch.
 	NowMs int64
 	// The share's ratchet: the newest generation this host verified and kept; 0 before any.
@@ -90,7 +85,7 @@ type ShareCertCheck struct {
 // file's comment).
 func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, error) {
 	if check == nil || len(check.ShareId) != windowDelegationIdByteCount || !windowDelegationNonZero(check.ShareId) ||
-		len(check.SharePublicKey) != SigningPublicKeySize {
+		len(check.ShareKeySha256) != SigningKeyHashSize {
 		return nil, fmt.Errorf("%w: no share to hold the certificate to", ErrShareCertSigner)
 	}
 	settings := check.Settings
@@ -110,11 +105,10 @@ func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, err
 	if !bytes.Equal(signed.GetSignerId(), check.ShareId) {
 		return nil, fmt.Errorf("%w: signed for another share", ErrShareCertSigner)
 	}
-	if keyHash := SigningKeyHash(check.SharePublicKey); !bytes.Equal(signed.GetKeyId(), keyHash[:]) {
+	if !bytes.Equal(signed.GetKeyId(), check.ShareKeySha256) {
 		return nil, fmt.Errorf("%w: a key_id that is not the pinned ShareKey's", ErrShareCertSigner)
 	}
-	// both halves, under the key the host pinned: a key the cert carries is held to it, never used in its place
-	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, SignedKeyAlgDouble, check.SharePublicKey); err != nil {
+	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, SignedKeyAlgDouble, check.ShareKeySha256); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrShareCertSigner, err)
 	}
 	cert := &ShareCert{}
@@ -148,8 +142,8 @@ type shareSigningFunc func(key *SigningKey, purpose string, signedType SignedTyp
 
 // The bytes a BridgeShareSigner file and a share link's delegation carry (§17.9's keys row): cert encoded
 // deterministically, signed by the ShareKey whose seed is shareSeed under purpose window-delegation and type 0x1909,
-// with signer_id the share_id and key_id the ShareKey's SigningKeyHash, and no key carried (the file's comment). Nil
-// settings are DefaultShareCertSettings.
+// with signer_id the share_id, key_id the ShareKey's SigningKeyHash, and public_key the ShareKey. Nil settings are
+// DefaultShareCertSettings.
 func ShareCertSigned(cert *ShareCert, shareSeed []byte, settings *ShareCertSettings) ([]byte, error) {
 	return shareCertSigned(cert, shareSeed, settings, (*SigningKey).Sign)
 }
@@ -181,13 +175,15 @@ func shareCertSigned(cert *ShareCert, shareSeed []byte, settings *ShareCertSetti
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrShareCertMalformed, err)
 	}
-	keyHash := SigningKeyHash(shareKey.PublicKey())
+	publicKey := shareKey.PublicKey()
+	keyHash := SigningKeyHash(publicKey)
 	signed := &Signed{
 		Body:      body,
 		SignerId:  bytes.Clone(cert.GetShareId()),
 		KeyId:     keyHash[:],
 		Signature: signature,
 		Type:      uint32(SignedType_SIGNED_SHARE_CERT),
+		PublicKey: publicKey,
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
