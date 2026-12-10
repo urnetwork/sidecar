@@ -341,8 +341,10 @@ type islandPairingEngine struct {
 	resumed    bool
 	handingOff map[Id]bool
 	unpairing  map[Id]bool
-	ctx        context.Context
-	cancel     context.CancelFunc
+	// serializes receiving an unpairing with deleting the receipt after local revocation
+	unpairJournalLock sync.Mutex
+	ctx               context.Context
+	cancel            context.CancelFunc
 }
 
 // An engine on deps, nothing open and nothing in flight.
@@ -1114,23 +1116,25 @@ func (self *islandPairingEngine) applyLocalUnpair(ctx context.Context, peerId Id
 // Removes completed journal work once the verified authority reports the local revocation. The refusal survives
 // a restart while the authority catches up, including after a remote acknowledgement.
 func (self *islandPairingEngine) finishUnpair(peerId Id, pending islandPairingUnpair) bool {
+	self.unpairJournalLock.Lock()
+	defer self.unpairJournalLock.Unlock()
 	if !self.admission(peerId).revoked || self.deps.dropUnpair == nil {
 		return false
 	}
-	inTurn := pending.flags&islandUnpairInTurn != 0
-	if inTurn && self.deps.dropUnpair(sidecarUnpairedByPrefix, peerId) != nil {
+	self.stateLock.Lock()
+	entry := self.entries[peerId]
+	hasReceipt := entry != nil && entry.unpairedByPeer != nil
+	self.stateLock.Unlock()
+	if hasReceipt && self.deps.dropUnpair(sidecarUnpairedByPrefix, peerId) != nil {
 		return false
 	}
 	if self.deps.dropUnpair(sidecarPendingUnpairPrefix, peerId) != nil {
 		return false
 	}
 	self.stateLock.Lock()
-	entry := self.entries[peerId]
-	if entry != nil && entry.unpair != nil && bytes.Equal(entry.unpair.signed, pending.signed) {
+	if entry = self.entries[peerId]; entry != nil && entry.unpair != nil && bytes.Equal(entry.unpair.signed, pending.signed) {
 		entry.unpair = nil
-		if inTurn {
-			entry.unpairedByPeer = nil
-		}
+		entry.unpairedByPeer = nil
 	}
 	self.stateLock.Unlock()
 	return true
@@ -1217,10 +1221,11 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 	if err := self.resume(); err != nil {
 		return &IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}
 	}
+	if request.Form == IslandPairingFormUnpair {
+		return self.serveUnpair(peer, request)
+	}
 	admission := self.admission(peer.sidecarId)
 	switch request.Form {
-	case IslandPairingFormUnpair:
-		return self.serveUnpair(peer, request, admission)
 	case IslandPairingFormReach:
 		// a paired device's alone: a standing bit-5 admission under the key its Hello verified
 		if !admission.standing || !admission.matchesKey(peer.identityPublicKey) || self.peerRefused(peer.sidecarId) || self.deps.reach == nil {
@@ -1365,11 +1370,20 @@ func (self *islandPairingEngine) serveConfirm(ctx context.Context, peer *islandP
 
 // The peer's unpairing: verified under its key and kept, it is refused here at once; this island's own revocation
 // waits for the person's answer.
-func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *IslandPairingRequest, admission islandPairingAdmission) *IslandPairingAnswer {
+func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *IslandPairingRequest) *IslandPairingAnswer {
 	refused := &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}
 	if self.deps.verifyRevoke == nil || self.deps.verifyRevoke(request.Revoke, peer.identityPublicKey) != nil {
 		return refused
 	}
+	self.unpairJournalLock.Lock()
+	changed := false
+	defer func() {
+		self.unpairJournalLock.Unlock()
+		if changed {
+			self.changed()
+		}
+	}()
+	admission := self.admission(peer.sidecarId)
 	if !admission.matchesKey(peer.identityPublicKey) || (!admission.standing && !admission.revoked) {
 		// only a device this island paired with hands an unpairing
 		return refused
@@ -1392,7 +1406,7 @@ func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *I
 	// refused at once, whether or not the record keeps
 	self.refused[peer.sidecarId] = true
 	self.stateLock.Unlock()
-	self.changed()
+	changed = true
 	if self.deps.keepUnpair == nil || self.deps.keepUnpair(sidecarUnpairedByPrefix, peer.sidecarId, request.Revoke) != nil {
 		return &IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}
 	}

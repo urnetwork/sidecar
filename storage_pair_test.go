@@ -1556,6 +1556,83 @@ func TestStoragePairUnpairRetriesOnlyCleanupAfterAcknowledgement(t *testing.T) {
 	}
 }
 
+// A receipt write held while the person revokes the peer cannot resurrect the notice after cleanup.
+func TestStoragePairUnpairSerializesReceiptAndLocalCleanup(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	islandPairTestPair(t, a, b)
+	ctx, cancel := context.WithTimeout(t.Context(), testClockCheckGuardTimeout)
+	defer cancel()
+	select {
+	case <-b.changes:
+	default:
+	}
+	receiptPut, releaseReceipt := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseReceipt) }) }
+	defer release()
+	keep := b.engine.deps.keepUnpair
+	b.engine.deps.keepUnpair = func(prefix string, peerId Id, record []byte) error {
+		if prefix == sidecarUnpairedByPrefix {
+			close(receiptPut)
+			<-releaseReceipt
+		}
+		return keep(prefix, peerId, record)
+	}
+	applied := make(chan struct{})
+	apply := b.engine.deps.applyRevoke
+	b.engine.deps.applyRevoke = func(ctx context.Context, peerId Id, signed []byte) error {
+		err := apply(ctx, peerId, signed)
+		close(applied)
+		return err
+	}
+	caller := &islandPairingPeer{clientId: a.clientId, sidecarId: a.sidecarId, identityPublicKey: a.key.PublicKey()}
+	request := &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: a.signUnpaired(b.sidecarId)}
+	received := make(chan *IslandPairingAnswer, 1)
+	go func() { received <- b.engine.serve(ctx, caller, request) }()
+	select {
+	case <-receiptPut:
+	case <-ctx.Done():
+		t.Fatal("the incoming unpairing never reached the receipt write")
+	}
+	select {
+	case <-b.changes:
+		t.Fatal("the receiver announced a receipt before saving it")
+	default:
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil) }()
+	select {
+	case <-applied:
+	case <-ctx.Done():
+		t.Fatal("the local revocation did not apply")
+	}
+	release()
+	select {
+	case answer := <-received:
+		if answer.State != IslandPairingAnswerUnpaired {
+			t.Fatalf("the incoming unpair answered %+v", answer)
+		}
+	case <-ctx.Done():
+		t.Fatal("the incoming request did not finish")
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("reciprocal cleanup did not finish")
+	}
+	b.start()
+	if answer := b.engine.serve(ctx, caller, request); answer.State != IslandPairingAnswerUnpaired {
+		t.Fatalf("a duplicate revoke answered %+v", answer)
+	}
+	if b.unpairRecord(sidecarUnpairedByPrefix, a) != nil || b.unpairRecord(sidecarPendingUnpairPrefix, a) != nil {
+		t.Fatal("the receipt or the duplicate resurrected completed unpair work")
+	}
+}
+
 // A real Sidecar's half: the admission a confirm signs is SidecarAdmit{bit 5} of the peer's key under this device's
 // member, held in memory alone. Dropped, as at a kill, it leaves no pending record and no post; filed, it is kept and
 // posted once.
