@@ -341,6 +341,8 @@ type evsMirrorRefRecord struct {
 // One repo's sealed mirror.
 type EvsMirrorStore struct {
 	repoId Id
+	// The migration-specific sealed replay ledger is present alongside these objects.
+	migrationReplay bool
 	// the evs component's directory narrowed to mirror/<repo>
 	store SidecarStore
 

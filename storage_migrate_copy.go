@@ -2,9 +2,9 @@
 
 // A repo's copy (§11.13.1's copy row; §11.12's Migration's place and take rows): the destination placed arriving
 // under the migration (PUT /evs/v1/repos/<id>?migration=), then rounds of the source's history into this device's
-// mirror of the repo (EvsMirror.Sync, which streams segments a range at a time) and from it to the destination through
-// POST .../migrate (EvsRepo.Reseed with MigrationId: the erasure ref first so every ERASE goes before any slot, each
-// ref's history in version order with its segments PUT streamed from the mirror, slots last), each round taking what
+// sealed mirror of the repo (bounded history pages and ranged segment reads) and from it to the destination through
+// POST .../migrate (each ref's history in version order, with the erasure ref first and slots sent in the final
+// round), each round taking what
 // the source wrote since the last, at most CopyRoundCount rounds while it keeps moving. Then the cut-over (POST
 // .../move to MOVING on the source), after which pushes answer 409 MOVING and the device's write queue keeps them for
 // the destination, and a final round, so a write the source took mid-run moves before the free.
@@ -64,7 +64,7 @@ func (self *storageMigrationRun) mirror(repoId Id) (*EvsMirror, error) {
 	if rangeByteCount := self.engine.settings.CopyRangeByteCount; 0 < rangeByteCount && rangeByteCount < settings.ReadRangeByteCount {
 		settings.ReadRangeByteCount = rangeByteCount
 	}
-	return NewEvsMirror(self.source, repoId, settings)
+	return newEvsMigrationMirror(self.source, repoId, self.migration.MigrationId, settings)
 }
 
 // Rounds until the source's sync takes nothing new, at most CopyRoundCount.
@@ -74,7 +74,7 @@ func (self *storageMigrationRun) copyRounds(ctx context.Context, repo *SidecarMi
 		roundCount = 1
 	}
 	for round := 0; round < roundCount; round += 1 {
-		taken, err := self.copyRoundTaking(ctx, repo)
+		taken, err := self.copyRoundTaking(ctx, repo, false)
 		if err != nil {
 			return err
 		}
@@ -87,18 +87,18 @@ func (self *storageMigrationRun) copyRounds(ctx context.Context, repo *SidecarMi
 
 // One round, as the final one after the cut-over.
 func (self *storageMigrationRun) copyRound(ctx context.Context, repo *SidecarMigrationRepo) error {
-	_, err := self.copyRoundTaking(ctx, repo)
+	_, err := self.copyRoundTaking(ctx, repo, true)
 	return err
 }
 
 // One round: the source into the mirror, the mirror into the destination. The answer is the versions and objects the
 // sync newly took.
-func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *SidecarMigrationRepo) (int, error) {
+func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *SidecarMigrationRepo, final bool) (int, error) {
 	mirror, err := self.mirror(repo.RepoId)
 	if err != nil {
 		return 0, err
 	}
-	synced, err := mirror.Sync(ctx)
+	synced, err := mirror.syncMigration(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -108,10 +108,7 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	if len(synced.LowerRefIds) != 0 {
 		return 0, fmt.Errorf("%w: ref %s no longer reaches its verified mirror", ErrStorageMigrateCopy, synced.LowerRefIds[0])
 	}
-	result, err := self.destination.Repo(repo.RepoId).Reseed(ctx, &EvsReseedArgs{MigrationId: self.migration.MigrationId, Mirror: mirror.Store()})
-	if err != nil {
-		return 0, err
-	}
+	result, err := self.destination.Repo(repo.RepoId).reseedMigration(ctx, mirror.Store(), self.migration.MigrationId, final)
 	if !result.Whole() {
 		for _, ref := range result.Refs {
 			if ref.Stopped != nil {
@@ -124,7 +121,7 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 			}
 		}
 	}
-	return synced.VersionCount + synced.ObjectCount, nil
+	return synced.VersionCount + synced.ObjectCount, err
 }
 
 // The cut-over: the source's repo/ to moving under the migration.

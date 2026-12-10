@@ -773,6 +773,10 @@ func (self *evsMirrorRun) noteGeneration(ctx context.Context, generation uint64)
 // whole, so no more than a round's reply and one record is held (owner decision 815). A record evs serves that holds
 // another statement fails the sync; one it does not serve is named missing, and its push checked no further.
 func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, bool, error) {
+	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget())
+}
+
+func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget) (*EvsCheckedPayload, bool, error) {
 	mirror := self.mirror
 	push := statement.Statement.Push
 	pushId, err := IdFromBytes(push.GetPushId())
@@ -781,8 +785,8 @@ func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHe
 	}
 	partCount := push.GetPartCount()
 	check := newEvsMirrorRecordCheck(statement.Statement, int(partCount)+1, mirror.client.format2Reader() != nil)
-	// the rounds' replies and the records staged share one budget (owner decision 815)
-	budget := mirror.client.newBlobBudget()
+	check.spool = spool
+	// The replies, staged records and spooled changes share the budget.
 	staging := NewBlobWriter(mirror.client.args.Store, budget)
 	defer staging.Abort()
 	// where each record evs served is staged, by part
@@ -820,6 +824,9 @@ func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHe
 						return err
 					}
 				} else if blob := evsMirrorServedRecord(objects, pushId, part); blob != nil {
+					if EvsBatchMaxRecordByteCount < blob.Size() {
+						return fmt.Errorf("%w: a record of %d bytes", ErrEvsMirrorRecordInvalid, blob.Size())
+					}
 					if recordBytes, err = evsBlobBytes(blob); err != nil {
 						return err
 					}
@@ -861,7 +868,10 @@ func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHe
 	for part := uint32(0); part <= partCount; part += 1 {
 		// a record held already is the one put before
 		if at, ok := stagedAt[part]; ok {
-			if err := mirror.store.Put(EvsMirrorRecordKey(pushId, part), NewBlobReader(BlobSection(staged, at[0], at[1]))); err != nil {
+			reader := NewBlobReader(BlobSection(staged, at[0], at[1]))
+			err := mirror.store.Put(EvsMirrorRecordKey(pushId, part), reader)
+			reader.Close()
+			if err != nil {
 				return nil, false, err
 			}
 		}
@@ -922,6 +932,7 @@ type evsMirrorRecordCheck struct {
 	seal      *evsSealChecker
 	recordErr error
 	sealErr   error
+	spool     *evsChangeSpool
 }
 
 // The checks over a push's recordCount records, part 0 first.
@@ -965,7 +976,7 @@ func (self *evsMirrorRecordCheck) add(recordBytes []byte) {
 			self.recordErr = ErrEvsMirrorRecordInvalid
 			return
 		}
-		self.seal, self.sealErr = newEvsSealChecker(self.statement, self.recordCount-1, nil, true, false, true, false, nil)
+		self.seal, self.sealErr = newEvsSealChecker(self.statement, self.recordCount-1, nil, true, false, true, false, self.spool)
 		return
 	}
 	if err != nil {
@@ -1252,6 +1263,16 @@ func (self *evsMirrorRun) mirrorMap(ctx context.Context, head *EvsVerifiedHead, 
 	}
 	partCount := uint32(0)
 	if err := readParts([]uint32{1}, func(part uint32, blob *Blob) error {
+		if mirror.store.migrationReplay {
+			count, err := evsMigrationMapPartCount(blob)
+			if err != nil {
+				return err
+			}
+			partCount = count
+			reader := blob.Reader()
+			defer reader.Close()
+			return stage(reader)
+		}
 		firstPart, err := evsBlobBytes(blob)
 		if err != nil {
 			return err
@@ -1297,7 +1318,10 @@ func (self *evsMirrorRun) mirrorMap(ctx context.Context, head *EvsVerifiedHead, 
 	}
 	defer staged.Close()
 	for part, at := range stagedAt {
-		if err := mirror.store.Put(EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, uint32(part+1)), NewBlobReader(BlobSection(staged, at[0], at[1]))); err != nil {
+		reader := NewBlobReader(BlobSection(staged, at[0], at[1]))
+		err := mirror.store.Put(EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, uint32(part+1)), reader)
+		reader.Close()
+		if err != nil {
 			return false, err
 		}
 		self.result.ObjectCount += 1
