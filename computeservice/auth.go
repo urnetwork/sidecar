@@ -112,8 +112,8 @@ func (self *ComputeCaller) Tagged() bool {
 	return 0 < len(self.TagIds)
 }
 
-// The newest verified authorization state the broker holds, per network. Safe for concurrent use. Hosted state
-// answers from memory. Community state confirms current tier and ownership before allowing.
+// The newest verified authorization state the broker holds, per network. Safe for concurrent use. Where Community
+// storage is enabled, the broker confirms that the current tier agrees with the cached state before allowing.
 type ComputeAuthState interface {
 	// nil when no rev/ object voids the token's client, sidecar or member; ErrComputeTokenRevoked when one does; any
 	// other error when the broker cannot tell, which answers 503.

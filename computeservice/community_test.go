@@ -158,7 +158,7 @@ func TestComputeAuthStateCommunityCallerCountsToTheOwner(t *testing.T) {
 	owners.set(community, ownerId, ComputeAuthAllowed)
 	revocations := &testComputeRevocations{}
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
-	check := func(ctx context.Context, networkId sidecar.Id, ownerId sidecar.Id) ComputeAuthAnswer {
+	check := func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer {
 		return ComputeAuthAllowed
 	}
 	state := NewComputeAuthStateWithOwners(gate, revocations, owners, check, clock)
@@ -232,9 +232,9 @@ func TestComputeGuardServesCommunityCallersOnTheRealState(t *testing.T) {
 	owners := newTestCommunityOwners()
 	ownerId := testComputeId("owner-a")
 	communityAnswer := ComputeAuthAllowed
-	check := func(ctx context.Context, networkId sidecar.Id, currentOwnerId sidecar.Id) ComputeAuthAnswer {
-		if networkId != fixture.networkId || currentOwnerId != ownerId {
-			t.Errorf("checked network %v and owner %v", networkId, currentOwnerId)
+	check := func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer {
+		if networkId != fixture.networkId || communityOwner == nil || *communityOwner != ownerId {
+			t.Errorf("checked network %v and owner %v", networkId, communityOwner)
 		}
 		return communityAnswer
 	}
@@ -453,6 +453,64 @@ func TestComputeCommunityRaiseRefused(t *testing.T) {
 	admitting.authState.admit(community)
 	requireCommunityRefusal(t, admitting.serve(http.MethodPost, "/v1/budget/raise", admitting.token(), "not a body", headers),
 		http.StatusForbidden, ComputeRefusalApprovalRefused, computeBudgetRaiseReasonCommunity)
+}
+
+func TestComputeGuardRefusesWarmHostedAfterCommunityDowngrade(t *testing.T) {
+	gate := newTestCommunityGate()
+	owners := newTestCommunityOwners()
+	lapsed := false
+	check := func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer {
+		if lapsed != (communityOwner != nil) {
+			return ComputeAuthUnknown
+		}
+		if lapsed {
+			// A lapsed Team has no personal owner even if an earlier payer is still cached.
+			return ComputeAuthDenied
+		}
+		return ComputeAuthAllowed
+	}
+	var payers []sidecar.Id
+	handler := func(request *ComputeRequest) {
+		payers = append(payers, request.Caller.MemberId)
+		request.Reply(nil)
+	}
+	fixture := newComputeFixture(t, &computeFixtureOptions{
+		handlers: map[string]ComputeHandler{
+			ComputeRouteBudgetRaise: handler, ComputeRouteInferAuthorize: handler,
+		},
+		approvalGate: testCommunityAdmittingGate{},
+		editDeps: func(deps *ComputeEngineDeps) {
+			deps.AuthState = NewComputeAuthStateWithOwners(gate, &testComputeRevocations{}, owners, check, nil)
+		},
+	})
+	view := sidecartest.NewFakeAclView()
+	teamMember := view.AddMember(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	device := view.AddDevice(teamMember)
+	gate.install(t, fixture.networkId, view)
+	owners.set(fixture.networkId, teamMember, ComputeAuthAllowed)
+	principal := testCommunityPrincipal(fixture.networkId, fixture.clientId, device)
+	principal.IssuedAt = fixture.clock.Now()
+	principal.ExpiresAt = fixture.clock.Now().Add(15 * time.Minute)
+	token := fixture.authenticator.Issue(principal)
+	headers := map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"}
+	paths := []string{"/v1/budget/raise", "/v1/infer/authorize"}
+	for _, path := range paths {
+		if result := fixture.serve(http.MethodPost, path, token, "", headers); result.Code != http.StatusOK {
+			t.Fatalf("hosted %s returned %d %s", path, result.Code, result.Body.String())
+		}
+	}
+	lapsed = true
+	for _, path := range paths {
+		requireComputeRefusal(t, fixture.serve(http.MethodPost, path, token, "", headers), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+	}
+	if gate.changedCount(fixture.networkId) != len(paths) {
+		t.Fatal("the stale hosted result did not ask for a reload")
+	}
+	gate.markLocal(fixture.networkId)
+	requireComputeRefusal(t, fixture.serve(http.MethodPost, paths[1], token, "", headers), http.StatusForbidden, ComputeRefusalScope)
+	if len(payers) != len(paths) || payers[0] != teamMember || payers[1] != teamMember {
+		t.Fatalf("the callers reaching handlers counted to %v", payers)
+	}
 }
 
 // Owners' reads as a test releases them: each read says it began, then waits for its network's answer or for its

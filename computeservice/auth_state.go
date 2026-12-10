@@ -24,8 +24,8 @@
 // Every doubt answers ComputeAuthUnknown, which the broker answers 503: a network not loaded, no rev/ reader, a
 // feature field that does not parse, a Community owner not read yet or with no reader.
 //
-// Safe for concurrent use. Hosted caller and feature checks use one verified snapshot. Community authorization
-// confirms eligibility under the request's context.
+// Safe for concurrent use. Caller and feature checks use one verified snapshot or confirmed Community defaults.
+// The cached authorization must match the current tier in either direction.
 
 package computeservice
 
@@ -79,17 +79,18 @@ var ErrComputeNetworkOwnerNone = errors.New("compute: the network names no owner
 // the read failed. Called on a goroutine of ComputeOwnerCache's own, under ctx.
 type ComputeNetworkOwnerLoad func(ctx context.Context, networkId sidecar.Id) (sidecar.Id, error)
 
-// Confirms that networkId is currently Community and ownerId is still its personal owner. Unknown means the tier is
-// paid or the facts could not be confirmed. Denied means the network has no matching personal owner.
-type ComputeCommunityCheck func(ctx context.Context, networkId sidecar.Id, ownerId sidecar.Id) ComputeAuthAnswer
+// Confirms that networkId's current tier matches the cached authorization. A nil communityOwner requires hosted
+// policy. Otherwise the network must still be Community and have the named personal owner. A tier mismatch or
+// unreadable facts answer Unknown, and Community without the matching personal owner answers Denied.
+type ComputeTierCheck func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer
 
 // The real ComputeAuthState. See the file header.
 type AclComputeAuthState struct {
-	gate           ComputeAclGate
-	revocations    ComputeRevocationReader
-	owners         ComputeNetworkOwners
-	checkCommunity ComputeCommunityCheck
-	clock          sidecar.Clock
+	gate        ComputeAclGate
+	revocations ComputeRevocationReader
+	owners      ComputeNetworkOwners
+	checkTier   ComputeTierCheck
+	clock       sidecar.Clock
 }
 
 var _ ComputeAuthState = (*AclComputeAuthState)(nil)
@@ -102,18 +103,18 @@ func NewComputeAuthState(gate ComputeAclGate, revocations ComputeRevocationReade
 }
 
 // The state as NewComputeAuthState's, with the owner cache and current facts needed to authorize a Community caller
-// (D-CACL-9). A nil owners or checkCommunity answers every such caller 503.
-func NewComputeAuthStateWithOwners(gate ComputeAclGate, revocations ComputeRevocationReader, owners ComputeNetworkOwners, checkCommunity ComputeCommunityCheck, clock sidecar.Clock) *AclComputeAuthState {
+// (D-CACL-9). A nil owners or checkTier answers every such caller 503. A hosted-only composition may omit both.
+func NewComputeAuthStateWithOwners(gate ComputeAclGate, revocations ComputeRevocationReader, owners ComputeNetworkOwners, checkTier ComputeTierCheck, clock sidecar.Clock) *AclComputeAuthState {
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
-	return &AclComputeAuthState{gate: gate, revocations: revocations, owners: owners, checkCommunity: checkCommunity, clock: clock}
+	return &AclComputeAuthState{gate: gate, revocations: revocations, owners: owners, checkTier: checkTier, clock: clock}
 }
 
 // The network's verified snapshot, or local true where the cache holds the network as a local store, Community's
 // (sidecar.AclGateLocalStore), with no snapshot. A miss asks the cache to load the network, as
 // sidecar.RequestAclGateSnapshot does, but for a local store, which the cache's poll asks after itself.
-func (self *AclComputeAuthState) state(networkId sidecar.Id) (snapshot *sidecar.AclGateSnapshot, local bool) {
+func (self *AclComputeAuthState) state(ctx context.Context, networkId sidecar.Id) (snapshot *sidecar.AclGateSnapshot, local bool) {
 	if self.gate == nil {
 		return nil, false
 	}
@@ -123,6 +124,10 @@ func (self *AclComputeAuthState) state(networkId sidecar.Id) (snapshot *sidecar.
 		return nil, true
 	case status == sidecar.AclGateLoaded && snapshot != nil:
 		if snapshot.Acl == nil {
+			return nil, false
+		}
+		if self.checkTier != nil && self.checkTier(ctx, networkId, nil) != ComputeAuthAllowed {
+			self.gate.Changed(networkId)
 			return nil, false
 		}
 		return snapshot, false
@@ -153,7 +158,7 @@ func (self *AclComputeAuthState) caller(ctx context.Context, principal *sidecar.
 	if principal == nil {
 		return nil, ComputeAuthUnknown
 	}
-	snapshot, local := self.state(sidecar.Id(principal.NetworkId))
+	snapshot, local := self.state(ctx, sidecar.Id(principal.NetworkId))
 	if local {
 		return self.communityCaller(ctx, principal)
 	}
@@ -223,7 +228,7 @@ func (self *AclComputeAuthState) communityCaller(ctx context.Context, principal 
 }
 
 func (self *AclComputeAuthState) communityOwner(ctx context.Context, networkId sidecar.Id) (sidecar.Id, ComputeAuthAnswer) {
-	if self.owners == nil || self.checkCommunity == nil {
+	if self.owners == nil || self.checkTier == nil {
 		return sidecar.Id{}, ComputeAuthUnknown
 	}
 	ownerId, answer := self.owners.Owner(networkId)
@@ -233,7 +238,7 @@ func (self *AclComputeAuthState) communityOwner(ctx context.Context, networkId s
 	if ownerId == (sidecar.Id{}) {
 		return sidecar.Id{}, ComputeAuthUnknown
 	}
-	if answer := self.checkCommunity(ctx, networkId, ownerId); answer != ComputeAuthAllowed {
+	if answer := self.checkTier(ctx, networkId, &ownerId); answer != ComputeAuthAllowed {
 		if answer == ComputeAuthUnknown {
 			self.gate.Changed(networkId)
 		}
@@ -244,9 +249,10 @@ func (self *AclComputeAuthState) communityOwner(ctx context.Context, networkId s
 
 // See ComputeAuthState and the file header.
 func (self *AclComputeAuthState) Features(networkId sidecar.Id) (ComputeAuthFeatures, ComputeAuthAnswer) {
-	snapshot, local := self.state(networkId)
+	ctx := context.Background()
+	snapshot, local := self.state(ctx, networkId)
 	if local {
-		_, answer := self.communityOwner(context.Background(), networkId)
+		_, answer := self.communityOwner(ctx, networkId)
 		return 0, answer
 	}
 	return computeVerifiedFeatures(snapshot)
