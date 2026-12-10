@@ -119,6 +119,8 @@ type StorageServiceTuning struct {
 	Metrics   *StorageMetricsSettings
 	Sequencer *ConfigSequencerSettings
 	LogRoutes *ConfigLogRouteSettings
+	// An export's limits (storage_export_manifest.go).
+	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
 	HintFrameMaxByteCount int
 }
@@ -664,4 +666,26 @@ type storageServiceNoLimits struct{}
 // No limits, and false: api has answered nothing.
 func (storageServiceNoLimits) StorageLimits() (*QuotaLimits, bool) {
 	return nil, false
+}
+
+// An export's one consistent snapshot of the store (D-EVS-79; storage_export.go): the backend's hold
+// (StorageBackend.HoldExport), under which GC, purge, drop and shred deletions keep what they remove aside for the
+// snapshot, with its frozen listing, and the log's tip and Genesis read from what the hold froze. ErrStorageExportHeld
+// while another export holds the store. The caller releases it.
+func (self *StorageService) ExportSnapshot(ctx context.Context) (*StorageExportSnapshot, error) {
+	hold, err := self.backend.HoldExport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := NewStorageExportSnapshot(ctx, self.networkId, hold, self.ExportSettings())
+	if err != nil {
+		hold.Release()
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+// The limits this store's exports run on: the tuning's, each value out of range its default.
+func (self *StorageService) ExportSettings() *StorageExportSettings {
+	return storageExportSettingsOrDefault(self.tuning.Export)
 }

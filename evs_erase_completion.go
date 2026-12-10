@@ -57,3 +57,15 @@ func evsCompletionKeyOf[T any, K comparable](erases []T, erasureId Id, of func(e
 	}
 	return nil, false
 }
+
+// The key a completion ERASE of erasureId names when it is sent again after an export was restored (§11.12's residual
+// row; D-EVS-79; storage_import_residual.go): the one the file header's key row gives over the ERASEs the restored ref
+// now holds, erasures, oldest first. The key the first completion named stood on an ERASE the export may predate, and
+// that ERASE sent again commits nothing where its keys were gone already, so the key is picked anew and never
+// carried over. False where no ERASE of the erasure on the ref named a key first that stands unnamed since: there is
+// nothing to complete there.
+func evsCompletionKeyAgain(erasures []*EvsErasure, erasureId Id) (*EvsErasedKey, bool) {
+	return evsCompletionKeyOf(erasures, erasureId, func(erasure *EvsErasure) (Id, []*EvsErasedKey) {
+		return erasure.ErasureId, erasure.Keys
+	})
+}
