@@ -88,20 +88,25 @@ func (self *ConfigAuthority) Admission(sidecarId Id) *AclSidecar {
 	return configCloneAclSidecar(state.Sidecar(sidecarId))
 }
 
-// Reads the verified row for a hash comparison. The Genesis itself supplies the owner's key if its row has no hash.
+// Reads the published admission for a hash comparison.
 func (self *ConfigAuthority) admissionForKeyHash(sidecarId Id) *AclSidecar {
-	state := self.client.State()
-	if state == nil {
+	return self.client.State().admissionForKeyHash(sidecarId)
+}
+
+// Copies the verified row for a hash comparison. The Genesis supplies the owner's key if its row has no hash.
+func (self *ConfigState) admissionForKeyHash(sidecarId Id) *AclSidecar {
+	if self == nil {
 		return nil
 	}
-	admission := state.sidecarAdmission(sidecarId)
+	admission := self.sidecarAdmission(sidecarId)
 	if admission != nil && len(admission.Row.GetIdentityKeySha256()) == 0 {
-		admission.IdentityKey = state.IdentityKey(sidecarId)
+		admission.IdentityKey = self.IdentityKey(sidecarId)
 	}
 	return configCloneAclSidecar(admission)
 }
 
 // Reads only the admission row where the authority offers that view. Other authorities supply their existing view.
+// An adapter that selects a different log for Admission also selects it in this view.
 func admissionForKeyHash(authority SidecarAuthority, sidecarId Id) *AclSidecar {
 	if reader, ok := authority.(interface{ admissionForKeyHash(Id) *AclSidecar }); ok {
 		return reader.admissionForKeyHash(sidecarId)
