@@ -33,6 +33,7 @@ func evsMigrationMapPartCount(part BlobSource) (uint32, error) {
 	return evsReadMigrationMapPartCount(reader)
 }
 
+// Reads the map part count from a stream whose signed envelope is bounded.
 func evsReadMigrationMapPartCount(reader io.Reader) (uint32, error) {
 	format := DefaultEvsFormatSettings()
 	var count uint64
@@ -136,6 +137,7 @@ func (self *evsReseedRun) uploadMigrationPathMap(ctx context.Context, statement 
 	return stage, nil
 }
 
+// Hashes one part and streams it from the sealed mirror to a private staging key.
 func (self *evsReseedRun) uploadMigrationPathMapPart(ctx context.Context, statement *EvsStatement, stage Id, key EvsMirrorKey, part uint32) error {
 	reader, err := self.open(key)
 	if err != nil {

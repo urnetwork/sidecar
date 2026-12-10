@@ -847,14 +847,8 @@ func (self *GkmGroupClient) MarkMigrationRotation(repoId Id, cause GkmCause) err
 	return self.args.Secrets.Put(gkmMigrationRotationRecordName(repoId), []byte{gkmRecordVersion, byte(cause)})
 }
 
-// The floor a moved repo's ladder generation answers to in this store's log (§10.5's merge row, D-KEYS-29): for a repo
-// a merge marked on this device (MarkMigrationRotation) whose pinned group is the one its adopted GroupForm made, and
-// for a generation that form's ladder carried from the source store, the form's pin and the mark's cause. The ladder's
-// own pins lie in the source store's log, which this store's never reaches or judges, so this device's rotation from
-// such a generation and its LATE delivery of one are held at or past the form's pin instead, and the rotation takes
-// the cause the merge planned rather than one judged at its parent's pin. moved is false for any other repo or
-// generation, which answers to its own pin as ever; so it is on a device the merge did not mark, any but its driver,
-// which waits for the driver's rotation.
+// The signed moved form's destination pin and cause for a generation it carried. Writers and deliverers use that
+// floor even on a device that did not drive the move. The local mark still covers a legacy ordinary re-form.
 func (self *gkmGroupManager) movedFloor(pins *gkmRepoPins, generation uint64) (floor *bridge.AuthPin, cause GkmCause, moved bool, err error) {
 	client := self.client
 	if form, err := client.movedFormFor(self.repoId, pins.groupId, generation); err != nil {

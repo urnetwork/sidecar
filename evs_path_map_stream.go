@@ -68,7 +68,7 @@ func ScanEvsPathMapEnvelope(source BlobSource) (*EvsScannedPathMap, error) {
 	return result, nil
 }
 
-// IdentitySigner checks the envelope shape required by migration before selecting a mapper's key.
+// Checks the envelope shape required by migration before selecting a mapper's key.
 func (self *EvsScannedPathMap) IdentitySigner() (Id, error) {
 	if self.signer.size != 16 || self.keyId.size != 0 || self.sig.size == 0 || self.web {
 		return Id{}, fmt.Errorf("%w: invalid path map identity envelope", ErrEvsPushInvalid)
@@ -78,7 +78,7 @@ func (self *EvsScannedPathMap) IdentitySigner() (Id, error) {
 	return signer, err
 }
 
-// Signed returns the original signed body and envelope fields used by the bridge identity verifier.
+// Returns the original signed body and envelope fields used by the bridge identity verifier.
 // The verifier's API takes the body whole. A caller that authenticates using a previously checked
 // commitment can walk the map without allocating it.
 func (self *EvsScannedPathMap) Signed() (*bridge.Signed, error) {
@@ -90,7 +90,11 @@ func (self *EvsScannedPathMap) Signed() (*bridge.Signed, error) {
 	for _, part := range []struct {
 		dest  *[]byte
 		field evsPathMapField
-	}{{&signed.Body, self.body}, {&signed.Signature, self.sig}, {&signed.PublicKey, self.public}} {
+	}{
+		{dest: &signed.Body, field: self.body},
+		{dest: &signed.Signature, field: self.sig},
+		{dest: &signed.PublicKey, field: self.public},
+	} {
 		if part.field.size == 0 {
 			continue
 		}
@@ -103,7 +107,7 @@ func (self *EvsScannedPathMap) Signed() (*bridge.Signed, error) {
 	return signed, nil
 }
 
-// Walk checks a part's source header and its moves, one move at a time. It calls visit only for
+// Checks a part's source header and its moves, one move at a time. It calls visit only for
 // shape-checked moves. A caller must finish the whole part and verify its commitment before publishing
 // any move. The returned header doesn't hold the moves.
 func (self *EvsScannedPathMap) Walk(visit func(*EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
@@ -227,6 +231,7 @@ func (self *EvsScannedPathMove) Sources(visit func(uint64, EvsTokenPath) error) 
 	})
 }
 
+// Appends one checked token to a bounded path.
 func appendScannedPathToken(source io.ReaderAt, path EvsTokenPath, field evsPathMapField) (EvsTokenPath, error) {
 	if field.size != EvsTokenByteCount || EvsTokenPathMaxLength <= len(path) {
 		return nil, fmt.Errorf("%w: a path map move's token path", ErrEvsTokenInvalid)
@@ -238,6 +243,7 @@ func appendScannedPathToken(source io.ReaderAt, path EvsTokenPath, field evsPath
 	return append(path, token), nil
 }
 
+// A decoded scalar or an absolute byte span in the original wire message.
 type evsPathMapField struct {
 	number protowire.Number
 	kind   protowire.Type
@@ -246,6 +252,7 @@ type evsPathMapField struct {
 	size   int64
 }
 
+// Reads this field's original bytes from the authenticated scratch.
 func (self evsPathMapField) read(source io.ReaderAt) ([]byte, error) {
 	if self.size == 0 {
 		return nil, nil
@@ -255,6 +262,7 @@ func (self evsPathMapField) read(source io.ReaderAt) ([]byte, error) {
 	return raw, err
 }
 
+// Reads the field only if it has the expected size.
 func (self evsPathMapField) readSize(source io.ReaderAt, size int64) ([]byte, error) {
 	if self.size != size {
 		return nil, nil
@@ -262,6 +270,7 @@ func (self evsPathMapField) readSize(source io.ReaderAt, size int64) ([]byte, er
 	return self.read(source)
 }
 
+// Tracks an absolute byte offset while scanning a buffered protobuf message.
 type evsPathMapWireReader struct {
 	*bufio.Reader
 	offset int64
@@ -271,6 +280,7 @@ var evsPathMapWireReaders = sync.Pool{New: func() any {
 	return &evsPathMapWireReader{Reader: bufio.NewReader(nil)}
 }}
 
+// Consumes a byte and advances the tracked wire offset.
 func (self *evsPathMapWireReader) ReadByte() (byte, error) {
 	b, err := self.Reader.ReadByte()
 	if err == nil {

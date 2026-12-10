@@ -776,6 +776,7 @@ func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHe
 	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget())
 }
 
+// Checks one version's records with the caller's shared budget and optional multipart spool.
 func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget) (*EvsCheckedPayload, bool, error) {
 	mirror := self.mirror
 	push := statement.Statement.Push

@@ -25,7 +25,7 @@ func newEvsMigrationMirror(client *EvsClient, repoId Id, migrationId Id, setting
 	return &EvsMirror{client: client, repoId: repoId, store: &EvsMirrorStore{repoId: repoId, store: store, migrationReplay: true}, settings: settings}, nil
 }
 
-// syncMigration authenticates the source to each listed head before making any of that ref's objects eligible
+// Authenticates the source to each listed head before making any of that ref's objects eligible
 // for replay. The list orders the erasure ref first. A durable mirror ref advances only after its objects are held.
 func (self *EvsMirror) syncMigration(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	self.runLock.Lock()
@@ -38,6 +38,7 @@ func (self *EvsMirror) syncMigration(ctx context.Context) (*EvsMirrorSyncResult,
 	}
 }
 
+// Runs one pass over the listed heads and copies only their checked histories.
 func (self *EvsMirror) syncMigrationAttempt(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	asks, err := self.client.pins.askRepo(self.repoId)
 	if err != nil {
@@ -77,14 +78,17 @@ type evsMigrationLog struct {
 	refId  Id
 }
 
+// The sealed scratch name of one object in this ref's replay.
 func (self *evsMigrationLog) name(suffix string) string {
 	return "replay/" + evsUrlId(self.refId) + "/" + suffix
 }
 
+// The scratch name of a checked statement and its chain at one version.
 func (self *evsMigrationLog) statementName(version uint64) string {
 	return self.name("log/" + evsMirrorNumber(version))
 }
 
+// Returns the highest verified version and chain. An empty log starts at its genesis chain.
 func (self *evsMigrationLog) checkpoint() (uint64, [sha256.Size]byte, error) {
 	var row [8 + sha256.Size]byte
 	found, err := evsMigrationReadRow(self.store, self.name("verified"), row[:])
@@ -94,6 +98,7 @@ func (self *evsMigrationLog) checkpoint() (uint64, [sha256.Size]byte, error) {
 	return binary.BigEndian.Uint64(row[:]), [sha256.Size]byte(row[8:]), nil
 }
 
+// Publishes the source log's verified version and chain after checking its listed head.
 func (self *evsMigrationLog) saveCheckpoint(version uint64, chain [sha256.Size]byte) error {
 	var row [8 + sha256.Size]byte
 	binary.BigEndian.PutUint64(row[:], version)
@@ -101,6 +106,7 @@ func (self *evsMigrationLog) saveCheckpoint(version uint64, chain [sha256.Size]b
 	return aclPrefixWriteStoreFile(self.store, self.name("verified"), row[:])
 }
 
+// Reads and parses a single checked statement and its saved chain.
 func (self *evsMigrationLog) checked(version uint64) (*EvsVerifiedStatement, error) {
 	reader, err := self.store.Open(self.statementName(version))
 	if err != nil {
@@ -129,6 +135,7 @@ func (self *evsMigrationLog) checked(version uint64) (*EvsVerifiedStatement, err
 	return &EvsVerifiedStatement{Statement: statement, Version: version, Chain: chain}, nil
 }
 
+// Gets the saved chain at one version, including the empty ref's chain.
 func (self *evsMigrationLog) chainAt(version uint64) ([sha256.Size]byte, error) {
 	if version == 0 {
 		return EvsChainStart(self.repoId, self.refId), nil
@@ -140,6 +147,7 @@ func (self *evsMigrationLog) chainAt(version uint64) ([sha256.Size]byte, error) 
 	return statement.Chain, nil
 }
 
+// Checks the local rollback pin against the replay's checked chain.
 func (self *evsMigrationLog) checkPin(verifier *EvsVerifier, pin *EvsPin, version uint64) error {
 	if pin == nil {
 		return nil
@@ -158,6 +166,7 @@ func (self *evsMigrationLog) checkPin(verifier *EvsVerifier, pin *EvsPin, versio
 	return nil
 }
 
+// Verifies the ref through the exact listed head before making new objects eligible for replay.
 func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask *evsPinAsk, headVersion uint64, headChain [sha256.Size]byte) error {
 	verifier := client.verifier
 	if err := verifier.checkAsked(self.repoId, self.refId, ask, headVersion, headChain); err != nil {

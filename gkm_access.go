@@ -337,8 +337,8 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 	return nil
 }
 
-// The first-write rotation a merge marked (GkmGroupClient.MarkMigrationRotation): rotated with its cause, then the
-// mark dropped; a rotation that fails keeps the mark, so the write waits for it.
+// Rotates before a write when the adopted moved form or a legacy local mark requires it. A retry keeps its
+// obligation until a rotation past the carried generation stands.
 func (self *gkmGroupManager) migrationRotateInFlow(ctx context.Context) error {
 	client := self.client
 	cause, marked, err := client.migrationRotation(self.repoId)

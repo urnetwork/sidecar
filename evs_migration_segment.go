@@ -12,6 +12,7 @@ import (
 
 var errEvsMigrationSegmentMissing = errors.New("evs: the source did not return the requested segment range")
 
+// A segment stream backed by one bounded range from the source at a time.
 type evsMigrationSegmentReader struct {
 	ctx     context.Context
 	mirror  *EvsMirror
@@ -46,6 +47,7 @@ func (self *evsMigrationSegmentReader) Read(p []byte) (int, error) {
 	}
 }
 
+// Fetches the next bounded range and keeps its scratch alive while the caller reads it.
 func (self *evsMigrationSegmentReader) openRange() error {
 	offset := self.next
 	bound := self.mirror.settings.ReadRangeByteCount
@@ -72,6 +74,7 @@ func (self *evsMigrationSegmentReader) openRange() error {
 	return nil
 }
 
+// Closes the current range and releases its response scratch.
 func (self *evsMigrationSegmentReader) closeRange() {
 	if self.reader != nil {
 		self.reader.Close()

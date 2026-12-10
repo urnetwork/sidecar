@@ -26,6 +26,7 @@ func (self *EvsRepo) reseedWholeMigration(ctx context.Context, mirror *EvsMirror
 	return self.replayMigration(ctx, mirror, migrationId, final, true)
 }
 
+// Replays the participating refs and sends slot bodies after the final history round.
 func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore, migrationId Id, final bool, carryPrior bool) (*EvsReseedResult, error) {
 	result := &EvsReseedResult{}
 	refs, err := mirror.Refs()
@@ -53,6 +54,7 @@ func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore
 	return result, run.reseedMigrationSlots(ctx, slots)
 }
 
+// Continues from the acknowledged version and verifies any carried witness over the copied ref.
 func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigrationSlots, ref *EvsReseedRef, throughChain [sha256.Size]byte, carryPrior bool) error {
 	log := &evsMigrationLog{store: self.store.store, repoId: self.repo.repoId, refId: ref.RefId}
 	var marker *evsMigrationPriorMarker
@@ -108,6 +110,7 @@ func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigr
 	return nil
 }
 
+// A source witness with the version and exact signed bytes the destination must keep.
 type evsMigrationPriorMarker struct {
 	raw     []byte
 	version uint64
@@ -160,6 +163,7 @@ func (self *evsMigrationLog) priorMarker(through uint64) (*evsMigrationPriorMark
 	return marker, nil
 }
 
+// Stages or verifies the unchanged source witness under the named arrival.
 func (self *evsReseedRun) postPriorMigrationMarker(ctx context.Context, marker *evsMigrationPriorMarker, phase string) error {
 	body := &protocol.EvsMigrateRequest{}
 	if marker.moved {
@@ -184,6 +188,7 @@ func (self *evsReseedRun) postPriorMigrationMarker(ctx context.Context, marker *
 	return nil
 }
 
+// Replays one verified version, streams its map if present and records its slot references.
 func (self *evsReseedRun) reseedMigrationVersion(ctx context.Context, log *evsMigrationLog, slots *evsMigrationSlots, ref *EvsReseedRef, next uint64) error {
 	checked, err := log.checked(next)
 	if err != nil {
@@ -230,6 +235,7 @@ type evsMigrationSlots struct {
 	count uint64
 }
 
+// A slot and the ref and version whose checked statement introduces it.
 type evsMigrationSlotRow struct {
 	id      Id
 	refId   Id
@@ -239,6 +245,7 @@ type evsMigrationSlotRow struct {
 const evsMigrationSlotRowSize = 16 + 16 + 8
 const evsMigrationSlotCountKey = "replay/slot-count"
 
+// Opens the sealed order and resumes a slot entry an interrupted append left pending.
 func openEvsMigrationSlots(store SidecarStore) (*evsMigrationSlots, error) {
 	count, err := evsMigrationReadVersion(store, evsMigrationSlotCountKey)
 	if err != nil {
@@ -257,24 +264,29 @@ func openEvsMigrationSlots(store SidecarStore) (*evsMigrationSlots, error) {
 	return slots, nil
 }
 
+// Reads the slot at a position in the durable copy order.
 func (self *evsMigrationSlots) numbered(number uint64) (evsMigrationSlotRow, bool, error) {
 	return self.read("replay/slot-order/" + evsMirrorNumber(number))
 }
 
+// Reads the checked statement associated with one slot id.
 func (self *evsMigrationSlots) point(id Id) (evsMigrationSlotRow, bool, error) {
 	return self.read(evsMigrationSlotName(id))
 }
 
+// The sealed point lookup for a slot's newest checked statement.
 func evsMigrationSlotName(id Id) string {
 	return "replay/slot-index/" + evsUrlId(id)
 }
 
+// Decodes a fixed-width slot row. The boolean tells whether a row was stored.
 func (self *evsMigrationSlots) read(key string) (evsMigrationSlotRow, bool, error) {
 	var raw [evsMigrationSlotRowSize]byte
 	ok, err := evsMigrationReadRow(self.store, key, raw[:])
 	return evsMigrationSlotRow{id: Id(raw[:16]), refId: Id(raw[16:32]), version: binary.BigEndian.Uint64(raw[32:])}, ok, err
 }
 
+// Stores one slot row with its deterministic fixed-width encoding.
 func (self *evsMigrationSlots) write(key string, row evsMigrationSlotRow) error {
 	var raw [evsMigrationSlotRowSize]byte
 	copy(raw[:16], row.id.Bytes())
@@ -283,6 +295,7 @@ func (self *evsMigrationSlots) write(key string, row evsMigrationSlotRow) error 
 	return aclPrefixWriteStoreFile(self.store, key, raw[:])
 }
 
+// Publishes the slot lookup and advances the durable enumeration checkpoint.
 func (self *evsMigrationSlots) finishAppend(row evsMigrationSlotRow) error {
 	if err := self.write(evsMigrationSlotName(row.id), row); err != nil {
 		return err
@@ -294,6 +307,7 @@ func (self *evsMigrationSlots) finishAppend(row evsMigrationSlotRow) error {
 	return nil
 }
 
+// Updates the slot's checked statement and assigns a copy-order position on its first occurrence.
 func (self *evsMigrationSlots) note(slotId []byte, refId Id, version uint64) error {
 	id, err := IdFromBytes(slotId)
 	if err != nil {
@@ -316,6 +330,7 @@ func (self *evsMigrationSlots) note(slotId []byte, refId Id, version uint64) err
 	return self.finishAppend(row)
 }
 
+// Indexes the new slot references of one checked payload.
 func (self *evsMigrationSlots) noteVersion(refId Id, version uint64, checked *EvsCheckedPayload) error {
 	for _, object := range checked.NewObjects {
 		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT {
@@ -348,6 +363,7 @@ func (self *evsReseedRun) reseedMigrationSlots(ctx context.Context, slots *evsMi
 	return nil
 }
 
+// Sends one surviving slot and records the acknowledged digest for retries.
 func (self *evsReseedRun) reseedMigrationSlot(ctx context.Context, slots *evsMigrationSlots, id Id) error {
 	key := EvsMirrorSlotKey(id.Bytes())
 	body, err := self.held(key)

@@ -10,21 +10,15 @@
 //	         engine's Groups hook runs: StorageMigrateKeys.Groups)
 //	deliver  then RK_g to each destination holder lacking it, a LATE delivery each judged at the destination's state
 //	         when it is made, so a sidecar revoked between the move and its delivery gets none; a RecoveryWrap of RK_g
-//	         to each reading member's current binding, judged the same way, the driver's own member's written as a
-//	         rebind's re-wrap is and another member's carried by the first write's rotation; wraps to recipients the
-//	         destination does not admit stay behind
+//	         to each reading member's current binding. A verified moved form author can wrap to those bindings
+//	         under the destination's policy. Wraps to recipients the destination does not admit stay behind.
 //	waits    a holder with no key to seal to yet, a state the driver may not deliver at, or a delivery gkm itself
 //	         refuses is neither delivered nor refused: the carry goes on to the others, and a later run tries it again
 //	         (StorageMigrateKeysResult.Waiting)
 //	rotate   the first write there waits for a rotation at the destination's pin, cause REMOVE where a source holder
-//	         is no destination holder, else REQUEST (MarkRotation, which GkmGroupClient.EnsureWritable runs:
-//	         gkm_access.go); the mark is kept with the form, before the repo's history moves, so a write the cut-over
-//	         queued for the destination, the driver's deliveries and its rotation all answer to the form's pin, the
-//	         ladder's own pins lying in the source store's log (gkm_rotate.go's movedFloor). The deliveries' plan
-//	         raises a REQUEST mark to REMOVE where the source then holds one the destination does not, and never
-//	         lowers one; the rotation takes REMOVE too where this store's holders shrank past the form's pin or one
-//	         expired since the moved generation (gkm_rotate.go). A write that rotated before that plan keeps its
-//	         cause, its wraps having reached this store's holders alone either way
+//	         is no destination holder, else REQUEST. Every writer uses the signed moved form's cause and pin for
+//	         its carried generations. A destination holder lost after the form also calls for REMOVE. Before
+//	         publication the driver checks that the signed form still covers the source's frozen ladder and cause.
 //	resume   each repo's progress is a record beside the migration's, migrate/<migration>-<repo>.keys in the mover's
 //	         sealed store, saved after each act, so a kill anywhere, between a repo's free and its deliveries among
 //	         them, resumes and delivers each once (Resume runs every repo's a migration left); gkm's create-once PUT
@@ -32,23 +26,8 @@
 //	islands  each island's groups and generations are its own: nothing here opens a key of one store in another but
 //	         the moved repo's own, and only to the destination's holders
 //
-// Incomplete, each failing closed:
-//
-//   - a merge's engine forms the group before copying and resumes its deliveries after free; Sidecar.StorageMigrations
-//     still needs a provider for the two stores' independently verified policy and key clients;
-//   - gkm takes a RecoveryWrap of a generation gen/ already holds from the member's own device alone, and serves a
-//     member's wraps to that member alone, so the driver writes its own member's and can neither copy nor re-wrap
-//     another's: that member's waits (StorageMigrateKeysResult.Waiting) until the first write's rotation at the
-//     destination's pin, which stages every reading member's and whose ladder opens RK_g
-//     (GkmGroupClient.RecoveryWrapMigration); until then such a member's recovery code opens the moved repo in the
-//     source's copy alone;
-//   - a destination member judges a ladder generation, and a LATE delivery of one, at the generation's own pin
-//     (gkm_verify_rotation.go, gkm_verify_delivery.go, gkmservice's wraps), which a merge leaves in the source
-//     store's log: until those take the form's pin for a moved repo, only the driver, which the merge marked, acts
-//     across the boundary, and the others wait. gkm answers a LATE delivery pinned below gen/<g>'s own pin 403, so
-//     where the source's log ran longer than the destination's the driver's deliveries wait
-//     (GkmMigrationWaits) until the first write's rotation, at the destination's pin, whose own wraps reach every
-//     holder and whose ladder opens RK_g.
+// Production cross-log migration requires a provider for independently verified policy and key clients, a
+// destination statement filer, and an exact source freeze. The driver leaves the move pending when any is absent.
 
 package sidecar
 
@@ -96,8 +75,7 @@ type storageMigrateVerifiedForms interface {
 var ErrStorageMigrateKeysRefused = errors.New("storage: the destination does not admit this recipient")
 
 // A delivery or a recovery wrap nothing was written for yet, which a later run tries again: the recipient published
-// no key to seal to, the driver may not hand the generation on at its state, or the wrap is another member's, which
-// the first write's rotation carries.
+// no key to seal to, or the driver may not hand the generation on at its state.
 var ErrStorageMigrateKeysWaits = errors.New("storage: this delivery waits")
 
 // The barriers a test stops the keys carry at, after each recorded act.

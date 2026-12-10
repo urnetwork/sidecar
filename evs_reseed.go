@@ -581,6 +581,7 @@ func (self *evsReseedRun) heldVersion(ref *EvsReseedRef, version uint64) (*evsRe
 	return self.heldVersionWithin(ref, version, nil)
 }
 
+// Reads the held records using the caller's multipart change spool when one is supplied.
 func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, spool *evsChangeSpool) (*evsReseedHeld, error) {
 	statementBytes, err := self.held(EvsMirrorStatementKey(ref.RefId, version))
 	if err != nil {

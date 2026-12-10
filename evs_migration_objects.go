@@ -71,22 +71,26 @@ func evsMigrationLatestName(path string) string {
 	return "latest/" + hex.EncodeToString(hash[:])
 }
 
+// Reads the last checked version that changes a token path in this ref.
 func (self *evsMigrationLog) newest(path string) (uint64, error) {
 	return evsMigrationReadVersion(self.store, self.name(evsMigrationLatestName(path)))
 }
 
+// Reads an eight-byte checkpoint. An absent checkpoint starts at zero.
 func evsMigrationReadVersion(store SidecarStore, key string) (uint64, error) {
 	var row [8]byte
 	_, err := evsMigrationReadRow(store, key, row[:])
 	return binary.BigEndian.Uint64(row[:]), err
 }
 
+// Writes the checkpoint after the corresponding copy or check has landed.
 func evsMigrationWriteVersion(store SidecarStore, key string, version uint64) error {
 	var row [8]byte
 	binary.BigEndian.PutUint64(row[:], version)
 	return aclPrefixWriteStoreFile(store, key, row[:])
 }
 
+// Indexes checked paths through the verified head before deciding whether content was replaced.
 func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead) error {
 	cursor := log.name("indexed-records")
 	indexed, err := evsMigrationReadVersion(log.store, cursor)
@@ -113,6 +117,7 @@ func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMig
 	return nil
 }
 
+// Writes the newest version for each token path this checked statement changes.
 func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
 	content, err := self.migrationRecords(ctx, head, statement)
 	if err != nil {
@@ -124,6 +129,7 @@ func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigr
 	})
 }
 
+// Verifies one version's records and spools multipart changes to sealed scratch.
 func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
 	// Each version has its own missing-report scope, with the first missing version stopping the copy.
 	self.missing = &evsMirrorMissingSet{limit: 1, nameSet: map[string]bool{}}
@@ -143,6 +149,7 @@ func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifie
 	return &evsPushContent{Payload: checked, spool: spool}, nil
 }
 
+// Names the version whose required record the source did not serve.
 func (self *evsMirrorRun) migrationMissing(version uint64) error {
 	if len(self.missing.named) != 0 {
 		return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, version, self.missing.named[0].Name)
@@ -150,6 +157,7 @@ func (self *evsMirrorRun) migrationMissing(version uint64) error {
 	return fmt.Errorf("%w: incomplete version %d", ErrEvsReseedMirrorPartial, version)
 }
 
+// Copies one verified version's objects and preserves the statement after they settle.
 func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
 	store := self.mirror.store
 	content, err := self.migrationRecords(ctx, head, statement)
@@ -263,6 +271,7 @@ func evsMigrationReplaced(content *evsPushContent, version uint64, segmentId []b
 	return found && err == nil, err
 }
 
+// The sealed absence record for a slot the erasure ref removed.
 func evsMigrationErasedName(slotId []byte) string {
 	return "replay/erased/" + hex.EncodeToString(slotId)
 }
