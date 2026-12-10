@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,21 +17,40 @@ import (
 // on the private stack. A callback's change becomes visible only after it returns successfully.
 type testEnclaveLifecycleStore struct {
 	record        *EnclaveRecord
+	records       map[EnclaveIncarnation]*EnclaveRecord
 	fence         int64
+	afterAccept   func(*EnclaveRecord)
 	afterCreating func(*enclaveLease)
 }
 
-func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *EnclaveRecord, _ bool, _ enclaveLaunchLimits) (*EnclaveRecord, bool, error) {
-	if self.record != nil {
-		if self.record.Ref != requested.Ref || self.record.BootstrapSha256 != requested.BootstrapSha256 {
-			return nil, false, ErrEnclaveConflict
+func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
+	if existing := self.records[requested.Ref]; existing != nil {
+		if !enclaveLaunchMatches(existing, requested) {
+			return nil, ErrEnclaveConflict
 		}
-		copy := *self.record
-		return &copy, false, nil
+		copy := *existing
+		return &copy, nil
+	}
+	if self.record != nil && self.record.Ref.EnclaveId == requested.Ref.EnclaveId {
+		if !start {
+			return nil, ErrEnclaveConflict
+		}
+		if err := enclaveCheckStart(requested, self.record, limits.tryMaxCount); err != nil {
+			return nil, err
+		}
+	} else if start {
+		return nil, ErrEnclaveNotFound
 	}
 	copy := *requested
 	self.record = &copy
-	return requested, true, nil
+	if self.records == nil {
+		self.records = map[EnclaveIncarnation]*EnclaveRecord{}
+	}
+	self.records[copy.Ref] = &copy
+	if self.afterAccept != nil {
+		self.afterAccept(&copy)
+	}
+	return requested, nil
 }
 
 func (self *testEnclaveLifecycleStore) claimFence(ctx context.Context, lease *enclaveLease) error {
@@ -49,12 +69,19 @@ func (self *testEnclaveLifecycleStore) change(ctx context.Context, lease *enclav
 	if err := lease.check(ctx); err != nil {
 		return nil, err
 	}
-	next := *self.record
+	previous := self.records[lease.ref]
+	if previous == nil {
+		return nil, ErrEnclaveNotFound
+	}
+	next := *previous
 	if err := change(&next); err != nil {
 		return nil, err
 	}
-	before := self.record.State
-	self.record = &next
+	before := previous.State
+	self.records[lease.ref] = &next
+	if self.record.Ref == next.Ref {
+		self.record = &next
+	}
 	if before == enclaveRequested && next.State == enclaveCreating && self.afterCreating != nil {
 		self.afterCreating(lease)
 	}
@@ -63,10 +90,11 @@ func (self *testEnclaveLifecycleStore) change(ctx context.Context, lease *enclav
 }
 
 func (self *testEnclaveLifecycleStore) Read(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
-	if self.record == nil || self.record.Ref != ref {
+	record := self.records[ref]
+	if record == nil {
 		return nil, ErrEnclaveNotFound
 	}
-	copy := *self.record
+	copy := *record
 	return &copy, nil
 }
 
@@ -91,7 +119,8 @@ func (self *testEnclaveLifecycleProvider) CreateVm(ctx context.Context, spec *Co
 	if self.createErr != nil {
 		return nil, self.createErr
 	}
-	return &ComputeVm{VmId: "test-room", State: self.state}, nil
+	self.state = ComputeVmRunning
+	return &ComputeVm{VmId: fmt.Sprintf("fake-room-%d", self.createCount), State: self.state}, nil
 }
 
 func (self *testEnclaveLifecycleProvider) VmStatus(ctx context.Context, vmId string) (*ComputeVm, error) {
@@ -138,24 +167,102 @@ func newTestEnclaveLifecycle(t *testing.T) (*EnclaveOrchestrator, *testEnclaveLi
 
 	networkId, enclaveId, sidecarId := sidecar.NewId(), sidecar.NewEnclaveId(), sidecar.NewId()
 	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
-	bootstrap, err := sidecar.NewEnclaveBootstrap(&sidecar.EnclaveBootstrapArgs{
-		EnclaveId: enclaveId, Incarnation: 1, NetworkId: networkId, SidecarId: sidecarId, Role: role,
-		ImageVersion: "synthetic", BrokerUrl: "https://compute.example", PayloadRootSha256: make([]byte, sha256.Size),
-	}, settings.Enclave.Formats)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bootstrapSha256 := sidecar.EnclaveBootstrapSha256(bootstrap)
+	ref := EnclaveIncarnation{NetworkId: networkId, EnclaveId: enclaveId, Incarnation: 1}
 	request := &EnclaveLaunchRequest{
 		NetworkId: networkId, SidecarId: sidecarId, Role: role, PricePerHourNanoUsd: 24_000_000,
 		Authorization: &EnclaveAuthorization{ApprovalId: sidecar.NewId(), EffectKey: sha256.Sum256([]byte("synthetic effect"))},
 		Shape:         &ComputeProviderShape{ShapeId: "cpu-2", Label: sidecar.ComputeLabelNone},
-		Spec: &ComputeVmSpec{
-			EnclaveId: enclaveId, Incarnation: 1, ShapeId: "cpu-2", ImageVersion: "synthetic", Bootstrap: bootstrap,
-			BootstrapSha256: bootstrapSha256[:], VmToken: []byte("synthetic-vm-token"),
-		},
+		Spec:          testEnclaveLaunchSpec(t, ref, sidecarId, role, settings.Enclave.Formats),
 	}
 	return orchestrator, store, provider, holds, clock, request
+}
+
+func testEnclaveLaunchSpec(t *testing.T, ref EnclaveIncarnation, sidecarId sidecar.Id, role protocol.EnclaveRole,
+	settings *sidecar.EnclaveFormatSettings) *ComputeVmSpec {
+	t.Helper()
+	bootstrap, err := sidecar.NewEnclaveBootstrap(&sidecar.EnclaveBootstrapArgs{
+		EnclaveId: ref.EnclaveId, Incarnation: ref.Incarnation, NetworkId: ref.NetworkId, SidecarId: sidecarId, Role: role,
+		ImageVersion: "synthetic", BrokerUrl: "https://compute.example", PayloadRootSha256: make([]byte, sha256.Size),
+	}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrapSha256 := sidecar.EnclaveBootstrapSha256(bootstrap)
+	return &ComputeVmSpec{
+		EnclaveId: ref.EnclaveId, Incarnation: ref.Incarnation, ShapeId: "cpu-2", ImageVersion: "synthetic", Bootstrap: bootstrap,
+		BootstrapSha256: bootstrapSha256[:], VmToken: []byte("synthetic-vm-token"),
+	}
+}
+
+func TestEnclaveReplayResumesRequestedAfterLeaseLoss(t *testing.T) {
+	orchestrator, store, provider, holds, clock, request := newTestEnclaveLifecycle(t)
+	store.afterAccept = func(record *EnclaveRecord) {
+		key := ComputeEnclaveRedisKey(record.Ref.EnclaveId) + ":lease"
+		if err := orchestrator.redis.Set(t.Context(), key, []byte("previous-owner"), orchestrator.settings.LeaseLifetime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := orchestrator.Create(t.Context(), request); !errors.Is(err, ErrEnclaveLease) {
+		t.Fatalf("the first request should commit without the lease: %v", err)
+	}
+	if store.record == nil || store.record.State != enclaveRequested || provider.createCount != 0 || holds.holds != 0 {
+		t.Fatal("acceptance did not leave an undispatched requested incarnation")
+	}
+	requestedAt := store.record.CreatedTime
+
+	clock.Advance(orchestrator.settings.LeaseLifetime)
+	replica := *orchestrator
+	changed := *request
+	changed.SidecarId = sidecar.NewId()
+	changed.Spec = testEnclaveLaunchSpec(t, store.record.Ref, changed.SidecarId, changed.Role, orchestrator.settings.Enclave.Formats)
+	if _, err := replica.Create(t.Context(), &changed); !errors.Is(err, ErrEnclaveConflict) ||
+		holds.holds != 0 || provider.createCount != 0 {
+		t.Fatalf("a different device resumed the pending request: %v", err)
+	}
+	record, err := replica.Create(t.Context(), request)
+	if err != nil || record == nil || record.State != enclaveCreating || !record.CreatedTime.Equal(requestedAt) ||
+		provider.createCount != 1 || holds.holds != 1 {
+		t.Fatalf("matching replay did not reclaim the requested incarnation once: %+v, %v, %d calls, %d holds",
+			record, err, provider.createCount, holds.holds)
+	}
+	replay, err := orchestrator.Create(t.Context(), request)
+	if err != nil || replay == nil || replay.Ref != record.Ref || replay.VmId != record.VmId ||
+		provider.createCount != 1 || holds.holds != 1 {
+		t.Fatalf("replay after dispatch changed the incarnation: %+v, %v", replay, err)
+	}
+}
+
+func TestEnclaveStartWithoutNewApprovalReplaysSameIncarnation(t *testing.T) {
+	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
+	initial, err := orchestrator.Create(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := orchestrator.Stop(t.Context(), initial.Ref)
+	if err != nil || stopped == nil || stopped.State != enclaveStopped {
+		t.Fatalf("could not stop the original room: %+v, %v", stopped, err)
+	}
+	next := *request
+	next.Authorization = nil
+	nextRef := initial.Ref
+	nextRef.Incarnation++
+	next.Spec = testEnclaveLaunchSpec(t, nextRef, next.SidecarId, next.Role, orchestrator.settings.Enclave.Formats)
+	started, err := orchestrator.Start(t.Context(), &next)
+	if err != nil || started == nil || started.Ref != nextRef || started.VmId == initial.VmId {
+		t.Fatalf("start did not make the next room: %+v, %v", started, err)
+	}
+
+	replay, err := orchestrator.Start(t.Context(), &next)
+	if err != nil || replay == nil || replay.Ref != nextRef || replay.VmId != started.VmId ||
+		provider.createCount != 2 || holds.holds != 2 {
+		t.Fatalf("matching start replay dispatched a second room: %+v, %v, %d calls", replay, err, provider.createCount)
+	}
+	changed := next
+	changed.SidecarId = sidecar.NewId()
+	changed.Spec = testEnclaveLaunchSpec(t, nextRef, changed.SidecarId, changed.Role, orchestrator.settings.Enclave.Formats)
+	if _, err := orchestrator.Start(t.Context(), &changed); !errors.Is(err, ErrEnclaveConflict) || provider.createCount != 2 {
+		t.Fatalf("a different device took the accepted incarnation: %v, %d calls", err, provider.createCount)
+	}
 }
 
 func TestEnclaveOneVmPerAuthorization(t *testing.T) {
@@ -193,6 +300,10 @@ func TestEnclaveLeaseMovesBeforeDispatch(t *testing.T) {
 	if err != nil || !found || string(owner) != "replacement owner" {
 		t.Fatalf("stale release removed the successor's lease: %q, %v, %v", owner, found, err)
 	}
+	read, err := orchestrator.Create(t.Context(), request)
+	if err != nil || read == nil || read.State != enclaveCreating || provider.createCount != 0 {
+		t.Fatalf("replay dispatch crossed the committed create claim: %+v, %v", read, err)
+	}
 }
 
 func TestEnclaveFirstHoldRefusalPreventsProviderCall(t *testing.T) {
@@ -222,7 +333,7 @@ func TestEnclaveTimeoutDestroysBeforeRunning(t *testing.T) {
 		timeout, _ := orchestrator.settings.Enclave.StateTimeout(state)
 		clock.Advance(timeout)
 		failed, err := orchestrator.Reconcile(t.Context(), record.Ref)
-		if err != nil || failed == nil || failed.State != enclaveFailed || failed == nil || failed.StateCause != EnclaveCauseTimeout || !failed.VmGone ||
+		if err != nil || failed == nil || failed.State != enclaveFailed || failed.StateCause != EnclaveCauseTimeout || !failed.VmGone ||
 			provider.deleteCount != 1 || holds.releases != 1 || !failed.LastSeenTime.IsZero() {
 			t.Fatalf("%v timed out without cleanup: %+v, %v, %d deletes, %d releases",
 				state, failed, err, provider.deleteCount, holds.releases)
@@ -254,7 +365,7 @@ func TestEnclaveProviderBootAndSilenceDoNotEnterOrEndRunning(t *testing.T) {
 	}
 	provider.state = ComputeVmLost
 	record, err = orchestrator.Reconcile(t.Context(), ref)
-	if err != nil || record == nil || record.State != enclaveFailed || record == nil || record.StateCause != EnclaveCauseProviderLost {
+	if err != nil || record == nil || record.State != enclaveFailed || record.StateCause != EnclaveCauseProviderLost {
 		t.Fatalf("confirmed provider loss did not end the room: %+v, %v", record, err)
 	}
 }

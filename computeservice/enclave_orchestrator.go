@@ -92,7 +92,7 @@ type EnclaveOrchestratorArgs struct {
 
 // The store checks its lease on each mutation. change never retries its callback.
 type enclaveLifecycleStore interface {
-	accept(context.Context, *EnclaveRecord, bool, enclaveLaunchLimits) (*EnclaveRecord, bool, error)
+	accept(context.Context, *EnclaveRecord, bool, enclaveLaunchLimits) (*EnclaveRecord, error)
 	claimFence(context.Context, *enclaveLease) error
 	change(context.Context, *enclaveLease, func(*EnclaveRecord) error) (*EnclaveRecord, error)
 	Read(context.Context, EnclaveIncarnation) (*EnclaveRecord, error)
@@ -142,12 +142,14 @@ func (self EnclaveIncarnation) valid() bool {
 		0 < self.Incarnation && self.Incarnation <= math.MaxInt64
 }
 
-// Accepts the first incarnation under its one verified effect. Replaying the effect reads its row.
+// Accepts the first incarnation under its one verified effect. A matching replay can continue a
+// request that has not claimed its provider call.
 func (self *EnclaveOrchestrator) Create(ctx context.Context, request *EnclaveLaunchRequest) (*EnclaveRecord, error) {
 	return self.launch(ctx, request, false)
 }
 
-// Accepts a device-authorized next incarnation of an enclave whose previous room is gone.
+// Accepts a device-authorized next incarnation of an enclave whose previous room is gone. An exact
+// retransmission uses that incarnation's existing row.
 func (self *EnclaveOrchestrator) Start(ctx context.Context, request *EnclaveLaunchRequest) (*EnclaveRecord, error) {
 	return self.launch(ctx, request, true)
 }
@@ -200,7 +202,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	}
 
 	now := self.clock.Now().UTC()
-	record, accepted, err := self.store.accept(ctx, &EnclaveRecord{
+	record, err := self.store.accept(ctx, &EnclaveRecord{
 		Ref: ref, SponsorSidecarId: request.SidecarId, ShapeId: spec.ShapeId, Provider: ComputeProviderIdCathedral,
 		Role: request.Role, Egress: egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd,
 		BootstrapSha256: bootstrapSha256, Authorization: authorization, State: enclaveRequested, StateTime: now,
@@ -209,12 +211,32 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount,
 	})
-	if err != nil || !accepted {
+	if err != nil || record.State != enclaveRequested {
 		return record, err
 	}
 
 	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
-		if err := self.firstHold.Hold(ctx, record); err != nil {
+		// Another owner could have made progress between accepting this replay and taking the lease.
+		expired := false
+		current, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if record.State != enclaveRequested {
+				return nil
+			}
+			var err error
+			expired, err = self.expire(record)
+			return err
+		})
+		if err != nil {
+			return current, err
+		}
+		if expired {
+			failed, err := self.cleanup(ctx, lease, current)
+			return failed, errors.Join(ErrEnclaveTimeout, err)
+		}
+		if current.State != enclaveRequested {
+			return current, nil
+		}
+		if err := self.firstHold.Hold(ctx, current); err != nil {
 			failed, failErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
 				if record.State != enclaveRequested {
 					return ErrEnclaveConflict

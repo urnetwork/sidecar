@@ -150,38 +150,40 @@ func (self *EnclaveStore) Read(ctx context.Context, ref EnclaveIncarnation) (*En
 	return record, err
 }
 
-// Checks and records a requested incarnation under the network's transaction fence. In particular,
-// counting and adding a room cannot race another admission for a different enclave of the network.
-func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, bool, error) {
+// Checks and records a requested incarnation under the network's transaction fence. An exact
+// replay returns the existing row, including its original hold time.
+func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
 	db, err := self.env.Db()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	ref := requested.Ref
 	var record *EnclaveRecord
-	var accepted bool
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		if err := model.ComputeFenceInTx(self.env, ctx, tx, ref.NetworkId); err != nil {
 			return err
 		}
+		var existing *EnclaveRecord
+		var err error
 		if authorization := requested.Authorization; authorization != nil {
-			existing, err := enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+			existing, err = enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
 				WHERE network_id = $1 AND effect_key = $2`, ref.NetworkId, authorization.EffectKey[:])
-			if err != nil {
-				return err
-			}
-			if existing != nil {
-				if existing.Ref != ref || existing.SponsorSidecarId != requested.SponsorSidecarId ||
-					existing.ShapeId != requested.ShapeId || existing.Role != requested.Role || existing.Egress != requested.Egress ||
-					existing.PricePerHourNanoUsd != requested.PricePerHourNanoUsd ||
-					existing.BootstrapSha256 != requested.BootstrapSha256 || existing.Authorization == nil ||
-					*existing.Authorization != *authorization {
-					return ErrEnclaveConflict
-				}
-				record = existing
-				return nil
-			}
+		} else {
+			existing, err = enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+				WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3`,
+				ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId)
 		}
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if !enclaveLaunchMatches(existing, requested) {
+				return ErrEnclaveConflict
+			}
+			record = existing
+			return nil
+		}
+
 		if start {
 			latest, err := enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
 				WHERE enclave_id = $1 AND network_id = $2 ORDER BY incarnation DESC LIMIT 1 FOR UPDATE`, ref.EnclaveId, ref.NetworkId)
@@ -224,13 +226,29 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		if err := enclaveInsertEvent(ctx, tx, requested); err != nil {
 			return err
 		}
-		record, accepted = requested, true
+		record = requested
 		return nil
 	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return record, accepted, nil
+	return record, nil
+}
+
+// Compares the durable identity of a launch. A replay never replaces the originally authorized
+// bootstrap, device, shape, price or approval.
+func enclaveLaunchMatches(existing, requested *EnclaveRecord) bool {
+	if existing.Ref != requested.Ref || existing.SponsorSidecarId != requested.SponsorSidecarId ||
+		existing.ShapeId != requested.ShapeId || existing.Provider != requested.Provider ||
+		existing.Role != requested.Role || existing.Egress != requested.Egress ||
+		existing.PricePerHourNanoUsd != requested.PricePerHourNanoUsd ||
+		existing.BootstrapSha256 != requested.BootstrapSha256 {
+		return false
+	}
+	if requested.Authorization == nil {
+		return existing.Authorization == nil
+	}
+	return existing.Authorization != nil && *existing.Authorization == *requested.Authorization
 }
 
 // Advances the first incarnation's fence while checking ownership of the current Redis lease. A delayed
