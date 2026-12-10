@@ -79,6 +79,10 @@ type postureHeld struct {
 	documentSeenAt    uint64
 	shareCerts        []postureShareCert
 	fork              bool
+	// The ShareKey pins in the same compiled rules the live policy uses, immutable once published.
+	shareCertPins map[string][]byte
+	// A compiled share has retained evidence that failed verification under its pin.
+	shareCertsUnverified bool
 	// the newest denial verified and not held past OverlayMaxCount, 0 none: pending until a state at or past it
 	overlayFullThroughN uint64
 
@@ -121,7 +125,7 @@ func (self *postureHeld) postureState() PostureState {
 	case postureStoredLegacy:
 		return PostureLegacy
 	case postureStoredEnforcing:
-		if self.fork || self.overlayFullThroughN != 0 {
+		if self.fork || self.overlayFullThroughN != 0 || self.shareCertsUnverified {
 			return PosturePending
 		}
 		if self.base.hasDocument || self.base.entry.GetN() <= self.documentSeenAt || self.bridgeState.GetHasDocument() ||
@@ -198,6 +202,11 @@ func (self *postureHeld) recordNames() map[string]bool {
 			if name != "" {
 				names[name] = true
 			}
+		}
+	}
+	for _, shareCert := range self.shareCerts {
+		if name := shareCert.recordName(); name != "" {
+			names[name] = true
 		}
 	}
 	return names
@@ -387,6 +396,85 @@ func (self *Posture) readRecord(name string, maxByteCount int) ([]byte, [posture
 	return content, sha256.Sum256(content), nil
 }
 
+// Reads and checks each certificate at restart without retaining the referenced bytes in memory.
+func (self *Posture) verifyShareCertRecords(shareCerts []postureShareCert, pins map[string][]byte) error {
+	if len(shareCerts) == 0 {
+		return nil
+	}
+	if max(defaultPostureShareCertMaxCount, self.settings.ShareCertMaxCount) < len(shareCerts) {
+		return fmt.Errorf("%w: share certificates past the count limit", ErrPostureStoreFailed)
+	}
+	var previousId []byte
+	for _, shareCert := range shareCerts {
+		if bytes.Compare(previousId, shareCert.shareId) >= 0 {
+			return fmt.Errorf("%w: share certificate ids out of order", ErrPostureStoreFailed)
+		}
+		previousId = shareCert.shareId
+		if err := self.verifyShareCertRecord(shareCert, pins[string(shareCert.shareId)]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Rechecks retained evidence for each share whose pin a compile brought or changed.
+func (self *Posture) verifyNewShareCertPins(shareCerts []postureShareCert, previousPins, pins map[string][]byte) error {
+	for _, shareCert := range shareCerts {
+		shareId := string(shareCert.shareId)
+		pin := pins[shareId]
+		if pin == nil || bytes.Equal(pin, previousPins[shareId]) {
+			continue
+		}
+		if err := self.verifyShareCertRecord(shareCert, pin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ShareKey pins from the same validated share rules as live contract admission.
+func (self *Posture) shareCertPins(state *bridge.BridgeState) map[string][]byte {
+	if len(state.GetRules()) == 0 {
+		return nil
+	}
+	rules, err := ParseBridgeRules(state.GetRules(), self.bridgeSettings)
+	if err != nil || len(rules.GetShares()) == 0 {
+		// The bridge admits shares only under valid rules.
+		return nil
+	}
+	pins := make(map[string][]byte, len(rules.GetShares()))
+	for _, share := range rules.GetShares() {
+		pins[string(share.GetShareId())] = share.GetShareKeySha256()
+	}
+	return pins
+}
+
+// Verifies a record's identity and, when its pin is available, its double signature and generation.
+func (self *Posture) verifyShareCertRecord(shareCert postureShareCert, pin []byte) error {
+	content := shareCert.cert
+	if name := shareCert.recordName(); name != "" {
+		stored, certSha256, err := self.readRecord(name, self.shareCertMaxByteCount)
+		if err != nil {
+			return fmt.Errorf("%w: read a share certificate: %w", ErrPostureStoreFailed, err)
+		}
+		recordSha256 := postureShareCertRecordSha256(shareCert.shareId, shareCert.generation, certSha256)
+		if len(stored) == 0 || !bytes.Equal(recordSha256[:], shareCert.recordSha256) {
+			return fmt.Errorf("%w: a share certificate other than the manifest names", ErrPostureStoreFailed)
+		}
+		content = stored
+	}
+	if pin != nil {
+		err := bridge.VerifyStoredShareCert(content, &bridge.ShareCertCheck{
+			ShareId: shareCert.shareId, ShareKeySha256: pin, Generation: shareCert.generation,
+			Settings: &bridge.ShareCertSettings{MaxByteCount: self.shareCertMaxByteCount},
+		})
+		if err != nil {
+			return fmt.Errorf("%w: a stored share certificate: %w", ErrPostureStoreFailed, err)
+		}
+	}
+	return nil
+}
+
 // What a held state is when the store does not verify, or sits below the floor: pending, keeping what the manifest
 // says of the anchor, the ids, the latch, the fork, a full overlay's position and the share certificates, so a next
 // state can restore enforcement and never a lower one.
@@ -503,6 +591,11 @@ func (self *Posture) loadStore() (*postureHeld, *postureManifest, []PostureAlarm
 		}
 	default:
 		return unreadable(fmt.Errorf("%w: manifest state %d", ErrPostureStoreFailed, manifest.stored))
+	}
+	held.shareCertPins = self.shareCertPins(held.bridgeState)
+	if err := self.verifyShareCertRecords(manifest.shareCerts, held.shareCertPins); err != nil {
+		return postureHeldUnverified(manifest), manifest,
+			[]PostureAlarm{postureAlarmOf(PostureAlarmStoreUnverified, manifest.pinN, err)}
 	}
 	self.removeGarbage(held, names)
 	return held, manifest, nil
@@ -855,6 +948,9 @@ type postureOperation struct {
 	vouching *bridge.BridgeState
 	// the state's bytes to write, nil when unchanged
 	stateBytes []byte
+	// the content-addressed certificate written before the manifest that first references it
+	shareCertRecord string
+	shareCertBytes  []byte
 	// records this call wrote that the next manifest may not name
 	written []string
 	// a manifest write was tried, after which its records may be named and are left for the next commit
@@ -1478,6 +1574,14 @@ func (self *postureOperation) commit() error {
 	if self.posture.settings.ManifestMaxByteCount < len(manifestBytes) {
 		return fmt.Errorf("%w: the manifest is over its bound", ErrPostureStoreFailed)
 	}
+	if self.shareCertRecord != "" {
+		if err := store.Write(self.shareCertRecord, func(writer io.Writer) error {
+			_, err := writer.Write(self.shareCertBytes)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
 	testHookBarrier("posture.commit.before", "")
 	self.manifestTried = true
 	if err := store.Write(postureManifestName, func(writer io.Writer) error {
@@ -1743,6 +1847,16 @@ func (self *Posture) setStateWithLock(state *bridge.BridgeState, log *PostureLog
 	if kind, err := operation.checkFloor(); err != nil {
 		return refuse(kind, statePinN, err)
 	}
+	previousPins := next.shareCertPins
+	if next.shareCertsUnverified {
+		previousPins = nil
+	}
+	next.shareCertPins = self.shareCertPins(state)
+	shareCertErr := self.verifyNewShareCertPins(next.shareCerts, previousPins, next.shareCertPins)
+	next.shareCertsUnverified = shareCertErr != nil
+	if shareCertErr != nil {
+		operation.alarm(PostureAlarmStoreUnverified, statePinN, shareCertErr)
+	}
 	next.stored = postureStoredEnforcing
 	next.bridgeState = state
 	operation.stateBytes = stateBytes
@@ -1756,7 +1870,7 @@ func (self *Posture) setStateWithLock(state *bridge.BridgeState, log *PostureLog
 	if next.overlayFullThroughN <= statePinN {
 		next.overlayFullThroughN = 0
 	}
-	return operation.finish(nil)
+	return operation.finish(shareCertErr)
 }
 
 // Whether entry bytes chain from held's pin.
@@ -1872,29 +1986,40 @@ func (self *Posture) setForkWithLock(fork bool) (PostureDecision, error) {
 }
 
 // RaiseShareCert's work.
-func (self *Posture) raiseShareCertWithLock(shareId []byte, generation uint64, signedCert []byte) error {
-	if len(shareId) == 0 || len(signedCert) == 0 {
-		return fmt.Errorf("%w: a share certificate with no share or bytes", ErrPostureRefused)
+func (self *Posture) raiseShareCertWithLock(shareId, verifiedPin []byte, generation uint64, signedCert []byte) error {
+	if len(shareId) != postureIdByteCount || generation == 0 || len(signedCert) == 0 {
+		return fmt.Errorf("%w: a share certificate with an invalid share, generation or size", ErrPostureRefused)
+	}
+	if self.shareCertMaxByteCount < len(signedCert) {
+		return fmt.Errorf("%w: a share certificate past its byte limit", ErrPostureRefused)
+	}
+	held := self.held
+	if !held.postureState().Enforcing() {
+		return fmt.Errorf("%w: only an enforcing posture keeps share certificates", ErrPostureRefused)
+	}
+	if verifiedPin != nil && !bytes.Equal(verifiedPin, held.shareCertPins[string(shareId)]) {
+		return fmt.Errorf("%w: the share's pin changed before admission", ErrPostureRefused)
+	}
+	index := slices.IndexFunc(held.shareCerts, func(shareCert postureShareCert) bool {
+		return bytes.Equal(shareCert.shareId, shareId)
+	})
+	switch {
+	case 0 <= index && generation < held.shareCerts[index].generation:
+		return fmt.Errorf("%w: a share certificate below the newest kept", ErrPostureRefused)
+	case 0 <= index && generation == held.shareCerts[index].generation:
+		return nil
+	case index < 0 && self.settings.ShareCertMaxCount <= len(held.shareCerts):
+		return fmt.Errorf("%w: past the %d share certificates kept", ErrPostureRefused, self.settings.ShareCertMaxCount)
 	}
 	operation := self.newOperation()
 	next := operation.next
-	if next.stored != postureStoredEnforcing {
-		return fmt.Errorf("%w: only an enforcing posture keeps share certificates", ErrPostureRefused)
-	}
-	index := slices.IndexFunc(next.shareCerts, func(shareCert postureShareCert) bool {
-		return bytes.Equal(shareCert.shareId, shareId)
-	})
-	shareCert := postureShareCert{shareId: bytes.Clone(shareId), generation: generation, cert: bytes.Clone(signedCert)}
-	switch {
-	case 0 <= index && generation < next.shareCerts[index].generation:
-		return fmt.Errorf("%w: a share certificate below the newest kept", ErrPostureRefused)
-	case 0 <= index && generation == next.shareCerts[index].generation:
-		return nil
-	case 0 <= index:
+	operation.shareCertBytes = bytes.Clone(signedCert)
+	recordSha256 := postureShareCertRecordSha256(shareId, generation, sha256.Sum256(operation.shareCertBytes))
+	shareCert := postureShareCert{shareId: bytes.Clone(shareId), generation: generation, recordSha256: recordSha256[:]}
+	operation.shareCertRecord = shareCert.recordName()
+	if 0 <= index {
 		next.shareCerts[index] = shareCert
-	case self.settings.ShareCertMaxCount <= len(next.shareCerts):
-		return fmt.Errorf("%w: past the %d share certificates kept", ErrPostureRefused, self.settings.ShareCertMaxCount)
-	default:
+	} else {
 		next.shareCerts = append(next.shareCerts, shareCert)
 		slices.SortFunc(next.shareCerts, func(a postureShareCert, b postureShareCert) int {
 			return bytes.Compare(a.shareId, b.shareId)
