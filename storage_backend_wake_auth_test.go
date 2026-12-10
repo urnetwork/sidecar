@@ -25,7 +25,11 @@ import (
 func storageWakeTestPending(wake *StorageWake) map[storageWakeKey]uint64 {
 	wake.stateLock.Lock()
 	defer wake.stateLock.Unlock()
-	return maps.Clone(wake.pending)
+	versions := make(map[storageWakeKey]uint64, len(wake.pending))
+	for key, pending := range wake.pending {
+		versions[key] = pending.version
+	}
+	return versions
 }
 
 // A phone that reached evs and opened no hints stream is asked for by the sidecar the store's authenticator named;
