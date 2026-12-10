@@ -1138,6 +1138,7 @@ var testFenceAdditions = []struct {
 	{message: "EvsRepoObject", field: testFenceField{name: "migration_witness_revision", number: 16, typeName: "uint64"}, question: "the whole-move witness and resume rules in §11.13.1"},
 	{message: "EvsRepoObject", field: testFenceField{name: "migration_group_forms", number: 17, typeName: "bytes"}, question: "the whole-move verification rule in §11.13.1"},
 	{message: "EvsRepoObject", field: testFenceField{name: "migration_activation_receipt", number: 18, typeName: "bytes"}, question: "the state and resume rules in §11.13.1"},
+	{message: "EvsRepoObject", field: testFenceField{name: "migration_source_cut", number: 19, typeName: "bytes"}, question: "the source cut and resume rules in §11.13.1"},
 	// §11.9 judges the boundary's signer at its own destination pin (owner decision 816).
 	{message: "EvsMoved", field: testFenceField{name: "auth", number: 7, typeName: "AuthPin"}, question: "the EvsMoved signer rule in §11.9"},
 	// A moved GroupForm vouches for its carried ladder and the required first rotation (§10.5, D-KEYS-29).

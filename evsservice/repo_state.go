@@ -213,6 +213,7 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
 				next.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
 				next.MigrationId = nil
+				next.MigrationSourceCut = nil
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 				return nil, nil
@@ -240,6 +241,7 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 			next.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
 			next.MigrationId = migrationId.Bytes()
 			next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
+			next.MigrationSourceCut = nil
 			next.StateMs = at.UnixMilli()
 			return next, nil
 		}

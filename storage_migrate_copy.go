@@ -136,6 +136,21 @@ func (self *storageMigrationRun) cutOver(ctx context.Context, repo *SidecarMigra
 
 // POST .../move on client's store.
 func (self *storageMigrationRun) move(ctx context.Context, client *EvsClient, repoId Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) error {
+	if self.mergeAccess != nil && client == self.source {
+		repo := self.migration.repo(repoId)
+		if repo == nil {
+			return ErrStorageMigrationUnknown
+		}
+		var cut Id
+		if repo.SourceCutId != nil {
+			cut = *repo.SourceCutId
+		}
+		held, err := client.Repo(repoId).moveProtectedSource(ctx, self.migration.MigrationId, cut, to, movedTo)
+		if err == nil && to == protocol.EvsRepoState_EVS_REPO_MOVING {
+			repo.SourceCutId = &held
+		}
+		return err
+	}
 	call := &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/move",
 		method: http.MethodPost,

@@ -3,11 +3,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash"
 	"net/http"
 
@@ -84,4 +86,34 @@ func (self *EvsRepo) callMergeActivation(ctx context.Context, method string, mig
 // Confirms the protected activation on the scoped destination's current repo object.
 func (self *EvsRepo) checkMergeActivation(ctx context.Context, migrationId Id, digest []byte) error {
 	return self.callMergeActivation(ctx, http.MethodGet, migrationId, digest)
+}
+
+// Requests a source transition under its holder-issued cut identity and checks the returned acknowledgement.
+func (self *EvsRepo) moveProtectedSource(ctx context.Context, migrationId Id, cut Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) (Id, error) {
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/move/migration"
+	if cut != (Id{}) {
+		path += "?cut=" + evsUrlId(cut)
+	} else if to != protocol.EvsRepoState_EVS_REPO_MOVING {
+		return Id{}, fmt.Errorf("%w: the source cut was not recorded", ErrStorageMigrationIncomplete)
+	}
+	call := &evsCall{
+		route: "POST /evs/v1/repos/{repo_id}/move/migration", method: http.MethodPost, path: path,
+		repoId: self.repoId, role: evsScopeAdmin, retry: true,
+		body: &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo},
+	}
+	reply := &protocol.EvsRepoObject{}
+	if err := self.client.http.callMessage(ctx, call, reply); err != nil {
+		return Id{}, err
+	}
+	if reply.GetState() != to || !bytes.Equal(reply.GetRepoId(), self.repoId.Bytes()) || reply.GetMovedTo() != movedTo {
+		return Id{}, ErrEvsReplyInvalid
+	}
+	if to == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		return Id{}, nil
+	}
+	held, err := IdFromBytes(reply.GetMigrationSourceCut())
+	if err != nil || held == (Id{}) || cut != (Id{}) && cut != held || !bytes.Equal(reply.GetMigrationId(), migrationId.Bytes()) {
+		return Id{}, ErrEvsReplyInvalid
+	}
+	return held, nil
 }

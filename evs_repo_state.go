@@ -130,6 +130,11 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 		return nil, fmt.Errorf("%w: a destination mode %d", ErrEvsRepoInvalid, object.GetMovedTo())
 	}
 	state := object.GetState()
+	if cut := object.GetMigrationSourceCut(); len(cut) != 0 &&
+		(len(cut) != len(Id{}) || Id(cut) == (Id{}) ||
+			(state != protocol.EvsRepoState_EVS_REPO_MOVING && state != protocol.EvsRepoState_EVS_REPO_MOVED)) {
+		return nil, fmt.Errorf("%w: a protected source cut outside moving or moved", ErrEvsRepoInvalid)
+	}
 	if receipt := object.GetMigrationActivationReceipt(); len(receipt) != 0 &&
 		(len(receipt) != EvsMergeActivationReceiptByteCount || state != protocol.EvsRepoState_EVS_REPO_ACTIVE || Id(receipt[:len(Id{})]) == (Id{})) {
 		return nil, fmt.Errorf("%w: an activation receipt outside an active repo", ErrEvsRepoInvalid)
@@ -263,7 +268,8 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs() ||
 			!bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || prior.GetMovedTo() != next.GetMovedTo() ||
 			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) ||
-			!bytes.Equal(prior.GetMigrationActivationReceipt(), next.GetMigrationActivationReceipt()) {
+			!bytes.Equal(prior.GetMigrationActivationReceipt(), next.GetMigrationActivationReceipt()) ||
+			!bytes.Equal(prior.GetMigrationSourceCut(), next.GetMigrationSourceCut()) {
 			return refuse("a write in %s changing its deletion or migration", to)
 		}
 		heldUpdate, nextUpdate := prior.GetMigrationWitnessUpdate(), next.GetMigrationWitnessUpdate()
@@ -337,6 +343,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	case from == protocol.EvsRepoState_EVS_REPO_MOVING && to == protocol.EvsRepoState_EVS_REPO_MOVED:
 		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
 			return refuse("a cut completing another migration")
+		}
+		if !bytes.Equal(prior.GetMigrationSourceCut(), next.GetMigrationSourceCut()) {
+			return refuse("a completion of another source cut")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_MOVED && to == protocol.EvsRepoState_EVS_REPO_ARRIVING:
 		if bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {

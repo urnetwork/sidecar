@@ -153,6 +153,9 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 	if self.mergeAccess == nil {
 		return destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
 	}
+	if repo.SourceCutId == nil {
+		return fmt.Errorf("%w: the source cut was not recorded", errStorageMigrateSourcePending)
+	}
 	if len(repo.ActivationDigest) == 0 {
 		digest, err := self.fileMoved(ctx, repo.RepoId)
 		if err != nil {
@@ -279,7 +282,42 @@ func (self *storageMigrationRun) free(ctx context.Context, repo *SidecarMigratio
 			return err
 		}
 	}
-	return self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(self.migration.Destination.Mode))
+	err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(self.migration.Destination.Mode))
+	if err != nil && self.mergeAccess != nil && ctx.Err() == nil {
+		return errors.Join(errStorageMigrateSourcePending, err)
+	}
+	return err
+}
+
+// A missing source acknowledgement leaves its release pending. The verified destination can still deliver keys.
+func (self *storageMigrationRun) finishMergeSource(ctx context.Context, repo *SidecarMigrationRepo) (SidecarMigrationStep, error) {
+	if self.mergeAccess == nil || self.keys == nil {
+		return repo.Step, ErrStorageMigrationIncomplete
+	}
+	if self.source == nil {
+		if _, err := self.deliverMergeKeys(ctx, repo); err != nil {
+			return repo.Step, err
+		}
+		return repo.Step, errStorageMigrateSourcePending
+	}
+	if err := self.free(ctx, repo); err != nil {
+		return repo.Step, err
+	}
+	if err := self.barrier(ctx, StorageMigrateBarrierSourceReleased, repo.RepoId); err != nil {
+		return repo.Step, err
+	}
+	return SidecarMigrationStepDelivering, nil
+}
+
+// Delivers under the active destination receipt, independently of whether the source can answer now.
+func (self *storageMigrationRun) deliverMergeKeys(ctx context.Context, repo *SidecarMigrationRepo) (*StorageMigrateKeysResult, error) {
+	if self.keys == nil {
+		return nil, fmt.Errorf("%w: the merged repo's key provider", ErrStorageMigrationIncomplete)
+	}
+	if err := self.destination.Repo(repo.RepoId).checkMergeActivation(ctx, self.migration.MigrationId, repo.ActivationDigest); err != nil {
+		return nil, err
+	}
+	return self.keys.Deliver(ctx, self.migration.MigrationId, repo.RepoId)
 }
 
 // The wire's mode of a store.

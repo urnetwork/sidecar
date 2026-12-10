@@ -1298,6 +1298,7 @@ func TestEvsEngineRoutesAreTheRoutersTableWithNoHandler(t *testing.T) {
 		"POST /evs/v1/repos/{repo_id}/migrate",
 		"GET /evs/v1/repos/{repo_id}/objects",
 		"POST /evs/v1/repos/{repo_id}/move",
+		"POST /evs/v1/repos/{repo_id}/move/migration",
 		"GET /evs/v1/store/objects",
 		"GET /evs/v1/store/object/{key...}",
 		"GET /evs/v1/repos/{repo_id}/probe",

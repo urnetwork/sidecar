@@ -1,6 +1,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -146,6 +147,55 @@ func TestMoveRefusesABodyOutOfItsRow(t *testing.T) {
 	// a writer's token holds no cut
 	requireRefusal(t, fixture.call(fixture.token(fixture.check.signerId), http.MethodPost, "/move",
 		&protocol.EvsMoveRequest{MigrationId: fixture.migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVING}), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+}
+
+func TestMoveProtectsASecondCutOfTheSameMigrationFromAStaleRelease(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	token := fixture.token(fixture.adminId, "admin")
+	path := "/move/migration"
+	request := func(to protocol.EvsRepoState, mode protocol.EvsStoreMode) *protocol.EvsMoveRequest {
+		return &protocol.EvsMoveRequest{MigrationId: fixture.migrationId.Bytes(), To: to, MovedTo: mode}
+	}
+	key := func(cut sidecar.Id) string { return path + "?cut=" + sidecar.EvsKeyId(cut) }
+	start := func() sidecar.Id {
+		t.Helper()
+		reply := fixture.call(token, http.MethodPost, path, request(protocol.EvsRepoState_EVS_REPO_MOVING, 0))
+		repo := &protocol.EvsRepoObject{}
+		if reply.Code != http.StatusOK || proto.Unmarshal(reply.Body.Bytes(), repo) != nil {
+			t.Fatalf("protected source cut: %d", reply.Code)
+		}
+		cut, err := sidecar.IdFromBytes(repo.GetMigrationSourceCut())
+		if err != nil || cut == (sidecar.Id{}) {
+			t.Fatalf("holder did not assign a cut identity: %v %v", cut, err)
+		}
+		return cut
+	}
+	first := start()
+	if retry := start(); retry != first {
+		t.Fatal("retry changed the standing cut")
+	}
+	finish := request(protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	requireRefusal(t, fixture.call(token, http.MethodPost, "/move", finish), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if reply := fixture.call(token, http.MethodPost, key(first), request(protocol.EvsRepoState_EVS_REPO_ACTIVE, 0)); reply.Code != http.StatusOK {
+		t.Fatalf("abort the first cut: %d", reply.Code)
+	}
+	second := start()
+	if second == first {
+		t.Fatal("a second cut reused the old identity")
+	}
+	requireRefusal(t, fixture.call(token, http.MethodPost, key(first), finish), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if current := fixture.repoObject(); current.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING ||
+		!bytes.Equal(current.GetMigrationSourceCut(), second.Bytes()) {
+		t.Fatalf("a stale release changed the second cut: %v", current)
+	}
+	for range 2 {
+		reply := fixture.call(token, http.MethodPost, key(second), finish)
+		record := &protocol.EvsRepoObject{}
+		if reply.Code != http.StatusOK || proto.Unmarshal(reply.Body.Bytes(), record) != nil ||
+			record.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED || !bytes.Equal(record.GetMigrationSourceCut(), second.Bytes()) {
+			t.Fatalf("completion did not acknowledge the second cut: %d %v", reply.Code, record)
+		}
+	}
 }
 
 // The moved tombstone freed by the shred's phases 1 to 6 under the migration's id, keys first, never phase 7: repo/

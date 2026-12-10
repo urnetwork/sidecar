@@ -337,7 +337,7 @@ func (self *migrateWorld) fi33(at sidecar.StorageMigrateBarrier, repoId sidecar.
 		return fmt.Errorf("FI-33: repo %s reached its free unverified", repoId)
 	}
 	switch at {
-	case sidecar.StorageMigrateBarrierFreed, sidecar.StorageMigrateBarrierKeysDeliver, sidecar.StorageMigrateBarrierKeysRecovery:
+	case sidecar.StorageMigrateBarrierSourceReleased, sidecar.StorageMigrateBarrierFreed, sidecar.StorageMigrateBarrierKeysDeliver, sidecar.StorageMigrateBarrierKeysRecovery:
 		return nil
 	}
 	segments := self.sourceSegments()
@@ -718,6 +718,45 @@ func TestStorageMigrateRetainsItsSourceWhenAnActiveDestinationWasReplaced(t *tes
 		t.Fatal(err)
 	}
 	world.checkMoved(migration, migrateWorldPaths())
+}
+
+func TestStorageMigrateDeliversWhileTheSourceReleaseAcknowledgementIsPending(t *testing.T) {
+	world := newMigrateWorld(t)
+	world.keys = &migrateWorldKeys{
+		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
+		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+	}
+	killed := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierSourceReleased {
+			return sidecar.StorageMigrateKill(barrier)
+		}
+		return nil
+	})
+	world.proposeMerge(killed)
+	if _, err := killed.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil ||
+		!strings.Contains(err.Error(), string(sidecar.StorageMigrateBarrierSourceReleased)) {
+		t.Fatalf("interruption after the source release: %v", err)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("the source kept state %s after release", state)
+	}
+	saved, err := killed.Get(world.migrationId)
+	if err != nil || saved.Repos[0].Step != sidecar.SidecarMigrationStepFreeing || saved.Repos[0].SourceCutId == nil {
+		t.Fatalf("the checkpoint did not retain the exact pending source release: %+v %v", saved, err)
+	}
+	world.keys.sourceUnavailable = true
+	restarted := world.engine(nil)
+	pending, err := restarted.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err == nil || pending.State != sidecar.SidecarMigrationPaused ||
+		pending.Repos[0].Step != sidecar.SidecarMigrationStepFreeing || world.keys.deliveries != 1 {
+		t.Fatalf("pending acknowledgement after destination-only delivery: %+v %v, deliveries=%d", pending, err, world.keys.deliveries)
+	}
+	world.keys.sourceUnavailable = false
+	completed, err := restarted.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil || world.keys.deliveries != 1 {
+		t.Fatalf("settling the restored acknowledgement duplicated delivery: %v, deliveries=%d", err, world.keys.deliveries)
+	}
+	world.checkMoved(completed, migrateWorldPaths())
 }
 
 func TestStorageMigratePausesAtTheNextBarrierAndResumes(t *testing.T) {
