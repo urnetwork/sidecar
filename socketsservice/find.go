@@ -478,12 +478,17 @@ func (self *SocketsService) checkPicked(
 		switch check {
 		case socketListenerPassed:
 			grant := dialGrant
-			if grant == nil {
+			switch {
+			case grant == nil:
 				// smtp/, and the system publish: the receiver's own listen grant is what the ticket rests on
 				grant = &socketTicketGrant{}
 				if listen != nil {
 					grant = &socketTicketGrant{grantId: listen.GrantId, grantExpireMillis: listen.GrantExpireMillis}
 				}
+			case name.namespace == sidecar.SocketNamespaceTls && socketCommunityViewOf(view):
+				// Community's tls/, whose grants never reach the service: the ticket ends where the listener's
+				// registration said its publish ends (D-TLS-16, QD-1576; namespace_tls.go)
+				grant = tlsCommunityTicketGrant(listener)
 			}
 			ticketed = append(ticketed, &socketTicketedListener{listener: listener, grant: grant})
 		case socketListenerRefused:
@@ -504,11 +509,13 @@ func (self *SocketsService) checkPicked(
 //
 // Refused: the listener's client is in the removed-client set, or a kill names the name; else, on any name
 // but ur/, MayListen for the listener's stored sidecar on the name, and on tls/ MayPublish for it, refuse, a
-// grant that has run out by time since the listener's last heartbeat included. On §13.9's system publish the
-// listener's own smtp/25/mx listen stands in for both, and its verdict is the one returned (system_publish.go). A
-// ur/ listener is a platform client its service authorizes (§9.4), so nothing more is asked of it. A lease
-// admitted above view's position is unjudged, and its position is handed to the gate as evidence. A lease written
-// before leases kept their sidecar reads as none, which no gate allows: its next heartbeat writes it again.
+// grant that has run out by time since the listener's last heartbeat included; on a Community view, which holds no
+// grant, a tls/ lease whose registration's stated expiry has come is refused the same way (D-TLS-16's time box,
+// namespace_tls.go). On §13.9's system publish the listener's own smtp/25/mx listen stands in for both, and its
+// verdict is the one returned (system_publish.go). A ur/ listener is a platform client its service authorizes (§9.4),
+// so nothing more is asked of it. A lease admitted above view's position is unjudged, and its position is handed to
+// the gate as evidence. A lease written before leases kept their sidecar reads as none, which no gate allows: its next
+// heartbeat writes it again.
 func (self *SocketsService) checkListener(view SocketGateView, networkId connect.Id, name *socketParsedName, listener *SocketStoreListener, now time.Time) (socketListenerCheck, *SocketGateVerdict) {
 	listenerClientId := listener.Candidate.ListenerClientId
 	if self.removedClients.contains(listenerClientId, now) || self.killSet.kills(networkId, name, now) {
@@ -541,6 +548,9 @@ func (self *SocketsService) checkListener(view SocketGateView, networkId connect
 	if name.namespace == sidecar.SocketNamespaceTls {
 		publish := view.MayPublish(request, now)
 		if publish == nil || !publish.Allowed {
+			return socketListenerRefused, nil
+		}
+		if socketCommunityViewOf(view) && !tlsCommunityStatedLive(listener, now) {
 			return socketListenerRefused, nil
 		}
 	}
