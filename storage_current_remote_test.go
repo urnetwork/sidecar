@@ -332,16 +332,18 @@ func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		name string
-		log  bool
-		paid bool
-		move bool
-		want StorageMode
+		name    string
+		log     bool
+		paid    bool
+		move    bool
+		restart bool
+		want    StorageMode
 	}{
 		{name: "evs", paid: true, want: StorageModeHosted},
 		{name: "log", log: true, paid: true, want: StorageModeHosted},
 		{name: "tier still community", want: StorageModeNetwork},
 		{name: "open move", log: true, paid: true, move: true, want: StorageModeNetwork},
+		{name: "open move after restart", log: true, paid: true, move: true, restart: true, want: StorageModeNetwork},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			body := evsMoved
@@ -356,7 +358,16 @@ func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) 
 				device.setStorageLimits(&QuotaLimits{Tier: "pro"})
 			}
 			if test.move {
-				device.BeginStoreMove()
+				if err := device.BeginStoreMoveDurably(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.restart {
+				restarted := newTestStorageSidecar(t, device.instance, holder.peer.SidecarId)
+				restarted.sidecarApi = device.sidecarApi
+				restarted.setStorageRemoteDial(holder.remoteDial)
+				storageCurrentTestCloseRemotes(t, restarted)
+				device = restarted
 			}
 			var callErr error
 			if test.log {

@@ -58,6 +58,8 @@ type StorageStateRecord struct {
 	LastHolder   string `json:"last_holder,omitempty"`
 	// The store selected for this device's clients, independently of the mode and holder the network now names.
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
+	// Named switches are blocked while this device's durable migration is open or paused.
+	StoreMoveOpen bool `json:"store_move_open,omitempty"`
 }
 
 // The sealed representation of one selected store, shared with the leg that compiles without store handles.

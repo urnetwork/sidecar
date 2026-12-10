@@ -255,7 +255,9 @@ func TestStorageCurrentSwitchQuotaKeepsInUseAcrossRestart(t *testing.T) {
 	if !storageCurrentTestIs(original, StorageModeIsland, &deviceId) {
 		t.Fatalf("initial store: %+v", original)
 	}
-	first.BeginStoreMove()
+	if err := first.BeginStoreMoveDurably(); err != nil {
+		t.Fatal(err)
+	}
 	paid := newTestSidecarApi(t, answerWith(http.StatusOK, "{\"tier\":\"pro\",\"limits\":{}}"))
 	if err := first.refreshStorageLimits(t.Context(), paid); err != nil {
 		t.Fatal(err)
@@ -268,6 +270,9 @@ func TestStorageCurrentSwitchQuotaKeepsInUseAcrossRestart(t *testing.T) {
 	if current, inUse := restarted.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !inUse.Equal(original) {
 		t.Fatalf("offline restart before completion: Current %+v, InUse %+v", current, inUse)
 	}
+	if ref, err := restarted.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); !errors.Is(err, ErrStorageMoveOpen) || !ref.Equal(original) {
+		t.Fatalf("a moved answer bypassed the restarted migration: %+v, %v", ref, err)
+	}
 	if ref, err := restarted.CompleteStoreMoveTo(original); !errors.Is(err, ErrStorageMoveUnnamed) || !ref.Equal(original) {
 		t.Fatalf("a stale migration destination changed the stored selection: %+v, %v", ref, err)
 	}
@@ -279,6 +284,9 @@ func TestStorageCurrentSwitchQuotaKeepsInUseAcrossRestart(t *testing.T) {
 	reopened := newTestStorageSidecar(t, instance, deviceId)
 	if current, inUse := reopened.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !current.Equal(inUse) {
 		t.Fatalf("offline restart after completion: Current %+v, InUse %+v", current, inUse)
+	}
+	if record, err := reopened.storageStateRecord(); err != nil || record.StoreMoveOpen {
+		t.Fatalf("the completed move gate was not cleared: %+v, %v", record, err)
 	}
 }
 

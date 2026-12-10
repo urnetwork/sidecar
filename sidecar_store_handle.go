@@ -338,10 +338,43 @@ func (self *Sidecar) refreshCurrentStore() (StorageStoreRef, error) {
 // Opens a move: InUse stays where it is until CompleteStoreMove, whatever Current becomes (D-EVS-80). A person's
 // confirmed act starts a move (storage-moves); nothing here starts one on its own.
 func (self *Sidecar) BeginStoreMove() {
+	if err := self.BeginStoreMoveDurably(); err != nil {
+		self.log.Warningf("[storage]the open move was not kept: %s", err)
+	}
+}
+
+// Records the open migration before the caller changes the source or destination. Retries and restarts retain it.
+func (self *Sidecar) BeginStoreMoveDurably() error {
 	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return err
+	}
+	if !record.StoreMoveOpen {
+		known := self.storageModeKnown()
+		current := self.currentStoreRef()
+		inUse, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known)
+		if err != nil {
+			return err
+		}
+		kept := storageStateStoreRef(inUse)
+		if !known || !kept.valid() {
+			return ErrStorageStoreUnreachable
+		}
+		if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreInUse = &kept
+			record.StoreMoveOpen = true
+		}); err != nil {
+			return err
+		}
+	}
 	tracker.stateLock.Lock()
 	tracker.moving = true
 	tracker.stateLock.Unlock()
+	return nil
 }
 
 // Ends the open move: InUse becomes Current.
@@ -496,13 +529,9 @@ func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []
 // Applies a selection while publication is serialized with its caller's source and destination checks.
 func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool, error) {
 	self.stateLock.Lock()
-	if reason == storageSwitchNamed && self.moving {
-		inUse := self.inUse.clone()
-		self.stateLock.Unlock()
-		return inUse, false, nil
-	}
 	sidecar := self.sidecar.Value()
 	initialized, previous, wasProvisional := self.initialized, self.inUse, self.provisional
+	wasMoving := self.moving
 	nextCurrent := current.clone()
 	nextGenesis := self.genesisSha256
 	if !initialized && sidecar != nil {
@@ -510,6 +539,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 		if err != nil && !errors.Is(err, errStorageStateNoNetwork) {
 			self.stateLock.Unlock()
 			return previous.clone(), false, err
+		}
+		if record != nil && record.StoreMoveOpen {
+			wasMoving = true
 		}
 		if record != nil && record.StoreInUse != nil {
 			initialized = true
@@ -519,6 +551,14 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 				nextCurrent.GenesisSha256 = nextGenesis
 			}
 		}
+	}
+	if wasMoving && reason == storageSwitchNamed {
+		self.stateLock.Unlock()
+		return previous.clone(), false, nil
+	}
+	if wasMoving && reason == storageSwitchComplete && !known {
+		self.stateLock.Unlock()
+		return previous.clone(), false, ErrStorageMoveUnnamed
 	}
 	// the Genesis the follower read is the store in use's: Current's only where Current names that store
 	inUseAlone := false
@@ -530,7 +570,7 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 		nextGenesis = bytes.Clone(genesisSha256)
 		nextCurrent.GenesisSha256 = nextGenesis
 	}
-	moving := self.moving && reason != storageSwitchComplete
+	moving := wasMoving && reason != storageSwitchComplete
 	inUse, provisional := previous, wasProvisional
 	switch {
 	case !initialized:
@@ -544,16 +584,18 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 		inUse.GenesisSha256 = bytes.Clone(genesisSha256)
 	}
 	changed := initialized && !inUse.Equal(previous)
-	if sidecar != nil && !provisional && (changed || !initialized || wasProvisional) {
-		kept := storageStateStoreRef(inUse)
-		if kept.valid() {
-			err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+	kept := storageStateStoreRef(inUse)
+	keepSelection := !provisional && (changed || !initialized || wasProvisional) && kept.valid()
+	if sidecar != nil && (keepSelection || wasMoving != moving) {
+		err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			if keepSelection {
 				record.StoreInUse = &kept
-			})
-			if err != nil && !errors.Is(err, errStorageStateNoNetwork) {
-				self.stateLock.Unlock()
-				return previous.clone(), false, err
 			}
+			record.StoreMoveOpen = moving
+		})
+		if err != nil && !errors.Is(err, errStorageStateNoNetwork) {
+			self.stateLock.Unlock()
+			return previous.clone(), false, err
 		}
 	}
 	if !self.initialized || changed {
