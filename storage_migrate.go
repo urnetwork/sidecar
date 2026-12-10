@@ -859,7 +859,7 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 		return repo.Step == SidecarMigrationStepFreeing
 	})
 	openSource := sourceNeeded || cleanupPending
-	destinationWork := storageMigrationInventoried(migration) && slices.ContainsFunc(migration.Repos, (*SidecarMigrationRepo).canDeliverWithoutSource)
+	destinationWork := slices.ContainsFunc(migration.Repos, (*SidecarMigrationRepo).canDeliverWithoutSource)
 	access, err := self.args.MergeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), openSource)
 	if openSource && destinationWork && (err != nil || access == nil || access.Source == nil) && ctx.Err() == nil {
 		if access != nil && access.Close != nil {
@@ -885,6 +885,12 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 		}
 		return nil, fmt.Errorf("%w: the merge provider cannot prove its destination GroupForm", ErrStorageMigrationIncomplete)
 	}
+	if _, ok := access.Keys.(storageMigrateCutoverKeys); !ok && openSource && sourceNeeded {
+		if access.Close != nil {
+			access.Close()
+		}
+		return nil, fmt.Errorf("%w: the merge provider cannot prove its source keys at cut-over", ErrStorageMigrationIncomplete)
+	}
 	run := &storageMigrationRun{
 		engine: self, migration: migration, destination: access.Destination, mergeAccess: access,
 	}
@@ -908,6 +914,22 @@ var errStorageMigratePaused = errors.New("storage: the migration paused")
 
 // The destination is ready, but the source has yet to confirm the exact release.
 var errStorageMigrateSourcePending = errors.New("storage: the source release remains unconfirmed")
+
+// A repo can retry after an existing store connection fails or its service refuses nothing.
+var errStorageMigrateRetryPending = errors.New("storage: migration work awaits a store response")
+
+// Distinguishes transport and temporary service responses from authorization failures and invalid proofs.
+func storageMigrateRetryableRepoError(err error) bool {
+	if evs, ok := EvsErrorOf(err); ok {
+		return evs.RefusesNothing() || evs.OutcomeUnknown
+	}
+	if gkm, ok := GkmErrorOf(err); ok {
+		return gkm.RefusesNothing()
+	}
+	var transport evsTransportFailure
+	_, holderOffline := EvsHolderOfflineOf(err)
+	return errors.As(err, &transport) || holderOffline || errors.Is(err, ErrGkmNoAnswer)
+}
 
 // Fires a test barrier when the engine has one configured.
 func (self *storageMigrationRun) barrier(ctx context.Context, barrier StorageMigrateBarrier, repoId Id) error {
@@ -943,7 +965,7 @@ func (self *storageMigrationRun) drive(ctx context.Context) error {
 	case errors.Is(err, errStorageMigratePaused):
 		migration.State = SidecarMigrationPaused
 		return self.save()
-	case errors.Is(err, errStorageMigrateActivationChanged), errors.Is(err, errStorageMigrateSourcePending):
+	case errors.Is(err, errStorageMigrateActivationChanged), errors.Is(err, errStorageMigrateSourcePending), errors.Is(err, errStorageMigrateRetryPending):
 		migration.State = SidecarMigrationPaused
 		migration.Error = err.Error()
 		return errors.Join(err, self.save())
@@ -969,8 +991,49 @@ func StorageMigrateKill(barrier StorageMigrateBarrier) error {
 // Continues each repo from its saved step and records whether the migration finished.
 func (self *storageMigrationRun) steps(ctx context.Context) error {
 	migration := self.migration
+	waitingForKeys := false
+	var waitingForStore error
+	advance := func(repo *SidecarMigrationRepo) error {
+		err := self.moveRepo(ctx, repo)
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case errors.Is(err, ErrStorageMigrateKeysWaits):
+			waitingForKeys = true
+		case errors.Is(err, errStorageMigrateSourcePending), errors.Is(err, errStorageMigrateActivationChanged):
+			waitingForStore = errors.Join(waitingForStore, err)
+		case self.mergeAccess != nil && storageMigrateRetryableRepoError(err):
+			waitingForStore = errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
+		default:
+			var clash *storageMigrateClashError
+			if !errors.As(err, &clash) {
+				return err
+			}
+			repo.Error = clash.Error()
+			migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason})
+		}
+		return nil
+	}
+	if self.mergeAccess != nil {
+		for _, repo := range migration.Repos {
+			if repo.canDeliverWithoutSource() {
+				if err := advance(repo); err != nil {
+					return err
+				}
+			}
+		}
+		if self.source == nil && slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
+			return !repo.Finished() && !repo.canDeliverWithoutSource()
+		}) {
+			return errors.Join(waitingForStore, errStorageMigrateRetryPending)
+		}
+	}
 	if !storageMigrationInventoried(migration) {
 		if err := self.inventory(ctx); err != nil {
+			if self.mergeAccess != nil && storageMigrateRetryableRepoError(err) {
+				return errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
+			}
 			return err
 		}
 		if err := self.save(); err != nil {
@@ -984,33 +1047,11 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		migration.State = SidecarMigrationPaused
 		return self.save()
 	}
-	waitingForKeys := false
-	var waitingForSource error
 	for _, repo := range migration.Repos {
-		if repo.Finished() {
+		if repo.Finished() || self.mergeAccess != nil && repo.canDeliverWithoutSource() {
 			continue
 		}
-		if self.mergeAccess != nil && self.source == nil && !repo.canDeliverWithoutSource() {
-			if waitingForSource == nil {
-				waitingForSource = fmt.Errorf("%w: repo %s still needs the source", errStorageMigrateSourcePending, repo.RepoId)
-			}
-			continue
-		}
-		if err := self.moveRepo(ctx, repo); err != nil {
-			if errors.Is(err, errStorageMigrateSourcePending) {
-				waitingForSource = errors.Join(waitingForSource, err)
-				continue
-			}
-			if errors.Is(err, ErrStorageMigrateKeysWaits) {
-				waitingForKeys = true
-				continue
-			}
-			var clash *storageMigrateClashError
-			if errors.As(err, &clash) {
-				repo.Error = clash.Error()
-				migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason})
-				continue
-			}
+		if err := advance(repo); err != nil {
 			return err
 		}
 	}
@@ -1018,8 +1059,8 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		migration.State = SidecarMigrationClashed
 		return self.save()
 	}
-	if waitingForSource != nil {
-		return waitingForSource
+	if waitingForStore != nil {
+		return waitingForStore
 	}
 	if waitingForKeys {
 		migration.State = SidecarMigrationPaused

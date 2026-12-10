@@ -220,6 +220,15 @@ func (self *migrateWorldKeys) MigrationGroupFormDigest(migrationId sidecar.Id, r
 	return self.groupFormDigest, nil
 }
 
+// Checks the signed group's identity and role in the fixture's frozen source copy.
+func (self *migrateWorldKeys) CheckMigrationCutover(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id, cause sidecar.GkmCause) error {
+	if self.sourceUnavailable || cause != sidecar.GkmCauseRequest || self.world.repoState(self.world.source) != protocol.EvsRepoState_EVS_REPO_MOVING {
+		return sidecar.ErrGkmReformRefused
+	}
+	_, err := self.MigrationGroupFormDigest(migrationId, repoId)
+	return err
+}
+
 func (self *migrateWorldKeys) Deliver(ctx context.Context, repoId sidecar.Id, holder sidecar.GkmHolder) error {
 	if self.wait {
 		return sidecar.ErrStorageMigrateKeysWaits
@@ -843,6 +852,13 @@ func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T)
 }
 
 func TestStorageMigrateDeliversWhileAnotherRepoStillNeedsTheSource(t *testing.T) {
+	t.Run("inventory-retry-with-source-closed", func(t *testing.T) { storageMigrateDeliveryWhileAnotherRepoWaits(t, false) })
+	t.Run("copy-transport-failure", func(t *testing.T) { storageMigrateDeliveryWhileAnotherRepoWaits(t, true) })
+}
+
+// Restarts one published repo alongside an earlier repo that still needs source reads.
+func storageMigrateDeliveryWhileAnotherRepoWaits(t *testing.T, failCopy bool) {
+	t.Helper()
 	world := newMigrateWorld(t)
 	world.keys = &migrateWorldKeys{
 		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
@@ -864,7 +880,22 @@ func TestStorageMigrateDeliversWhileAnotherRepoStillNeedsTheSource(t *testing.T)
 		t.Fatal(err)
 	}
 	// The record also contains a repo whose copy has yet to run. It is deliberately ordered first on resume.
-	earlier := &sidecar.SidecarMigrationRepo{RepoId: sidecar.NewId(), Step: sidecar.SidecarMigrationStepInventoried, Admin: true}
+	earlier := &sidecar.SidecarMigrationRepo{RepoId: sidecar.NewId(), Step: sidecar.SidecarMigrationStepNone, Admin: true}
+	wantLater := sidecar.SidecarMigrationStepFreeing
+	copyAsked := false
+	if failCopy {
+		earlier.Step = sidecar.SidecarMigrationStepPlaced
+		wantLater = sidecar.SidecarMigrationStepFreed
+		world.source.replyError = func(request *http.Request, _ *httptest.ResponseRecorder) error {
+			if strings.HasSuffix(request.URL.Path, "/"+sidecar.EvsKeyId(earlier.RepoId)+"/refs") {
+				copyAsked = true
+				return io.ErrUnexpectedEOF
+			}
+			return nil
+		}
+	} else {
+		world.keys.sourceUnavailable = true
+	}
 	checkpoint.Repos = append([]*sidecar.SidecarMigrationRepo{earlier}, checkpoint.Repos...)
 	writer, err := world.records.Create("migrate/" + world.migrationId.String() + ".json")
 	if err != nil {
@@ -877,12 +908,10 @@ func TestStorageMigrateDeliversWhileAnotherRepoStillNeedsTheSource(t *testing.T)
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	world.keys.sourceUnavailable = true
 	pending, err := world.engine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
-	if err == nil || pending == nil || pending.State != sidecar.SidecarMigrationPaused ||
-		pending.Repos[0].Step != sidecar.SidecarMigrationStepInventoried || pending.Repos[1].Step != sidecar.SidecarMigrationStepFreeing ||
-		world.keys.deliveries != 1 {
-		t.Fatalf("the earlier repo blocked delivery: %+v %v, deliveries=%d", pending, err, world.keys.deliveries)
+	if err == nil || pending == nil || pending.State != sidecar.SidecarMigrationPaused || copyAsked != failCopy ||
+		pending.Repos[0].Step != earlier.Step || pending.Repos[1].Step != wantLater || world.keys.deliveries != 1 {
+		t.Fatalf("the earlier repo blocked delivery: %+v %v, copy attempted=%t, deliveries=%d", pending, err, copyAsked, world.keys.deliveries)
 	}
 }
 

@@ -153,6 +153,16 @@ var errEvsNoServiceToken = errors.New("no service token")
 // attempt with the source's error beside it (the file's comment).
 var errEvsRawBodyUnread = errors.New("the upload's bytes could not be read")
 
+// A call left the client without an HTTP response. It may have reached the holder.
+type evsTransportFailure struct {
+	error
+}
+
+// The transport's original failure.
+func (self evsTransportFailure) Unwrap() error {
+	return self.error
+}
+
 // Every answer of evs's but a 200 (§11.20), as EvsRefusalReply carries it. Its text names the status and code and
 // never a path, an id or a token.
 type EvsError struct {
@@ -625,7 +635,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 			return nil, ctx.Err()
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
-		return nil, fmt.Errorf("evs %s: %w", call.route, err)
+		return nil, fmt.Errorf("evs %s: %w", call.route, evsTransportFailure{error: err})
 	}
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed

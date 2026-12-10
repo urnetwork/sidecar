@@ -134,11 +134,11 @@ var errStorageMigrateStop = errors.New("storage: the walk stopped")
 func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigrationRepo) error {
 	migration := self.migration
 	if self.mergeAccess != nil {
-		if repo.SourceCutId == nil {
+		if repo.SourceCutId == nil || *repo.SourceCutId == (Id{}) {
 			return fmt.Errorf("%w: the source cut was not recorded", errStorageMigrateSourcePending)
 		}
 		if err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
-			return errors.Join(errStorageMigrateSourcePending, err)
+			return storageMigrateSourceReleaseError(err)
 		}
 	}
 	if self.mergeAccess != nil && !migration.AdmissionsPrepared {
@@ -290,6 +290,14 @@ func (self *storageMigrationRun) free(ctx context.Context, repo *SidecarMigratio
 	}
 	err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(self.migration.Destination.Mode))
 	if err != nil && self.mergeAccess != nil && ctx.Err() == nil {
+		return storageMigrateSourceReleaseError(err)
+	}
+	return err
+}
+
+// Keeps a changed or temporarily unreachable cut pending. Other refusals keep their original status.
+func storageMigrateSourceReleaseError(err error) error {
+	if storageMigrateRetryableRepoError(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
 		return errors.Join(errStorageMigrateSourcePending, err)
 	}
 	return err
