@@ -77,13 +77,17 @@ func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 	invite, filing, sharePublicKey := world.activatedShare()
 	row := world.server.row(invite.ShareId)
 	local := &BridgeCompileLocal{SidecarId: world.hostId, ShareTables: []*BridgeShareRow{row}}
-	compiled, rules := testBridgeCompile(t, world.compileView(), local)
+	// The sealed targets carry the host's key, which can be checked against its admission row without a key store.
+	view := world.compileView()
+	view.state = configCopyState(view.state)
+	view.state.signingKeys = nil
+	compiled, rules := testBridgeCompile(t, view, local)
 	if len(rules.GetShares()) != 1 {
 		t.Fatalf("%d shares compiled: %v", len(rules.GetShares()), compiled.Alarms)
 	}
 	share := rules.GetShares()[0]
 	if !bytes.Equal(share.GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(share.GetAcceptingNetworkId(), world.other.Bytes()) ||
-		!bytes.Equal(share.GetSharePublicKey(), sharePublicKey) || !bytes.Equal(share.GetGrantId(), filing.GrantId) {
+		!bytes.Equal(share.GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) || !bytes.Equal(share.GetGrantId(), filing.GrantId) {
 		t.Fatalf("the share: %v", share)
 	}
 	want := []*bridge.BridgeRuleShareTarget{
@@ -100,7 +104,7 @@ func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 		}
 	}
 	keys := compiled.State.GetShareKeys()
-	if len(keys) != 1 || !bytes.Equal(keys[0].GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(keys[0].GetPublicKey(), sharePublicKey) {
+	if len(keys) != 1 || !bytes.Equal(keys[0].GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(keys[0].GetKeySha256(), testSigningKeyHash(sharePublicKey)) {
 		t.Fatalf("the state's share keys: %v", keys)
 	}
 	// the device role takes the rules as compiled

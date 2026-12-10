@@ -70,7 +70,7 @@ func stateTestIdentities(fixture *sidecartest.BridgeRulesFixture) []*bridge.Brid
 	for _, subject := range fixture.Subjects {
 		identities = append(identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
+			IdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey()),
 		})
 	}
 	return identities

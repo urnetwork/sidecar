@@ -326,6 +326,9 @@ func (self *configLogSuiteEnv) sign(signer configLogSuiteDevice, signedType brid
 		Signature: SigningKeyOf(signer.key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
+	if sidecar.SignedCarriesSignerKey(signedType) {
+		signed.PublicKey = SigningKeyOf(signer.key).PublicKey()
+	}
 	signedBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	return signedBytes
 }

@@ -1004,7 +1004,7 @@ func (self *egressGen) state() *egressGenState {
 		}
 		state.Identities = append(state.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey(),
+			IdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey()),
 			Revoked:           self.oneIn(12),
 			Suspended:         self.oneIn(12),
 		})
