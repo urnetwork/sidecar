@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -134,6 +135,13 @@ func newSupportEnrolledSidecar(t *testing.T, enrollment *testEnrollment, backend
 	t.Cleanup(keys.erase)
 	enrollment.keys = keys
 	enrollment.bind(t, 1, keys)
+	// The token manager checks expiration on the fixture clock.
+	now := clock.Now()
+	enrollment.byJwt = testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q}`,
+		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), enrollment.networkId, enrollment.clientId, NewId()))
+	if err := persistSidecarByJwt(enrollment.secrets, enrollment.byJwt); err != nil {
+		t.Fatal(err)
+	}
 	if err := instance.RecordNetwork(SidecarNetworkRecord{
 		NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId, ClientId: enrollment.clientId,
 		ConnectInstanceId: NewId(),
