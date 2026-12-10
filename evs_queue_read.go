@@ -10,9 +10,9 @@
 //	QueuedVersion  the path's newest queued change alone, false where none waits: what a listing shows beside the
 //	               holder's version, and what a write names to be based on it (`queued:<id>`, EvsWriteArgs.IfQueued)
 //
-// A queued content is this device's own and was never sealed or verified, so nothing of it is the holder's answer:
-// EvsFileInfo's version fields stay zero, the caller showing `queued:<id>` (EvsQueuedBase) as the version. On every leg
-// but the ios_extension legs, as evs_queue.go.
+// A queued change has no verified push. EvsFileInfo's version fields stay zero, and a read asking for provenance
+// carries only the queued write's limited-use mark when set. The caller shows `queued:<id>` (EvsQueuedBase) as the
+// version. On every leg but the ios_extension legs, as evs_queue.go.
 
 package sidecar
 
@@ -123,5 +123,8 @@ func (self *EvsRepo) queuedContent(args *EvsReadArgs) (*EvsFileInfo, *Blob, erro
 		return nil, nil, err
 	}
 	info.Size = uint64(write.Content.Size)
+	if args.Provenance && record.LimitedUse {
+		info.Provenance = &EvsPushProvenance{LimitedUse: true}
+	}
 	return info, blob, nil
 }

@@ -307,7 +307,10 @@ func TestEvsQueueHoldsAWriteWhileTheHolderIsAway(t *testing.T) {
 
 	first := evsTestContent("queued first", 3000)
 	second := evsTestContent("queued second", 200)
-	firstId := writer.queue(t, "notes/a.txt", first, 1, func(args *EvsWriteArgs) { args.EffectKey = "effect a" })
+	firstId := writer.queue(t, "notes/a.txt", first, 1, func(args *EvsWriteArgs) {
+		args.EffectKey = "effect a"
+		args.LimitedUse = true
+	})
 	secondId := writer.queue(t, "notes/b.txt", second, 2, func(args *EvsWriteArgs) { args.EffectKey = "effect b" })
 	if firstId == secondId {
 		t.Fatal("two changes share a queue_id")
@@ -318,9 +321,12 @@ func TestEvsQueueHoldsAWriteWhileTheHolderIsAway(t *testing.T) {
 
 	// reads: the queued change is the path's newest, from the cache, checked
 	out := &bytes.Buffer{}
-	info, err := writer.repo.ReadQueued(ctx, &EvsReadArgs{Path: "notes/a.txt"}, out)
+	info, err := writer.repo.ReadQueued(ctx, &EvsReadArgs{Path: "notes/a.txt", Provenance: true}, out)
 	if err != nil || !bytes.Equal(out.Bytes(), first) || info.Queued == nil || info.Queued.QueueId != firstId || info.Queued.Count != 2 || info.Size != uint64(len(first)) || info.Version != 0 {
 		t.Fatalf("the queued read: %+v, %v", info, err)
+	}
+	if !info.Provenance.MarksLimitedUse() || info.Provenance.State != 0 || info.Provenance.AgentId != nil || info.SignerSidecarId != (Id{}) {
+		t.Fatalf("the queued read's provenance: %+v", info.Provenance)
 	}
 	if queued, ok, err := writer.repo.QueuedVersion(nil, "notes/b.txt"); err != nil || !ok || queued.QueueId != secondId {
 		t.Fatalf("the queued version of b: %+v, %v, %v", queued, ok, err)
