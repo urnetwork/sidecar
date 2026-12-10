@@ -76,3 +76,38 @@ func TestMigrateWholeWitnessActivationHelpsAPausedRegistration(t *testing.T) {
 		t.Fatalf("activation did not settle the registered witness: %v", state)
 	}
 }
+
+// The repo's first write chooses its placement mode, even when the other mode already placed the same repo id.
+func TestMigrateWholeWitnessPlacementSettlesARacingOrdinaryPut(t *testing.T) {
+	for _, trial := range []struct {
+		name      string
+		pause     string
+		win       string
+		wantState protocol.EvsRepoState
+	}{
+		{name: "whole", win: "whole-", wantState: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING},
+		{name: "ordinary", pause: "whole-", wantState: protocol.EvsRepoState_EVS_REPO_ARRIVING},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			fixture := newEvsFixture(t)
+			repoId := testId("racing arrival")
+			admin := testId("racing arrival admin")
+			fixture.projectRepo(repoId, admin)
+			token := fixture.token(admin, repoScope(repoId, "admin"))
+			base := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration="
+			id := sidecar.EvsKeyId(testId("racing arrival move"))
+			atBarrierOnce(t, BarrierRepoPutBefore, barrierRepoKey(repoId), func() {
+				reply := fixture.serve(http.MethodPut, base+trial.win+id, token, nil)
+				if reply.Code != http.StatusOK {
+					t.Fatalf("the racing placement: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+				}
+			})
+			requireRefusal(t, fixture.serve(http.MethodPut, base+trial.pause+id, token, nil),
+				http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+			if repo := fixture.repoObject(repoId); repo.GetState() != trial.wantState ||
+				sidecar.EvsRepoOpenArrival(repo) != (trial.win == "") {
+				t.Fatalf("the paused writer changed the winning repo: %v", repo)
+			}
+		})
+	}
+}
