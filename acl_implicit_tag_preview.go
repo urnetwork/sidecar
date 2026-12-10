@@ -103,16 +103,25 @@ func (self *Sidecar) PreviewImplicitTagInventory(ctx context.Context, networkId 
 	if err := client.checkImplicitTagPreviewFrontierWithLock(state, checked); err != nil {
 		return nil, err
 	}
-	select {
-	case <-current.aclFollowerDone:
-		return nil, ErrConfigHeadUnavailable
-	default:
-	}
 	// The local scope and frontier checks can wait. Use the live clock once more on the same accepted state.
 	if _, standing := state.standingSidecar(identity.SidecarId, max(state.TimeMs(), self.clock.Now().UnixMilli())); !standing {
 		return nil, ErrServiceSettingsSigner
 	}
-	return result, nil
+	// The instance and follower can change after the scope check releases their locks.
+	select {
+	case <-ctx.Done():
+	case <-self.ctx.Done():
+	case <-current.generation.ctx.Done():
+	case <-current.instance.ctx.Done():
+	case <-current.instanceChanged:
+	case <-current.follower.ctx.Done():
+	case <-current.followerChanged:
+	case <-current.aclFollowerDone:
+	case <-client.ctx.Done():
+	default:
+		return result, nil
+	}
+	return nil, implicitTagPreviewHeadError(ctx)
 }
 
 // Reads only the already published log and its exact checked base, without consulting a head provider.

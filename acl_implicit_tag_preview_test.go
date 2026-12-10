@@ -316,9 +316,10 @@ func TestImplicitTagInventoryPreviewUsesAcceptedLocalHead(t *testing.T) {
 
 type testImplicitTagPreviewClock struct {
 	Clock
-	nowCalls int
-	onFirst  func()
-	onFinal  func()
+	nowCalls  int
+	onFirst   func()
+	onFinal   func()
+	onRelease func()
 }
 
 func (self *testImplicitTagPreviewClock) Now() time.Time {
@@ -328,6 +329,9 @@ func (self *testImplicitTagPreviewClock) Now() time.Time {
 	}
 	if self.nowCalls == 2 && self.onFinal != nil {
 		self.onFinal()
+	}
+	if self.nowCalls == 3 && self.onRelease != nil {
+		self.onRelease()
 	}
 	return self.Clock.Now()
 }
@@ -461,6 +465,39 @@ func TestImplicitTagInventoryPreviewChecksExpiryAfterFinalScopeRead(t *testing.T
 	result, err := running.PreviewImplicitTagInventory(t.Context(), networkId)
 	if !expiredDuringRead || result != nil || !errors.Is(err, ErrServiceSettingsSigner) {
 		t.Fatalf("preview returned %+v, %v with expiry during scope recheck %t", result, err, expiredDuringRead)
+	}
+}
+
+func TestImplicitTagInventoryPreviewWithholdsAtReleaseAfterScopeEnds(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		transition func(*Sidecar, context.CancelFunc)
+		want       error
+	}{
+		{name: "instance locks", transition: func(core *Sidecar, _ context.CancelFunc) {
+			core.instance.Lock()
+		}, want: ErrConfigHeadUnavailable},
+		{name: "follower changes state", transition: func(core *Sidecar, _ context.CancelFunc) {
+			core.ConfigFollower().moveTo(SidecarConfigFollowerCatchingUp, "")
+		}, want: ErrConfigHeadUnavailable},
+		{name: "request is canceled", transition: func(_ *Sidecar, cancel context.CancelFunc) {
+			cancel()
+		}, want: context.Canceled},
+	} {
+		world := newTestImplicitTagPreviewWorld(t, "late preview "+test.name, testImplicitTagPreviewTags(t))
+		running := testImplicitTagPreviewSidecar(world, world.net.owner)
+		networkId := world.client.NetworkId()
+		if result, err := running.PreviewImplicitTagInventory(t.Context(), networkId); err != nil || result == nil || len(result.Direct) != 1 {
+			t.Fatalf("%s, before the transition: %+v, %v", test.name, result, err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		clock := &testImplicitTagPreviewClock{Clock: world.clock, onRelease: func() { test.transition(running, cancel) }}
+		running.clock = clock
+		result, err := running.PreviewImplicitTagInventory(ctx, networkId)
+		cancel()
+		if result != nil || !errors.Is(err, test.want) || clock.nowCalls != 3 {
+			t.Fatalf("%s returned %+v, %v after %d clock reads, want %v", test.name, result, err, clock.nowCalls, test.want)
+		}
 	}
 }
 
