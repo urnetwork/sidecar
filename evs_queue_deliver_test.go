@@ -413,6 +413,36 @@ func TestEvsQueueRevocationsGoFirst(t *testing.T) {
 	writer.requireCommittedOnceInOrder(t, queueId)
 }
 
+// A revocation that becomes pending during delivery goes before the next waiting change in the same round.
+func TestEvsQueueChecksRevocationsBetweenDeliveredChanges(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.holder.goAway()
+	firstId := writer.queue(t, "first.txt", []byte("first"), 1, nil)
+	secondId := writer.queue(t, "second.txt", []byte("second"), 2, nil)
+	writer.holder.comeBack()
+	initialPushCount := writer.holder.pushCount()
+	unfiled := true
+	client.args.QueueFirst = func(context.Context) error {
+		if unfiled && writer.holder.pushCount() > initialPushCount {
+			return ErrSidecarActPending
+		}
+		return nil
+	}
+	if err := client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueFirst) || !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("delivery with a new pending revocation: %v", err)
+	}
+	writer.requireCommitted(t, firstId)
+	if entry := writer.entry(t, secondId); entry.State != EvsQueueWaiting {
+		t.Fatalf("change waiting for the revocation: %+v", entry)
+	}
+	unfiled = false
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, firstId, secondId)
+}
+
 // Outcomes: a queued push whose repo the holder's config dropped meanwhile is refused with its code (REPO_DELETED),
 // and the queue goes on to the next; a failure evs answered nothing to stops the round, counted, and past
 // QueueFailureCount ends the change refused with EVS_QUEUE_FAILED; a change's outcome is kept QueueOutcomeKeep and

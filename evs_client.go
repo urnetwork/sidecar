@@ -142,7 +142,7 @@ type EvsClientArgs struct {
 	ConfigFollow func(ctx context.Context) error
 	// The write queue's seams (evs_queue.go; §11.11's queue row, §7.10's queued revocation). QueueChanged is called
 	// after the queue's count or an outcome changed, never under a lock: the Sidecar's StorageChanged, which raises the
-	// quiet sync status. QueueFirst runs before each delivery round: the device's pending statements posted again, and
+	// quiet sync status. QueueFirst runs before each queued change: the device's pending statements posted again, and
 	// an error while a revocation it signed is still pending, so no queued write goes ahead of it. RegisterStatus adds
 	// the storage status's sources this client fills, "queue" and "cache" (EvsComponent), answering their removal:
 	// the Sidecar's RegisterStorageStatusSource. Each nil for none.

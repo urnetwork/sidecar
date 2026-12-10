@@ -114,18 +114,13 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 	}
 }
 
-// One round (the file header): QueueFirst, then each waiting change in the order made until one stops it.
+// One round (the file header): each waiting change in the order made, checking QueueFirst before each delivery.
 func (self *evsQueue) deliverRound(ctx context.Context) error {
 	self.deliverLock.Lock()
 	defer self.deliverLock.Unlock()
 	record, err := self.oldest()
 	if err != nil || record == nil {
 		return err
-	}
-	if first := self.client.args.QueueFirst; first != nil {
-		if err := first(ctx); err != nil {
-			return fmt.Errorf("%w: %w", errEvsQueueFirst, err)
-		}
 	}
 	for record != nil {
 		if err := ctx.Err(); err != nil {
@@ -134,6 +129,11 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 		if record.Filling {
 			// its enqueue wakes the loop once its content is kept
 			return errEvsQueueFilling
+		}
+		if first := self.client.args.QueueFirst; first != nil {
+			if err := first(ctx); err != nil {
+				return fmt.Errorf("%w: %w", errEvsQueueFirst, err)
+			}
 		}
 		if err := self.deliver(ctx, record); err != nil {
 			return err
