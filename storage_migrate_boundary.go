@@ -5,8 +5,7 @@
 //	             this store's reader never judges; the refs table's rules no right excuses still refuse it
 //	             (evsCheckRefRulesUnjudged), as for a statement pinned before the retained window
 //	signer       a signer this reader's newest state gives a key is held to its signature; one the destination does
-//	             not admit is vouched for by the EvsMoved's signer, a repo admin here, and by nothing else: such a
-//	             statement is taken only once its bytes are proven to lie on the chain that reaches the EvsMoved's C_v
+//	             not admit is vouched for by the EvsMoved's signer, a repo admin here
 //	vouched      in a walk that passes the boundary's version the walk's own chain is the proof, and a chain that
 //	             does not reach C_v there breaks the walk; a walk that ends below it, and a statement checked alone (a
 //	             gap's window, a version below the walk), are proven by folding the ref's log to the boundary
@@ -76,65 +75,57 @@ type evsMovedVouch struct {
 	chains map[uint64][sha256.Size]byte
 }
 
-// One statement at or below a ref's boundary, as the boundary row takes it. vouchNeeded is true where no key of this
-// reader's newest state checked its signature: the caller then proves its bytes lie on the boundary's chain before it
-// uses the statement (see the file header's signer and vouched rows).
-func (self *EvsVerifier) verifyMovedStatement(statementBytes []byte, repoId Id, refId Id) (statement *EvsStatement, vouchNeeded bool, err error) {
-	statement, err = ParseEvsStatement(statementBytes)
+// Checks a moved statement's shape, available signature and unconditional rules before its chain is checked.
+func (self *EvsVerifier) verifyMovedStatement(statementBytes []byte, repoId Id, refId Id) (*EvsStatement, error) {
+	statement, err := ParseEvsStatement(statementBytes)
 	var unsupported error
 	if errors.Is(err, ErrEvsFormatUnsupported) {
 		unsupported = err
 		statement, err = ParseEvsStatementFormat2(statementBytes)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	push := statement.Push
 	if !bytes.Equal(push.GetRepoId(), repoId.Bytes()) || !bytes.Equal(push.GetRefId(), refId.Bytes()) {
-		return nil, false, fmt.Errorf("%w: a statement of another repo or ref", ErrEvsStatementRefused)
+		return nil, fmt.Errorf("%w: a statement of another repo or ref", ErrEvsStatementRefused)
 	}
 	newest, err := self.config()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	signerId, err := IdFromBytes(push.GetSignerSidecarId())
 	if err != nil {
-		return nil, false, fmt.Errorf("%w: its signer", ErrEvsStatementRefused)
+		return nil, fmt.Errorf("%w: its signer", ErrEvsStatementRefused)
 	}
 	if identityKey := newest.IdentityKey(signerId); 0 < len(identityKey) {
 		if err := statement.Verify(identityKey); err != nil {
-			return nil, false, fmt.Errorf("%w: its signature: %w", ErrEvsStatementRefused, err)
+			return nil, fmt.Errorf("%w: its signature: %w", ErrEvsStatementRefused, err)
 		}
-	} else {
-		// a signer this store does not admit: the EvsMoved's signer vouches for the bytes its chain holds
-		vouchNeeded = true
 	}
 	if unsupported != nil && self.client.format2Reader() == nil {
-		return nil, false, unsupported
+		return nil, unsupported
 	}
 	if err := evsCheckRefRulesUnjudged(newest, statement, evsChangesWalk(statement.Changes), nil, repoId, refId, signerId); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return statement, vouchNeeded, nil
+	statement.movedUnjudged = true
+	return statement, nil
 }
 
-// The verification of the statement at version inside a walk: the boundary row's at or below the ref's EvsMoved, where
-// vouchNeeded leaves its proof to the walk's chain, and VerifyStatement's above it or with none.
-func (self *EvsVerifier) verifyWalked(ctx context.Context, statementBytes []byte, repoId Id, refId Id, version uint64, boundary *EvsMovedBoundary) (statement *EvsStatement, vouchNeeded bool, err error) {
+// Checks a statement inside a walk. An EvsMoved takes authorization from the chain proof at or below its boundary.
+func (self *EvsVerifier) verifyWalked(ctx context.Context, statementBytes []byte, repoId Id, refId Id, version uint64, boundary *EvsMovedBoundary) (*EvsStatement, error) {
 	if boundary != nil && version <= boundary.Version {
 		return self.verifyMovedStatement(statementBytes, repoId, refId)
 	}
-	statement, err = self.VerifyStatement(ctx, statementBytes, repoId, refId)
-	return statement, false, err
+	return self.VerifyStatement(ctx, statementBytes, repoId, refId)
 }
 
-// The verification of the statement evs names at version, checked alone with no chain around it, a gap's window or a
-// version below the walk: verifyWalked's, and for one whose signer this store does not admit the proof that its
-// bytes are the boundary's history's at that version (vouchMovedStatement).
+// Checks a standalone statement, proving any moved version's membership in the boundary's chain.
 func (self *EvsVerifier) verifyAlone(ctx context.Context, statementBytes []byte, repoId Id, refId Id, version uint64) (*EvsStatement, error) {
 	boundary := self.client.MovedBoundary(repoId, refId)
-	statement, vouchNeeded, err := self.verifyWalked(ctx, statementBytes, repoId, refId, version, boundary)
-	if err != nil || !vouchNeeded {
+	statement, err := self.verifyWalked(ctx, statementBytes, repoId, refId, version, boundary)
+	if err != nil || boundary == nil || boundary.Version < version {
 		return statement, err
 	}
 	if err := self.vouchMovedStatement(ctx, boundary, version, statement.Sha256); err != nil {
@@ -277,7 +268,7 @@ func (self *EvsVerifier) vouchMovedStatement(ctx context.Context, boundary *EvsM
 	}
 	if !held {
 		self.client.alarm(boundary.RepoId, boundary.RefId, SidecarEvsAlarmTamper, "", nil)
-		return fmt.Errorf("%w: a statement at version %d its EvsMoved's history does not hold, by a signer this store does not admit", ErrEvsStatementRefused, version)
+		return fmt.Errorf("%w: a statement at version %d its EvsMoved's history does not hold", ErrEvsStatementRefused, version)
 	}
 	return nil
 }
@@ -354,17 +345,4 @@ func evsCheckWalkRulesMoved(walked []*EvsVerifiedStatement, fromVersion uint64, 
 		}
 	}
 	return nil
-}
-
-// Whether a verified statement's payload is held to the refs table's rules no right excuses alone, with no state at
-// its pin: one of a merged ref based below its boundary whose auth pin this store's log does not place, the source
-// store's (pinErr is the log's answer for the pin). Every statement that reaches its payload's rules passed the walk
-// or verifyAlone first, which judged one above the boundary at a pin this log places, so only one at or below it is
-// left unjudged here.
-func (self *EvsVerifier) movedPayloadUnjudged(repoId Id, refId Id, push *protocol.EvsPush, pinErr error) bool {
-	if pinErr == nil {
-		return false
-	}
-	boundary := self.client.MovedBoundary(repoId, refId)
-	return boundary != nil && push.GetBaseVersion() < boundary.Version
 }

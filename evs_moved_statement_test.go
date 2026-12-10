@@ -180,6 +180,26 @@ func TestEvsMovedBoundaryOffTheChainBreaksTheWalk(t *testing.T) {
 	}
 }
 
+func TestEvsMovedKnownSignerStillNeedsChainProof(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("first")})
+	world.push(&evsTestChange{path: "b.txt", content: []byte("second")})
+	admin := evsMovedTestAdmin(world)
+	reader := world.reader(t, evsTestId("reader"))
+	evsMovedTestAccept(t, world, admin, reader, 2)
+	verify := reader.client.verifier
+	if _, err := verify.verifyAlone(t.Context(), world.commits[0].statement, world.repoId, world.refId, 1); err != nil {
+		t.Fatalf("the statement at its signed boundary's version: %v", err)
+	}
+	if _, err := verify.verifyAlone(t.Context(), world.commits[1].statement, world.repoId, world.refId, 1); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a valid signature for a different statement at version 1: %v", err)
+	}
+	wrongChain := sha256.Sum256([]byte("unrelated chain"))
+	if _, err := verify.Walk(t.Context(), world.repoId, world.refId, 0, wrongChain, 1); !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("a partial walk that cannot reach the moved boundary: %v", err)
+	}
+}
+
 // The source's writer leaves this store's rows: what a merged history's signer is to the destination.
 func evsMovedTestUnadmit(world *evsTestWorld) {
 	world.config.stateLock.Lock()
@@ -424,7 +444,11 @@ func TestEvsMovedPayloadIsHeldToTheUnjudgedRules(t *testing.T) {
 		t.Fatalf("a payload pinned off this log with no boundary: %v", err)
 	}
 	evsMovedTestAccept(t, world, admin, reader, 2)
-	if err := reader.client.verifier.VerifyPayloadRefRules(statement, world.repoId, world.refId, statement.Changes, nil); err != nil {
+	verified, err := reader.client.verifier.verifyAlone(t.Context(), statement.Bytes, world.repoId, world.refId, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.client.verifier.VerifyPayloadRefRules(verified, world.repoId, world.refId, verified.Changes, nil); err != nil {
 		t.Fatalf("a moved statement's payload: %v", err)
 	}
 }

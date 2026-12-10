@@ -505,12 +505,14 @@ func (self *EvsVerifier) verifyPayloadRefRulesWalked(statement *EvsStatement, re
 	if err != nil {
 		return err
 	}
-	state, err := newest.At(push.GetAuth())
-	// a pin before the retained window, or one in the source store's log of a merged ref's history at or below its
-	// EvsMoved, which this store never judges (storage_migrate_boundary.go)
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained) || self.movedPayloadUnjudged(repoId, refId, push, err)
-	if err != nil && !unjudged {
-		return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	var state GkmAuthView
+	unjudged := statement.movedUnjudged
+	if !unjudged {
+		state, err = newest.At(push.GetAuth())
+		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
+		if err != nil && !unjudged {
+			return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+		}
 	}
 	signerId, err := IdFromBytes(push.GetSignerSidecarId())
 	if err != nil {
@@ -963,10 +965,8 @@ func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVers
 	walked := []*EvsVerifiedStatement{}
 	chain := fromChain
 	expected := fromVersion + 1
-	// a merged ref's history at or below its verified EvsMoved (storage_migrate_boundary.go): vouchNeeded once a
-	// statement there is by a signer this store does not admit, which only the chain to the EvsMoved's C_v vouches for
+	// Every moved statement is held to the chain that reaches the EvsMoved's C_v.
 	boundary := self.client.MovedBoundary(repoId, refId)
-	vouchNeeded := false
 	for _, read := range statements {
 		if read.GetVersion() < expected {
 			// one the caller already held, as a page overlapping the window gives
@@ -975,8 +975,7 @@ func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVers
 		if read.GetVersion() != expected || throughVersion < read.GetVersion() {
 			return nil, fmt.Errorf("%w: a statement at version %d where %d was due", ErrEvsChainBroken, read.GetVersion(), expected)
 		}
-		statement, unsigned, err := self.verifyWalked(ctx, read.GetStatement(), repoId, refId, expected, boundary)
-		vouchNeeded = vouchNeeded || unsigned
+		statement, err := self.verifyWalked(ctx, read.GetStatement(), repoId, refId, expected, boundary)
 		if err != nil {
 			// a format-2 construct, no config, and a pin this device's state is still behind once the wait ends prove
 			// nothing against the signer: only a failed signature, shape or rule alarms, a signer no retained row admits
@@ -1001,9 +1000,8 @@ func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVers
 	if expected <= throughVersion {
 		return nil, fmt.Errorf("%w: the statements stop at version %d, short of %d", ErrEvsChainBroken, expected-1, throughVersion)
 	}
-	if vouchNeeded && throughVersion < boundary.Version {
-		// the walk stops below the boundary, so its own chain proved nothing of the EvsMoved's: the log on from its end
-		// does, or the unsigned statements are no one's
+	if boundary != nil && len(walked) != 0 && throughVersion < boundary.Version {
+		// Fold the remainder of the log to connect this partial walk to the signed boundary.
 		if err := self.vouchMovedChain(ctx, boundary, throughVersion, chain); err != nil {
 			return nil, err
 		}
