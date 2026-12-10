@@ -271,6 +271,9 @@ type BridgeComponent struct {
 	shareTables *BridgeShareTableView
 	// The Community reach worker and cache, when the daemon provides island pairing.
 	paired *bridgeComponentPaired
+	// The reach revision whose fence the run goroutine installed in the device role.
+	pairedFenceRevision uint64
+	pairedFenceHeld     bool
 
 	stateLock sync.Mutex
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
@@ -406,6 +409,9 @@ func (self *BridgeComponent) SetDeviceRole(sink BridgeStateSink) error {
 	if sink == nil {
 		return errors.New("bridge component: no device role")
 	}
+	if _, ok := sink.(bridgePairedReachSink); self.paired != nil && !ok {
+		return errors.New("bridge component: the device role cannot limit unverified paired reach")
+	}
 	var startErr error
 	err := self.onRun(func() {
 		// the role's compile is wanted from before Status shows the role set or the role shows its anchor
@@ -429,6 +435,7 @@ func (self *BridgeComponent) SetDeviceRole(sink BridgeStateSink) error {
 			return
 		}
 		self.revokedThrough = sink.Decision().StatePin.GetVersion()
+		self.holdPairedReach(sink)
 		self.anchor(sink)
 		self.followReach(sink)
 		self.wantCompileAt(setAt)
@@ -484,9 +491,9 @@ func (self *BridgeComponent) onRun(work func()) error {
 	}
 }
 
-// Starts one client generation's part (12.2.5's gate): the NAT with the hook, then on a goroutine of the generation's
-// the catch-up and only then the provider. Returns at once; everything it starts ends with env.Ctx. With no device
-// role yet nothing is served, the closed direction, until SetDeviceRole.
+// Starts one client generation's part (12.2.5's gate). The device role holds prior paired reach before the new
+// generation starts. The NAT takes the hook, then the generation catches up asynchronously before serving.
+// Everything Attach starts ends with env.Ctx. A generation without a device role waits for SetDeviceRole.
 func (self *BridgeComponent) Attach(env *SidecarEnv) error {
 	var sink BridgeStateSink
 	func() {
@@ -502,12 +509,15 @@ func (self *BridgeComponent) Attach(env *SidecarEnv) error {
 			self.store = env.Store
 		}
 	}()
+	if self.paired != nil {
+		self.paired.invalidate(self.clock.Now())
+		if err := self.onRun(func() { self.holdPairedReach(self.currentSink()) }); err != nil {
+			return err
+		}
+	}
 	// the generation's dispatcher provides FriendsAndFamily while a share this host serves stands (bridge_share.go)
 	self.shareMode.attach(env.Ctx, env.Subprotocol)
 	self.loadBindings(env)
-	if self.paired != nil {
-		self.paired.refresh()
-	}
 	if self.args.OnAttach != nil {
 		self.args.OnAttach(env)
 	}
@@ -753,6 +763,7 @@ func (self *BridgeComponent) run() {
 			work()
 		case <-tipChanged:
 		case at := <-pairedChanged:
+			self.holdPairedReach(self.currentSink())
 			self.wantCompileAt(at)
 		case <-compileAt:
 		}
@@ -958,6 +969,7 @@ func (self *BridgeComponent) compileNow() {
 		}
 	}
 	sink := self.currentSink()
+	pairedRevision := self.holdPairedReach(sink)
 	log := self.args.Config.Log()
 	identity := self.identity()
 	if sink == nil || log == nil || identity == nil || self.args.Heads == nil {
@@ -1015,6 +1027,11 @@ func (self *BridgeComponent) compileNow() {
 		if err != nil {
 			return err
 		}
+		if self.paired != nil && pairedRevision != self.paired.revision() {
+			self.holdPairedReach(sink)
+			self.wantCompileAt(outcomeAt)
+			return nil
+		}
 		run := &BridgeStateLog{OpenRows: self.openRows()}
 		for _, read := range self.args.Config.BridgeEntries(base.GetVersion(), state.Pin().GetVersion()) {
 			run.Entries = append(run.Entries, read.EntryBytes)
@@ -1023,9 +1040,30 @@ func (self *BridgeComponent) compileNow() {
 		if setErr != nil {
 			// the posture drops a state below the one in force whole, and refuses one it cannot verify
 			self.log.Warningf("[bridge]%s the device role refused the state at %d: %v", self.args.NetworkId, state.Pin().GetVersion(), setErr)
-		} else if self.args.ServedRoutes != nil && proto.Equal(sink.Decision().StatePin, compiled.State.GetAuth()) {
-			// the routes of the state the device role holds in force: one it dropped, below the state it keeps, or
-			// refused leaves the engine on the routes of the state it keeps
+		}
+		accepted := setErr == nil && proto.Equal(sink.Decision().StatePin, compiled.State.GetAuth())
+		if self.paired != nil {
+			current := pairedRevision == self.paired.revision()
+			if accepted {
+				current = self.paired.installed(pairedRevision)
+			}
+			if !current {
+				self.holdPairedReach(sink)
+				self.wantCompileAt(outcomeAt)
+				return nil
+			}
+			if accepted && self.pairedFenceHeld {
+				sink.(bridgePairedReachSink).SetLocalReachRefusals(nil, false)
+				self.pairedFenceHeld = false
+			}
+			if !accepted && self.pairedFenceHeld {
+				if setErr != nil {
+					return setErr
+				}
+				return fmt.Errorf("%w: the role did not take the paired reach compile", ErrBridgeCompileRefused)
+			}
+		}
+		if accepted && self.args.ServedRoutes != nil {
 			self.args.ServedRoutes(compiled.ServedRoutes)
 		}
 		self.block, self.blockRecord = compiled.Block, compiled.BlockRecord
@@ -1035,7 +1073,7 @@ func (self *BridgeComponent) compileNow() {
 			self.compiled = compiled
 			self.compileCount += 1
 		}()
-		if setErr == nil && proto.Equal(sink.Decision().StatePin, compiled.State.GetAuth()) {
+		if accepted {
 			// FriendsAndFamily while a share the state in force serves stands (bridge_share.go): a state the role
 			// dropped or refused leaves the hold on the state it keeps
 			self.shareMode.serve(compiled.State)

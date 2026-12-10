@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 
@@ -107,6 +108,20 @@ func (self *Bridge) SetState(state *bridge.BridgeState, log *PostureLog) error {
 	return self.apply(func() (PostureDecision, bool, error) {
 		decision, err := self.posture.SetState(state, log)
 		return decision, false, err
+	})
+}
+
+// SetLocalReachRefusals narrows the live router and hook while the daemon revalidates island reach. If the installed
+// state's admission rows are unavailable, the bridge waits in pending. These limits are independent of the posture log.
+func (self *Bridge) SetLocalReachRefusals(sidecars []connect.Id, pending bool) {
+	refusals := make([]PostureOverlayEntry, 0, len(sidecars))
+	for _, sidecarId := range sidecars {
+		refusals = append(refusals, PostureOverlayEntry{Kind: PostureOverlaySidecarRevoke, Id: sidecarId.Bytes()})
+	}
+	self.apply(func() (PostureDecision, bool, error) {
+		changed := self.localReachPending != pending || !slices.EqualFunc(self.localReachRefusals, refusals, postureOverlayEntryEqual)
+		self.localReachPending, self.localReachRefusals, self.localReachChanged = pending, refusals, changed
+		return self.posture.Decision(), changed, nil
 	})
 }
 
@@ -236,6 +251,11 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 	self.revocations = slices.DeleteFunc(self.revocations, func(entry PostureOverlayEntry) bool {
 		return decision.State == PostureLegacy || entry.N <= statePinN
 	})
+	overlay := slices.Concat(decision.Overlay, self.revocations, self.localReachRefusals)
+	effectiveState := decision.State
+	if effectiveState.Enforcing() && self.localReachPending {
+		effectiveState = PosturePending
+	}
 	changed := force || revocationCount != len(self.revocations) || decision.State != previous.State ||
 		decision.BridgeState != previous.BridgeState ||
 		!slices.EqualFunc(decision.Overlay, previous.Overlay, postureOverlayEntryEqual) ||
@@ -246,10 +266,10 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 	if changed {
 		previousState := self.policy.state.Load()
 		self.policy.Publish(&BridgePolicyInput{
-			State:       decision.State,
+			State:       effectiveState,
 			BridgeState: decision.BridgeState,
 			Rules:       rules,
-			Overlay:     slices.Concat(decision.Overlay, self.revocations),
+			Overlay:     overlay,
 			NetworkId:   decision.NetworkId,
 			SidecarId:   decision.SidecarId,
 			// nil while unknown, which rule 0 reads as every address
@@ -264,10 +284,10 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 	// the sender: links sign as the posture's identity, and Route reads the rules in force with the same narrowing
 	self.links.SetIdentity(decision.NetworkId, decision.SidecarId)
 	var routeRules *bridge.BridgeRules
-	if decision.State.Enforcing() {
+	if effectiveState.Enforcing() {
 		routeRules = bridgeRouteRulesFor(rules, self.settings)
 	}
-	routeState, routeFindings, routeNext := self.buildRouteWithLock(routeRules, slices.Concat(decision.Overlay, self.revocations), now)
+	routeState, routeFindings, routeNext := self.buildRouteWithLock(routeRules, overlay, now)
 	var previousRoutes []netip.Prefix
 	if previousRouteState := self.routeState.Load(); previousRouteState != nil {
 		previousRoutes = previousRouteState.routes
@@ -282,19 +302,21 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 	routesChanged := !slices.Equal(previousRoutes, routes)
 	// §12.9's names, versioned with the rules: a new zone for each state in force, none outside enforcing
 	zoneChanged := false
-	if decision.BridgeState != previous.BridgeState || decision.State != previous.State {
+	if self.localReachChanged || decision.BridgeState != previous.BridgeState || decision.State != previous.State {
 		var zone *BridgeZone
-		if decision.State.Enforcing() && decision.BridgeState != nil {
+		if effectiveState.Enforcing() && decision.BridgeState != nil {
 			blocks := []netip.Prefix{}
 			for _, prefix := range []*bridge.BridgeIpv4Prefix{rules.GetBlock(), rules.GetPreviousBlock()} {
 				if block, ok := bridgeRulePrefix(prefix); ok {
 					blocks = append(blocks, block)
 				}
 			}
-			zone = NewBridgeZone(decision.BridgeState.GetNames(), decision.BridgeState.GetNameZones(), self.settings).withBlocks(blocks)
+			names := self.namesWithLocalReach(decision.BridgeState.GetNames(), rules)
+			zone = NewBridgeZone(names, decision.BridgeState.GetNameZones(), self.settings).withBlocks(blocks)
 		}
 		zoneChanged = self.zone.Swap(zone) != zone
 	}
+	self.localReachChanged = false
 	next := times.next
 	if !routeNext.IsZero() && (next.IsZero() || routeNext.Before(next)) {
 		next = routeNext
@@ -317,6 +339,26 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 	testHookBarrier("bridge.adopt.after", "")
 	self.deadline.Set(next)
 	return closeTags, changed || routesChanged || zoneChanged
+}
+
+// Removes names pointing to a /32 whose links are all locally refused.
+func (self *Bridge) namesWithLocalReach(names map[string]uint32, rules *bridge.BridgeRules) map[string]uint32 {
+	if len(self.localReachRefusals) == 0 || len(names) == 0 {
+		return names
+	}
+	refusals := newBridgePolicyOverlay(self.localReachRefusals)
+	denied := map[uint32]bool{}
+	for _, entry := range rules.GetEntries() {
+		if entry.GetPrefix().GetLength() == 32 && len(entry.GetLinks()) != 0 &&
+			!slices.ContainsFunc(entry.GetLinks(), func(link *bridge.BridgeRuleLink) bool {
+				return !refusals.narrows(link.GetTargetSidecarId(), link.GetTargetMemberId())
+			}) {
+			denied[entry.GetPrefix().GetAddress()] = true
+		}
+	}
+	kept := maps.Clone(names)
+	maps.DeleteFunc(kept, func(_ string, address uint32) bool { return denied[address] })
+	return kept
 }
 
 // What the bridge enforces: the posture's decision it last adopted, a copy whose BridgeState and pins the caller must

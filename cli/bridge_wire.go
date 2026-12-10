@@ -78,6 +78,15 @@ func (self *urBridgeSink) SetState(state *bridge.BridgeState, log *sidecar.Bridg
 	return self.bridge.SetState(state, urPostureLog(log))
 }
 
+// Narrows the device's installed bridge while a new generation verifies its paired reach.
+func (self *urBridgeSink) SetLocalReachRefusals(sidecars []sidecar.Id, pending bool) {
+	ids := make([]connect.Id, 0, len(sidecars))
+	for _, sidecarId := range sidecars {
+		ids = append(ids, connect.Id(sidecarId))
+	}
+	self.bridge.SetLocalReachRefusals(ids, pending)
+}
+
 func (self *urBridgeSink) ApplyDeltas(log *sidecar.BridgeStateLog) error {
 	return self.bridge.ApplyDeltas(urPostureLog(log))
 }

@@ -101,7 +101,7 @@ func (self *bridgeCompiler) reachPass() {
 		if !standing {
 			continue
 		}
-		if self.local.Community && configRowPaired(row) && slices.Contains(self.local.RefusedPairedPeers, sidecarId) {
+		if configRowPaired(row) && slices.Contains(self.local.RefusedPairedPeers, sidecarId) {
 			continue
 		}
 		if sidecarState := self.acl.sidecarState(sidecarId); sidecarState == nil || sidecarState.hardDeny(self.t) != 0 {
@@ -227,7 +227,7 @@ func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 	}
 	routes := []AclServedRoute{}
 	for _, rule := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
-		if rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET {
+		if rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET || configRowPaired(self.state.SidecarRow(rule.Owner)) {
 			continue
 		}
 		if inForce, _, _ := self.ruleInForce(rule); !inForce {
@@ -290,8 +290,7 @@ func (self *bridgeCompiler) build() *bridge.BridgeRules {
 // wait, for one with none. A live forwarding Delegation that names a host client links to that client and pins the
 // client key the Delegation names, which the target's identity key signed (§17.9's target row; DESIGN-DETAILS 4.7): an
 // app host's link holds every contract to that key and never to a fetched binding's, which names the sidecar's own
-// client. A Delegation that names a host client without a 32-byte key of its own pins nothing a link can check, so the
-// target gets no link, and no binding stands in for it.
+// client. An app host's delegated client needs its own 32-byte key. Paired reach always uses the peer's own binding.
 func (self *bridgeCompiler) link(target Id) *bridge.BridgeRuleLink {
 	identityKey := self.state.IdentityKey(target)
 	row := self.state.SidecarRow(target)
@@ -306,7 +305,7 @@ func (self *bridgeCompiler) link(target Id) *bridge.BridgeRuleLink {
 	if memberId := bridgeCompileMember(row); memberId != (Id{}) {
 		link.TargetMemberId = memberId.Bytes()
 	}
-	if forwarding := self.state.ForwardingDelegation(target); forwarding != nil && len(forwarding.GetHostClientId()) == len(Id{}) {
+	if forwarding := self.state.ForwardingDelegation(target); !configRowPaired(row) && forwarding != nil && len(forwarding.GetHostClientId()) == len(Id{}) {
 		hostClientKey := forwarding.GetHostClientPublicKey()
 		if len(hostClientKey) != ed25519.PublicKeySize || bytes.Equal(hostClientKey, identityKey) {
 			return nil
@@ -397,7 +396,8 @@ func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 // One route's entries, when it is a subnet route in force that S may use: a link on each of its prefixes, or on its
 // exposed prefix in each block, added to the entry of that identical prefix.
 func (self *bridgeCompiler) routeEntries(rule *BridgeLedgerRule, find func(prefix bridgePrefix) *bridgeCompileEntry, add func(entry *bridgeCompileEntry)) {
-	if rule.Owner == self.self || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET {
+	if rule.Owner == self.self || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET ||
+		configRowPaired(self.state.SidecarRow(rule.Owner)) {
 		return
 	}
 	inForce, since, until := self.ruleInForce(rule)
@@ -1054,6 +1054,9 @@ func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 
 // The id of the lowest exit route in force an exit advertises, nil for none.
 func (self *bridgeCompiler) exitRuleId(exitId Id) []byte {
+	if configRowPaired(self.state.SidecarRow(exitId)) {
+		return nil
+	}
 	for _, rule := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
 		if rule.Owner != exitId || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_EXIT {
 			continue

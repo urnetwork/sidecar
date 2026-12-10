@@ -15,10 +15,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/connect/protocol"
@@ -48,6 +51,47 @@ func routeTestFixture() *sidecartest.BridgeRulesFixture {
 			{Prefix: "192.0.2.0/24", Links: []sidecartest.BridgeRulesFixtureLink{{Target: 7, Route: 1}}},
 		},
 	}
+}
+
+// A local reach refusal narrows the actual restored router even when its next state fails to install. Unrestricted
+// target routes keep working, and a new state cannot lift the refusal by itself.
+func TestBridgePairedLocalReachRefusalHoldsRestoredRules(t *testing.T) {
+	fixture := routeTestFixture()
+	fixture.Entries = append(fixture.Entries,
+		sidecartest.BridgeRulesFixtureEntry{Prefix: "198.51.100.0/24", Links: []sidecartest.BridgeRulesFixtureLink{{Target: 4, Route: 2}}})
+	test := newRouteTest(t, fixture, nil)
+	peer := connect.Id(sidecartest.BridgeFixtureSidecarId(4))
+	sibling := connect.Id(sidecartest.BridgeFixtureSidecarId(7))
+	peerPrefixes := []netip.Addr{netip.MustParseAddr("100.80.1.4"), netip.MustParseAddr("198.51.100.23")}
+	ordinary := netip.MustParseAddr("192.0.2.23")
+	check := func(wantPeer, wantSibling []connect.Id) {
+		t.Helper()
+		for _, address := range peerPrefixes {
+			if got := test.bridge.RouteTargets(address); !slices.Equal(got, wantPeer) {
+				t.Fatalf("%s targets %v, want %v", address, got, wantPeer)
+			}
+		}
+		if got := test.bridge.RouteTargets(ordinary); !slices.Equal(got, wantSibling) {
+			t.Fatalf("%s targets %v, want %v", ordinary, got, wantSibling)
+		}
+	}
+	check([]connect.Id{peer}, []connect.Id{sibling})
+	test.bridge.SetLocalReachRefusals([]connect.Id{peer}, false)
+	installed := test.bridge.Decision().BridgeState
+	bad := proto.CloneOf(installed)
+	bad.HasDocument = !installed.HasDocument
+	if err := test.bridge.SetState(bad, nil); err == nil || test.bridge.Decision().BridgeState != installed {
+		t.Fatalf("the test's damaged state was not refused: %v", err)
+	}
+	check(nil, []connect.Id{sibling})
+	if err := test.bridge.SetState(proto.CloneOf(installed), nil); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, []connect.Id{sibling})
+	test.bridge.SetLocalReachRefusals(nil, true)
+	check(nil, nil)
+	test.bridge.SetLocalReachRefusals(nil, false)
+	check([]connect.Id{peer}, []connect.Id{sibling})
 }
 
 // A bridge enforcing fixture's rules, as the route tests drive it.

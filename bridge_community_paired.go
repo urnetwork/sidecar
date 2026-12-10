@@ -155,9 +155,11 @@ type bridgePairedCandidate struct {
 	admittedAt uint64
 }
 
-// The island as ledger holds it at blocks, for networkId: its addresses, live and tombstones, and the subnet routes it
-// holds, a withdrawn one while it drains, a pending one, whose body is not open, making every paired prefix wait.
-func newBridgePairedIsland(networkId Id, blocks []bridgePrefix, ledger *BridgeLedger, routeMaxCount int) *bridgePairedIsland {
+// The island's verified address holders and effective local subnets. A pending local body makes each paired prefix
+// wait until its range can be checked.
+func newBridgePairedIsland(state *ConfigState, blocks []bridgePrefix, ledger *BridgeLedger, routeMaxCount int,
+	ruleInForce func(*BridgeLedgerRule) (bool, int64, int64)) *bridgePairedIsland {
+	networkId := state.NetworkId()
 	derived, _ := bridgePrefixOf(CommunityBridgeBlock(networkId))
 	island := &bridgePairedIsland{
 		networkId:     networkId,
@@ -184,12 +186,15 @@ func newBridgePairedIsland(networkId Id, blocks []bridgePrefix, ledger *BridgeLe
 	slices.SortFunc(island.holders, byHostBits)
 	for _, rule := range ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
 		switch {
+		case configRowPaired(state.SidecarRow(rule.Owner)):
+			continue
 		case rule.Pending:
 			island.waiting = true
 			continue
-		case rule.Void || rule.Route == nil || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET:
+		case rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET:
 			continue
-		case rule.Withdrawn != nil && rule.Withdrawn.Mode != bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN:
+		}
+		if inForce, _, _ := ruleInForce(rule); !inForce {
 			continue
 		}
 		for _, wirePrefix := range rule.Route.GetPrefixes() {
@@ -455,12 +460,9 @@ var bridgePairedDropAlarms = []struct {
 	{reason: SidecarBridgeAlarmBlockConflict, drop: BridgePairedDropEarlier, detail: "%d of a paired device's routes are an earlier pairing's: dropped, the earlier kept"},
 }
 
-// Step 2's paired devices on Community. The check reads the island's signed claims before the compiler projects the
-// paired peers' checked addresses into routes and names.
+// Projects paired addresses and routes. A bit-5 claim is never a route on its own, even when the tier is unknown. On
+// Community the check reads the island's signed claims before projecting the peer's checked address.
 func (self *bridgeCompiler) pairedPass() {
-	if !self.local.Community {
-		return
-	}
 	var claims []Id
 	for _, reach := range self.reach {
 		if configRowPaired(reach.row) && self.ledger.Address(reach.sidecarId) != nil {
@@ -468,7 +470,7 @@ func (self *bridgeCompiler) pairedPass() {
 		}
 	}
 	var addresses []*BridgeLedgerAddress
-	if len(self.local.PairedPeers) != 0 && !self.selfDenied {
+	if self.local.Community && len(self.local.PairedPeers) != 0 && !self.selfDenied {
 		addresses = self.checkPairedReach()
 	}
 	if len(claims) != 0 || len(addresses) != 0 {
@@ -490,7 +492,7 @@ func (self *bridgeCompiler) checkPairedReach() []*BridgeLedgerAddress {
 	if len(candidates) == 0 {
 		return nil
 	}
-	island := newBridgePairedIsland(self.state.NetworkId(), self.blocks, self.ledger, self.settings.PairedRouteMaxCount)
+	island := newBridgePairedIsland(self.state, self.blocks, self.ledger, self.settings.PairedRouteMaxCount, self.ruleInForce)
 	if 0 < len(self.blocks) && !island.routable {
 		self.alarm(SidecarBridgeAlarmBlockConflict, 0, Id{}, "the island's block is not the network's derived one: no paired device is routed")
 	}
