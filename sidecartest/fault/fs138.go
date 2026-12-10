@@ -21,9 +21,11 @@
 // in evs's key families and gkm's recovery family; that the sealed bytes open with the keys a recovery code recovers is
 // §10.8's (FS-89's), not this row's. The restore is the import's own whole move (StorageImportOffer.RestoreInto),
 // outside the migration engine's records, so the bar and the wizard (FS-132), a merge's clashes (FS-133) and
-// Storage().Export and Import through a Sidecar are not driven here; the network store's case is M5's. FI-31 and
-// FI-33's oracles are not bound (FS-128's reading), so the schedule checks its own invariant after every step: the
-// finished export stays as it was written. Exhaustive schedules are the review phase's.
+// Storage().Export and Import through a Sidecar are not driven here; the network store's case is M5's. FI-31's oracle
+// judges the Net's own store on the local backend (the evs world's holder; fi31.go) and FI-33's the migration engine's
+// records through its witness (fi33.go); this world's store is a service over a FakeFs of its own, which FI-31 does not
+// read, and its restore writes no migration record, so the schedule names neither (FS-128's reading) and checks its own
+// invariant after every step: the finished export stays as it was written. Exhaustive schedules are the review phase's.
 
 package fault
 
