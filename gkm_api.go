@@ -502,6 +502,8 @@ type gkmCall struct {
 	scopes gkmCallScopes
 	// The body: a message's bytes, a Signed's, or none.
 	body []byte
+	// A reopenable snapshot object for a whole-store migration.
+	rawBody *evsRawBody
 	// Whether a 429 or 503 goes again (reads only).
 	retry bool
 }
@@ -673,13 +675,35 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 	if err != nil {
 		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: a request that does not build", call.route)
 	}
-	if call.body != nil {
+	var raw *evsRawAttempt
+	if call.rawBody != nil && call.rawBody.byteCount == 0 {
+		request.Body = http.NoBody
+		request.GetBody = func() (io.ReadCloser, error) { return http.NoBody, nil }
+		request.Header.Set("Content-Type", gkmHttpContentType)
+	} else if call.rawBody != nil {
+		raw = &evsRawAttempt{body: call.rawBody}
+		defer raw.close()
+		reader, err := raw.open()
+		if err != nil {
+			return 0, nil, grantedScopes, fmt.Errorf("gkm %s: opening the migration object: %w", call.route, err)
+		}
+		request.Body, request.ContentLength, request.GetBody = reader, call.rawBody.byteCount, raw.open
+		request.Header.Set("Content-Type", gkmHttpContentType)
+	} else if call.body != nil {
 		request.Header.Set("Content-Type", gkmHttpContentType)
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	response, err := endpoint.transport.RoundTrip(request)
+	if raw != nil {
+		if failure := raw.failed(); failure != nil {
+			if response != nil {
+				response.Body.Close()
+			}
+			return 0, nil, grantedScopes, fmt.Errorf("gkm %s: reading the migration object: %w", call.route, failure)
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, nil, grantedScopes, ctx.Err()
@@ -703,6 +727,24 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 		return response.StatusCode, body, grantedScopes, nil
 	}
 	return 0, nil, grantedScopes, gkmErrorOfAnswer(call.route, response.StatusCode, response.Header, body)
+}
+
+// Streams a single GKM object from a held source snapshot into an arriving repo.
+func (self *GkmApi) uploadMigrationObject(ctx context.Context, migrationId Id, repoId Id, key string, byteCount int64, digest []byte, open func() (io.ReadCloser, error)) error {
+	if migrationId == (Id{}) || byteCount < 0 || len(digest) != gkmDigestByteCount || open == nil {
+		return fmt.Errorf("%w: an invalid migration object", ErrGkmMalformed)
+	}
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleAdmin)
+	if err != nil {
+		return err
+	}
+	query := url.Values{"migration": {gkmUrlId(migrationId)}, "stream_key": {key}, "sha256": {hex.EncodeToString(digest)}}
+	_, _, err = self.do(ctx, &gkmCall{
+		route: "POST /gkm/repos/{repo_id}/migrate", method: http.MethodPost,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/migrate?" + query.Encode(), scopes: scopes,
+		rawBody: &evsRawBody{byteCount: byteCount, open: open},
+	})
+	return err
 }
 
 // Whether an answer of status is the lb's and none of gkm's: a 502 or a 504 (QD-876). gkm answers neither on any

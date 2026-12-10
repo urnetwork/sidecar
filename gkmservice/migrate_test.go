@@ -2,6 +2,8 @@ package gkmservice
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"testing"
@@ -122,6 +124,72 @@ func TestGkmMigrateRefusesARepoNotArriving(t *testing.T) {
 		if world.fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil {
 			t.Errorf("%s: the form was written", state)
 		}
+	}
+}
+
+func TestGkmMigrateStreamsAndChecksTheSnapshotObject(t *testing.T) {
+	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ARRIVING)
+	fixture := world.fixture
+	migrationId := testId("migration of the source")
+	world.setRepoState(protocol.EvsRepoState_EVS_REPO_ARRIVING, migrationId)
+	stream := func(id sidecar.Id, key string, body []byte, digest [sha256.Size]byte, want int) {
+		t.Helper()
+		query := url.Values{
+			"migration":  {sidecar.EvsKeyId(id)},
+			"stream_key": {key},
+			"sha256":     {hex.EncodeToString(digest[:])},
+		}
+		path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/migrate?" + query.Encode()
+		if recorder := fixture.serve(http.MethodPost, path, world.token, body); recorder.Code != want || recorder.Body.Len() != 0 {
+			t.Fatalf("%s: status=%d body length=%d, want %d and no body", key, recorder.Code, recorder.Body.Len(), want)
+		}
+	}
+	form := world.sourceForm()
+	formKey := GkmFormKey(world.repoId, 1)
+	stream(testId("unrelated move"), formKey, form, sha256.Sum256(form), http.StatusForbidden)
+	stream(migrationId, formKey, form, sha256.Sum256(form), http.StatusOK)
+	owner := fixture.marshal(&protocol.GkmGroupOwner{RepoId: world.repoId.Bytes(), NetworkId: sidecar.Id(fixture.networkId).Bytes()})
+	stream(migrationId, GkmGroupOwnerKey(world.groupId), owner, sha256.Sum256(owner), http.StatusOK)
+
+	key := GkmGenerationKey(world.groupId, 1)
+	body := bytes.Repeat([]byte{0x42}, 2*1024*1024)
+	stream(migrationId, key, body, sha256.Sum256([]byte("different body")), http.StatusBadRequest)
+	if fixture.object("meta-2", key) != nil {
+		t.Fatal("a mismatched body wrote an object")
+	}
+	digest := sha256.Sum256(body)
+	stream(migrationId, key, body, digest, http.StatusOK)
+	stream(migrationId, key, body, digest, http.StatusOK)
+	body[0] += 1
+	stream(migrationId, key, body, sha256.Sum256(body), http.StatusConflict)
+	if got := fixture.object("meta-2", key); sha256.Sum256(got) != digest {
+		t.Fatal("a conflicting upload replaced the object")
+	}
+	stream(migrationId, GkmGroupPrefix(world.groupId)+"test-empty", nil, sha256.Sum256(nil), http.StatusOK)
+	if _, err := fixture.cluster("meta-2").Head(fixture.ctx, GkmGroupPrefix(world.groupId)+"test-empty"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (self *gkmMigrateWorld) setRepoState(state protocol.EvsRepoState, migrationId sidecar.Id) {
+	fixture := self.fixture
+	fixture.t.Helper()
+	cluster := fixture.cluster("meta-2")
+	key := GkmEvsRepoKey(self.repoId)
+	info, err := cluster.Head(fixture.ctx, key)
+	if err != nil {
+		fixture.t.Fatal(err)
+	}
+	body := fixture.marshal(&protocol.EvsRepoObject{
+		RepoId:      self.repoId.Bytes(),
+		Kind:        protocol.RepoKind_REPO_KIND_GENERAL,
+		State:       state,
+		Format:      1,
+		NetworkId:   sidecar.Id(fixture.networkId).Bytes(),
+		MigrationId: migrationId.Bytes(),
+	})
+	if _, err := cluster.PutIfMatch(fixture.ctx, key, info.Etag, body, nil); err != nil {
+		fixture.t.Fatal(err)
 	}
 }
 

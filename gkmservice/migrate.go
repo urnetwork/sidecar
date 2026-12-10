@@ -4,6 +4,8 @@
 // while repo/ is arriving (the route's row, gkmRepoStateArriving), and create-once: an object the key already holds
 // with the same bytes answers 200 as the first call did, one holding other bytes 409 with them, which the migration
 // engine reports as a mismatch, the destination's copy untouched.
+// A snapshot copy uses migration, stream_key and sha256, with the object's exact Content-Length. An older server refuses
+// the missing key before reading the body. A streamed retry compares the stored hash without loading the object.
 //
 // The keys it takes, each the repo's own (§10.6's object families), so no call writes another repo's objects:
 //
@@ -26,6 +28,11 @@
 package gkmservice
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 
@@ -37,8 +44,8 @@ import (
 
 // What a migrate call's key names.
 type gkmMigrateKey struct {
-	// a form of the repo
-	form bool
+	// the positive sequence of a form of the repo, or zero for another object
+	formSeq uint64
 	// otherwise the group the object belongs to
 	groupId sidecar.Id
 	// the group's owner marker
@@ -57,7 +64,7 @@ func parseGkmMigrateKey(repoId sidecar.Id, key string) (*gkmMigrateKey, bool) {
 	}
 	if rest, ok := strings.CutPrefix(key, GkmFormPrefix(repoId)); ok {
 		seq, ok := parseGkmKeyNumber(rest)
-		return &gkmMigrateKey{form: true}, ok && 0 < seq
+		return &gkmMigrateKey{formSeq: seq}, ok && 0 < seq
 	}
 	groupPart := ""
 	switch {
@@ -94,13 +101,46 @@ func parseGkmMigrateKey(repoId sidecar.Id, key string) (*gkmMigrateKey, bool) {
 
 // See the file header.
 func (self *GkmEngine) serveMigrate(request *GkmRequest) {
-	key := request.Http.URL.Query().Get("key")
+	query := request.Http.URL.Query()
+	key := query.Get("key")
+	streamed := query.Has("stream_key")
+	var digest []byte
+	if streamed {
+		var err error
+		digest, err = hex.DecodeString(query.Get("sha256"))
+		migrationId, idErr := parseGkmHexId(query.Get("migration"))
+		byteCount := request.Http.ContentLength
+		if query.Has("key") || idErr != nil || migrationId == (sidecar.Id{}) ||
+			err != nil || len(digest) != sha256.Size || byteCount < 0 ||
+			min(self.settings.ObjectMaxByteCount, self.settings.RequestBodyMaxByteCount) < byteCount {
+			request.BadRequest()
+			return
+		}
+		repo, err := self.repos.read(request.Ctx, request.Cluster, request.RepoId)
+		if err != nil {
+			request.Unavailable()
+			return
+		}
+		if !bytes.Equal(repo.GetMigrationId(), migrationId.Bytes()) {
+			request.Forbidden()
+			return
+		}
+		key = query.Get("stream_key")
+	}
 	named, ok := parseGkmMigrateKey(request.RepoId, key)
 	if !ok {
 		request.BadRequest()
 		return
 	}
-	body, ok := request.ReadBody(self.settings.RequestBodyMaxByteCount)
+	if streamed && named.formSeq == 0 && !named.owner {
+		self.serveMigrateStream(request, named, key, digest)
+		return
+	}
+	bodyLimit := self.settings.RequestBodyMaxByteCount
+	if streamed {
+		bodyLimit = min(bodyLimit, self.settings.StatementMaxByteCount, request.Http.ContentLength)
+	}
+	body, ok := request.ReadBody(bodyLimit)
 	if !ok {
 		return
 	}
@@ -108,7 +148,20 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 		request.BadRequest()
 		return
 	}
-	if !named.form && !self.migrateGroupTied(request, named, body) {
+	if streamed {
+		bodySha := sha256.Sum256(body)
+		if int64(len(body)) != request.Http.ContentLength || !bytes.Equal(digest, bodySha[:]) {
+			request.BadRequest()
+			return
+		}
+		if named.formSeq != 0 {
+			if _, err := parseGkmForm(request.RepoId, named.formSeq, body); err != nil {
+				request.BadRequest()
+				return
+			}
+		}
+	}
+	if named.formSeq == 0 && !self.migrateGroupTied(request, named, body, streamed) {
 		return
 	}
 	// the write's own recheck of repo/, as every gkm write's (§10.6's checks row)
@@ -127,6 +180,56 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 		// create-once: other bytes stand there, which the migration's verify reports
 		request.Conflict(winner)
 	default:
+		if named.formSeq != 0 {
+			self.forms.forget(request.RepoId)
+		}
+		request.Reply(nil)
+	}
+}
+
+// Streams a repo's large GKM object into its existing group and checks an existing object without buffering it.
+func (self *GkmEngine) serveMigrateStream(request *GkmRequest, named *gkmMigrateKey, key string, digest []byte) {
+	if !self.migrateGroupTied(request, named, nil, true) || !request.CheckRepoWritable() {
+		return
+	}
+	byteCount := request.Http.ContentLength
+	writeCtx, ok := request.SpendWrites(request.Cluster, "", self.settings.Prices.create(int(byteCount)))
+	if !ok {
+		return
+	}
+	body := io.LimitReader(request.Http.Body, byteCount+1)
+	_, err := request.Cluster.PutStream(writeCtx, key, body, byteCount, digest)
+	var unknown *sidecar.BlobUnknownError
+	switch {
+	case err == nil:
+		request.requestByteCount += byteCount
+		request.Reply(nil)
+		return
+	case errors.Is(err, sidecar.ErrBlobChecksum):
+		request.BadRequest()
+		return
+	case !errors.Is(err, sidecar.ErrBlobPrecondition) && !errors.As(err, &unknown):
+		self.answerStoreError(request, err)
+		return
+	}
+	held, err := request.Cluster.Get(request.Ctx, key)
+	if err != nil {
+		request.Unavailable()
+		return
+	}
+	defer held.Body.Close()
+	if held.ByteCount != byteCount {
+		request.Conflict(nil)
+		return
+	}
+	hash := sha256.New()
+	read, err := io.Copy(hash, io.LimitReader(held.Body, byteCount+1))
+	switch {
+	case err != nil:
+		request.Unavailable()
+	case read != byteCount || !bytes.Equal(hash.Sum(nil), digest):
+		request.Conflict(nil)
+	default:
 		request.Reply(nil)
 	}
 }
@@ -134,7 +237,7 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 // Whether the object's group is the repo's: one of its forms names the group, and the group's owner marker names the
 // repo, the marker's own call by its body. false once it has answered: 403 for a group not yet tied, 400 for a
 // marker that does not parse.
-func (self *GkmEngine) migrateGroupTied(request *GkmRequest, named *gkmMigrateKey, body []byte) bool {
+func (self *GkmEngine) migrateGroupTied(request *GkmRequest, named *gkmMigrateKey, body []byte, streamed bool) bool {
 	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
 	if err != nil {
 		self.answerStoreError(request, err)
@@ -151,7 +254,8 @@ func (self *GkmEngine) migrateGroupTied(request *GkmRequest, named *gkmMigrateKe
 			return false
 		}
 		ownerRepoId, err := sidecar.IdFromBytes(owner.GetRepoId())
-		if err != nil || ownerRepoId != request.RepoId {
+		if err != nil || ownerRepoId != request.RepoId ||
+			streamed && !bytes.Equal(owner.GetNetworkId(), sidecar.Id(request.Principal.NetworkId).Bytes()) {
 			request.Forbidden()
 			return false
 		}
