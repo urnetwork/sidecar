@@ -46,6 +46,9 @@ var nativeHostRelayedMethods = []string{
 	// host refuses them
 	sidecar.DaemonMethodStorageStatus,
 	sidecar.DaemonMethodStorageCache,
+	// the island's pairings and candidates (§5.8's storage.pairings), a plain read; storage.pair and storage.unpair are
+	// the person's acts, so the native host refuses them
+	sidecar.DaemonMethodStoragePairings,
 }
 
 // The relayed methods whose call waits on the daemon for an event rather than runs to an answer: the stream's end
