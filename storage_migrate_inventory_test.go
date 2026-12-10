@@ -23,13 +23,13 @@ func TestStorageMigrateHostedRoomIsTheLimitLessTheStoredBytes(t *testing.T) {
 		limits *QuotaLimits
 		room   int64
 	}{
-		{"no answer", nil, -1},
-		{"pro with room", pro(100*gib, 30*gib, true), 70 * gib},
-		{"pro past its limit", pro(100*gib, 120*gib, true), 0},
-		{"a limit of none", pro(-1, 30*gib, true), -1},
-		{"enforce_sidecar_limits off", pro(100*gib, 30*gib, false), -1},
-		{"a key the answer lacks", &QuotaLimits{Tier: "pro", Limits: map[string]int64{}, Enforced: true, StoredByteCount: 5}, 0},
-		{"team, whose overage the answer does not carry", &QuotaLimits{Tier: "team", Limits: map[string]int64{"storage": 300 * gib}, Enforced: true}, -1},
+		{name: "no answer", room: -1},
+		{name: "pro with room", limits: pro(100*gib, 30*gib, true), room: 70 * gib},
+		{name: "pro past its limit", limits: pro(100*gib, 120*gib, true), room: 0},
+		{name: "a limit of none", limits: pro(-1, 30*gib, true), room: -1},
+		{name: "enforce_sidecar_limits off", limits: pro(100*gib, 30*gib, false), room: -1},
+		{name: "a key the answer lacks", limits: &QuotaLimits{Tier: "pro", Limits: map[string]int64{}, Enforced: true, StoredByteCount: 5}, room: 0},
+		{name: "team, whose overage the answer does not carry", limits: &QuotaLimits{Tier: "team", Limits: map[string]int64{"storage": 300 * gib}, Enforced: true}, room: -1},
 	} {
 		if room := storageMigrateHostedRoom(test.limits); room != test.room {
 			t.Errorf("%s: room %d, want %d", test.name, room, test.room)
@@ -43,13 +43,13 @@ func TestStorageMigrateHeldRoomIsTheLesserOfTheCapAndTheDisk(t *testing.T) {
 		storeBytes, capBytes, diskBytes, freeBytes, reserved int64
 		room                                                 int64
 	}{
-		{"no cap, no disk sample", 10, 0, 0, 0, 100, -1},
-		{"no cap: the disk less the reserve", 10, 0, 10000, 3000, 1000, 2000},
-		{"the disk under the reserve", 10, 0, 10000, 500, 1000, 0},
-		{"a cap below the disk's room", 400, 1000, 10000, 5000, 1000, 600},
-		{"the disk below the cap's room", 400, 100000, 10000, 5000, 1000, 4000},
-		{"at the cap", 1200, 1000, 10000, 5000, 1000, 0},
-		{"a cap with no disk sample", 400, 1000, 0, 0, 1000, 600},
+		{name: "no cap, no disk sample", storeBytes: 10, reserved: 100, room: -1},
+		{name: "no cap: the disk less the reserve", storeBytes: 10, diskBytes: 10000, freeBytes: 3000, reserved: 1000, room: 2000},
+		{name: "the disk under the reserve", storeBytes: 10, diskBytes: 10000, freeBytes: 500, reserved: 1000, room: 0},
+		{name: "a cap below the disk's room", storeBytes: 400, capBytes: 1000, diskBytes: 10000, freeBytes: 5000, reserved: 1000, room: 600},
+		{name: "the disk below the cap's room", storeBytes: 400, capBytes: 100000, diskBytes: 10000, freeBytes: 5000, reserved: 1000, room: 4000},
+		{name: "at the cap", storeBytes: 1200, capBytes: 1000, diskBytes: 10000, freeBytes: 5000, reserved: 1000, room: 0},
+		{name: "a cap with no disk sample", storeBytes: 400, capBytes: 1000, reserved: 1000, room: 600},
 	} {
 		if room := storageMigrateHeldRoom(test.storeBytes, test.capBytes, test.diskBytes, test.freeBytes, test.reserved); room != test.room {
 			t.Errorf("%s: room %d, want %d", test.name, room, test.room)

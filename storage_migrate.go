@@ -196,6 +196,7 @@ type SidecarMigration struct {
 	AdmissionsPrepared bool                     `json:"admissions_prepared,omitempty"`
 }
 
+// A copy of the migration and its mutable records.
 func (self *SidecarMigration) clone() *SidecarMigration {
 	if self == nil {
 		return nil
@@ -220,6 +221,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	return &copied
 }
 
+// The recorded repo, or nil when this migration does not include it.
 func (self *SidecarMigration) repo(repoId Id) *SidecarMigrationRepo {
 	for _, repo := range self.Repos {
 		if repo.RepoId == repoId {
@@ -415,6 +417,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	return NewEvsClient(&args)
 }
 
+// The configured migration settings, or the defaults.
 func (self *Sidecar) storageMigrateSettings() *SidecarStorageMigrateSettings {
 	if settings := self.settings.Storage; settings != nil && settings.Migrate != nil {
 		return settings.Migrate
@@ -757,6 +760,7 @@ type storageMigrationRun struct {
 	keys        *StorageMigrateKeys
 }
 
+// Opens the clients for the stores named by a saved migration.
 func (self *StorageMigrationEngine) newRun(ctx context.Context, migration *SidecarMigration) (*storageMigrationRun, error) {
 	if migration.Destination == nil {
 		return nil, fmt.Errorf("%w: no destination chosen", ErrStorageMigrationState)
@@ -819,6 +823,7 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 // A barrier: the test's hook, and a pause asked. errStorageMigratePaused ends the run paused.
 var errStorageMigratePaused = errors.New("storage: the migration paused")
 
+// Fires a test barrier when the engine has one configured.
 func (self *storageMigrationRun) barrier(ctx context.Context, barrier StorageMigrateBarrier, repoId Id) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -871,6 +876,7 @@ func StorageMigrateKill(barrier StorageMigrateBarrier) error {
 	return fmt.Errorf("%w: %s", errStorageMigrateKill, barrier)
 }
 
+// Continues each repo from its saved step and records whether the migration finished.
 func (self *storageMigrationRun) steps(ctx context.Context) error {
 	migration := self.migration
 	if !storageMigrationInventoried(migration) {
@@ -925,10 +931,12 @@ type storageMigrateClashError struct {
 	err    error
 }
 
+// The error that stopped work on this repo.
 func (self *storageMigrateClashError) Error() string {
 	return self.reason + ": " + self.err.Error()
 }
 
+// The cause for errors.Is and errors.As.
 func (self *storageMigrateClashError) Unwrap() error {
 	return self.err
 }
