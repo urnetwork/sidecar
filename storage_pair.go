@@ -290,7 +290,7 @@ type islandPairingDeps struct {
 	// files the exact signed revoke in the local island's durable log, or confirms the same entry already stands
 	applyRevoke func(ctx context.Context, peerId Id, signed []byte) error
 	// verifies a peer's Signed SidecarRevoke{unpaired} of this device under the peer's key
-	verifyRevoke func(signedBytes []byte, peerKey []byte) error
+	verifyRevoke func(signedBytes []byte, peerId Id, peerKey []byte) error
 	// posts one form to the peer's evs/store pairing route; nil where this leg dials none
 	post func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error)
 	// the online island listeners, this device's own left out by the engine; nil where this leg lists none
@@ -1425,7 +1425,7 @@ func (self *islandPairingEngine) serveConfirm(ctx context.Context, peer *islandP
 // waits for the person's answer.
 func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *IslandPairingRequest) *IslandPairingAnswer {
 	refused := &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}
-	if self.deps.verifyRevoke == nil || self.deps.verifyRevoke(request.Revoke, peer.identityPublicKey) != nil {
+	if self.deps.verifyRevoke == nil || self.deps.verifyRevoke(request.Revoke, peer.sidecarId, peer.identityPublicKey) != nil {
 		return refused
 	}
 	self.deps.journalLock.Lock()
@@ -1868,29 +1868,32 @@ func (self *Sidecar) signIslandPairingRevoke(ctx context.Context, peerId Id, ori
 }
 
 // Verifies a peer's Signed SidecarRevoke{unpaired} of this device under the key its Hello verified.
-func (self *Sidecar) verifyIslandPairingRevoke(signedBytes []byte, peerKey []byte) error {
+func (self *Sidecar) verifyIslandPairingRevoke(signedBytes []byte, peerId Id, peerKey []byte) error {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return ErrSidecarNoIdentity
 	}
-	return verifyIslandPairingRevoke(signedBytes, peerKey, identity.NetworkId, identity.SidecarId)
+	return verifyIslandPairingRevoke(signedBytes, peerKey, identity.NetworkId, peerId, identity.SidecarId)
 }
 
-// signedBytes must be a SidecarRevoke{unpaired} of sidecarId in networkId signed by peerKey.
-func verifyIslandPairingRevoke(signedBytes []byte, peerKey []byte, networkId Id, sidecarId Id) error {
+// Checks a SidecarRevoke{unpaired} of targetId in networkId against the signer's authenticated identity.
+func verifyIslandPairingRevoke(signedBytes []byte, signerKey []byte, networkId, signerId, targetId Id) error {
 	purpose, _ := sidecarIdentitySignedPurpose(bridge.SignedType_SIGNED_SIDECAR_REVOKE)
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(signedBytes, signed); err != nil {
 		return err
 	}
-	if err := bridge.VerifySigned(signed, purpose, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgSigning, peerKey); err != nil {
+	if !bytes.Equal(signed.GetSignerId(), signerId.Bytes()) || len(signed.GetKeyId()) != 0 {
+		return ErrIslandPairingRefused
+	}
+	if err := bridge.VerifySigned(signed, purpose, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgSigning, signerKey); err != nil {
 		return err
 	}
 	revoke := &bridge.SidecarRevoke{}
 	if err := proto.Unmarshal(signed.GetBody(), revoke); err != nil {
 		return err
 	}
-	if !bytes.Equal(revoke.GetSidecarId(), sidecarId.Bytes()) || revoke.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED ||
+	if !bytes.Equal(revoke.GetSidecarId(), targetId.Bytes()) || revoke.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED ||
 		!bytes.Equal(revoke.GetHeader().GetNetworkId(), networkId.Bytes()) {
 		return ErrIslandPairingRefused
 	}
