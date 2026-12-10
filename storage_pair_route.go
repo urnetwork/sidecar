@@ -484,7 +484,7 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 		},
 		candidates: host.Candidates,
 		tagged:     host.Tagged,
-		reach:      host.Reach,
+		reach:      func(ctx context.Context, peerId Id) (*PairReach, error) { return host.Reach(peerId) },
 		listen:     host.Listen,
 		admitted:   host.Paired,
 		changed: func() {

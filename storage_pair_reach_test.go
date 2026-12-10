@@ -250,7 +250,7 @@ func pairReachTestFieldNames(fields map[string]json.RawMessage) []string {
 func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
 	sidecar, _, _ := newActTestSidecar(t)
 	asker := NewId()
-	if _, err := sidecar.pairReach(asker); !errors.Is(err, ErrPairReachNoAddress) {
+	if _, err := sidecar.pairReach(t.Context(), asker); !errors.Is(err, ErrPairReachNoAddress) {
 		t.Fatalf("a hosted device's reach: %v", err)
 	}
 	islandPairTestIslandMode(t, sidecar)
@@ -269,7 +269,7 @@ func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
 			{Name: "app/unlisted"},
 		}
 	}
-	reach, err := sidecar.pairReach(asker)
+	reach, err := sidecar.pairReach(t.Context(), asker)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,12 +322,43 @@ func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
 	}
 	// nothing to name: the lists are empty, never absent
 	pairReachPolicyFor = nil
-	bare, err := sidecar.pairReach(asker)
+	bare, err := sidecar.pairReach(t.Context(), asker)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fields := pairReachTestFields(t, bare); string(fields["routes"]) != "[]" || string(fields["sockets"]) != "[]" {
 		t.Fatalf("an answer with nothing to name: %s %s", fields["routes"], fields["sockets"])
+	}
+}
+
+// The advertised derivation follows the live claim in the signed ledger, including one after slot zero.
+func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
+	world := newTestBridgeFileWorld(t, true)
+	world.community()
+	networkId := world.net.networkId
+	world.heads.block = world.net.sign(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK,
+		&bridge.BridgeBlock{Ipv4Prefix: CommunityBridgeBlock(networkId)})
+
+	const derivation = 2
+	want := world.derived(world.hostId, derivation)
+	ipv4, _ := bridgeIpv4Of(want)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS,
+		world.net.bridgeAddress(testConfigDevice{sidecarId: world.hostId}, ipv4))
+	client := &ConfigClient{}
+	client.configLog.Store(world.net.log)
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{
+		state:  NewMonitorValue(SidecarConfigFollowerStanding),
+		args:   &SidecarConfigFollowerArgs{Heads: world.heads},
+		client: client,
+	})
+	t.Cleanup(func() { world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+
+	reach, err := world.sidecar.pairReach(t.Context(), testConfigId("pair reach asker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reach.Address != want.String() || reach.Derivation != derivation {
+		t.Fatalf("the reach address: %s, i %d, wanted %s, i %d", reach.Address, reach.Derivation, want, derivation)
 	}
 }
 

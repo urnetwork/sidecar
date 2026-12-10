@@ -386,7 +386,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			self.listening = wanted
 			return nil
 		},
-		reach: func(peerId Id) (*PairReach, error) {
+		reach: func(ctx context.Context, peerId Id) (*PairReach, error) {
 			return &PairReach{Address: "100.64.0.9", Derivation: 0, Routes: []string{}, Sockets: []*PairReachSocket{}}, nil
 		},
 		keepUnpair: func(prefix string, peerId Id, signed []byte) error {

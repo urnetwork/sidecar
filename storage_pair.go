@@ -286,7 +286,7 @@ type islandPairingDeps struct {
 	// the island's evs/store registration follows wanted: registered while pairing is open or a peer is paired
 	listen func(wanted bool) error
 	// what this device answers a paired peer's reach (storage_pair_reach.go)
-	reach func(peerId Id) (*PairReach, error)
+	reach func(ctx context.Context, peerId Id) (*PairReach, error)
 	// whether peerId is the network's mail receiver; nil reads none as it
 	receiver func(peerId Id) bool
 	// the peer's device name; nil names none
@@ -1117,7 +1117,7 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 		if !admission.standing || !admission.matchesKey(peer.identityPublicKey) || self.peerRefused(peer.sidecarId) || self.deps.reach == nil {
 			return refused
 		}
-		reach, err := self.deps.reach(peer.sidecarId)
+		reach, err := self.deps.reach(ctx, peer.sidecarId)
 		if err != nil || reach == nil {
 			return refused
 		}
