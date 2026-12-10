@@ -248,7 +248,13 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 	defer cancel()
 	world := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(world.Close)
-	network := sidecar.Id{0x44}
+	tier, err := world.AdmissionTier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission := sidecartest.NewAdmissionNet(t, tier)
+	t.Cleanup(admission.Close)
+	network := admission.NetworkId()
 	deviceSettings := sidecar.DefaultSidecarSettings()
 	deviceSettings.UserRoot = "support.example"
 	device, err := world.AddSidecarIn("99.88.30", network, deviceSettings)
@@ -256,6 +262,12 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	running := device.Sidecar()
+	identity := running.Identity()
+	member := admission.Owner().MemberId
+	admission.AdmitSidecar(admission.Owner(), identity, member, 0)
+	config := admission.Follower()
+	t.Cleanup(config.Close)
+	t.Cleanup(running.InstallAuthority(config.Authority()))
 	store, err := running.LocalStore().Directory("support", "support")
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +281,7 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 		return `{"entry":"` + entry + `","status":"answered","updated_ms":` + updatedMillis + `,"messages":[` +
 			`{"seq":1,"tier":"human","text":"Synthetic question."},{"seq":2,"text":"Synthetic reply.","reply":true}]}`
 	}
-	state := `{"items":[` + item("100171", "1") + `,` + item("100172", "2") + `,` + item("100173", "3") + `],"sends":[]}`
+	state := `{"member_id":"` + member.String() + `","items":[` + item("100171", "1") + `,` + item("100172", "2") + `,` + item("100173", "3") + `],"sends":[]}`
 	if _, err := writer.Write([]byte(state)); err != nil {
 		t.Fatal(err)
 	}
@@ -285,12 +297,16 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 	for _, method := range urSupportConversationMethods(nil) {
 		methods[method.Name] = method
 	}
+	if reading := methods[urMethodSupportReading]; reading == nil || !reading.Network || reading.Confirm {
+		t.Fatalf("support.reading_scope registration = %+v", reading)
+	}
 	if page := methods[urMethodSupportPage]; page == nil || !page.Network || page.Confirm {
 		t.Fatalf("support.page registration = %+v", page)
 	}
 	if mark := methods[urMethodSupportMarkRead]; mark == nil || !mark.Network || !mark.Confirm {
 		t.Fatalf("support.mark_read registration = %+v", mark)
 	}
+	var sessionDone <-chan struct{}
 	call := func(name string, params map[string]any, networkId sidecar.Id, peerPid int64) (any, error) {
 		t.Helper()
 		encoded, err := json.Marshal(params)
@@ -299,12 +315,27 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 		}
 		return methods[name].Handler(ctx, &sidecar.DaemonCall{
 			Hello:  &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: peerPid},
-			Params: encoded, NetworkId: networkId, Sidecar: running, Confirmed: true,
+			Params: encoded, NetworkId: networkId, Sidecar: running, Confirmed: true, SessionDone: sessionDone,
 		})
+	}
+	peerPid := int64(os.Getpid())
+	answer, err := call(urMethodSupportReading, map[string]any{
+		"network": network.String(), "sidecar_id": identity.SidecarId.String(), "generation": identity.Generation, "member_id": member.String(),
+	}, network, peerPid)
+	reading, ok := answer.(*urSupportReadingScopeReply)
+	if err != nil || !ok || reading == nil || reading.ReadingScope == "" {
+		t.Fatalf("support.reading_scope = %+v, %v", answer, err)
+	}
+	if answer, err := call(urMethodSupportReading, map[string]any{
+		"network": network.String(), "sidecar_id": identity.SidecarId.String(), "generation": identity.Generation,
+		"member_id": sidecar.NewId().String(),
+	}, network, peerPid); answer != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
+		t.Fatalf("another expected member obtained a reading scope: %+v, %v", answer, err)
 	}
 	page := func(params map[string]any) *sidecar.SupportPage {
 		t.Helper()
-		answer, err := call(urMethodSupportPage, params, network, int64(os.Getpid()))
+		params["network"], params["reading_scope"] = network.String(), reading.ReadingScope
+		answer, err := call(urMethodSupportPage, params, network, peerPid)
 		page, ok := answer.(*sidecar.SupportPage)
 		if err != nil || !ok || page == nil {
 			t.Fatalf("support.page(%v) = %+v, %v", params, answer, err)
@@ -332,20 +363,38 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 		t.Fatalf("the last page: %+v", last)
 	}
 	requireUnread(3)
-	if answer, err := call(urMethodSupportMarkRead, map[string]any{"entry": "100172", "seq": 2}, network, int64(os.Getpid())); answer != nil || err != nil {
+	if answer, err := call(urMethodSupportMarkRead, map[string]any{
+		"network": network.String(), "reading_scope": reading.ReadingScope, "entry": "100172", "seq": 2,
+	}, network, peerPid); answer != nil || err != nil {
 		t.Fatalf("support.mark_read = %+v, %v", answer, err)
 	}
 	requireUnread(2)
 
-	for _, name := range []string{urMethodSupportPage, urMethodSupportMarkRead} {
+	for _, name := range []string{urMethodSupportReading, urMethodSupportPage, urMethodSupportMarkRead} {
 		// a caller the daemon cannot name is taken as under a harness
 		if answer, err := call(name, map[string]any{"entry": "100173", "seq": 2}, network, 0); answer != nil || !errors.Is(err, errUrSupportPersonOnly) {
 			t.Fatalf("%s under a harness = %+v, %v", name, answer, err)
 		}
 		// a registration that names a network this Sidecar's enrollment does not serve
-		if answer, err := call(name, map[string]any{"entry": "100173", "seq": 2}, sidecar.Id{0x45}, int64(os.Getpid())); answer != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
+		if answer, err := call(name, map[string]any{"network": network.String(), "entry": "100173", "seq": 2}, sidecar.NewId(), peerPid); answer != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
 			t.Fatalf("%s for another network = %+v, %v", name, answer, err)
 		}
+		if answer, err := call(name, map[string]any{"entry": "100173", "seq": 2}, network, peerPid); answer != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
+			t.Fatalf("%s without explicit network selection = %+v, %v", name, answer, err)
+		}
+	}
+	for _, name := range []string{urMethodSupportPage, urMethodSupportMarkRead} {
+		if answer, err := call(name, map[string]any{"network": network.String(), "entry": "100173", "seq": 2}, network, peerPid); answer != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
+			t.Fatalf("%s without the original scope = %+v, %v", name, answer, err)
+		}
+	}
+	ended := make(chan struct{})
+	close(ended)
+	sessionDone = ended
+	if answer, err := call(urMethodSupportMarkRead, map[string]any{
+		"network": network.String(), "reading_scope": reading.ReadingScope, "entry": "100173", "seq": 2,
+	}, network, peerPid); answer != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the ended session marked a reply: %+v, %v", answer, err)
 	}
 	requireUnread(2)
 }

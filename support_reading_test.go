@@ -4,16 +4,22 @@
 package sidecar
 
 import (
+	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const (
@@ -33,6 +39,7 @@ type supportReadingProbe struct {
 	stateOpens     atomic.Int64
 	stateWrites    atomic.Int64
 	afterStateOpen atomic.Pointer[func()]
+	afterFileSync  atomic.Pointer[func()]
 }
 
 // Counts a read of the state, then runs the armed call.
@@ -54,6 +61,31 @@ func (self *supportReadingProbe) SyncDirectory(path string) error {
 	}
 	if path == self.statePath {
 		self.stateWrites.Add(1)
+	}
+	return nil
+}
+
+// Wraps a real sealed temporary file at the last stage before its owner-checked rename.
+func (self *supportReadingProbe) CreateTemp() (SidecarStoreBackendFile, error) {
+	file, err := self.SidecarStoreBackend.CreateTemp()
+	if err != nil {
+		return nil, err
+	}
+	return &supportReadingProbeFile{SidecarStoreBackendFile: file, probe: self}, nil
+}
+
+type supportReadingProbeFile struct {
+	SidecarStoreBackendFile
+	probe *supportReadingProbe
+}
+
+// Runs the armed ownership change after the staged file is complete and synced.
+func (self *supportReadingProbeFile) Sync() error {
+	if err := self.SidecarStoreBackendFile.Sync(); err != nil {
+		return err
+	}
+	if call := self.probe.afterFileSync.Swap(nil); call != nil {
+		(*call)()
 	}
 	return nil
 }
@@ -93,25 +125,73 @@ type supportReadingFixture struct {
 	enrollment *testEnrollment
 	running    *Sidecar
 	client     *SupportClient
+	person     testConfigDevice
+	other      testConfigDevice
 }
 
 // Opens an enrolled Sidecar on a probed memory backend whose scope retries the fixture's clock answers.
 func newSupportReadingFixture(t *testing.T) *supportReadingFixture {
 	t.Helper()
-	enrollment := &testEnrollment{networkId: NewId(), sidecarId: NewId()}
+	net := newTestConfigNet(t)
+	_, other := net.consentedMember("other support member")
+	fixture := newSupportReadingFixtureWithNetwork(t, net, net.owner, time.Now())
+	fixture.other = other
+	return fixture
+}
+
+// Opens the keychain with an identity that the fixture's actual signed config admitted.
+func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, device testConfigDevice, now time.Time) *supportReadingFixture {
+	t.Helper()
+	enrollment := &testEnrollment{networkId: net.networkId, sidecarId: device.sidecarId, keys: supportReadingKeys(t, device)}
 	backend := &supportReadingProbe{
 		SidecarStoreBackend: NewSidecarMemoryBackend(),
 		statePath:           networkFilePath(enrollment.networkId, supportStoreName+"/"+supportStateFileName),
 	}
 	settings := DefaultSupportSettings()
 	settings.ScopeRetryInterval = supportReadingRetryInterval
-	clock := &supportReadingClock{at: time.Now()}
+	clock := &supportReadingClock{at: now}
 	_, running := newSupportEnrolledSidecar(t, enrollment, backend, clock, settings)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	config := &ConfigClient{ctx: ctx, args: &ConfigClientArgs{NetworkId: net.networkId}, callbacks: NewCallbackList[SidecarAuthorityEntryFunction]()}
+	config.configLog.Store(net.log)
+	t.Cleanup(running.InstallAuthority(config.Authority()))
 	client, err := running.Support()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &supportReadingFixture{backend: backend, clock: clock, enrollment: enrollment, running: running, client: client}
+	return &supportReadingFixture{backend: backend, clock: clock, enrollment: enrollment, running: running, client: client, person: device}
+}
+
+// Uses the signed member device's test identity and a freshly generated synthetic client key.
+func supportReadingKeys(t *testing.T, device testConfigDevice) *sidecarIdentityKeys {
+	t.Helper()
+	keys, err := newSidecarIdentityKeys(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(keys.identitySeed)
+	keys.identitySeed = device.key.Seed()
+	t.Cleanup(keys.erase)
+	return keys
+}
+
+// Commits and adopts the next signed binding on the same network and intentionally retained store.
+func (self *supportReadingFixture) selectPerson(t *testing.T, person testConfigDevice, generation int64) {
+	t.Helper()
+	self.enrollment.sidecarId = person.sidecarId
+	self.enrollment.keys = supportReadingKeys(t, person)
+	self.enrollment.bind(t, generation, self.enrollment.keys)
+	record, ok := self.running.networkRecordOf(self.enrollment.networkId)
+	if !ok {
+		t.Fatal("the synthetic member has no enrollment")
+	}
+	record.SidecarId, record.ClientId, record.Generation = person.sidecarId, self.enrollment.clientId, generation
+	if err := self.running.instance.RecordNetwork(record); err != nil {
+		t.Fatal(err)
+	}
+	self.running.wake()
+	awaitSupportSentReadGeneration(t, self.running, generation)
 }
 
 // Writes items as the view.
@@ -307,7 +387,11 @@ func TestSupportPageCarriesWhatTheDeviceSent(t *testing.T) {
 		ClientRef: supportReadingSentRef, Body: body, Entry: "100001", Seq: 1, Agent: "builder", Tier: SupportTierAgent,
 		Logs: true, FileCount: 1, Manifest: bundle.Manifest, State: supportOutboxPosted, CreatedMillis: at - 4000,
 	}
-	if err := client.storeOutboxItem(sent, [][]byte{bundle.Bytes, file}, bundle); err != nil {
+	owner, err := client.captureSupportWriteOwner(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.storeOutboxItem(t.Context(), owner, sent, [][]byte{bundle.Bytes, file}, bundle); err != nil {
 		t.Fatal(err)
 	}
 	approvalId := Id{0x61}
@@ -317,7 +401,7 @@ func TestSupportPageCarriesWhatTheDeviceSent(t *testing.T) {
 		{ClientRef: supportReadingGivenUpRef, State: supportOutboxGivenUp, CreatedMillis: at - 1000},
 	} {
 		waiting.Body, waiting.Tier = []byte(`{}`), SupportTierHuman
-		if err := client.storeOutboxItem(waiting, nil, nil); err != nil {
+		if err := client.storeOutboxItem(t.Context(), owner, waiting, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -411,8 +495,7 @@ func TestSupportPageAnswersNothingPastTheEnd(t *testing.T) {
 	}
 }
 
-// A page read across its enrollment's replacement answers from the new enrollment alone: the old enrollment's cursor
-// is refused cursor_refused, and the first page reads again.
+// A page that was already reading when the enrollment changed refuses. A new call refuses the old cursor.
 func TestSupportPageRefusesACursorOfAnEndedEnrollment(t *testing.T) {
 	fixture := newSupportReadingFixture(t)
 	fixture.seed(t, supportReadingItems(3, fixture.clock.at))
@@ -422,22 +505,189 @@ func TestSupportPageRefusesACursorOfAnEndedEnrollment(t *testing.T) {
 		fixture.enrollment.commitReplacement(t, fixture.running)
 	}
 	fixture.backend.afterStateOpen.Store(&rebind)
-	awaitReplacement := func() {
-		awaitSupportSentReadGeneration(t, fixture.running, 2)
-	}
-	fixture.clock.onWait.Store(&awaitReplacement)
+	waits := fixture.clock.waits.Load()
 	page, err := fixture.running.SupportPageForNetwork(t.Context(), fixture.enrollment.networkId, &SupportPageArgs{After: first.Cursor, Limit: 1})
+	if page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("the in-flight page across the replacement answered %+v, %v", page, err)
+	}
+	if fixture.backend.afterStateOpen.Load() != nil || fixture.clock.waits.Load() != waits {
+		t.Fatal("the page did not read across the replacement")
+	}
+	awaitSupportSentReadGeneration(t, fixture.running, 2)
+	page, err = fixture.running.SupportPageForNetwork(t.Context(), fixture.enrollment.networkId, &SupportPageArgs{After: first.Cursor, Limit: 1})
 	if page != nil || SupportRefusalOf(err) != SupportRefusalCursorRefused {
 		t.Fatalf("the old cursor across the replacement answered %+v, %v", page, err)
 	}
-	if fixture.backend.afterStateOpen.Load() != nil || fixture.clock.waits.Load() == 0 {
-		t.Fatal("the page did not read across the replacement")
-	}
-	fixture.clock.onWait.Store(nil)
 	again := fixture.page(t, &SupportPageArgs{Limit: 1})
 	next := fixture.page(t, &SupportPageArgs{After: again.Cursor, Limit: 1})
 	if again.Items[0].Stub.Entry != "100003" || len(next.Items) != 1 || next.Items[0].Stub.Entry != "100002" {
 		t.Fatalf("the new enrollment paged %+v then %+v", again.Items, next.Items)
+	}
+}
+
+// A normal first page belongs to the member that opened it even when the network and sealed store stay the same.
+func TestSupportFirstPageKeepsItsSignedMember(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	fixture.seed(t, supportReadingItems(2, fixture.clock.at))
+	networkId := fixture.enrollment.networkId
+	first := fixture.page(t, &SupportPageArgs{Limit: 1})
+	fixture.client.stateWatchLock.Lock()
+	defer fixture.client.stateWatchLock.Unlock()
+	selectOther := func() { fixture.selectPerson(t, fixture.other, 2) }
+	fixture.backend.afterStateOpen.Store(&selectOther)
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, &SupportPageArgs{Limit: 1}); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("a page across the signed member change answered %+v, %v", page, err)
+	}
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, &SupportPageArgs{Limit: 1}); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("another signed member read the retained state: %+v, %v", page, err)
+	}
+	fixture.selectPerson(t, fixture.person, 3)
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, &SupportPageArgs{After: first.Cursor, Limit: 1}); page != nil || SupportRefusalOf(err) != SupportRefusalCursorRefused {
+		t.Fatalf("the returned member reused a previous opening's cursor: %+v, %v", page, err)
+	}
+	fixture.page(t, &SupportPageArgs{Limit: 1})
+	fixture.requireBadge(t, 2)
+}
+
+// Changing signed members after the mark is staged leaves the original badge and file intact, including after return.
+func TestSupportMarkReadChecksSignedMemberBeforeRename(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	fixture.seed(t, supportReadingItems(2, fixture.clock.at))
+	networkId := fixture.enrollment.networkId
+	first := fixture.running.Identity()
+	binding, err := fixture.running.SupportReadingScopeForNetwork(t.Context(), networkId, first.SidecarId, first.Generation, fixture.person.memberId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.client.stateWatchLock.Lock()
+	defer fixture.client.stateWatchLock.Unlock()
+	before := fixture.backend.stateWrites.Load()
+	selectOther := func() { fixture.selectPerson(t, fixture.other, 2) }
+	fixture.backend.afterFileSync.Store(&selectOther)
+	if err := fixture.running.SupportMarkReadInScopeForNetwork(t.Context(), networkId, binding, "100001", 2, nil); !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("the staged mark survived the signed member change: %v", err)
+	}
+	if fixture.backend.afterFileSync.Load() != nil || fixture.backend.stateWrites.Load() != before {
+		t.Fatal("the old scope's staged mark reached the state file")
+	}
+	if err := fixture.running.SupportMarkReadForNetwork(t.Context(), networkId, "100001", 2); !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("the current member marked another member's retained state: %v", err)
+	}
+	fixture.selectPerson(t, fixture.person, 3)
+	if err := fixture.running.SupportMarkReadInScopeForNetwork(t.Context(), networkId, binding, "100001", 2, nil); SupportRefusalOf(err) != SupportRefusalCursorRefused {
+		t.Fatalf("the returned member reused the old mark scope: %v", err)
+	}
+	fixture.requireBadge(t, 2)
+	if err := fixture.running.SupportMarkReadForNetwork(t.Context(), networkId, "100001", 2); err != nil {
+		t.Fatal(err)
+	}
+	fixture.requireBadge(t, 1)
+}
+
+// Older populated snapshots with no signed owner still use the legacy Read behavior.
+func TestSupportPageKeepsUnattributedLegacyStatePrivate(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	state, err := json.Marshal(&supportState{Items: supportReadingItems(1, fixture.clock.at)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := fixture.client.supportStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := supportWriteStoreFile(store, supportStateFileName, state); err != nil {
+		t.Fatal(err)
+	}
+	networkId := fixture.enrollment.networkId
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, nil); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("unattributed state answered a page: %+v, %v", page, err)
+	}
+	if err := fixture.running.SupportMarkReadForNetwork(t.Context(), networkId, "100001", 2); !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("unattributed state accepted a mark: %v", err)
+	}
+	fixture.requireBadge(t, 1)
+	if answer, err := fixture.client.Read(t.Context(), &SupportReadArgs{Entry: "100001"}); err != nil || len(answer.Messages) != 2 {
+		t.Fatalf("the legacy Read changed: %+v, %v", answer, err)
+	}
+	fixture.requireBadge(t, 0)
+}
+
+type supportReadingEventTransport func(*http.Request) (*http.Response, error)
+
+func (self supportReadingEventTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return self(request)
+}
+
+// A service response started by the original signed member cannot populate or advance a retained store after a switch.
+func TestSupportEventFetchKeepsOriginalMemberAndCursor(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
+	if err := fixture.client.changeState(func(state *supportState) error {
+		state.Cursor = "100001.2"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := fixture.client.captureSupportWriteOwner(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := &testSupportSources{host: "support.example"}
+	fixture.client.SetSources(sources.all())
+	service := &testSupportService{events: []*SupportServiceEvent{
+		{Entry: "100001", Seq: 3, Type: "note", Note: "Synthetic response for the opening member."},
+	}}
+	read := false
+	transport := supportReadingEventTransport(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Host != "support.example" || request.URL.Path != "/v1/events" ||
+			request.URL.Query().Get("cursor") != "100001.2" {
+			t.Fatal("the fetch did not use the original service cursor")
+		}
+		read = true
+		recorder := httptest.NewRecorder()
+		service.eventStream(recorder, request)
+		fixture.selectPerson(t, fixture.other, 2)
+		return recorder.Result(), nil
+	})
+	fixture.client.service = newSupportService(&http.Client{Transport: transport}, fixture.client.settings)
+	if err := fixture.client.readEvents(owner); !errors.Is(err, ErrSupportUnavailable) || !read {
+		t.Fatalf("the delayed service response survived its writer's scope: %v", err)
+	}
+	fixture.selectPerson(t, fixture.person, 3)
+	state, err := fixture.client.loadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Cursor != "100001.2" || len(state.Items[0].Messages) != 2 {
+		t.Fatalf("the canceled fetch changed the original cursor or conversation: %q, %d messages", state.Cursor, len(state.Items[0].Messages))
+	}
+	fixture.requireBadge(t, 1)
+}
+
+// A signed tagged device keeps its service writer's attribution and the human paging gate stays closed.
+func TestSupportTaggedWriterKeepsItsOwnOutbox(t *testing.T) {
+	net, tag, _ := newTestConfigTagNet(t)
+	delegation := net.delegate(net.owner, "support writer", []Id{tag}, 1, net.timeMs+int64(time.Hour/time.Millisecond))
+	device := net.device("tagged support writer", Id{})
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.agentAdmission(delegation, device, false, delegation.notAfter)); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+	owner, err := fixture.client.captureSupportWriteOwner(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := &supportOutboxItem{ClientRef: supportReadingPendingRef, State: supportOutboxPending, Tier: SupportTierAgent}
+	if err := fixture.client.storeOutboxItem(t.Context(), owner, item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := fixture.client.outboxItem(item.ClientRef)
+	if err != nil || stored == nil || stored.supportDataAuthor != (supportDataAuthor{WriterId: device.sidecarId}) {
+		t.Fatalf("the tagged writer's durable owner = %+v, %v", stored, err)
+	}
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), net.networkId, nil); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("the tagged writer obtained a human page: %+v, %v", page, err)
 	}
 }
 

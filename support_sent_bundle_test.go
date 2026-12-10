@@ -99,7 +99,11 @@ func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 		t.Fatal(err)
 	}
 	item := &supportOutboxItem{ClientRef: supportSentReadClientRef, State: supportOutboxPosted, Logs: true, Manifest: bundle.Manifest}
-	if err := client.storeOutboxItem(item, [][]byte{bundle.Bytes}, bundle); err != nil {
+	store, err := client.supportStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.storeOutboxItem(t.Context(), supportWriteOwner{store: store}, item, [][]byte{bundle.Bytes}, bundle); err != nil {
 		t.Fatal(err)
 	}
 	fixture := supportSentReadFixture{backend: backend, instance: instance, enrollment: enrollment, running: running}
@@ -119,9 +123,13 @@ func newSupportEnrolledSidecar(t *testing.T, enrollment *testEnrollment, backend
 		t.Fatal(err)
 	}
 	enrollment.secrets = instance.secrets(enrollment.networkId, sidecarCoreSecretsNamespace)
-	keys, err := newSidecarIdentityKeys(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	keys := enrollment.keys
+	if keys == nil {
+		var err error
+		keys, err = newSidecarIdentityKeys(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(keys.erase)
 	enrollment.keys = keys

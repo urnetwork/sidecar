@@ -13,10 +13,10 @@
 //	base64url(1 || binding[16] || updated_ms[8, big-endian] || entry)
 //
 // where binding is the first 16 bytes of SHA-256("urnetwork-sidecar-v1/support-page" || 0x00 || network id ||
-// sidecar id || client id || generation[8, big-endian] || reader's length[4, big-endian] || reader). A cursor from
-// another person, network or enrollment, this device's own earlier one included, is refused cursor_refused, and the
-// app starts again from the first page. A position stays usable after its item leaves the view. The binding is no
-// secret and needs to be none: a cursor reaches nothing the first page does not.
+// sidecar id || client id || generation[8, big-endian] || reading scope's length[4, big-endian] || reading scope).
+// The reading scope changes with the verified member, store opening and enrollment. A cursor from another opening is
+// refused cursor_refused, and the app starts again from the first page. A position stays usable after its item leaves
+// the view. A cursor reaches the same data as the first page.
 //
 // The projection is the original person's own isolated view of a snapshot its caller has already bound
 // (support_reading.go binds it to the enrollment's one store): an agent reads its own items through Read, which taints
@@ -67,6 +67,8 @@ type SupportPageArgs struct {
 	Limit int
 	// The status to keep, empty for all.
 	Status string
+	// The reading scope captured by the caller, empty for a direct Core call.
+	ReadingScope string
 }
 
 // A page of the person's conversation, newest first (AN-46).
@@ -303,10 +305,9 @@ func supportPageCursorOpen(cursor string, binding []byte) (*supportPagePosition,
 // A page of the person's conversation from store, under storeLock: the state read once, the outbox listed once and
 // the descriptors read of the messages the page names and, on the first page, of what waits; nothing written. binding
 // is the reader's and enrollment's, which a cursor must carry.
-func (self *SupportClient) pageIn(store SidecarStore, args *SupportPageArgs, binding []byte) (*SupportPage, error) {
-	if args == nil {
-		args = &SupportPageArgs{}
-	}
+func (self *SupportClient) pageIn(reading *supportReadingScope, args *SupportPageArgs) (*SupportPage, error) {
+	store := reading.store.store()
+	binding := supportPageBindingOf(reading.store.identity, reading.binding)
 	after, err := supportPageCursorOpen(args.After, binding)
 	if err != nil {
 		return nil, err
@@ -320,6 +321,9 @@ func (self *SupportClient) pageIn(store SidecarStore, args *SupportPageArgs, bin
 	state, err := self.loadStateFromWithStoreLock(store)
 	if err != nil {
 		return nil, err
+	}
+	if !state.canReadAs(reading.member) {
+		return nil, ErrSupportUnavailable
 	}
 	items, next, err := supportPageOf(state, after, limit, args.Status, self.settings)
 	if err != nil {
@@ -363,6 +367,9 @@ func (self *SupportClient) pageIn(store SidecarStore, args *SupportPageArgs, bin
 		item, err := self.readOutboxItem(clientRef, store.Open)
 		if err != nil {
 			// one unreadable descriptor costs its own metadata, never the page
+			continue
+		}
+		if item.supportDataAuthor != (supportDataAuthor{MemberId: reading.member}) {
 			continue
 		}
 		outboxItems[clientRef] = item

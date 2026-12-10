@@ -7,8 +7,8 @@
 //
 // The scope takes its locks with TryLock and refuses rather than waits, as the calendar's link read does: an
 // enrollment, pairing or logout under way, or a keychain or document write not yet published in memory, refuses. A
-// refusal of that kind, and a recheck that finds the scope changed during the read, is errSupportScopeBusy, which a
-// page or a read mark (support_reading.go) tries again; every other refusal is ErrSupportUnavailable alone.
+// refusal of that kind, and a recheck that finds the scope changed during the read, is errSupportScopeBusy.
+// A page or read mark (support_reading.go) may retry before taking its scope, and keeps that scope once admitted.
 //
 // Here too the sent bundle's read (§28.7): a retained bundle of the selected network, read once, its descriptor and
 // attachment from the same keychain, released only once the scope still holds.
@@ -116,6 +116,11 @@ func (self *Sidecar) supportInScopeOnce(ctx context.Context, networkId Id, use f
 // Captures or rechecks the enrolled binding and already open keychain under the same locks. Only the initial
 // capture returns identity bytes for the caller to decode and clear outside the locks.
 func (self *Sidecar) supportStoreScope(networkId Id, prior *supportStoreScope) (supportStoreScope, []byte, error) {
+	return self.supportStoreScopeWith(networkId, prior, nil)
+}
+
+// Runs inspectWithLocks under the enrolled store's locks. A nil inspector keeps the retained bundle read's scope.
+func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScope, inspectWithLocks func(supportStoreScope) error) (supportStoreScope, []byte, error) {
 	instance := self.instance
 	if instance == nil || instance.ctx == nil || self.ctx == nil || networkId == (Id{}) {
 		return supportStoreScope{}, nil, ErrSupportUnavailable
@@ -190,10 +195,15 @@ func (self *Sidecar) supportStoreScope(networkId Id, prior *supportStoreScope) (
 		identity: identity, binding: binding, keychain: opened, instanceChanged: changed,
 		authorityChanges: self.authorities.changes, identityHash: sha256.Sum256(encoded),
 	}
-	if prior != nil {
-		if !scope.matches(*prior) {
-			return supportStoreScope{}, nil, errSupportScopeBusy
+	if prior != nil && !scope.matches(*prior) {
+		return supportStoreScope{}, nil, errSupportScopeBusy
+	}
+	if inspectWithLocks != nil {
+		if err := inspectWithLocks(scope); err != nil {
+			return supportStoreScope{}, nil, err
 		}
+	}
+	if prior != nil {
 		return scope, nil, nil
 	}
 	return scope, bytes.Clone(encoded), nil
@@ -201,7 +211,7 @@ func (self *Sidecar) supportStoreScope(networkId Id, prior *supportStoreScope) (
 
 // The captured keychain's support directory as a store, so what a page or a read mark reads and writes is the one
 // store the scope checked.
-func (self supportStoreScope) store() SidecarStore {
+func (self supportStoreScope) store() supportScopeStore {
 	return supportScopeStore{keychain: self.keychain}
 }
 

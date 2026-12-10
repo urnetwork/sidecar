@@ -1,81 +1,260 @@
 //go:build !ios_extension && !sidecar_http
 
-// The person's own reading of their support conversation (AN-46): a page at a time, which marks nothing read, and
-// their read mark, which the screen sets once a reply was on screen. Today's Read still marks what it returns read, for
-// the surfaces that use it (support_read, ur support show).
+// The person's paged support view and explicit read mark (AN-46, AN-47). Both use the exact open store and signed
+// member captured at entry. A cursor and a daemon call carry an opaque reading scope for that member and store
+// opening. A closed, replaced, or unverified scope cannot release a page or move a read mark.
 //
-// Both are the Sidecar's, bound to the one support store of the enrollment of the network the caller names, as the sent
-// bundle's read is (support_sent_bundle.go): each takes the store's scope, reads or writes through its captured
-// keychain alone, and answers only once the scope still holds. A page's cursor carries the person's binding for that
-// enrollment (support_page.go), so one from another person, network or enrollment is refused cursor_refused.
-//
-// A scope refuses rather than waits while an enrollment, keychain or document step holds one of its locks; these two
-// try again, SupportSettings.ScopeAttemptCount times on the client's clock, before they answer ErrSupportUnavailable,
-// since a screen reads them whenever it shows. Whoever calls them is the person, never an agent: the daemon's methods
-// refuse a caller with a harness process among its ancestors (cli/cmd_support_conversation.go), and an app's Sidecar is
-// its person's.
-//
-// Safe for concurrent use.
+// Today's Read still marks what it returns read for the existing callers that use it.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A page of the person's own conversation on networkId's enrollment (AN-46): the state read once, nothing marked read,
-// each reply with its unread and each message with what this device holds of what it carried (AN-47). A cursor from
-// another person, network or enrollment is refused cursor_refused.
-func (self *Sidecar) SupportPageForNetwork(ctx context.Context, networkId Id, args *SupportPageArgs) (*SupportPage, error) {
-	client, err := self.Support()
-	if err != nil {
-		return nil, ErrSupportUnavailable
+// The signed member and verified log observation for one call on an open support store.
+type supportReadingScope struct {
+	store          supportStoreScope
+	member         Id
+	notAfterMillis int64
+	client         *ConfigClient
+	log            *ConfigLog
+	state          *ConfigState
+	binding        string
+}
+
+// One issued binding per support client. A fresh store opening, enrollment or installed authority retires it.
+type supportReadingEpoch struct {
+	store  supportStoreScope
+	member Id
+	id     string
+}
+
+// Captures the verified admission and open store. A human page requires the device to act for its signed member.
+// A service writer with another admission can own its device's store under that signed sidecar identity.
+func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, personOnly bool) (*supportReadingScope, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	var page *SupportPage
-	err = self.supportInScope(ctx, networkId, client, func(scope supportStoreScope) error {
-		var err error
-		page, err = client.pageIn(scope.store(), args, supportPageBindingOf(scope.identity, ""))
-		return err
+	reading := &supportReadingScope{}
+	scope, encoded, err := self.supportStoreScopeWith(networkId, nil, func(store supportStoreScope) error {
+		authority, _ := self.authorities.authority.(*ConfigAuthority)
+		if authority == nil || authority.client == nil {
+			return ErrSupportUnavailable
+		}
+		client := authority.client
+		if !client.followLock.TryLock() {
+			return errSupportScopeBusy
+		}
+		defer client.followLock.Unlock()
+		log := client.Log()
+		if log == nil || !log.stateLock.TryLock() {
+			return errSupportScopeBusy
+		}
+		defer log.stateLock.Unlock()
+		state := log.State()
+		if !supportReadingConfigCurrentWithLock(client, log) || state == nil || state.NetworkId() != networkId {
+			return ErrSupportUnavailable
+		}
+		reading.client, reading.log, reading.state = client, log, state
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return page, nil
+	reading.store = scope
+
+	record, err := decodeSidecarIdentityRecord(encoded)
+	clear(encoded)
+	if err != nil {
+		return nil, ErrSupportUnavailable
+	}
+	record.keys.erase()
+	if !sameSupportScopeIdentity(record.identity, scope.identity) {
+		return nil, ErrSupportUnavailable
+	}
+	signed, err := VerifySidecarIdentityBinding(record.binding)
+	identity := scope.identity
+	if err != nil || signed.NetworkId != identity.NetworkId || signed.SidecarId != identity.SidecarId ||
+		signed.ClientId != identity.ClientId || signed.Generation != identity.Generation ||
+		!bytes.Equal(signed.IdentityPublicKey, identity.IdentityPublicKey) || !bytes.Equal(signed.ClientPublicKey, identity.ClientPublicKey) {
+		return nil, ErrSupportUnavailable
+	}
+
+	admission := reading.state.Sidecar(identity.SidecarId)
+	if admission == nil || admission.Row == nil || admission.Row.GetRevokedAt() != 0 || reading.state.Parked(identity.SidecarId) ||
+		!bytes.Equal(reading.state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
+		return nil, ErrSupportUnavailable
+	}
+	notAfter := admission.Row.GetNotAfter()
+	if notAfter != 0 && notAfter <= self.settings.Clock.Now().UnixMilli() {
+		return nil, ErrSupportUnavailable
+	}
+	reading.notAfterMillis = notAfter
+	if admission.MemberId != (Id{}) && !admission.Ephemeral && len(admission.TagIds) == 0 && notAfter == 0 &&
+		!admission.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) {
+		acl, err := reading.state.Acl()
+		if err == nil && acl.ConsentedFor(identity.SidecarId, admission.MemberId) {
+			reading.member = admission.MemberId
+		}
+	}
+	if personOnly && reading.member == (Id{}) {
+		return nil, ErrSupportUnavailable
+	}
+	if err := self.useSupportReadingIfCurrent(ctx, reading, nil); err != nil {
+		// A scope was captured. A caller may start again, using its original binding where it has one.
+		return nil, ErrSupportUnavailable
+	}
+	return reading, nil
 }
 
-// Marks the person's read through seq on entry's item of networkId's enrollment (AN-46): the screen's own call once
-// the reply was on screen. A seq past the newest the device holds marks through the newest, so a reply that comes
-// later stays unread, and a mark never moves back. not_found for an item the view does not hold.
-func (self *Sidecar) SupportMarkReadForNetwork(ctx context.Context, networkId Id, entry string, seq uint32) error {
-	if !supportEntryPattern.MatchString(entry) || seq == 0 {
-		return supportRefused(SupportRefusalNotFound)
+// Checks the installed verified log while its state lock is held.
+func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) bool {
+	return client.ctx != nil && client.ctx.Err() == nil && client.Log() == log &&
+		client.startFork.Load() == nil && client.unconfirmed.Load() == nil && log.fork == nil && log.rederive == nil
+}
+
+// Orders publication or a prepared store rename against local enrollment and signed authority changes. The callback
+// may only publish a finished result or rename a staged file. It must not open a keychain or acquire any scope lock.
+func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
+	if reading.notAfterMillis != 0 && reading.notAfterMillis <= self.settings.Clock.Now().UnixMilli() {
+		return ErrSupportUnavailable
+	}
+	_, _, err := self.supportStoreScopeWith(reading.store.identity.NetworkId, &reading.store, func(supportStoreScope) error {
+		authority, _ := self.authorities.authority.(*ConfigAuthority)
+		if authority == nil || authority.client != reading.client || !reading.client.followLock.TryLock() {
+			return ErrSupportUnavailable
+		}
+		defer reading.client.followLock.Unlock()
+		if !reading.log.stateLock.TryLock() {
+			return ErrSupportUnavailable
+		}
+		defer reading.log.stateLock.Unlock()
+		if !supportReadingConfigCurrentWithLock(reading.client, reading.log) || reading.log.State() != reading.state {
+			return ErrSupportUnavailable
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if publishWithLocks != nil {
+			return publishWithLocks()
+		}
+		return nil
+	})
+	if errors.Is(err, errSupportScopeBusy) {
+		return ErrSupportUnavailable
+	}
+	return err
+}
+
+// Acquires a new reading scope or accepts the caller's original one. Busy locks are retried only before capture.
+func (self *Sidecar) supportReading(ctx context.Context, networkId Id, expected string) (*SupportClient, *supportReadingScope, error) {
+	if self.instance == nil {
+		return nil, nil, ErrSupportUnavailable
+	}
+	// Direct callers pin their starting enrollment too, before a busy admission can wait.
+	startingIdentity := self.Identity()
+	instanceState, instanceChanged := self.instance.State()
+	if startingIdentity == nil || startingIdentity.NetworkId != networkId || instanceState != SidecarInstanceOpen {
+		return nil, nil, ErrSupportUnavailable
 	}
 	client, err := self.Support()
 	if err != nil {
-		return ErrSupportUnavailable
+		return nil, nil, ErrSupportUnavailable
 	}
-	return self.supportInScope(ctx, networkId, client, func(scope supportStoreScope) error {
-		return client.markReadIn(scope.store(), entry, seq)
-	})
-}
-
-// supportInScopeOnce, again while its scope is busy or changed under it, up to the client's ScopeAttemptCount, waiting
-// ScopeRetryInterval on its clock between attempts; then ErrSupportUnavailable. Every other answer is the first one.
-func (self *Sidecar) supportInScope(ctx context.Context, networkId Id, client *SupportClient, use func(scope supportStoreScope) error) error {
 	attemptCount := max(client.settings.ScopeAttemptCount, 1)
 	for attempt := 1; ; attempt += 1 {
-		err := self.supportInScopeOnce(ctx, networkId, use)
+		reading, err := self.captureSupportScope(ctx, networkId, true)
+		if err == nil {
+			if !sameSupportScopeIdentity(startingIdentity, reading.store.identity) || reading.store.instanceChanged != instanceChanged {
+				return nil, nil, ErrSupportUnavailable
+			}
+			err = self.useSupportReadingIfCurrent(ctx, reading, func() error {
+				client.readingLock.Lock()
+				defer client.readingLock.Unlock()
+				epoch := &client.readingEpoch
+				if epoch.member != reading.member || !epoch.store.matches(reading.store) {
+					*epoch = supportReadingEpoch{store: reading.store, member: reading.member, id: NewId().String()}
+				}
+				reading.binding = epoch.id
+				return nil
+			})
+			if err == nil && expected != "" && expected != reading.binding {
+				err = supportRefused(SupportRefusalCursorRefused)
+			}
+			return client, reading, err
+		}
 		if !errors.Is(err, errSupportScopeBusy) {
-			return err
+			return nil, nil, err
 		}
 		if attemptCount <= attempt {
-			return ErrSupportUnavailable
+			return nil, nil, ErrSupportUnavailable
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, nil, ctx.Err()
 		case <-client.clock.After(client.settings.ScopeRetryInterval):
 		}
 	}
+}
+
+// Captures the current original person's opening for a selected network. The daemon lets an app keep this opaque
+// binding from admission until a page or confirmed mark arrives. It contains neither a credential nor a member id.
+func (self *Sidecar) SupportReadingScopeForNetwork(ctx context.Context, networkId Id, sidecarId Id, generation int64, memberId Id) (string, error) {
+	_, reading, err := self.supportReading(ctx, networkId, "")
+	if err != nil {
+		return "", err
+	}
+	if reading.store.identity.SidecarId != sidecarId || reading.store.identity.Generation != generation ||
+		(memberId != (Id{}) && reading.member != memberId) {
+		return "", ErrSupportUnavailable
+	}
+	return reading.binding, nil
+}
+
+// Pages the original person's view from one snapshot, marking nothing read. A cursor from another person or opening
+// is refused. An optional reading binding pins the request to the calling screen's original opening.
+func (self *Sidecar) SupportPageForNetwork(ctx context.Context, networkId Id, args *SupportPageArgs) (*SupportPage, error) {
+	if args == nil {
+		args = &SupportPageArgs{}
+	}
+	client, reading, err := self.supportReading(ctx, networkId, args.ReadingScope)
+	if err != nil {
+		return nil, err
+	}
+	page, useErr := client.pageIn(reading, args)
+	if err := self.useSupportReadingIfCurrent(ctx, reading, nil); err != nil {
+		return nil, err
+	}
+	return page, useErr
+}
+
+// Marks through seq in the current original person's view. A mark cannot follow a store or person change.
+func (self *Sidecar) SupportMarkReadForNetwork(ctx context.Context, networkId Id, entry string, seq uint32) error {
+	return self.supportMarkReadForNetwork(ctx, networkId, "", entry, seq, nil)
+}
+
+// Marks through seq in the view bound to the calling screen's reading scope. An embedded caller may require the
+// final rename to run while its own SDK owner still holds the reading. The guard runs before Core scope locks.
+func (self *Sidecar) SupportMarkReadInScopeForNetwork(ctx context.Context, networkId Id, readingScope string, entry string, seq uint32, guard func(func() error) error) error {
+	if readingScope == "" {
+		return ErrSupportUnavailable
+	}
+	return self.supportMarkReadForNetwork(ctx, networkId, readingScope, entry, seq, guard)
+}
+
+// The read mark advances only through the newest stored reply and never moves backwards.
+func (self *Sidecar) supportMarkReadForNetwork(ctx context.Context, networkId Id, expected string, entry string, seq uint32, guard func(func() error) error) error {
+	if !supportEntryPattern.MatchString(entry) || seq == 0 {
+		return supportRefused(SupportRefusalNotFound)
+	}
+	client, reading, err := self.supportReading(ctx, networkId, expected)
+	if err != nil {
+		return err
+	}
+	return client.markReadIn(ctx, self, reading, entry, seq, guard)
 }

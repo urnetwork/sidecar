@@ -15,11 +15,13 @@
 // Each item's read_through holds each reader's read mark: the person's under "", which Read moves to the newest it
 // returns and markReadIn, the screen's own call (AN-46), to the seq the person saw. A page (support_page.go) and a read
 // mark read and write through the store their scope captured (support_sent_bundle.go), the client's own store func
-// never consulted again for them.
+// never consulted again for them. An attributed view and its outbox descriptors carry the signed member that owned
+// their write. An existing populated view with no recorded member stays available to the legacy APIs alone.
 
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,8 +53,16 @@ const (
 // What an outbox lookup answers for a message it does not hold.
 var errSupportOutboxItemAbsent = errors.New("support: no such message in the outbox")
 
+// The authenticated writer of a new support view or message. Member devices use the member's view. Tagged and
+// enclave writers use their verified device identity. Both ids absent is a legacy file without provenance.
+type supportDataAuthor struct {
+	MemberId Id `json:"member_id,omitzero"`
+	WriterId Id `json:"writer_id,omitzero"`
+}
+
 // One message in the outbox.
 type supportOutboxItem struct {
+	supportDataAuthor
 	ClientRef string `json:"client_ref"`
 	// the SupportBody exactly as posted, which field 3 hashes: bytes, never re-encoded
 	Body  []byte `json:"body"`
@@ -119,6 +129,7 @@ type supportItem struct {
 
 // The state file.
 type supportState struct {
+	supportDataAuthor
 	Cursor           string            `json:"cursor,omitempty"`
 	Items            []*supportItem    `json:"items"`
 	Sends            []*supportSend    `json:"sends"`
@@ -126,6 +137,12 @@ type supportState struct {
 	LastBundleMillis int64             `json:"last_bundle_ms,omitempty"`
 	// the agent of each message waiting in the outbox, by client_ref, for the outbox's limits
 	Waiting map[string]string `json:"waiting,omitempty"`
+}
+
+// An unattributed view can answer an empty page but cannot assign an existing conversation to its current reader.
+func (self *supportState) canReadAs(memberId Id) bool {
+	return self.supportDataAuthor == (supportDataAuthor{MemberId: memberId}) ||
+		(self.supportDataAuthor == (supportDataAuthor{}) && len(self.Items) == 0)
 }
 
 // The item of entry, nil for none.
@@ -343,11 +360,32 @@ func (self *SupportClient) loadStateFromWithStoreLock(store SidecarStore) (*supp
 
 // Reads the state, changes it and writes it back, durably, under storeLock.
 func (self *SupportClient) changeState(change func(state *supportState) error) error {
+	owner, err := self.captureSupportWriteOwner(self.ctx)
+	if err != nil {
+		// Legacy changes may still maintain an unattributed view. An attributed state requires its owner.
+		store, err := self.supportStore()
+		if err != nil {
+			return err
+		}
+		owner = supportWriteOwner{store: store}
+	}
+	return self.changeStateFor(self.ctx, owner, change)
+}
+
+// Commits to the store selected by the original writer.
+func (self *SupportClient) changeStateFor(ctx context.Context, owner supportWriteOwner, change func(state *supportState) error) error {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()
-	state, err := self.loadStateWithStoreLock()
+	state, err := self.loadStateFromWithStoreLock(owner.store)
 	if err != nil {
 		return err
+	}
+	author := owner.author()
+	if state.supportDataAuthor != (supportDataAuthor{}) && state.supportDataAuthor != author {
+		return ErrSupportUnavailable
+	}
+	if state.supportDataAuthor == (supportDataAuthor{}) && state.canSetOwner() {
+		state.supportDataAuthor = author
 	}
 	if err := change(state); err != nil {
 		return err
@@ -356,34 +394,161 @@ func (self *SupportClient) changeState(change func(state *supportState) error) e
 	if err != nil {
 		return err
 	}
-	store, err := self.supportStore()
-	if err != nil {
-		return err
+	return owner.write(ctx, supportStateFileName, data)
+}
+
+func (self *supportState) canSetOwner() bool {
+	return self.Cursor == "" && len(self.Items) == 0 && len(self.Sends) == 0 && len(self.Waiting) == 0
+}
+
+// The store and verified member a writer takes before preparing a message or fetching its service data.
+type supportWriteOwner struct {
+	host    *Sidecar
+	reading *supportReadingScope
+	store   SidecarStore
+}
+
+// A Core-hosted writer needs a verified member. Existing standalone clients own the store their host gave them.
+func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (supportWriteOwner, error) {
+	host, ok := self.host.(*Sidecar)
+	if !ok {
+		store, err := self.supportStore()
+		return supportWriteOwner{store: store}, err
 	}
-	return supportWriteStoreFile(store, supportStateFileName, data)
+	networkId := host.NetworkId()
+	if networkId == nil {
+		return supportWriteOwner{}, ErrSupportUnavailable
+	}
+	reading, err := host.captureSupportScope(ctx, *networkId, false)
+	if err != nil {
+		return supportWriteOwner{}, err
+	}
+	return supportWriteOwner{host: host, reading: reading, store: reading.store.store()}, nil
+}
+
+func (self supportWriteOwner) author() supportDataAuthor {
+	if self.reading == nil {
+		return supportDataAuthor{}
+	}
+	if self.reading.member != (Id{}) {
+		return supportDataAuthor{MemberId: self.reading.member}
+	}
+	return supportDataAuthor{WriterId: self.reading.store.identity.SidecarId}
+}
+
+func (self supportWriteOwner) current(ctx context.Context) error {
+	if self.reading == nil {
+		return ctx.Err()
+	}
+	return self.host.useSupportReadingIfCurrent(ctx, self.reading, nil)
+}
+
+func (self supportWriteOwner) write(ctx context.Context, name string, data []byte) error {
+	if self.reading != nil {
+		return self.host.writeInSupportReadingScope(ctx, self.reading, name, data, nil)
+	}
+	return supportWriteStoreFile(self.store, name, data)
+}
+
+// An in-flight service operation uses the original store. A legacy view can still receive events, without acquiring
+// an owner by way of a new fetch. A different attributed view is refused.
+func (self *SupportClient) loadStateFor(ctx context.Context, owner supportWriteOwner) (*supportState, error) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	state, err := self.loadStateFromWithStoreLock(owner.store)
+	if err != nil {
+		return nil, err
+	}
+	if state.supportDataAuthor != (supportDataAuthor{}) && state.supportDataAuthor != owner.author() {
+		return nil, ErrSupportUnavailable
+	}
+	if err := owner.current(ctx); err != nil {
+		return nil, err
+	}
+	return state, nil
 }
 
 // Marks the person's read through seq on entry's item of store's view (AN-46), under storeLock, and writes the state
 // back only where the mark moved; not_found where the view holds no such item.
-func (self *SupportClient) markReadIn(store SidecarStore, entry string, seq uint32) error {
+func (self *SupportClient) markReadIn(ctx context.Context, host *Sidecar, reading *supportReadingScope, entry string, seq uint32, guard func(func() error) error) error {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()
-	state, err := self.loadStateFromWithStoreLock(store)
+	state, err := self.loadStateFromWithStoreLock(reading.store.store())
 	if err != nil {
 		return err
 	}
+	if !state.canReadAs(reading.member) {
+		return ErrSupportUnavailable
+	}
 	item := state.item(entry)
 	if item == nil {
+		if err := host.useSupportReadingIfCurrent(ctx, reading, nil); err != nil {
+			return err
+		}
 		return supportRefused(SupportRefusalNotFound)
 	}
 	if !item.markReadThrough("", seq) {
-		return nil
+		return host.useSupportReadingIfCurrent(ctx, reading, nil)
 	}
 	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	return supportWriteStoreFile(store, supportStateFileName, data)
+	return host.writeInSupportReadingScope(ctx, reading, supportStateFileName, data, guard)
+}
+
+// Stages and syncs a sealed write, then authorizes its atomic rename under the original member and store locks.
+// A refused rename leaves the temporary file for Close to discard.
+func (self *Sidecar) writeInSupportReadingScope(ctx context.Context, reading *supportReadingScope, name string, data []byte, guard func(func() error) error) error {
+	store := reading.store.store()
+	path, err := store.path(name)
+	if err != nil {
+		return err
+	}
+	keychain := reading.store.keychain
+	writer, err := keychain.createSealed(supportStoreName, path)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write(data); err != nil {
+		return err
+	}
+	if err := writer.seal.finish(); err != nil {
+		return err
+	}
+	if err := writer.file.Sync(); err != nil {
+		return err
+	}
+	backendPath := networkFilePath(keychain.networkId, path)
+	testHookBarrier("state.commit.before", keychain.hookKey)
+	renamed := false
+	rename := func() error {
+		return self.useSupportReadingIfCurrent(ctx, reading, func() error {
+			if keychain.currentGeneration != writer.generation {
+				return ErrSupportUnavailable
+			}
+			if err := writer.file.Rename(backendPath); err != nil {
+				return err
+			}
+			renamed = true
+			return nil
+		})
+	}
+	if guard == nil {
+		err = rename()
+	} else {
+		err = guard(rename)
+	}
+	if err != nil {
+		return err
+	}
+	if !renamed {
+		return ErrSupportUnavailable
+	}
+	err = keychain.instance.backend.SyncDirectory(backendPath)
+	testHookBarrier("state.commit.after", keychain.hookKey)
+	return err
 }
 
 // Writes name whole and durably.
@@ -406,19 +571,24 @@ func supportOutboxName(clientRef string, suffix string) string {
 
 // Writes item's attachments and then item, so a message is whole in the outbox before it can post; the waiting list
 // takes it where it is pending. A message of this client_ref already there is kept: a resumed run's repeat posts once.
-func (self *SupportClient) storeOutboxItem(item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
-	if _, err := self.outboxItem(item.ClientRef); err == nil {
-		return nil
+func (self *SupportClient) storeOutboxItem(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
+	if existing, err := self.readOutboxItem(item.ClientRef, owner.store.Open); err == nil {
+		if existing.supportDataAuthor != owner.author() {
+			return ErrSupportUnavailable
+		}
+		return owner.current(ctx)
+	} else if !errors.Is(err, errSupportOutboxItemAbsent) {
+		return err
 	}
-	store, err := self.supportStore()
-	if err != nil {
+	item.supportDataAuthor = owner.author()
+	if err := owner.current(ctx); err != nil {
 		return err
 	}
 	for index, data := range attachments {
 		if data == nil {
 			continue
 		}
-		if err := supportWriteStoreFile(store, supportOutboxName(item.ClientRef, "."+strconv.Itoa(index)), data); err != nil {
+		if err := owner.write(ctx, supportOutboxName(item.ClientRef, "."+strconv.Itoa(index)), data); err != nil {
 			return err
 		}
 	}
@@ -429,13 +599,13 @@ func (self *SupportClient) storeOutboxItem(item *supportOutboxItem, attachments 
 	if err := func() error {
 		self.storeLock.Lock()
 		defer self.storeLock.Unlock()
-		return supportWriteStoreFile(store, supportOutboxName(item.ClientRef, ".json"), data)
+		return owner.write(ctx, supportOutboxName(item.ClientRef, ".json"), data)
 	}(); err != nil {
 		return err
 	}
 	// it counts against §28.14's limits from now, whether it waits for its post or for a decision, so a backlog the
 	// service's return releases cannot pass them
-	return self.changeState(func(state *supportState) error {
+	return self.changeStateFor(ctx, owner, func(state *supportState) error {
 		state.Sends = append(state.Sends, &supportSend{Agent: item.Agent, Millis: item.CreatedMillis})
 		if item.Logs {
 			state.LastBundleMillis = item.CreatedMillis
@@ -451,8 +621,8 @@ func (self *SupportClient) storeOutboxItem(item *supportOutboxItem, attachments 
 }
 
 // A pending message into the outbox, and the loop woken to post it.
-func (self *SupportClient) enqueue(item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
-	if err := self.storeOutboxItem(item, attachments, bundle); err != nil {
+func (self *SupportClient) enqueue(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
+	if err := self.storeOutboxItem(ctx, owner, item, attachments, bundle); err != nil {
 		return err
 	}
 	self.poke()
@@ -477,6 +647,14 @@ func (self *SupportClient) noteWaiting(clientRef string) error {
 // Stops counting a message as waiting.
 func (self *SupportClient) dropWaiting(clientRef string) {
 	self.changeState(func(state *supportState) error {
+		delete(state.Waiting, clientRef)
+		return nil
+	})
+}
+
+// Stops counting an outbox item in the store which supplied it.
+func (self *SupportClient) dropWaitingFor(ctx context.Context, owner supportWriteOwner, clientRef string) error {
+	return self.changeStateFor(ctx, owner, func(state *supportState) error {
 		delete(state.Waiting, clientRef)
 		return nil
 	})
@@ -525,6 +703,13 @@ func (self *SupportClient) outboxItems() ([]*supportOutboxItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	return self.outboxItemsFrom(store)
+}
+
+// Lists and opens the descriptors through one store.
+func (self *SupportClient) outboxItemsFrom(store SidecarStore) ([]*supportOutboxItem, error) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
 	entries, err := store.List(supportOutboxPrefix)
 	if err != nil {
 		return nil, err
@@ -536,7 +721,7 @@ func (self *SupportClient) outboxItems() ([]*supportOutboxItem, error) {
 		if !ok {
 			continue
 		}
-		item, err := self.outboxItem(clientRef)
+		item, err := self.readOutboxItem(clientRef, store.Open)
 		if err != nil {
 			continue
 		}
@@ -544,6 +729,25 @@ func (self *SupportClient) outboxItems() ([]*supportOutboxItem, error) {
 	}
 	slices.SortFunc(items, func(a *supportOutboxItem, b *supportOutboxItem) int { return int(a.CreatedMillis - b.CreatedMillis) })
 	return items, nil
+}
+
+// Changes the descriptor the originally captured store supplied.
+func (self *SupportClient) changeOutboxItemFor(ctx context.Context, owner supportWriteOwner, clientRef string, change func(item *supportOutboxItem)) error {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	item, err := self.readOutboxItem(clientRef, owner.store.Open)
+	if err != nil {
+		return err
+	}
+	if item.supportDataAuthor != owner.author() {
+		return ErrSupportUnavailable
+	}
+	change(item)
+	data, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	return owner.write(ctx, supportOutboxName(clientRef, ".json"), data)
 }
 
 // Changes one outbox message durably, under storeLock.
@@ -591,6 +795,11 @@ func (self *SupportClient) removeOutboxItem(clientRef string) {
 	if err != nil {
 		return
 	}
+	self.removeOutboxItemFrom(store, clientRef)
+}
+
+// Drops an outbox message through its originally opened store.
+func (self *SupportClient) removeOutboxItemFrom(store SidecarStore, clientRef string) {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()
 	for index := 0; index <= self.settings.FileMaxCount; index += 1 {

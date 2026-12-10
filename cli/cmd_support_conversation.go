@@ -29,8 +29,8 @@
 // conversation, newest first, from one read of the state, marking nothing read, each reply with its unread and each
 // message with what this device holds of what it carried (AN-47); and the person's read mark, which the app's screen
 // sets once a reply was on screen, a Confirm method. Both are the person's alone, refused to a caller with a harness
-// process among its ancestors, and both bind to the one store of the network's enrollment (the root's
-// support_reading.go), so a cursor from another network or enrollment is refused cursor_refused.
+// process among its ancestors. support.reading_scope verifies the selected enrollment and its signed member before
+// issuing an opaque binding. Pages and marks use it to reach one opening of that member's store (support_reading.go).
 // support.state reports the person's readiness and the client's observation of service reachability. support.wake
 // reads the client's readiness gates without scheduling an outbound pass. support.state_watch, the apps' long poll,
 // answers the client's state watch (the root's support_state_watch.go) once its revision differs from the caller's,
@@ -63,6 +63,7 @@ const (
 	urMethodSupportCaller      = "support.caller"
 	urMethodSupportList        = "support.ls"
 	urMethodSupportShow        = "support.show"
+	urMethodSupportReading     = "support.reading_scope"
 	urMethodSupportPage        = "support.page"
 	urMethodSupportMarkRead    = "support.mark_read"
 	urMethodSupportSend        = "support.send"
@@ -116,6 +117,47 @@ type urSupportParams struct {
 	Limit int    `json:"limit,omitempty"`
 	// mark_read: the seq the person read through
 	Seq uint32 `json:"seq,omitempty"`
+	// The screen's selected enrollment and its original person's open reading scope.
+	SidecarId    string     `json:"sidecar_id,omitempty"`
+	Generation   int64      `json:"generation,omitempty"`
+	MemberId     sidecar.Id `json:"member_id,omitzero"`
+	ReadingScope string     `json:"reading_scope,omitempty"`
+}
+
+// An app's reading scope for the selected enrollment.
+type urSupportReadingScopeReply struct {
+	ReadingScope string `json:"reading_scope"`
+}
+
+// The daemon's request context also refuses a caller whose control session has ended.
+type urSupportReadingContext struct {
+	context.Context
+	sessionDone <-chan struct{}
+}
+
+// Checks the control connection synchronously at the read mark's commit boundary.
+func (self urSupportReadingContext) Err() error {
+	select {
+	case <-self.sessionDone:
+		return context.Canceled
+	default:
+		return self.Context.Err()
+	}
+}
+
+// Ends a scope acquisition's bounded waits on control-session loss.
+func urSupportReadingCallContext(ctx context.Context, sessionDone <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if sessionDone != nil {
+		go func() {
+			select {
+			case <-sessionDone:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return urSupportReadingContext{Context: ctx, sessionDone: sessionDone}, cancel
 }
 
 // support.watch's reply: the updates since the call began, each with a reply's text where notes asked for it.
@@ -198,6 +240,19 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		}
 		client, err := urSupportClient(call)
 		return params, client, err
+	}
+	readingParams := func(ctx context.Context, call *sidecar.DaemonCall) (*urSupportParams, error) {
+		if call.Hello == nil || call.Hello.Mode != sidecar.DaemonModeControl || underHarness(ctx, call) {
+			return nil, errUrSupportPersonOnly
+		}
+		params := &urSupportParams{}
+		if err := decodeUrParams(call, params); err != nil {
+			return nil, err
+		}
+		if call.Sidecar == nil || call.NetworkId == (sidecar.Id{}) || params.Network != call.NetworkId.String() {
+			return nil, sidecar.ErrSupportUnavailable
+		}
+		return params, nil
 	}
 	// The answer to surface's send or report on client: a refusal as a reply ur and the apps read, the release's switch
 	// off among them, and any other error as the call's.
@@ -330,20 +385,41 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 			},
 		},
 		{
-			Name:    urMethodSupportPage,
+			Name:    urMethodSupportReading,
 			Network: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				// the person's own conversation: a harness's process reads its agent's items through support.ls and
-				// support.show, which taint its run first
-				if underHarness(ctx, call) {
-					return nil, errUrSupportPersonOnly
-				}
-				params, _, err := decode(call)
+				params, err := readingParams(ctx, call)
 				if err != nil {
 					return nil, err
 				}
+				sidecarId, err := sidecar.ParseId(params.SidecarId)
+				if err != nil || sidecarId == (sidecar.Id{}) || params.Generation <= 0 {
+					return nil, sidecar.ErrSupportUnavailable
+				}
+				ctx, cancel := urSupportReadingCallContext(ctx, call.SessionDone)
+				defer cancel()
+				binding, err := call.Sidecar.SupportReadingScopeForNetwork(ctx, call.NetworkId, sidecarId, params.Generation, params.MemberId)
+				if err != nil {
+					return nil, err
+				}
+				return &urSupportReadingScopeReply{ReadingScope: binding}, nil
+			},
+		},
+		{
+			Name:    urMethodSupportPage,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params, err := readingParams(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				if params.ReadingScope == "" {
+					return nil, sidecar.ErrSupportUnavailable
+				}
+				ctx, cancel := urSupportReadingCallContext(ctx, call.SessionDone)
+				defer cancel()
 				page, err := call.Sidecar.SupportPageForNetwork(ctx, call.NetworkId, &sidecar.SupportPageArgs{
-					After: params.After, Limit: params.Limit, Status: params.Status,
+					After: params.After, Limit: params.Limit, Status: params.Status, ReadingScope: params.ReadingScope,
 				})
 				if err != nil {
 					return nil, err
@@ -356,14 +432,16 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				if underHarness(ctx, call) {
-					return nil, errUrSupportPersonOnly
-				}
-				params, _, err := decode(call)
+				params, err := readingParams(ctx, call)
 				if err != nil {
 					return nil, err
 				}
-				return nil, call.Sidecar.SupportMarkReadForNetwork(ctx, call.NetworkId, params.Entry, params.Seq)
+				if !call.Confirmed {
+					return nil, errUrSupportPersonOnly
+				}
+				ctx, cancel := urSupportReadingCallContext(ctx, call.SessionDone)
+				defer cancel()
+				return nil, call.Sidecar.SupportMarkReadInScopeForNetwork(ctx, call.NetworkId, params.ReadingScope, params.Entry, params.Seq, nil)
 			},
 		},
 		{
