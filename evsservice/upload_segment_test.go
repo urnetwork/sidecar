@@ -243,3 +243,36 @@ func TestUploadSegmentRefusesAtTheLimitAndPastTheHddLine(t *testing.T) {
 		t.Fatal("a refused upload wrote")
 	}
 }
+
+// A downgrade's grace at the segment route (question storage-plan-grace-deposit-uploads): an upload into a repo that
+// holds no mail is refused as at the limit; one into a mail repo, a general repo with a GROUP inbox, passes within a
+// lapse's room, is refused past the paid limit, and is refused in a chosen downgrade's grace.
+func TestUploadSegmentGraceMailRepoWithinRoom(t *testing.T) {
+	fixture := newUploadFixture(t)
+	grace := func(kind string, mailRefusal *sidecar.QuotaRefusal) {
+		fixture.host.Quota.SetGrace(fixture.networkId, &sidecar.QuotaGrace{
+			Kind: kind, EndTime: fixture.clock.Now().Add(90 * 24 * time.Hour),
+			Refusal:     &sidecar.QuotaRefusal{LimitKey: "storage", Used: 4096, Upgrade: true},
+			MailRefusal: mailRefusal,
+		})
+		fixture.gate.refresh(fixture.ctx)
+	}
+	inbox := func(inbox protocol.RepoInbox) {
+		fixture.auth.setRepo(fixture.repoId, &EvsRepoFacts{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: inbox, NetworkId: sidecar.Id(fixture.networkId)})
+	}
+	upload := func(fill byte) *httptest.ResponseRecorder {
+		segment := testSegment(fixture.repoId, 4096, fill)
+		return fixture.upload(fixture.writer, "rw", segment, sha256.Sum256(segment), false)
+	}
+
+	grace(sidecar.QuotaGraceKindLapse, nil)
+	requireRefusal(t, upload(1), http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	inbox(protocol.RepoInbox_REPO_INBOX_GROUP)
+	if recorder := upload(2); recorder.Code != http.StatusOK {
+		t.Fatalf("a mail repo's upload within a lapse's room: %d %s", recorder.Code, recorder.Body.String())
+	}
+	grace(sidecar.QuotaGraceKindLapse, &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 1 << 40, Used: 1 << 40, Upgrade: true})
+	requireRefusal(t, upload(3), http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	grace(sidecar.QuotaGraceKindChosen, nil)
+	requireRefusal(t, upload(4), http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+}

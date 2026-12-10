@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An api in this process: each request is recorded with its body, then answered by answer. Runs on
@@ -573,7 +575,7 @@ func TestBindRefusalsCarryTheirCodes(t *testing.T) {
 
 func TestGetIdentityReadsItsRecord(t *testing.T) {
 	sidecarId := NewId()
-	key := make([]byte, ed25519.PublicKeySize)
+	key := make([]byte, bridge.SigningPublicKeyByteCount)
 	reply := map[string]any{
 		"identity_public_key": base64.StdEncoding.EncodeToString(key),
 		"identity_alg":        "ed25519",

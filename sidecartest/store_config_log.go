@@ -92,6 +92,7 @@ func configLogSuiteCases() []configLogSuiteCase {
 		{name: "two genesis race base 1 and one wins", run: caseConfigLogGenesisRace},
 		{name: "a base 1 whose genesis step failed finishes on its retry", run: caseConfigLogGenesisRetry},
 		{name: "a tick lands as api's fact", run: caseConfigLogTick},
+		{name: "a cold reader finds the genesis and the durable verbatim log", run: caseConfigLogRead},
 		{name: "two appenders racing land every statement once, one per position", run: caseConfigLogConcurrentAppenders},
 	}
 }
@@ -185,7 +186,8 @@ func (self *configLogSuiteCluster) PutIfNoneMatch(ctx context.Context, key strin
 		if err != nil {
 			return "", err
 		}
-		if _, err := self.BlobCluster.PutIfNoneMatch(ctx, key, otherBytes, options); err != nil {
+		digest := sha256.Sum256(otherBytes)
+		if _, err := self.BlobCluster.PutIfNoneMatch(ctx, key, otherBytes, &sidecar.BlobPutOptions{Sha256: digest[:]}); err != nil {
 			return "", err
 		}
 		if plan.injection == configLogRaceTimeout {
@@ -202,6 +204,7 @@ type configLogSuiteEnv struct {
 	clock        *FakeClock
 	cluster      *configLogSuiteCluster
 	newSequencer ConfigLogSequencerFactory
+	newId        func() sidecar.Id
 
 	networkId     sidecar.Id
 	ownerMemberId sidecar.Id
@@ -228,6 +231,7 @@ func newConfigLogSuiteEnv(ctx context.Context, cluster sidecar.BlobCluster, newS
 		clock:         clock,
 		cluster:       &configLogSuiteCluster{BlobCluster: cluster, clock: clock},
 		newSequencer:  newSequencer,
+		newId:         configLogSuiteId,
 		networkId:     configLogSuiteId(),
 		ownerMemberId: configLogSuiteId(),
 	}
@@ -257,6 +261,7 @@ type configLogSuiteConfigRepo struct {
 	repoId sidecar.Id
 	refId  sidecar.Id
 	signer configLogSuiteDevice
+	newId  func() sidecar.Id
 	// versionPushes[v-1] makes version v, and chains[v] is C_v
 	versionPushes [][]byte
 	chains        [][sha256.Size]byte
@@ -269,6 +274,7 @@ func newConfigLogSuiteConfigRepo(signer configLogSuiteDevice) *configLogSuiteCon
 		repoId: repoId,
 		refId:  refId,
 		signer: signer,
+		newId:  configLogSuiteId,
 		chains: [][sha256.Size]byte{sidecar.EvsChainStart(repoId, refId)},
 	}
 }
@@ -277,7 +283,7 @@ func newConfigLogSuiteConfigRepo(signer configLogSuiteDevice) *configLogSuiteCon
 func (self *configLogSuiteConfigRepo) through(version uint64) {
 	for uint64(len(self.versionPushes)) < version {
 		read := uint64(len(self.versionPushes))
-		pushId := configLogSuiteId()
+		pushId := self.newId()
 		body, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EvsPush{
 			RepoId:          self.repoId.Bytes(),
 			RefId:           self.refId.Bytes(),
@@ -416,7 +422,7 @@ func (self *configLogSuiteEnv) header() *bridge.StatementHeader {
 // A MemberAdmit by the owner of a fresh member.
 func (self *configLogSuiteEnv) memberAdmit() []byte {
 	return self.sign(self.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
-		Header: self.header(), MemberId: configLogSuiteId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER,
+		Header: self.header(), MemberId: self.newId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER,
 	})
 }
 
@@ -983,11 +989,39 @@ func caseConfigLogConcurrentAppenders(env *configLogSuiteEnv) error {
 // as the suite's cases make them, on a network id of its own.
 type ConfigLogSuiteWorld struct {
 	env *configLogSuiteEnv
+	// the config head version the last base named, which a fold advances
+	configVersion uint64
 }
 
 // A fresh network over cluster, whose appends the test sends to a sequencer of its own.
 func NewConfigLogSuiteWorld(ctx context.Context, cluster sidecar.BlobCluster) *ConfigLogSuiteWorld {
 	return &ConfigLogSuiteWorld{env: newConfigLogSuiteEnv(ctx, cluster, nil)}
+}
+
+// Fixed signed bytes make the same store keys appear in a T2 fault replay.
+// Use only on private fixture stores because the signing seed is public.
+func NewConfigLogReplayWorld(ctx context.Context, cluster sidecar.BlobCluster) *ConfigLogSuiteWorld {
+	sequence := uint64(0)
+	newId := func() sidecar.Id {
+		sequence++
+		var id sidecar.Id
+		binary.BigEndian.PutUint64(id[8:], sequence)
+		return id
+	}
+	seed := sha256.Sum256([]byte("sidecartest authorization-log replay fixture"))
+	clock := NewFakeClock(DefaultClockStart())
+	env := &configLogSuiteEnv{
+		ctx: ctx, clock: clock, cluster: &configLogSuiteCluster{BlobCluster: cluster, clock: clock},
+		newId: newId, networkId: newId(), ownerMemberId: newId(),
+	}
+	env.owner = configLogSuiteDevice{sidecarId: newId(), memberId: env.ownerMemberId, key: ed25519.NewKeyFromSeed(seed[:])}
+	repoId, refId := newId(), newId()
+	env.configRepo = &configLogSuiteConfigRepo{
+		repoId: repoId, refId: refId, signer: env.owner, newId: newId,
+		chains: [][sha256.Size]byte{sidecar.EvsChainStart(repoId, refId)},
+	}
+	env.signedGenesis = env.genesis(env.owner, env.configRepo)
+	return &ConfigLogSuiteWorld{env: env}
 }
 
 // A network of networkId whose owner is ownerMemberId (its user, in a personal network) and whose first device, the
@@ -1057,6 +1091,28 @@ func (self *ConfigLogSuiteWorld) Start(sequencer ConfigLogSequencer) error {
 	return self.env.start(sequencer)
 }
 
+// A compactor's fold: a base at the tip folding every entry before it, over rows (the owner's base-1 rows when nil),
+// naming the config head's next version with its push. What bounds the entries a verifier retains (§7.9's retain
+// row); the keyless sequencer takes the rows on their signer's word, as clients check the fold.
+func (self *ConfigLogSuiteWorld) PostFold(sequencer ConfigLogSequencer, rows []byte) (*bridge.AuthPin, error) {
+	if self.configVersion == 0 {
+		self.configVersion = 1
+	}
+	if rows == nil {
+		rows = self.env.baseOneRows(self.env.owner, self.env.signedGenesis)
+	}
+	tip := self.env.tip
+	version := self.configVersion + 1
+	signedHeader := self.env.base(self.env.owner, tip, rows, tip.GetVersion(), version)
+	pin, err := sequencer.AppendBase(self.env.ctx, self.env.networkId, signedHeader, rows, nil, self.env.configRepo.pushes(self.configVersion, version))
+	if err != nil {
+		return nil, err
+	}
+	self.configVersion = version
+	self.SetTip(pin)
+	return pin, nil
+}
+
 // The owner's MemberAdmit of a fresh member at the tip, through sequencer.
 func (self *ConfigLogSuiteWorld) PostMemberAdmit(sequencer ConfigLogSequencer) (*bridge.AuthPin, error) {
 	return self.env.post(sequencer, self.env.memberAdmit())
@@ -1082,4 +1138,46 @@ func (self *ConfigLogSuiteWorld) Header() *bridge.StatementHeader {
 // such as a SidecarAdmit of a second device or a SidecarRevoke.
 func (self *ConfigLogSuiteWorld) SignAsOwner(signedType bridge.SignedType, body proto.Message) []byte {
 	return self.env.sign(self.env.owner, signedType, body)
+}
+
+// The read a sequencer may offer beside its appends. A case that needs it passes without running for a sequencer that
+// has none, so server's old copy stays green until storage-log-server moves it onto the core.
+type configLogStoreReader interface {
+	ReadConfigProjection(context.Context, sidecar.Id, uint64) (*sidecar.ConfigProjection, error)
+}
+
+// A second sequencer over the same cluster, cold, reads from 0 the Genesis, base 1 with its rows and a statement
+// verbatim, through the tip the first answered.
+func caseConfigLogRead(env *configLogSuiteEnv) error {
+	first := env.sequencer()
+	reader, ok := env.sequencer().(configLogStoreReader)
+	if !ok {
+		return nil
+	}
+	if err := env.start(first); err != nil {
+		return err
+	}
+	signed := env.memberAdmit()
+	want, err := env.post(first, signed)
+	if err != nil {
+		return err
+	}
+	projection, err := reader.ReadConfigProjection(env.ctx, env.networkId, 0)
+	if err != nil {
+		return err
+	}
+	if !proto.Equal(projection.Tip, want) || len(projection.Entries) != 2 || len(projection.Rows) != 1 ||
+		!bytes.Equal(projection.SignedGenesis, env.signedGenesis) || projection.More {
+		return fmt.Errorf("cold projection did not reach position %d", want.GetVersion())
+	}
+	statement := &bridge.AuthEntry{}
+	if proto.Unmarshal(projection.Entries[1], statement) != nil || !bytes.Equal(statement.GetBody(), signed) {
+		return errors.New("cold read changed the signed statement")
+	}
+	return nil
+}
+
+// The Ed25519 identity key of the owner's first device, the Genesis signer, as a route test's caller presents it.
+func (self *ConfigLogSuiteWorld) OwnerIdentityPublicKey() []byte {
+	return bytes.Clone(self.env.owner.key.Public().(ed25519.PublicKey))
 }

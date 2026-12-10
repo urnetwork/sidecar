@@ -1,0 +1,691 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// The storage service (D-CORE-21's engine half, D-REPO-10; §5.4's storage component, §11.13.1's runs row; owner
+// decision 816): one store's service on one directory. It fills the local backend's ServiceHost, hands it to the
+// host's SidecarStorageEngines for evs and gkm, mounts the log core's routes beside them, and serves them over the
+// StoreOpen stream (storage_stream.go), in process to its own Sidecar and, from M5, over evs/store.
+//
+//	open      OpenStorageService runs after Unlock, before the first client generation attaches. The backend takes
+//	          the store's lock, checks its format and sweeps the temp files a crash left (storage_backend.go), writing
+//	          its support events to the process's support log with no field (QD-1693); the in-process memory starts
+//	          empty with its push sequence above the store's ceiling, so every soft state rebuilds as hosted evs's
+//	          does after a Redis loss (heads from head/, leases at their holders' renewal; §11.10); then the host's
+//	          hook resumes migrate/'s records (§11.12) before anything is served
+//	host      the ServiceHost is the backend's Blobs, the memory as Redis, the store's tasks, quota, hint router (its
+//	          Push), metrics, gates and clock check, and the store's authenticator, which judges each caller by the
+//	          StoragePeer its stream carries (storage_auth.go). The engines' hook may set Budget (the local write
+//	          order) before it builds them. ClockCheck is the deletion view, so a job deletes only while the step
+//	          check is sure, and a push's batch opens only then too: unsure fails closed
+//	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
+//	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
+//	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
+//	          Owner's consented device alone (§11.12's store row; evsservice/store_objects.go); and whatever the Sidecar
+//	          mounts with Mount, its pairing route and remote mail among them, never the keyless service's. Any other
+//	          /evs/v1/store/ path, and every path no route names, is 404. A route's access says which classes of peer
+//	          reach it; the holder's own sidecar, in process, reaches every route, and each engine and the log still
+//	          judge it as they judge any caller. Authorization and Cookie are stripped: a held store reads no token
+//	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
+//	          beside the current store at StorageStoreDirectoryName(networkId, nil), each with its own lock and state
+//	close     Close stops taking streams, lets each request in flight end, a push committing or failing by its head
+//	          CAS, drains and closes the engines, ends the tasks and the memory, and closes the backend, every write of
+//	          which was synced as it landed
+//	app host  an app's store runs its jobs only while the app is open: AppHost starts with the tasks paused, and the
+//	          host calls SetAppOpen at each foreground and background (§11.13.1's work row)
+//
+// The service is keyless (I-1): it opens no repo key, and its files are evs's ciphertext as their writers sealed them.
+// The barriers storage_service.open.after and storage_service.close.before and .after are keyed by the store's
+// directory name. Safe for concurrent use.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A call on a closed service.
+var ErrStorageServiceClosed = errors.New("storage service closed")
+
+// Which peers reach a mounted route (STORAGE-814 section 3). The holder's own sidecar, in process, reaches every one.
+type StorageRouteAccess int
+
+const (
+	// evs and gkm: a peer the store admits, and an unadmitted client, whose authenticator gives it its own member's
+	// recovery wraps at gkm alone; every scope is the engines' to check.
+	StorageRouteScoped StorageRouteAccess = iota + 1
+	// The log's routes and a member's recovery wraps: an admitted or an unadmitted peer, the routes judging each.
+	StorageRoutePreAdmission
+	// POST /evs/v1/store/pair: any client of the network, a paired device's unpair and reach included.
+	StorageRoutePairing
+	// /mail/v1/remote/ on the mail receiver's island: a device paired with it.
+	StorageRoutePairedMail
+)
+
+// Whether a peer of class reaches a route of this access.
+func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
+	switch self {
+	case StorageRouteScoped, StorageRoutePreAdmission:
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted
+	case StorageRoutePairing:
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired
+	case StorageRoutePairedMail:
+		return class == StoragePeerPaired
+	}
+	return false
+}
+
+// The service's own routes, and the store routes it gives evs.
+const (
+	StorageStoreRoutePrefix = "/evs/v1/store/"
+	StorageStatusRoute      = "/evs/v1/store/status"
+	// GET /evs/v1/store/objects?after=<key> and GET /evs/v1/store/object/<key>: evs's on a local store (§11.12's store
+	// row), an export's reads of a store another device holds.
+	StorageStoreObjectsRoute      = "/evs/v1/store/objects"
+	StorageStoreObjectRoutePrefix = "/evs/v1/store/object/"
+)
+
+// A store's directory under <state>/store/ (§5.4, §11.13.1's layout row): the network id for its current store, and
+// <network_id>-<g8> for a second store, g8 the hex of the first 8 bytes of that store's Genesis's SHA-256. A digest
+// shorter than 8 bytes names the current store.
+func StorageStoreDirectoryName(networkId Id, genesisSha256 []byte) string {
+	if len(genesisSha256) < 8 {
+		return networkId.String()
+	}
+	return networkId.String() + "-" + hex.EncodeToString(genesisSha256[:8])
+}
+
+// What the service's parts are tuned by, each nil for its defaults. Storage settings the service sets over them: the
+// memory's MemoryByteCount from SidecarStorageSettings.MemoryByteCount.
+type StorageServiceTuning struct {
+	Backend *StorageBackendSettings
+	Memory  *StorageMemorySettings
+	Tasks   *StorageTasksSettings
+	Quota   *StorageQuotaSettings
+	Hints   *StorageHintRouterSettings
+	Gates   *StorageGatesSettings
+	Clock   *StorageClockSettings
+	// The cap's sampling and recount; its CapByteCount and ReserveByteCount come from the storage settings.
+	Cap       *StorageCapSettings
+	Auth      *StorageAuthSettings
+	Metrics   *StorageMetricsSettings
+	Sequencer *ConfigSequencerSettings
+	LogRoutes *ConfigLogRouteSettings
+	// An export's limits (storage_export_manifest.go).
+	Export *StorageExportSettings
+	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
+	HintFrameMaxByteCount int
+}
+
+// The defaults.
+func DefaultStorageServiceTuning() *StorageServiceTuning {
+	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024}
+}
+
+// What OpenStorageService opens.
+type StorageServiceArgs struct {
+	// The store's network. Required.
+	NetworkId Id
+	// nil for the network's current store; for a second store while a migration runs, the SHA-256 of that store's
+	// Genesis, which names its directory.
+	GenesisSha256 []byte
+	// The disk: nil is this system's under StateDirectory/store/ (SidecarConnectSettings.StorageFs).
+	Fs StorageFs
+	// <state>, read only when Fs is nil.
+	StateDirectory string
+	// The host's engines. Required.
+	Engines SidecarStorageEngines
+	// §5.4's Storage settings; nil for the defaults.
+	Settings *SidecarStorageSettings
+	// An app's or a browser's store, whose jobs run only while the app is open (SetAppOpen); a daemon's runs always.
+	AppHost bool
+	// nil is real time.
+	Clock Clock
+	// nil is this OS's.
+	OsClock StorageOsClock
+	// api's last answer to GET /sidecar/limits; nil has answered nothing.
+	Limits StorageLimitsSource
+	// The person's cap from §5.9's storage.state, which takes precedence over Settings.CapByteCount; nil for none
+	// chosen there.
+	StateCapByteCount *int64
+	// The store's verified state, which peers are classified by; nil is the evs engine's GateCache.
+	States AclContractStateSource
+	// Whether a state makes this store the network store; nil reads every store as an island (storage_peer.go).
+	NetworkStore func(state *ConfigState) bool
+	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
+	ResumeMigrations func(ctx context.Context, service *StorageService) error
+	// Where the tasks log a failed run; nil is the leg's default.
+	Log Logger
+	// The process's support log, SidecarSettings.SupportLog (DESIGN-COMPUTE §28.7, QD-1693), which the store's backend
+	// writes its field-free events to: an open that fails, a full recovery scan, a directory sync that fails. None names
+	// a path, a key or an error's text. It takes the place of Tuning.Backend's; nil leaves that, which is none by default.
+	SupportLog SupportLogWriter
+	// nil for the defaults.
+	Tuning *StorageServiceTuning
+}
+
+// A mounted route: an exact path, or a prefix ending in /.
+type storageRoute struct {
+	pattern string
+	access  StorageRouteAccess
+	handler http.Handler
+	// the engine behind it, whose readiness gates it; nil for none
+	engine HttpEngine
+}
+
+// The service's view of the store's verified state, set once the engines give one.
+type storageServiceStates struct {
+	source atomic.Pointer[AclContractStateSource]
+}
+
+// The store's verified state from the engines' source, AclGateUnknown until they give one.
+func (self *storageServiceStates) State(networkId Id) (*AclGateSnapshot, AclGateStatus) {
+	source := self.source.Load()
+	if source == nil {
+		return nil, AclGateUnknown
+	}
+	return (*source).State(networkId)
+}
+
+// Asks the engines' source for a load, and does nothing until they give one.
+func (self *storageServiceStates) Changed(networkId Id) {
+	if source := self.source.Load(); source != nil {
+		(*source).Changed(networkId)
+	}
+}
+
+// One store's service. See the file header.
+type StorageService struct {
+	networkId Id
+	directory string
+	settings  *SidecarStorageSettings
+	tuning    *StorageServiceTuning
+	clock     Clock
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	backend    *StorageBackend
+	memory     *StorageMemory
+	tasks      *StorageTasks
+	quota      *StorageQuota
+	hints      *StorageHintRouter
+	gates      *StorageGates
+	clockCheck *StorageClockCheck
+	metrics    *StorageMetrics
+	states     *storageServiceStates
+	classifier *StoragePeerClassifier
+	auth       *StorageAuthenticator
+	sequencer  *ConfigSequencer
+	logRoutes  *ConfigLogRoutes
+	host       *ServiceHost
+	evs        HttpEngine
+	gkm        HttpEngine
+
+	server   *http.Server
+	listener *storageStreamListener
+	served   chan struct{}
+
+	cap *StorageCap
+
+	routesLock sync.RWMutex
+	routes     []*storageRoute
+
+	stateLock  sync.Mutex
+	closed     bool
+	streams    sync.WaitGroup
+	migrations map[Id]*storageServiceMigration
+	closeOnce  sync.Once
+	closeErr   error
+}
+
+// Opens the store and its service. See the file header.
+func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
+	if args == nil || args.NetworkId == (Id{}) || args.Engines == nil {
+		return nil, errors.New("storage service: a network and its engines are required")
+	}
+	if len(args.GenesisSha256) != 0 && len(args.GenesisSha256) != 32 {
+		return nil, errors.New("storage service: a second store's genesis digest is a SHA-256")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultSidecarStorageSettings()
+	}
+	if settings.CapByteCount < 0 || settings.ReserveByteCount <= 0 || settings.MemoryByteCount <= 0 ||
+		settings.StreamCount <= 0 || settings.StreamIdleTimeout <= 0 || settings.ListenStreamCount <= 0 {
+		return nil, errors.New("storage service: settings out of range")
+	}
+	tuning := args.Tuning
+	if tuning == nil {
+		tuning = DefaultStorageServiceTuning()
+	}
+	if tuning.HintFrameMaxByteCount <= 0 {
+		return nil, errors.New("storage service: no room for a hints frame")
+	}
+	storageFs := args.Fs
+	if storageFs == nil {
+		if args.StateDirectory == "" {
+			return nil, errors.New("storage service: no disk and no state directory")
+		}
+		var err error
+		storageFs, err = NewStorageOsFs(args.StateDirectory + "/store")
+		if err != nil {
+			return nil, err
+		}
+	}
+	clock := clockOrReal(args.Clock)
+	directory := StorageStoreDirectoryName(args.NetworkId, args.GenesisSha256)
+	ctx, cancel := context.WithCancel(context.Background())
+	self := &StorageService{
+		networkId:  args.NetworkId,
+		directory:  directory,
+		settings:   settings,
+		tuning:     tuning,
+		clock:      clock,
+		ctx:        ctx,
+		cancel:     cancel,
+		states:     &storageServiceStates{},
+		migrations: map[Id]*storageServiceMigration{},
+	}
+	if err := self.open(args, storageFs); err != nil {
+		self.closeParts()
+		cancel()
+		return nil, err
+	}
+	testHookBarrier("storage_service.open.after", directory)
+	return self, nil
+}
+
+// Opens every part, in the order the file header gives.
+func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) error {
+	tuning := self.tuning
+	backendSettings := DefaultStorageBackendSettings()
+	if tuning.Backend != nil {
+		copied := *tuning.Backend
+		backendSettings = &copied
+	}
+	if args.SupportLog != nil {
+		backendSettings.SupportLog = args.SupportLog
+	}
+	var err error
+	self.backend, err = OpenStorageBackend(storageFs, self.directory, self.clock, backendSettings)
+	if err != nil {
+		return err
+	}
+	capSettings := DefaultStorageCapSettings()
+	if tuning.Cap != nil {
+		copied := *tuning.Cap
+		capSettings = &copied
+	}
+	capSettings.CapByteCount = self.settings.CapByteCount
+	if args.StateCapByteCount != nil {
+		capSettings.CapByteCount = *args.StateCapByteCount
+	}
+	capSettings.ReserveByteCount = self.settings.ReserveByteCount
+	self.cap, err = NewStorageCap(&StorageCapArgs{Store: self.backend, Clock: self.clock, Limits: args.Limits, Settings: capSettings})
+	if err != nil {
+		return err
+	}
+	memorySettings := DefaultStorageMemorySettings()
+	if tuning.Memory != nil {
+		copied := *tuning.Memory
+		memorySettings = &copied
+	}
+	memorySettings.MemoryByteCount = self.settings.MemoryByteCount
+	self.memory, err = NewStorageMemory(self.ctx, self.clock, self.backend, memorySettings)
+	if err != nil {
+		return err
+	}
+	tasksSettings := DefaultStorageTasksSettings()
+	if tuning.Tasks != nil {
+		copied := *tuning.Tasks
+		tasksSettings = &copied
+	}
+	if tasksSettings.Log == nil {
+		tasksSettings.Log = args.Log
+	}
+	self.tasks = NewStorageTasks(self.ctx, self.clock, tasksSettings)
+	if args.AppHost {
+		self.tasks.SetInUse(false)
+	}
+	limits := args.Limits
+	if limits == nil {
+		limits = storageServiceNoLimits{}
+	}
+	self.quota = NewStorageQuota(self.networkId, self.clock, limits, self.cap, tuning.Quota)
+	if err := self.cap.RegisterRecount(self.ctx, self.tasks); err != nil {
+		return err
+	}
+	self.streams.Add(1)
+	go func() {
+		defer self.streams.Done()
+		self.cap.Run(self.ctx)
+	}()
+	self.hints = NewStorageHintRouter(self.clock, tuning.Hints)
+	self.gates = NewStorageGates(self.networkId, tuning.Gates)
+	self.clockCheck = NewStorageClockCheck(self.ctx, self.clock, args.OsClock, tuning.Clock)
+	self.metrics = NewStorageMetrics(tuning.Metrics)
+	if args.States != nil {
+		self.states.source.Store(&args.States)
+	}
+	self.classifier = NewStoragePeerClassifier(self.networkId, self.states, self.clock, &StoragePeerClassifierDeps{NetworkStore: args.NetworkStore})
+	self.auth = NewStorageAuthenticator(self.networkId, self.classifier, self.clock, tuning.Auth)
+	self.host = &ServiceHost{
+		Authenticator: self.auth,
+		Quota:         self.quota,
+		Metrics:       self.metrics,
+		Tasks:         self.tasks,
+		Redis:         self.memory,
+		Blobs:         self.backend.BlobStore(),
+		ClockCheck:    self.clockCheck.DeletionCheck(),
+		Push:          self.hints,
+		Clock:         self.clock,
+		Gates:         self.gates,
+	}
+	evs, gkm, err := args.Engines(self.host)
+	if err != nil {
+		return fmt.Errorf("storage service: the engines: %w", err)
+	}
+	if evs == nil || gkm == nil {
+		closeStorageEngines(evs, gkm)
+		return errors.New("storage service: the host gave no evs or no gkm")
+	}
+	self.evs, self.gkm = evs, gkm
+	if args.States == nil {
+		if cached, ok := evs.(interface{ GateCache() *AclGateCache }); ok && cached.GateCache() != nil {
+			var source AclContractStateSource = cached.GateCache()
+			self.states.source.Store(&source)
+		}
+	}
+	cluster, err := self.backend.BlobStore().Cluster(StorageMetadataClusterId)
+	if err != nil {
+		return err
+	}
+	sequencerSettings := DefaultConfigSequencerSettings()
+	if tuning.Sequencer != nil {
+		copied := *tuning.Sequencer
+		sequencerSettings = &copied
+	}
+	sequencerSettings.Clock = self.clock
+	sequencerSettings.Control = self.backend
+	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, nil)
+	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
+	evsHandler := evs.Handler()
+	self.routes = []*storageRoute{
+		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},
+		{pattern: "/gkm/", access: StorageRouteScoped, handler: gkm.Handler(), engine: gkm},
+		{pattern: "/network/config/", access: StorageRoutePreAdmission, handler: self.logRoutes},
+		{pattern: StorageStoreRoutePrefix, access: StorageRouteScoped, handler: http.NotFoundHandler()},
+		{pattern: StorageStatusRoute, access: StorageRouteScoped, handler: http.HandlerFunc(self.serveStatus)},
+		// §11.12's store row: evs's own on a local store, which it refuses but to an Owner's consented device
+		{pattern: StorageStoreObjectsRoute, access: StorageRouteScoped, handler: evsHandler, engine: evs},
+		{pattern: StorageStoreObjectRoutePrefix, access: StorageRouteScoped, handler: evsHandler, engine: evs},
+	}
+	if args.ResumeMigrations != nil {
+		if err := args.ResumeMigrations(self.ctx, self); err != nil {
+			return fmt.Errorf("storage service: resuming migrations: %w", err)
+		}
+	}
+	self.startServer()
+	return nil
+}
+
+// Closes both engines, gkm first, since it reads evs's gate.
+func closeStorageEngines(evs HttpEngine, gkm HttpEngine) {
+	if gkm != nil {
+		gkm.Close()
+	}
+	if evs != nil {
+		evs.Close()
+	}
+}
+
+// The store's directory name under <state>/store/.
+func (self *StorageService) Directory() string {
+	return self.directory
+}
+
+// The ServiceHost the engines were built over.
+func (self *StorageService) Host() *ServiceHost {
+	return self.host
+}
+
+// The store's backend, for the migration engine and export.
+func (self *StorageService) Backend() *StorageBackend {
+	return self.backend
+}
+
+// The hint router: its Push, and the streams kind 2 serves.
+func (self *StorageService) Push() *StorageHintRouter {
+	return self.hints
+}
+
+// The log core: the store's sequencer and its routes.
+func (self *StorageService) ConfigSequencer() *ConfigSequencer {
+	return self.sequencer
+}
+
+// The holder's cap, 0 for none (storage.cap; §11.13.1's cap row), refusing pushes that add payload once the store
+// reaches it. Negative is refused.
+func (self *StorageService) SetCap(capByteCount int64) error {
+	if capByteCount < 0 {
+		return errors.New("storage service: a negative cap")
+	}
+	self.cap.SetCap(capByteCount)
+	return nil
+}
+
+// Starts and pauses the jobs of an app host's store as its app opens and closes; a daemon's store ignores nothing,
+// so a daemon host does not call it.
+func (self *StorageService) SetAppOpen(open bool) {
+	self.tasks.SetInUse(open)
+}
+
+// Takes a route of the Sidecar's own, its pairing route or remote mail, never the keyless service's: pattern is an
+// exact path, or a prefix ending in /, that no route already names. A request reaches it only from a peer access
+// allows.
+func (self *StorageService) Mount(pattern string, access StorageRouteAccess, handler http.Handler) error {
+	if !strings.HasPrefix(pattern, "/") || handler == nil || access < StorageRouteScoped || StorageRoutePairedMail < access {
+		return errors.New("storage service: a route needs a path, an access and a handler")
+	}
+	self.routesLock.Lock()
+	defer self.routesLock.Unlock()
+	if slices.ContainsFunc(self.routes, func(route *storageRoute) bool { return route.pattern == pattern }) {
+		return fmt.Errorf("storage service: %s is mounted already", pattern)
+	}
+	self.routes = append(self.routes, &storageRoute{pattern: pattern, access: access, handler: handler})
+	return nil
+}
+
+// The route naming path: an exact one, else the longest prefix; nil for none.
+func (self *StorageService) route(path string) *storageRoute {
+	self.routesLock.RLock()
+	defer self.routesLock.RUnlock()
+	var found *storageRoute
+	for _, route := range self.routes {
+		if route.pattern == path {
+			return route
+		}
+		if strings.HasSuffix(route.pattern, "/") && strings.HasPrefix(path, route.pattern) &&
+			(found == nil || len(found.pattern) < len(route.pattern)) {
+			found = route
+		}
+	}
+	return found
+}
+
+// The peer as the store judges it: the holder's own sidecar, in process, as admitted; any other by the classifier.
+func (self *StorageService) classify(peer *StoragePeer) (*StoragePeer, error) {
+	if peer == nil || peer.NetworkId != self.networkId {
+		return nil, fmt.Errorf("%w: another network's client", ErrStoragePeerRefused)
+	}
+	if peer.InProcess {
+		classified := peer.clone()
+		classified.Class = StoragePeerAdmitted
+		return classified, nil
+	}
+	return self.classifier.Classify(peer)
+}
+
+// Every request a stream carries. See the file header's routes row.
+func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	request.Header.Del("Authorization")
+	request.Header.Del("Cookie")
+	peer, ok := StoragePeerOf(request.Context())
+	if !ok {
+		http.Error(w, "no storage peer", http.StatusForbidden)
+		return
+	}
+	route := self.route(request.URL.Path)
+	if route == nil {
+		http.NotFound(w, request)
+		return
+	}
+	classified, err := self.classify(peer)
+	switch {
+	case errors.Is(err, ErrStoragePeerRefused):
+		http.Error(w, "storage peer refused", http.StatusForbidden)
+		return
+	case err != nil:
+		http.Error(w, "the store's state is not loaded", http.StatusServiceUnavailable)
+		return
+	}
+	if !peer.InProcess && !route.access.allows(classified.Class) {
+		http.Error(w, "storage peer refused", http.StatusForbidden)
+		return
+	}
+	if route.engine != nil && !route.engine.Ready() {
+		http.Error(w, "the engine is not ready", http.StatusServiceUnavailable)
+		return
+	}
+	if !peer.InProcess {
+		request = request.WithContext(WithStoragePeer(request.Context(), classified))
+	}
+	route.handler.ServeHTTP(w, request)
+}
+
+// Marks migrationId running into the store (storage_gates.go's Reseed) and lists it in the store's status until end.
+func (self *StorageService) BeginInbound(migrationId Id) (end func()) {
+	endGates := self.gates.BeginInbound(migrationId)
+	self.stateLock.Lock()
+	migration, ok := self.migrations[migrationId]
+	if !ok {
+		migration = &storageServiceMigration{state: protocol.StorageMigrationState_STORAGE_MIGRATION_RUNNING}
+		self.migrations[migrationId] = migration
+	}
+	migration.count += 1
+	self.stateLock.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			self.stateLock.Lock()
+			migration.count -= 1
+			if migration.count <= 0 {
+				delete(self.migrations, migrationId)
+			}
+			self.stateLock.Unlock()
+			endGates()
+		})
+	}
+}
+
+// Records what a running migration moves, for the store's status.
+func (self *StorageService) SetMigrationProgress(migrationId Id, byteCount int64, movedByteCount int64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if migration, ok := self.migrations[migrationId]; ok {
+		migration.byteCount = max(0, byteCount)
+		migration.movedByteCount = max(0, movedByteCount)
+	}
+}
+
+// One migration the store's status lists.
+type storageServiceMigration struct {
+	count          int
+	state          protocol.StorageMigrationState
+	byteCount      int64
+	movedByteCount int64
+}
+
+// Ends the service: see the file header's close row. Safe more than once; each call answers the first's error.
+func (self *StorageService) Close() error {
+	self.closeOnce.Do(func() {
+		testHookBarrier("storage_service.close.before", self.directory)
+		self.stateLock.Lock()
+		self.closed = true
+		self.stateLock.Unlock()
+		self.closeErr = self.closeParts()
+		testHookBarrier("storage_service.close.after", self.directory)
+	})
+	return self.closeErr
+}
+
+// Closes whatever has opened, in reverse.
+func (self *StorageService) closeParts() error {
+	var errs []error
+	if self.server != nil {
+		self.listener.Close()
+		// requests in flight end, a push's head CAS committing or failing; idle streams close
+		errs = append(errs, self.server.Shutdown(context.Background()))
+		<-self.served
+	}
+	// the hints streams end with the service's context
+	self.cancel()
+	self.streams.Wait()
+	if self.evs != nil {
+		self.gkm.Drain()
+		self.evs.Drain()
+	}
+	closeStorageEngines(self.evs, self.gkm)
+	if self.tasks != nil {
+		self.tasks.CloseAndWait()
+	}
+	if self.memory != nil {
+		self.memory.Close()
+	}
+	if self.clockCheck != nil {
+		self.clockCheck.Close()
+	}
+	if self.backend != nil {
+		errs = append(errs, self.backend.Close())
+	}
+	return errors.Join(errs...)
+}
+
+// Limits for a store whose device has heard nothing from api.
+type storageServiceNoLimits struct{}
+
+// No limits, and false: api has answered nothing.
+func (storageServiceNoLimits) StorageLimits() (*QuotaLimits, bool) {
+	return nil, false
+}
+
+// An export's one consistent snapshot of the store (D-EVS-79; storage_export.go): the backend's hold
+// (StorageBackend.HoldExport), under which GC, purge, drop and shred deletions keep what they remove aside for the
+// snapshot, with its frozen listing, and the log's tip and Genesis read from what the hold froze. ErrStorageExportHeld
+// while another export holds the store. The caller releases it.
+func (self *StorageService) ExportSnapshot(ctx context.Context) (*StorageExportSnapshot, error) {
+	hold, err := self.backend.HoldExport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := NewStorageExportSnapshot(ctx, self.networkId, hold, self.ExportSettings())
+	if err != nil {
+		hold.Release()
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+// The limits this store's exports run on: the tuning's, each value out of range its default.
+func (self *StorageService) ExportSettings() *StorageExportSettings {
+	return storageExportSettingsOrDefault(self.tuning.Export)
+}

@@ -562,7 +562,18 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 // Only the admitted stream interval is work. Infer can refuse before it
 // returns a stream, and a shared local engine can queue before sending Start.
 func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferRequest, activity string, receive func(*InferEvent)) error {
-	events, err := self.harness.router.Infer(ctx, request)
+	return self.inferWithObservedWork(ctx, request, activity, receive, nil)
+}
+
+// Relays an ordinary call with the same Work boundaries, carrying its dispatch observation on the native path.
+func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, activity string, receive func(*InferEvent), observed *inferDispatchedCall) error {
+	open := self.harness.router.Infer
+	if router, ok := self.harness.router.(*harnessSidecarRouter); ok && observed != nil {
+		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+			return router.inferObserved(ctx, request, observed)
+		}
+	}
+	events, err := open(ctx, request)
 	if err != nil {
 		return err
 	}

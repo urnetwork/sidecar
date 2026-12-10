@@ -535,7 +535,7 @@ func (self *Posture) verifyStored(manifest *postureManifest) (*postureHeld, erro
 		return nil, failed("a base of kind %d", parsed.entry.GetKind())
 	}
 	if len(manifest.baseSignerPublicKey) != 0 && len(manifest.baseSignerPublicKey) != bridge.SigningPublicKeyByteCount {
-		return nil, failed("a base signer key that is no Ed25519 key")
+		return nil, failed("a base signer key of %d bytes, no signing key", len(manifest.baseSignerPublicKey))
 	}
 	base, err := self.readBase(parsed, manifest.rowsRecord, nil, manifest.anchor, &postureBaseVouch{storedPublicKey: manifest.baseSignerPublicKey})
 	if err != nil {
