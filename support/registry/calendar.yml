@@ -1,2 +1,5 @@
 # calendar owns identifiers 18000–18999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: enclave_access_refused, number: 18000, severity: degraded, fields: []}

@@ -10,6 +10,8 @@
 //	         (ur://mail/{alias}) and a message's (ur://mail/{repo}/{month}/{message}), each read and each subscription,
 //	         are refused before anything is read, so nothing of a mailbox or a calendar is opened and no run is tainted
 //	         by it; an address's lease sends no update while it is off (resources_mail.go)
+//	enclave  the hosted incarnation uses the native Harness for mail and calendars (MAILCAL-M14-01). The MCP
+//	         socket mounted into the agents' container cannot reach the sponsor's data through these calls.
 //	search   while it is off, the search tools leave out every hit in a mailbox's or a group inbox's mail families, as
 //	         their guard leaves out a hit it refuses (tools_search.go): the owner's answer to
 //	         mail-withheld-daemon-refusal-search-hits (QD-1696), the switch keeping mail from every MCP harness
@@ -29,6 +31,7 @@ import (
 	"errors"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The switch's refusals, each constant.
@@ -39,6 +42,8 @@ var (
 		"the person's models key does not read, so mail and calendars are kept from every MCP session until they set it again in their own terminal", false)
 	errMcpMailSwitchUnavailable = NewMcpError(McpCodeUnavailable,
 		"whether the person lets MCP sessions read mail and calendars cannot be read now, so nothing was read: run ur status in your own terminal", true)
+	errMcpMailCalendarEnclave = NewMcpError(McpCodeRefused,
+		"private_container: use the enclave's native Harness for mail and calendars", false)
 )
 
 // A network that reads the person's mcp_mail switch (§16.4's models key): the hosted Sidecar.
@@ -50,7 +55,43 @@ type mcpMailSwitchNetwork interface {
 
 // The hosted Sidecar's switch: its models key as the vault holds it now.
 func (self *mcpSidecarNetwork) McpMailSwitch(ctx context.Context) error {
+	if err := mcpMailCalendarHostCheck(self.Sidecar); err != nil {
+		return err
+	}
 	return mcpMailSwitchOfKey(self.Sidecar.ModelsKey(ctx))
+}
+
+// The enclave's mounted socket relays MCP. The daemon keeps its sponsor's mail and calendars on the native Harness
+// path even if the person's settings allow MCP on their other devices.
+func mcpMailCalendarHostCheck(hosted *sidecar.Sidecar) error {
+	if hosted == nil {
+		return errMcpMailSwitchUnavailable
+	}
+	identity := hosted.Identity()
+	follower := hosted.ConfigFollower()
+	if identity == nil || follower == nil {
+		return errMcpMailSwitchUnavailable
+	}
+	client := follower.Client()
+	if client == nil {
+		return errMcpMailSwitchUnavailable
+	}
+	state := client.State()
+	if state == nil {
+		return errMcpMailSwitchUnavailable
+	}
+	return mcpMailCalendarAdmissionCheck(state.SidecarRow(identity.SidecarId))
+}
+
+// Refuses an unknown admission or one whose daemon's MCP socket serves an enclave.
+func mcpMailCalendarAdmissionCheck(row *bridge.SidecarRow) error {
+	if row == nil || row.GetRevokedAt() != 0 {
+		return errMcpMailSwitchUnavailable
+	}
+	if _, enclave := sidecar.ConfigRowEnclaveAdmission(row); enclave {
+		return errMcpMailCalendarEnclave
+	}
+	return nil
 }
 
 // The switch a read of the models key gives, as the file header's closed row reads it: an unreadable key holds the

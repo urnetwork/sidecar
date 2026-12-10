@@ -4,9 +4,18 @@
 
 package sidecar
 
-const supportLogRegistryVersionMail = 1
+const supportLogRegistryVersionMail = 2
 
 // The mail component.
 const SupportLogComponentMail SupportLogComponent = 17
 
-var supportLogRegistryPartMail = supportLogRegistryPart{}
+const (
+	// mail.enclave_access_refused, degraded: no fields
+	SupportLogCodeMailEnclaveAccessRefused SupportLogCode = 17000
+)
+
+var supportLogRegistryPartMail = supportLogRegistryPart{
+	codes: map[SupportLogCode]*supportLogCodeRow{
+		SupportLogCodeMailEnclaveAccessRefused: {component: SupportLogComponentMail, name: "enclave_access_refused", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
+	},
+}

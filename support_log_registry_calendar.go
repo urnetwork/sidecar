@@ -4,9 +4,18 @@
 
 package sidecar
 
-const supportLogRegistryVersionCalendar = 1
+const supportLogRegistryVersionCalendar = 2
 
 // The calendar component.
 const SupportLogComponentCalendar SupportLogComponent = 18
 
-var supportLogRegistryPartCalendar = supportLogRegistryPart{}
+const (
+	// calendar.enclave_access_refused, degraded: no fields
+	SupportLogCodeCalendarEnclaveAccessRefused SupportLogCode = 18000
+)
+
+var supportLogRegistryPartCalendar = supportLogRegistryPart{
+	codes: map[SupportLogCode]*supportLogCodeRow{
+		SupportLogCodeCalendarEnclaveAccessRefused: {component: SupportLogComponentCalendar, name: "enclave_access_refused", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
+	},
+}

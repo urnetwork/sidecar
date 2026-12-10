@@ -19,11 +19,47 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The refusal's words every off answer carries.
 const testMcpMailOffWords = "mcp_mail is off"
+
+// Both enclave roles are refused by the MCP admission check. A normal member device can use the person's switch.
+func TestEnclaveMcpAdmissionRefusesMailAndCalendars(t *testing.T) {
+	memberId := sidecar.NewId()
+	tagIds := [][]byte{sidecar.EnclaveTagAtom().Bytes(), sidecar.EnclaveIdTagAtom(sidecar.NewId()).Bytes()}
+	cases := []struct {
+		name string
+		row  *bridge.SidecarRow
+		want error
+	}{
+		{name: "agents incarnation", row: &bridge.SidecarRow{
+			TagIds: tagIds, MemberId: memberId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE),
+		}, want: errMcpMailCalendarEnclave},
+		{name: "indexer incarnation", row: &bridge.SidecarRow{TagIds: tagIds}, want: errMcpMailCalendarEnclave},
+		{name: "member device", row: &bridge.SidecarRow{MemberId: memberId.Bytes()}},
+		{name: "revoked device", row: &bridge.SidecarRow{MemberId: memberId.Bytes(), RevokedAt: 1}, want: errMcpMailSwitchUnavailable},
+		{name: "unverified", want: errMcpMailSwitchUnavailable},
+	}
+	for _, c := range cases {
+		if got := mcpMailCalendarAdmissionCheck(c.row); !errors.Is(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A hosted daemon with no verified admission cannot reach either the mailbox switch or the calendar core via MCP.
+func TestHostedMcpMailCalendarNeedsVerifiedAdmission(t *testing.T) {
+	network := &mcpSidecarNetwork{Sidecar: &sidecar.Sidecar{}}
+	if err := network.McpMailSwitch(t.Context()); !errors.Is(err, errMcpMailSwitchUnavailable) {
+		t.Fatalf("mail switch on an unverified host: %v", err)
+	}
+	if core, err := mcpCalendarToolsOf(&McpCall{Network: network}); core != nil || !errors.Is(err, errMcpMailSwitchUnavailable) {
+		t.Fatalf("calendar core on an unverified host: %v, %v", core, err)
+	}
+}
 
 // While the switch is off, mail_list, mail_read (by id and by hit), and ur://mail's two families, each read and each
 // subscription, are refused before the mail client is reached, and no run is tainted; turned on, each is served, the

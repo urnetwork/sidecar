@@ -293,10 +293,10 @@ func (self *CalendarTools) takeWrites(agentId Id, count int) error {
 // Registers the core, which every Sidecar on a compute leg then constructs, and the four Harness tools.
 func init() {
 	registerComputeComponent(calendarToolsComponentName, newSidecarCalendarTools, nil)
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolList, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarListHarnessTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolAdd, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarAddHarnessTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolUpdate, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarUpdateHarnessTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolDelete, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarDeleteHarnessTool})
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolList, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarListHarnessTool}))
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolAdd, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarAddHarnessTool}))
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolUpdate, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarUpdateHarnessTool}))
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolDelete, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarDeleteHarnessTool}))
 }
 
 // The core over sidecar's link store, transport, policy, credentials and settings, each read at use.
@@ -343,62 +343,51 @@ type calendarHarnessTool struct {
 	schema      []byte
 	tier        string
 	core        func() (*CalendarTools, error)
+	hosted      *Sidecar
 
 	proposalHarness *Harness
 	proposalSidecar *Sidecar
 }
 
-// The core of the Sidecar harness runs on; off on a Harness no Sidecar hosts.
-func calendarHarnessCore(harness *Harness) (func() (*CalendarTools, error), error) {
-	if harness == nil {
-		return nil, ErrHarnessToolOff
-	}
-	network, ok := harness.network.(*harnessSidecarNetwork)
-	if !ok || network == nil || network.sidecar == nil {
-		return nil, ErrHarnessToolOff
-	}
-	return network.sidecar.CalendarTools, nil
-}
-
 // calendar_list for harness.
 func newCalendarListHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	hosted, err := harnessMailCalendarSidecar(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolList, description: calendarListDescription, schema: calendarListSchema,
-		tier: HarnessToolTierRead, core: core}, nil
+		tier: HarnessToolTierRead, core: hosted.CalendarTools, hosted: hosted}, nil
 }
 
 // calendar_add for harness.
 func newCalendarAddHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	hosted, err := harnessMailCalendarSidecar(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolAdd, description: calendarAddDescription, schema: calendarAddSchema,
-		tier: HarnessToolTierWrite, core: core, proposalHarness: harness,
-		proposalSidecar: harness.network.(*harnessSidecarNetwork).sidecar}, nil
+		tier: HarnessToolTierWrite, core: hosted.CalendarTools, hosted: hosted,
+		proposalHarness: harness, proposalSidecar: hosted}, nil
 }
 
 // calendar_update for harness.
 func newCalendarUpdateHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	hosted, err := harnessMailCalendarSidecar(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolUpdate, description: calendarUpdateDescription, schema: calendarUpdateSchema,
-		tier: HarnessToolTierWrite, core: core}, nil
+		tier: HarnessToolTierWrite, core: hosted.CalendarTools, hosted: hosted}, nil
 }
 
 // calendar_delete for harness.
 func newCalendarDeleteHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	hosted, err := harnessMailCalendarSidecar(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolDelete, description: calendarDeleteDescription, schema: calendarDeleteSchema,
-		tier: HarnessToolTierWrite, core: core}, nil
+		tier: HarnessToolTierWrite, core: hosted.CalendarTools, hosted: hosted}, nil
 }
 
 // See HarnessTool.
@@ -435,6 +424,12 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil {
 		return nil, errCalendarToolNoRun
+	}
+	if err := harnessMailCalendarUse(ctx, call, self.hosted); err != nil {
+		if call.Profile() == HarnessProfileEnclave && self.hosted != nil && self.hosted.settings != nil {
+			SupportLogOrNone(self.hosted.settings.SupportLog).Event(SupportLogCodeCalendarEnclaveAccessRefused)
+		}
+		return nil, err
 	}
 	core, err := self.core()
 	if err != nil {

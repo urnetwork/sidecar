@@ -276,6 +276,11 @@ func mcpCalendarError(err error) error {
 
 // The call's network's calendar core, an error where it has none.
 func mcpCalendarToolsOf(call *McpCall) (*sidecar.CalendarTools, error) {
+	if hosted := mcpSidecarOf(call.Network); hosted != nil {
+		if err := mcpMailCalendarHostCheck(hosted); err != nil {
+			return nil, err
+		}
+	}
 	network, ok := call.Network.(mcpCalendarNetwork)
 	if !ok {
 		return nil, errMcpCalendarUnavailable
