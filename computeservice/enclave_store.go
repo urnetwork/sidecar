@@ -111,6 +111,9 @@ func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, 
 	record.CreatedTime = record.CreatedTime.UTC()
 	record.BootstrapSha256 = [sha256.Size]byte(bootstrapSha256)
 	if vmId != nil {
+		if _, err := computeCathedralRoomPath(*vmId); err != nil {
+			return nil, ErrEnclaveInvalid
+		}
 		record.VmId = *vmId
 	}
 	if seenTime != nil {

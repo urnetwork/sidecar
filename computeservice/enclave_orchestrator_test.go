@@ -106,6 +106,7 @@ type testEnclaveLifecycleProvider struct {
 	ComputeProviderBase
 	state       ComputeVmState
 	createErr   error
+	idOnError   bool
 	createCount int
 	deleteCount int
 	onCreate    func()
@@ -116,11 +117,15 @@ func (self *testEnclaveLifecycleProvider) CreateVm(ctx context.Context, spec *Co
 	if self.onCreate != nil {
 		self.onCreate()
 	}
+	roomId := fmt.Sprintf("fake-room-%d", self.createCount)
 	if self.createErr != nil {
+		if self.idOnError {
+			return &ComputeVm{VmId: roomId}, self.createErr
+		}
 		return nil, self.createErr
 	}
 	self.state = ComputeVmRunning
-	return &ComputeVm{VmId: fmt.Sprintf("fake-room-%d", self.createCount), State: self.state}, nil
+	return &ComputeVm{VmId: roomId, State: self.state}, nil
 }
 
 func (self *testEnclaveLifecycleProvider) VmStatus(ctx context.Context, vmId string) (*ComputeVm, error) {
@@ -282,6 +287,18 @@ func TestEnclaveOneVmPerAuthorization(t *testing.T) {
 	replay, err := replica.Create(t.Context(), request)
 	if err != nil || replay == nil || replay.State != enclaveFailed || provider.createCount != 1 || holds.holds != 1 {
 		t.Fatalf("replay dispatched again: %+v, %v, %d calls, %d holds", replay, err, provider.createCount, holds.holds)
+	}
+}
+
+func TestEnclaveDeletesKnownRoomAfterInvalidCreateState(t *testing.T) {
+	orchestrator, _, provider, _, _, request := newTestEnclaveLifecycle(t)
+	provider.createErr, provider.idOnError = ErrCathedralUndocumented, true
+	failed, err := orchestrator.Create(t.Context(), request)
+	if !errors.Is(err, ErrEnclaveProvider) || errors.Is(err, ErrEnclaveRoomUnknown) || failed == nil ||
+		failed.State != enclaveFailed || !failed.VmGone || failed.VmId != "fake-room-1" ||
+		provider.createCount != 1 || provider.deleteCount != 1 {
+		t.Fatalf("known room was not removed after an invalid state: %+v, %v, %d creates, %d deletes",
+			failed, err, provider.createCount, provider.deleteCount)
 	}
 }
 
