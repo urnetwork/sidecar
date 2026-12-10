@@ -941,8 +941,8 @@ evs-28:
   owner: §11.13
 evs-29:
   service: evs
-  store: reseed/<repo>/<ref> (the repo's metadata cluster)
-  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a repo merged into the hosted store from a Community network's local store, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256 and the signing sidecar (§11.13.1; owner decision 816)"
+  store: reseed/<repo>/<ref> and reseed-update/<repo>/<sha256> (the repo's metadata cluster)
+  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/ (§11.13.1; owner decision 816)"
   why: a reader whose pin lies above every surviving copy accepts the shorter history only under a repo admin's EvsReseed, shown as a loss (§11.13, §19.10; QD-725); a merged repo's readers take its history at or below the EvsMoved boundary with no pin judged (§11.13.1)
   ttl: the ref's life; deleted with the repo at its shred (§11.12's phase 5)
   owner: §11.13

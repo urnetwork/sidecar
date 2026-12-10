@@ -481,6 +481,7 @@ fields:
   EvsMoved.chain: evs-29
   EvsMoved.migration_id: evs-29
   EvsMoved.source_genesis_sha256: evs-29
+  EvsMoved.auth: evs-29
   EvsDropHistory.drop_id: evs-12
   EvsDropHistory.action: evs-12
   EvsDropHistory.cancels_drop_id: evs-12
