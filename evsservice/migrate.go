@@ -19,14 +19,15 @@
 //	moved    field 8 carries one repo admin's Signed EvsMoved (11.13.1's boundary row), filed over the arriving copy's
 //	         current head for that migration
 //
-// Everything else is the re-seed mode's, its checks and its records (reseed.go's file header): 5a, the fence, the
-// signature at the statement's own auth pin, the refs table, the pins never falling below the head's, 5e to 5h, and
-// slots last, stripped of every key an ERASE evs holds covers.
+// The re-seed mode's structural checks, record and slot rules still apply (reseed.go). An ordinary arrival
+// judges authorization in this log. A hidden cross-log arrival instead carries the source's statements
+// unjudged and cannot become active until its signed boundaries cover the replay (migrate_activate.go).
 
 package evsservice
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 
 	"google.golang.org/protobuf/proto"
@@ -79,6 +80,16 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	if repo == nil {
 		return
 	}
+	merge := sidecar.EvsRepoMergeArrival(repo.GetState())
+	query := request.Http.URL.Query()
+	if (merge && len(body.GetMoved()) == 0) || query.Has("migration") {
+		values := query["migration"]
+		migrationId, err := sidecar.IdFromBytes(repo.GetMigrationId())
+		if err != nil || len(values) != 1 || values[0] != sidecar.EvsKeyId(migrationId) {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+	}
 	if len(body.GetMoved()) != 0 {
 		reseed := migrateReseedRequest(body)
 		if proto.Size(reseed) != 0 {
@@ -86,6 +97,10 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 			return
 		}
 		self.serveMovedStatement(request, repo, body.GetMoved())
+		return
+	}
+	if repo.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED {
+		request.RefuseRepo(repoStateRefusal(repo))
 		return
 	}
 	reseedBody := migrateReseedRequest(body)
@@ -106,11 +121,14 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 		request.Note("migrate_statement")
 		self.serveReseedStatement(request, reseedBody)
 	default:
-		attempt, ok := self.newReseedAttempt(request, reseedBody, nil)
+		attempt, ok := self.newReseedAttempt(request, reseedBody, nil, repo)
 		if !ok {
 			return
 		}
-		attempt.reseed.migration = true
+		if merge && !self.registerMergeHead(request, attempt.refId) {
+			attempt.cancel()
+			return
+		}
 		if attempt.part != nil {
 			attempt.answer(attempt.runReseedPart())
 			return
@@ -127,7 +145,7 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 		return nil
 	}
 	switch read.Object.GetState() {
-	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
 		return read.Object
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		// the destination holds the repo, and no arrival of it: the same-id rule's (§11.12) moves only what the
@@ -137,6 +155,32 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 	}
 	request.RefuseRepo(repoStateRefusal(read.Object))
 	return nil
+}
+
+// An arrival's refs are registered by their heads, including version-zero placeholders. The replay reads
+// repo/ fresh after this create. Any replay able to commit therefore registered before activation closed it.
+func (self *EvsEngine) registerMergeHead(request *EvsRequest, refId sidecar.Id) bool {
+	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
+	if err != nil {
+		request.Unavailable(nil)
+		return false
+	}
+	if !head.Absent() {
+		return true
+	}
+	placeholder := &protocol.EvsHead{WrittenMs: request.Now().UnixMilli()}
+	grant, ok := self.admitOne(request, WriteOperationCreate, int64(proto.Size(placeholder)))
+	if !ok {
+		return false
+	}
+	defer grant.Close()
+	_, err = self.heads.Commit(grant.Context(), request.Cluster, request.RepoId, refId, head, placeholder)
+	if err == nil || errors.Is(err, sidecar.ErrBlobPrecondition) {
+		return true
+	}
+	// An unknown outcome is retried by the copier, which rereads this head before attempting another create.
+	request.Unavailable(nil)
+	return false
 }
 
 // Verifies a signed boundary for this repo and migration before filing it over the arrived head.
@@ -155,11 +199,13 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 		return
 	}
 	boundary, err := sidecar.VerifyEvsMovedInRepo(view, signed, request.RepoId)
-	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), repo.GetMigrationId()) {
+	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), repo.GetMigrationId()) ||
+		sidecar.EvsRepoMergeArrival(repo.GetState()) && !bytes.Equal(boundary.SourceGenesisSha256, repo.GetMigrationSourceGenesis()) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
 	request.Note("migrate_moved")
 	request.NoteRefIds(boundary.RefId)
-	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed)
+	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed,
+		repo.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED)
 }

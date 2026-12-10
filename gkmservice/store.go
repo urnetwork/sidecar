@@ -73,8 +73,13 @@ func parseGkmEvsRepoObject(repoId sidecar.Id, objectBytes []byte, maxByteCount i
 	if _, ok := protocol.RepoKind_name[int32(object.GetKind())]; !ok || object.GetKind() == 0 {
 		return nil, fmt.Errorf("%w: repo/ kind %d", errGkmStoreFault, object.GetKind())
 	}
-	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_MOVED < object.GetState() {
+	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_MERGE_SEALED < object.GetState() {
 		return nil, fmt.Errorf("%w: repo/ state %d", errGkmStoreFault, object.GetState())
+	}
+	if sidecar.EvsRepoMergeArrival(object.GetState()) {
+		if _, err := sidecar.ParseEvsRepoObject(repoId, objectBytes); err != nil {
+			return nil, fmt.Errorf("%w: an invalid cross-log arrival: %v", errGkmStoreFault, err)
+		}
 	}
 	if object.GetFormat() != gkmEvsRepoFormat1 && object.GetFormat() != gkmEvsRepoFormat2 {
 		return nil, fmt.Errorf("%w: repo/ format %d", errGkmStoreFault, object.GetFormat())

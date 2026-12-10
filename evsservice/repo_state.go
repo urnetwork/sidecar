@@ -60,7 +60,7 @@ func repoStateRefusal(object *protocol.EvsRepoObject) *EvsRepoRefusal {
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ keying")
 	case protocol.EvsRepoState_EVS_REPO_DELETED:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, "repo/ deleted")
-	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ arriving")
 	case protocol.EvsRepoState_EVS_REPO_MOVING:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, "repo/ moving")

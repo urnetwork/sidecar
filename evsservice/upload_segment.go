@@ -162,7 +162,7 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		return true
-	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING:
 		// the migration's take row lands a repo's history with its segments (§11.12's Migration; migrate.go): its
 		// admin's uploads, never a closure's, under the storage limit as any upload (the quota gate kept)
 		if !closure && request.Rights.Has(sidecar.AclEvsAdmin) {

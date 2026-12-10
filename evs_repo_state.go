@@ -41,6 +41,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -98,7 +99,7 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	if !EvsRepoKindKnown(object.GetKind()) {
 		return nil, fmt.Errorf("%w: kind %d", ErrEvsRepoInvalid, object.GetKind())
 	}
-	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_MOVED < object.GetState() {
+	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_MERGE_SEALED < object.GetState() {
 		return nil, fmt.Errorf("%w: state %d", ErrEvsRepoInvalid, object.GetState())
 	}
 	if object.GetFormat() != EvsRepoFormat1 && object.GetFormat() != EvsRepoFormat2 {
@@ -121,7 +122,22 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	if object.GetMovedTo() < protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || protocol.EvsStoreMode_EVS_STORE_ISLAND < object.GetMovedTo() {
 		return nil, fmt.Errorf("%w: a destination mode %d", ErrEvsRepoInvalid, object.GetMovedTo())
 	}
+	if EvsRepoMergeArrival(object.GetState()) {
+		migrationId, err := IdFromBytes(object.GetMigrationId())
+		if len(object.GetMigrationSourceGenesis()) != sha256.Size || err != nil || migrationId == (Id{}) ||
+			object.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED ||
+			len(object.GetDeletionId()) != 0 || len(object.GetStateSigner()) != 0 {
+			return nil, fmt.Errorf("%w: an invalid cross-log arrival", ErrEvsRepoInvalid)
+		}
+	} else if len(object.GetMigrationSourceGenesis()) != 0 {
+		return nil, fmt.Errorf("%w: a source Genesis outside a cross-log arrival", ErrEvsRepoInvalid)
+	}
 	return object, nil
+}
+
+// Whether a repo is a hidden cross-log arrival, before or after closing it to replay.
+func EvsRepoMergeArrival(state protocol.EvsRepoState) bool {
+	return state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED
 }
 
 // repo/'s bytes for object, deterministic, held to ParseEvsRepoObject's shape.
@@ -165,7 +181,8 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			if len(next.GetMigrationId()) != 0 || next.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED {
 				return refuse("%s naming a migration", to)
 			}
-		case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED:
+		case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED,
+			protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
 			if len(next.GetDeletionId()) != 0 || len(next.GetStateSigner()) != 0 {
 				return refuse("%s naming a deletion", to)
 			}
@@ -188,7 +205,8 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	}
 	if from == to {
 		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs() ||
-			!bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || prior.GetMovedTo() != next.GetMovedTo() {
+			!bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || prior.GetMovedTo() != next.GetMovedTo() ||
+			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) {
 			return refuse("a write in %s changing its deletion or migration", to)
 		}
 		return nil
@@ -207,6 +225,12 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			return refuse("a shred finishing another deletion")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
+	case from == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) ||
+			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) {
+			return refuse("a seal naming another cross-log arrival")
+		}
+	case from == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 	case from == protocol.EvsRepoState_EVS_REPO_ACTIVE && to == protocol.EvsRepoState_EVS_REPO_MOVING:
 	case from == protocol.EvsRepoState_EVS_REPO_MOVING && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 	case from == protocol.EvsRepoState_EVS_REPO_MOVING && to == protocol.EvsRepoState_EVS_REPO_MOVED:

@@ -391,6 +391,8 @@ enum EvsRepoState {
   EVS_REPO_MOVED = 8;                   // the source's once the destination verified every object: every route answers
                                         // 409 MOVED naming the destination's mode, its objects freed by the shred's
                                         // phases 1 to 6 and this kept as its tombstone for the store's life
+  EVS_REPO_MERGE_ARRIVING = 9;          // a cross-log copy may stage history whose source authorization is not judged here
+  EVS_REPO_MERGE_SEALED = 10;           // that copy is closed to new history while activation fences and verifies its refs
 }
 
 // A store's mode (11.13.1; D-EVS-72, D-EVS-73): the hosted store of Pro and Team, a Community network's network store
@@ -513,6 +515,7 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   bytes migration_id = 11;              // arriving, moving and moved: the migration's identity, 16 random bytes, which a
                                         // move back up turns arriving again by If-Match (QD-1559)
   EvsStoreMode moved_to = 12;           // moved: the destination's mode, which every route's 409 MOVED names
+  bytes migration_source_genesis = 13; // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
 }
 
 message EvsRepoPlacement {              // place/<repo_id>, <= 256 B, on the first metadata cluster; written once (11.8)

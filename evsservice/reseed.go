@@ -146,7 +146,7 @@ type reseedAttempt struct {
 	// The unrestored RepoDelete a restorable repo's repo/ names while it takes its history; nil for a live repo.
 	deletion *EvsRepoDeletionFacts
 	// A migration's take row (migrate.go): the repo arriving, and 5c's storage limit kept (owner decision 816).
-	migration bool
+	arrival *protocol.EvsRepoObject
 	// Each new segment's object size on the segment cluster, by id, read once per attempt; one seg/ does not hold has
 	// no entry.
 	segments     map[[32]byte]int64
@@ -197,7 +197,7 @@ func (self *EvsEngine) serveReseed(request *EvsRequest) {
 		request.Note("statement")
 		self.serveReseedStatement(request, body)
 	default:
-		attempt, ok := self.newReseedAttempt(request, body, deletion)
+		attempt, ok := self.newReseedAttempt(request, body, deletion, nil)
 		if !ok {
 			return
 		}
@@ -295,7 +295,7 @@ func (self *EvsEngine) reseedAdmitsDeleted(request *EvsRequest, facts *EvsRepoFa
 
 // The attempt for a re-seeded push, one part of a push in parts, or its seal, or false once the request has been
 // answered. A statement, payload or part that does not parse or verify refuses nothing.
-func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsReseedRequest, deletion *EvsRepoDeletionFacts) (*pushAttempt, bool) {
+func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsReseedRequest, deletion *EvsRepoDeletionFacts, arrival *protocol.EvsRepoObject) (*pushAttempt, bool) {
 	ctx, cancel := self.newAttemptContext(request)
 	attempt := &pushAttempt{
 		engine:         self,
@@ -310,7 +310,7 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 		tokenNetworkId: networkIdOf(request.Principal),
 		// step 6 writes no slot: slots come last, stripped (serveReseedSlot)
 		slotsWritten: true,
-		reseed:       &reseedAttempt{deletion: deletion},
+		reseed:       &reseedAttempt{deletion: deletion, arrival: arrival},
 	}
 	ok := false
 	defer func() {
@@ -427,7 +427,7 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 		request.Unavailable(nil)
 		return nil, false
 	}
-	pin, refusal := reseedPinState(gateView, push)
+	pin, refusal := attempt.reseed.pin(gateView, push)
 	if refusal == nil {
 		refusal = checkReseedSignature(&PushView{RepoId: attempt.repoId, Statement: statement}, pin)
 	}
@@ -450,10 +450,23 @@ type reseedPin struct {
 	// The state the checks read as the statement's: the state at its own auth pin, or for an unjudged statement evs's
 	// newest state as reseedUnjudgedAuth gives it.
 	auth sidecar.GkmAuthView
+	// A cross-log copy's original auth fields have no authority here. Its signed head boundary will vouch its history.
+	moved bool
 	// evs's newest state, whose retained rows give an unjudged statement's signer its key.
 	newest sidecar.GkmAuthView
 	// The pin lies before what evs's state retains, so nothing of the signer is judged at it (QD-1178).
 	unjudged bool
+}
+
+// The local authorization state for a replay, or the key and scope rules of an unjudged cross-log arrival.
+func (self *reseedAttempt) pin(newest sidecar.GkmAuthView, push *protocol.EvsPush) (*reseedPin, *EvsCheckRefusal) {
+	if self.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		if newest == nil {
+			return nil, newEvsCheckRefusal(EvsCheckReasonGateUnknown, "no authorization state")
+		}
+		return &reseedPin{auth: &reseedUnjudgedAuth{GkmAuthView: newest}, newest: newest, unjudged: true, moved: true}, nil
+	}
+	return reseedPinState(newest, push)
 }
 
 // The state at the statement's own auth pin on evs's chain, which its signature, the refs table and format 2's rules
@@ -538,7 +551,7 @@ func (self *pushAttempt) checkReseed() *EvsCheckRefusal {
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, "no statement or payload in the view")
 	}
 	push := self.statement.Push
-	pin, refusal := reseedPinState(self.gateView, push)
+	pin, refusal := self.reseed.pin(self.gateView, push)
 	if refusal != nil {
 		return refusal
 	}
@@ -602,7 +615,12 @@ func checkReseedSignature(view *PushView, pin *reseedPin) *EvsCheckRefusal {
 		return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "no authorization state")
 	}
 	var identityKey []byte
-	if pin.unjudged {
+	if pin.moved {
+		identityKey = pin.newest.IdentityKey(signerId)
+		if len(identityKey) == 0 {
+			return nil
+		}
+	} else if pin.unjudged {
 		identityKey, err = sidecar.EvsUnjudgedSignerKey(pin.newest, signerId, push.GetAuth())
 		if err != nil {
 			return newEvsCheckRefusal(EvsCheckReasonSignature, fmt.Sprintf("a signer the rows evs retains do not admit at its pin: %v", err))
@@ -626,13 +644,10 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 	if repo == nil {
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, "no repo/ read")
 	}
-	if self.reseed.migration {
+	if arrival := self.reseed.arrival; arrival != nil {
 		// the take row's: arriving alone, which the route read first and 5c reads again on the attempt's own repo/
-		if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
-			if refusal := checkMigrationState(repo); refusal != nil {
-				return refusal
-			}
-			return checkRepoState(repo, view.InstanceFormat)
+		if !sameOpenArrival(repo, arrival) {
+			return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "the migration arrival has closed")
 		}
 		if view.InstanceFormat < repo.GetFormat() {
 			return newEvsCheckRefusal(EvsCheckReasonRepoFormat, fmt.Sprintf("a repo of format %d at an instance of format %d", repo.GetFormat(), view.InstanceFormat))
@@ -650,6 +665,14 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 		return nil
 	}
 	return checkRepoState(repo, view.InstanceFormat)
+}
+
+// Whether the fresh repo read still names the arrival that admitted this replay.
+func sameOpenArrival(repo *protocol.EvsRepoObject, arrival *protocol.EvsRepoObject) bool {
+	state := repo.GetState()
+	return (state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING) &&
+		state == arrival.GetState() && bytes.Equal(repo.GetMigrationId(), arrival.GetMigrationId()) &&
+		bytes.Equal(repo.GetMigrationSourceGenesis(), arrival.GetMigrationSourceGenesis())
 }
 
 // 5d's fence alone: neither pin of the statement lies below the head's, equal versions needing equal chains and
@@ -1185,11 +1208,12 @@ func (self *EvsEngine) serveReseedStatement(request *EvsRequest, body *protocol.
 		request.Refuse(newEvsCheckRefusal(EvsCheckReasonSignature, "a reseed's signature").Reply(sidecar.Id{}))
 		return
 	}
-	self.fileReseedStatement(request, statement.RefId, statement.Version, statement.Chain, statement.Bytes)
+	self.fileReseedStatement(request, statement.RefId, statement.Version, statement.Chain, statement.Bytes, false)
 }
 
-// Files the verified statement over the head it names, keeping any EvsMoved that already stands.
-func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte, signed []byte) {
+// Files the verified statement over the head it names. A sealed cross-log arrival can advance its boundary to a
+// later in-flight commit that won before fencing. A destination-authored head can never be replaced this way.
+func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte, signed []byte, sealed bool) {
 	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
 	if err != nil {
 		request.Unavailable(nil)
@@ -1248,8 +1272,10 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 				request.Reply(&protocol.EvsPushReply{Version: version})
 				return
 			}
-			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
-			return
+			if !sealed || head.Head.GetAuth() != nil || !advancesMovedBoundary(held, offered) {
+				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+				return
+			}
 		}
 		// an earlier statement of the ref: the one naming the head evs serves now replaces it, since a reader accepts
 		// only that one
@@ -1267,6 +1293,18 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 		}
 	}
 	request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+}
+
+// Whether another signed boundary can cover a later staged head of the exact same move.
+func advancesMovedBoundary(held *bridge.Signed, offered *bridge.Signed) bool {
+	if held.GetType() != uint32(bridge.SignedType_SIGNED_EVS_MOVED) || offered.GetType() != held.GetType() {
+		return false
+	}
+	prior, next := &protocol.EvsMoved{}, &protocol.EvsMoved{}
+	return proto.Unmarshal(held.GetBody(), prior) == nil && proto.Unmarshal(offered.GetBody(), next) == nil &&
+		prior.GetVersion() < next.GetVersion() && bytes.Equal(prior.GetRepoId(), next.GetRepoId()) &&
+		bytes.Equal(prior.GetRefId(), next.GetRefId()) && bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) &&
+		bytes.Equal(prior.GetSourceGenesisSha256(), next.GetSourceGenesisSha256())
 }
 
 // The ref's Signed EvsReseed for a read whose pin is above the head it is served (§11.13; QD-725): the bytes
@@ -1297,7 +1335,7 @@ func reseedStatementFrame(refId sidecar.Id, statement []byte) *protocol.EvsReadF
 // 5c's storage limit for a migration's push (migrate.go): the push route's own check, judged on the network the
 // destination's token names; nil for a recovery's re-seed, which passes at the limit (QD-084).
 func (self *pushAttempt) checkMigrationStorageLimit(view *PushView) *EvsCheckRefusal {
-	if !self.reseed.migration {
+	if self.reseed.arrival == nil {
 		return nil
 	}
 	return checkStorageLimit(view)

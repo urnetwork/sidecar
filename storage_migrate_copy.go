@@ -16,6 +16,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -33,7 +34,12 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 		return fmt.Errorf("%w: no source for the whole move's GKM objects", ErrStorageMigrationIncomplete)
 	}
 	call := evsPlaceCall(repo.RepoId)
-	call.path += "?migration=" + evsUrlId(self.migration.MigrationId)
+	id := evsUrlId(self.migration.MigrationId)
+	if self.merge != nil {
+		call.path += "?migration=merge-" + id + "&source_genesis=" + hex.EncodeToString(self.migration.Source.GenesisSha256)
+	} else {
+		call.path += "?migration=" + id
+	}
 	if err := self.destination.Repo(repo.RepoId).callLifecycle(ctx, call); err != nil {
 		return err
 	}

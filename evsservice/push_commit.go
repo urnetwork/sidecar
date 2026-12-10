@@ -161,7 +161,24 @@ func (self *pushAttempt) raiseFormat() (*pushOutcome, bool) {
 		return nil, false
 	}
 	classify := func(ctx context.Context, objectByteCount int) context.Context { return ctx }
-	read, err := RaiseRepoFormat(self.writeCtx, self.cluster, self.engine.repos, self.repoId, self.settings.RepoTransitionRetryCount, classify)
+	var read *EvsRepoRead
+	var err error
+	if self.reseed != nil && self.reseed.arrival != nil {
+		read, err = transitionRepo(self.writeCtx, self.cluster, self.engine.repos, self.repoId, self.settings.RepoTransitionRetryCount, classify,
+			func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+				if !sameOpenArrival(read.Object, self.reseed.arrival) {
+					return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the migration arrival has closed")
+				}
+				if sidecar.EvsRepoFormat2 <= read.Object.GetFormat() {
+					return nil, nil
+				}
+				next := cloneEvsRepoObject(read.Object)
+				next.Format = sidecar.EvsRepoFormat2
+				return next, nil
+			})
+	} else {
+		read, err = RaiseRepoFormat(self.writeCtx, self.cluster, self.engine.repos, self.repoId, self.settings.RepoTransitionRetryCount, classify)
+	}
 	var refusal *EvsRepoRefusal
 	switch {
 	case err == nil:
@@ -671,6 +688,10 @@ func (self *pushAttempt) buildNextHead(pageOut *EvsPageOut) (*protocol.EvsHead, 
 	next.Chain = nextChain[:]
 	next.PushId = self.pushId.Bytes()
 	next.Auth = push.GetAuth()
+	if self.reseed != nil && self.reseed.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		// The original pin stays in the signed statement. The destination's next write starts its own auth fence.
+		next.Auth = nil
+	}
 	next.GroupId = push.GetGroupId()
 	next.Generation = push.GetGeneration()
 	next.GenerationCommitment = push.GetGenerationCommitment()

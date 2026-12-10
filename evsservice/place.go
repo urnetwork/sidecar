@@ -40,8 +40,11 @@ package evsservice
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -87,12 +90,12 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
-	migrationId, migration, ok := placeMigration(request)
+	migrationId, sourceGenesis, ok := placeMigration(request)
 	if !ok {
 		return
 	}
 	var deletion *EvsRepoDeletionFacts
-	if !migration {
+	if migrationId == (sidecar.Id{}) {
 		deletion, ok = self.placeDeletion(request, facts)
 		if !ok {
 			return
@@ -109,7 +112,7 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.Unavailable(nil)
 		return
 	}
-	created, ok := self.createRepoObject(request, cluster, facts, deletion, migrationId)
+	created, ok := self.createRepoObject(request, cluster, facts, deletion, migrationId, sourceGenesis)
 	if !ok {
 		return
 	}
@@ -244,7 +247,7 @@ func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, h
 // Step 3: repo/ on the placed cluster, keying, or with deletion deleted{its id, its entry's time, its signer} (see the
 // file header). The answer is the repo/ this call's own write created deleted, which leaves its 7-day start due, nil
 // for a keying create and for a retry that found repo/ standing; false once it has answered the refusal.
-func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts, migrationId sidecar.Id) (*protocol.EvsRepoObject, bool) {
+func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts, migrationId sidecar.Id, sourceGenesis []byte) (*protocol.EvsRepoObject, bool) {
 	repoId := request.RepoId
 	object := &protocol.EvsRepoObject{
 		RepoId:    repoId.Bytes(),
@@ -263,6 +266,10 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		// refused until the activate row turns it active
 		object.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
 		object.MigrationId = migrationId.Bytes()
+	}
+	if 0 < len(sourceGenesis) {
+		object.State = protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
+		object.MigrationSourceGenesis = sourceGenesis
 	}
 	var created *protocol.EvsRepoObject
 	if deletion != nil {
@@ -298,6 +305,12 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		held := read.Object
 		same = held.GetKind() == object.GetKind() && bytes.Equal(held.GetOwnerMemberId(), object.GetOwnerMemberId()) &&
 			(len(held.GetNetworkId()) == 0 || bytes.Equal(held.GetNetworkId(), object.GetNetworkId()))
+		if same && 0 < len(sourceGenesis) {
+			// A cross-log copy must start with a fresh repo. A retry may find its own arrival already sealed.
+			same = sidecar.EvsRepoMergeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()) &&
+				bytes.Equal(held.GetMigrationSourceGenesis(), sourceGenesis)
+			return same, true, nil
+		}
 		if same && migration && (held.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
@@ -393,21 +406,35 @@ func (self *EvsEngine) alarm(kind string, format string, args ...any) {
 	self.log.Errorf("[evs] alarm "+kind+": "+format, args...)
 }
 
-// ?migration=<migration_id> of PUT /evs/v1/repos/<id> (§11.12's Migration's place row): its 16 bytes as 32 lowercase
-// hex characters, and true, or none and false. false for ok once it has answered 400 INVALID.
-func placeMigration(request *EvsRequest) (migrationId sidecar.Id, migration bool, ok bool) {
-	values, present := request.Http.URL.Query()["migration"]
+// The ordinary place row takes the hex id. A cross-log arrival uses merge-<id> with its source Genesis so an older
+// server refuses the request before placing anything. False once the request has been answered.
+func placeMigration(request *EvsRequest) (migrationId sidecar.Id, sourceGenesis []byte, ok bool) {
+	query := request.Http.URL.Query()
+	values, present := query["migration"]
+	genesis, hasGenesis := query["source_genesis"]
 	if !present {
-		return sidecar.Id{}, false, true
+		if hasGenesis {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return sidecar.Id{}, nil, false
+		}
+		return sidecar.Id{}, nil, true
 	}
 	if len(values) != 1 {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-		return sidecar.Id{}, false, false
+		return sidecar.Id{}, nil, false
 	}
-	migrationId, err := parseEvsHexId(values[0])
-	if err != nil || migrationId == (sidecar.Id{}) {
+	idText, merge := strings.CutPrefix(values[0], "merge-")
+	migrationId, err := parseEvsHexId(idText)
+	if err != nil || migrationId == (sidecar.Id{}) || merge != hasGenesis || hasGenesis && len(genesis) != 1 {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-		return sidecar.Id{}, false, false
+		return sidecar.Id{}, nil, false
 	}
-	return migrationId, true, true
+	if merge {
+		sourceGenesis, err = hex.DecodeString(genesis[0])
+		if err != nil || len(sourceGenesis) != sha256.Size {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return sidecar.Id{}, nil, false
+		}
+	}
+	return migrationId, sourceGenesis, true
 }

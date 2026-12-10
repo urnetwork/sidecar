@@ -151,6 +151,9 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		request.Reply(nil)
 		return
+	case protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+		self.serveActivateMerge(request, read.Object)
+		return
 	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ARRIVING:
 	default:
 		request.RefuseRepo(repoStateRefusal(read.Object))
