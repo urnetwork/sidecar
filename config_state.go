@@ -74,6 +74,9 @@ type ConfigLogSettings struct {
 	// §7.9's Recovery values, the window an activation waits out (config_recovery.go). Nil is
 	// DefaultConfigRecoverySettings.
 	Recovery *ConfigRecoverySettings
+	// Maximum lifetime of a new ordinary Delegation from its entry time (§7.8). All readers of a log use the same
+	// value. A non-positive value uses the default of 90 days.
+	DelegationMaxLifetime time.Duration
 	// The client-checked prefix write rules' settings, whose Enabled says whether the log takes a RepoPrefixRules
 	// (acl_statement.go): off at launch, where the log refuses each at its position as a type whose rule this release
 	// does not carry (QD-1032). Every verifier of one network's log, api's included, must hold the same switch. Nil is
@@ -94,6 +97,7 @@ func DefaultConfigLogSettings() *ConfigLogSettings {
 		StateAtCheckpointInterval: 64,
 		StateAtCacheCount:         8,
 		Recovery:                  DefaultConfigRecoverySettings(),
+		DelegationMaxLifetime:     90 * 24 * time.Hour,
 		AclPrefix:                 DefaultAclPrefixSettings(),
 	}
 }

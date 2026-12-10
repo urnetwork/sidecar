@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -257,6 +258,27 @@ func TestADelegationsShapeAndSigners(t *testing.T) {
 		t.Errorf("another key: %v", verdict.Refusal)
 	}
 	net.everyReaderAgrees()
+}
+
+func TestDelegationChecksItsConfiguredMaximumLifetime(t *testing.T) {
+	settings := testConfigLogSettings()
+	settings.DelegationMaxLifetime = 2 * time.Hour
+	net := newTestConfigNetWith(t, "delegation lifetime", settings)
+	tag := testConfigId("lifetime test tag")
+	net.withTagOwner(tag, net.ownerMemberId)
+
+	for _, extra := range []time.Duration{time.Millisecond, 0} {
+		entryTime := net.timeMs + time.Second.Milliseconds()
+		statement, _ := net.delegationStatement("lifetime", []Id{tag}, 1, entryTime+(settings.DelegationMaxLifetime+extra).Milliseconds())
+		verdict := net.post(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+		if extra == 0 {
+			if !verdict.Accepted() {
+				t.Fatalf("the configured lifetime was refused: %v", verdict.Refusal)
+			}
+		} else if !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Fatalf("a lifetime over the configured bound was not refused: %v", verdict.Refusal)
+		}
+	}
 }
 
 // Owner decision 821: a Delegation's key is double and what it signs passes only whole. A Delegation naming one half of
