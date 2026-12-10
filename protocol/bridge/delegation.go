@@ -101,7 +101,7 @@ type WindowDelegationCheck struct {
 	// its Ed25519 key, and false for an id no admitted subject's identity lists live, a superseded or revoked one
 	// included. Nil admits no forwarding key. Called at most once, before the signature is checked.
 	ForwardingKey func(delegationId []byte) (sidecarId []byte, publicKey []byte, ok bool)
-	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey and its ratchet,
+	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey hash and its ratchet,
 	// and false for a share the verifier's state did not compile. Nil admits no share. Called at most once, before
 	// any signature is checked.
 	Share func(shareId []byte) (share *WindowDelegationShare, ok bool)
@@ -111,8 +111,8 @@ type WindowDelegationCheck struct {
 
 // What a host holds of a share it serves, for a share link's delegation (§17.9's admit row).
 type WindowDelegationShare struct {
-	// The pinned ShareKey, Ed25519.
-	SharePublicKey []byte
+	// The pinned ShareKey's hash. The signed ShareCert carries the key.
+	ShareKeySha256 []byte
 	// The newest generation this host verified and kept for the share; 0 before any.
 	Generation uint64
 	// The ShareCert's limits; nil is DefaultShareCertSettings.
@@ -287,7 +287,7 @@ func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (
 		return nil, fmt.Errorf("%w: a share this host does not serve", ErrWindowDelegationShare)
 	}
 	cert, err := VerifyShareCert(delegation.GetShareCert(), &ShareCertCheck{
-		ShareId: delegation.GetShareId(), SharePublicKey: share.SharePublicKey, NowMs: check.NowMs, Generation: share.Generation,
+		ShareId: delegation.GetShareId(), ShareKeySha256: share.ShareKeySha256, NowMs: check.NowMs, Generation: share.Generation,
 		Settings: share.CertSettings,
 	})
 	if err != nil {

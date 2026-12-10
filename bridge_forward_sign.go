@@ -19,6 +19,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
@@ -164,6 +165,8 @@ func (self *ForwardingSigner) sign(purpose string, signedType bridge.SignedType,
 		KeyId:     self.keyId[:],
 		Signature: signature,
 		Type:      uint32(signedType),
+		// the host holds the key's hash alone (BridgeIdentity.forward_key_sha256; D-TEAM-44)
+		PublicKey: bytes.Clone(self.args.PublicKey),
 	}, nil
 }
 
