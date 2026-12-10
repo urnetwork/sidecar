@@ -31,6 +31,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"runtime"
 	"slices"
@@ -433,6 +434,38 @@ func (self *Sidecar) allowsHostedAnchorProbe(source *StorageStoreHandle) bool {
 
 	inUse, active := tracker.activeSelection(source.selection, true)
 	return active && storageRefHosted(inUse) && self.storageModeKnown() && storageRefHosted(self.currentStoreRef())
+}
+
+// Checks the store that served the verified Genesis before making it this device's enrollment anchor.
+func (self *Sidecar) trustFirstUseAtStore(networkId Id, source *StorageStoreHandle, genesisSha256 []byte, clearDraft func() error) error {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
+	known := self.storageModeKnown()
+	current := self.currentStoreRef()
+	if _, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known); err != nil {
+		return err
+	}
+	selected, active := tracker.activeSelection(source.selection, false)
+	enrolled := self.enrolledNetworkId()
+	if !active || enrolled == nil || *enrolled != networkId {
+		return fmt.Errorf("%w: the first-use store selection changed", ErrStorageMoveUnnamed)
+	}
+	if len(selected.GenesisSha256) != 0 && !bytes.Equal(selected.GenesisSha256, genesisSha256) {
+		return ErrSidecarAnchorMismatch
+	}
+	if selected.Mode == StorageModeIsland && len(selected.GenesisSha256) == 0 {
+		if _, _, err := tracker.moveWithNotifyLock(&current, genesisSha256, storageSwitchGenesis, known); err != nil {
+			return err
+		}
+	}
+	if clearDraft != nil {
+		if err := clearDraft(); err != nil {
+			return err
+		}
+	}
+	return self.TrustFirstUse(genesisSha256)
 }
 
 // Adds a listener of InUse's changes, called outside any lock with the new handle, in order of change. The answer

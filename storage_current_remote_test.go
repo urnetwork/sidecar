@@ -511,6 +511,86 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	}
 }
 
+func TestStorageCurrentRemoteFirstUseRejectsGenesisFromBeforeJoin(t *testing.T) {
+	owner := testConfigDevice{sidecarId: NewId(), memberId: NewId(), key: testConfigDeviceKey("first-use storage test")}
+	network := &testConfigNet{t: t}
+	signedGenesis := network.sign(owner, bridge.SignedType_SIGNED_GENESIS, &bridge.Genesis{
+		NetworkId: testNetworkId.Bytes(), ConfigRepoId: NewEvsRepoId().Bytes(), OwnerMemberId: owner.memberId.Bytes(),
+		OwnerSidecarId: owner.sidecarId.Bytes(), OwnerIdentityPublicKey: owner.publicKey(), TimeMs: testConfigStartMs,
+	})
+	body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name      string
+		bootstrap bool
+	}{
+		{name: "first-use follower"},
+		{name: "first owner reads existing Genesis", bootstrap: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			instance, _, _ := enrolledInstance(t)
+			deviceId := NewId()
+			device := newTestStorageSidecar(t, instance, deviceId)
+			device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: deviceId})
+			device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			storageCurrentTestCloseRemotes(t, device)
+
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			device.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
+				answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+					close(entered)
+					select {
+					case <-release:
+						return syntheticResponse(request, http.StatusOK, string(body), nil), nil
+					case <-request.Context().Done():
+						return nil, request.Context().Err()
+					}
+				},
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), testSocketAwaitTimeout)
+			defer cancel()
+			settings := DefaultSidecarConfigFollowerSettings()
+			settings.AnchorReadTimeout = testSocketAwaitTimeout
+			follower := &SidecarConfigFollower{ctx: ctx, sidecar: device, settings: settings, log: NewNoopLogger(),
+				args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: test.bootstrap},
+			}
+			result := make(chan error, 1)
+			go func() { result <- follower.trustFirstUse(testNetworkId) }()
+			select {
+			case <-entered:
+			case err := <-result:
+				t.Fatalf("the hosted GET did not start: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			holderId := NewId()
+			device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+			storageCurrentTestDesignate(device, holderId, "joined holder")
+			joinedGenesis := storageCurrentTestGenesis("a separately verified joined log")
+			if ref, err := device.completeStoreJoin(joinedGenesis, &holderId); err != nil || !bytes.Equal(ref.GenesisSha256, joinedGenesis) {
+				t.Fatalf("the verified join did not select its store: %+v, %v", ref, err)
+			}
+			unblock()
+			select {
+			case err := <-result:
+				if !errors.Is(err, ErrStorageMoveUnnamed) {
+					t.Fatalf("the delayed read was not rejected: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if anchor, err := device.Anchor(); !errors.Is(err, ErrSidecarStoreAbsent) {
+				t.Fatalf("a delayed hosted Genesis was recorded: %+v, %v", anchor, err)
+			}
+		})
+	}
+}
+
 func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testing.T) {
 	for _, matched := range []bool{true, false} {
 		name := "matching log"

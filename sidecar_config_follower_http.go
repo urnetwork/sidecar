@@ -29,8 +29,11 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {}
 
 // Browser children read the signed genesis their network serves. Only the native
 // standalone owner's follower can publish a candidate when the log is empty.
-func (self *SidecarConfigFollower) firstOwnerGenesis(_ context.Context, _ Id, served []byte, readErr error) ([]byte, error) {
-	return served, readErr
+func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, networkId Id, source *StorageStoreHandle, served []byte, readErr error) error {
+	if readErr != nil {
+		return readErr
+	}
+	return self.trustFirstUseGenesis(networkId, source, served, nil)
 }
 
 // HTTP members only read the record. The bound receipt and erasure readers share the follower’s authority.

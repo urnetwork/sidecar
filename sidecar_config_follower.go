@@ -714,8 +714,8 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.AnchorReadTimeout)
 	defer cancel()
-	// the log of the store this device's clients use (sidecar_store_handle.go): api on hosted, as today
-	logClient, err := self.sidecar.storeLogClient()
+	source := self.sidecar.CurrentStore()
+	logClient, err := source.LogClient()
 	if err != nil {
 		return err
 	}
@@ -728,15 +728,16 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		projection = &ConfigProjection{}
 	}
 	if bootstrap {
-		projection.SignedGenesis, err = self.firstOwnerGenesis(ctx, networkId, projection.SignedGenesis, err)
-		if err != nil {
-			return err
-		}
+		return self.trustFirstOwnerGenesis(ctx, networkId, source, projection.SignedGenesis, err)
 	}
-	if len(projection.SignedGenesis) == 0 {
+	return self.trustFirstUseGenesis(networkId, source, projection.SignedGenesis, nil)
+}
+
+func (self *SidecarConfigFollower) trustFirstUseGenesis(networkId Id, source *StorageStoreHandle, signedGenesis []byte, clearDraft func() error) error {
+	if len(signedGenesis) == 0 {
 		return errors.New("api serves no genesis yet")
 	}
-	served, err := NewConfigLog(self.logSettings(), projection.SignedGenesis)
+	served, err := NewConfigLog(self.logSettings(), signedGenesis)
 	if err != nil {
 		self.log.Warningf("[config]%s api serves a genesis that does not verify: %v", networkId, err)
 		return err
@@ -745,8 +746,8 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		self.log.Warningf("[config]%s api serves another network's genesis", networkId)
 		return errors.New("api serves another network's genesis")
 	}
-	genesisChain := bridge.GenesisChain(projection.SignedGenesis)
-	if err := self.sidecar.TrustFirstUse(genesisChain[:]); err != nil {
+	genesisChain := bridge.GenesisChain(signedGenesis)
+	if err := self.sidecar.trustFirstUseAtStore(networkId, source, genesisChain[:], clearDraft); err != nil {
 		if errors.Is(err, ErrSidecarAnchorMismatch) {
 			return fmt.Errorf("%w: %w", ErrSidecarConfigRefused, err)
 		}

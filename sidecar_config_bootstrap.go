@@ -67,76 +67,81 @@ func (self *sidecarFirstConfigDraft) keep(secrets SidecarSecrets) error {
 	return secrets.Put(sidecarFirstConfigDraftName, record)
 }
 
-// Returns the API's winning signed Genesis. An existing winning draft must finish its repo and first
-// head even if a prior process already published base 1. Only the verified winner becomes the anchor.
-func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networkId Id, served []byte, readErr error) ([]byte, error) {
+// Completes an existing winning draft's repo and first head even if a prior process published base 1.
+// The verified winner becomes the anchor only while this selection remains in use.
+func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, networkId Id, source *StorageStoreHandle, served []byte, readErr error) error {
 	running := self.sidecar
 	identity := running.Identity()
 	if identity == nil || identity.NetworkId != networkId {
-		return nil, ErrSidecarNoIdentity
+		return ErrSidecarNoIdentity
 	}
 	secrets := running.instance.secrets(networkId, sidecarCoreSecretsNamespace)
+	clearDraft := func() error { return secrets.Delete(sidecarFirstConfigDraftName) }
 	draft := &sidecarFirstConfigDraft{}
 	record, err := secrets.Get(sidecarFirstConfigDraftName)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(record, draft); err != nil || draft.RepoId == (Id{}) ||
 			draft.SidecarId != identity.SidecarId || draft.OwnerMemberId == (Id{}) {
-			return nil, ErrSidecarStoreFailed
+			return ErrSidecarStoreFailed
 		}
 		if len(served) > 0 {
 			log, err := NewConfigLog(self.logSettings(), served)
 			if err != nil || log.State().NetworkId() != networkId {
-				return nil, ErrSidecarAnchorMismatch
+				return ErrSidecarAnchorMismatch
 			}
 			genesis := log.State().Genesis()
 			if !bytes.Equal(genesis.GetOwnerSidecarId(), identity.SidecarId.Bytes()) || !bytes.Equal(genesis.GetConfigRepoId(), draft.RepoId.Bytes()) {
-				return served, secrets.Delete(sidecarFirstConfigDraftName)
+				return self.trustFirstUseGenesis(networkId, source, served, clearDraft)
 			}
 		}
 	case errors.Is(err, ErrSidecarStoreAbsent):
 		if readErr != nil {
 			// A failed GET says nothing about the existence of another owner's Genesis.
-			return nil, readErr
+			return readErr
 		}
 		if len(served) > 0 {
-			return served, nil
+			return self.trustFirstUseGenesis(networkId, source, served, nil)
 		}
+		draft = nil
+	default:
+		return err
+	}
+
+	// The bootstrap's EVS and log writes use the same store selection.
+	island, err := running.storageBootstrapIsIsland(source)
+	if err != nil {
+		return err
+	}
+	logClient, err := source.LogClient()
+	if err != nil {
+		return err
+	}
+	if draft == nil {
 		claims := parseSidecarJwt(running.sidecarApi.currentByJwt())
 		member := claims.stringClaim("member_id")
 		// Only a Team credential carries a member_id. The API authenticates this same
 		// device and verifies its owner's membership before accepting its Genesis.
 		// An island is Community's, never a Team's (Team stays hosted): it reads the user's membership alone.
-		team := member != "" && !running.StorageIslandFirstUse()
+		team := member != "" && !island
 		if !team {
 			member = claims.stringClaim("user_id")
 		}
 		memberId, err := ParseId(member)
 		if err != nil || memberId == (Id{}) {
-			return nil, errors.New("no owner membership is available for the first configuration")
+			return errors.New("no owner membership is available for the first configuration")
 		}
 		draft = &sidecarFirstConfigDraft{RepoId: NewEvsRepoId(), OwnerMemberId: memberId, Team: team,
 			SidecarId: identity.SidecarId, TimeMillis: self.clock.Now().UnixMilli()}
 		if err := draft.keep(secrets); err != nil {
-			return nil, err
+			return err
 		}
-	default:
-		return nil, err
 	}
 
 	gkm := self.args.Gkm
 	drafter, ok := gkm.(GkmGroupDrafter)
 	if !ok {
-		return nil, ErrGkmUnavailable
-	}
-	// The bootstrap's EVS and log writes use the same store selection.
-	handle, island, err := running.storageBootstrapHandle()
-	if err != nil {
-		return nil, err
-	}
-	logClient, err := handle.LogClient()
-	if err != nil {
-		return nil, err
+		return ErrGkmUnavailable
 	}
 	var landed atomic.Pointer[ConfigState]
 	evsArgs, err := running.evsClientArgs(gkm, func() GkmAuthView {
@@ -146,15 +151,15 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 		return nil
 	}, func(context.Context, bridge.SignedType, proto.Message) error {
 		return errors.New("the config repo is named in Genesis")
-	}, handle)
+	}, source)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// its state is the bootstrap's own, which no follower moves: a pin above it is withheld at once (QD-1202)
 	evsArgs.ConfigWait = nil
 	evs, err := NewEvsClient(evsArgs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer evs.Close()
 	result, err := BootstrapNetwork(ctx, &ConfigBootstrapArgs{
@@ -227,21 +232,9 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("the first configuration is pending: %w", err)
+		return fmt.Errorf("the first configuration is pending: %w", err)
 	}
-	if !result.Won {
-		winner, err := NewConfigLog(self.logSettings(), result.SignedGenesis)
-		if err != nil || winner.State().NetworkId() != networkId {
-			return nil, ErrSidecarAnchorMismatch
-		}
-	}
-	if island && result.Won {
-		genesisChain := bridge.GenesisChain(result.SignedGenesis)
-		if err := running.storageIslandGenesisLanded(handle, genesisChain[:]); err != nil {
-			return nil, err
-		}
-	}
-	return result.SignedGenesis, secrets.Delete(sidecarFirstConfigDraftName)
+	return self.trustFirstUseGenesis(networkId, source, result.SignedGenesis, clearDraft)
 }
 
 // A retry of the exact already-sealed Team head. Empty table files are significant.
