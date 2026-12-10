@@ -156,6 +156,53 @@ func TestStorageMigrateMergeConfigSignsOnlyWhatIsApproved(t *testing.T) {
 	}
 }
 
+// A device name's approval covers the source name and the destination spelling shown in review.
+func TestStorageMigrateMergeConfigRefusesChangedDeviceName(t *testing.T) {
+	for _, change := range []string{"source name", "destination spelling"} {
+		seam, sourceId, destinationId := storageConfigTestSeam()
+		client := newEvsTestClient(t, newStorageClashTestStore(nil), newEvsTestStore(t)).client
+		args := &StorageMergeArgs{
+			Kind: protocol.RepoKind_REPO_KIND_CONFIG, Source: client.Repo(sourceId), Destination: client.Repo(destinationId),
+			SourceLabel: "Pixel", Config: seam, Settings: DefaultStorageMergeSettings(),
+		}
+		items, _, err := storageConfigPlanOf(t.Context(), seam, args.Source, args.Destination, args.SourceLabel, args.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			if item.review.Kind == StorageConfigItemName && item.review.Label == "laptop as laptop-pixel" {
+				args.Approved = []string{item.review.Id}
+			}
+		}
+		if len(args.Approved) == 0 {
+			t.Fatal("no device name was offered")
+		}
+		switch change {
+		case "source name":
+			seam.configs[sourceId].Names[0].Name = "replacement"
+		case "destination spelling":
+			seam.configs[destinationId].Names = append(seam.configs[destinationId].Names, &StorageConfigName{
+				ClientId: evsTestId("another client"), Name: "laptop-pixel",
+			})
+		}
+		if _, err := storageMergeConfig(t.Context(), args); !errors.Is(err, errStorageConfigReviewChanged) || len(seam.signed) != 0 {
+			t.Errorf("%s changed after review: %v, signed %d times", change, err, len(seam.signed))
+		}
+	}
+}
+
+// Grants and requests have different effects even when their JSON is identical.
+func TestStorageMigrateMergeConfigReviewDistinguishesPolicySections(t *testing.T) {
+	contents := &StorageConfigState{Policy: []byte(`{"grants":[{}],"requests":[{}]}`)}
+	items, err := storageConfigPlan(contents, &StorageConfigState{}, "Pixel", DefaultStorageMergeSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].review.Id == items[1].review.Id {
+		t.Fatalf("the grant and request need separate approvals, got %v", items)
+	}
+}
+
 // A destination policy lacking a container takes it whole; an empty one becomes the containers alone.
 func TestStorageMigrateMergeConfigAddsAMissingContainer(t *testing.T) {
 	settings := DefaultStorageMergeSettings()
@@ -320,5 +367,44 @@ func TestStorageMigrateMergeConfigWaitsForItsReview(t *testing.T) {
 	}
 	if _, err := restarted.ApproveConfigMerge(t.Context(), *configClash.ClashId, approved, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationState) {
 		t.Fatalf("an approval with no review waiting: %v", err)
+	}
+}
+
+// A change to a tag's owners after review restores the source so the writer can review the new owners.
+func TestStorageMigrateMergeConfigReopensChangedTagReview(t *testing.T) {
+	test := newStorageClashTest(t)
+	seam, sourceId, destinationId := storageConfigTestSeam()
+	test.config = seam
+	config := &SidecarMigrationRepo{RepoId: sourceId, Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admin: true}
+	test.repos = []*SidecarMigrationRepo{config}
+	test.held = []*SidecarMigrationRepo{{RepoId: destinationId, Kind: protocol.RepoKind_REPO_KIND_CONFIG}}
+	engine := test.engine()
+	test.propose(engine)
+	clashId := *storageClashTestClashOf(t, test.startClashed(engine), config).ClashId
+	waiting, err := engine.ResolveClash(t.Context(), clashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := storageClashTestClashOf(t, waiting, config)
+	tag := storageConfigTestItems(t, review.ReviewItems)["tag tag:ci"]
+	seam.configs[sourceId].Policy = []byte(strings.Replace(storageConfigTestSource, "autogroup:admin", "autogroup:member", 1))
+	reopened, err := engine.ApproveConfigMerge(t.Context(), clashId, []string{tag}, SidecarActConfirmed)
+	if err != nil || reopened.State != SidecarMigrationClashed || len(seam.signed) != 0 {
+		t.Fatalf("the stale review: %v, %v, signed %d times", reopened, err, len(seam.signed))
+	}
+	clash := storageClashTestClashOf(t, reopened, config)
+	if clash.Choice != "" || !slices.Contains(clash.Choices, SidecarMigrationMerge) {
+		t.Fatalf("the changed approval did not reopen the merge: %v, %s", clash.Choices, clash.Choice)
+	}
+	if calls := test.source.callsOf(sourceId); !slices.Equal(calls, []string{"move EVS_REPO_MOVING", "move EVS_REPO_ACTIVE"}) {
+		t.Fatalf("the source: %v", calls)
+	}
+	waiting, err = engine.ResolveClash(t.Context(), clashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentTag := storageConfigTestItems(t, storageClashTestClashOf(t, waiting, config).ReviewItems)["tag tag:ci"]
+	if currentTag == "" || currentTag == tag {
+		t.Fatalf("changing the tag's owners kept its approval id %q", tag)
 	}
 }

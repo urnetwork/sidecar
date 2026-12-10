@@ -272,6 +272,9 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 	args := self.mergeArgs(repo, self.migration.clashOfRepo(repo.RepoId))
 	args.KeepBoth = true
 	if _, err := merge(ctx, args); err != nil {
+		if errors.Is(err, errStorageConfigReviewChanged) {
+			return self.reopen(ctx, repo, "", err)
+		}
 		if errors.Is(err, ErrStorageMergeRefused) || errors.Is(err, ErrStorageMergeConflict) {
 			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
 		}
