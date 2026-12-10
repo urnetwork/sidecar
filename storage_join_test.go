@@ -506,9 +506,24 @@ func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
 		t.Fatal("a joined device listed again")
 	}
 
+	// When the limits are unknown, a restart reads the recorded holder before it has the Genesis needed to dial it.
+	limits := device.limits
+	device.limits = nil
+	restarted := device.restart()
+	if ref := restarted.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || len(ref.GenesisSha256) != 0 {
+		t.Fatalf("the recorded mode before the join is restored: %+v", ref)
+	}
+	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != holderId {
+		t.Fatalf("the kept join did not restore: %+v", status)
+	}
+	if ref := device.inUse(); !bytes.Equal(ref.GenesisSha256, storageJoinTestGenesis(world.net)) {
+		t.Fatalf("the kept join's Genesis did not restore: %+v", ref)
+	}
+	device.limits = limits
+
 	// a restart that read the mode before the join's source was set uses its island, until the first pass takes the
 	// kept join's store again, under the Genesis compared, with no second comparison and no list
-	restarted := device.restart()
+	restarted = device.restart()
 	restarted.RefreshCurrentStore()
 	device.listing.lists = 0
 	status = device.pass()
@@ -518,6 +533,36 @@ func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
 	inUse = device.inUse()
 	if !storageCurrentTestIs(inUse, StorageModeNetwork, &holderId) || !bytes.Equal(inUse.GenesisSha256, storageJoinTestGenesis(world.net)) {
 		t.Fatalf("after a restart InUse is %+v", inUse)
+	}
+}
+
+func TestStorageJoinWaitsForOpenMove(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining during a move", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+
+	if status := device.pass(); status.Stage != StorageJoinCompare {
+		t.Fatalf("before the comparison: %+v", status)
+	}
+	device.sidecar.BeginStoreMove()
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, world.number(t, joiner), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if status := device.pass(); status.Stage != StorageJoinAdmission || status.Joined != nil {
+		t.Fatalf("a join completed during an open move: %+v", status)
+	}
+	if record, err := device.sidecar.readStorageJoinRecord(); record != nil || err != nil {
+		t.Fatalf("a join was kept during an open move: %+v, %v", record, err)
+	}
+	if ref := device.sidecar.CompleteStoreMove(); !storageCurrentTestIs(ref, StorageModeIsland, &joiner.sidecarId) || len(ref.GenesisSha256) != 0 {
+		t.Fatalf("the blocked join changed the store's ref: %+v", ref)
+	}
+	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
+		t.Fatalf("the join did not complete at retry: %+v", status)
 	}
 }
 
