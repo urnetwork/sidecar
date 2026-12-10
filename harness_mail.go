@@ -786,7 +786,8 @@ func (self *harnessMailTool) Execute(ctx context.Context, callId string, args []
 		return nil, errHarnessMailNoRun
 	}
 	if err := harnessMailCalendarUse(ctx, call, self.hosted); err != nil {
-		if call.Profile() == HarnessProfileEnclave && self.hosted != nil && self.hosted.settings != nil {
+		if (call.Profile() == HarnessProfileEnclave || errors.Is(err, errHarnessMailCalendarEnclaveProfile)) &&
+			self.hosted != nil && self.hosted.settings != nil {
 			SupportLogOrNone(self.hosted.settings.SupportLog).Event(SupportLogCodeMailEnclaveAccessRefused)
 		}
 		return nil, err
