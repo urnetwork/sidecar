@@ -72,7 +72,7 @@ func newListenersEgressTest(t *testing.T, state device.PostureState, rulesBytes 
 	for _, seed := range []byte{egressTestUntagged, egressTestTagged} {
 		bridgeState.Identities = append(bridgeState.Identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(seed),
-			IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey(),
+			IdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey()),
 		})
 	}
 	self := &egressTest{

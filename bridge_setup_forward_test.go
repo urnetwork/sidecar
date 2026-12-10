@@ -238,7 +238,7 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 	genesisChain := bridge.GenesisChain(world.net.signedGenesis)
 	pending := handOff.GetPending()
 	if !bytes.Equal(pending.GetNetworkId(), world.net.networkId.Bytes()) || !bytes.Equal(pending.GetGenesisSha256(), genesisChain[:]) ||
-		!bytes.Equal(pending.GetSidecarId(), world.hostId.Bytes()) || !bytes.Equal(pending.GetIdentityPublicKey(), identity.IdentityPublicKey) {
+		!bytes.Equal(pending.GetSidecarId(), world.hostId.Bytes()) || !bytes.Equal(pending.GetIdentityKeySha256(), testSigningKeyHash(identity.IdentityPublicKey)) {
 		t.Errorf("the hand-off's Pending: %v", pending)
 	}
 	forwardClientId := world.forwardClients[string(keys.GetClientPublicKey())]

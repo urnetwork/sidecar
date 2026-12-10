@@ -882,7 +882,7 @@ func testForwardingFields() []testForwardingField {
 		{message: (*bridge.DelegationRow)(nil), name: "superseded_at", number: 15, kind: protoreflect.Uint64Kind},
 		{message: (*bridge.DelegationRow)(nil), name: "reader_key_sha256", number: 16, kind: protoreflect.BytesKind},
 		{message: (*bridge.BridgeIdentity)(nil), name: "forward_delegation_id", number: 6, kind: protoreflect.BytesKind},
-		{message: (*bridge.BridgeIdentity)(nil), name: "forward_public_key", number: 7, kind: protoreflect.BytesKind},
+		{message: (*bridge.BridgeIdentity)(nil), name: "forward_key_sha256", number: 7, kind: protoreflect.BytesKind},
 		{message: (*bridge.Pending)(nil), name: "forward_delegation_id", number: 5, kind: protoreflect.BytesKind},
 		{message: (*bridge.ForwardingKeys)(nil), name: "key_set_id", number: 1, kind: protoreflect.BytesKind},
 		{message: (*bridge.ForwardingKeys)(nil), name: "forward_public_key", number: 2, kind: protoreflect.BytesKind},
@@ -956,7 +956,7 @@ func TestForwardingFieldsAreDesignDetailsNumbers(t *testing.T) {
 		{message: (*bridge.DelegationRow)(nil), name: "reader_xwing_public_key", number: 10},
 		{message: (*bridge.DelegationRow)(nil), name: "max_admits", number: 11},
 		{message: (*bridge.BridgeIdentity)(nil), name: "suspended", number: 5},
-		{message: (*bridge.Pending)(nil), name: "identity_public_key", number: 4},
+		{message: (*bridge.Pending)(nil), name: "identity_key_sha256", number: 4},
 	}
 	for _, c := range kept {
 		descriptor := c.message.ProtoReflect().Descriptor()
