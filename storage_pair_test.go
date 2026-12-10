@@ -658,7 +658,7 @@ func TestStoragePairAdmitsOnlyOnceBothConfirmed(t *testing.T) {
 	if listed := a.pairingOf(b); listed.State != IslandPairingPaired || listed.Number != "" {
 		t.Fatalf("the offerer once paired: %+v", listed)
 	}
-	if a.admissions[b.sidecarId].identityPublicKey == nil || !bytes.Equal(a.admissions[b.sidecarId].identityPublicKey, b.key.PublicKey()) {
+	if a.admission(b).identityKeySha256 != bridge.SigningKeyHash(b.key.PublicKey()) {
 		t.Fatal("the admission names another key than the peer's")
 	}
 	// a paired island stays listed after its window closes, and its pairing stands
@@ -971,12 +971,12 @@ func TestStoragePairRefusesItsOwnAndARevokedDevice(t *testing.T) {
 	a.open()
 	b.open()
 	// one of this island's own sidecars is not paired with
-	a.admissions[b.sidecarId] = islandPairingAdmission{other: true, identityPublicKey: b.key.PublicKey()}
+	a.admissions[b.sidecarId] = islandPairingAdmission{other: true, identityKeySha256: bridge.SigningKeyHash(b.key.PublicKey())}
 	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
 		t.Fatalf("an offer to this island's own device: %v", err)
 	}
 	// a device this island revoked is refused: the verifier holds a paired row's lift
-	a.admissions[b.sidecarId] = islandPairingAdmission{revoked: true, identityPublicKey: b.key.PublicKey()}
+	a.admissions[b.sidecarId] = islandPairingAdmission{revoked: true, identityKeySha256: bridge.SigningKeyHash(b.key.PublicKey())}
 	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
 		t.Fatalf("an offer to a revoked device: %v", err)
 	}
@@ -995,7 +995,7 @@ func TestStoragePairRepairsAHalfPairing(t *testing.T) {
 	a, b := world.island("a"), world.island("b")
 	ctx := context.Background()
 	// b admits a, as after a run whose last answer a lost and whose window then closed
-	b.admissions[a.sidecarId] = islandPairingAdmission{standing: true, identityPublicKey: a.key.PublicKey()}
+	b.admissions[a.sidecarId] = islandPairingAdmission{standing: true, identityKeySha256: bridge.SigningKeyHash(a.key.PublicKey())}
 	a.open()
 	b.open()
 	offered, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
@@ -1015,7 +1015,9 @@ func TestStoragePairRepairsAHalfPairing(t *testing.T) {
 	// a peer admitted under another key is not this pairing's
 	world = newIslandPairTestWorld(t)
 	a, b = world.island("a"), world.island("b")
-	b.admissions[a.sidecarId] = islandPairingAdmission{standing: true, identityPublicKey: bridge.TestSigningKey("pair-test-old").PublicKey()}
+	b.admissions[a.sidecarId] = islandPairingAdmission{
+		standing: true, identityKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("pair-test-old").PublicKey()),
+	}
 	a.open()
 	b.open()
 	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {

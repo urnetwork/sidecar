@@ -201,7 +201,7 @@ func TestDaemonStoragePairWalksAPairing(t *testing.T) {
 	if err := callDaemonStoragePair(t, methods[DaemonMethodStoragePair], sidecar, &DaemonStoragePairParams{Peer: &peer.sidecarId}, true, offered); err != nil {
 		t.Fatal(err)
 	}
-	number, err := PairingNumber(identity.NetworkId, identity.IdentityPublicKey, peer.key)
+	number, err := PairingNumber(identity.NetworkId, bridge.SigningKeyHash(identity.IdentityPublicKey), bridge.SigningKeyHash(peer.key))
 	if err != nil {
 		t.Fatal(err)
 	}
