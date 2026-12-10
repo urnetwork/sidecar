@@ -71,6 +71,10 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	candidate := transition.candidate
 	if !transition.selected {
 		if !self.moveToVerifiedStorageJoin(candidate) {
+			// A competing migration keeps control of its source. Rebuild on the selection it kept.
+			if ref, err := self.refreshCurrentStore(); err == nil {
+				self.resumeStorageJoinSelection(ctx, transition, ref)
+			}
 			return false
 		}
 		transition.selected = true
