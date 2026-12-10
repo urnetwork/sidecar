@@ -197,34 +197,34 @@ func TestComputeDirectUsdReconcileMissingDuplicateAndMismatchedUsage(t *testing.
 	}
 }
 
-// The day's totals: a gap within 1% of the charges' cost balances; one past it opens a review with nothing else wrong.
-func TestComputeDirectUsdReconcileDayGap(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		billed   int64
-		balanced bool
-	}{
-		{name: "within 1%", billed: 403_000_000, balanced: true},
-		{name: "past 1%", billed: 405_000_000, balanced: false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			world, day := newTestDirectUsdReconcileWorld(t)
-			world.callDay("gap", 1)
-			world.provider.stateLock.Lock()
-			for _, record := range world.provider.billDayRecords[day] {
-				record.ChargeNanoUsd = c.billed
-			}
-			world.provider.stateLock.Unlock()
-			world.fixture.clock.AdvanceTo(day.Add(48 * time.Hour))
-			result, err := world.reconciliation().Run(world.fixture.ctx, day)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.Balanced != c.balanced || result.Review == c.balanced || result.MatchedCount != 1 ||
-				result.GapNanoUsd != c.billed-world.servedNanoUsd || (world.charges.review(day) == nil) == !c.balanced {
-				t.Fatalf("%+v", result)
-			}
-		})
+// A gap within 1% of the charges' cost balances the day.
+func TestComputeDirectUsdReconcileDayGapWithinTolerance(t *testing.T) {
+	checkComputeDirectUsdReconcileDayGap(t, 403_000_000, true)
+}
+
+// A gap past 1% opens a review when the day's records otherwise match.
+func TestComputeDirectUsdReconcileDayGapBeyondTolerance(t *testing.T) {
+	checkComputeDirectUsdReconcileDayGap(t, 405_000_000, false)
+}
+
+// Checks the day's totals and review for a matched charge whose billed cost differs.
+func checkComputeDirectUsdReconcileDayGap(t *testing.T, billedNanoUsd int64, wantBalanced bool) {
+	t.Helper()
+	world, day := newTestDirectUsdReconcileWorld(t)
+	world.callDay("gap", 1)
+	world.provider.stateLock.Lock()
+	for _, record := range world.provider.billDayRecords[day] {
+		record.ChargeNanoUsd = billedNanoUsd
+	}
+	world.provider.stateLock.Unlock()
+	world.fixture.clock.AdvanceTo(day.Add(48 * time.Hour))
+	result, err := world.reconciliation().Run(world.fixture.ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Balanced != wantBalanced || result.Review == wantBalanced || result.MatchedCount != 1 ||
+		result.GapNanoUsd != billedNanoUsd-world.servedNanoUsd || (world.charges.review(day) == nil) == !wantBalanced {
+		t.Fatalf("%+v", result)
 	}
 }
 
