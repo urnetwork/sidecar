@@ -450,13 +450,8 @@ func TestHeadCheckStoreWitnessUsesAdmissionWithColdSigningKey(t *testing.T) {
 	for _, row := range state.Rows().Sidecars {
 		cold.sidecars[Id(row.GetSidecarId())] = row
 	}
-	row := cold.SidecarRow(peer.sidecarId).ProtoReflect()
-	// The older row format stores the key inline. Simulate a cold lookup on that base as well.
-	if inlineKey := row.Descriptor().Fields().ByName("identity_public_key"); inlineKey != nil {
-		row.Clear(inlineKey)
-	}
-	if len(cold.IdentityKey(peer.sidecarId)) != 0 {
-		t.Fatal("the fixture unexpectedly has the signing key")
+	if row := cold.SidecarRow(peer.sidecarId); len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize || len(cold.IdentityKey(peer.sidecarId)) != 0 {
+		t.Fatal("the fixture needs a verified admission hash with a cold signing key")
 	}
 	if peerState := pageWitnessPeer(cold, peer.sidecarId); !headCheckStanding(peerState) || peerState.OtherStore {
 		t.Fatalf("a same-store admission did not stand with a cold signing key: %+v", peerState)
@@ -475,28 +470,41 @@ func TestHeadCheckStoreFollowerMustBeCurrent(t *testing.T) {
 	tracker := running.storeTracker()
 	holderId := NewId()
 	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
-	network := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}
+	nextHolderId := NewId()
+	continuation := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &nextHolderId, GenesisSha256: bytes.Clone(island.GenesisSha256)}
+	network := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &nextHolderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}
 	tracker.inUse = island
 	oldClient := &ConfigClient{}
+	projection := &sidecarConfigFollowerProjection{source: island}
 	follower := &SidecarConfigFollower{
-		args:           &SidecarConfigFollowerArgs{Heads: &MemberReplica{}},
-		state:          NewMonitorValue(SidecarConfigFollowerStanding),
-		client:         oldClient,
-		clientStoreRef: island,
+		args:       &SidecarConfigFollowerArgs{},
+		state:      NewMonitorValue(SidecarConfigFollowerStanding),
+		client:     oldClient,
+		projection: projection,
 	}
 	running.configFollower.Store(follower)
 	oldSources := newPageWitnessSourcesAtStore(running, &island)
+	continuationSources := newPageWitnessSourcesAtStore(running, &continuation)
 	newSources := newPageWitnessSourcesAtStore(running, &network)
 	if oldSources.auth() != oldClient || newSources.auth() != nil {
 		t.Fatal("only the current island should read its follower")
 	}
+	tracker.inUse = continuation
+	if oldSources.auth() != nil || continuationSources.auth() != nil {
+		t.Fatal("the witness used the previous holder before checking the continuation")
+	}
+	// T43 publishes the continuation source after the selected holder serves the same anchored Genesis.
+	projection.source = continuation
+	if oldSources.auth() != nil || continuationSources.auth() != oldClient {
+		t.Fatal("the witness did not follow the rebound client on the same Genesis")
+	}
 	tracker.inUse = network
-	if oldSources.auth() != nil || newSources.auth() != nil {
+	if oldSources.auth() != nil || continuationSources.auth() != nil || newSources.auth() != nil {
 		t.Fatal("a witness read from the former store's follower")
 	}
 	newClient := &ConfigClient{}
 	follower.client = newClient
-	follower.clientStoreRef = network
+	follower.projection = &sidecarConfigFollowerProjection{source: network}
 	if oldSources.auth() != nil || newSources.auth() != newClient {
 		t.Fatal("only the new store's transport should read the reopened follower")
 	}
@@ -519,9 +527,9 @@ func TestHeadCheckNativeStoreClientsFollowVerifiedConfig(t *testing.T) {
 		args: &SidecarConfigFollowerArgs{
 			HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return group, evs },
 		},
-		state:          NewMonitorValue(SidecarConfigFollowerStanding),
-		client:         client,
-		clientStoreRef: storeRef,
+		state:      NewMonitorValue(SidecarConfigFollowerStanding),
+		client:     client,
+		projection: &sidecarConfigFollowerProjection{source: storeRef},
 	}
 	running.configFollower.Store(follower)
 	sources := newPageWitnessSourcesAtStore(running, &storeRef)

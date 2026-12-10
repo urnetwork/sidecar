@@ -100,7 +100,7 @@ func (self *EvsReseedStatement) Verify(identityKey []byte) error {
 	if len(identityKey) == 0 {
 		return fmt.Errorf("%w: a reseed's signer with no identity key", ErrEvsStatementRefused)
 	}
-	if err := bridge.VerifySigned(self.Signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(self.Signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return fmt.Errorf("%w: a reseed's signature: %w", ErrEvsStatementRefused, err)
 	}
 	return nil

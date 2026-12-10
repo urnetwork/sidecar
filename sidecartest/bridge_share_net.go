@@ -472,7 +472,7 @@ func (self *BridgeShareNet) pin() {
 	grantFile, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.BridgeShareGrant{
 		ShareId:            self.ShareId.Bytes(),
 		GrantId:            bytes.Clone(self.GrantId),
-		SharePublicKey:     bytes.Clone(sharePublicKey),
+		ShareKeySha256:     SigningKeyHashOf(sharePublicKey),
 		TargetTableSha256:  sidecar.BridgeShareTableSha256(targetTable),
 		TableKey:           seal.TableKey(),
 		AcceptingNetworkId: self.AcceptingNetworkId.Bytes(),

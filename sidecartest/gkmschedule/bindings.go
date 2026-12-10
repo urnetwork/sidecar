@@ -219,7 +219,7 @@ func (self *FsKeysWorld) AddDelegation(label string, signer *FsKeysDevice, notAf
 			At:                   self.nextPosition(),
 			TagAtoms:             [][]byte{atom.Bytes()},
 			NotAfter:             notAfter.UnixMilli(),
-			Pubkey:               signingKey[:],
+			PubkeySha256:         fsKeysKeyHash(signingKey[:]),
 			ReaderXwingPublicKey: readerPrivateKey.PublicKey().Bytes(),
 			MaxAdmits:            10,
 		},

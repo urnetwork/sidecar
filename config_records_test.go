@@ -34,13 +34,13 @@ import (
 var testChainJson []byte
 
 // The test key of testdata/config/chain.json.
-var testConfigKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5A}, ed25519.SeedSize))
+var testConfigKey = testConfigSigningKeyOfSeed(bytes.Repeat([]byte{0x5A}, bridge.SigningSeedByteCount))
 
 // Above no real field number, so an encoding holding it is always unknown.
 const testConfigUnknownField = protowire.Number(9999)
 
-func testConfigPublicKey() ed25519.PublicKey {
-	return testConfigKey.Public().(ed25519.PublicKey)
+func testConfigPublicKey() []byte {
+	return testConfigKey.PublicKey()
 }
 
 // The registered types in number order, so a failure reads the same on every run.
@@ -118,7 +118,7 @@ func testConfigSign(signedType bridge.SignedType, body []byte) *bridge.Signed {
 	signedBytes := bridge.SignedBytes(configStatementTypes[signedType].purpose, signedType, body)
 	return &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(testConfigKey, signedBytes),
+		Signature: testConfigKey.SignMessage(signedBytes),
 		Type:      uint32(signedType),
 	}
 }
@@ -129,7 +129,7 @@ func testConfigSignedBytes(t testing.TB, signedType bridge.SignedType) []byte {
 }
 
 func testConfigVerify(signed *bridge.Signed, purpose string, signedType bridge.SignedType) error {
-	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, testConfigPublicKey())
+	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, testConfigPublicKey())
 }
 
 // An encoding's top-level fields, each a whole record: tag and value.
@@ -882,7 +882,7 @@ func testForwardingFields() []testForwardingField {
 		{message: (*bridge.DelegationRow)(nil), name: "superseded_at", number: 15, kind: protoreflect.Uint64Kind},
 		{message: (*bridge.DelegationRow)(nil), name: "reader_key_sha256", number: 16, kind: protoreflect.BytesKind},
 		{message: (*bridge.BridgeIdentity)(nil), name: "forward_delegation_id", number: 6, kind: protoreflect.BytesKind},
-		{message: (*bridge.BridgeIdentity)(nil), name: "forward_public_key", number: 7, kind: protoreflect.BytesKind},
+		{message: (*bridge.BridgeIdentity)(nil), name: "forward_key_sha256", number: 7, kind: protoreflect.BytesKind},
 		{message: (*bridge.Pending)(nil), name: "forward_delegation_id", number: 5, kind: protoreflect.BytesKind},
 		{message: (*bridge.ForwardingKeys)(nil), name: "key_set_id", number: 1, kind: protoreflect.BytesKind},
 		{message: (*bridge.ForwardingKeys)(nil), name: "forward_public_key", number: 2, kind: protoreflect.BytesKind},
@@ -956,7 +956,7 @@ func TestForwardingFieldsAreDesignDetailsNumbers(t *testing.T) {
 		{message: (*bridge.DelegationRow)(nil), name: "reader_xwing_public_key", number: 10},
 		{message: (*bridge.DelegationRow)(nil), name: "max_admits", number: 11},
 		{message: (*bridge.BridgeIdentity)(nil), name: "suspended", number: 5},
-		{message: (*bridge.Pending)(nil), name: "identity_public_key", number: 4},
+		{message: (*bridge.Pending)(nil), name: "identity_key_sha256", number: 4},
 	}
 	for _, c := range kept {
 		descriptor := c.message.ProtoReflect().Descriptor()
@@ -1144,7 +1144,7 @@ func TestAForwardingRowCarriesItsReaderKeysDigestNotTheKey(t *testing.T) {
 		DelegationId:        bytes.Repeat([]byte{0x77}, sha256.Size),
 		Signer:              delegation.GetForward().GetForwardSidecarId(),
 		At:                  1_000_000,
-		Pubkey:              delegation.GetPubkey(),
+		PubkeySha256:        testSigningKeyHash(delegation.GetPubkey()),
 		ForwardSidecarId:    delegation.GetForward().GetForwardSidecarId(),
 		HostClientId:        delegation.GetForward().GetHostClientId(),
 		HostClientPublicKey: delegation.GetForward().GetHostClientPublicKey(),

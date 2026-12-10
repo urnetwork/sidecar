@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -12,10 +11,11 @@ import (
 // A share's keys, fixed for the tests: the ShareKey, two generations' ShareSigners, and another share's key.
 var (
 	testShareId         = bytes.Repeat([]byte{0x5e}, 16)
-	testShareSeed       = bytes.Repeat([]byte{0x61}, ed25519.SeedSize)
-	testShareKey        = ed25519.NewKeyFromSeed(testShareSeed)
-	testShareSignerSeed = bytes.Repeat([]byte{0x62}, ed25519.SeedSize)
-	testShareOtherSeed  = bytes.Repeat([]byte{0x63}, ed25519.SeedSize)
+	testShareSeed       = bytes.Repeat([]byte{0x61}, SigningSeedByteCount)
+	testShareKey        = testSeamKey(testShareSeed)
+	testShareKeyHash    = SigningKeyHash(testShareKey.PublicKey())
+	testShareSignerSeed = bytes.Repeat([]byte{0x62}, SigningSeedByteCount)
+	testShareOtherSeed  = bytes.Repeat([]byte{0x63}, SigningSeedByteCount)
 )
 
 // A cert of generation g for the signer seed, running lifetimeMs from the tests' now.
@@ -23,7 +23,7 @@ func testShareCert(t testing.TB, generation uint64, signerSeed []byte, lifetimeM
 	t.Helper()
 	signed, err := ShareCertSigned(&ShareCert{
 		ShareId: testShareId, ConfigGeneration: generation,
-		SignerPublicKey: ed25519.NewKeyFromSeed(signerSeed).Public().(ed25519.PublicKey),
+		SignerPublicKey: testSeamKey(signerSeed).PublicKey(),
 		NotAfterMs:      testDelegationNowMs + lifetimeMs,
 	}, testShareSeed, nil)
 	if err != nil {
@@ -34,7 +34,7 @@ func testShareCert(t testing.TB, generation uint64, signerSeed []byte, lifetimeM
 
 func testShareCertCheck(generation uint64) *ShareCertCheck {
 	return &ShareCertCheck{
-		ShareId: testShareId, SharePublicKey: testShareKey.Public().(ed25519.PublicKey), NowMs: testDelegationNowMs, Generation: generation,
+		ShareId: testShareId, ShareKeySha256: testShareKeyHash[:], NowMs: testDelegationNowMs, Generation: generation,
 	}
 }
 
@@ -62,7 +62,7 @@ func testShareDelegationCheck(generation uint64) *WindowDelegationCheck {
 		if !bytes.Equal(shareId, testShareId) {
 			return nil, false
 		}
-		return &WindowDelegationShare{SharePublicKey: testShareKey.Public().(ed25519.PublicKey), Generation: generation}, true
+		return &WindowDelegationShare{ShareKeySha256: testShareKeyHash[:], Generation: generation}, true
 	}
 	return check
 }
@@ -82,10 +82,22 @@ func TestVerifyShareCertHoldsItsRow(t *testing.T) {
 	otherShare := testShareCertCheck(7)
 	otherShare.ShareId = testDelegationOtherId
 	otherKey := testShareCertCheck(7)
-	otherKey.SharePublicKey = ed25519.NewKeyFromSeed(testShareOtherSeed).Public().(ed25519.PublicKey)
+	otherPublicKey := testSeamKey(testShareOtherSeed).PublicKey()
+	otherKeyHash := SigningKeyHash(otherPublicKey)
+	otherKey.ShareKeySha256 = otherKeyHash[:]
 	byOther, _ := ShareCertSigned(&ShareCert{
-		ShareId: testShareId, ConfigGeneration: 7, SignerPublicKey: testShareKey.Public().(ed25519.PublicKey), NotAfterMs: testDelegationNowMs + week,
+		ShareId: testShareId, ConfigGeneration: 7, SignerPublicKey: testShareKey.PublicKey(), NotAfterMs: testDelegationNowMs + week,
 	}, testShareOtherSeed, nil)
+	signed := &Signed{}
+	if err := proto.Unmarshal(testShareCert(t, 7, testShareSignerSeed, week), signed); err != nil {
+		t.Fatal(err)
+	}
+	signed.PublicKey = nil
+	withNoCarriedKey := testDelegationMarshal(t, signed)
+	signed.PublicKey = otherPublicKey
+	otherKeyId := SigningPublicKeyHash(otherPublicKey)
+	signed.KeyId = otherKeyId[:]
+	withAnotherCarriedKey := testDelegationMarshal(t, signed)
 	flipped := testShareCert(t, 7, testShareSignerSeed, week)
 	flipped[len(flipped)/2] ^= 0x01
 	small := testShareCertCheck(7)
@@ -102,6 +114,8 @@ func TestVerifyShareCertHoldsItsRow(t *testing.T) {
 		{"another share's check", testShareCert(t, 7, testShareSignerSeed, week), otherShare, ErrShareCertSigner},
 		{"not the pinned ShareKey", testShareCert(t, 7, testShareSignerSeed, week), otherKey, ErrShareCertSigner},
 		{"signed by another key under the pinned key's name", byOther, testShareCertCheck(7), ErrShareCertSigner},
+		{"without its ShareKey", withNoCarriedKey, testShareCertCheck(7), ErrShareCertSigner},
+		{"with another carried ShareKey", withAnotherCarriedKey, testShareCertCheck(7), ErrShareCertSigner},
 		{"past the bound", testShareCert(t, 7, testShareSignerSeed, week), small, ErrShareCertMalformed},
 		{"no bytes", nil, testShareCertCheck(7), ErrShareCertMalformed},
 		{"no check", testShareCert(t, 7, testShareSignerSeed, week), &ShareCertCheck{}, ErrShareCertSigner},
@@ -169,7 +183,7 @@ func TestAShareDelegationVerifiesUnderItsCertifiedSigner(t *testing.T) {
 
 	// a cert signed by a key that is not the pinned ShareKey certifies nothing, whatever it names
 	forged, _ := ShareCertSigned(&ShareCert{
-		ShareId: testShareId, ConfigGeneration: 9, SignerPublicKey: ed25519.NewKeyFromSeed(testShareOtherSeed).Public().(ed25519.PublicKey),
+		ShareId: testShareId, ConfigGeneration: 9, SignerPublicKey: testSeamKey(testShareOtherSeed).PublicKey(),
 		NotAfterMs: testDelegationNowMs + week,
 	}, testShareOtherSeed, nil)
 	if _, err := VerifyWindowDelegationAdmission(testShareDelegation(t, forged, testShareOtherSeed, nil), testShareDelegationCheck(7)); !errors.Is(err, ErrShareCertSigner) {
@@ -195,7 +209,7 @@ func TestAShareRidesOnlyAShareSignersDelegation(t *testing.T) {
 	identitySign := func(purpose string, signedType SignedType, body []byte) (*Signed, error) {
 		return &Signed{
 			Body: body, SignerId: testDelegationSubjectId, Type: uint32(signedType),
-			Signature: ed25519.Sign(testDelegationSubjectKey, SignedBytes(purpose, signedType, body)),
+			Signature: testDelegationSubjectKey.Sign(purpose, signedType, body),
 		}, nil
 	}
 	shareSign := func(shareId []byte) func(purpose string, signedType SignedType, body []byte) (*Signed, error) {

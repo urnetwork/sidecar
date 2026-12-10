@@ -6,7 +6,7 @@
 // bridge.AuthChainDigest, which it can withhold from any device past a position, as a server that
 // splits its readers does, and fork after a position, as one that serves two histories does. Each
 // device's FakeHeadCheckAuth keeps its own verbatim entries and digests, fetches from an api, serves a
-// HeadCheckProof from its newest entries within its retain bytes (HeadCheckMaxProofByteCount on every
+// HeadCheckProof from its newest entries within its retain bytes (ProtocolSettings.HeadCheckMaxProofByteCount, 1 MiB, on every
 // sidecar, phones included, as §7.9's retain row has it) and checks a peer's proof by its chain.
 // FakeHeadCheckHeads holds a device's generation, epoch and ref pins with what the store holds past
 // them, and FakeHeadCheckPeers its view of who is admitted, revoked, parked or suspended.
@@ -216,7 +216,7 @@ type FakeHeadCheckAuth struct {
 }
 
 // A device at api's genesis, keeping every entry it applies, serving proofs from its newest
-// HeadCheckMaxProofByteCount of them.
+// ProtocolSettings.HeadCheckMaxProofByteCount of them.
 func NewFakeHeadCheckAuth(sidecarId sidecar.Id, api *FakeHeadCheckApi) *FakeHeadCheckAuth {
 	genesis := api.Pin(0)
 	return &FakeHeadCheckAuth{
@@ -224,7 +224,7 @@ func NewFakeHeadCheckAuth(sidecarId sidecar.Id, api *FakeHeadCheckApi) *FakeHead
 		api:             api,
 		chains:          map[uint64][]byte{0: genesis.GetChain()},
 		pin:             genesis,
-		retainByteCount: sidecar.HeadCheckMaxProofByteCount,
+		retainByteCount: sidecar.DefaultSidecarProtocolSettings().HeadCheckMaxProofByteCount,
 		pinVersion:      sidecar.NewMonitorValue[uint64](0),
 	}
 }

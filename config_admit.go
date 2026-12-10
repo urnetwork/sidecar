@@ -612,7 +612,7 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 		AdmittedTimeMs:    statement.timeMs,
 		Capabilities:      admit.GetCapabilities(),
 		NotAfter:          admit.GetNotAfter(),
-		IdentityPublicKey: bytes.Clone(admit.GetIdentityPublicKey()),
+		IdentityKeySha256: next.state.keepSigningKey(admit.GetIdentityPublicKey()),
 		IdentityAlg:       admit.GetIdentityAlg(),
 		Ephemeral:         admission.ephemeral,
 	}

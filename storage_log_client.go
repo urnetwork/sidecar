@@ -52,7 +52,7 @@ const storageLogLocalCode = "local_store"
 // that answered, never followed on its word alone (Sidecar.FollowStoreMoved). It is the refusal's *SidecarApiError
 // too, through Unwrap, so a caller that reads a status or a code reads it as before.
 type StorageLogMovedError struct {
-	// The destination's sidecar_id as the answer names it; the zero Id where it names none that parses.
+	// The destination's sidecar_id, or the zero Id for a handoff to the hosted store.
 	Holder Id
 	// The refusal itself: its route, status and code.
 	Err *SidecarApiError
@@ -69,19 +69,28 @@ func (self *StorageLogMovedError) Unwrap() error {
 }
 
 // A non-2xx answer as its error: the *SidecarApiError every backend's caller reads, inside a *StorageLogMovedError
-// where the answer is 409 local_store_moved.
+// where the answer is 409 local_store_moved with a valid destination. The handoff guard omits the holder for hosted.
 func storageLogRefusal(apiError *SidecarApiError, body []byte) error {
 	if apiError.Status != http.StatusConflict || apiError.Code != storageLogMovedCode {
 		return apiError
 	}
-	moved := &StorageLogMovedError{Err: apiError}
 	named := struct {
-		Holder string `json:"holder"`
+		Holder json.RawMessage `json:"holder"`
 	}{}
-	if json.Unmarshal(body, &named) == nil {
-		if holder, err := ParseId(named.Holder); err == nil {
-			moved.Holder = holder
+	if err := json.Unmarshal(body, &named); err != nil {
+		return apiError
+	}
+	moved := &StorageLogMovedError{Err: apiError}
+	if len(named.Holder) != 0 {
+		var holderText string
+		if err := json.Unmarshal(named.Holder, &holderText); err != nil {
+			return apiError
 		}
+		holder, err := ParseId(holderText)
+		if err != nil {
+			return apiError
+		}
+		moved.Holder = holder
 	}
 	return moved
 }
@@ -92,6 +101,8 @@ type StorageLogClient struct {
 	transport http.RoundTripper
 	settings  StorageLogClientSettings
 	clock     Clock
+	// The current store selection's typed refusal observer.
+	observeStoreMove func(error)
 }
 
 var _ ConfigLogClient = (*StorageLogClient)(nil)
@@ -133,7 +144,13 @@ func (self *StorageLogClient) send(ctx context.Context, route string, method str
 		return fmt.Errorf("storage log %s: the answer was cut short: %w", route, ErrSidecarApiReply)
 	}
 	if response.StatusCode < 200 || 300 <= response.StatusCode {
-		return storageLogRefusal(newSidecarApiError(route, response, reply, self.clock.Now), reply)
+		refusal := storageLogRefusal(newSidecarApiError(route, response, reply, self.clock.Now), reply)
+		if !more && ctx.Err() == nil && self.observeStoreMove != nil {
+			if _, moved := refusal.(*StorageLogMovedError); moved {
+				self.observeStoreMove(refusal)
+			}
+		}
+		return refusal
 	}
 	if more {
 		return fmt.Errorf("storage log %s: an answer past %d bytes: %w", route, self.settings.ReplyMaxByteCount, ErrSidecarApiReply)

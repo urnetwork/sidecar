@@ -108,7 +108,7 @@ func (self *gkmWorld) admit(label string, tagIds ...sidecar.Id) *gkmWorldDevice 
 		AdmissionSha256:   admission[:],
 		AdmittedAt:        position,
 		LiveSince:         position,
-		IdentityPublicKey: signer.PublicKey(),
+		IdentityKeySha256: testRowKeyHash(signer.PublicKey()),
 		IdentityAlg:       "ed25519",
 	}
 	if len(tagIds) == 0 {
@@ -379,4 +379,10 @@ func (self *gkmWorld) genWrap(staged sidecar.MlsStagedCommit, generation *gkmWor
 		self.t.Fatal(err)
 	}
 	return genWrap
+}
+
+// The hash a row holds of a key (identity_key_sha256; D-TEAM-44).
+func testRowKeyHash(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

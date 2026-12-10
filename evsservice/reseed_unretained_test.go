@@ -387,8 +387,8 @@ func TestReseedLeavesTheLockUnjudgedAtAPinBeforeEvsRetention(t *testing.T) {
 	second := check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows: rows,
 		IdentityKeys: map[sidecar.Id][]byte{
-			check.signerId: check.signingKey.Public().(ed25519.PublicKey),
-			check.otherId:  check.otherKey.Public().(ed25519.PublicKey),
+			check.signerId: checkTestPublicKey(check.signingKey),
+			check.otherId:  checkTestPublicKey(check.otherKey),
 		},
 		RepoReaders: map[sidecar.Id][]sidecar.Id{check.repoId: {check.signerId, check.otherId}},
 		RepoWriters: map[sidecar.Id][]sidecar.Id{check.repoId: {check.signerId, check.otherId}},

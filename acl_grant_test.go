@@ -185,7 +185,7 @@ func (self *aclTestGrant) approve(t *testing.T, approver Id, channel protocol.Ap
 		decision.EvidenceSha256 = bytes.Repeat([]byte{0xee}, 32)
 	}
 	self.decisions = append(self.decisions, &bridge.Signed{
-		Body: testConfigMarshal(t, decision), Signature: make([]byte, 64), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
+		Body: testConfigMarshal(t, decision), Signature: make([]byte, bridge.SigningSignatureByteCount), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	})
 	return self
 }

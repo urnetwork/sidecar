@@ -609,7 +609,7 @@ func (self *headCheckTransport) resolve(ctx context.Context, sidecarId Id) (conn
 		return connect.Id{}, fmt.Errorf("%w: %w", errHeadCheckPeerUnresolved, err)
 	}
 	if binding.SidecarId != sidecarId || binding.NetworkId != self.stop.env.NetworkId ||
-		!slices.Equal(binding.IdentityPublicKey, admission.Row.GetIdentityPublicKey()) {
+		!slices.Equal(binding.IdentityPublicKey, admission.IdentityKey) {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
 	return connect.Id(binding.ClientId), nil

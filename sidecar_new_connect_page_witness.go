@@ -172,11 +172,15 @@ func (self *Sidecar) headCheckFollower(boundStore *StorageStoreRef) (*ConfigClie
 		return nil, nil
 	}
 	follower.stateLock.Lock()
-	config, storeRef := follower.client, follower.clientStoreRef
+	config, projection := follower.client, follower.projection
 	standing := follower.state.Value() == SidecarConfigFollowerStanding
 	follower.stateLock.Unlock()
+	if !standing || config == nil || projection == nil {
+		return nil, nil
+	}
+	sourceRef := projection.sourceRef()
 	currentStore := self.headCheckStoreRef()
-	if !standing || config == nil || !headCheckStoreMatches(storeRef, currentStore) ||
+	if !headCheckStoreMatches(sourceRef, currentStore) ||
 		(boundStore != nil && !headCheckStoreMatches(*boundStore, currentStore)) {
 		return nil, nil
 	}

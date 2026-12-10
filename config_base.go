@@ -479,10 +479,12 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 				return fmt.Errorf("rows: sidecars[%d].tag_ids", i)
 			}
 		}
-		identityKey := sidecar.GetIdentityPublicKey()
+		// the row holds the key's hash (D-TEAM-44); the key is the Genesis's or the store's (ConfigState.IdentityKey)
+		identityKeySha256 := sidecar.GetIdentityKeySha256()
 		genesisDevice := bytes.Equal(sidecar.GetSidecarId(), state.genesis.GetOwnerSidecarId())
-		if !(len(identityKey) == 0 && genesisDevice) && !configIdentityKeyValid(identityKey, sidecar.GetIdentityAlg()) {
-			return fmt.Errorf("rows: sidecars[%d].identity_public_key", i)
+		if !(len(identityKeySha256) == 0 && genesisDevice) &&
+			(len(identityKeySha256) != bridge.SigningKeyHashSize || (sidecar.GetIdentityAlg() != "" && sidecar.GetIdentityAlg() != configIdentityAlgEd25519)) {
+			return fmt.Errorf("rows: sidecars[%d].identity_key_sha256", i)
 		}
 		state.sidecars[sidecarId] = sidecar
 	}
@@ -877,8 +879,8 @@ func configSignerOf(signed *bridge.Signed) (ConfigSigner, error) {
 	switch {
 	case signerIdSize == len(Id{}) && keyIdSize == 0:
 		return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: Id(signed.GetSignerId())}, nil
-	case signerIdSize == len(Id{}) && keyIdSize == sha256.Size:
-		keySha256 := sha256.Sum256(signed.GetKeyId())
+	case signerIdSize == len(Id{}) && keyIdSize == bridge.SigningPublicKeyByteCount:
+		keySha256 := bridge.SigningPublicKeyHash(signed.GetKeyId())
 		return ConfigSigner{Kind: ConfigSignerRecovery, MemberId: Id(signed.GetSignerId()), RecoveryKeySha256: keySha256[:]}, nil
 	case signerIdSize == configDelegationIdByteCount && keyIdSize == sha256.Size:
 		return ConfigSigner{Kind: ConfigSignerDelegation, DelegationId: bytes.Clone(signed.GetSignerId())}, nil

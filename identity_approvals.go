@@ -344,7 +344,7 @@ func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarA
 	identityPublicKey := item.IdentityPublicKey
 	if len(identityPublicKey) == 0 && item.SidecarId != nil {
 		if admission := authority.Admission(*item.SidecarId); admission != nil && admission.Row != nil {
-			identityPublicKey = admission.Row.GetIdentityPublicKey()
+			identityPublicKey = admission.IdentityKey
 		}
 	}
 	number, err := SafetyNumber(anchor.GenesisSha256, identityPublicKey)

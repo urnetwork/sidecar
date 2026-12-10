@@ -398,7 +398,7 @@ func TestDaemonBridgeActivateShowsTheShareThenActivatesWhatWasShown(t *testing.T
 	head, saves := world.heads.savedHead()
 	pins := ReadBridgeShareGrants(head)
 	row = world.server.row(invite.ShareId)
-	if len(pins) != 1 || hex.EncodeToString(pins[0].GetGrantId()) != activated.GrantId || !bytes.Equal(pins[0].GetSharePublicKey(), sharePublicKey) ||
+	if len(pins) != 1 || hex.EncodeToString(pins[0].GetGrantId()) != activated.GrantId || !bytes.Equal(pins[0].GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) ||
 		!bytes.Equal(pins[0].GetAcceptingNetworkId(), world.other.Bytes()) ||
 		!bytes.Equal(pins[0].GetAliasTableSha256(), BridgeShareTableSha256(row.AliasTable)) ||
 		!bytes.Equal(pins[0].GetTargetTableSha256(), BridgeShareTableSha256(row.TargetTable)) {

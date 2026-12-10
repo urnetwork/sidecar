@@ -157,6 +157,8 @@ type fakeQuotaNetwork struct {
 	unbilledByteCount int64
 	storageRefusal    *sidecar.QuotaRefusal
 	spentRefusal      *sidecar.QuotaRefusal
+	// a downgrade's grace (§20.7): Limits carries its kind and end, OverLimit lists it whatever the switch says
+	grace *sidecar.QuotaGrace
 }
 
 // See the file header.
@@ -292,6 +294,24 @@ func (self *FakeQuota) SetStorageRefusal(networkId connect.Id, refusal *sidecar.
 	self.networkWithLock(networkId).storageRefusal = refusal
 }
 
+// Puts a network in a downgrade's grace, or takes it out by nil (§20.7; owner decision 816): Limits answers its kind
+// and end, and OverLimit lists it in GraceNetworks whatever enforce_sidecar_limits says, as api's list does.
+func (self *FakeQuota) SetGrace(networkId connect.Id, grace *sidecar.QuotaGrace) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkWithLock(networkId).grace = cloneQuotaGrace(grace)
+}
+
+func cloneQuotaGrace(grace *sidecar.QuotaGrace) *sidecar.QuotaGrace {
+	if grace == nil {
+		return nil
+	}
+	copied := *grace
+	copied.Refusal = cloneQuotaRefusal(grace.Refusal)
+	copied.MailRefusal = cloneQuotaRefusal(grace.MailRefusal)
+	return &copied
+}
+
 // Marks a network spent: OverLimit carries the refusal until it is cleared by nil, or a lease draws.
 func (self *FakeQuota) SetSpentRefusal(networkId connect.Id, refusal *sidecar.QuotaRefusal) {
 	self.stateLock.Lock()
@@ -384,6 +404,15 @@ func (self *FakeQuota) Limits(ctx context.Context, networkId connect.Id) (*sidec
 		defer self.stateLock.Unlock()
 		network := self.networkWithLock(networkId)
 		limits = &sidecar.QuotaLimits{Tier: network.limits.Tier, Limits: maps.Clone(network.limits.Limits), Enforced: self.enforced}
+		if grace := network.grace; grace != nil {
+			// a kind not known yet reads as a lapse (QD-1549)
+			limits.GraceKind = grace.Kind
+			if limits.GraceKind == "" {
+				limits.GraceKind = sidecar.QuotaGraceKindLapse
+			}
+			end := grace.EndTime
+			limits.GraceEndTime = &end
+		}
 		return nil
 	})
 	if err != nil {
@@ -875,6 +904,7 @@ func (self *FakeQuota) OverLimit(ctx context.Context) (*sidecar.QuotaOverLimit, 
 	overLimit := &sidecar.QuotaOverLimit{
 		StorageNetworkIdRefusals: map[connect.Id]*sidecar.QuotaRefusal{},
 		SpentNetworkIdRefusals:   map[connect.Id]*sidecar.QuotaRefusal{},
+		GraceNetworks:            map[connect.Id]*sidecar.QuotaGrace{},
 	}
 	err := hostCall(ctx, self.faults, "quota.OverLimit", func() error {
 		self.stateLock.Lock()
@@ -886,6 +916,10 @@ func (self *FakeQuota) OverLimit(ctx context.Context) (*sidecar.QuotaOverLimit, 
 			}
 			if network.spentRefusal != nil {
 				overLimit.SpentNetworkIdRefusals[networkId] = cloneQuotaRefusal(network.spentRefusal)
+			}
+			// a grace's hosted store is read-only whatever the switch says (§20.7)
+			if network.grace != nil {
+				overLimit.GraceNetworks[networkId] = cloneQuotaGrace(network.grace)
 			}
 		}
 		return nil
