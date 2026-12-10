@@ -1540,7 +1540,7 @@ func (self *Sidecar) islandPairingAdmission(peerId Id) islandPairingAdmission {
 	if authority == nil {
 		return islandPairingAdmission{}
 	}
-	row := authority.Admission(peerId)
+	row := admissionForKeyHash(authority, peerId)
 	if row == nil || row.Row == nil {
 		return islandPairingAdmission{}
 	}
@@ -1566,7 +1566,7 @@ func (self *Sidecar) islandPairingMember() (Id, error) {
 	if authority == nil || identity == nil {
 		return Id{}, ErrSidecarActNoAuthority
 	}
-	admission := authority.Admission(identity.SidecarId)
+	admission := admissionForKeyHash(authority, identity.SidecarId)
 	if admission == nil || admission.MemberId == (Id{}) {
 		return Id{}, ErrSidecarActNoAuthority
 	}
